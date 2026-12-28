@@ -86,6 +86,10 @@ Names made before these rules stay as they are and keep working. The rules apply
 
 ## Creating, deleting and restoring a workspace
 
+Only an install with the enterprise features holds more than one workspace. Without them, a create or a restore
+that would make a second one answers `409 conflict`, and another name does not help. Workspaces that already exist
+stay readable.
+
 **Create.** `POST /api/v1/org/workspaces` answers `202` with an [operation](../api/index.md). The workspace is
 `creating` until it is ready, and then `active`. A workspace that is still being created refuses other requests
 with `409 not_ready`. If creation still fails after 10 minutes *(design)*, the operation fails, the workspace is

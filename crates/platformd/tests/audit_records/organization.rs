@@ -137,14 +137,6 @@ async fn settings(run: &mut Run<'_>, home: &str) -> TestResult {
     run.fails("delete_oidc_provider", stale(&provider, Value::Null))
         .await?;
     run.made("delete_oidc_provider", to(&provider)).await?;
-    let making = run
-        .made("create_workspace", with("", json!({"name": "sales"})))
-        .await?;
-    // The making of a workspace cannot be cancelled.
-    run.fails("cancel_org_operation", to(&text(&making, "id")?))
-        .await?;
-    run.fails("create_workspace", with("", json!({"name": "Sales"})))
-        .await?;
     run.made("update_workspace", with(home, json!({"name": "first"})))
         .await?;
     run.fails("update_workspace", stale(home, json!({"name": "second"})))
@@ -293,9 +285,18 @@ async fn last(run: &mut Run<'_>, home: &str) -> TestResult {
     run.fails("delete_workspace", stale(home, Value::Null))
         .await?;
     run.made("delete_workspace", to(home)).await?;
-    // Its old name was free, and another workspace took the one it would come back under.
-    run.fails("restore_workspace", with(home, json!({"name": "sales"})))
-        .await?;
     run.made("restore_workspace", to(home)).await?;
+    // The open build holds one workspace: another is made only while none is live.
+    run.made("delete_workspace", to(home)).await?;
+    let making = run
+        .made("create_workspace", with("", json!({"name": "sales"})))
+        .await?;
+    // The making of a workspace cannot be cancelled.
+    run.fails("cancel_org_operation", to(&text(&making, "id")?))
+        .await?;
+    run.fails("create_workspace", with("", json!({"name": "Sales"})))
+        .await?;
+    // The old one cannot come back beside it.
+    run.fails_with(409, "restore_workspace", to(home)).await?;
     Ok(())
 }

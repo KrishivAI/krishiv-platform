@@ -272,6 +272,11 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
     },
     XorgGrant {
         table: "compute_members",
+        privilege: "UPDATE (records_buffer_full)",
+        why: "the records writer marks a member whose collector buffer is full (OP1-e)",
+    },
+    XorgGrant {
+        table: "compute_members",
         privilege: "UPDATE (started_at)",
         why: "the reconcile loop's member transitions and observations (computes.md sections 3, 6.1)",
     },

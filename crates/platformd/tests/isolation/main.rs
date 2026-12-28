@@ -248,8 +248,9 @@ struct Side {
     /// The side's own number, which its answers without an id are told by: the data files of the table's commit and
     /// the days its workspace keeps snapshots. The table keeps them one day more.
     figure: i64,
-    /// A connection of the workspace.
+    /// A connection of the workspace, and a replication slot watched on it.
     connection: Uuid,
+    slot: Uuid,
     /// A storage credential of the workspace, and the external location on it.
     storage_credential: Uuid,
     location: Uuid,
@@ -290,6 +291,7 @@ impl Side {
             self.table,
             self.branch,
             self.connection,
+            self.slot,
             self.storage_credential,
             self.location,
         ] {
@@ -435,6 +437,7 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         table,
         branch,
         connection,
+        slot,
         storage_credential,
         location,
     ] = std::array::from_fn(|_| Uuid::new_v4());
@@ -505,6 +508,11 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
                      jsonb_build_object('host', $4::text, 'database', 'shop', 'user', 'reader'), $3, \
                      'address:' || $4::text, $3)",
             vec![connection],
+        ),
+        (
+            "INSERT INTO cdc_slots (org_id, workspace_id, id, connection_id, slot_name, origin, state, created_by) \
+             VALUES ($1, $2, $4, $5, 'shop', 'watched', 'created', $3)",
+            vec![slot, connection],
         ),
         (
             "INSERT INTO storage_credentials (org_id, workspace_id, id, name, name_key, cloud, identity, owner_id, \
@@ -660,6 +668,7 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         branch,
         figure,
         connection,
+        slot,
         storage_credential,
         location,
         token: made.text.expose().to_owned(),
@@ -1129,7 +1138,7 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
             }
         }
     }
-    assert_eq!(tested, 24, "the workspace GETs served");
+    assert_eq!(tested, 25, "the workspace GETs served");
     assert_eq!(figures, 3, "the workspace GETs of figures served");
     // The other side's workspace as the object of the caller's own workspace's grants is an absent object.
     let absent_object = format!("?object=workspace/{absent}");

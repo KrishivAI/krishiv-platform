@@ -336,6 +336,7 @@ impl Started {
         // The sandbox manager stops with the compute loop. A sandbox it leaves behind ends with its lease.
         let mut manager = sandbox_loop::spawn(
             self.sandbox_manager,
+            self.sandbox_slot.clone(),
             self.authority.clone(),
             self.store.clone(),
             self.signer.clone(),

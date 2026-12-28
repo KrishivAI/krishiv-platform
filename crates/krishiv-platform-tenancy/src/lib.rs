@@ -73,3 +73,22 @@ where
         .and_then(settings::mount)
         .and_then(workspace_quotas::mount)
 }
+
+/// [`mount`] for a build that allows one workspace: a create or restore that would make a second live one is refused.
+///
+/// # Errors
+/// As [`mount`].
+pub fn mount_single<S>(
+    router: ApiRouter<S>,
+    catalog: &Arc<dyn CatalogNames>,
+) -> Result<ApiRouter<S>, MountError>
+where
+    S: Clone + Send + Sync + 'static,
+    Store: FromRef<S>,
+{
+    workspaces::mount_single(router, catalog)
+        .and_then(org::mount)
+        .and_then(quotas::mount)
+        .and_then(settings::mount)
+        .and_then(workspace_quotas::mount)
+}

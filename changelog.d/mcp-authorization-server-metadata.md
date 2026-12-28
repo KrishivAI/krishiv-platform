@@ -1,0 +1,1 @@
+- Fixed: the platform serves the OAuth authorization server metadata (RFC 8414) that standard MCP client libraries need to find where to register and sign in.

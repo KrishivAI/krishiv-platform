@@ -6,6 +6,10 @@
 //! the person signed out everywhere. An agent with a credential of its own gets there without a person, until it is
 //! suspended.
 //!
+//! One test drives the sign-in with the MCP client libraries of LangChain and LlamaIndex (`tests/mcp-clients`), over
+//! plain HTTP on loopback as a local install serves it. It is ignored unless asked for, and needs `uv`:
+//! `cargo nextest run -p platformd --run-ignored only -E 'test(mcp_client_libraries)'`.
+//!
 //! The last test runs a real `SELECT`, on a compute `serve` starts itself. It is ignored unless asked for:
 //! `KRISHIV_PLATFORM_TEST_ENGINE=<krishiv binary> cargo nextest run -p platformd --run-ignored only -E 'binary(mcp_serve)'`.
 
@@ -89,6 +93,8 @@ struct World {
     db: TestDb,
     base: PathBuf,
     public: SocketAddr,
+    /// The address the console and the MCP routes are reached at.
+    url: String,
     /// The program-internal TLS listener.
     programs_tls: SocketAddr,
     stop: oneshot::Sender<()>,
@@ -160,21 +166,35 @@ fn config(
 
 impl World {
     async fn new(engine: &str, ports: RangeInclusive<u16>) -> Result<Self, Box<dyn Error>> {
+        let any = "127.0.0.1:0".parse()?;
+        Self::at(CONSOLE_URL.to_owned(), any, engine, ports).await
+    }
+
+    /// As [`Self::new`], served on `listen` with `url` as the console's address.
+    async fn at(
+        url: String,
+        listen: SocketAddr,
+        engine: &str,
+        ports: RangeInclusive<u16>,
+    ) -> Result<Self, Box<dyn Error>> {
         let db = TestDb::new().await?;
         let base = std::env::temp_dir().join(format!("platformd-mcp-{}", Uuid::new_v4()));
         std::fs::create_dir(&base)?;
 
         let args = parse_args(["--print-link".to_owned()])?;
         let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
-        init::run(&db.store, &args, CONSOLE_URL, &mut stdout, &mut stderr).await?;
+        init::run(&db.store, &args, &url, &mut stdout, &mut stderr).await?;
         let printed = String::from_utf8(stdout)?;
         let code = printed
             .split_whitespace()
-            .find_map(|word| word.strip_prefix(&format!("{CONSOLE_URL}/setup/")))
+            .find_map(|word| word.strip_prefix(&format!("{url}/setup/")))
             .ok_or("no setup link")?
             .to_owned();
 
-        let started = start(&config(&db, &base, engine, ports)?).await?;
+        let mut config = config(&db, &base, engine, ports)?;
+        config.public = listen;
+        config.console_url.clone_from(&url);
+        let started = start(&config).await?;
         let public = started.public_addr()?;
         let programs_tls = started.programs_tls_addr()?.ok_or("no programs listener")?;
         let (stop, stopped) = oneshot::channel::<()>();
@@ -192,7 +212,8 @@ impl World {
             "/api/v1/auth/setup",
             &[
                 ("content-type", "application/json"),
-                ("origin", CONSOLE_URL),
+                ("origin", url.as_str()),
+                ("host", host_of(&url)),
             ],
             &body.to_string(),
         )
@@ -222,6 +243,7 @@ impl World {
             db,
             base,
             public,
+            url,
             programs_tls,
             stop,
             running,
@@ -243,7 +265,8 @@ impl World {
         let csrf = CSRF_HEADER;
         let headers = [
             ("content-type", "application/json"),
-            ("origin", CONSOLE_URL),
+            ("origin", self.url.as_str()),
+            ("host", host_of(&self.url)),
             ("cookie", self.cookie.as_str()),
             (csrf.as_str(), "1"),
         ];
@@ -256,7 +279,10 @@ impl World {
             self.public,
             "POST",
             path,
-            &[("content-type", "application/json")],
+            &[
+                ("content-type", "application/json"),
+                ("host", host_of(&self.url)),
+            ],
             &initialize().to_string(),
         )
         .await?;
@@ -268,9 +294,10 @@ impl World {
             .ok_or_else(|| format!("no metadata address: {challenge}"))?
             .0;
         let path = metadata
-            .strip_prefix(CONSOLE_URL)
+            .strip_prefix(&self.url)
             .ok_or_else(|| format!("another origin: {metadata}"))?;
-        let answer = http(self.public, "GET", path, &[], "").await?;
+        let headers = [("host", host_of(&self.url))];
+        let answer = http(self.public, "GET", path, &headers, "").await?;
         assert_eq!(answer.status, 200, "{}", answer.body);
         let body = answer.json()?;
         Ok(body["resource"].as_str().ok_or("no resource")?.to_owned())
@@ -280,13 +307,16 @@ impl World {
     /// the code for an access token.
     async fn sign_in(&self, path: &str) -> Result<String, Box<dyn Error>> {
         let resource = self.advertised(path).await?;
-        assert_eq!(resource, format!("{CONSOLE_URL}{path}"));
+        assert_eq!(resource, format!("{}{path}", self.url));
         let body = json!({"client_name": "Editor", "redirect_uris": [REGISTERED]});
         let answer = http(
             self.public,
             "POST",
             "/api/v1/auth/clients",
-            &[("content-type", "application/json")],
+            &[
+                ("content-type", "application/json"),
+                ("host", host_of(&self.url)),
+            ],
             &body.to_string(),
         )
         .await?;
@@ -330,7 +360,10 @@ impl World {
                 self.public,
                 "POST",
                 "/api/v1/auth/mcp-token",
-                &[("content-type", "application/x-www-form-urlencoded")],
+                &[
+                    ("content-type", "application/x-www-form-urlencoded"),
+                    ("host", host_of(&self.url)),
+                ],
                 &form,
             )
             .await?;
@@ -475,7 +508,12 @@ fn encode(value: &str) -> String {
         .collect()
 }
 
-/// One request to the console's own host, on a connection of its own.
+/// The `host` header of the console's address.
+fn host_of(url: &str) -> &str {
+    url.split_once("://").map_or(url, |(_, host)| host)
+}
+
+/// One request on a connection of its own, to the console's own host unless `headers` name another.
 async fn http(
     addr: SocketAddr,
     method: &str,
@@ -484,9 +522,12 @@ async fn http(
     body: &str,
 ) -> Result<Answer, Box<dyn Error>> {
     let mut text = format!(
-        "{method} {path} HTTP/1.1\r\nhost: console.krishiv.test\r\nconnection: close\r\ncontent-length: {}\r\n",
+        "{method} {path} HTTP/1.1\r\nconnection: close\r\ncontent-length: {}\r\n",
         body.len()
     );
+    if !headers.iter().any(|(name, _)| *name == "host") {
+        text.push_str("host: console.krishiv.test\r\n");
+    }
     for (name, value) in headers {
         text.push_str(&format!("{name}: {value}\r\n"));
     }
@@ -623,6 +664,10 @@ async fn the_program_listener_and_the_public_listener_share_no_route() -> TestRe
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_client_registers_signs_in_and_uses_the_tools_until_the_person_signs_out() -> TestResult {
     let w = World::new("/nonexistent/krishiv", 21_510..=21_519).await?;
+    let metadata = "/.well-known/oauth-authorization-server/auth";
+    let answer = http(w.public, "GET", metadata, &[], "").await?;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    assert_eq!(answer.json()?["issuer"], format!("{CONSOLE_URL}/auth"));
 
     // Nobody is signed in yet: the answer says where to begin, and that address is served.
     // `sign_in` follows it.
@@ -835,6 +880,35 @@ fn member_pid(base: &Path, member: Uuid) -> Option<i32> {
     let state = std::fs::read(base.join(format!("computes/{member}/state.json"))).ok()?;
     let state: Value = serde_json::from_slice(&state).ok()?;
     i32::try_from(state["pid"].as_i64()?).ok()
+}
+
+/// INT-P3: each library is given only the workspace's MCP address; it finds where to sign in from what the platform
+/// serves, registers, signs a person in and calls a read tool.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs uv (tests/mcp-clients)"]
+async fn mcp_client_libraries_sign_in_and_call_a_read_tool() -> TestResult {
+    // The libraries follow the addresses the platform serves, so the console's address has to be the listener's.
+    let listen = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?;
+    let url = format!("http://{listen}");
+    let w = World::at(url, listen, "/nonexistent/krishiv", 21_540..=21_549).await?;
+    let path = "/w/default/mcp";
+    // Waits for the token signer: a library does not try a refused code again.
+    w.sign_in(path).await?;
+
+    let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/mcp-clients");
+    let mut client = tokio::process::Command::new("uv");
+    client
+        .args(["run", "--locked", "--project"])
+        .arg(&project)
+        .arg("python")
+        .arg(project.join("clients.py"))
+        .env("MCP_URL", format!("{}{path}", w.url))
+        .env("CONSOLE_URL", &w.url)
+        .env("SESSION_COOKIE", &w.cookie)
+        .kill_on_drop(true);
+    let status = tokio::time::timeout(Duration::from_secs(300), client.status()).await??;
+    assert!(status.success(), "tests/mcp-clients/clients.py: {status}");
+    w.stop().await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

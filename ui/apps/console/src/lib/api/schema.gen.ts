@@ -6641,6 +6641,11 @@ export interface components {
        * @enum {string|null}
        */
       health_reason?: "not_checked" | "dns" | "connection_refused" | "timeout" | "tls_refused" | "bad_answer" | null;
+      /**
+       * @description `records_buffer_full` while a live member's records collector has a full buffer and has stopped reading, so records arrive late; null otherwise.
+       * @enum {string|null}
+       */
+      records_reason?: "records_buffer_full" | null;
       /** @description Why the compute last failed, while its state is `failed` or `failed_restarting`; null otherwise and for a `registered` compute. */
       last_failure?: {
         /** @description A short word, such as `start_failed` or `crashed`. */
@@ -7247,11 +7252,15 @@ export interface components {
       /** @description Unique in the job. */
       key: string;
       /** @enum {string} */
-      kind: "sql" | "python" | "condition" | "run_job";
+      kind: "sql" | "python" | "condition" | "run_job" | "for_each" | "container";
       /** @description A SQL task's statements, in order. */
       statements?: string[];
       /** @description A Python task's file. */
       file?: string | null;
+      /** @description A container task's image, `<name>@sha256:<digest>`. */
+      image?: string | null;
+      /** @description A container task's program and arguments. */
+      command?: string[];
       /** @description A SQL task only: keep the columns and first rows of the last statement's result. */
       capture_result?: boolean;
       /** @description A condition task's expression. */
@@ -7262,6 +7271,12 @@ export interface components {
       parameters?: {
         [key: string]: string;
       };
+      /** @description A for_each task's items: a list of strings, or `{task, value}`, the task value of a task in `after`. */
+      items?: unknown;
+      /** @description A for_each task's items at once, 1 by default. */
+      concurrency?: number | null;
+      /** @description A for_each task's nested task, sql or run_job, run once for each item. */
+      task?: Record<string, never> | null;
       /** @description The branch this task is on: condition tasks of `after`, each with the value it must have had. */
       when?: {
         [key: string]: boolean;
