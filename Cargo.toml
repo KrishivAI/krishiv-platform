@@ -33,6 +33,8 @@ todo = "deny"
 # comes in as one pinned git revision, added with the first crate that needs
 # it, together with the `engine-pins` check that will refuse a second one.
 [workspace.dependencies]
+# The one cipher of the secrets' store (krishiv-platform-secrets).
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc", "zeroize"] }
 # Encrypts a backup on its way out (the age format, streaming). Without its default `legacy` feature the only key type
 # is the hybrid of ML-KEM-768 and X25519; no ring, no openssl.
 age = { version = "=0.13.0", default-features = false }

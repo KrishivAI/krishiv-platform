@@ -2,10 +2,13 @@
 // Copyright 2026 Krishiv AI
 //! The binary reads `krishiv admin init` as `platformd init` (ux finding K1: the console, the API's hints and the
 //! docs name `krishiv admin init`, and the install links `krishiv` to `platformd`). The runs below stop at the
-//! argument check, so no database is needed.
+//! argument check, so no database is needed. `admin root-key add` needs none either: it only makes a file.
 
 use std::error::Error;
+use std::os::unix::fs::PermissionsExt as _;
 use std::process::Command;
+
+use platformd::root_key::USAGE;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -51,5 +54,35 @@ fn admin_alone_or_before_another_word_stays_unknown() -> TestResult {
             );
         }
     }
+    Ok(())
+}
+
+#[test]
+fn admin_root_key_add_makes_one_file_and_never_writes_over_it() -> TestResult {
+    for words in [
+        &["admin", "root-key"][..],
+        &["admin", "root-key", "add"],
+        &["admin", "root-key", "add", "--force"],
+        &["admin", "root-key", "add", "a", "b"],
+        &["admin", "root-key", "remove", "a"],
+    ] {
+        let (code, stderr) = run(words)?;
+        assert_eq!(code, Some(2), "{words:?}: {stderr}");
+        assert!(stderr.contains(USAGE), "{words:?}: {stderr}");
+    }
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("root.key");
+    let file = path.to_str().ok_or("the folder's name is not UTF-8")?;
+    let (code, stderr) = run(&["admin", "root-key", "add", file])?;
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(
+        std::fs::metadata(&path)?.permissions().mode() & 0o7777,
+        0o400
+    );
+    let made = std::fs::read(&path)?;
+    let (code, stderr) = run(&["admin", "root-key", "add", file])?;
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(stderr.starts_with("admin root-key add: "), "{stderr}");
+    assert_eq!(std::fs::read(&path)?, made);
     Ok(())
 }
