@@ -6,7 +6,8 @@ description: "Notebooks in the Krishiv console: SQL, Python and Markdown cells, 
 
 > **Draft.** The notebook page of the console is merged, and `platformd` serves sessions, tickets and the
 > who-is-editing record. The part that reads, saves and runs a notebook for the page is still in review, so a
-> notebook does not open on an install yet. The Git panel's operations are still in review too.
+> notebook does not open on an install yet. This release's server does not answer the Git routes
+> yet, so a notebook shows no **Git** button (see [Git](#git)).
 > **+ New** > **Notebook** opens **Files** and does not create a file yet.
 
 A notebook is an `.ipynb` file in a volume. It holds SQL, Python and Markdown cells. Its address,
@@ -84,6 +85,9 @@ such. Open a version to read it. **Restore this version** makes it the current o
 the list.
 
 ## Git
+
+Not offered yet: the console shows no **Git** button until the server serves the working-copy routes. When it
+does, it works as follows.
 
 For a notebook in one of your working copies of a Git repository, **Git** shows the branch and the changed files and
 lets you pull, commit, push, switch branch and discard changes. Notebooks are committed without their outputs. When
