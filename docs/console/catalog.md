@@ -11,10 +11,11 @@ use. Something you have no access to is not shown, and opening its address says 
 ## Browse
 
 **Catalog** in the menu lists the catalogs you may see, each with its type, its owner, how many schemas it has and when
-it was created. An owner of **You** means the catalog is yours. Tick **Mine** to see only those, or choose a **Type**.
-Both are kept in the address, so a link opens the same list. If you may create catalogs, **New catalog** asks for a name
-and an optional comment, makes a catalog that belongs to you, and opens its page. If you may create tables,
-**Load data** starts from a file, see [Load data](load-data.md).
+it was created. The number of schemas is empty for an external database, and when it could not be read. A number with
+"or more" means that the catalog has more schemas than were counted. An owner of **You** means the catalog is yours.
+Tick **Mine** to see only those, or choose a **Type**. Both are kept in the address, so a link opens the same list. If
+you may create catalogs, **New catalog** asks for a name and an optional comment, makes a catalog that belongs to you,
+and opens its page. If you may create tables, **Load data** starts from a file, see [Load data](load-data.md).
 
 Open a catalog to see its schemas, and a schema to see its objects. If you know the name, type it under **Go to**,
 for example `main.sales.orders`.
@@ -102,6 +103,9 @@ with the same content. Choose **+** on a card to see one step more. On a phone o
 - The tab names what is recorded, such as notebooks and SQL, and since when, and what is not recorded. An object with no
   lineage may still be in use by something that is not recorded.
 - You see only objects you may see. A connection that runs through others says "Through objects you cannot see".
+- **Used by** lists the views whose stored definition reads the object, with the time of the oldest analysis shown. It
+  comes from the definitions, not from what has run. It names the views that are not fully analysed, and what is not
+  looked at: saved queries, dashboards, jobs, single queries, Python tasks and clients outside the platform.
 - **Check a change** lists what dropping or renaming the object, or dropping one of its columns, would affect. It
   changes nothing. Lineage is recorded for whole objects, so the list for a column has everything that depends on the
   object, also what does not use that column.

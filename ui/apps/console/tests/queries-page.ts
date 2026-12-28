@@ -3,9 +3,9 @@
 // What the specs of the Queries pages share: the page opened on the stubs, and the answers they change.
 // Queries and Query against the served `GET …/queries` (`QueryRecord`): the tasks of queries.notes.html (name
 // a failure's error class; the Source filter; a shareable address; a phone) and the Query page's (what it took,
-// its text), with its states (no profile recorded, failed, not found). Cancel only for my own console statement's
+// its text, its job run), with its states (failed, not found). Cancel only for my own console statement's
 // query, through that statement (someone else's has no cancel route yet); the plan, profile and error message wait
-// for the engine's GetQuery route (the page says profiles are not shown yet).
+// for the engine's GetQuery route (the page leaves them out until the record holds them).
 import { type Page } from "@playwright/test";
 import { NOW, stubApi, type Overrides } from "./stubs";
 

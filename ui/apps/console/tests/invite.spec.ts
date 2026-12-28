@@ -33,6 +33,7 @@ test("a reset of someone's sign-in is worded as a reset, never as an addition", 
   await expect(page.getByText(/You were added|invited you/)).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Set password and continue" })).toBeVisible();
   await fitsEverywhere(page, page.getByRole("main"));
+  await expect(page.locator("main")).not.toContainText("Step 1 of");
 });
 
 test("a second-step reset asks for the current password, whatever its length", async ({ page }) => {
@@ -116,11 +117,13 @@ test("a password and a one-time code, then the codes and the console", async ({ 
   await answerWith(page, "POST", "/api/v1/me/credentials/totp:finish", { status: 201, json: ENROLLED("totp") });
   await page.addInitScript(() => localStorage.setItem("krishiv.lastWorkspace", "acme"));
   await page.goto("/invite/c0de");
+  await expect(page.locator("main")).toContainText("Step 1 of 3: your account");
   await page.getByLabel("New password", { exact: true }).fill("a long enough password");
   const sent = await bodyOf(page, "/api/v1/auth/invitations/c0de:accept", () =>
     page.getByRole("button", { name: "Set password and continue" }).click(),
   );
   expect(sent).toEqual({ password: "a long enough password" });
+  await expect(page.locator("main")).toContainText("Step 2 of 3: two-step sign-in");
   await page.getByLabel("One-time code from an authenticator app").check();
   await page.getByRole("button", { name: "Continue" }).click();
   await page.getByLabel("Code from your authenticator app").fill("123456");
@@ -128,6 +131,7 @@ test("a password and a one-time code, then the codes and the console", async ({ 
     page.getByRole("button", { name: "Continue" }).click(),
   );
   expect(code).toEqual({ challenge_id: "ch-totp", code: "123456" });
+  await expect(page.locator("main")).toContainText("Step 3 of 3: recovery codes");
   await page.getByRole("button", { name: "I have saved them, continue" }).click();
   await expect(page).toHaveURL(/\/w\/acme$/);
 });

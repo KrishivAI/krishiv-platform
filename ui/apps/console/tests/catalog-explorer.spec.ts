@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 // The catalog explorer, its tree, and the pages of a catalog and a schema.
 import { expect, test } from "@playwright/test";
-import { CAPABILITIES, OBJECT_ORDER, searched } from "./stubs";
+import { CAPABILITIES, ME, OBJECT_ORDER, searched } from "./stubs";
 import { open, refusal, axe, tabs, facts, ORDER_PAGE, LOOKUP, COMMITS, lookupOf } from "./catalog-page";
 
 test.describe("Catalog explorer and object pages", () => {
@@ -92,11 +92,56 @@ test.describe("Catalog explorer and object pages", () => {
   });
 
   const CATALOGS_AT = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/catalogs";
+  const row = (id: string, name: string, owner: string) => ({
+    id,
+    name,
+    kind: "managed",
+    comment: null,
+    owner,
+    created_at: "2026-11-02T09:00:00Z",
+    version: 1,
+  });
+  const TWO_OWNERS = {
+    [`GET ${CATALOGS_AT}`]: {
+      json: {
+        items: [row("cat_mine", "finance", ME.id), row("cat_ben", "sales", "usr_ben")],
+      },
+    },
+  };
+
+  test("Mine keeps the catalogs of the person signed in", async ({ page }) => {
+    await open(page, "/w/acme/catalog", TWO_OWNERS);
+    const list = page.getByRole("table", { name: "Catalogs" });
+    await expect(list.getByRole("link")).toHaveText(["finance", "sales"]);
+    await page.getByLabel("Mine").check();
+    await expect(page).toHaveURL("/w/acme/catalog?owner=me");
+    await expect(list.getByRole("link")).toHaveText(["finance"]);
+    await expect(list.getByRole("row", { name: /^finance/ })).toContainText("You");
+    await expect(page.getByText("1 catalog", { exact: true })).toBeVisible();
+  });
+
+  test("Mine does not say that nothing matches when the person could not be read", async ({ page }) => {
+    await open(page, "/w/acme/catalog?owner=me", { ...TWO_OWNERS, "GET /api/v1/me": refusal(403, "forbidden") });
+    const main = page.getByRole("main");
+    await expect(main.getByRole("alert")).toBeVisible();
+    await expect(page.getByText("No catalog matches these filters.")).toHaveCount(0);
+    await expect(page.getByText("0 catalogs")).toHaveCount(0);
+    await page.route("**/api/v1/me", (route) => route.fulfill({ json: ME }));
+    await main.getByRole("button", { name: "Try again" }).click();
+    await expect(page.getByRole("table", { name: "Catalogs" }).getByRole("link")).toHaveText(["finance"]);
+  });
+
   const MAY_CREATE = {
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
       json: { ...CAPABILITIES, verbs: { ...CAPABILITIES.verbs, catalog: ["CREATE"] } },
     },
   };
+
+  test("+ New's address opens the form and keeps the filters", async ({ page }) => {
+    await open(page, "/w/acme/catalog?type=managed&new=catalog", MAY_CREATE);
+    await expect(page.getByRole("dialog", { name: "New catalog" })).toBeVisible();
+    await expect(page).toHaveURL("/w/acme/catalog?type=managed");
+  });
 
   test("New catalog: from + New's address, a taken name, then the new catalog's page", async ({ page }) => {
     const stubs = await open(page, "/w/acme/catalog?new=catalog", {

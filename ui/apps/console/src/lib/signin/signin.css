@@ -23,3 +23,6 @@
 .si-methods .k-check {
   min-height: 44px;
 }
+.si-steps {
+  border-top: 1px solid var(--border);
+}

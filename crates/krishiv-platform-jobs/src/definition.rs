@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::condition::{Expression, Reference};
 use crate::cron::{CronError, Schedule};
 use crate::model::{OverlapPolicy, RunIf, RunState, TaskKind};
+use krishiv_platform_loads::definition::IngestDefinition;
 
 /// Most tasks in one job.
 pub const MAX_TASKS: usize = 100;
@@ -101,6 +102,9 @@ pub struct TaskDefinition {
     /// A `condition` task's expression ([`crate::condition`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expression: Option<String>,
+    /// An `ingest` task's connection, target and streams.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ingest: Option<IngestDefinition>,
     /// A `run_job` task's job, its id or its name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub job: Option<String>,
@@ -201,6 +205,7 @@ impl NestedTask {
             image: None,
             command: Vec::new(),
             expression: None,
+            ingest: None,
             job: self.job,
             parameters: self.parameters,
             items: None,
@@ -360,7 +365,8 @@ fn check_for_each(i: usize, task: &TaskDefinition, problems: &mut Vec<Problem>) 
         | TaskKind::Condition
         | TaskKind::ForEach
         | TaskKind::Container
-        | TaskKind::PipelineRefresh => {
+        | TaskKind::PipelineRefresh
+        | TaskKind::Ingest => {
             at(
                 "task/kind",
                 String::from("the nested task is `sql` or `run_job`"),
@@ -626,6 +632,20 @@ impl JobDefinition {
                     format!("`{}` tasks are not run yet", task.kind.as_str()),
                 ));
             }
+            if task.kind == TaskKind::Ingest {
+                problems.push(Problem::at(
+                    format!("/tasks/{i}/kind"),
+                    "`ingest` tasks are not run yet",
+                ));
+            }
+            if let Some(ingest) = &task.ingest {
+                problems.extend(
+                    ingest
+                        .check()
+                        .into_iter()
+                        .map(|p| Problem::at(format!("/tasks/{i}/ingest{}", p.pointer), p.message)),
+                );
+            }
             if task.after.is_empty() && task.run_if != RunIf::default() {
                 problems.push(Problem::at(
                     format!("/tasks/{i}/run_if"),
@@ -643,6 +663,7 @@ impl JobDefinition {
                 TaskKind::Sql => "statements",
                 TaskKind::Python => "file",
                 TaskKind::Condition => "expression",
+                TaskKind::Ingest => "ingest",
                 TaskKind::RunJob => "job",
                 TaskKind::ForEach => "items",
                 TaskKind::Container => "image",
@@ -652,6 +673,7 @@ impl JobDefinition {
                 ("file", task.file.is_some()),
                 ("image", task.image.is_some()),
                 ("expression", task.expression.is_some()),
+                ("ingest", task.ingest.is_some()),
                 ("job", task.job.is_some()),
                 ("items", task.items.is_some()),
             ] {
@@ -659,7 +681,15 @@ impl JobDefinition {
                     let verb = if given { "has no" } else { "needs" };
                     problems.push(Problem::at(
                         format!("/tasks/{i}/{field}"),
-                        format!("a {} task {verb} `{field}`", task.kind.as_str()),
+                        format!(
+                            "{} {} task {verb} `{field}`",
+                            if task.kind == TaskKind::Ingest {
+                                "an"
+                            } else {
+                                "a"
+                            },
+                            task.kind.as_str()
+                        ),
                     ));
                 }
             }
@@ -933,6 +963,7 @@ mod tests {
             image: None,
             command: Vec::new(),
             expression: None,
+            ingest: None,
             job: None,
             parameters: BTreeMap::new(),
             items: None,
@@ -946,6 +977,38 @@ mod tests {
             retry_backoff_seconds: 30,
             timeout_seconds: None,
         }
+    }
+
+    fn problem_pointers(def: JobDefinition) -> Vec<String> {
+        def.check().into_iter().map(|p| p.pointer).collect()
+    }
+
+    #[test]
+    fn an_ingest_task_is_checked_and_not_run_yet() {
+        let mut task = sql("load", &[]);
+        task.kind = TaskKind::Ingest;
+        task.statements.clear();
+        task.ingest = serde_json::from_value(serde_json::json!({
+            "source": {"connection": "warehouse"},
+            "into": "main",
+            "streams": [{"table": "public.orders", "mode": "full"}],
+        }))
+        .ok();
+        assert_eq!(
+            problem_pointers(job(vec![task])),
+            ["/tasks/0/kind", "/tasks/0/ingest/into"]
+        );
+    }
+
+    #[test]
+    fn only_an_ingest_task_has_ingest() {
+        let mut task = sql("load", &[]);
+        task.kind = TaskKind::Ingest;
+        task.statements.clear();
+        assert_eq!(
+            problem_pointers(job(vec![task])),
+            ["/tasks/0/kind", "/tasks/0/ingest"]
+        );
     }
 
     fn job(tasks: Vec<TaskDefinition>) -> JobDefinition {

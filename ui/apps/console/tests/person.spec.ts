@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // One person: the head with state, email, when added and the last sign-in; teams, direct workspace roles and what
-// they own; Rename with If-Match (a 412 says so); Suspend asks who takes over what they own; Reset sign-in shows
-// its link once; Sign out everywhere; the actions an admin has not got on themself; an unknown id.
+// they own; Rename with If-Match (a 412 says so); Suspend asks who takes over what they own; Reset sign-in
+// and Reset second step show their link once; Sign out everywhere; the actions an admin has not got on themself; an unknown id.
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
 import { NOW, PEOPLE, RESET_CODE, stubApi, type Overrides } from "./stubs";
@@ -205,6 +205,34 @@ test("a reset the identity provider owns is said in the page's words", async ({ 
   await choose(page, "Priya Shah", "Reset sign-in");
   await page.getByRole("dialog").getByRole("button", { name: "Reset sign-in" }).click();
   await expect(page.getByRole("alert")).toHaveText(/^Priya Shah signs in with single sign-on/);
+});
+
+test("Reset second step asks first, says what stays, and shows the reset link once", async ({ page }) => {
+  const stubs = await open(page);
+  await choose(page, "Priya Shah", "Reset second step");
+  const dialog = page.getByRole("dialog", { name: "Reset the second step for Priya Shah?" });
+  await fitsEverywhere(page, dialog, { modal: true });
+  await expect(dialog).toContainText("Their password stays, and their API tokens keep working");
+  await dialog.getByRole("button", { name: "Reset second step" }).click();
+  await expect(page.getByText("Second step reset for Priya Shah. Copy their link now.")).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Reset link for Priya Shah" })).toHaveValue(RESET_CODE.url);
+  const sent = sentTo(stubs, "POST", `/api/v1/org/people/${PRIYA?.id}:reset-second-step`);
+  expect(sent).toHaveLength(1);
+  expect(await sent[0]?.request.headerValue("Idempotency-Key")).toBeTruthy();
+  expect(sentTo(stubs, "POST", `/api/v1/org/people/${PRIYA?.id}:reset-credentials`)).toHaveLength(0);
+});
+
+test("a second step of someone without a password is not reset alone, and the page says what to use", async ({
+  page,
+}) => {
+  await open(page, PRIYA?.id, {
+    [`POST /api/v1/org/people/${PRIYA?.id}:reset-second-step`]: { status: 409, json: ERROR("reset_no_password") },
+  });
+  await choose(page, "Priya Shah", "Reset second step");
+  await page.getByRole("dialog").getByRole("button", { name: "Reset second step" }).click();
+  await expect(page.getByRole("alert")).toHaveText(
+    /^Priya Shah has no password to keep.* Use Reset sign-in instead\.$/,
+  );
 });
 
 test("Sign out everywhere asks first and ends their sessions and tokens", async ({ page }) => {

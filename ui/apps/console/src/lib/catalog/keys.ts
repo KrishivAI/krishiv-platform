@@ -13,6 +13,7 @@ export const catalogKeys = {
     ["w", ws, "object", "lineage", node, direction, depth, copies] as const,
   impact: (ws: string, node: string, change: string, column?: string) =>
     ["w", ws, "object", "impact", node, change, column ?? ""] as const,
+  usedBy: (ws: string, node: string) => ["w", ws, "object", "used-by", node] as const,
   /** An object's grants, whoever they are for: the key and the answer of its Grants tab, so the two make one request. */
   grants: (ws: string, object: string) => ["w", ws, "grant", object, ""] as const,
   // U1: a name in the address to its id (under `object`, so a rename or drop event reads it again), a catalog or

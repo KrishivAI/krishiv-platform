@@ -51,7 +51,7 @@ deny = [
   { name = "actix-rt" },
   { name = "figment" },
   { name = "chrono-tz" },
-  # zstd in the fetch is the pure-Rust ruzstd, never the C library.
+  # The C library: nothing here needs zstd.
   { name = "zstd" },
   { name = "zstd-sys" },
   # TA1.2 found ring; rustls goes through aws-lc-rs.

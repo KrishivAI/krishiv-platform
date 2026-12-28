@@ -56,6 +56,8 @@
     return asked === "managed" || asked === "foreign" ? asked : "";
   });
   const set = $derived((mine ? 1 : 0) + (kind ? 1 : 0));
+  /** Without `/me` nobody knows which catalogs are the person's own: neither a list nor "no matches" is true. */
+  const unknown = $derived(mine && me.data === undefined);
   const shown = $derived(
     items.filter(
       (c) => (!mine || isOwner(c.owner, me.data?.id)) && (!kind || (c.kind === "foreign") === (kind === "foreign")),
@@ -81,11 +83,15 @@
   let creating = $state(false);
   /** The form is loaded the first time it is asked for, and stays. */
   let asked = $state(false);
-  // "+ New" opens the form here. The address then loses the parameter, so a reload does not open it again.
+  // "+ New" opens the form here. The address then loses that parameter and keeps the filters, so a reload
+  // does not open it again.
   $effect(() => {
     if (!canCreate || page.url.searchParams.get("new") !== "catalog") return;
     creating = asked = true;
-    void goto(resolve("/(app)/w/[ws]/catalog", { ws }), { replace: true, reset: false });
+    const to = new URL(page.url.href);
+    to.searchParams.delete("new");
+    // eslint-disable-next-line svelte/no-navigation-without-resolve -- the same page with its own query string
+    void goto(resolve("/(app)/w/[ws]/catalog", { ws }) + to.search, { replace: true, reset: false });
   });
   const phone = new MediaQuery("(max-width: 767px)");
   const search = () => import("#lib/catalog/NameSearch.svelte");
@@ -152,7 +158,9 @@
           </select>
         </label>
       </FilterRow>
-      {#if !catalogs.hasNextPage}<p class="count" role="status">{m.listCount({ count: shown.length })}</p>{/if}
+      {#if !catalogs.hasNextPage && !unknown}<p class="count" role="status">
+          {m.listCount({ count: shown.length })}
+        </p>{/if}
     </div>
     {#if shown.length > 0}
       <div class="k-grid-wrap">
@@ -171,7 +179,9 @@
           </tbody>
         </table>
       </div>
-    {:else if reading || (mine && me.isPending)}
+    {:else if unknown && me.isError}
+      <ErrorState error={me.error} onRetry={() => me.refetch()} />
+    {:else if reading || unknown}
       <Loading />
     {:else if !catalogs.hasNextPage}
       <Empty title={m.filterNone()} icon="db">

@@ -114,7 +114,7 @@
 <svelte:head><title>{m.title()} · {frame.productName()}</title></svelte:head>
 <AuthCard>
   {#if stage?.kind === "second_step"}
-    <SecondStep {onStep} />
+    <SecondStep {onStep} steps={stage.steps} />
   {:else if stage?.kind === "enrol"}
     <Enrol
       kind={password ? undefined : "passkey"}

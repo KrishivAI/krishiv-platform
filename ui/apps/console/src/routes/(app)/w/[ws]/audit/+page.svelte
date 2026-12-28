@@ -5,7 +5,7 @@
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { createQuery } from "@tanstack/svelte-query";
-  import { membersQuery } from "#lib/access/model.ts";
+  import { membersQuery } from "#lib/access/members.ts";
   import { workspacePage, workspaceRecord } from "#lib/audit/queries.ts";
   import Trail from "#lib/audit/Trail.svelte";
   import * as m from "#lib/i18n/gen/audit.ts";
@@ -20,17 +20,15 @@
   const caps = createQuery(() => capabilitiesQuery(ws));
 
   const self = $derived(me.data && { id: me.data.id, name: me.data.name });
+  const everyone = $derived((members.data ?? []).map((p) => ({ id: p.principal.id, name: p.name })));
+  const isPerson = (id: string) => /^(usr|sp)_/.test(id);
   const people = $derived(
-    (members.data ?? [])
-      .map((p) => ({ id: p.principal.id, name: p.name }))
-      .filter((p) => p.id !== self?.id && /^(usr|sp)_/.test(p.id))
-      .sort((a, b) => a.name.localeCompare(b.name)),
+    everyone.filter((p) => p.id !== self?.id && isPerson(p.id)).sort((a, b) => a.name.localeCompare(b.name)),
   );
+  const teams = $derived(everyone.filter((p) => !isPerson(p.id)));
   const mayOpenAccess = $derived(caps.data?.menu.includes("access") ?? false);
   const personHref = (id: string) =>
-    mayOpenAccess && /^(usr|sp)_/.test(id)
-      ? resolve("/(app)/w/[ws]/access/[principal]", { ws, principal: id })
-      : undefined;
+    mayOpenAccess && isPerson(id) ? resolve("/(app)/w/[ws]/access/[principal]", { ws, principal: id }) : undefined;
 </script>
 
 <svelte:head><title>{m.title()} · {ws} · {frame.productName()}</title></svelte:head>
@@ -44,6 +42,7 @@
       readOne={workspaceRecord(ws)}
       path={resolve("/(app)/w/[ws]/audit", { ws })}
       {people}
+      {teams}
       me={self}
       {personHref}
     />
