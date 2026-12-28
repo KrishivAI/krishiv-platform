@@ -3,17 +3,17 @@
 //! Results shared with named people of the workspace: a copy of the rows as the sharer saw them, readable until the
 //! share ends.
 //!
-//! `POST /result-shares` ([`create`]) checks the request and writes the share as `copying`; [`copy`] then reads the
-//! statement's pages ([`source`]) and stores them ([`files`]) in the hidden volume `__shared_results`; [`ready`]
+//! `POST /result-shares` (`create`) checks the request and writes the share as `copying`; `copy` then reads the
+//! statement's pages ([`source`]) and stores them ([`files`]) in the hidden volume `__shared_results`; `ready`
 //! opens the share in one short transaction. **Nobody can read a share before that commit.** What ends shares from
 //! outside, and the order of locks, is `krishiv_platform_store::result_shares`; the sweep that removes files is
 //! [`crate::volumes`]'s.
 //!
-//! [`read`] checks the reader, the sharer, the switch and the end again at every page, before the storage read and in
-//! the transaction that records it. [`manage`] changes who a share is for and when it ends, and ends it.
+//! `read` checks the reader, the sharer, the switch and the end again at every page, before the storage read and in
+//! the transaction that records it. `manage` changes who a share is for and when it ends, and ends it.
 //!
 //! The people a share is for are not told of it yet: the store has no notices. When it has, the notice belongs in
-//! the transaction of [`ready`].
+//! the transaction of `ready`.
 
 mod copy;
 pub(crate) mod create;
