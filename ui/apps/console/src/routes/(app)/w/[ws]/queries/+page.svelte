@@ -125,6 +125,8 @@
 
   // The lists wait on the capabilities and on `/me`: a failed read of either is the page's failed read.
   // An unserved capability report (404) is not a failure: the lists are read without it.
+  // A person's name leads to their page in Access when the viewer may open it.
+  const people = $derived(isNotServed(caps.error) || (caps.data?.menu.includes("access") ?? false));
   const failedRead = $derived(caps.isError && !isNotServed(caps.error) ? caps : me.isError ? me : undefined);
 </script>
 
@@ -212,6 +214,7 @@
           {finished}
           {now}
           {filtered}
+          {people}
           {clearFilters}
           onfailed={(n) => (notice = n)}
         />

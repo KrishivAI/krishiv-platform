@@ -71,8 +71,9 @@ export default ts.config(
     rules: { "no-restricted-globals": "off" },
   },
   {
-    // The only modules allowed to call fetch: the API client, the data plane's calls, and an upload's PUT to the store.
-    files: ["src/lib/api/client.ts", "src/lib/api/data-plane.ts", "src/lib/api/part.ts"],
+    // The only modules allowed to call fetch: the API client, the data plane's calls, an upload's PUT to the store,
+    // and the event stream.
+    files: ["src/lib/api/client.ts", "src/lib/api/data-plane.ts", "src/lib/api/part.ts", "src/lib/api/stream.ts"],
     rules: { "no-restricted-globals": "off", "no-restricted-properties": "off" },
   },
 );

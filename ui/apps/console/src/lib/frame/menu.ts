@@ -5,6 +5,7 @@
 // administrator gets that area (`routes/(app)/org/+layout.svelte`), paths under `/org` (its entries are in `admin.ts`).
 import { TABLE_LOADS_SERVED } from "#lib/catalog/served.ts";
 import { frameKeys as keys } from "#lib/frame-query.ts";
+import { ACCESS_REQUESTS_SERVED } from "#lib/requests/served.ts";
 import type { IconName } from "#lib/ui/icons.ts";
 
 /** A palette command. */
@@ -102,6 +103,7 @@ export const WORKSPACE_PAGES: ReadonlySet<string> = new Set([
 export const NEW_PAGES: ReadonlySet<string> = new Set([
   "query",
   "dashboard",
+  "catalog",
   "connection",
   "alert",
   "compute",
@@ -114,14 +116,23 @@ export function newKinds(create: readonly string[] | undefined): string[] {
 }
 
 /**
+ * The access requests, for a person who may not open the rest of Access: whoever manages one object answers its
+ * requests, and whoever asked reads the answer there.
+ */
+const REQUESTS_PAGE: MenuPage = { id: "requests", path: "/access?tab=requests" };
+
+/**
  * The workspace menu for a capability report's pages; `undefined` is a server without the report: every page of this
  * build. An entry with several pages shows while one of them does, and opens the first.
  */
-export function shownMenu(ids: readonly string[] | undefined): MenuEntry[] {
+export function shownMenu(ids: readonly string[] | undefined, requests: boolean = ACCESS_REQUESTS_SERVED): MenuEntry[] {
   const may = (id: string) => WORKSPACE_PAGES.has(id) && (ids?.includes(id) ?? true);
+  // A report without any page is one that is not read yet.
+  const requestsOnly = requests && ids !== undefined && ids.length > 0 && !may("access");
   return WORKSPACE_MENU.flatMap((e) => {
     if (!e.pages) return may(e.id) ? [e] : [];
     const pages = e.pages.filter((p) => may(p.id));
+    if (e.id === "access" && requestsOnly) pages.unshift(REQUESTS_PAGE);
     return pages[0] ? [{ ...e, path: pages[0].path, pages }] : [];
   });
 }
@@ -157,5 +168,7 @@ export function currentEntry(pathname: string, base: string, entries: readonly M
   const rest = pathname.slice(base.length);
   if (rest === "" || rest === "/") return entries.find((e) => e.path === "")?.id;
   const at = (p: string) => p !== "" && (rest === p || rest.startsWith(`${p}/`));
-  return entries.find((e) => [e.path, ...(e.pages ?? []).map((p) => p.path), ...(e.under ?? [])].some(at))?.id;
+  return entries.find((e) =>
+    [e.path, ...(e.pages ?? []).map((p) => p.path), ...(e.under ?? [])].some((p) => at(p.split("?", 1)[0] ?? p)),
+  )?.id;
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The Python task on a real Postgres with a sandbox manager in memory (
+//! The sandbox tasks on a real Postgres with a sandbox manager in memory (
 //! `KRISHIV_PLATFORM_TEST_DATABASE_URL`): the id before the call, how each end of a sandbox is recorded, take-overs,
 //! cancels, the timeout and the stop the Reaper asks for.
 
@@ -16,13 +16,13 @@ use krishiv_platform_api::sandboxes::{
 use krishiv_platform_jobs::dispatch::Claim;
 use krishiv_platform_jobs::loops::TaskRunner as _;
 use krishiv_platform_jobs::model::TaskKind;
-use krishiv_platform_jobs::python_task::{
-    Launch, LaunchRequest, PythonRunner, PythonTask, SANDBOX_LOST, SANDBOX_REFUSED, TASK_FAILED,
-    TaskLaunch,
-};
 use krishiv_platform_jobs::reaper::Work;
+use krishiv_platform_jobs::sandbox_task::{
+    Launch, LaunchRequest, SANDBOX_LOST, SANDBOX_REFUSED, SandboxRunner, SandboxTask, TASK_FAILED,
+    TaskLaunch, TaskWork,
+};
 use krishiv_platform_jobs::sql_task::{Left, Timing};
-use krishiv_platform_sandbox_backend::{Profile, SandboxSize};
+use krishiv_platform_sandbox_backend::{Image, Profile, SandboxSize};
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, PlatformId as _, SandboxId};
@@ -199,8 +199,17 @@ impl TaskLaunch for Fake {
                     memory_bytes: 1 << 30,
                     disk_bytes: 1 << 30,
                 },
-                image: None,
-                command: Some(vec!["python".to_owned(), request.file.clone()]),
+                image: match &request.work {
+                    TaskWork::Python { .. } => None,
+                    TaskWork::Container { .. } => Some(Image::Pinned {
+                        reference: "launch.example/other".to_owned(),
+                        digest: format!("sha256:{}", "b".repeat(64)),
+                    }),
+                },
+                command: match &request.work {
+                    TaskWork::Python { file } => Some(vec!["python".to_owned(), file.clone()]),
+                    TaskWork::Container { .. } => Some(vec!["launch-command".to_owned()]),
+                },
                 env: std::collections::BTreeMap::new(),
                 mounts: Vec::new(),
                 secret_files: std::collections::BTreeMap::new(),
@@ -227,7 +236,7 @@ fn timing() -> Timing {
 }
 
 async fn drive(db: &TestDb, fake: &Fake, claim: &Claim) -> Left {
-    PythonTask {
+    SandboxTask {
         executor: executor(db),
         sandboxes: fake,
         launch: fake,
@@ -280,6 +289,38 @@ async fn exit_zero_succeeds_and_the_id_is_stored_before_the_sandbox() -> TestRes
     assert!(created.deadline.is_some());
     assert!(manager.keeps > 0);
     assert_eq!(manager.stops, [(created.id, StopReason::Owner)]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_container_task_runs_its_definitions_image_and_command() -> TestResult {
+    let digest = format!("sha256:{}", "a1".repeat(32));
+    let (db, w) = run(json!([{
+        "key": "a",
+        "kind": "container",
+        "image": format!("registry.example/tool:1.0@{digest}"),
+        "command": ["/bin/tool", "--once"],
+    }]))
+    .await?;
+    let fake = Fake::new(Fate::Ends(End::Exited(0)));
+    let claim = claim_one(&db).await?;
+    assert_eq!(drive(&db, &fake, &claim).await, Left::Ended);
+    assert_eq!(texts(&db, w, ATTEMPTS).await?, ["a 1 succeeded"]);
+    let manager = fake.lock();
+    let [created] = manager.created.as_slice() else {
+        return Err("not one sandbox".into());
+    };
+    assert_eq!(
+        created.image,
+        Some(Image::Pinned {
+            reference: "registry.example/tool:1.0".to_owned(),
+            digest,
+        })
+    );
+    assert_eq!(
+        created.command,
+        Some(vec!["/bin/tool".to_owned(), "--once".to_owned()])
+    );
     Ok(())
 }
 
@@ -425,7 +466,8 @@ async fn the_reapers_stop_says_when_the_sandbox_is_gone() -> TestResult {
     let (db, _) = run(json!([python("a")])).await?;
     let fake = Arc::new(Fake::new(Fate::Runs));
     let claim = claim_one(&db).await?;
-    let runner = PythonRunner::new(
+    let runner = SandboxRunner::new(
+        TaskKind::Python,
         db.store.clone(),
         COPY,
         fake.clone(),
@@ -475,7 +517,8 @@ async fn the_loops_runner_runs_a_python_claim_and_counts_a_lost_lease() -> TestR
             .await?;
         }
         let metrics = Arc::new(Metrics::default());
-        let runner = PythonRunner::new(
+        let runner = SandboxRunner::new(
+            TaskKind::Python,
             db.store.clone(),
             COPY,
             fake.clone(),
@@ -483,15 +526,15 @@ async fn the_loops_runner_runs_a_python_claim_and_counts_a_lost_lease() -> TestR
             metrics.clone(),
         );
         assert_eq!(runner.kind(), TaskKind::Python);
-        assert!(format!("{runner:?}").starts_with("PythonRunner"));
-        let task = PythonTask {
+        assert!(format!("{runner:?}").starts_with("SandboxRunner"));
+        let task = SandboxTask {
             executor: executor(&db),
             sandboxes: &*fake,
             launch: &*fake,
             timing: timing(),
             keep_every: Duration::from_millis(1),
         };
-        assert!(format!("{task:?}").starts_with("PythonTask"));
+        assert!(format!("{task:?}").starts_with("SandboxTask"));
         runner.run(&claim).await;
         let expected = if lost { "a 1 running" } else { "a 1 succeeded" };
         assert_eq!(texts(&db, w, ATTEMPTS).await?, [expected]);

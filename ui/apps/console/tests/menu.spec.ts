@@ -149,6 +149,8 @@ test("? lists the keys, and is a character while a person types", async ({ page 
     "Close a menu or a dialog",
     "Show this list",
   ]);
+  // An arrow is read as a word.
+  await expect(keys.getByRole("definition").nth(2)).toMatchAriaSnapshot(`- definition: Up arrow or Down arrow`);
   // A key is on the row of its action.
   const middles = (role: "term" | "definition") =>
     keys.getByRole(role).evaluateAll((all) =>

@@ -600,6 +600,26 @@ class CauseCount(TypedDict):
     count: Required[int]
 
 
+class CdcSlot(TypedDict):
+    """A replication slot of a source that the platform keeps an eye on."""
+
+    active: NotRequired[Union[bool, None]]
+    checked_at: NotRequired[Union[str, None]]
+    connection_id: Required[str]
+    created_at: Required[str]
+    id: Required[str]
+    last_check_error: NotRequired[Union[str, None]]
+    origin: Required[str]
+    publication: NotRequired[Union[str, None]]
+    retained_wal_bytes: NotRequired[Union[int, None]]
+    safe_wal_size: NotRequired[Union[int, None]]
+    slot_name: Required[str]
+    state: Required[str]
+    wal_bound: NotRequired[Union[int, None]]
+    wal_rate: NotRequired[Union[int, None]]
+    wal_status: NotRequired[Union[str, None]]
+
+
 class Certification(TypedDict):
     """The certification of one object."""
 
@@ -783,6 +803,7 @@ class Compute(TypedDict):
     privileges: Required[list["Privilege"]]
     profile: Required[str]
     queued_queries: NotRequired[Union[int, None]]
+    records_reason: NotRequired[Union[str, None]]
     running_queries: NotRequired[Union[int, None]]
     running_since: NotRequired[Union[str, None]]
     size: Required[str]
@@ -2229,6 +2250,7 @@ class Member(TypedDict):
     id: Required[str]
     name: Required[str]
     principal: Required["PrincipalRef"]
+    through: NotRequired[list["PrincipalRef"]]
 
 
 class MoveAnswer(TypedDict):
@@ -3207,7 +3229,7 @@ class ResourceRef(TypedDict):
     """A resource: its kind and its id."""
 
     id: Required[str]
-    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "connection", "storage credential", "external location", "oidc provider", "grant", "job", "job trigger", "run", "pipeline", "pipeline version", "pipeline run", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "backup", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch", "trust rule", "tag", "tag assignment", "compute policy", "backfill", "tag policy"], str]]
+    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "connection", "replication slot", "storage credential", "external location", "oidc provider", "grant", "job", "job trigger", "run", "pipeline", "pipeline version", "pipeline run", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "backup", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch", "trust rule", "tag", "tag assignment", "compute policy", "backfill", "tag policy"], str]]
 
 
 class RestoreRequest(TypedDict):
@@ -3818,7 +3840,7 @@ class TaskOutput(TypedDict):
     reason: NotRequired[Union[str, None]]
     repair_pass: Required[int]
     row_count: Required[int]
-    rows: NotRequired[Union[list[list[dict[str, Any]]], None]]
+    rows: NotRequired[Union[list[list[Any]], None]]
     state: Required["OutputState"]
     truncated: Required[bool]
 
@@ -4159,6 +4181,12 @@ class VolumeCreate(TypedDict):
     comment: NotRequired[Union[str, None]]
     name: Required[str]
     versions: NotRequired[bool]
+
+
+class WatchCdcSlot(TypedDict):
+    """A slot to watch."""
+
+    slot_name: Required[str]
 
 
 class WebhookChange(TypedDict):
@@ -4550,6 +4578,7 @@ __all__ = [
     "CatalogCreate",
     "CatalogItem",
     "CauseCount",
+    "CdcSlot",
     "Certification",
     "CertificationBody",
     "CertificationPage",
@@ -5032,6 +5061,7 @@ __all__ = [
     "VizTable",
     "VizText",
     "VolumeCreate",
+    "WatchCdcSlot",
     "Webhook",
     "WebhookChange",
     "WebhookDelivery",
@@ -5260,6 +5290,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_branches": ("GET", "/api/v1/w/{ws}/branches"),
     "list_budgets": ("GET", "/api/v1/w/{ws}/budgets"),
     "list_catalogs": ("GET", "/api/v1/w/{ws}/catalogs"),
+    "list_cdc_slots": ("GET", "/api/v1/w/{ws}/cdc/slots"),
     "list_certifications": ("GET", "/api/v1/w/{ws}/certifications"),
     "list_compute_auto_decisions": ("GET", "/api/v1/w/{ws}/computes/{compute}/decisions"),
     "list_compute_events": ("GET", "/api/v1/w/{ws}/computes/{compute}/events"),
@@ -5413,6 +5444,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "undrop_object": ("POST", "/api/v1/w/{ws}/objects/{id}:undrop"),
     "undrop_schema": ("POST", "/api/v1/w/{ws}/schemas/{sch}:undrop"),
     "unmute_table_stats": ("DELETE", "/api/v1/w/{ws}/tables/{id}/stats/mute"),
+    "unwatch_cdc_slot": ("DELETE", "/api/v1/w/{ws}/connections/{con}/slots/{slot}"),
     "update_agent": ("PATCH", "/api/v1/org/agents/{agent}"),
     "update_agent_limits": ("PUT", "/api/v1/w/{ws}/agents/{agent}/limits"),
     "update_agent_settings": ("PUT", "/api/v1/w/{ws}/settings/agents"),
@@ -5441,5 +5473,6 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "update_webhook": ("PATCH", "/api/v1/w/{ws}/webhooks/{webhook}"),
     "update_workspace": ("PATCH", "/api/v1/org/workspaces/{ws}"),
     "validate_pipeline": ("POST", "/api/v1/w/{ws}/pipelines/{pipeline}:validate"),
+    "watch_cdc_slot": ("POST", "/api/v1/w/{ws}/connections/{con}/slots"),
     "withdraw_proposal": ("POST", "/api/v1/w/{ws}/proposals/{proposal}:withdraw"),
 }

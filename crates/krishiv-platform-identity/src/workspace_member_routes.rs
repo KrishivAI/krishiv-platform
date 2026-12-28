@@ -36,7 +36,7 @@ use crate::own::{Context, ListQuery, may_change, next_token, paging, signed};
 use crate::picker::{self, Scope};
 use crate::routes::{AuthApi, commit, internal, store_failure};
 use crate::workspace::{
-    MEMBER_ADD, MEMBER_KINDS, MEMBER_REMOVE, MEMBERS, PRINCIPALS, PrincipalChoices,
+    MEMBER_ADD, MEMBER_INCLUDES, MEMBER_KINDS, MEMBER_REMOVE, MEMBERS, PRINCIPALS, PrincipalChoices,
 };
 use crate::workspace_member::{self, Filter, Refused};
 
@@ -75,6 +75,7 @@ where
 struct MembersQuery {
     q: Option<String>,
     kind: Option<String>,
+    include: Option<String>,
     page_size: Option<u32>,
     page_token: Option<PageToken>,
 }
@@ -105,6 +106,21 @@ fn known_kind(kind: Option<&str>) -> Result<(), HttpError> {
         "The list has no such kind of member.",
         vec![FieldProblem {
             field: "kind".to_owned(),
+            problem,
+        }],
+    )))
+}
+
+/// Refuses an `include` the route table does not list.
+fn known_include(include: Option<&str>) -> Result<(), HttpError> {
+    if include.is_none_or(|include| MEMBER_INCLUDES.contains(&include)) {
+        return Ok(());
+    }
+    let problem = format!("One of: {}.", MEMBER_INCLUDES.join(", "));
+    Err(HttpError(ApiError::invalid_fields(
+        "The list has nothing of that name to include.",
+        vec![FieldProblem {
+            field: "include".to_owned(),
             problem,
         }],
     )))
@@ -294,6 +310,7 @@ async fn list(
     let Path(ws) = path.map_err(|_| HttpError(ApiError::not_found()))?;
     let workspace = workspace_of(&ws)?;
     known_kind(query.kind.as_deref())?;
+    known_include(query.include.as_deref())?;
     searchable(query.q.as_deref())?;
     let wanted = ListQuery {
         page_size: query.page_size,
@@ -304,6 +321,7 @@ async fn list(
     let filter = Filter {
         q: query.q.as_deref(),
         kind: query.kind.as_deref(),
+        through_teams: query.include.is_some(),
     };
     let mut tx = api
         .store()

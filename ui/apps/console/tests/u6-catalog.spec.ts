@@ -27,7 +27,7 @@ import { LINEAGE_PATH, lineagePage, NARROW } from "./stubs-lineage";
 
 pageGates([
   // The catalog: the explorer, a schema's objects, a table, a volume's files, and what was dropped.
-  { path: "/w/acme/catalog", ready: "Catalog", controls: 21 },
+  { path: "/w/acme/catalog", ready: "Catalog", controls: 23 },
   {
     path: "/w/acme/catalog/main/sales",
     ready: "sales",

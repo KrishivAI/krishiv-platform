@@ -783,7 +783,7 @@ async fn minio_an_upload_s_later_calls_need_its_path() -> TestResult {
     assert_eq!(done.status, StatusCode::OK, "{}", done.body);
 
     // Under its own folder, an abort takes the new file's row away: a repeat with its key is answered as before,
-    // another key finds no upload.
+    // another key finds the upload ended.
     let own = started(&folder, &v, "k5", &plan("in/new", &bodies)).await?;
     let abort = json!({"handle": own.handle});
     for replayed in [false, true] {
@@ -792,6 +792,7 @@ async fn minio_an_upload_s_later_calls_need_its_path() -> TestResult {
         assert_eq!(got.replayed, replayed);
     }
     let other = post(&folder, &v, "abort", "k7", &abort).await?;
-    assert_eq!(other.status, StatusCode::NOT_FOUND, "{}", other.body);
+    assert_eq!(other.status, StatusCode::CONFLICT, "{}", other.body);
+    assert!(!other.replayed);
     Ok(())
 }
