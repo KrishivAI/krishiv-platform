@@ -2,7 +2,6 @@
 // Copyright 2026 Krishiv AI
 // The pictures of the jobs and run pages: see `page-pictures.ts`.
 import { COMPARE_PAGE, NOW } from "./stubs";
-import { ACCESS } from "./stubs-pipelines";
 import { pagePictures } from "./page-pictures";
 
 pagePictures([
@@ -17,17 +16,6 @@ pagePictures([
     ready: "orders_daily",
     at: NOW,
     reads: ["/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/fires/preview"],
-  },
-  {
-    name: "pipeline-permissions",
-    path: "/w/acme/pipelines/pl_orders?tab=permissions",
-    ready: "orders_daily",
-    at: NOW,
-    // The tab shows only to who may change the access.
-    overrides: {
-      "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access:explain": { json: { allowed: true, chain: [] } },
-      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants": { json: ACCESS },
-    },
   },
   {
     name: "pipeline-dataset",

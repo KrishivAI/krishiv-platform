@@ -9,7 +9,6 @@ register("pipelines-flow", { "en-XA": () => import("./pipelines-flow.en-XA.json"
 export const tabGraph = (): string => msg("pipelines-flow", "tabGraph", "Graph");
 export const tabEvents = (): string => msg("pipelines-flow", "tabEvents", "Events");
 export const tabSchedule = (): string => msg("pipelines-flow", "tabSchedule", "Schedule");
-export const tabPermissions = (): string => msg("pipelines-flow", "tabPermissions", "Permissions");
 export const tabDatasets = (): string => msg("pipelines-flow", "tabDatasets", "Datasets");
 export const runViews = (): string => msg("pipelines-flow", "runViews", "Views of this run");
 export const graphLabel = (): string => msg("pipelines-flow", "graphLabel", "Datasets of this pipeline and what they read");

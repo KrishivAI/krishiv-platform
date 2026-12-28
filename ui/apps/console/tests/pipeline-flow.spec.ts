@@ -4,11 +4,10 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { NOW, stubApi, type Overrides } from "./stubs";
-import { ACCESS, EVENTS, GRAPH, ORDERS, PIPELINES, TRIGGERS } from "./stubs-pipelines";
+import { EVENTS, GRAPH, ORDERS, PIPELINES, TRIGGERS } from "./stubs-pipelines";
 
 const PAGE = "/w/acme/pipelines/pl_orders";
 const ONE = `${PIPELINES}/pl_orders`;
-const EXPLAIN = "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access:explain";
 
 async function open(page: Page, path: string, overrides: Overrides = {}) {
   await page.clock.setFixedTime(new Date(NOW));
@@ -169,26 +168,6 @@ test.describe("the schedule of a pipeline", () => {
     await expect(page.getByText("A project manages this pipeline. Change its schedule in the project.")).toBeVisible();
     await expect(page.getByText("At most 2 hours behind")).toBeVisible();
     await expect(form(page)).toHaveCount(0);
-  });
-});
-
-test.describe("the permissions of a pipeline", () => {
-  test("are a tab for those who may change them", async ({ page }) => {
-    await open(page, `${PAGE}?tab=permissions`, {
-      [EXPLAIN]: { json: { allowed: true, chain: [] } },
-      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants": { json: ACCESS },
-    });
-    await expect(page.getByRole("combobox", { name: /data-eng/ })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Permissions", exact: true })).toHaveAttribute("aria-current", "page");
-    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
-  });
-
-  test("are not there for others", async ({ page }) => {
-    await open(page, PAGE, { [EXPLAIN]: { json: { allowed: false, chain: [] } } });
-    await expect(
-      page.getByRole("navigation", { name: "Views of the pipeline" }).getByRole("link", { name: "Settings" }),
-    ).toBeVisible();
-    await expect(page.getByRole("link", { name: "Permissions", exact: true })).toHaveCount(0);
   });
 });
 

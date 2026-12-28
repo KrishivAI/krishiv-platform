@@ -225,21 +225,6 @@ export const EVENTS: Schemas["PipelineEvent"][] = [
   event("run_3", 1, "2026-11-28T06:12:00Z", "queued"),
 ];
 
-/** Who may do what with a pipeline: its owner, a team by name, and a team by the workspace. */
-export const ACCESS = {
-  owner: { kind: "person", id: "usr_asha", name: "Asha Rao" },
-  items: [
-    { grantee: { kind: "team", id: "tm_eng", name: "data-eng" }, verb: "READ", kind: "", source: "direct" },
-    {
-      grantee: { kind: "team", id: "tm_analytics", name: "analytics" },
-      verb: "READ",
-      kind: "",
-      source: { inherited_from: "workspace/ws_01jde6x3rgf8xsrbaebxn7q37a" },
-    },
-  ],
-  warnings: [],
-};
-
 export const TRIGGERS: Schemas["PipelineTriggers"] = {
   triggers: [
     {

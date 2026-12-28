@@ -11,7 +11,6 @@ const LIST = "/w/acme/pipelines";
 const PAGE = `${LIST}/pl_orders`;
 const EDIT = `${PAGE}/edit`;
 const ONE = `${PIPELINES}/pl_orders`;
-const EXPLAIN = "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access:explain";
 
 async function open(page: Page, path: string, overrides: Overrides = {}) {
   await page.clock.setFixedTime(new Date(NOW));
@@ -216,14 +215,13 @@ test.describe("a pipeline", () => {
     ["a dataset", `${PAGE}?dataset=main.sales.orders_by_day`],
     ["the runs", `${PAGE}?tab=runs`],
     ["the schedule", `${PAGE}?tab=schedule`],
-    ["the permissions", `${PAGE}?tab=permissions`],
     ["the versions", `${PAGE}?tab=versions`],
     ["a version", `${PAGE}?version=3`],
     ["the settings", `${PAGE}?tab=settings`],
     ["a managed one", `${LIST}/pl_devices`],
   ] as const) {
     test(`${what}: fits every size`, async ({ page }) => {
-      await open(page, path, { [EXPLAIN]: { json: { allowed: true, chain: [] } } });
+      await open(page, path);
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
       // The panel of a dataset lies over the page below 1600 px, so it is measured by itself.
       await fitsEverywhere(page, page.getByRole(path.includes("dataset=") ? "dialog" : "main"));

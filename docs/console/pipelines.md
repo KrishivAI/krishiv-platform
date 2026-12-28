@@ -159,5 +159,4 @@ The owner of a pipeline may do all of this. Anyone else needs a privilege on it:
 | Run it, stop its runs, pause and resume it, change its schedule | `WRITE` |
 | Deploy, delete or restore it | `MANAGE` |
 
-The **Permissions** tab shows who has which privilege and lets you change it. Only those who may manage the pipeline see
-the tab. What each privilege holds is in the [access reference](../reference/identity/access.md).
+What each privilege holds is in the [access reference](../reference/identity/access.md).

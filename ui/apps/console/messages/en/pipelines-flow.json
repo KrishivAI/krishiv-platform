@@ -2,7 +2,6 @@
   "tabGraph": "Graph",
   "tabEvents": "Events",
   "tabSchedule": "Schedule",
-  "tabPermissions": "Permissions",
   "tabDatasets": "Datasets",
   "runViews": "Views of this run",
   "graphLabel": "Datasets of this pipeline and what they read",

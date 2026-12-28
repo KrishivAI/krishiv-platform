@@ -9,7 +9,6 @@
   import { createInfiniteQuery, createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
   import { retryKey } from "#lib/api/retry-key.ts";
-  import { managesQuery } from "#lib/access/manages.ts";
   import { badgeClass } from "#lib/computes/badge.ts";
   import { heldText } from "#lib/pipelines/flow-text.ts";
   import { going, type PipelineRun } from "#lib/pipelines/runs.ts";
@@ -73,14 +72,12 @@
   const triggers = createQuery(() => ({ ...triggersQuery(ws, id), enabled: deployed }));
   const next = $derived(nextRun(triggers.data?.triggers ?? []));
   const byLag = $derived(triggers.data?.triggers.some((t) => t.trigger.kind === "target_lag") === true);
-  const manages = createQuery(() => ({ ...managesQuery(ws, `pipeline/${id}`), retry: false }));
 
   const views = $derived([
     ...(deployed ? [{ id: "graph" as const, label: flow.tabGraph() }] : []),
     { id: "runs" as const, label: runText.tabRuns() },
     { id: "versions" as const, label: m.tabVersions() },
     { id: "schedule" as const, label: flow.tabSchedule() },
-    ...(manages.data === true ? [{ id: "permissions" as const, label: flow.tabPermissions() }] : []),
     { id: "settings" as const, label: m.tabSettings() },
   ]);
   const firstTab = $derived(deployed ? "graph" : "runs");
@@ -88,9 +85,7 @@
   const tab = $derived.by(() => {
     // An address with a version and no tab is that version's.
     if (shown !== null && !page.url.searchParams.has("tab")) return "versions";
-    // Asked for before it is known whether the reader may see it: the tab waits instead of showing another one.
-    const waits = manages.isPending ? (["permissions"] as const) : [];
-    return openTab(page.url, [firstTab, ...views.map((v) => v.id), ...waits]);
+    return openTab(page.url, [firstTab, ...views.map((v) => v.id)]);
   });
 
   const lastRun = createQuery(() => ({
@@ -288,17 +283,6 @@
           {/snippet}
         </Lazy>
       {/key}
-    {:else if tab === "permissions"}
-      {#if manages.data}
-        <Lazy load={() => import("#lib/share/SharePanel.svelte")} loading={Loading}>
-          {#snippet children(SharePanel)}
-            <h2 class="sr-only">{flow.tabPermissions()}</h2>
-            <div class="pp-access"><SharePanel {ws} object="pipeline/{id}" name={p.name} /></div>
-          {/snippet}
-        </Lazy>
-      {:else}
-        <Loading />
-      {/if}
     {:else if tab === "runs"}
       <Runs {ws} pipeline={id} me={me.data?.id} undeployed={never} />
     {:else if shown !== null}
@@ -327,9 +311,6 @@
 </div>
 
 <style>
-  .pp-access {
-    max-width: 720px;
-  }
   .pp-about {
     max-width: 72ch;
     margin-bottom: var(--space-4);
