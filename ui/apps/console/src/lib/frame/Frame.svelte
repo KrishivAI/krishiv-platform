@@ -6,8 +6,9 @@
      workspace the menu and "+ New" come from the capability report (an entry is absent without the right); under
      `/me` the menu is the person's own, there is no "+ New" and `back` is the way back to the workspace. The palette goes to pages and runs commands. An Admin page (`/org`, whose layout
      answers anyone but an organization administrator, and the workspace's own) loads its menu and header when it opens
-     (`admin-area.ts`): "Admin" and the way back to the workspace in place of the workspace's name, and no search or
-     palette. The page itself does not wait for them.
+     (`admin-area.ts`): "Admin" and the way back to the workspace in place of the workspace's name. The search and
+     the palette stay, except in an organization's area that is apart from its workspaces. The page itself does not
+     wait for them.
      The trial line comes with the cloud edition; the compute picker (workspace only) is UI1-7's (UI-D,
      `#lib/computes/ComputePicker.svelte`). -->
 <script lang="ts">
@@ -123,13 +124,13 @@
       : undefined,
   );
   const inAdmin = $derived(area.kind === "org" || adminEntries !== undefined);
+  // The workspace's own menu, which the palette has on its Admin pages too.
+  const pages = $derived(shownMenu(ids, undefined, installation));
+  // The organization's area has no palette, unless it is the only workspace's too.
+  const hasPalette = $derived(area.kind !== "org" || only !== undefined);
   // The menu's entries and the path they are under.
   const nav = $derived.by((): { root: string; entries: readonly MenuEntry[] } => {
-    if (ws !== undefined)
-      return {
-        root: workspaceBase(ws),
-        entries: adminEntries ?? shownMenu(ids, undefined, installation),
-      };
+    if (ws !== undefined) return { root: workspaceBase(ws), entries: adminEntries ?? pages };
     if (area.kind === "org") return { root: "/org", entries: adminEntries ?? [] };
     return { root: "/me", entries: ME_MENU };
   });
@@ -213,7 +214,7 @@
       navOpen = false;
       menuButton?.focus();
     }
-    if (inAdmin) return; // The Admin area: no palette there.
+    if (!hasPalette) return;
     const command = e.ctrlKey || e.metaKey;
     if (command && e.key.toLowerCase() === "k") {
       e.preventDefault();
@@ -276,7 +277,7 @@
         {@render back?.()}
       {/if}
     </div>
-    {#if !inAdmin}
+    {#if hasPalette}
       <button class="k-search" aria-label={m.commandsPlaceholder()} onclick={() => (paletteOpen = true)}>
         <Icon name="search" small /><span class="ph">{m.commandsPlaceholder()}</span><kbd>/</kbd>
       </button>
@@ -299,7 +300,7 @@
       {#snippet items(close)}{@render entries(help, {
           ws,
           base,
-          inAdmin,
+          hasPalette,
           close,
           search: () => (paletteOpen = true),
         })}{/snippet}
@@ -386,18 +387,18 @@
         </div>
       </div>
     {/if}
-    {#if !inAdmin && paletteSeen}
+    {#if hasPalette && paletteSeen}
       <!-- Loaded when first opened, so the frame does not carry it; in the page, where its failure to load is read. -->
       <div class={{ "k-page": paletteFailed }}>
         <Lazy load={palette}>
           {#snippet children(Palette)}
             <Palette
-              menu={flatPages(nav.entries)}
+              menu={flatPages(adminWs === undefined ? nav.entries : pages)}
               {kinds}
-              {label}
+              label={menuLabel}
               {signOutFailed}
-              {base}
-              {ws}
+              base={adminWs === undefined ? base : consolePath(workspaceBase(adminWs))}
+              ws={adminWs}
               me={me.data?.id}
               {client}
               go={(path) => void openPath(path, goto)}

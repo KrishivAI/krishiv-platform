@@ -6,7 +6,7 @@ import { CAPABILITIES, onboarding } from "./stubs";
 import { pageGates } from "./page-gates";
 
 pageGates([
-  { path: "/w/acme", ready: "Good afternoon, Asha", controls: 20 },
+  { path: "/w/acme", ready: "Good afternoon, Asha", controls: 19 },
   // First run: three steps left, each with its name as a button, the first one open with the MCP commands; help and a menu in the head.
   ...(ONBOARDING_SERVED
     ? [

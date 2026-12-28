@@ -11,14 +11,14 @@
   let {
     ws,
     base,
-    inAdmin,
+    hasPalette,
     close,
     search,
   }: {
     ws: string | undefined;
     base: string;
-    /** The Admin area has no palette. */
-    inAdmin: boolean;
+    /** The organization's own area has no palette. */
+    hasPalette: boolean;
     close: () => void;
     /** Opens the palette. */
     search: () => void;
@@ -33,7 +33,7 @@
 {#if ONBOARDING_SERVED && ws !== undefined}
   <a role="menuitem" href={`${base}/onboarding`} onclick={close}>{m.helpSetup()}</a>
 {/if}
-{#if !inAdmin}
+{#if hasPalette}
   <button
     role="menuitem"
     onclick={() => {
