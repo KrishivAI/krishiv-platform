@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The audit trail, the query history and alert rules.
+//! The audit trail, the query history, alert rules and lineage.
 
 use super::Class;
 
@@ -67,5 +67,13 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
         Class::NotServed(
             "records, the audit search (platformd's `mount_audit`): this suite does not mount it yet",
         ),
+    ),
+    (
+        "/api/v1/w/{ws}/lineage/graph",
+        Class::NotInSuite("lineage: `lineage_graph.rs` has its own two-organization test"),
+    ),
+    (
+        "/api/v1/w/{ws}/lineage/impact",
+        Class::NotInSuite("lineage: `lineage_graph.rs` has its own two-organization test"),
     ),
 ];
