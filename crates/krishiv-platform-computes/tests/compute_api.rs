@@ -44,7 +44,9 @@ use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::clock::SystemClock;
-use krishiv_platform_types::{ApiError, ComputeId, OperationId, PersonId, PlatformId, WorkspaceId};
+use krishiv_platform_types::{
+    ApiError, ComputeId, OperationId, PersonId, PlatformId, ReportTokenId, WorkspaceId,
+};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -4705,6 +4707,30 @@ async fn report_tokens_are_made_listed_and_revoked() -> TestResult {
         !serde_json::to_string(&all)?.contains(secret),
         "no record has the text"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_live_report_token_is_listed_before_any_number_of_newer_expired_ones() -> TestResult {
+    let w = World::new().await?;
+    let id = registered(&w, "ext", 'x').await?;
+    let live = Uuid::from_u128(1);
+    // 0 is the live token, the oldest; 1..=100 are newer, a full list of them, and expired.
+    w.exec(
+        "INSERT INTO compute_report_tokens (org_id, workspace_id, compute_id, id, token_hash, created_by, created_at, \
+         expires_at) \
+         SELECT $1, $2, $3, lpad(to_hex(i + 1), 32, '0')::uuid, sha256(convert_to(i::text, 'UTF8')), $3, \
+                now() - interval '2 days' + i * interval '1 second', \
+                CASE WHEN i > 0 THEN now() - interval '1 hour' END \
+         FROM generate_series(0, 100) AS i",
+        id,
+    )
+    .await?;
+    let (status, _, listed) = w.read(&format!("{}/ext/report-tokens", w.base())).await?;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    let items = listed["items"].as_array().ok_or("the items")?;
+    assert_eq!(items.len(), 100);
+    assert_eq!(items[0]["id"], ReportTokenId::from_uuid(live).to_string());
     Ok(())
 }
 
