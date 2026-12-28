@@ -19,6 +19,7 @@
   import Facts from "#lib/ui/Facts.svelte";
   import Tabs from "#lib/ui/Tabs.svelte";
   import { openTab } from "#lib/ui/tabs.ts";
+  import { addressName } from "./address.ts";
   import { kindName } from "./kindnames.ts";
   import { catalogQuery, schemaQuery } from "./objects.ts";
   import { objectsQuery, ownerQuery, ownerText, schemasQuery } from "./queries.ts";
@@ -104,7 +105,7 @@
   {#if tab === "grants"}
     <Lazy load={accessTab} loading={Loading}>
       {#snippet children(AccessTab)}
-        <AccessTab {ws} object="{kind}/{id}" name={parts.join(".")} />
+        <AccessTab {ws} object="{kind}/{id}" name={addressName(parts) ?? ""} />
       {/snippet}
     </Lazy>
   {:else if list.isPending}

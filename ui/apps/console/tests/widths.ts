@@ -25,7 +25,7 @@ function partProblems(part: Locator): Promise<string[]> {
     const out: string[] = [];
     const wide = document.documentElement;
     if (wide.scrollWidth > wide.clientWidth) out.push(`scrolls sideways: ${wide.scrollWidth} > ${wide.clientWidth}`);
-    const texts: { el: Element; r: DOMRect; left: number; right: number }[] = [];
+    const texts: { el: Element; r: DOMRect; row: Element | null | undefined; seen: DOMRect }[] = [];
     // A long form's buttons stay at the bottom of the window and the form scrolls under them (FormPage): not a fault.
     // At the end of the page the bar ends with its form, and lies over nothing.
     const pinned = (el: Element) => {
@@ -61,18 +61,21 @@ function partProblems(part: Locator): Promise<string[]> {
         out.push(`clipped: ${name}`);
       if ([...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim())) {
         // A tab that its row has scrolled out of sight lies over nothing.
+        // Two tabs of one row can be scrolled into sight together, so they are compared as they are laid out.
         const row = strip?.getBoundingClientRect();
         const left = Math.max(r.left, row?.left ?? r.left);
         const right = Math.min(r.right, row?.right ?? r.right);
-        if (left >= right) continue;
+        const seen = new DOMRect(left, r.top, Math.max(0, right - left), r.height);
         for (const t of texts) {
           if (t.el.contains(el) || pinned(t.el) !== pinned(el)) continue;
-          if (t.left >= right - 0.5 || left >= t.right - 0.5) continue;
+          const sameRow = strip && t.row === strip;
+          const [p, q] = sameRow ? [t.r, r] : [t.seen, seen];
+          if (!p.width || !q.width || p.left >= q.right - 0.5 || q.left >= p.right - 0.5) continue;
           const [a, b] = [shown(t.el, t.r, el), shown(el, r, t.el)];
           if (Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5)
             out.push(`overlap: "${t.el.textContent?.trim().slice(0, 30)}" / ${name}`);
         }
-        texts.push({ el, r, left, right });
+        texts.push({ el, r, row: strip, seen });
       }
     }
     return out;
