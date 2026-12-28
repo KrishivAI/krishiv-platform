@@ -115,6 +115,9 @@ enum As<'a> {
     Token(&'a str),
 }
 
+/// The denied records that one principal writes in a minute, over all objects; the next refusals are only counted.
+const DENIED_A_MINUTE: usize = 100;
+
 /// The served operations that record and need a caller, by their id.
 fn operations() -> BTreeMap<&'static str, &'static RouteEntry> {
     public_entries()
@@ -285,25 +288,26 @@ impl World {
         Ok((ravi, his?))
     }
 
-    /// The text of a read-only token of Mira, a second admin of the organization and of the workspace. A refused change
-    /// is refused by the token's scope, whoever holds it; a second holder keeps each one's refusals of a minute under
-    /// the cap of denied records a principal writes.
-    async fn second_reader(&mut self) -> Result<String, Box<dyn Error>> {
-        let mira = Uuid::now_v7();
+    /// The text of a read-only token of `name`, one more admin of the organization and of the workspace. A refused
+    /// change is refused by the token's scope, whoever holds it; more holders keep each one's refusals of a minute
+    /// within [`DENIED_A_MINUTE`].
+    async fn reader(&mut self, name: &str) -> Result<String, Box<dyn Error>> {
+        let reader = Uuid::now_v7();
         let mut tx = self.db.store.organization(self.org).await?;
         sqlx::query(
             "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key, state) \
-             VALUES ($1, $2, 'person', 'Mira', 'mira', 'mira@example.com', 'mira@example.com', 'active')",
+             VALUES ($1, $2, 'person', $3, $3, $3 || '@example.com', $3 || '@example.com', 'active')",
         )
         .bind(self.org)
-        .bind(mira)
+        .bind(reader)
+        .bind(name)
         .execute(&mut *tx)
         .await?;
         sqlx::query(
             "INSERT INTO org_role_bindings (org_id, principal_id, role, bound_by) VALUES ($1, $2, 'org_admin', $3)",
         )
         .bind(self.org)
-        .bind(mira)
+        .bind(reader)
         .bind(self.person)
         .execute(&mut *tx)
         .await?;
@@ -314,7 +318,7 @@ impl World {
         )
         .bind(self.org)
         .bind(self.ws)
-        .bind(mira)
+        .bind(reader)
         .bind(self.person)
         .execute(&mut *tx)
         .await?;
@@ -324,15 +328,15 @@ impl World {
         )
         .bind(self.org)
         .bind(self.ws)
-        .bind(mira)
+        .bind(reader)
         .bind(self.person)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
-        let asha = std::mem::replace(&mut self.person, mira);
-        let hers = self.token(TokenScope::Read).await;
+        let asha = std::mem::replace(&mut self.person, reader);
+        let text = self.token(TokenScope::Read).await;
         self.person = asha;
-        hers
+        text
     }
 
     /// The text of a new full session.
@@ -471,10 +475,15 @@ async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> Tes
     let mut w = World::new().await?;
     // A token that may only read is refused every change but a statement, which it runs in a session that only reads
     // and may cancel; a statement and an audited read are refused to who has no role.
-    let readers = [w.token(TokenScope::Read).await?, w.second_reader().await?];
+    let operations = operations();
+    let mut readers = vec![w.token(TokenScope::Read).await?];
+    while readers.len() * DENIED_A_MINUTE < operations.len() {
+        let name = format!("reader{}", readers.len());
+        readers.push(w.reader(&name).await?);
+    }
     let (_, his) = w.ravi().await?;
     let mut wrong = Vec::new();
-    for (n, (operation, entry)) in operations().into_iter().enumerate() {
+    for (n, (operation, entry)) in operations.into_iter().enumerate() {
         // A read token may read a file, so this caller is not refused it.
         if operation == "read_file" {
             continue;

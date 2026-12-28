@@ -5,6 +5,7 @@
 //! an event, an audit record or a log line of this crate.
 
 pub mod housekeeping;
+pub mod internal;
 pub mod kernels;
 pub mod presence;
 pub mod routes;

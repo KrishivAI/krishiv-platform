@@ -3,6 +3,7 @@
 <!-- One run of a pipeline, `/w/{ws}/pipelines/{id}/runs/{run}`: its state, what went wrong and each of its datasets.
      Stop while it is under way, Run again afterwards. The run is read again while it is under way. -->
 <script lang="ts">
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import { tick } from "svelte";
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
@@ -119,7 +120,7 @@
 </script>
 
 <svelte:head>
-  <title>{title} · {pipeline.data?.name ?? l.title()} · {ws} · {frame.productName()}</title>
+  <title>{title} · {pipeline.data?.name ?? l.title()} · {inWorkspace(ws)}{frame.productName()}</title>
 </svelte:head>
 
 {#snippet badge()}

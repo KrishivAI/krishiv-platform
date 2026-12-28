@@ -197,6 +197,8 @@ text_enum! {
         Python => "python",
         /// An expression the control plane decides; tasks after it branch on the result with `when`. No executor.
         Condition => "condition",
+        /// Batch loads from a connection into tables.
+        Ingest => "ingest",
         /// A run of another job of the workspace, which the task waits for ([`crate::run_job_task`]).
         RunJob => "run_job",
         /// A nested task run once per item of a list.

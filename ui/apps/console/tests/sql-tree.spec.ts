@@ -26,7 +26,7 @@ test("a failed catalog read shows its text, Try again and the whole support id",
   await expect(row.getByRole("button").first()).toHaveText("Try again");
   const text = row.getByText(id);
   await expect(text).toBeVisible();
-  await fitsEverywhere(page, row);
+  await fitsEverywhere(page, row, { from: 1024 });
   await page.setViewportSize({ width: 1440, height: 900 });
   const pane = await row.boundingBox();
   const retry = await row.getByRole("button").first().boundingBox();
@@ -40,7 +40,74 @@ test("without a catalog the tree says who to ask", async ({ page }) => {
   await open(page, {}, { [`GET ${WS}/catalogs`]: { json: { items: [] } } });
   const note = page.locator(".k-tree-note");
   await expect(note).toHaveText("No catalogs are shared with you. Ask your admin for access.");
-  await fitsEverywhere(page, note);
+  await fitsEverywhere(page, note, { from: 1024 });
+});
+
+test("under 1024 px the catalog is a drawer: it opens from its button, and Insert closes it", async ({ page }) => {
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await open(page);
+  const button = page.getByRole("button", { name: "Catalog", exact: true });
+  const drawer = page.getByRole("dialog", { name: "Catalog" });
+  // It never opens by itself.
+  await expect(button).toBeVisible();
+  await expect(drawer).toHaveCount(0);
+  await expect(page.getByRole("tree")).toHaveCount(0);
+
+  await button.click();
+  await expect(drawer.getByRole("tree")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(drawer).toHaveCount(0);
+  await expect(button).toBeFocused();
+
+  await typeSql(page, "SELECT * FROM ");
+  await button.click();
+  const row = (name: string) => drawer.locator(".k-tree-item").filter({ has: page.getByText(name, { exact: true }) });
+  await row("main").click();
+  await drawer.getByRole("button", { name: "Insert main" }).click();
+  await expect(drawer).toHaveCount(0);
+  const editor = page.getByRole("textbox", { name: "SQL statement" });
+  await expect(editor).toContainText("SELECT * FROM main");
+  await expect(editor).toBeFocused();
+
+  // A window made wide again shows the side in its place.
+  await button.click();
+  await expect(drawer).toBeVisible();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(drawer).toHaveCount(0);
+  await expect(page.getByRole("complementary", { name: "Catalog" })).toBeVisible();
+});
+
+test("Share the query says what the other person gets, then copies the text", async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await open(page);
+  await typeSql(page, "SELECT 42 AS answer");
+  await page.getByRole("button", { name: "More actions: New query" }).click();
+  // A new query has no file a job could take.
+  await expect(page.getByRole("menuitem", { name: "Schedule" })).toHaveCount(0);
+  await page.getByRole("menuitem", { name: "Share the query" }).click();
+  const dialog = page.getByRole("dialog", { name: "Share the query" });
+  await expect(dialog).toContainText("not your result. They run it with their own access");
+  await expect(dialog.getByRole("textbox", { name: "The query they get" })).toHaveValue("SELECT 42 AS answer");
+  await fitsEverywhere(page, dialog, { modal: true });
+  await dialog.getByRole("button", { name: "Copy the query" }).click();
+  await expect(dialog.getByRole("status")).toHaveText("Copied. Paste it in a message.");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("SELECT 42 AS answer");
+});
+
+test("a browser that refuses to copy says so and leaves the text to copy by hand", async ({ page }) => {
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: () => Promise.reject(new Error("refused")) },
+    }),
+  );
+  await open(page);
+  await page.getByRole("button", { name: "More actions: New query" }).click();
+  await page.getByRole("menuitem", { name: "Share the query" }).click();
+  const dialog = page.getByRole("dialog", { name: "Share the query" });
+  await dialog.getByRole("button", { name: "Copy the query" }).click();
+  await expect(dialog.getByRole("status")).toHaveText("Copying did not work. Select the text above and copy it.");
+  await expect(dialog.getByRole("textbox", { name: "The query they get" })).toBeVisible();
 });
 
 test("the tree names kinds in words, explains a masked column, and Insert puts a name in the query", async ({
@@ -83,7 +150,7 @@ test("the tree names kinds in words, explains a masked column, and Insert puts a
   await row("daily").click();
   const insert = tree.getByRole("button", { name: "Insert daily" });
   await expect(tree.getByRole("button", { name: /^Insert / })).toHaveCount(1);
-  await fitsEverywhere(page, row("daily"));
+  await fitsEverywhere(page, row("daily"), { from: 1024 });
   await page.setViewportSize({ width: 1440, height: 900 });
   const editor = page.getByRole("textbox", { name: "SQL statement" });
   await typeSql(page, "SELECT * FROM ");

@@ -7,7 +7,7 @@ import { msg, plural, register } from "../runtime.svelte";
 register("settings", { "en-XA": () => import("./settings.en-XA.json") });
 
 export const title = (): string => msg("settings", "title", "Settings");
-export const lead = (values: { ws: string | number }): string => msg("settings", "lead", "How {ws} works for everyone in it.", values);
+export const lead = (): string => msg("settings", "lead", "How this workspace works for everyone in it.");
 export const help = (): string => msg("settings", "help", "Only workspace admins see this page. A change applies to everyone in the workspace.");
 export const openSecrets = (): string => msg("settings", "openSecrets", "Secrets");
 export const openTags = (): string => msg("settings", "openTags", "Tags");

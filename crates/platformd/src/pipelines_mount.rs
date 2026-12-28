@@ -6,12 +6,14 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use jiff::Timestamp;
 use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_api::Caller;
 use krishiv_platform_api::lineage::NoCopies;
 use krishiv_platform_computes::compute_api::MemberAdmin;
+use krishiv_platform_jobs::cron::Schedule;
 use krishiv_platform_pipelines::Pipelines;
-use krishiv_platform_pipelines::seams::{SeamFuture, Storage};
+use krishiv_platform_pipelines::seams::{Calendar, SeamFuture, Storage};
 use krishiv_platform_pipelines::storage::StorageUri;
 use krishiv_platform_records::lineage::Lineage;
 use krishiv_platform_store::{Store, TenantTx};
@@ -26,6 +28,9 @@ use crate::serve::log;
 
 /// How long the sweep waits between two looks.
 const SWEEP_EVERY: Duration = Duration::from_mins(1);
+
+/// How long the pass over the triggers waits between two looks.
+const TRIGGERS_EVERY: Duration = Duration::from_secs(15);
 
 /// How long a deploy may stand still before the sweep takes it up. One that runs holds its lock, whatever its age.
 const DEPLOY_IDLE: Duration = Duration::from_mins(2);
@@ -49,6 +54,16 @@ pub(crate) async fn sweep_deploys(pipelines: Pipelines, stop: impl Future<Output
                 }
                 Err(e) => log_error("pipeline_deploy_sweep_failed", None, &e),
             }
+            match pipelines.trim_events().await {
+                Ok(0) => {}
+                Ok(removed) => log("pipeline_events_trimmed", &format!("removed {removed}")),
+                Err(e) => log_error("pipeline_event_trim_failed", None, &e),
+            }
+            match pipelines.trim_runs().await {
+                Ok(0) => {}
+                Ok(removed) => log("pipeline_runs_trimmed", &format!("removed {removed}")),
+                Err(e) => log_error("pipeline_run_trim_failed", None, &e),
+            }
             match pipelines.end_left_runs().await {
                 Ok(left) => {
                     if left.ended > 0 {
@@ -63,9 +78,30 @@ pub(crate) async fn sweep_deploys(pipelines: Pipelines, stop: impl Future<Output
             tokio::time::sleep(SWEEP_EVERY).await;
         }
     };
+    let triggers = async {
+        loop {
+            match pipelines.fire_triggers().await {
+                Ok(fired) => {
+                    if fired.started > 0 {
+                        log(
+                            "pipeline_triggers_fired",
+                            &format!("started {}", fired.started),
+                        );
+                    }
+                    for (pipeline, why) in &fired.skipped {
+                        log("pipeline_trigger_not_fired", &format!("{pipeline}: {why}"));
+                    }
+                }
+                Err(e) => log_error("pipeline_trigger_pass_failed", None, &e),
+            }
+            tokio::time::sleep(TRIGGERS_EVERY).await;
+        }
+    };
+    // Apart from the sweep, which waits for engines: a schedule does not.
     tokio::select! {
         () = &mut stop => {}
         () = work => {}
+        () = triggers => {}
     }
 }
 
@@ -90,6 +126,22 @@ pub(crate) fn pipelines(
             Arc::new(Lineage::new(Arc::new(NoCopies))),
         ),
         None => pipelines,
+    }
+    .with_calendar(Arc::new(JobCalendar))
+}
+
+/// The schedules of pipelines, read as those of jobs are.
+struct JobCalendar;
+
+impl Calendar for JobCalendar {
+    fn next(
+        &self,
+        expression: &str,
+        time_zone: &str,
+        after: Timestamp,
+    ) -> Result<Option<Timestamp>, String> {
+        let schedule = Schedule::parse(expression, time_zone).map_err(|e| e.to_string())?;
+        Ok(schedule.next_after(after).map(|fire| fire.at))
     }
 }
 

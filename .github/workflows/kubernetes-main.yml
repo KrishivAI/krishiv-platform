@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Krishiv AI
-# The Kubernetes tests (kubernetes.yml: the kind smoke test and the chart install) on every push to main: the merge queue
+# The Kubernetes tests (kubernetes.yml: the chart install on kind) on every push to main: the merge queue
 # does not run them (owner, 2026-12-27). `report` opens an issue when they fail, or comments on the open one. A workflow of
 # its own, because a called workflow may not ask for a permission (`issues`) that ci.yml does not grant.
 name: kubernetes-main

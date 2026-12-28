@@ -65,35 +65,45 @@ export function teamsText(p: Person): string {
 }
 
 /** The workspaces column, one `workspace: role` per workspace, by name: the strongest role there, whether the person's
- * own or one of their teams'. A role only teams give names those teams, since it is changed there. */
+ * own or one of their teams'. A role only teams give names those teams, since it is changed there. The role alone where
+ * workspaces are not `named`. The id is the workspace's: two can have the same text. */
 export function workspaceRoles(
   p: Pick<Person, "workspaces" | "teams">,
   teams: readonly { id: string; name: string; workspaces: readonly HeldRole[] }[] = [],
-): string[] {
+  named = true,
+): { id: string; text: string }[] {
   const mine = new Set(p.teams.map((t) => t.id));
   const held = [
     ...p.workspaces.map((w) => ({ ...w, team: undefined })),
     ...teams.filter((t) => mine.has(t.id)).flatMap((t) => t.workspaces.map((w) => ({ ...w, team: t.name }))),
   ];
   const rank = (role: string) => (ADD_ROLES as readonly string[]).indexOf(role);
-  const byId = new Map<string, { name: string; role: string; teams: string[]; own: boolean }>();
+  const byId = new Map<string, { id: string; name: string; role: string; teams: string[]; own: boolean }>();
   for (const w of held) {
     const best = byId.get(w.id);
     if (!best || rank(w.role) > rank(best.role))
-      byId.set(w.id, { name: w.name, role: w.role, teams: w.team === undefined ? [] : [w.team], own: !w.team });
+      byId.set(w.id, {
+        id: w.id,
+        name: w.name,
+        role: w.role,
+        teams: w.team === undefined ? [] : [w.team],
+        own: !w.team,
+      });
     else if (w.role === best.role && w.team !== undefined) best.teams.push(w.team);
   }
   return [...byId.values()]
     .sort((a, b) => a.name.localeCompare(b.name))
     .map((w) => {
-      const role = m.workspaceRole({ workspace: w.name, role: roleWord(w.role) });
-      if (w.own) return role;
-      return m.roleThrough({ role, teams: w.teams.sort((a, b) => a.localeCompare(b)).join(", ") });
+      const role = named ? m.workspaceRole({ workspace: w.name, role: roleWord(w.role) }) : roleWord(w.role);
+      if (w.own) return { id: w.id, text: role };
+      const through = w.teams.sort((a, b) => a.localeCompare(b)).join(", ");
+      return { id: w.id, text: m.roleThrough({ role, teams: through }) };
     });
 }
 
-/** Suspend's new owner, for its refusals: their name, and a workspace's name by id (the id when unknown). */
-export type Reassign = { target?: string; wsName?: (id: string) => string | undefined };
+/** Suspend's new owner, for its refusals: their name, a workspace's name by id (the id when unknown), and whether
+ * workspaces are named at all. */
+export type Reassign = { target?: string; wsName?: (id: string) => string | undefined; named?: boolean };
 
 /**
  * The workspaces a `409 reassign_not_member` names. The key is not pinned in the API yet, so `workspaces` may
@@ -126,7 +136,7 @@ export function refusal(error: unknown, name: string, reassign: Reassign = {}): 
   const target = reassign.target ?? m.theNewOwner();
   if (error.code === "reassign_not_member") {
     const where = notMemberOf(error, reassign.wsName);
-    if (where.length === 0) return m.reassignNotMemberAny({ target, name });
+    if (where.length === 0 || reassign.named === false) return m.reassignNotMemberAny({ target, name });
     return m.reassignNotMember({ target, name, workspaces: where.join(", ") });
   }
   if (error.code === "reassign_inactive") return m.reassignInactive({ target, name });
@@ -138,6 +148,7 @@ export function refusal(error: unknown, name: string, reassign: Reassign = {}): 
   if (error.code === "last_admin") return m.lastAdmin({ name });
   if (error.code === "reset_self") return m.resetSelf();
   if (error.code === "reset_oidc_only") return m.resetOidcOnly({ name });
+  if (error.code === "reset_no_password") return m.resetNoPassword({ name });
   return undefined;
 }
 
@@ -310,9 +321,10 @@ export function joinSteps(j: Joining): JoinStep[] {
   return steps;
 }
 
-/** A failed step as the callout names it. */
-export function joinStepWord(s: JoinStep): string {
+/** A failed step as the callout names it, without the workspace's name where workspaces are not `named`. */
+export function joinStepWord(s: JoinStep, named = true): string {
   if (s.kind === "team") return m.joinTeam({ team: s.name });
-  if (s.kind === "workspace") return m.joinWorkspace({ workspace: s.name });
+  if (s.kind === "workspace") return named ? m.joinWorkspace({ workspace: s.name }) : m.joinOnlyWorkspace();
+  if (!named) return m.joinOnlyRole({ role: addRoleWord(s.role) });
   return m.joinRole({ role: addRoleWord(s.role), workspace: s.name });
 }

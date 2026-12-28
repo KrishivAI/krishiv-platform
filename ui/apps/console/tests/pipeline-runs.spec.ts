@@ -4,7 +4,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { NOW, stubApi, type Overrides } from "./stubs";
-import { CHOSEN, FAILED, ORDERS, PIPELINES, RUNNING } from "./stubs-pipelines";
+import { CHOSEN, FAILED, GRAPH, ORDERS, PIPELINES, RUNNING, VERSIONS } from "./stubs-pipelines";
 import { fitsEverywhere } from "./widths";
 
 const PAGE = "/w/acme/pipelines/pl_orders";
@@ -54,6 +54,20 @@ test.describe("the runs of a pipeline", () => {
     await run(page).click();
     await expect(page.getByText("The run could not be started")).toBeVisible();
     await expect(run(page)).toBeEnabled();
+  });
+
+  test("a version that runs but is not among the newest is still named, with Run and Edit", async ({ page }) => {
+    await open(page, PAGE, {
+      [`GET ${ONE}/versions`]: { json: { items: [VERSIONS[0]], next_page_token: "older" } },
+    });
+    await expect(page.locator(".k-facts > div", { hasText: "Deployed version" })).toContainText(String(GRAPH.version));
+    await expect(run(page)).toBeEnabled();
+    await expect(page.getByRole("link", { name: "Edit", exact: true })).toHaveCount(0);
+    await page
+      .getByRole("button", { name: /^More actions/ })
+      .first()
+      .click();
+    await expect(page.getByRole("menuitem", { name: "Edit", exact: true })).toHaveAttribute("href", `${PAGE}/edit`);
   });
 
   test("one that was never deployed has no Run, and says what comes first", async ({ page }) => {

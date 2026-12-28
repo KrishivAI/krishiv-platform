@@ -275,6 +275,12 @@ const ALLOWED: &[(&str, &str)] = &[
     // rows, before any organization holds a session. It reads `organizations` with no holder set and writes no
     // tenant row.
     ("crates/platformd/src/init.rs", ".cross_organization()"),
+    // `platformd admin program-secret list|remove` (KB1-d3): a program's bootstrap secret belongs to the install, kept
+    // as a hash in `install_settings`; no organization owns it and only the operator's command line reaches it.
+    (
+        "crates/platformd/src/program_secret.rs",
+        ".cross_organization()",
+    ),
     // `platformd serve` puts the `platform` signer's set of public keys through the definer function
     // `signing_keys_put_set` (J6-A2, ID1-g); install-wide, it reads no tenant row.
     (
@@ -305,6 +311,18 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-pipelines/src/sweeper.rs",
         ".cross_organization()",
     ),
+    // The trim of pipeline runs and their events finds the workspaces with any over 30 days old, in every organization:
+    // two ids a row, no content; they are removed in each workspace's own transaction.
+    (
+        "crates/krishiv-platform-pipelines/src/events.rs",
+        ".cross_organization()",
+    ),
+    // The pass over the pipeline triggers lists those that are due in every organization: four ids a row, no content;
+    // each is then fired in its own workspace's transaction.
+    (
+        "crates/krishiv-platform-pipelines/src/triggers.rs",
+        ".cross_organization()",
+    ),
     // The sweep of pipeline runs whose job run is over lists the open runs of every organization: three ids a row, no
     // content; each is then ended in its own workspace's transaction.
     (
@@ -324,11 +342,25 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-catalog/src/samples/sweep.rs",
         ".cross_organization()",
     ),
+    // The default-catalog backfill lists, in every organization, the workspaces that lack a default catalog or a
+    // hidden volume: two ids, the workspace's name and an owner's id a row, no content; each is then filled in its
+    // own workspace's transaction.
+    (
+        "crates/krishiv-platform-catalog/src/defaults.rs",
+        ".cross_organization()",
+    ),
     // The copy loop (catalog.md section 5.4.2 step 3) claims its one queue row and lists the files with a pending
     // version in every organization: three ids a row, no content; each version is then run in its own workspace's
     // transactions.
     (
         "crates/krishiv-platform-catalog/src/volumes/copy_loop.rs",
+        ".cross_organization()",
+    ),
+    // The personal-schema backfill (catalog.md section 4.2) lists the people of every organization who lack their
+    // schema: three ids a row, no content; each is then made in its own workspace's
+    // transaction.
+    (
+        "crates/krishiv-platform-catalog/src/personal.rs",
         ".cross_organization()",
     ),
     // The volumes' two sweeps claim their queue rows here. In the claim's transaction the upload sweep (catalog.md

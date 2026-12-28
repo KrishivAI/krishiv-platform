@@ -10,6 +10,7 @@
   import { ApiError } from "#lib/api/client.ts";
   import { retryKey } from "#lib/api/retry-key.ts";
   import { badgeClass } from "#lib/computes/badge.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import { heldText } from "#lib/pipelines/flow-text.ts";
   import { going, type PipelineRun } from "#lib/pipelines/runs.ts";
   import { nextRun } from "#lib/pipelines/triggers.ts";
@@ -22,6 +23,7 @@
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { managedBy } from "#lib/pipelines/model.ts";
   import {
+    graphQuery,
     liveRunsQuery,
     pausePipeline,
     pipelineQuery,
@@ -60,14 +62,17 @@
   const project = $derived(p ? managedBy(p) : undefined);
   const editable = $derived(p !== undefined && !p.deleted_at && project === undefined);
   const known = $derived(versions.data?.pages.flatMap((v) => v.items));
-  const live = $derived(known?.find((v) => v.state === "live" || v.state === "diverged"));
-  // "Not deployed yet" is only said when every version was read and none was ever with the engine.
-  const never = $derived(
-    known !== undefined && !versions.hasNextPage && known.every((v) => v.state === "saved" || v.state === "failed"),
-  );
 
   // The server says whether a pipeline runs, waits or is paused only once it is deployed.
   const deployed = $derived(p?.state !== undefined && !p.deleted_at);
+  const never = $derived(p !== undefined && p.state === undefined);
+  // The version that runs may be older than the versions read so far: the graph names it then.
+  const listed = $derived(known?.find((v) => v.state === "live" || v.state === "diverged")?.number);
+  const graph = createQuery(() => ({
+    ...graphQuery(ws, id),
+    enabled: deployed && known !== undefined && listed === undefined,
+  }));
+  const live = $derived(listed ?? (deployed ? graph.data?.version : undefined));
   const held = $derived(heldText(p?.state));
   const triggers = createQuery(() => ({ ...triggersQuery(ws, id), enabled: deployed }));
   const next = $derived(nextRun(triggers.data?.triggers ?? []));
@@ -139,7 +144,7 @@
   const list = $derived(resolve("/(app)/w/[ws]/pipelines", { ws }));
 </script>
 
-<svelte:head><title>{p?.name ?? l.title()} · {ws} · {frame.productName()}</title></svelte:head>
+<svelte:head><title>{p?.name ?? l.title()} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 <div class="k-page k-page--wide">
   {#if missing}
     <Empty title={m.notFoundTitle()} body={m.notFoundBody()} icon="pipe">
@@ -170,16 +175,16 @@
             >
               {flow.resume()}
             </button>
-          {:else if live && !held}
+          {:else if deployed && !held}
             <button class="k-btn k-btn--primary" disabled={run.isPending} onclick={() => run.mutate({ ws, id })}>
               {runText.run()}
             </button>
           {/if}
           {#if editable}
-            {#if !live}<a class="k-btn k-btn--primary" href={editor}>{m.edit()}</a>{/if}
+            {#if !deployed}<a class="k-btn k-btn--primary" href={editor}>{m.edit()}</a>{/if}
             <MoreMenu name={p.name}>
               {#snippet items(close: () => void)}
-                {#if live}<a role="menuitem" href={editor} onclick={close}>{m.edit()}</a>{/if}
+                {#if deployed}<a role="menuitem" href={editor} onclick={close}>{m.edit()}</a>{/if}
                 <a
                   role="menuitem"
                   href={tabHref(page.url, "settings", firstTab, ["version", "dataset"])}
@@ -238,8 +243,8 @@
         { label: m.factsVersion(), value: String(p.current_version) },
         // Five facts at most: when it last changed gives way to the next run.
         ...(triggers.data ? [] : [{ label: m.factsChanged(), value: time(p.updated_at) }]),
-        ...(live
-          ? [{ label: m.factsLive(), value: String(live.number), help: m.factsLiveHelp() }]
+        ...(live !== undefined
+          ? [{ label: m.factsLive(), value: String(live), help: m.factsLiveHelp() }]
           : never
             ? [{ label: m.factsLive(), value: m.notDeployed(), help: m.factsLiveHelp() }]
             : []),

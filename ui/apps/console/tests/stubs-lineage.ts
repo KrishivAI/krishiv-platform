@@ -9,6 +9,7 @@ import { TABLE_HISTORY } from "./table-history";
 
 type Graph = components["schemas"]["LineageGraphAnswer"];
 type Impact = components["schemas"]["LineageImpactAnswer"];
+type UsedBy = components["schemas"]["LineageUsedByAnswer"];
 type Node = components["schemas"]["LineageGraphNode"];
 
 export const API = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
@@ -100,11 +101,50 @@ export const IMPACT: Impact = {
 };
 export const NO_IMPACT: Impact = { ...IMPACT, groups: [] };
 
-export const lineagePage = (graph: Graph = GRAPH, impact: Impact = IMPACT): Overrides => ({
+export const USED_BY: UsedBy = {
+  items: [
+    {
+      kind: "view",
+      id: "view_board",
+      name: "main.finance.v_board",
+      part: null,
+      access: "read",
+      analysed_at: "2026-12-05T09:00:00Z",
+    },
+    {
+      kind: "materialized_view",
+      id: "view_weekly",
+      name: "main.finance.weekly_orders",
+      part: null,
+      access: "read",
+      analysed_at: "2026-12-03T09:00:00Z",
+    },
+  ],
+  next_page_token: null,
+  notice: "There may be effects on objects you cannot see.",
+  coverage: {
+    not_recorded: ["saved queries", "dashboards", "jobs", "single queries", "Python tasks", "outside clients"],
+    incomplete: [],
+    incomplete_total: 0,
+  },
+};
+/** No use, with one definition that could not be read whole and more than the answer names. */
+export const NO_USE: UsedBy = {
+  ...USED_BY,
+  items: [],
+  coverage: {
+    ...USED_BY.coverage,
+    incomplete: [{ kind: "view", id: "view_broken", name: "main.finance.v_broken" }],
+    incomplete_total: 3,
+  },
+};
+
+export const lineagePage = (graph: Graph = GRAPH, impact: Impact = IMPACT, usedBy: UsedBy = USED_BY): Overrides => ({
   ...lookedUp("tbl_order", "table", "main.sales.order"),
   ...TABLE_HISTORY,
   ...TABLE_HEALTH,
   [`GET ${API}/objects/tbl_order`]: { json: OBJECT_ORDER },
   [`GET ${API}/lineage/graph`]: { json: graph },
   [`GET ${API}/lineage/impact`]: { json: impact },
+  [`GET ${API}/lineage/used-by`]: { json: usedBy },
 });

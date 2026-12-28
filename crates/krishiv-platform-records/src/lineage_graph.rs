@@ -14,7 +14,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use axum::Extension;
-use axum::extract::Path;
+use axum::extract::{Path, RawQuery};
 use axum::response::IntoResponse;
 use krishiv_platform_api::openapi::{Answer, Doc, schema};
 use krishiv_platform_api::{
@@ -29,6 +29,14 @@ use uuid::Uuid;
 use crate::lineage::coverage;
 use crate::lineage_walk::{Direction, Graph, Limits, Walked, walk};
 use crate::queries::{bad_field, signed_in, workspace_of};
+use crate::view_lineage::incomplete_views;
+
+mod used_by;
+
+pub use used_by::{
+    LINEAGE_USED_BY, LineageIncompleteDefinition, LineageUse, LineageUsedByAnswer,
+    LineageUsedByCoverage, UsedByQuery,
+};
 
 /// The depth of a graph when the request names none.
 const DEFAULT_DEPTH: u32 = 3;
@@ -714,7 +722,7 @@ pub static LINEAGE_IMPACT: RouteEntry = RouteEntry::new(
 /// The routes of this module.
 #[must_use]
 pub fn lineage_entries() -> Vec<&'static RouteEntry> {
-    vec![&LINEAGE_GRAPH, &LINEAGE_IMPACT]
+    vec![&LINEAGE_GRAPH, &LINEAGE_IMPACT, &LINEAGE_USED_BY]
 }
 
 /// Mounts [`lineage_entries`] on `router`, answered from `lineage`. The router needs the access check
@@ -728,6 +736,7 @@ where
 {
     let graph = lineage.clone();
     let impact = lineage.clone();
+    let used_by = lineage.clone();
     router
         .mount(
             &LINEAGE_GRAPH,
@@ -752,6 +761,21 @@ where
                 let ws = workspace_of(&ws).map_err(HttpError)?;
                 impact
                     .impact(caller, ws, query)
+                    .await
+                    .map(|answer| ApiJson(answer).into_response())
+                    .map_err(HttpError)
+            },
+        )?
+        .mount(
+            &LINEAGE_USED_BY,
+            move |caller: Option<Extension<Caller>>,
+                  Path(ws): Path<String>,
+                  RawQuery(raw): RawQuery,
+                  ApiQuery(query): ApiQuery<UsedByQuery>| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let ws = workspace_of(&ws).map_err(HttpError)?;
+                used_by
+                    .used_by(caller, ws, query, raw.as_deref())
                     .await
                     .map(|answer| ApiJson(answer).into_response())
                     .map_err(HttpError)

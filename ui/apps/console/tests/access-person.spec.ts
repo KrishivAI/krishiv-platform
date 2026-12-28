@@ -152,7 +152,7 @@ test("removing the person goes back to the list; a refusal stays and says so", a
   const path = `${WS}/members/${id("Lena Fischer")}`;
   const remove = async () => {
     await page.getByRole("button", { name: "More actions: Lena Fischer" }).click();
-    await page.getByRole("menuitem", { name: "Remove from acme" }).click();
+    await page.getByRole("menuitem", { name: "Remove from this workspace" }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
   };
   await open(page, id("Lena Fischer"), "", { [`DELETE ${path}`]: { status: 409, json: ERROR("conflict") } });
@@ -167,7 +167,7 @@ test("removing the person goes back to the list; a refusal stays and says so", a
 
 test("not found: a principal that is not a member, and a caller who is not a workspace admin", async ({ page }) => {
   await open(page, "usr_nobody");
-  await expect(page.getByText("There is no such member in acme.")).toBeVisible();
+  await expect(page.getByText("There is no such member in this workspace.")).toBeVisible();
   await page.unrouteAll();
   const stubs = await open(page, id("Asha Rao"), "", {
     [`GET ${WS}/me/capabilities`]: {

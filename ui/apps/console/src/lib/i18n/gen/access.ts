@@ -7,7 +7,7 @@ import { msg, plural, register } from "../runtime.svelte";
 register("access", { "en-XA": () => import("./access.en-XA.json") });
 
 export const title = (): string => msg("access", "title", "Access");
-export const intro = (values: { ws: string | number }): string => msg("access", "intro", "Who is in {ws} and what they may do.", values);
+export const intro = (): string => msg("access", "intro", "Who is in this workspace and what they may do.");
 export const rules = (): string => msg("access", "rules", "Access is what is granted: no rule takes it away. Only workspace admins see who is here and who can reach what.");
 export const addPeople = (): string => msg("access", "addPeople", "Add people");
 export const addLabel = (): string => msg("access", "addLabel", "Person, team or service principal");
@@ -27,7 +27,7 @@ export const addTaken = (values: { name: string | number }): string => msg("acce
 export const addFailed = (values: { name: string | number; reason: string | number }): string => msg("access", "addFailed", "{name} was not added. {reason}", values);
 export const addRoleFailed = (values: { name: string | number; reason: string | number }): string => msg("access", "addRoleFailed", "{name} is a member, but the role was not set. {reason}", values);
 export const search = (): string => msg("access", "search", "Find by name or address");
-export const membersLabel = (values: { ws: string | number }): string => msg("access", "membersLabel", "Members of {ws}", values);
+export const membersLabel = (): string => msg("access", "membersLabel", "Members of this workspace");
 export const colMember = (): string => msg("access", "colMember", "Name");
 export const colKind = (): string => msg("access", "colKind", "Kind");
 export const colRole = (): string => msg("access", "colRole", "Role here");
@@ -38,7 +38,7 @@ export const noneMatchTitle = (): string => msg("access", "noneMatchTitle", "Nob
 export const noneMatchBody = (): string => msg("access", "noneMatchBody", "Try another name, or clear the search.");
 export const clearFilters = (): string => msg("access", "clearFilters", "Clear filters");
 export const noGroups = (): string => msg("access", "noGroups", "No groups here yet.");
-export const groupsLabel = (values: { ws: string | number }): string => msg("access", "groupsLabel", "Groups of {ws}", values);
+export const groupsLabel = (): string => msg("access", "groupsLabel", "Groups of this workspace");
 export const roleOf = (values: { name: string | number }): string => msg("access", "roleOf", "Role of {name}", values);
 export const roleNone = (): string => msg("access", "roleNone", "Member, no role");
 export const roleViewer = (): string => msg("access", "roleViewer", "Viewer");
@@ -49,13 +49,13 @@ export const roleChanged = (values: { name: string | number; role: string | numb
 export const roleFailed = (values: { name: string | number; reason: string | number }): string => msg("access", "roleFailed", "The role of {name} was not changed. {reason}", values);
 export const alsoRoles = (values: { name: string | number; roles: string | number }): string => msg("access", "alsoRoles", "{name} also has {roles} here. Choosing a role replaces all of them.", values);
 export const ownRoleTitle = (): string => msg("access", "ownRoleTitle", "Change your own role?");
-export const ownRoleBody = (values: { ws: string | number }): string => msg("access", "ownRoleBody", "You stop being an admin of {ws} and may no longer open this page.", values);
+export const ownRoleBody = (): string => msg("access", "ownRoleBody", "You stop being an admin of this workspace and may no longer open this page.");
 export const ownRoleAction = (): string => msg("access", "ownRoleAction", "Change my role");
 export const viewerMeaning = (): string => msg("access", "viewerMeaning", "Reads what is granted, uses granted computes");
 export const operatorMeaning = (): string => msg("access", "operatorMeaning", "Also runs jobs and starts and stops computes");
 export const adminMeaning = (): string => msg("access", "adminMeaning", "Also adds members and grants anything in this workspace");
 export const remove = (): string => msg("access", "remove", "Remove");
-export const removeTitle = (values: { name: string | number; ws: string | number }): string => msg("access", "removeTitle", "Remove {name} from {ws}?", values);
+export const removeTitle = (values: { name: string | number }): string => msg("access", "removeTitle", "Remove {name} from this workspace?", values);
 export const removeBody = (values: { name: string | number }): string => msg("access", "removeBody", "{name} loses the membership here. Grants held through a team stay.", values);
 export const removed = (values: { name: string | number }): string => msg("access", "removed", "{name} is no longer a member.", values);
 export const removeFailed = (values: { name: string | number; reason: string | number }): string => msg("access", "removeFailed", "{name} was not removed. {reason}", values);
@@ -139,7 +139,7 @@ export const chainOther = (values: { verb: string | number; object: string | num
 export const chainEnds = (values: { link: string | number; when: string | number }): string => msg("access", "chainEnds", "{link}, until {when}", values);
 export const whoAnyone = (): string => msg("access", "whoAnyone", "Anyone (list the grants)");
 export const searchLabel = (): string => msg("access", "searchLabel", "Find in the list");
-export const removeFrom = (values: { ws: string | number }): string => msg("access", "removeFrom", "Remove from {ws}", values);
+export const removeFrom = (): string => msg("access", "removeFrom", "Remove from this workspace");
 export const showMore = (): string => msg("access", "showMore", "Show more");
 export const giveTo = (values: { name: string | number }): string => msg("access", "giveTo", "Give access to {name}", values);
 export const personViews = (values: { name: string | number }): string => msg("access", "personViews", "Views of {name}", values);
@@ -157,4 +157,4 @@ export const activityRecorded = (): string => msg("access", "activityRecorded", 
 export const personGroups = (values: { name: string | number }): string => msg("access", "personGroups", "Groups of {name}", values);
 export const personNoGroups = (values: { name: string | number }): string => msg("access", "personNoGroups", "{name} is in no group.", values);
 export const notMemberTitle = (): string => msg("access", "notMemberTitle", "Not found");
-export const notMemberBody = (values: { ws: string | number }): string => msg("access", "notMemberBody", "There is no such member in {ws}.", values);
+export const notMemberBody = (): string => msg("access", "notMemberBody", "There is no such member in this workspace.");
