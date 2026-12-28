@@ -65,7 +65,10 @@
     }}
     ontoggle={(e) => {
       open = e.newState === "open";
-      if (open) panel?.focus({ preventScroll: true });
+      if (!open) return;
+      // This event comes a moment after the panel shows; the page may have moved since, and nothing followed it.
+      put();
+      panel?.focus({ preventScroll: true });
     }}
   >
     <div id={text} class="k-help-text">
