@@ -4,7 +4,8 @@
 //! The daily use of the datasets, counted from the query history.
 //!
 //! A read is a finished query that names the table among those it read and not among those it wrote, so a dataset's own
-//! refresh is no read. A day whose queries do not tell their tables counts as not known and never as no use.
+//! refresh is no read. A day with a finished query that does not tell what is needed (its tables, or the CPU time of a
+//! refresh) counts as not known and never as no use.
 
 use krishiv_platform_api::store_error;
 use krishiv_platform_store::restore;
@@ -34,16 +35,19 @@ const ROLL: &str = "WITH named AS (SELECT d.org_id, d.workspace_id, d.id, \
          JOIN catalogs c ON c.org_id = s.org_id AND c.workspace_id = s.workspace_id AND c.id = s.catalog_id \
          WHERE d.retired_at IS NULL), \
      told AS (SELECT (q.ended_at AT TIME ZONE 'UTC')::date AS day, q.ended_at, q.cpu_ns, q.tables_read, \
-         q.tables_written FROM query_history q \
-         WHERE q.ended_at >= (date_trunc('day', now() AT TIME ZONE 'UTC') - interval '1 day') AT TIME ZONE 'UTC' \
-         AND (q.tables_read IS NOT NULL OR q.tables_written IS NOT NULL)), \
+         q.tables_written, q.state = 'finished' AS finished FROM query_history q \
+         WHERE q.ended_at >= (date_trunc('day', now() AT TIME ZONE 'UTC') - interval '1 day') AT TIME ZONE 'UTC'), \
      counted AS (SELECT n.org_id, n.workspace_id, n.id, t.day, \
-         CASE WHEN bool_or(t.tables_written IS NOT NULL) THEN \
+         CASE WHEN bool_and(CASE WHEN n.full_name = ANY (t.tables_written) THEN t.cpu_ns IS NOT NULL \
+                 ELSE t.tables_written IS NOT NULL OR NOT t.finished END) THEN \
              coalesce(sum(t.cpu_ns) FILTER (WHERE n.full_name = ANY (t.tables_written)), 0) / 1000000 END AS ms, \
-         CASE WHEN bool_or(t.tables_read IS NOT NULL) THEN count(*) FILTER (WHERE n.full_name = ANY (t.tables_read) \
-             AND n.full_name <> ALL (coalesce(t.tables_written, '{}'))) END AS reads, \
-         max(t.ended_at) FILTER (WHERE n.full_name = ANY (t.tables_read) \
-             AND n.full_name <> ALL (coalesce(t.tables_written, '{}'))) AS last_read_at \
+         CASE WHEN bool_and(CASE WHEN NOT t.finished OR n.full_name = ANY (t.tables_written) THEN true \
+                 WHEN t.tables_read IS NULL THEN false \
+                 ELSE t.tables_written IS NOT NULL OR n.full_name <> ALL (t.tables_read) END) THEN \
+             count(*) FILTER (WHERE t.finished AND n.full_name = ANY (t.tables_read) \
+                 AND n.full_name <> ALL (t.tables_written)) END AS reads, \
+         max(t.ended_at) FILTER (WHERE t.finished AND n.full_name = ANY (t.tables_read) \
+             AND n.full_name <> ALL (t.tables_written)) AS last_read_at \
          FROM named n CROSS JOIN told t GROUP BY n.org_id, n.workspace_id, n.id, t.day) \
      INSERT INTO dataset_usage_daily AS u \
          (org_id, workspace_id, dataset_id, day, refresh_compute_ms, reads, last_read_at) \

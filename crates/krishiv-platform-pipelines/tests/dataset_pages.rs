@@ -107,7 +107,7 @@ async fn in_the_catalog(case: &Case) -> Fallible<()> {
 /// Adds a statement of today. `None` is a statement whose tables the engine did not tell.
 async fn statement(
     case: &Case,
-    cpu_ms: i64,
+    cpu_ms: Option<i64>,
     read: Option<&[&str]>,
     written: Option<&[&str]>,
 ) -> Fallible<()> {
@@ -124,7 +124,7 @@ async fn statement(
     .bind(case.place.org)
     .bind(case.place.ws)
     .bind(Uuid::now_v7().to_string())
-    .bind(cpu_ms * 1_000_000)
+    .bind(cpu_ms.map(|ms| ms * 1_000_000))
     .bind(read)
     .bind(written)
     .execute(&mut *tx)
@@ -279,12 +279,12 @@ async fn a_views_own_refresh_is_not_counted_as_a_read() -> Fallible<()> {
     case.deployed().await?;
     in_the_catalog(&case).await?;
     let orders: &[&str] = &["main.sales.orders"];
-    statement(&case, 40, Some(&["main.sales.raw"]), Some(orders)).await?;
+    statement(&case, Some(40), Some(&["main.sales.raw"]), Some(orders)).await?;
     // A refresh that keeps rows reads the view it writes.
-    statement(&case, 60, Some(orders), Some(orders)).await?;
-    statement(&case, 5, Some(orders), Some(&[])).await?;
-    statement(&case, 5, Some(orders), Some(&[])).await?;
-    statement(&case, 5, Some(&["main.sales.raw"]), Some(&[])).await?;
+    statement(&case, Some(60), Some(orders), Some(orders)).await?;
+    statement(&case, Some(5), Some(orders), Some(&[])).await?;
+    statement(&case, Some(5), Some(orders), Some(&[])).await?;
+    statement(&case, Some(5), Some(&["main.sales.raw"]), Some(&[])).await?;
 
     let work = pipelines(&case.db, &case.fake.setup(&[]));
     let rolled = work.roll_usage().await?;
@@ -309,7 +309,7 @@ async fn a_day_whose_tables_were_not_told_is_not_a_day_without_reads() -> Fallib
     let case = Case::new().await?;
     case.deployed().await?;
     in_the_catalog(&case).await?;
-    statement(&case, 5, None, None).await?;
+    statement(&case, Some(5), None, None).await?;
     pipelines(&case.db, &case.fake.setup(&[]))
         .roll_usage()
         .await?;
@@ -318,6 +318,38 @@ async fn a_day_whose_tables_were_not_told_is_not_a_day_without_reads() -> Fallib
     for day in answer.body["usage"].as_array().ok_or("no usage")? {
         assert_eq!(day.get("reads"), None, "{day}");
         assert_eq!(day.get("refresh_compute_ms"), None, "{day}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_statement_that_tells_less_leaves_its_count_unknown() -> Fallible<()> {
+    let orders: &[&str] = &["main.sales.orders"];
+    let raw: &[&str] = &["main.sales.raw"];
+    // Each with what stays known: the reads, and the milliseconds of refreshes.
+    for (cpu_ms, read, written, reads, ms) in [
+        (Some(5), None, None, None, None),
+        (Some(5), Some(orders), None, None, None),
+        (Some(5), None, Some(raw), None, Some(40)),
+        (None, Some(raw), Some(orders), Some(0), None),
+        (None, Some(orders), Some(raw), Some(1), Some(40)),
+    ] {
+        let case = Case::new().await?;
+        case.deployed().await?;
+        in_the_catalog(&case).await?;
+        statement(&case, Some(40), Some(raw), Some(orders)).await?;
+        statement(&case, cpu_ms, read, written).await?;
+        pipelines(&case.db, &case.fake.setup(&[]))
+            .roll_usage()
+            .await?;
+        let answer = get(&case, "usage").await?;
+        let day = answer.body["usage"]
+            .as_array()
+            .and_then(|days| days.last())
+            .ok_or("no day was counted")?;
+        let count = |name| day.get(name).and_then(serde_json::Value::as_i64);
+        assert_eq!(count("reads"), reads, "{day}");
+        assert_eq!(count("refresh_compute_ms"), ms, "{day}");
     }
     Ok(())
 }

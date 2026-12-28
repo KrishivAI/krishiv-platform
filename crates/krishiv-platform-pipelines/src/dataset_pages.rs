@@ -404,6 +404,9 @@ impl Pipelines {
 }
 
 /// The dataset `$1`, with what its runs say of it. `read_from_us` is when its last good refresh began to read.
+///
+/// The rows are read from the run's queueing on: `started_at` is when the platform saw the run under way, which can be
+/// after the engine read its sources.
 const STATE: &str = "SELECT d.kind, d.last_method, jsonb_array_length(d.policy_block) > 0 AS blocked, \
      p.engine_state IS NOT DISTINCT FROM 'paused' AS paused, \
      (extract(epoch FROM d.last_good_refresh_at) * 1000000)::bigint AS last_good_us, \
@@ -414,7 +417,7 @@ const STATE: &str = "SELECT d.kind, d.last_method, jsonb_array_length(d.policy_b
      coalesce((SELECT r.state FROM table_refreshes r JOIN updates u ON u.org_id = r.org_id \
          AND u.workspace_id = r.workspace_id AND u.id = r.update_id WHERE r.dataset_id = d.id \
          AND r.state IN ('completed', 'failed') ORDER BY u.queued_at DESC, u.id DESC LIMIT 1), d.state) AS last, \
-     (SELECT (extract(epoch FROM coalesce(r.started_at, u.queued_at)) * 1000000)::bigint \
+     (SELECT (extract(epoch FROM u.queued_at) * 1000000)::bigint \
          FROM table_refreshes r JOIN updates u ON u.org_id = r.org_id AND u.workspace_id = r.workspace_id \
          AND u.id = r.update_id WHERE r.dataset_id = d.id AND r.committed_at IS NOT NULL \
          ORDER BY r.committed_at DESC LIMIT 1) AS read_from_us \
