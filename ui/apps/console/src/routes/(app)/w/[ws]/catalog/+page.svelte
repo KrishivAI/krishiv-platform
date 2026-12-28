@@ -15,14 +15,11 @@
   import CatalogRow from "#lib/catalog/CatalogRow.svelte";
   import { isOwner } from "#lib/catalog/owner.ts";
   import { catalogsQuery } from "#lib/catalog/queries.ts";
-  import { addressOf, kindName } from "#lib/catalog/connectors.ts";
   import { connectionsQuery } from "#lib/catalog/external.ts";
   import { FOREIGN_CATALOGS_SERVED, TABLE_LOADS_SERVED } from "#lib/catalog/served.ts";
   import * as m from "#lib/i18n/gen/catalog.ts";
-  import * as n from "#lib/i18n/gen/connectors.ts";
   import * as x from "#lib/i18n/gen/external.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
-  import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { capabilitiesQuery, meQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -92,7 +89,7 @@
   });
   const phone = new MediaQuery("(max-width: 767px)");
   const search = () => import("#lib/catalog/NameSearch.svelte");
-  const when = $derived(new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium" }));
+  const connectionList = () => import("#lib/catalog/ConnectionList.svelte");
 </script>
 
 <svelte:head><title>{m.explorerTitle()} · {ws} · {f.productName()}</title></svelte:head>
@@ -190,34 +187,9 @@
 
   {#if linked.length > 0}
     <h2>{x.connections()}</h2>
-    <div class="k-grid-wrap">
-      <table class="k-grid k-grid--rows" aria-label={x.connections()}>
-        <thead>
-          <tr>
-            <th scope="col">{m.listName()}</th>
-            <th scope="col">{n.columnKind()}</th>
-            <th scope="col">{n.columnAddress()}</th>
-            <th scope="col">{x.fieldDatabase()}</th>
-            <th scope="col">{m.listCreated()}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {#each linked as c (c.id)}
-            <tr>
-              <td class="lead">
-                <a href={resolve("/(app)/w/[ws]/catalog/__connections/[connection]", { ws, connection: c.id })}>
-                  {c.name}
-                </a>
-              </td>
-              <td data-label={n.columnKind()}>{kindName(c.kind)}</td>
-              <td data-label={n.columnAddress()}>{addressOf(c)}</td>
-              <td data-label={x.fieldDatabase()}>{c.options.database ?? "–"}</td>
-              <td data-label={m.listCreated()}>{when.format(new Date(c.created_at))}</td>
-            </tr>
-          {/each}
-        </tbody>
-      </table>
-    </div>
+    <Lazy load={connectionList}>
+      {#snippet children(ConnectionList)}<ConnectionList {ws} items={linked} />{/snippet}
+    </Lazy>
     <More list={connections} label={m.folderMore()} />
   {:else if connectionsFailed}
     <h2>{x.connections()}</h2>
