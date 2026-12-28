@@ -486,7 +486,7 @@
           "lifetime_seconds": {
             "description": "How long the token is wanted for, at least 1; the token may live shorter.",
             "format": "int32",
-            "minimum": 0,
+            "minimum": 1,
             "type": "integer"
           },
           "query_id": {

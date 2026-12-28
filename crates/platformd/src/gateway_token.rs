@@ -94,6 +94,7 @@ pub(crate) struct GatewayTokenRequest {
     /// The query that calls the gateway, for the record: 1 to 128 visible ASCII characters.
     pub query_id: String,
     /// How long the token is wanted for, at least 1; the token may live shorter.
+    #[schema(minimum = 1)]
     pub lifetime_seconds: u32,
 }
 
