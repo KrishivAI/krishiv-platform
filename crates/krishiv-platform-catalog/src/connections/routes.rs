@@ -159,7 +159,7 @@ pub struct Connection {
 const LIST_PATH: &str = "/api/v1/w/{ws}/connections";
 const ONE_PATH: &str = "/api/v1/w/{ws}/connections/{con}";
 
-pub(super) const WS_USER: Credential = Credential::Needs {
+pub(crate) const WS_USER: Credential = Credential::Needs {
     verb: "use",
     resource_kind: "workspace",
 };
@@ -167,7 +167,7 @@ const USER: Credential = Credential::Needs {
     verb: "use",
     resource_kind: "connection",
 };
-const MANAGER: Credential = Credential::Needs {
+pub(crate) const MANAGER: Credential = Credential::Needs {
     verb: "manage",
     resource_kind: "connection",
 };
@@ -250,7 +250,7 @@ pub static DELETE_CONNECTION: RouteEntry = RouteEntry::new(
 /// The routes.
 #[must_use]
 pub fn entries() -> Vec<&'static RouteEntry> {
-    vec![
+    let mut entries: Vec<&'static RouteEntry> = vec![
         &LIST_CONNECTIONS,
         &CREATE_CONNECTION,
         &GET_CONNECTION,
@@ -258,7 +258,10 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &DELETE_CONNECTION,
         &LIST_CONNECTORS,
         &GET_CONNECTOR_MANIFEST,
-    ]
+    ];
+    // The slots of a connection are served with the connections.
+    entries.extend(crate::slots::routes::entries());
+    entries
 }
 
 #[derive(Debug, Deserialize)]
@@ -268,7 +271,7 @@ pub(crate) struct ListQuery {
     pub(crate) page_token: Option<PageToken>,
 }
 
-fn connection_of(text: &str) -> Result<Uuid, ApiError> {
+pub(crate) fn connection_of(text: &str) -> Result<Uuid, ApiError> {
     text.parse::<ConnectionId>()
         .map(|id| id.as_uuid())
         .map_err(|_| ApiError::not_found())
@@ -298,7 +301,7 @@ fn write_failed(error: sqlx::Error) -> ApiError {
 }
 
 /// Lets the caller go on, or answers what they may know.
-fn allowed(right: Right) -> Result<(), ApiError> {
+pub(crate) fn allowed(right: Right) -> Result<(), ApiError> {
     match right {
         Right::Allowed => Ok(()),
         Right::Denied => Err(ApiError::new(
@@ -823,6 +826,15 @@ impl Connections {
         if !catalogs.is_empty() {
             return Err(HttpError(in_use(&catalogs, view.as_ref())));
         }
+        if store::has_slots(tx, asked.tenant(), id)
+            .await
+            .map_err(|e| HttpError(db_failed(e)))?
+        {
+            return Err(HttpError(ApiError::new(
+                ErrorCode::Conflict,
+                "A replication slot is recorded on this connection. Stop watching or drop it first.",
+            )));
+        }
         self.rights
             .purge(tx, asked.caller.org_id, asked.workspace_id, id)
             .await
@@ -883,6 +895,7 @@ where
 {
     let [list, create, get, update, delete, kinds, manifest] =
         std::array::from_fn(|_| connections.clone());
+    let router = crate::slots::routes::mount(router, connections)?;
     router
         .mount(
             &LIST_CONNECTIONS,

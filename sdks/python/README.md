@@ -9,6 +9,7 @@ client = Client("https://platform.example.com", token="...")
 for compute in client.paginate("list_computes", path={"ws": "default"}):
     print(compute["name"], compute["state"])
 
+# Needs an install with the enterprise features: without them a second workspace answers 409.
 started = client.request("create_workspace", body={"name": "analytics"})
 client.wait(started.body)
 ```
