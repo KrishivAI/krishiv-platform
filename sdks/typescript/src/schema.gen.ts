@@ -2098,6 +2098,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/cdc/slots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists the replication slots of the connections that the caller sees, by name. */
+        get: operations["list_cdc_slots"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/certifications": {
         parameters: {
             query?: never;
@@ -2462,6 +2479,40 @@ export interface paths {
         head?: never;
         /** Changes a connection. A change of the host, the port, the TLS mode or the replica also needs `READ` on every stored secret that the request does not replace, because the passwords are sent there. A secret that the request names needs `READ` too. */
         patch: operations["update_connection"];
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/connections/{con}/slots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Watches a replication slot that someone else made on the connection's source. The platform reads it and never drops it. Needs MANAGE on the connection. */
+        post: operations["watch_cdc_slot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/connections/{con}/slots/{slot}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Stops watching a slot. The slot stays in the source. Refused for a slot that the platform made. Needs MANAGE on the connection. */
+        delete: operations["unwatch_cdc_slot"];
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/w/{ws}/connectors": {
@@ -6209,6 +6260,51 @@ export interface components {
              * @description The failures with it.
              */
             count: number;
+        };
+        /** @description A replication slot of a source that the platform keeps an eye on. */
+        CdcSlot: {
+            /** @description Whether a reader was connected at the last check. */
+            active?: boolean | null;
+            /** @description When the slot was last checked. */
+            checked_at?: string | null;
+            /** @description The connection of its source. */
+            connection_id: string;
+            /** @description When it was recorded. */
+            created_at: string;
+            /** @description Its id. */
+            id: string;
+            /** @description Why the last check failed, if it did. */
+            last_check_error?: string | null;
+            /** @description `managed` for a slot that the platform made, `watched` for one that someone else made. */
+            origin: string;
+            /** @description The publication it is read with, when the platform knows it. */
+            publication?: string | null;
+            /**
+             * Format: int64
+             * @description The bytes of write-ahead log that the source keeps for it.
+             */
+            retained_wal_bytes?: number | null;
+            /**
+             * Format: int64
+             * @description The bytes that can still be written before the source drops the log that the slot needs.
+             */
+            safe_wal_size?: number | null;
+            /** @description Its name in the source. */
+            slot_name: string;
+            /** @description Where it is in its life. */
+            state: string;
+            /**
+             * Format: int64
+             * @description The source's limit on the log kept for a slot, in bytes.
+             */
+            wal_bound?: number | null;
+            /**
+             * Format: int64
+             * @description The bytes of log written per second, from the last checks.
+             */
+            wal_rate?: number | null;
+            /** @description What Postgres says of the slot's log: `reserved`, `extended`, `unreserved` or `lost`. */
+            wal_status?: string | null;
         };
         /** @description The certification of one object. */
         Certification: {
@@ -10662,7 +10758,7 @@ export interface components {
         /** @description A resource: its kind and its id. */
         ResourceRef: {
             id: string;
-            type: ("organization" | "workspace" | "operation" | "person" | "service principal" | "team" | "session" | "token" | "credential" | "agent credential" | "MCP client" | "proposal" | "context item" | "connection" | "storage credential" | "external location" | "oidc provider" | "grant" | "job" | "job trigger" | "run" | "pipeline" | "pipeline version" | "pipeline run" | "catalog" | "table" | "volume" | "file" | "file write handle" | "webhook" | "statement" | "compute" | "budget" | "saved query" | "dashboard" | "alert" | "backup" | "sandbox" | "project deployment" | "notebook session" | "kernel" | "project plan" | "branch" | "trust rule" | "tag" | "tag assignment" | "compute policy" | "backfill" | "tag policy") | string;
+            type: ("organization" | "workspace" | "operation" | "person" | "service principal" | "team" | "session" | "token" | "credential" | "agent credential" | "MCP client" | "proposal" | "context item" | "connection" | "replication slot" | "storage credential" | "external location" | "oidc provider" | "grant" | "job" | "job trigger" | "run" | "pipeline" | "pipeline version" | "pipeline run" | "catalog" | "table" | "volume" | "file" | "file write handle" | "webhook" | "statement" | "compute" | "budget" | "saved query" | "dashboard" | "alert" | "backup" | "sandbox" | "project deployment" | "notebook session" | "kernel" | "project plan" | "branch" | "trust rule" | "tag" | "tag assignment" | "compute policy" | "backfill" | "tag policy") | string;
         };
         /**
          * @description `POST /volumes/{vol}/files/{path}:restore`: makes a version's bytes the file's current version again or, with
@@ -12334,6 +12430,11 @@ export interface components {
             markdown: string;
             /** @enum {string} */
             type: "text";
+        };
+        /** @description A slot to watch. */
+        WatchCdcSlot: {
+            /** @description The slot's name in the source: 1 to 63 lower-case letters, digits and underscores. */
+            slot_name: string;
         };
         /** @description An endpoint as the API answers it. */
         Webhook: {
@@ -19952,6 +20053,52 @@ export interface operations {
             };
         };
     };
+    list_cdc_slots: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order slot_name, id. */
+                page_token?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The slots. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The items, in the list's stated total order. */
+                        items: components["schemas"]["CdcSlot"][];
+                        /** @description The token for the next page; absent on the last. */
+                        next_page_token?: components["schemas"]["PageToken"];
+                    };
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     list_certifications: {
         parameters: {
             query?: {
@@ -21233,6 +21380,94 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Connection"];
                 };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    watch_cdc_slot: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                con: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WatchCdcSlot"];
+            };
+        };
+        responses: {
+            /** @description It is watched. */
+            201: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CdcSlot"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    unwatch_cdc_slot: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                con: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                slot: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It is no longer watched. */
+            204: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description An error: `code` is what a program branches on. */
             default: {
