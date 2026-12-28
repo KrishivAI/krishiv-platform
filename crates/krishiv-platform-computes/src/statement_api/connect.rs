@@ -67,13 +67,14 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
-use krishiv_platform_engine_client::flight::{Fetched, Named, QueryClient, QueryError};
+use krishiv_platform_engine_client::flight::{Named, QueryClient, QueryError};
 use krishiv_platform_engine_client::load::LoadPlan;
 use krishiv_platform_engine_client::{
     CallError, EngineClient, EngineError, ErrorKept, Ids, OperationState, SessionMode, TlsMaterial,
 };
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_types::log::Cause;
+use tokio::sync::mpsc;
 use tokio::time::Instant;
 use uuid::Uuid;
 
@@ -229,10 +230,11 @@ impl ConnectEngine {
         who: Named<'_>,
         sql: &str,
         max_bytes: usize,
+        messages: &mpsc::Sender<Vec<u8>>,
     ) -> Result<Queried, NoAnswer> {
         let client = QueryClient::connect_lazy(address, Some(&tls)).map_err(no_answer)?;
-        Ok(match client.query(who, sql, max_bytes).await {
-            Ok(Fetched { ipc, cut }) => Queried::Rows { ipc, cut },
+        Ok(match client.query(who, sql, max_bytes, messages).await {
+            Ok(cut) => Queried::Rows { cut },
             Err(QueryError::TooLarge) => Queried::TooLarge,
             Err(QueryError::Call(CallError::NotConfirmed(_))) => {
                 Queried::Refused(not_confirmed_failure())
@@ -543,10 +545,11 @@ impl StatementEngine for ConnectEngine {
         who: Named<'a>,
         sql: &'a str,
         max_bytes: usize,
+        messages: mpsc::Sender<Vec<u8>>,
     ) -> Option<AgentQuery<'a>> {
         let source = self.0.agent_tls.get()?;
         Some(Box::pin(async move {
-            Self::query(source(member_id)?, address, who, sql, max_bytes).await
+            Self::query(source(member_id)?, address, who, sql, max_bytes, &messages).await
         }))
     }
 }

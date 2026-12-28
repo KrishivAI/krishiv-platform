@@ -7,8 +7,9 @@
 //! Who may run on the compute is decided by the caller, before. The statement is a row of `console_statements` with
 //! origin `mcp` or `lineage`: the public statement routes never show it, and nothing is kept to read later.
 //!
-//! A person's `run_query` goes to the member over Flight SQL, as their agent: one call that returns the whole result,
-//! which the engine stops when the call is dropped, so it leaves no session to release. Flight SQL carries no
+//! A person's `run_query` goes to the member over Flight SQL, as their agent: one call whose rows are
+//! taken as they arrive, up to the statement's bounds, and which the engine stops when the call is dropped, so it leaves
+//! no session to release. Flight SQL carries no
 //! signed act-as token, so a member that takes one, an agent's own call and an analysis use Spark Connect.
 //!
 //! `run_query` asks for the compute's start and waits for it. An analysis does not: on a compute that serves nothing at
@@ -23,7 +24,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, sleep, sleep_until, timeout, timeout_at};
 use uuid::Uuid;
 
@@ -55,6 +56,9 @@ const PAGE_SLACK: Duration = Duration::from_secs(2);
 /// The most bytes of Arrow a Flight SQL result is read for. Well past the most an answer shows, since a batch is
 /// larger in Arrow than the rows taken from it.
 const FLIGHT_BYTES: usize = 8 << 20;
+
+/// What ends an Arrow IPC stream.
+const IPC_END: [u8; 8] = [0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0];
 
 /// What a statement is read for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -281,12 +285,14 @@ impl Work {
                 token_id: jti,
             };
             let text = &self.statement.text;
+            // One message waits at most, so the engine sends no faster than the rows are taken.
+            let (messages, arrived) = mpsc::channel(1);
             if let Some(query) =
                 self.api
                     .engine
-                    .agent_query(member_id, &address, who, text, FLIGHT_BYTES)
+                    .agent_query(member_id, &address, who, text, FLIGHT_BYTES, messages)
             {
-                self.over_flight(member_id, query, answer).await;
+                self.over_flight(member_id, query, arrived, answer).await;
                 return;
             }
         }
@@ -357,8 +363,15 @@ impl Work {
     }
 
     /// Runs the statement over Flight SQL and answers. The call is sent only once the row says `running`, and
-    /// dropping it ends the statement, so nothing is left to cancel or release.
-    async fn over_flight(&self, member_id: Uuid, mut query: AgentQuery<'_>, mut answer: Answer) {
+    /// dropping it ends the statement, so nothing is left to cancel or release. It is dropped as soon as the answer
+    /// has every row it shows; when the time is up first, the answer has the rows that arrived.
+    async fn over_flight(
+        &self,
+        member_id: Uuid,
+        mut query: AgentQuery<'_>,
+        mut arrived: mpsc::Receiver<Vec<u8>>,
+        mut answer: Answer,
+    ) {
         let recorded = statements::submitted(
             &self.api.store,
             &self.owner,
@@ -382,70 +395,65 @@ impl Work {
                 return;
             }
         }
-        let queried = tokio::select! {
-            biased;
-            queried = &mut query => Some(queried),
-            () = self.over(&mut answer) => None,
+        let mut rows = FlightRows {
+            read: self.nothing_in_time(),
+            schema: Vec::new(),
+            used: 0,
+            max_rows: usize::try_from(self.statement.max_rows).unwrap_or(usize::MAX),
+            max_bytes: self.statement.max_bytes,
+        };
+        let queried = loop {
+            tokio::select! {
+                biased;
+                Some(message) = arrived.recv() => match rows.take(&message) {
+                    Ok(false) => {}
+                    ended => break Read::Shown(ended),
+                },
+                queried = &mut query => break Read::Answered(queried),
+                () = self.over(&mut answer) => break Read::TimeUp,
+            }
         };
         drop(query);
+        // One message can still wait here.
+        let queried = match (queried, arrived.try_recv()) {
+            (queried @ (Read::TimeUp | Read::Answered(Ok(Queried::Rows { .. }))), Ok(message)) => {
+                match rows.take(&message) {
+                    Ok(false) => queried,
+                    ended => Read::Shown(ended),
+                }
+            }
+            (queried, _) => queried,
+        };
+        let mut read = rows.read;
+        read.timed_out = matches!(queried, Read::TimeUp);
         let (result, end) = match queried {
-            None => (Ok(self.nothing_in_time()), End::Cancelled),
-            Some(Ok(Queried::Rows { ipc, cut })) => self.shown(&ipc, cut),
-            Some(Ok(Queried::TooLarge)) => {
-                let mut read = self.nothing_in_time();
-                read.timed_out = false;
+            Read::TimeUp => (Ok(read), End::Cancelled),
+            Read::Shown(Ok(_)) => (Ok(read), End::Succeeded),
+            Read::Shown(Err(e)) => {
+                let refused = match e {
+                    RowError::NotShown(what) => McpRefused::NotShown(what),
+                    RowError::Broken(cause) => McpRefused::NoAnswer(cause),
+                };
+                (Err(refused), End::Cancelled)
+            }
+            Read::Answered(Ok(Queried::Rows { cut })) => {
+                read.bytes_cut = cut;
+                (Ok(read), End::Succeeded)
+            }
+            Read::Answered(Ok(Queried::TooLarge)) => {
                 read.bytes_cut = true;
                 (Ok(read), End::Cancelled)
             }
-            Some(Ok(Queried::Refused(failure))) => {
+            Read::Answered(Ok(Queried::Refused(failure))) => {
                 let end = failed_end(&failure);
                 (Err(McpRefused::engine(failure)), end)
             }
-            Some(Err(NoAnswer(cause))) => (Err(McpRefused::NoAnswer(cause)), outcome_unknown()),
+            Read::Answered(Err(NoAnswer(cause))) => {
+                (Err(McpRefused::NoAnswer(cause)), outcome_unknown())
+            }
         };
         let _ = answer.send(result);
         self.finish(&end).await;
-    }
-
-    /// The rows of a Flight SQL result within the statement's bounds, and the row's end.
-    fn shown(&self, ipc: &[u8], cut: bool) -> (Result<McpRows, McpRefused>, End) {
-        let refused = |e: RowError| {
-            let refused = match e {
-                RowError::NotShown(what) => McpRefused::NotShown(what),
-                RowError::Broken(cause) => McpRefused::NoAnswer(cause),
-            };
-            (Err(refused), End::Cancelled)
-        };
-        let batch = match rows::decode(ipc, None) {
-            Ok(batch) => batch,
-            Err(e) => return refused(e),
-        };
-        let max_rows = usize::try_from(self.statement.max_rows).unwrap_or(usize::MAX);
-        let mut read = self.nothing_in_time();
-        read.timed_out = false;
-        read.columns = batch.columns.iter().map(|c| c.name.clone()).collect();
-        let mut used = 0_u64;
-        for k in 0..batch.len() {
-            if read.rows.len() == max_rows {
-                read.more = true;
-                return (Ok(read), End::Succeeded);
-            }
-            let Some(row) = batch.row(k) else {
-                break;
-            };
-            let (row, _) = match row {
-                Ok(row) => row,
-                Err(e) => return refused(e),
-            };
-            used = used.saturating_add(size(&row));
-            if used > self.statement.max_bytes {
-                read.bytes_cut = true;
-                return (Ok(read), End::Succeeded);
-            }
-            read.rows.push(row.into_iter().map(text).collect());
-        }
-        read.bytes_cut = cut;
-        (Ok(read), End::Succeeded)
     }
 
     /// Writes the row, asks for the compute's start and waits for a member: until the statement's time, or until
@@ -769,6 +777,54 @@ impl Work {
             bytes_cut: false,
             timed_out: true,
         }
+    }
+}
+
+/// How a Flight SQL read ended.
+enum Read {
+    /// The rows reached the statement's bounds, or one of them cannot be shown.
+    Shown(Result<bool, RowError>),
+    /// The call ended.
+    Answered(Result<Queried, NoAnswer>),
+    /// The statement's time was up, or the client hung up.
+    TimeUp,
+}
+
+/// The rows taken so far from a Flight SQL result, within the statement's bounds.
+struct FlightRows {
+    read: McpRows,
+    /// The stream's first message, which every batch is read with.
+    schema: Vec<u8>,
+    used: u64,
+    max_rows: usize,
+    max_bytes: u64,
+}
+
+impl FlightRows {
+    /// Takes the stream's next message. `true` once a row is past a bound: no later message changes the answer.
+    fn take(&mut self, message: &[u8]) -> Result<bool, RowError> {
+        let batch = rows::decode(&[&self.schema, message, &IPC_END].concat(), None)?;
+        if self.schema.is_empty() {
+            self.schema = message.to_vec();
+            self.read.columns = batch.columns.iter().map(|c| c.name.clone()).collect();
+        }
+        for k in 0..batch.len() {
+            if self.read.rows.len() == self.max_rows {
+                self.read.more = true;
+                return Ok(true);
+            }
+            let Some(row) = batch.row(k) else {
+                break;
+            };
+            let (row, _) = row?;
+            self.used = self.used.saturating_add(size(&row));
+            if self.used > self.max_bytes {
+                self.read.bytes_cut = true;
+                return Ok(true);
+            }
+            self.read.rows.push(row.into_iter().map(text).collect());
+        }
+        Ok(false)
     }
 }
 

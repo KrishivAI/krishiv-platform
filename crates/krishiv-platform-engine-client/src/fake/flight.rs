@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll};
 
 use prost::Message as _;
+use tokio_stream::StreamExt as _;
 use tonic::body::Body;
 use tonic::metadata::MetadataMap;
 use tonic::server::{Grpc, NamedService, ServerStreamingService, UnaryService};
@@ -29,6 +30,8 @@ type Messages = Pin<Box<dyn tokio_stream::Stream<Item = Result<FlightData, Statu
 pub struct State {
     /// What `DoGet` streams.
     pub messages: Vec<FlightData>,
+    /// `DoGet` never ends after its messages.
+    pub stalls: bool,
     /// The statement of every `GetFlightInfo`, in order.
     pub statements: Vec<String>,
     /// The method and the headers of every call, in order.
@@ -88,8 +91,16 @@ impl ServerStreamingService<Ticket> for GetSvc {
     type Future = BoxFuture<Result<Response<Messages>, Status>>;
 
     fn call(&mut self, _request: Request<Ticket>) -> Self::Future {
-        let messages = self.0.lock().messages.clone();
-        let stream: Messages = Box::pin(tokio_stream::iter(messages.into_iter().map(Ok)));
+        let (messages, stalls) = {
+            let state = self.0.lock();
+            (state.messages.clone(), state.stalls)
+        };
+        let messages = tokio_stream::iter(messages.into_iter().map(Ok));
+        let stream: Messages = if stalls {
+            Box::pin(messages.chain(tokio_stream::pending()))
+        } else {
+            Box::pin(messages)
+        };
         Box::pin(async move { Ok(Response::new(stream)) })
     }
 }

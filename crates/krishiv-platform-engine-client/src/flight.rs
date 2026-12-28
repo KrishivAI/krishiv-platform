@@ -9,6 +9,7 @@
 
 use http::uri::PathAndQuery;
 use prost::Message as _;
+use tokio::sync::mpsc;
 use tonic::client::Grpc;
 use tonic::metadata::{MetadataMap, MetadataValue};
 use tonic::transport::Channel;
@@ -43,15 +44,6 @@ pub enum QueryError {
     /// The result passed the size its caller allows.
     #[error("the result is larger than the limit")]
     TooLarge,
-}
-
-/// A query's result.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Fetched {
-    /// One Arrow IPC stream.
-    pub ipc: Vec<u8>,
-    /// The read stopped at the byte limit: the stream holds the batches before it, and the statement is ended.
-    pub cut: bool,
 }
 
 /// Whom a query is for. The engine refuses a call that names only some of the three.
@@ -110,9 +102,10 @@ impl QueryClient {
         Ok(grpc)
     }
 
-    /// Runs one statement and returns its result as an Arrow IPC stream of at most `max_bytes` (its end marker
-    /// aside), cut at a batch's edge when the result is larger. Bounded in time by the caller, which cancels it by
-    /// dropping the future.
+    /// Runs one statement and hands its result to `messages` as it arrives: each item is one whole message of one
+    /// Arrow IPC stream, the schema first, without the stream's end marker. Returns whether the result was cut: at the
+    /// batch that would pass `max_bytes` in all, or because the receiver was dropped. Bounded in time by the caller,
+    /// which cancels it by dropping the future.
     ///
     /// # Errors
     /// [`QueryError::Call`] for the engine's refusal, no answer or an answer that does not confirm a read-only
@@ -122,7 +115,8 @@ impl QueryClient {
         who: Named<'_>,
         sql: &str,
         max_bytes: usize,
-    ) -> Result<Fetched, QueryError> {
+        messages: &mpsc::Sender<Vec<u8>>,
+    ) -> Result<bool, QueryError> {
         let command = Any {
             type_url: COMMAND_TYPE_URL.to_owned(),
             value: CommandStatementQuery {
@@ -145,10 +139,9 @@ impl QueryClient {
                 .await,
         )?;
 
-        let mut out = Vec::new();
+        let mut left = max_bytes;
         let mut schema = false;
-        let mut cut = false;
-        'read: for ticket in info.endpoint.into_iter().filter_map(|e| e.ticket) {
+        for ticket in info.endpoint.into_iter().filter_map(|e| e.ticket) {
             let mut stream = confirmed(
                 self.grpc()
                     .await?
@@ -162,26 +155,31 @@ impl QueryClient {
             // Each endpoint's stream starts with the schema; one IPC stream has it once.
             let mut first = true;
             while let Some(data) = stream.message().await.map_err(CallError::from)? {
-                let skip = first && schema;
+                // Metadata only.
+                if data.data_header.is_empty() {
+                    continue;
+                }
+                let repeated = first && schema;
                 first = false;
-                if !skip {
-                    match append(&mut out, &data, max_bytes) {
-                        Ok(()) => schema = true,
-                        Err(QueryError::TooLarge) if schema => {
-                            cut = true;
-                            break 'read;
-                        }
-                        Err(e) => return Err(e),
-                    }
+                if repeated {
+                    continue;
+                }
+                let message = match framed(&data, left) {
+                    Ok(message) => message,
+                    Err(QueryError::TooLarge) if schema => return Ok(true),
+                    Err(e) => return Err(e),
+                };
+                left -= message.len();
+                schema = true;
+                if messages.send(message).await.is_err() {
+                    return Ok(true);
                 }
             }
         }
         if !schema {
             return Err(CallError::NoAnswer(no_value("result", &"no schema")).into());
         }
-        out.extend_from_slice(&CONTINUATION);
-        out.extend_from_slice(&0_u32.to_le_bytes());
-        Ok(Fetched { ipc: out, cut })
+        Ok(false)
     }
 }
 
@@ -206,30 +204,26 @@ fn confirmed<T>(answer: Result<tonic::Response<T>, tonic::Status>) -> Result<T, 
     }
 }
 
-/// Appends `data` as one message of the IPC stream format: the marker, the header's length padded to 8, the header,
-/// the body. A `FlightData` without a header (metadata only) adds nothing.
-fn append(out: &mut Vec<u8>, data: &FlightData, max_bytes: usize) -> Result<(), QueryError> {
-    if data.data_header.is_empty() {
-        return Ok(());
-    }
+/// `data` as one message of the IPC stream format: the marker, the header's length padded to 8, the header, the body.
+fn framed(data: &FlightData, max_bytes: usize) -> Result<Vec<u8>, QueryError> {
     let padded = data.data_header.len().next_multiple_of(8);
     let size = 8 + padded + data.data_body.len();
-    if out.len().saturating_add(size) > max_bytes {
+    if size > max_bytes {
         return Err(QueryError::TooLarge);
     }
     let length = u32::try_from(padded).map_err(|_| QueryError::TooLarge)?;
-    out.reserve(size);
+    let mut out = Vec::with_capacity(size);
     out.extend_from_slice(&CONTINUATION);
     out.extend_from_slice(&length.to_le_bytes());
     out.extend_from_slice(&data.data_header);
-    out.resize(out.len() + padded - data.data_header.len(), 0);
+    out.resize(8 + padded, 0);
     out.extend_from_slice(&data.data_body);
-    Ok(())
+    Ok(out)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{FlightData, QueryError, append};
+    use super::{FlightData, QueryError, framed};
 
     #[test]
     fn a_message_is_framed_with_its_padded_length_and_bounded() -> Result<(), QueryError> {
@@ -237,12 +231,11 @@ mod tests {
             data_header: vec![7; 5],
             data_body: vec![9; 8],
         };
-        let mut out = Vec::new();
-        append(&mut out, &data, 24)?;
+        let out = framed(&data, 24)?;
         assert_eq!(out[..8], [0xFF, 0xFF, 0xFF, 0xFF, 8, 0, 0, 0]);
         assert_eq!(out[8..16], [7, 7, 7, 7, 7, 0, 0, 0]);
         assert_eq!(out[16..], [9; 8]);
-        assert_eq!(append(&mut out, &data, 47), Err(QueryError::TooLarge));
+        assert_eq!(framed(&data, 23), Err(QueryError::TooLarge));
         Ok(())
     }
 }

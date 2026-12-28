@@ -46,7 +46,7 @@ use krishiv_platform_identity::authority::{
 use krishiv_platform_identity::compute_token::SignerSlot;
 use krishiv_platform_identity::signer::statement::StatementAssertion;
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
-use tokio::sync::OnceCell;
+use tokio::sync::{OnceCell, mpsc};
 use uuid::Uuid;
 
 use crate::install_authority::InstallAuthority;
@@ -304,11 +304,12 @@ impl StatementEngine for ProgramEngine {
         who: Named<'a>,
         sql: &'a str,
         max_bytes: usize,
+        messages: mpsc::Sender<Vec<u8>>,
     ) -> Option<AgentQuery<'a>> {
         // Always `Some`: the engine built here has the agent certificate.
         Some(Box::pin(async move {
             let engine = self.engine().await?;
-            match engine.agent_query(member_id, address, who, sql, max_bytes) {
+            match engine.agent_query(member_id, address, who, sql, max_bytes, messages) {
                 Some(query) => query.await,
                 None => Err(no_engine()),
             }
