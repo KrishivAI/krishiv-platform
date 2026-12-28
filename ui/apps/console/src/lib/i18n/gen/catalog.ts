@@ -7,7 +7,6 @@ import { msg, plural, register } from "../runtime.svelte";
 register("catalog", { "en-XA": () => import("./catalog.en-XA.json") });
 
 export const explorerTitle = (): string => msg("catalog", "explorerTitle", "Catalog");
-export const explorerIntro = (values: { ws: string | number }): string => msg("catalog", "explorerIntro", "Catalogs, schemas, tables, views, functions and volumes you can use in {ws}.", values);
 export const objectNotFound = (): string => msg("catalog", "objectNotFound", "Not found, or not visible to you");
 export const backToCatalog = (): string => msg("catalog", "backToCatalog", "Back to Catalog");
 export const alsoNamed = (): string => msg("catalog", "alsoNamed", "Also with this name:");
@@ -101,8 +100,19 @@ export const listComment = (): string => msg("catalog", "listComment", "Comment"
 export const listCreated = (): string => msg("catalog", "listCreated", "Created");
 export const listCount = (values: { count: number }): string => plural("catalog", "listCount", {"one":"{count} catalog","other":"{count} catalogs"} as { other: string }, values);
 export const typeCatalog = (): string => msg("catalog", "typeCatalog", "Catalog");
-export const explorerPages = (): string => msg("catalog", "explorerPages", "Catalog pages");
 export const explorerNone = (): string => msg("catalog", "explorerNone", "No catalogs you can use");
+export const listOwner = (): string => msg("catalog", "listOwner", "Owner");
+export const listSchemas = (): string => msg("catalog", "listSchemas", "Schemas");
+export const listSchemasMany = (values: { n: string | number }): string => msg("catalog", "listSchemasMany", "{n} or more", values);
+export const ownerYou = (): string => msg("catalog", "ownerYou", "You");
+export const filterCatalogs = (): string => msg("catalog", "filterCatalogs", "Filter catalogs");
+export const filterMine = (): string => msg("catalog", "filterMine", "Mine");
+export const filterAny = (): string => msg("catalog", "filterAny", "Any");
+export const filterNone = (): string => msg("catalog", "filterNone", "No catalog matches these filters.");
+export const filterClear = (): string => msg("catalog", "filterClear", "Clear filters");
+export const newCatalog = (): string => msg("catalog", "newCatalog", "New catalog");
+export const newCatalogComment = (): string => msg("catalog", "newCatalogComment", "Comment (optional)");
+export const newCatalogCreate = (): string => msg("catalog", "newCatalogCreate", "Create catalog");
 export const findLabel = (): string => msg("catalog", "findLabel", "Go to");
 export const findGo = (): string => msg("catalog", "findGo", "Open");
 export const findNone = (values: { name: string | number }): string => msg("catalog", "findNone", "No {name}, or it is not visible to you.", values);
