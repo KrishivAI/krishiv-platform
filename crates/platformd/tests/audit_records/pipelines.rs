@@ -13,6 +13,8 @@ pub(crate) const AREA: Area = Area {
     without_allowed: &[
         "deploy_pipeline",
         "resume_pipeline_deploy",
+        "run_pipeline",
+        "stop_pipeline",
         "validate_pipeline",
     ],
     without_failed: &[],
@@ -25,11 +27,13 @@ fn each_operation_leaves_its_records() -> TestResult {
 }
 
 /// The served operations of the area that record and need a caller, by name.
-const OPERATIONS: [&str; 7] = [
+const OPERATIONS: [&str; 9] = [
     "create_pipeline",
     "delete_pipeline",
     "deploy_pipeline",
     "resume_pipeline_deploy",
+    "run_pipeline",
+    "stop_pipeline",
     "undelete_pipeline",
     "update_pipeline",
     "validate_pipeline",
@@ -56,6 +60,9 @@ async fn walk(run: &mut Run<'_>) -> TestResult {
         .await?;
     run.fails_with(409, "resume_pipeline_deploy", to(&id))
         .await?;
+    run.fails_with(409, "run_pipeline", with(&id, json!({})))
+        .await?;
+    run.fails_with(409, "stop_pipeline", to(&id)).await?;
     run.fails("delete_pipeline", stale(&id, Value::Null))
         .await?;
     run.made("delete_pipeline", to(&id)).await?;

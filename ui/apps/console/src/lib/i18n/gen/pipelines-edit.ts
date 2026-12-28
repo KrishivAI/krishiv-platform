@@ -51,7 +51,14 @@ export const datasetsClose = (): string => msg("pipelines-edit", "datasetsClose"
 export const datasetsUnchecked = (): string => msg("pipelines-edit", "datasetsUnchecked", "Run a check to see the datasets of the saved files.");
 export const datasetsStale = (): string => msg("pipelines-edit", "datasetsStale", "From the last check. The files have changed since.");
 export const datasetsNone = (): string => msg("pipelines-edit", "datasetsNone", "The files define no dataset.");
-export const readsFrom = (values: { names: string | number }): string => msg("pipelines-edit", "readsFrom", "Reads {names}", values);
+export const datasetGraph = (): string => msg("pipelines-edit", "datasetGraph", "Dataset graph");
+export const graphOf = (values: { name: string | number }): string => msg("pipelines-edit", "graphOf", "Datasets of {name}", values);
+export const dataset = (): string => msg("pipelines-edit", "dataset", "Dataset");
+export const reads = (): string => msg("pipelines-edit", "reads", "Reads");
+export const readBy = (): string => msg("pipelines-edit", "readBy", "Read by");
+export const outsideTables = (): string => msg("pipelines-edit", "outsideTables", "Tables outside this pipeline");
+export const outside = (): string => msg("pipelines-edit", "outside", "Not in this pipeline");
+export const openInCatalog = (): string => msg("pipelines-edit", "openInCatalog", "Open in the catalog");
 export const kindMaterializedView = (): string => msg("pipelines-edit", "kindMaterializedView", "Materialized view");
 export const kindStreamingTable = (): string => msg("pipelines-edit", "kindStreamingTable", "Streaming table");
 export const kindSink = (): string => msg("pipelines-edit", "kindSink", "Sink");

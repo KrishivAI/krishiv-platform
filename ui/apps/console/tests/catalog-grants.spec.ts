@@ -23,13 +23,13 @@ test.describe("Catalog explorer and object pages", () => {
     await expect(rows).toHaveCount(4);
     await expect(rows.nth(1).getByRole("cell")).toHaveText([
       "data-eng",
-      "WRITE",
+      "write",
       "This object",
       /Dec 31, 2026, 5:00\sPM/,
     ]);
     await expect(rows.nth(2).getByRole("cell")).toHaveText([
       "analytics",
-      "READ",
+      "read",
       "Inherited from schema main.ops",
       "No end",
     ]);
@@ -67,19 +67,19 @@ test.describe("Catalog explorer and object pages", () => {
     await dialog.getByRole("combobox", { name: "Grant to" }).selectOption(memberId("analytics"));
     await dialog.getByRole("combobox", { name: "Verb" }).selectOption("READ");
     await dialog.getByRole("button", { name: "Give access" }).click();
-    await expect(page.getByRole("status").getByText("Granted READ to analytics.")).toBeVisible();
+    await expect(page.getByRole("status").getByText("Granted read to analytics.")).toBeVisible();
     expect(sentAt(stubs, "POST", GRANTS_API).map((s) => s.request.postDataJSON())).toEqual([
       { object: "table/tbl_order", grantee: memberId("analytics"), verbs: ["READ"] },
     ]);
 
-    await page.getByRole("button", { name: "Remove WRITE from data-eng" }).click();
+    await page.getByRole("button", { name: "Remove write from data-eng" }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
-    await expect(page.getByRole("status").getByText("Removed WRITE from data-eng.")).toBeVisible();
+    await expect(page.getByRole("status").getByText("Removed write from data-eng.")).toBeVisible();
     expect(sentAt(stubs, "DELETE", GRANTS_API).map((s) => s.request.postDataJSON())).toEqual([
       { object: "table/tbl_order", grantee: memberId("data-eng"), verbs: ["WRITE"] },
     ]);
     // Inherited and role rows are not removed here.
-    await expect(page.getByRole("button", { name: /^Remove (READ|MANAGE)/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^Remove (read|manage)/ })).toHaveCount(0);
   });
 
   test("a time-bound grant: the Grants tab shows its end and drops it after", async ({ page }) => {
@@ -95,7 +95,7 @@ test.describe("Catalog explorer and object pages", () => {
     await page.goto(`${ORDER_PAGE}?tab=grants`);
     await stubs.settled();
     const rows = page.getByRole("region", { name: "Grants on table tbl_order" }).getByRole("row");
-    const change = page.getByRole("button", { name: "Change end of WRITE for data-eng" });
+    const change = page.getByRole("button", { name: "Change end of write for data-eng" });
     await expect(rows.nth(1).getByRole("cell").nth(3)).toHaveText(/^Nov 28, 2026, 5:46\sPM\s*Change end$/);
     await expect(change).toBeVisible();
 

@@ -84,6 +84,9 @@ pub(super) struct Row {
     pub(super) created_us: i64,
 }
 
+/// `records_reason` while a member's collector has stopped reading: the collector's `REASON_BUFFER_FULL`.
+const RECORDS_BUFFER_FULL: &str = "records_buffer_full";
+
 /// A live member as the reads take it.
 struct Member {
     compute_id: Uuid,
@@ -104,13 +107,13 @@ pub(super) struct Failed {
     at_us: i64,
 }
 
+/// What [`members`] reads: the live members, the computes whose newest ended member failed, and the computes
+/// with a live member whose records buffer is full.
+type Members = (Vec<Member>, Vec<Failed>, Vec<Uuid>);
+
 /// The members of the computes `ids` that are not ended, and the computes whose newest ended member failed, with
 /// the event of that failure.
-async fn members(
-    tx: &mut TenantTx,
-    org_id: Uuid,
-    ids: &[Uuid],
-) -> Result<(Vec<Member>, Vec<Failed>), StoreError> {
+async fn members(tx: &mut TenantTx, org_id: Uuid, ids: &[Uuid]) -> Result<Members, StoreError> {
     let live = sqlx::query_as!(
         Member,
         "SELECT compute_id, state, accepts_new, engine_version, client_endpoints::text AS client_endpoints, \
@@ -147,7 +150,16 @@ async fn members(
     )
     .fetch_all(&mut **tx)
     .await?;
-    Ok((live, failed))
+    let full = sqlx::query_scalar::<_, Uuid>(
+        "SELECT DISTINCT compute_id FROM compute_members \
+         WHERE org_id = $1 AND workspace_id = nullif(current_setting('krishiv.workspace_id', true), '')::uuid \
+           AND compute_id = ANY($2) AND state NOT IN ('stopped', 'failed') AND records_buffer_full",
+    )
+    .bind(org_id)
+    .bind(ids)
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok((live, failed, full))
 }
 
 fn time(us: i64, what: &str) -> Result<Timestamp, HttpError> {
@@ -282,6 +294,7 @@ fn wire(
         workload: row.workload,
         state: String::new(),
         health_reason: None,
+        records_reason: None,
         last_failure: None,
         trusts_install_root: None,
         trust_stale: None,
@@ -422,11 +435,7 @@ fn seen(mut rights: Vec<Privilege>) -> Option<Vec<Privilege>> {
 
 /// The members of `rows`, read in the transaction that read the rows (one transaction; under read committed its
 /// two statements still read two snapshots, Fable b3a6c1fb3 nit).
-async fn members_of(
-    tx: &mut TenantTx,
-    org_id: Uuid,
-    rows: &[Row],
-) -> Result<(Vec<Member>, Vec<Failed>), HttpError> {
+async fn members_of(tx: &mut TenantTx, org_id: Uuid, rows: &[Row]) -> Result<Members, HttpError> {
     let ids: Vec<Uuid> = rows.iter().map(|r| r.id).collect();
     members(tx, org_id, &ids).await.map_err(store)
 }
@@ -437,7 +446,7 @@ async fn answer(
     api: &ComputeApi,
     caller: &Caller,
     rows: Vec<(Row, Vec<Privilege>)>,
-    (live, failed): &(Vec<Member>, Vec<Failed>),
+    (live, failed, full): &Members,
     owners: &mut HashMap<Uuid, super::ComputePrincipal>,
 ) -> Result<Vec<Compute>, HttpError> {
     let mut items = Vec::with_capacity(rows.len());
@@ -456,7 +465,10 @@ async fn answer(
         };
         let own: Vec<&Member> = live.iter().filter(|m| m.compute_id == row.id).collect();
         let last_failed = failed.iter().find(|f| f.compute_id == row.id);
-        items.push(wire(row, &own, last_failed, rights, owner)?);
+        let records_full = full.contains(&row.id);
+        let mut compute = wire(row, &own, last_failed, rights, owner)?;
+        compute.records_reason = records_full.then(|| RECORDS_BUFFER_FULL.to_owned());
+        items.push(compute);
     }
     Ok(items)
 }

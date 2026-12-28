@@ -7,7 +7,7 @@
   import type { Snippet } from "svelte";
   import { createQuery } from "@tanstack/svelte-query";
   import { ACCESS_TABS, type AccessTab } from "#lib/access/tabs.ts";
-  import { waitingQuery } from "#lib/approvals/queries.ts";
+  import { waitingQuery } from "./waits.ts";
   import { isNotServed } from "#lib/frame/absence.ts";
   import { menuLabel } from "#lib/frame/labels.ts";
   import { shownMenu, workspaceBase } from "#lib/frame/menu.ts";
@@ -54,6 +54,7 @@
   const tabs = $derived(
     pages.flatMap((p): Tab[] => {
       const href = consolePath(workspaceBase(ws)) + p.path;
+      if (p.id === "requests") return [{ id: p.id, href, label: VIEW.requests(), count: counts.requests ?? 0 }];
       if (p.id !== "access")
         return [{ id: p.id, href, label: menuLabel(p.id), count: p.id === "approvals" ? (waiting.data ?? 0) : 0 }];
       return ACCESS_TABS.map((t, i) => ({

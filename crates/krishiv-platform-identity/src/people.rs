@@ -62,14 +62,17 @@ type PersonRow = (
 const PEOPLE: &str = concat!(
     "WITH methods AS (SELECT coalesce(",
     crate::common::org_setting_text!("sign_in.methods"),
-    ", 'password_and_second_step') AS m) ",
+    ", 'password_and_second_step') AS m, coalesce(",
+    crate::common::org_setting_text!("sign_in.second_steps"),
+    ", '[\"passkey\", \"totp\", \"recovery\"]')::jsonb AS s) ",
     "\
 SELECT p.id, p.name, p.name_key, p.email, p.state, \
        p.state = 'active' AND (p.enrol_until IS NULL OR p.enrol_until <= clock_timestamp()) AND NOT ( \
            CASE (SELECT m FROM methods) \
                WHEN 'passkey_only' THEN has.passkey \
                WHEN 'oidc_only' THEN has.oidc \
-               ELSE has.passkey OR (has.password AND has.totp) \
+               ELSE (has.passkey AND (SELECT s FROM methods) ? 'passkey') \
+                   OR (has.password AND has.totp AND (SELECT s FROM methods) ? 'totp') \
            END) AS needs_reset, \
        p.version, \
        to_char(p.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'), \

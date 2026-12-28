@@ -115,7 +115,7 @@
       {#snippet control(at)}
         <span class="k-select-wrap">
           <select class="k-select" {...at} bind:value={verb}>
-            {#each VERBS as v (v)}<option value={v}>{v}</option>{/each}
+            {#each VERBS as v (v)}<option value={v}>{verbWord(v)}</option>{/each}
           </select><Icon name="cd" small />
         </span>
       {/snippet}

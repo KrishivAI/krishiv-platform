@@ -1,0 +1,1 @@
+- Added: an administrator can reset only a lost second step (passkeys, authenticator app and recovery codes). The person keeps the password and needs it, together with a one-time code from the administrator, to set up a new second step.
