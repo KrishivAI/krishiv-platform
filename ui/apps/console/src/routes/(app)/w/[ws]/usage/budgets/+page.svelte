@@ -9,6 +9,7 @@
   import { createQuery } from "@tanstack/svelte-query";
   import { tick } from "svelte";
   import { ApiError } from "#lib/api/client.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/budgets.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import { capabilitiesQuery } from "#lib/session.ts";
@@ -44,7 +45,7 @@
   }
 </script>
 
-<svelte:head><title>{m.title()} · {ws} · {frame.productName()}</title></svelte:head>
+<svelte:head><title>{m.title()} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 <div class="k-page">
   <PageHead title={m.title()} lead={m.intro()} help={m.help()}>
     {#snippet actions()}

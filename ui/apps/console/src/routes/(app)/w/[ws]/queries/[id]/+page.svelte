@@ -14,6 +14,7 @@
   import { isNotServed } from "#lib/frame/absence.ts";
   import { capabilitiesQuery } from "#lib/session.ts";
   import { badgeClass } from "#lib/computes/model.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/queries.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
@@ -116,7 +117,7 @@
 </script>
 
 <svelte:head>
-  <title>{q ? titleOf(q) : m.detailTitle({ id })} · {ws} · {frame.productName()}</title>
+  <title>{q ? titleOf(q) : m.detailTitle({ id })} · {inWorkspace(ws)}{frame.productName()}</title>
 </svelte:head>
 
 {#snippet state()}

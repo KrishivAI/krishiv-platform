@@ -11242,6 +11242,23 @@
         ],
         "type": "object"
       },
+      "NoForecast": {
+        "anyOf": [
+          {
+            "enum": [
+              "no_rate",
+              "month_too_young",
+              "too_little_history"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "Why there is no expected cost.",
+        "x-krishiv-open": true
+      },
       "NotMetered": {
         "description": "A compute whose running time nobody measures.",
         "properties": {
@@ -18836,6 +18853,64 @@
           "totals",
           "groups",
           "truncated"
+        ],
+        "type": "object"
+      },
+      "UsageForecast": {
+        "description": "What the present month has cost and is expected to cost.",
+        "properties": {
+          "cost_missing_sizes": {
+            "description": "The sizes that ran this month and have no rate.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "expected": {
+            "description": "The cost at the month's end: `spent`, and the median daily cost of the last full days for each day after today.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "month": {
+            "description": "The month in UTC, `2026-12`.",
+            "type": "string"
+          },
+          "pace_days": {
+            "description": "How many of the last seven full days that median is of; null without `expected`.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NoForecast",
+                "description": "Why `expected` is null."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "spent": {
+            "description": "The cost so far at the rates set now, in the smallest unit of the currency, rounded down; null when a size has\nno rate.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "month",
+          "cost_missing_sizes"
         ],
         "type": "object"
       },
@@ -54579,6 +54654,67 @@
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/usage/forecast": {
+      "get": {
+        "operationId": "get_usage_forecast",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageForecast"
+                }
+              }
+            },
+            "description": "The forecast.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "What a workspace's present month has cost and is expected to cost.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "manage"
         }
       }
     },

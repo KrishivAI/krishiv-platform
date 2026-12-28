@@ -5,15 +5,15 @@ import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./da
 import { pageGates } from "./page-gates";
 
 pageGates([
-  { path: "/w/acme/dashboards", ready: "Dashboards", controls: 23, overrides: salesPage() },
-  { path: SALES_PAGE, ready: "Sales", longReady: "Sales", controls: 38, overrides: salesPage() },
+  { path: "/w/acme/dashboards", ready: "Dashboards", controls: 22, overrides: salesPage() },
+  { path: SALES_PAGE, ready: "Sales", longReady: "Sales", controls: 37, overrides: salesPage() },
   {
     path: `${HISTORY_PAGE}&version=5`,
     ready: "Sales",
     longReady: "Sales",
-    controls: 48,
+    controls: 47,
     part: "#db-history .k-diff >> nth=0",
     overrides: historyPage(),
   },
-  { path: `${SALES_PAGE}/edit`, ready: "Edit Sales", longReady: /Sales/, controls: 50, overrides: editPage() },
+  { path: `${SALES_PAGE}/edit`, ready: "Edit Sales", longReady: /Sales/, controls: 49, overrides: editPage() },
 ]);

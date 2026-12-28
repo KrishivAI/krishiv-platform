@@ -170,7 +170,7 @@
     class="k-grid-wrap"
     tabindex="0"
     role="region"
-    aria-label={who === "groups" ? m.groupsLabel({ ws }) : m.membersLabel({ ws })}
+    aria-label={who === "groups" ? m.groupsLabel() : m.membersLabel()}
   >
     <table class="k-grid k-grid--cards a-members">
       <thead>
@@ -236,7 +236,7 @@
                         leaveOpen = true;
                       }}
                     >
-                      {m.removeFrom({ ws })}
+                      {m.removeFrom()}
                     </button>
                   {/snippet}
                 </MoreMenu>
@@ -264,7 +264,7 @@
     {#snippet children(Confirm)}
       <Confirm
         bind:open={leaveOpen}
-        title={m.removeTitle({ name: r.name, ws })}
+        title={m.removeTitle({ name: r.name })}
         action={m.remove()}
         danger
         busy={leave.isPending}
@@ -290,7 +290,7 @@
           setRole.mutate(change);
         }}
       >
-        <p>{m.ownRoleBody({ ws })}</p>
+        <p>{m.ownRoleBody()}</p>
       </Confirm>
     {/snippet}
   </Lazy>

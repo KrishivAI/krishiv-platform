@@ -82,6 +82,7 @@
   "addTeamsNone": "The organization has no teams yet.",
   "addWorkspace": "Workspace",
   "addWorkspaceNone": "No workspace",
+  "addWorkspaceOnly": "The workspace",
   "addRole": "Role there",
   "joinFailed": {
     "one": "{count} person was added but did not join everything chosen:",
@@ -90,6 +91,8 @@
   "joinFailedLine": "{name} <{email}>: {what}: {reason}",
   "joinTeam": "team {team}",
   "joinWorkspace": "workspace {workspace}",
+  "joinOnlyWorkspace": "the workspace",
+  "joinOnlyRole": "role {role}",
   "joinRole": "role {role} in {workspace}",
   "kindJob": "Job",
   "kindCompute": "Compute",
@@ -114,6 +117,10 @@
   "workspacesLabel": "Workspaces of {name}",
   "noWorkspaces": "Not a member of any workspace in their own right.",
   "workspacesNote": "Roles given here directly; a role through a team shows on the team.",
+  "role": "Role",
+  "viewsOnly": "Role, teams and owned things",
+  "roleLabel": "Role of {name}",
+  "noRole": "No role in their own right.",
   "owned": "Owned",
   "ownedLabel": "Owned by {name}",
   "ownedCount": {

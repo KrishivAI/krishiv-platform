@@ -13,6 +13,7 @@
   import { keepsVersions, lookupQuery, nameParts } from "#lib/catalog/objects.ts";
   import { objectQuery } from "#lib/catalog/queries.ts";
   import { MY_FILES, placesOf, placesQuery } from "#lib/files/places.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/filespage.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
   import * as sh from "#lib/i18n/gen/share.ts";
@@ -62,7 +63,7 @@
 </script>
 
 <svelte:head>
-  <title>{chosen ? (parts.at(-1) ?? "") : f.menuFiles()} · {ws} · {f.productName()}</title>
+  <title>{chosen ? (parts.at(-1) ?? "") : f.menuFiles()} · {inWorkspace(ws)}{f.productName()}</title>
 </svelte:head>
 <div class="k-page">
   <div class="k-page-head"><h1>{f.menuFiles()}</h1></div>

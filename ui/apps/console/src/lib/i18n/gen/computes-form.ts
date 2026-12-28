@@ -19,7 +19,7 @@ export const nameRequired = (): string => msg("computes-form", "nameRequired", "
 export const nameInvalid = (): string => msg("computes-form", "nameInvalid", "Use 1 to 63 lower-case letters, digits and dashes. Start with a letter and do not end with a dash.");
 export const nameReserved = (): string => msg("computes-form", "nameReserved", "The name default is kept for the workspace's first compute.");
 export const nameTaken = (): string => msg("computes-form", "nameTaken", "A compute with this name exists in this workspace.");
-export const sizeHelp = (values: { ws: string | number }): string => msg("computes-form", "sizeHelp", "Sizes your admin allows in {ws}.", values);
+export const sizeHelp = (): string => msg("computes-form", "sizeHelp", "Sizes your admin allows in this workspace.");
 export const sizeHelpEdit = (): string => msg("computes-form", "sizeHelpEdit", "Change the size from the command line for now: krishiv compute resize.");
 export const sizeOption = (values: { line: string | number }): string => msg("computes-form", "sizeOption", "{line}", values);
 export const sizeOptionPrice = (values: { line: string | number; price: string | number }): string => msg("computes-form", "sizeOptionPrice", "{line}, {price} an hour", values);

@@ -4,5 +4,5 @@
 import { pageGates } from "./page-gates";
 
 pageGates([
-  { path: "/w/acme/notebooks/fil_01jf0nbdaily", ready: "late devices", longReady: "late devices", controls: 36 },
+  { path: "/w/acme/notebooks/fil_01jf0nbdaily", ready: "late devices", longReady: "late devices", controls: 35 },
 ]);

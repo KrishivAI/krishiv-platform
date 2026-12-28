@@ -6,14 +6,14 @@ import { CAPABILITIES, onboarding } from "./stubs";
 import { pageGates } from "./page-gates";
 
 pageGates([
-  { path: "/w/acme", ready: "Good afternoon, Asha", controls: 21 },
+  { path: "/w/acme", ready: "Good afternoon, Asha", controls: 20 },
   // First run: three steps left, each with its name as a button, the first one open with the MCP commands; help and a menu in the head.
   ...(ONBOARDING_SERVED
     ? [
         {
           path: "/w/acme/onboarding",
           ready: "Set up with your agent",
-          controls: 29,
+          controls: 28,
           // With the right to create a connection, so the connection form's entry is audited too.
           overrides: {
             "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/onboarding": { json: onboarding(2) },

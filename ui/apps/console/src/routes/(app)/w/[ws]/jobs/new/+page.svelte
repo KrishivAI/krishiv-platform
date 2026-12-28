@@ -12,6 +12,7 @@
   import { page } from "$app/state";
   import { createMutation, useQueryClient } from "@tanstack/svelte-query";
   import { api, body } from "#lib/api/client.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
   import { definitionOf, emptyJobForm, type JobFormValues } from "#lib/jobs/form.ts";
@@ -41,7 +42,7 @@
   }));
 </script>
 
-<svelte:head><title>{em.newTitle()} · {ws} · {frame.productName()}</title></svelte:head>
+<svelte:head><title>{em.newTitle()} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 <div class="k-page">
   <PageHead
     title={em.newTitle()}
