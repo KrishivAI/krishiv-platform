@@ -37,6 +37,7 @@ const record = (over: Partial<QueryRecord>): QueryRecord => {
     reported_by: "platform",
     principal_id: "usr_asha",
     principal_name: "Asha Rao",
+    principal_kind: "person",
     submitted_at: "2026-12-01T11:00:00Z",
     ...over,
   };
@@ -67,6 +68,7 @@ describe("summaryOf", () => {
       compute_id: "cmp_1",
       state: "finished",
       person: "Asha Rao",
+      person_id: "usr_asha",
       mine: true,
       wall_ms: 1420,
       rows: 24,
@@ -77,6 +79,22 @@ describe("summaryOf", () => {
   it("names a compute it does not know by the record's name, else its id", () => {
     expect(summaryOf(record({ compute_name: "gone" }), undefined, () => undefined).compute).toBe("gone");
     expect(summaryOf(record({}), undefined, () => undefined).compute).toBe("cmp_1");
+  });
+
+  it("names the compute of a record that gives its stored UUID", () => {
+    const names = (id: string) => (id === "cmp_01matecs7reh2tdg3rtgg8pepa" ? "default" : undefined);
+    const stored = record({ compute_id: "01a2b4e6-64f8-7445-a6c0-78d4208b3aca" });
+    expect(summaryOf(stored, undefined, names).compute).toBe("default");
+  });
+
+  it("links no person the record does not name", () => {
+    expect(row({ principal_name: null }).person_id).toBeNull();
+  });
+
+  it("links no service principal, nor the compute that reported a record, to a person's page", () => {
+    expect(row({ principal_id: "sp_bot", principal_name: "bot", principal_kind: "service" }).person_id).toBeNull();
+    const reported = row({ reported_by: "compute", principal_name: "default", principal_kind: "service" });
+    expect(reported.person_id).toBeNull();
   });
 
   it("is mine for the principal or the actor, never without a caller", () => {

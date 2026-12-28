@@ -155,7 +155,7 @@ type Row = (String, String, String, String, String, Uuid);
 
 /// The invitation `text` names, as its page shows it; `None` for an unknown, malformed, used or expired code, or
 /// one whose person is no longer in the state the code is for (the module doc). `passkeys` is whether the install
-/// has a passkey relying party (`sign_in_methods`).
+/// has a passkey relying party, `apps` whether it can seal an authenticator app's seed (`sign_in_methods`).
 ///
 /// # Errors
 /// The database.
@@ -163,6 +163,7 @@ pub async fn find(
     store: &Store,
     text: &str,
     passkeys: bool,
+    apps: bool,
 ) -> Result<Option<Invitation>, StoreError> {
     let Some((org_id, _)) = crate::opaque::split(PREFIX, text) else {
         return Ok(None);
@@ -186,7 +187,12 @@ pub async fn find(
         tx.rollback().await?;
         return Ok(None);
     };
-    let methods = sign_in_methods(&mut tx, org_id, passkeys).await?;
+    let methods = sign_in_methods(&mut tx, org_id, passkeys, apps).await?;
+    // The same test `accept` applies: a reset keeps a password the person still has.
+    let keeps_password = kind == "reset"
+        && crate::accept::password_of(&mut tx, org_id, person)
+            .await?
+            .is_some();
     tx.rollback().await?;
     let purpose = if kind == "reset" {
         InvitationPurpose::Reset
@@ -209,6 +215,7 @@ pub async fn find(
     };
     Ok(Some(Invitation {
         purpose,
+        keeps_password,
         organization,
         inviter,
         email: mask(&email),
@@ -233,11 +240,16 @@ pub(crate) async fn get(
     let Ok(Path(code)) = path else {
         return Err(HttpError(ApiError::not_found()));
     };
-    find(api.store(), &code, api.passkeys().is_some())
-        .await
-        .map_err(|e| store_failure(&e))?
-        .map(|found| ApiJson(found).into_response())
-        .ok_or_else(|| HttpError(ApiError::not_found()))
+    find(
+        api.store(),
+        &code,
+        api.passkeys().is_some(),
+        api.seed_sealer().is_some(),
+    )
+    .await
+    .map_err(|e| store_failure(&e))?
+    .map(|found| ApiJson(found).into_response())
+    .ok_or_else(|| HttpError(ApiError::not_found()))
 }
 
 #[cfg(test)]

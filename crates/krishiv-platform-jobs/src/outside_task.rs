@@ -33,8 +33,8 @@ use crate::held::{Held, Stop};
 use crate::loops::{RunnerFuture, TaskRunner};
 use crate::model::TaskKind;
 use crate::outcome::{End, Failure};
-use crate::python_task::TASK_FAILED;
 use crate::reaper::Work;
+use crate::sandbox_task::TASK_FAILED;
 use crate::scheduler::{AttemptKey, Holder, stored};
 use crate::sql_task::{Left, Timing};
 

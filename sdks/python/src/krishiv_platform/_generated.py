@@ -600,6 +600,26 @@ class CauseCount(TypedDict):
     count: Required[int]
 
 
+class CdcSlot(TypedDict):
+    """A replication slot of a source that the platform keeps an eye on."""
+
+    active: NotRequired[Union[bool, None]]
+    checked_at: NotRequired[Union[str, None]]
+    connection_id: Required[str]
+    created_at: Required[str]
+    id: Required[str]
+    last_check_error: NotRequired[Union[str, None]]
+    origin: Required[str]
+    publication: NotRequired[Union[str, None]]
+    retained_wal_bytes: NotRequired[Union[int, None]]
+    safe_wal_size: NotRequired[Union[int, None]]
+    slot_name: Required[str]
+    state: Required[str]
+    wal_bound: NotRequired[Union[int, None]]
+    wal_rate: NotRequired[Union[int, None]]
+    wal_status: NotRequired[Union[str, None]]
+
+
 class Certification(TypedDict):
     """The certification of one object."""
 
@@ -797,6 +817,7 @@ class Compute(TypedDict):
     privileges: Required[list["Privilege"]]
     profile: Required[str]
     queued_queries: NotRequired[Union[int, None]]
+    records_reason: NotRequired[Union[str, None]]
     running_queries: NotRequired[Union[int, None]]
     running_since: NotRequired[Union[str, None]]
     size: Required[str]
@@ -1944,6 +1965,7 @@ class Invitation(TypedDict):
     email: Required[str]
     expires_at: Required[str]
     inviter: Required[str]
+    keeps_password: NotRequired[bool]
     methods: Required["SignInMethods"]
     organization: Required[str]
     purpose: NotRequired["InvitationPurpose"]
@@ -2097,6 +2119,56 @@ class LimitsBody(TypedDict):
     enabled: Required[bool]
     organization: NotRequired[Union["PointsBody", None]]
     principal: NotRequired[Union["PointsBody", None]]
+
+
+class LineageCoveredSource(TypedDict):
+    """A source of lineage that is recorded."""
+
+    since: Required[str]
+    source: Required[str]
+
+
+class LineageGraphAnswer(TypedDict):
+    """The graph around a node."""
+
+    coverage: Required[list["LineageCoveredSource"]]
+    edges: Required[list["LineageGraphEdge"]]
+    nodes: Required[list["LineageGraphNode"]]
+    through_hidden: Required[list["LineageGraphEdge"]]
+    truncated: Required[bool]
+
+
+class LineageGraphEdge(TypedDict):
+    """An edge of an answer: data goes from `source` to `target`."""
+
+    source: Required[str]
+    target: Required[str]
+
+
+class LineageGraphNode(TypedDict):
+    """A node of an answer."""
+
+    branch_id: NotRequired[Union[str, None]]
+    dropped: Required[bool]
+    id: Required[str]
+    kind: Required[str]
+    name: NotRequired[Union[str, None]]
+
+
+class LineageImpactAnswer(TypedDict):
+    """What a change to a node would reach. Advisory."""
+
+    coverage: Required[list["LineageCoveredSource"]]
+    groups: Required[list["LineageImpactGroup"]]
+    notice: Required[str]
+    truncated: Required[bool]
+
+
+class LineageImpactGroup(TypedDict):
+    """The nodes of one kind that a change would reach."""
+
+    kind: Required[str]
+    nodes: Required[list["LineageGraphNode"]]
 
 
 class ListedKernel(Kernel):
@@ -2314,6 +2386,7 @@ class Member(TypedDict):
     id: Required[str]
     name: Required[str]
     principal: Required["PrincipalRef"]
+    through: NotRequired[list["PrincipalRef"]]
 
 
 class MoveAnswer(TypedDict):
@@ -2653,6 +2726,12 @@ OnboardingStep = TypedDict(
         "step": "Required[\"OnboardingStepName\"]",
     },
 )
+
+
+class OneTimeCode(TypedDict):
+    """`POST /api/v1/auth/totp`: the second step by a one-time code, or by one of the recovery codes."""
+
+    code: Required["Secret"]
 
 
 class OneUseCode(TypedDict):
@@ -3341,7 +3420,7 @@ class ResourceRef(TypedDict):
     """A resource: its kind and its id."""
 
     id: Required[str]
-    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "connection", "storage credential", "external location", "oidc provider", "grant", "job", "job trigger", "run", "pipeline", "pipeline version", "pipeline run", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "backup", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch", "trust rule", "tag", "tag assignment", "compute policy", "report token", "backfill", "tag policy", "git copy", "git operation"], str]]
+    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "connection", "replication slot", "storage credential", "external location", "oidc provider", "grant", "job", "job trigger", "run", "pipeline", "pipeline version", "pipeline run", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "backup", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch", "trust rule", "tag", "tag assignment", "compute policy", "report token", "backfill", "tag policy", "git copy", "git operation"], str]]
 
 
 class RestoreRequest(TypedDict):
@@ -3707,6 +3786,7 @@ class SignIn(TypedDict):
 class SignInMethods(TypedDict):
     """What the sign-in page offers (`GET /api/v1/auth/methods`). An unknown host label answers the default set."""
 
+    authenticator_app: Required[bool]
     device: Required[bool]
     oidc: Required[list["OidcChoice"]]
     passkey: Required[bool]
@@ -3959,7 +4039,7 @@ class TaskOutput(TypedDict):
     reason: NotRequired[Union[str, None]]
     repair_pass: Required[int]
     row_count: Required[int]
-    rows: NotRequired[Union[list[list[dict[str, Any]]], None]]
+    rows: NotRequired[Union[list[list[Any]], None]]
     state: Required["OutputState"]
     truncated: Required[bool]
 
@@ -4026,6 +4106,21 @@ class TokenRequest(TypedDict):
     scope: NotRequired[str]
     subject_token: NotRequired["Secret"]
     subject_token_type: NotRequired[str]
+
+
+class TotpConfirm(TypedDict):
+    """`…/totp:finish`: one code from the app."""
+
+    challenge_id: Required[str]
+    code: Required["Secret"]
+
+
+class TotpEnrolment(TypedDict):
+    """A one-time code app being enrolled: the secret is shown once."""
+
+    challenge_id: Required[str]
+    secret: Required["Secret"]
+    uri: Required["Secret"]
 
 
 class TransferAgent(TypedDict):
@@ -4278,6 +4373,12 @@ class VizText(TypedDict):
 
     markdown: Required[str]
     type: Required[Literal["text"]]
+
+
+class WatchCdcSlot(TypedDict):
+    """A slot to watch."""
+
+    slot_name: Required[str]
 
 
 class WebhookChange(TypedDict):
@@ -4671,6 +4772,7 @@ __all__ = [
     "CatalogCreate",
     "CatalogItem",
     "CauseCount",
+    "CdcSlot",
     "Certification",
     "CertificationBody",
     "CertificationPage",
@@ -4871,6 +4973,12 @@ __all__ = [
     "Limits",
     "LimitsBody",
     "LineKind",
+    "LineageCoveredSource",
+    "LineageGraphAnswer",
+    "LineageGraphEdge",
+    "LineageGraphNode",
+    "LineageImpactAnswer",
+    "LineageImpactGroup",
     "ListedKernel",
     "LoadColumn",
     "LoadEncoding",
@@ -4946,6 +5054,7 @@ __all__ = [
     "OnboardingSampleState",
     "OnboardingStep",
     "OnboardingStepName",
+    "OneTimeCode",
     "OneUseCode",
     "Operation",
     "OperationId",
@@ -5132,6 +5241,8 @@ __all__ = [
     "TokenKind",
     "TokenRequest",
     "TokenScope",
+    "TotpConfirm",
+    "TotpEnrolment",
     "TransferAgent",
     "TriggerRef",
     "TrustProvider",
@@ -5167,6 +5278,7 @@ __all__ = [
     "VizNumber",
     "VizTable",
     "VizText",
+    "WatchCdcSlot",
     "Webhook",
     "WebhookChange",
     "WebhookDelivery",
@@ -5193,6 +5305,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "add_passkey_finish": ("POST", "/api/v1/me/credentials/passkey:finish"),
     "add_person": ("POST", "/api/v1/org/people"),
     "add_team_member": ("POST", "/api/v1/org/teams/{team}/members"),
+    "add_totp_begin": ("POST", "/api/v1/me/credentials/totp:begin"),
+    "add_totp_finish": ("POST", "/api/v1/me/credentials/totp:finish"),
     "admit_agent": ("POST", "/api/v1/w/{ws}/agents"),
     "approve_device_request": ("POST", "/api/v1/me/device-requests/{user_code}:approve"),
     "assign_tag": ("PUT", "/api/v1/w/{ws}/objects/{type}/{id}/tags/{tag}"),
@@ -5333,6 +5447,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_invitation": ("GET", "/api/v1/auth/invitations/{code}"),
     "get_job": ("GET", "/api/v1/w/{ws}/jobs/{job}"),
     "get_limits": ("GET", "/api/v1/limits"),
+    "get_lineage_graph": ("GET", "/api/v1/w/{ws}/lineage/graph"),
+    "get_lineage_impact": ("GET", "/api/v1/w/{ws}/lineage/impact"),
     "get_me": ("GET", "/api/v1/me"),
     "get_my_capabilities": ("GET", "/api/v1/w/{ws}/me/capabilities"),
     "get_notebook_presence": ("GET", "/api/v1/w/{ws}/notebook-presence/{file}"),
@@ -5402,6 +5518,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_branches": ("GET", "/api/v1/w/{ws}/branches"),
     "list_budgets": ("GET", "/api/v1/w/{ws}/budgets"),
     "list_catalogs": ("GET", "/api/v1/w/{ws}/catalogs"),
+    "list_cdc_slots": ("GET", "/api/v1/w/{ws}/cdc/slots"),
     "list_certifications": ("GET", "/api/v1/w/{ws}/certifications"),
     "list_compute_auto_decisions": ("GET", "/api/v1/w/{ws}/computes/{compute}/decisions"),
     "list_compute_events": ("GET", "/api/v1/w/{ws}/computes/{compute}/events"),
@@ -5505,6 +5622,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "repair_run": ("POST", "/api/v1/w/{ws}/runs/{run}:repair"),
     "report_compute_events": ("POST", "/api/v1/w/{ws}/computes/{compute}/events:report"),
     "reset_person_credentials": ("POST", "/api/v1/org/people/{person}:reset-credentials"),
+    "reset_person_second_step": ("POST", "/api/v1/org/people/{person}:reset-second-step"),
     "resize_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:resize"),
     "resolve_git_conflict": ("POST", "/api/v1/w/{ws}/git-copies/{copy}:resolve"),
     "restart_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:restart"),
@@ -5543,6 +5661,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "sign_in_passkey_begin": ("POST", "/api/v1/auth/passkey:begin"),
     "sign_in_passkey_finish": ("POST", "/api/v1/auth/passkey:finish"),
     "sign_in_password": ("POST", "/api/v1/auth/password"),
+    "sign_in_totp": ("POST", "/api/v1/auth/totp"),
     "sign_out": ("POST", "/api/v1/auth/sign-out"),
     "start_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:start"),
     "start_device_sign_in": ("POST", "/api/v1/auth/device"),
@@ -5561,6 +5680,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "undrop_object": ("POST", "/api/v1/w/{ws}/objects/{id}:undrop"),
     "undrop_schema": ("POST", "/api/v1/w/{ws}/schemas/{sch}:undrop"),
     "unmute_table_stats": ("DELETE", "/api/v1/w/{ws}/tables/{id}/stats/mute"),
+    "unwatch_cdc_slot": ("DELETE", "/api/v1/w/{ws}/connections/{con}/slots/{slot}"),
     "update_agent": ("PATCH", "/api/v1/org/agents/{agent}"),
     "update_agent_limits": ("PUT", "/api/v1/w/{ws}/agents/{agent}/limits"),
     "update_agent_settings": ("PUT", "/api/v1/w/{ws}/settings/agents"),
@@ -5589,5 +5709,6 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "update_webhook": ("PATCH", "/api/v1/w/{ws}/webhooks/{webhook}"),
     "update_workspace": ("PATCH", "/api/v1/org/workspaces/{ws}"),
     "validate_pipeline": ("POST", "/api/v1/w/{ws}/pipelines/{pipeline}:validate"),
+    "watch_cdc_slot": ("POST", "/api/v1/w/{ws}/connections/{con}/slots"),
     "withdraw_proposal": ("POST", "/api/v1/w/{ws}/proposals/{proposal}:withdraw"),
 }

@@ -11,9 +11,18 @@ use krishiv_platform_pipelines::Pipelines;
 use krishiv_platform_store::Store;
 use krishiv_platform_types::clock::Clock;
 
+use super::config::ServeConfig;
 use super::log;
 use crate::install_authority::InstallAuthority;
-use crate::job_loops::JobLoops;
+use crate::job_container::{ContainerLaunch, SandboxSlot};
+use crate::job_loops::{Containers, JobLoops};
+
+/// Where a run's tasks write their logs and open their sandboxes.
+pub(super) struct TaskOutlets<'a> {
+    pub config: &'a ServeConfig,
+    pub logs: Option<Arc<dyn LogStore>>,
+    pub sandboxes: &'a SandboxSlot,
+}
 
 /// The loops that run the jobs, with the compute loop's settings and an authority; `None` without either.
 pub(super) fn job_loops(
@@ -22,7 +31,7 @@ pub(super) fn job_loops(
     computes: &ComputeApi,
     clock: &Arc<dyn Clock>,
     metrics: &Arc<Metrics>,
-    logs: Option<Arc<dyn LogStore>>,
+    outlets: TaskOutlets<'_>,
     pipelines: &Pipelines,
 ) -> Option<JobLoops> {
     // The jobs, their runs and their coming fires. `run` starts the loops that run them ([`job_loops`]).
@@ -33,7 +42,11 @@ pub(super) fn job_loops(
             computes: computes.clone(),
             clock: Arc::clone(clock),
             metrics: Arc::clone(metrics),
-            logs,
+            logs: outlets.logs,
+            containers: outlets.config.sandboxes.is_some().then(|| Containers {
+                sandboxes: outlets.sandboxes.clone(),
+                launch: ContainerLaunch::new(&outlets.config.jobs.container_images),
+            }),
             pipelines: pipelines.clone(),
         }),
         None => {

@@ -31,6 +31,7 @@ org/people/{person}:deactivate
 org/people/{person}:reactivate
 org/people/{person}:reinvite
 org/people/{person}:reset-credentials
+org/people/{person}:reset-second-step
 org/service-principals
 org/service-principals/{service_principal}/tokens
 org/service-principals/{service_principal}/trust-rules
@@ -68,6 +69,7 @@ w/{ws}/computes/{compute}:restart
 w/{ws}/computes/{compute}:start
 w/{ws}/computes/{compute}:stop
 w/{ws}/connections
+w/{ws}/connections/{con}/slots
 w/{ws}/context
 w/{ws}/dashboards
 w/{ws}/dashboards/{dashboard}:restore

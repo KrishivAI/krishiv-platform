@@ -455,7 +455,7 @@ impl RunLogs {
             .map_err(|_| internal("a run that was read has no id"))?
             .as_uuid();
         // A key no definition can have is no attempt's, and a NUL in it is no text for the database.
-        let found = if crate::definition::key_ok(task) {
+        let found = if crate::definition::attempt_key_ok(task) {
             sqlx::query(
                 "SELECT repair_pass, attempt FROM task_attempts \
                  WHERE org_id = $1 AND workspace_id = $2 AND run_id = $3 AND task_key = $4 \

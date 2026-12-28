@@ -164,6 +164,7 @@ fn batch(lines: &[String], final_batch: bool) -> IngestBatch {
         final_batch,
         read_through: None,
         lost: None,
+        buffer_full: false,
     }
 }
 

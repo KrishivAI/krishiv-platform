@@ -5,7 +5,8 @@
 # smoke test and chart install (ci.yml calls kubernetes.yml). It is the workflow itself,
 # called, so the runners, services and steps cannot drift from it. No concurrency group here, and the called
 # workflows give a scheduled or dispatched run its own: a nightly run is never cancelled.
-# `real-engine` is the one job of its own: tests that need an engine binary, which no pull request runs.
+# Two jobs of its own run tests no pull request runs: `real-engine` (they need an engine binary) and `mcp-clients`
+# (they download the MCP client libraries).
 # `report` opens an issue when a scheduled run fails, or comments on the open one.
 name: nightly
 
@@ -51,7 +52,7 @@ jobs:
       SQLX_OFFLINE: "true"
     steps:
       - name: Harden the runner (audit egress)
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -87,10 +88,48 @@ jobs:
           cargo nextest run -p platformd --all-features --locked --no-fail-fast --no-tests=fail
           --run-ignored only -E 'binary(real_engine_authority)'
 
+  mcp-clients:
+    # The MCP client libraries of LangChain and LlamaIndex sign in to `platformd` with OAuth and call a read tool
+    # (`tests/mcp-clients`). No pull request runs it: the libraries are downloaded. It needs a plain Postgres and no
+    # engine.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:16@sha256:dd87c419ad69e8562b03fd781b009f1c3c8bc23e01aa3b95621b7397385691f8
+        env:
+          POSTGRES_PASSWORD: ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -h 127.0.0.1" --health-interval 2s --health-timeout 5s
+          --health-retries 30
+    env:
+      RUSTFLAGS: -D warnings
+      SQLX_OFFLINE: "true"
+      KRISHIV_PLATFORM_TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres
+    steps:
+      - name: Harden the runner (audit egress)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          tools: nextest uv
+      - name: the MCP client libraries of LangChain and LlamaIndex
+        run: >-
+          cargo nextest run -p platformd --all-features --locked --no-tests=fail
+          --run-ignored only -E 'test(mcp_client_libraries)'
+
   report:
     # The jobs a pull request leaves to the queue and to this run (rust-docs, the ui e2e, kubernetes, the integration
     # tests) fail here with no pull request to show it: one open issue says so.
-    needs: [ci, real-engine]
+    needs: [ci, real-engine, mcp-clients]
     if: failure() && github.event_name == 'schedule'
     runs-on: ubuntu-latest
     permissions:

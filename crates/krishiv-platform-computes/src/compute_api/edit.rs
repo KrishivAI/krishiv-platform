@@ -597,7 +597,7 @@ async fn write_delete(
         .map_err(internal)?;
     let id = ComputeId::from_uuid(key.compute_id).to_string();
     let mut attempt = Attempt::begin(tx).await?;
-    let made = write_delete_in(attempt.tx(), recorder, key, if_match).await;
+    let made = write_delete_in(api, attempt.tx(), recorder, key, if_match).await;
     attempt
         .end(recorder, &super::DELETE, &attempted(Some(&id), None), made)
         .await
@@ -605,6 +605,7 @@ async fn write_delete(
 
 /// The delete, in its transaction.
 async fn write_delete_in(
+    api: &ComputeApi,
     tx: &mut TenantTx,
     recorder: &Recorder,
     key: &ComputeKey,
@@ -613,6 +614,9 @@ async fn write_delete_in(
     let current = lock(tx, key).await?;
     if_match.check(generation(&current)?)?;
     remove_in(tx, key).await?;
+    api.access
+        .forget(tx, key.org_id, key.workspace_id, key.compute_id)
+        .await?;
     record(recorder, tx, &super::DELETE, key, &[], &[]).await?;
     Ok(())
 }
