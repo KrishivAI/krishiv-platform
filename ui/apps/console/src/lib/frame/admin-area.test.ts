@@ -3,8 +3,8 @@
 // The menu of the Admin area: one for the workspace and the installation, or two, by the number of workspaces.
 import { describe, expect, it } from "vitest";
 import { ORG_MENU, orgMenu } from "./admin.ts";
-import { adminLabel, adminMenu } from "./admin-area.ts";
-import { currentEntry, workspaceBase } from "./menu.ts";
+import { adminCurrent, adminEntries, adminLabel, adminMenu, type AdminPage } from "./admin-area.ts";
+import { workspaceBase } from "./menu.ts";
 
 const ADMIN = ["home", "access", "usage", "audit", "settings"];
 const ids = (menu: readonly { id: string }[]) => menu.map((e) => e.id);
@@ -32,14 +32,22 @@ describe("the Admin area with one workspace", () => {
   it("marks a page both sides have on either address", () => {
     const base = workspaceBase("acme");
     for (const page of ["audit", "settings"])
-      for (const root of [base, "/org"]) expect(currentEntry(`${root}/${page}`, base, menu(true, false))).toBe(page);
-    expect(currentEntry("/org/people/p1", base, menu(true, false))).toBe("people");
+      for (const root of [base, "/org"]) expect(adminCurrent(menu(true, false), `${root}/${page}`)).toBe(page);
+    expect(adminCurrent(menu(true, false), "/org/people/p1")).toBe("people");
+    expect(adminCurrent(menu(true, false), `${base}/sql`)).toBeUndefined();
   });
 });
 
 describe("the Admin area with several workspaces", () => {
   it("holds the workspace's own pages, for everybody who may see them", () => {
     for (const org of [true, false]) expect(ids(menu(org, true))).toEqual(["access", "usage", "audit", "settings"]);
+  });
+  it("marks the organization's entry a path is under, and none at its root", () => {
+    const org = orgMenu(true);
+    expect(adminCurrent(org, "/org/people")).toBe("people");
+    expect(adminCurrent(org, "/org/people/p1")).toBe("people");
+    expect(adminCurrent(org, "/org/service-principals/sp1/tokens")).toBe("service-principals");
+    for (const path of ["/org", "/organization/people", "/me"]) expect(adminCurrent(org, path), path).toBeUndefined();
   });
   it("leaves the workspaces to the organization's area", () => {
     expect(ids(orgMenu(true))).toContain("workspaces");
@@ -52,4 +60,31 @@ describe("the Admin area with several workspaces", () => {
 
 it("names every entry", () => {
   for (const e of [...ORG_MENU, ...menu(true, false)]) expect(adminLabel(e.id), e.id).not.toBe("");
+});
+
+describe("the menu an Admin page is shown with", () => {
+  const at = (over: Partial<AdminPage>) =>
+    adminEntries({
+      ws: "acme",
+      only: undefined,
+      ids: ADMIN,
+      org: true,
+      several: true,
+      route: "/(app)/w/[ws]/audit",
+      search: "",
+      ...over,
+    });
+  it("is the workspace's Admin menu on a workspace's page", () => {
+    expect(at({})).toEqual(menu(true, true));
+    expect(at({ only: "acme", several: false })).toEqual(menu(true, false));
+  });
+  it("is the workspace's own menu for a person without its Admin area, and until the number of workspaces is known", () => {
+    expect(at({ ids: ["home"], org: false })).toBeUndefined();
+    expect(at({ several: undefined })).toBeUndefined();
+  });
+  it("is the organization's on its pages, or the one area where there is one workspace", () => {
+    expect(at({ ws: undefined })).toEqual(orgMenu(true));
+    expect(at({ ws: undefined, several: undefined })).toEqual(orgMenu(undefined));
+    expect(at({ ws: undefined, only: "acme", several: false })).toEqual(menu(true, false));
+  });
 });

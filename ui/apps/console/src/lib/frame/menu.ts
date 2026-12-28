@@ -11,14 +11,8 @@ import type { IconName } from "#lib/ui/icons.ts";
 /** A palette command. */
 export type Command = { id: string; label: string; /** Said beside the label. */ kind?: string; run: () => void };
 
-/**
- * Where a frame is: one workspace, the Admin area of the organization (`/org`) or the person's own pages (`/me`). A
- * workspace's own Admin pages bring that area's menu with them.
- */
-export type Area =
-  | { kind: "workspace"; ws: string; menu?: readonly MenuEntry[]; label?: (id: string) => string }
-  | { kind: "org"; menu: readonly MenuEntry[]; label: (id: string) => string }
-  | { kind: "me" };
+/** Where a frame is: one workspace, the Admin area of the organization (`/org`) or the person's own pages (`/me`). */
+export type Area = { kind: "workspace"; ws: string } | { kind: "org" } | { kind: "me" };
 
 /** The menu's groups; `home`, `work` and `admin` have no heading. */
 export type Group = "home" | "explore" | "build" | "operate" | "manage" | "people" | "work" | "admin";
@@ -186,32 +180,25 @@ export function workspaceBase(ws: string): string {
 
 /**
  * The entry of `entries` a path is under (`/w/acme/sql/x` under `/w/acme` -> sql), for `aria-current`; the base
- * itself is the entry whose path is empty, if there is one. `rooted` turns a path of the console into an address, for
- * the pages an entry has outside the base. Two entries can stand on one page, apart by its query (`/access` and
- * `/access?tab=requests`): the one `search` names wins, then the one without a query, then the other.
+ * itself is the entry whose path is empty, if there is one. Two entries can stand on one page, apart by the query
+ * (`/access?tab=requests`, then `/access`): the one with a query comes first in the menu and is current where `search`
+ * has it, or where no other entry has the page. Admin's entries: `adminCurrent` (`admin-area.ts`).
  */
 export function currentEntry(
   pathname: string,
   base: string,
   entries: readonly MenuEntry[],
-  rooted: (path: string) => string = (path) => path,
   search = "",
 ): string | undefined {
-  if (pathname === base || pathname === `${base}/`) return entries.find((e) => e.path === "")?.id;
-  const under = (at: string) => pathname === at || pathname.startsWith(`${at}/`);
-  const asked = new URLSearchParams(search);
-  let plain: string | undefined;
-  let other: string | undefined;
-  for (const e of entries) {
-    const root = e.root === undefined ? base : rooted(e.root);
-    const own = [e.path, ...(e.pages ?? []).map((p) => p.path), ...(e.under ?? [])].filter((p) => p !== "");
-    for (const at of [...own.map((p) => root + p), ...(e.also ?? []).map(rooted)]) {
-      const [path = at, query] = at.split("?", 2);
-      if (!under(path)) continue;
-      if (query === undefined) plain ??= e.id;
-      else if ([...new URLSearchParams(query)].every(([key, value]) => asked.get(key) === value)) return e.id;
-      else other ??= e.id;
-    }
-  }
-  return plain ?? other;
+  if (!pathname.startsWith(base)) return undefined;
+  const rest = pathname.slice(base.length);
+  if (rest === "" || rest === "/") return entries.find((e) => e.path === "")?.id;
+  const hit = (asked: boolean) =>
+    entries.find((e) =>
+      [e.path, ...(e.pages ?? []).map((p) => p.path), ...(e.under ?? [])].some((p) => {
+        const [at, query] = p.split("?");
+        return at && (rest === at || rest.startsWith(`${at}/`)) && (!asked || !query || search.includes(query));
+      }),
+    )?.id;
+  return hit(true) ?? hit(false);
 }

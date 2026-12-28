@@ -62,8 +62,7 @@ describe("the workspace menu", () => {
     expect(currentEntry("/w/acme/approvals/p1", base, WORKSPACE_MENU)).toBe("requests");
     for (const page of ["access", "usage/budgets", "audit", "settings/tags"])
       expect(currentEntry(`/w/acme/${page}`, base, WORKSPACE_MENU), page).toBe("admin");
-    const at = (search: string, entries = WORKSPACE_MENU) =>
-      currentEntry("/w/acme/access", base, entries, (path) => path, search);
+    const at = (search: string, entries = WORKSPACE_MENU) => currentEntry("/w/acme/access", base, entries, search);
     expect(at("?tab=requests")).toBe("requests");
     expect(at("?tab=people")).toBe("admin");
     expect(at("", shownMenu(["home"], true))).toBe("requests");
@@ -165,21 +164,12 @@ describe("the organization menu", () => {
   it("every entry of the Admin menu has a text of its own", () => {
     for (const { id } of ORG_MENU) expect(orgLabel(id)).not.toBe(id);
   });
-
-  it("marks the entry a path is under, and none at the organization root", () => {
-    expect(currentEntry("/org/people", "/org", ORG_MENU)).toBe("people");
-    expect(currentEntry("/org/people/p1", "/org", ORG_MENU)).toBe("people");
-    expect(currentEntry("/org/service-principals/sp1/tokens", "/org", ORG_MENU)).toBe("service-principals");
-    expect(currentEntry("/org", "/org", ORG_MENU)).toBeUndefined();
-    expect(currentEntry("/organization/people", "/org", ORG_MENU)).toBeUndefined();
-    expect(currentEntry("/me", "/org", ORG_MENU)).toBeUndefined();
-  });
 });
 
 describe("the stream of an area", () => {
   it("is the workspace's, the organization's or the person's, each under its own key root", () => {
     expect(keyRootOf({ kind: "workspace", ws: "me" })).toEqual(["w", "me"]);
-    expect(keyRootOf({ kind: "org", menu: ORG_MENU, label: orgLabel })).toEqual(["org"]);
+    expect(keyRootOf({ kind: "org" })).toEqual(["org"]);
     expect(keyRootOf({ kind: "me" })).toEqual(["me"]);
   });
 });

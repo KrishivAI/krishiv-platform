@@ -15,10 +15,10 @@
   import { shownUrl } from "#lib/shown-url.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import LazyTable from "#lib/ui/LazyTable.svelte";
   import type { TableColumn } from "#lib/ui/table.ts";
   import Filters from "./Filters.svelte";
-  import RecordDetail from "./Record.svelte";
   import {
     addressOf,
     filtersOf,
@@ -103,6 +103,12 @@
     enabled: wanted !== "" && settled && !listed,
   }));
   const opened = $derived(wanted ? (listed ?? one.data) : undefined);
+  /** The record's dialog is loaded with the first record opened, and stays for its closing. */
+  const recordPart = () => import("./Record.svelte");
+  let recordSeen = $state(false);
+  $effect(() => {
+    if (opened) recordSeen = true;
+  });
 
   const readAgain = () => (reads += 1);
   const recordHref = (id: string) => addressOf(path, own, keep, id);
@@ -244,4 +250,8 @@
   {/if}
 {/if}
 
-<RecordDetail entry={opened} onclose={closeRecord} onsearch={go} {personHref} />
+{#if recordSeen}
+  <Lazy load={recordPart}>
+    {#snippet children(Record)}<Record entry={opened} onclose={closeRecord} onsearch={go} {personHref} />{/snippet}
+  </Lazy>
+{/if}
