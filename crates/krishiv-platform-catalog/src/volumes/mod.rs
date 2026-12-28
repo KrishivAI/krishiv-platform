@@ -13,6 +13,7 @@ pub mod files;
 pub mod git;
 pub mod handles;
 pub mod hidden;
+pub mod keeper;
 pub mod load_copy;
 pub mod load_sweep;
 pub mod move_route;
@@ -29,6 +30,7 @@ mod sweep_lease;
 pub mod upload_route;
 pub mod upload_sweep;
 pub mod uploads;
+pub mod version_trim;
 pub mod versions;
 pub mod versions_route;
 

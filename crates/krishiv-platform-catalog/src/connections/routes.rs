@@ -261,6 +261,7 @@ pub fn entries() -> Vec<&'static RouteEntry> {
     ];
     // The slots of a connection are served with the connections.
     entries.extend(crate::slots::routes::entries());
+    entries.push(&crate::slots::script::CDC_SCRIPT);
     entries
 }
 
@@ -896,6 +897,7 @@ where
     let [list, create, get, update, delete, kinds, manifest] =
         std::array::from_fn(|_| connections.clone());
     let router = crate::slots::routes::mount(router, connections)?;
+    let router = crate::slots::script::mount(router, connections)?;
     router
         .mount(
             &LIST_CONNECTIONS,

@@ -259,7 +259,7 @@ test("a secret shown once stays while the other tab is read", async ({ page }) =
   await page.getByRole("button", { name: "New credential" }).click();
   await page.getByRole("button", { name: "Create credential" }).click();
   await expect(page.getByRole("textbox", { name: "Client secret" })).toHaveValue(MADE_SECRET);
-  await page.getByRole("link", { name: "Overview", exact: true }).click();
+  await page.getByRole("navigation", { name: "Views of the agent" }).getByRole("link", { name: "Overview" }).click();
   await expect(page.getByRole("textbox", { name: "Client secret" })).toBeHidden();
   await page.getByRole("link", { name: "Credentials", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "Client secret" })).toHaveValue(MADE_SECRET);

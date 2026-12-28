@@ -8,33 +8,33 @@ import { fitsEverywhere } from "./widths";
 test.describe("the Admin area", () => {
   const NOT_ADMIN: Overrides = { "GET /api/v1/me": { json: { ...ME, organization_admin: false } } };
 
-  test("/org opens People for an organization administrator, under the Admin menu and header", async ({ page }) => {
+  test("/org is the Overview for an organization administrator, under the Admin menu and header", async ({ page }) => {
     const stubs = await stubApi(page);
     await page.goto("/org");
-    await expect(page).toHaveURL(/\/org\/people$/);
-    await expect(page).toHaveTitle("People · Admin · Krishiv Console");
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("People");
+    await expect(page).toHaveURL(/\/org$/);
+    await expect(page).toHaveTitle("Overview · Admin · Krishiv Console");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Overview");
     const nav = page.getByRole("navigation", { name: "Admin" });
     await expect(nav.getByRole("link")).toHaveText([
+      "Overview",
       "People",
       "Teams",
       "Service principals",
       "Agents",
       "Sign-in",
       "Workspaces",
+      "Audit",
+      "System health",
       "Settings",
       "Quotas",
       "Feature flags",
-      "Audit",
-      "System health",
     ]);
-    await expect(nav.getByRole("link", { name: "People" })).toHaveAttribute("aria-current", "page");
+    await expect(nav.getByRole("link", { name: "Overview" })).toHaveAttribute("aria-current", "page");
     const header = page.getByRole("banner");
     await expect(header.getByText("Admin · Acme Data", { exact: true })).toBeVisible();
-    // No search, compute picker or "+ New": help and the user menu only.
-    await expect(header.getByRole("button")).toHaveCount(2);
-    for (const name of ["Help", "Signed in as Asha Rao. Profile and sign out"])
-      await expect(header.getByRole("button", { name, exact: true })).toBeVisible();
+    // No search, compute picker or "+ New": the user menu only.
+    await expect(header.getByRole("button")).toHaveCount(1);
+    await expect(header.getByRole("button", { name: "Signed in as Asha Rao. Profile and sign out" })).toBeVisible();
     expect(stubs.sent.some((s) => s.path.endsWith("/me/capabilities"))).toBe(false);
   });
 

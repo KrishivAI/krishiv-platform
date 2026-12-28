@@ -1099,7 +1099,8 @@ fn the_console_e2e_runs_in_the_queue_and_not_on_a_pull_request() {
 }
 
 /// rust-docs leaves pull requests the same way (owner, 2026-12-26). The Kubernetes tests leave the queue (owner,
-/// 2026-12-27): they run on a ready pull request that changes a chart or operator path, on a push to main and nightly.
+/// 2026-12-27): they run on a ready pull request that changes the chart or the Kubernetes backend, on a push to main and
+/// nightly.
 #[test]
 fn rust_docs_run_in_the_queue_and_the_kubernetes_tests_outside_it() {
     let docs = "      docs: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft != true && startsWith(github.base_ref, 'release/') }}\n";

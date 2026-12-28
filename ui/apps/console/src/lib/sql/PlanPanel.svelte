@@ -9,7 +9,8 @@
   import { detailOf, readRecord, type QueryRecord } from "#lib/queries/record.ts";
   import { keys } from "#lib/query.ts";
   import SqlError from "./SqlError.svelte";
-  import { isTerminal, planLines, type Statement } from "./model.ts";
+  import { isTerminal, type Statement } from "./model.ts";
+  import { planLines } from "./plan.ts";
 
   let { ws, statement }: { ws: string; statement: Statement } = $props();
 

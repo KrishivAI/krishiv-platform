@@ -42,6 +42,8 @@ use krishiv_platform_identity::compute_token::SignerSlot as TokenSignerSlot;
 use krishiv_platform_identity::credential::passkey::Party;
 use krishiv_platform_identity::exchange_keys::OutboundExchangeKeys;
 use krishiv_platform_identity::oidc_client::OutboundOidcClient;
+use krishiv_platform_identity::org::Edition;
+use krishiv_platform_identity::overview::Install;
 use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_jobs::jobs::Jobs;
 use krishiv_platform_jobs::logs::{FollowLimits, RunLogs};
@@ -114,6 +116,7 @@ pub(super) fn auth_api(
             .chain(krishiv_platform_pipelines::OWNED_KINDS)
             .copied(),
     );
+    let auth = crate::catalog_wiring::wire(auth);
     // The passkey relying party is the console's host (WebAuthn's RP id, no port) at the console's origin. A console
     // address WebAuthn refuses (an IP address) leaves the passkey routes answering `503`; the rest still serves.
     let auth = match Party::new(&rp_id(&config.console_url), &config.console_url, "Krishiv") {
@@ -228,7 +231,8 @@ pub(super) fn folder_purges(
     (purge_files, temporary_files)
 }
 
-/// Mounts the samples, the install's health, the backups, the trash and the catalog's browse routes.
+/// Mounts the samples, the install's health, the organization's overview, the backups, the trash and the catalog's
+/// browse routes.
 pub(super) fn catalog_routes(
     router: ApiRouter<PublicState>,
     config: &ServeConfig,
@@ -254,6 +258,14 @@ pub(super) fn catalog_routes(
         .part(Arc::new(DiskPart::new(disk_folders)))
         .part(Arc::new(BackupPart::new(store.clone())));
     let router = mount_system_health(router, &system_health)?;
+    let router = krishiv_platform_identity::overview::mount(
+        router,
+        Install {
+            edition: Edition::Open,
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            health: Some(system_health),
+        },
+    )?;
     let has_store = config.object_store.is_some();
     let backups = backup_routes::Backups::new(store.clone(), &config.backup, has_store);
     let router = backup_routes::mount(router, &backups)?;

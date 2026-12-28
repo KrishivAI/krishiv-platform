@@ -125,6 +125,63 @@ test("a setting another admin changed is named with their value, and a second Sa
   expect(await Promise.all(puts.map((s) => s.request.headerValue("If-Match")))).toEqual(['"3"', '"4"']);
 });
 
+const STEPS_PATH = `${SETTINGS_PATH}sign_in.second_steps`;
+const steps = (page: Page) => page.getByRole("group", { name: "Second steps" });
+const step = (page: Page, name: string) => steps(page).getByRole("checkbox", { name });
+
+test("the second steps show what is allowed, and leaving one out sends the rest in order", async ({ page }) => {
+  const stubs = await open(page);
+  for (const name of ["Passkey", "Authenticator app", "Recovery codes"]) await expect(step(page, name)).toBeChecked();
+  await fitsEverywhere(page, steps(page));
+  await step(page, "Passkey").uncheck();
+  await step(page, "Authenticator app").uncheck();
+  await step(page, "Passkey").check();
+  await save(page);
+  await expect(page.getByRole("status").getByText("Saved.")).toBeVisible();
+  const puts = sentTo(stubs, "PUT", SETTINGS_PATH);
+  expect(puts.map((s) => [s.path, s.request.postDataJSON()])).toEqual([
+    [STEPS_PATH, { value: ["passkey", "recovery"] }],
+  ]);
+  expect(await puts[0]?.request.headerValue("If-Match")).toBe('"0"');
+});
+
+test("recovery codes alone are refused at the second steps, and nothing is sent", async ({ page }) => {
+  const stubs = await open(page);
+  await step(page, "Passkey").uncheck();
+  await step(page, "Authenticator app").uncheck();
+  await save(page);
+  await expect(
+    page.getByText("Choose a passkey, an authenticator app or both. Recovery codes alone are not enough."),
+  ).toBeVisible();
+  await expect(step(page, "Passkey")).toBeFocused();
+  expect(sentTo(stubs, "PUT", SETTINGS_PATH)).toHaveLength(0);
+});
+
+test("the second steps go with a password: another way hides them and drops their change", async ({ page }) => {
+  const stubs = await open(page);
+  await step(page, "Authenticator app").uncheck();
+  await page.getByRole("radio", { name: "Passkey only" }).check();
+  await expect(steps(page)).toHaveCount(0);
+  await expect(page.getByText("Unsaved changes: 1")).toBeVisible();
+  await page.getByRole("radio", { name: "Password and a second step" }).check();
+  await expect(step(page, "Authenticator app")).toBeChecked();
+  await expect(page.getByRole("button", { name: "Save changes" })).toHaveCount(0);
+  expect(sentTo(stubs, "PUT", SETTINGS_PATH)).toHaveLength(0);
+});
+
+test("second steps changed by someone else are said in words", async ({ page }) => {
+  const overrides: Overrides = {};
+  await open(page, overrides);
+  await step(page, "Recovery codes").uncheck();
+  overrides[`PUT ${STEPS_PATH}`] = { status: 412, json: ERROR("conflict") };
+  overrides[`GET ${STEPS_PATH}`] = {
+    json: { ...ORG_SETTINGS["sign_in.second_steps"], value: ["passkey"], version: 1 },
+  };
+  await save(page);
+  await expect(page.getByText("Someone else changed this to Passkey while you were here.")).toBeVisible();
+  await expect(step(page, "Authenticator app")).toBeChecked();
+});
+
 /** Goes to My tokens through the account menu (the same page instance, its queries cached) and opens New token. */
 async function tokenLifetimes(page: Page) {
   await page.getByRole("button", { name: /^Signed in as / }).click();

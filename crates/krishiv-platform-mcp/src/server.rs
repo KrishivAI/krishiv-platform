@@ -21,7 +21,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Router};
 use krishiv_platform_agent::activity::ToolClass;
-use krishiv_platform_types::{ApiError, PrincipalRef, SupportId};
+use krishiv_platform_types::{ApiError, ErrorCode, PrincipalRef, SupportId};
 use serde_json::{Map, Value};
 
 use crate::activity::{self, Call};
@@ -37,7 +37,9 @@ use crate::reads::{READ_TOOLS, Read, ReadRequest};
 use crate::redact;
 use crate::secret::find_secret_argument;
 use crate::spool::Spool;
-use crate::statement::{RunQueryArgs, StatementRequest, StatementRoute};
+use crate::statement::{
+    RunQueryArgs, StatementForm, StatementRequest, StatementRoute, StatementText,
+};
 use crate::status::{SERVER_NAME, SERVER_VERSION, status_result};
 use crate::token::{DataTools, TokenRefused, TokenVerifier, VerifiedToken, is_mcp_audience};
 use crate::vocabulary::{DATA_FRAMING, ToolDef, Vocabulary};
@@ -542,6 +544,8 @@ impl<V: TokenVerifier, S: StatementRoute> McpService<V, S> {
                     }
                 }
                 "run_query" => self.run_query(&args, token, compute).await?,
+                "explain" | "explain_analyze" => self.explain(name, &args, token, compute).await?,
+                "describe_table" => self.describe_table(&args, token, compute).await?,
                 proposals::TOOL => self.propose(&args, token).await?,
                 tool if READ_TOOLS.contains(&tool) => self.read(tool, &args, token).await?,
                 _ => return Ok(protocol::error(id, INVALID_PARAMS, "tool not found")),
@@ -591,6 +595,108 @@ impl<V: TokenVerifier, S: StatementRoute> McpService<V, S> {
         }
     }
 
+    /// `explain` and `explain_analyze`: the statement route checks that `sql` is one query before it puts the
+    /// words before it.
+    async fn explain(
+        &self,
+        tool: &str,
+        args: &Map<String, Value>,
+        token: &VerifiedToken,
+        compute: Option<String>,
+    ) -> Result<Result<Value, ApiError>, TokenRefused> {
+        let analyze = tool == "explain_analyze";
+        if let Some(key) = args
+            .keys()
+            .find(|k| *k != "sql" && !(analyze && *k == "allow_heavy"))
+        {
+            return Ok(Err(invalid_argument(format!("unknown argument `{key}`"))));
+        }
+        let args = match RunQueryArgs::parse(args) {
+            Ok(args) => args,
+            Err(message) => return Ok(Err(invalid_argument(message))),
+        };
+        let form = if analyze {
+            StatementForm::ExplainAnalyze
+        } else {
+            StatementForm::Explain
+        };
+        let answer = match self.statement(token, compute, args, Some(form)).await? {
+            Ok(answer) => answer,
+            Err(error) => return Ok(Err(error)),
+        };
+        let Some(Value::Object(mut content)) = answer.result else {
+            return Ok(Err(ApiError::new(
+                ErrorCode::Internal,
+                "The answer had no result.",
+            )
+            .with_cause("no result for a plan")));
+        };
+        if analyze {
+            content.insert("untrusted".to_owned(), Value::Bool(true));
+        }
+        Ok(Ok(serde_json::json!({
+            "content": [{"type": "text", "text": format!("{DATA_FRAMING}\n{}", answer.text)}],
+            "structuredContent": content,
+            "isError": false,
+        })))
+    }
+
+    /// `describe_table`: the columns from the catalog, then, when `sample_rows` asks, the first rows on the
+    /// compute as a statement of the caller's own (its `RUN` check, its record). `tools_call` has refused
+    /// `sample_rows` for a workspace that allows metadata only.
+    async fn describe_table(
+        &self,
+        args: &Map<String, Value>,
+        token: &VerifiedToken,
+        compute: Option<String>,
+    ) -> Result<Result<Value, ApiError>, TokenRefused> {
+        let described = self.read("describe_table", args, token).await?;
+        let rows = args.get("sample_rows").and_then(Value::as_u64).unwrap_or(0);
+        let mut described = match described {
+            Ok(described) if rows > 0 => described,
+            other => return Ok(other),
+        };
+        let table = args
+            .get("table")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let Some(table) = quoted_name(table) else {
+            return Ok(Err(invalid_argument(
+                "`table` is not a table's name".to_owned(),
+            )));
+        };
+        let sql = format!("SELECT * FROM {table} LIMIT {rows}");
+        let args = RunQueryArgs {
+            sql,
+            max_rows: Some(rows),
+            max_bytes: None,
+            max_seconds: None,
+            allow_heavy: false,
+        };
+        let answer = match self
+            .statement(token, compute, args, Some(StatementForm::Sample))
+            .await?
+        {
+            Ok(answer) => answer,
+            Err(error) => return Ok(Err(error)),
+        };
+        let Some(mut sample) = answer.result else {
+            return Ok(Err(ApiError::new(
+                ErrorCode::Internal,
+                "The answer had no result.",
+            )
+            .with_cause("no result for a sample")));
+        };
+        let mut content = described["structuredContent"].take();
+        typed_from(&mut sample, &content["schema"]);
+        content["sample"] = sample;
+        Ok(Ok(serde_json::json!({
+            "content": [{"type": "text", "text": format!("{DATA_FRAMING}\n{content:#}")}],
+            "structuredContent": content,
+            "isError": false,
+        })))
+    }
+
     async fn run_query(
         &self,
         args: &Map<String, Value>,
@@ -601,6 +707,22 @@ impl<V: TokenVerifier, S: StatementRoute> McpService<V, S> {
             Ok(a) => a,
             Err(message) => return Ok(Err(invalid_argument(message))),
         };
+        Ok(self.statement(token, compute, args, None).await?.map(|answer| {
+            serde_json::json!({
+                "content": [{"type": "text", "text": format!("{DATA_FRAMING}\n{}", answer.text)}],
+                "isError": false,
+            })
+        }))
+    }
+
+    /// One statement through the statement route, as the token's principal.
+    async fn statement(
+        &self,
+        token: &VerifiedToken,
+        compute: Option<String>,
+        args: RunQueryArgs,
+        form: Option<StatementForm>,
+    ) -> Result<Result<StatementText, ApiError>, TokenRefused> {
         let request = StatementRequest {
             org_id: token.org_id.clone(),
             workspace_id: token.workspace_id.clone(),
@@ -613,12 +735,10 @@ impl<V: TokenVerifier, S: StatementRoute> McpService<V, S> {
             max_bytes: args.max_bytes,
             max_seconds: args.max_seconds,
             allow_heavy: args.allow_heavy,
+            form,
         };
         match self.inner.statements.run(request).await {
-            Ok(answer) => Ok(Ok(serde_json::json!({
-                "content": [{"type": "text", "text": format!("{DATA_FRAMING}\n{}", answer.text)}],
-                "isError": false,
-            }))),
+            Ok(answer) => Ok(Ok(answer)),
             // `platformd` names a dead `jti` with this class; the agent never sees the class, only the 401
             // and its challenge.
             Err(error) if is_token_not_live(&error) => Err(TokenRefused::Invalid),
@@ -927,6 +1047,55 @@ async fn metadata_compute<V: TokenVerifier, S: StatementRoute>(
     service.metadata(&workspace, Some(&compute))
 }
 
+/// `name` (`table`, `schema.table` or `catalog.schema.table`; a part may be in backquotes) with every part
+/// quoted, or `None` when it is anything else: it goes into a statement.
+fn quoted_name(name: &str) -> Option<String> {
+    let mut parts = Vec::new();
+    let mut chars = name.chars().peekable();
+    loop {
+        let mut part = String::new();
+        if chars.next_if_eq(&'`').is_some() {
+            loop {
+                match chars.next()? {
+                    '`' if chars.next_if_eq(&'`').is_some() => part.push('`'),
+                    '`' => break,
+                    c => part.push(c),
+                }
+            }
+        } else {
+            while let Some(c) = chars.next_if(|c| c.is_alphanumeric() || *c == '_') {
+                part.push(c);
+            }
+        }
+        if part.is_empty() {
+            return None;
+        }
+        parts.push(format!("`{}`", part.replace('`', "``")));
+        match chars.next() {
+            None => break,
+            Some('.') => {}
+            Some(_) => return None,
+        }
+    }
+    (parts.len() <= 3).then(|| parts.join("."))
+}
+
+/// A sample's columns take their types from the table's schema, matched by name.
+fn typed_from(sample: &mut Value, schema: &Value) {
+    let Some(types) = schema["rows"].as_array() else {
+        return;
+    };
+    let Some(columns) = sample["columns"].as_array_mut() else {
+        return;
+    };
+    for column in columns {
+        let found = types.iter().find(|row| row[0] == column["name"]);
+        if let Some(data_type) = found.and_then(|row| row[1].as_str()) {
+            column["type"] = Value::String(data_type.to_owned());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1009,5 +1178,17 @@ mod tests {
         );
         assert_eq!(address_path("a,b=c", None), "/w/a%2Cb%3Dc/mcp");
         assert_eq!(address_path("a\"b c/d", None), "/w/a%22b%20c%2Fd/mcp");
+    }
+
+    #[test]
+    fn a_sampled_table_s_name_is_quoted_again_part_by_part() {
+        assert_eq!(quoted_name("t").as_deref(), Some("`t`"));
+        assert_eq!(
+            quoted_name("c.s.`a.b c`").as_deref(),
+            Some("`c`.`s`.`a.b c`")
+        );
+        for name in ["", "a.", ".a", "a b", "`a", "a.b.c.d", "t--", "a.``"] {
+            assert_eq!(quoted_name(name), None, "{name:?}");
+        }
     }
 }

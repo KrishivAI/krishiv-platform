@@ -11,6 +11,7 @@
   import AuthCard from "#lib/auth/AuthCard.svelte";
   import AuthHead from "#lib/auth/AuthHead.svelte";
   import { productName } from "#lib/i18n/gen/frame.ts";
+  import { workspacesShown } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/opening.ts";
   import { lastWorkspace } from "#lib/prefs.ts";
   import { meQuery, workspacesQuery } from "#lib/session.ts";
@@ -57,7 +58,10 @@
 <svelte:head><title>{productName()}</title></svelte:head>
 <AuthCard>
   {#if creating}
-    <AuthHead title={m.creatingTitle({ name: creating.name })} lead={m.creatingBody()} />
+    <AuthHead
+      title={workspacesShown(workspaces) ? m.creatingTitle({ name: creating.name }) : m.creatingOnlyTitle()}
+      lead={m.creatingBody()}
+    />
     {#if admin}
       <p class="muted">{m.creatingStuck()}</p>
       <button class="k-btn" type="button" disabled={again.isPending} onclick={() => again.mutate(creating.id)}>

@@ -14,11 +14,14 @@
 
 use std::time::{Duration, SystemTime};
 
+use krishiv_platform_api::TraceContext;
+use krishiv_platform_engine_client::flight::Named;
 use krishiv_platform_engine_client::load::LoadPlan;
 use krishiv_platform_engine_client::{Parameters, SessionMode};
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_types::log::Cause;
 use serde_json::Value;
+use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use super::rows::ResultTypes;
@@ -116,6 +119,24 @@ pub enum CancelAnswer {
 #[error("the member's engine did not answer: {}", .0.as_str())]
 pub struct NoAnswer(pub Cause);
 
+/// What [`StatementEngine::agent_query`] answered.
+#[derive(Debug)]
+pub enum Queried {
+    /// The whole result was handed over; `cut` when it stopped at the caller's bytes.
+    Rows {
+        /// There is more than was handed over.
+        cut: bool,
+    },
+    /// The engine refused the statement, or did not confirm that its session only reads.
+    Refused(EngineFailure),
+    /// Not even the result's schema fits the caller's bytes.
+    TooLarge,
+}
+
+/// An [`StatementEngine::agent_query`] not yet sent: nothing happens until it is polled, and dropping it ends the
+/// statement, whatever it handed over before.
+pub type AgentQuery<'a> = BoxFuture<'a, Result<Queried, NoAnswer>>;
+
 /// A member's engine, as the statement routes call it. Every call but the submits is bounded by its caller.
 pub trait StatementEngine: Send + Sync {
     /// Whether the member gives `target`'s principal a session that may write, and never by a path
@@ -162,6 +183,22 @@ pub trait StatementEngine: Send + Sync {
 
     /// Cancels the operation.
     fn cancel<'a>(&'a self, target: &'a Target) -> BoxFuture<'a, Result<CancelAnswer, NoAnswer>>;
+
+    /// One read-only statement of a person's agent over the member's Flight SQL, as `who`, its result bounded by
+    /// `max_bytes` and handed to `messages` as it arrives: whole messages of one Arrow IPC stream, the schema first,
+    /// without its end marker. Not bounded in time. `None`: this client has no Flight SQL, and the statement is submitted as
+    /// any other. The member takes `who` from the platform's MCP server only, and no statement assertion with it.
+    fn agent_query<'a>(
+        &'a self,
+        _member_id: Uuid,
+        _address: &'a str,
+        _who: Named<'a>,
+        _sql: &'a str,
+        _max_bytes: usize,
+        _messages: mpsc::Sender<Vec<u8>>,
+    ) -> Option<AgentQuery<'a>> {
+        None
+    }
 }
 
 /// A submit in a task of its own: a caller that stops waiting must not drop the call (see `connect`'s "submit").

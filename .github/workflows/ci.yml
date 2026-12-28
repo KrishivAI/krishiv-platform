@@ -18,8 +18,8 @@
 # Essential PR checks: every pull request runs changes, rust, secrets, private-terms, pr-policy, semgrep, osv, machete, openapi, generated and
 # gates-ready; workflow-lint, text-lint and ui (ui.yml, called below) only when their paths changed; security-review only on a release pull
 # request (base `release/*` or the label `release`). rust-docs and the ui e2e (Playwright) run in the merge queue and nightly only, and on a ready
-# pull request into `release/*`, which has no queue (owner, 2026-12-26). kubernetes (kubernetes.yml: the kind smoke test and the chart
-# install) runs on a ready pull request that changes a chart or operator path, on a push to main and nightly, never in the queue; osv and
+# pull request into `release/*`, which has no queue (owner, 2026-12-26). kubernetes (kubernetes.yml: the chart install
+# on kind) runs on a ready pull request that changes the chart or the Kubernetes backend, on a push to main and nightly, never in the queue; osv and
 # semgrep run in the queue only when the group changed what they read (owner, 2026-12-27). gates-ready requires each where it runs.
 # Celesto CI trial (a prepaid credit): the 11 light jobs (changes, machete, text-lint, workflow-lint,
 # semgrep, secrets, osv, pr-policy, openapi, generated, gates-ready) of a trusted run (a pull request from a branch
@@ -91,8 +91,8 @@ jobs:
       e2e: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft != true && startsWith(github.base_ref, 'release/') }}
       # rust-docs runs: where the ui e2e does.
       docs: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft != true && startsWith(github.base_ref, 'release/') }}
-      # The kind smoke test and the chart install run: on a ready pull request that changes a chart or operator path
-      # (.github/scripts/k8s-paths.sh), and nightly; not in the merge queue. kubernetes-main.yml runs them on a push to main.
+      # The chart install on kind runs: on a ready pull request that changes the chart or the Kubernetes backend
+      # (.github/scripts/k8s-paths.sh), and nightly; not in the merge queue. kubernetes-main.yml runs it on a push to main.
       kubernetes: ${{ steps.filter.outputs.kubernetes }}
       # osv and semgrep run: always but in the merge queue, where each pull request ran them already; there only when the
       # group changed a file they read (.github/scripts/queue-paths.sh).
@@ -947,8 +947,8 @@ jobs:
       contents: read
 
   kubernetes:
-    # The kind smoke test and the chart install (kubernetes.yml), on a ready pull request that changes a chart or
-    # operator path, and nightly. Not in the merge queue: kubernetes-main.yml runs them on a push to main.
+    # The chart install on kind (kubernetes.yml), on a ready pull request that changes the chart or the Kubernetes
+    # backend, and nightly. Not in the merge queue: kubernetes-main.yml runs it on a push to main.
     needs: changes
     if: needs.changes.outputs.kubernetes == 'true'
     uses: ./.github/workflows/kubernetes.yml

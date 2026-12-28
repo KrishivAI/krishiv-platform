@@ -10,6 +10,8 @@ export const colName = (): string => msg("jobs-edit", "colName", "Name");
 export const crumb = (): string => msg("jobs-edit", "crumb", "Jobs");
 export const kindPython = (): string => msg("jobs-edit", "kindPython", "Python");
 export const kindCondition = (): string => msg("jobs-edit", "kindCondition", "Condition");
+export const kindIngest = (): string => msg("jobs-edit", "kindIngest", "Ingest");
+export const formIngestKept = (): string => msg("jobs-edit", "formIngestKept", "This task's source and tables are kept as saved.");
 export const kindRunJob = (): string => msg("jobs-edit", "kindRunJob", "Run a job");
 export const kindForEach = (): string => msg("jobs-edit", "kindForEach", "For each");
 export const formForEachHelp = (): string => msg("jobs-edit", "formForEachHelp", "The items, the number at once and the task run for each are set through the API. Saving here keeps them.");

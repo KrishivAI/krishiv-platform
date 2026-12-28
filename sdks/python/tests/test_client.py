@@ -7,7 +7,14 @@ import unittest
 import warnings
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from krishiv_platform import ApiDeprecationWarning, ApiError, Client, OperationFailed, models
+from krishiv_platform import (
+    ApiDeprecationWarning,
+    ApiError,
+    Client,
+    OperationFailed,
+    PipelineUpdateFailed,
+    models,
+)
 
 
 class _Server(ThreadingHTTPServer):
@@ -120,6 +127,28 @@ class ClientTests(unittest.TestCase):
         self.server.answers = [(200, {}, {"id": "o", "state": "succeeded"})]
         client = Client(f"http://127.0.0.1:{self.server.server_port}/", "t", timeout=1)
         self.assertEqual(client.wait({"id": "o", "state": "running"})["state"], "succeeded")
+
+    def test_a_pipeline_update_is_read_until_it_completes(self) -> None:
+        self.server.answers = [
+            (200, {}, {"id": "u", "state": "resolving"}),
+            (200, {}, {"id": "u", "state": "completed"}),
+        ]
+        done = self.client.wait_for_pipeline_update(
+            {"id": "u", "state": "queued"}, workspace="w", pipeline="p", poll_seconds=0
+        )
+        self.assertEqual(done["state"], "completed")
+        self.assertEqual([seen[1] for seen in self.server.seen], ["/api/v1/w/w/pipelines/p/updates/u"] * 2)
+
+    def test_a_cancelled_pipeline_update_raises(self) -> None:
+        with self.assertRaises(PipelineUpdateFailed):
+            self.client.wait_for_pipeline_update({"id": "u", "state": "cancelled"}, workspace="w", pipeline="p")
+        self.assertEqual(self.server.seen, [])
+
+    def test_a_wait_for_a_pipeline_update_gives_up(self) -> None:
+        with self.assertRaises(TimeoutError):
+            self.client.wait_for_pipeline_update(
+                {"id": "u", "state": "running"}, workspace="w", pipeline="p", timeout=0
+            )
 
     def test_a_patch_is_sent_as_the_document_says(self) -> None:
         self.server.answers = [(200, {}, {})]

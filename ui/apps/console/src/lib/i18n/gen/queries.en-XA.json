@@ -1,8 +1,6 @@
 {
   "title": "[Qüérîéš ·]",
-  "introMonitor": "[Qüérîéš îñ {ws}, áçröšš áll çömpütéš. ·············]",
   "rules": "[Yöü šéé ýöür öwñ qüérîéš, áñd évérýöñé'š öñ çömpütéš ýöü çáñ möñîtör. ··························]",
-  "introOwn": "[Yöür qüérîéš îñ {ws}, áçröšš áll çömpütéš. ···············]",
   "filtersLabel": "[Fîltér qüérîéš ····]",
   "filterPerson": "[Péršöñ ·]",
   "personMe": "[Mé ·]",
@@ -34,5 +32,7 @@
   "sourceNamed": "[{source} {name} ····]",
   "runAgainNoText": "[Îtš réçörd höldš ñö téxt. ········]",
   "againMasked": "[Thé téxt áš thé qüérý'š réçörd kéépš ît: îtš válüéš áré máškéd. Çhéçk thém béföré ýöü rüñ ît. ····································]",
-  "noValue": "[— ·]"
+  "noValue": "[— ·]",
+  "rulesOwn": "[Yöü šéé ýöür öwñ qüérîéš. ········]",
+  "columnsHelp": "[Dátá réád îš whát á qüérý réád fröm štörágé. Röwš réád çöüñtš thé röwš öf îtš tábléš, ñöt öf îtš réšült. ········································]"
 }

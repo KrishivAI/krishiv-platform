@@ -23,5 +23,9 @@
   "colRead": "[Dátá réád ··]",
   "zoneLine": "[Tîméš îñ {zone} ····]",
   "emptyTitle": "[Ñö qüérîéš ýét ····]",
-  "emptyBody": "[Qüérîéš ýöü rüñ fröm thé ŠQL édîtör, á ñötéböök, á jöb, á BÎ tööl ör áñ ágéñt áré lîštéd héré. ····································]"
+  "emptyBody": "[Qüérîéš ýöü rüñ fröm thé ŠQL édîtör, á ñötéböök, á jöb, á BÎ tööl ör áñ ágéñt áré lîštéd héré. ····································]",
+  "newRows": {
+    "one": "[{count} ñéw qüérý ·····]",
+    "other": "[{count} ñéw qüérîéš ······]"
+  }
 }

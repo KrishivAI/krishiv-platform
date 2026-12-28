@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use krishiv_platform_types::PipelineUpdateId;
+
 use crate::seams::{DatasetClass, DatasetKind, Decision};
 
 /// One file of a pipeline.
@@ -78,6 +80,11 @@ pub struct Pipeline {
     pub managed_by: String,
     /// The number of its newest saved version.
     pub current_version: u32,
+    /// Whether it may run: `active`, `paused`, `stopped`, or `awaiting_owner` until its new owner starts it. Only on a
+    /// pipeline that was deployed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub state: Option<String>,
     /// Who owns it.
     pub owner: PipelinePrincipal,
     /// Whose rights it reads and writes with: always the owner.
@@ -195,6 +202,103 @@ pub struct ChangedDataset {
     pub name: String,
 }
 
+/// What starts a run of a pipeline besides a person, as a request sets it and the platform stores it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PipelineTrigger {
+    /// Runs at the times of a cron expression.
+    Cron {
+        /// Five fields, or six with the seconds first.
+        expression: String,
+        /// The IANA time zone that the expression is read in, such as `Europe/Berlin`.
+        time_zone: String,
+    },
+    /// Runs often enough for the tables to be at most this old.
+    TargetLag {
+        /// The most that the tables may be behind, in seconds: from 60 to 2,678,400.
+        seconds: i64,
+    },
+}
+
+impl PipelineTrigger {
+    /// The word for it.
+    pub(crate) fn kind(&self) -> &'static str {
+        match self {
+            Self::Cron { .. } => "cron",
+            Self::TargetLag { .. } => "target_lag",
+        }
+    }
+}
+
+// It has the fields of `PipelineTrigger`, but a type of its own: a request takes only the kinds that this release knows.
+/// What starts a run of a pipeline besides a person, in an answer. A later release may answer with a kind that is not
+/// here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CurrentPipelineTrigger {
+    /// Runs at the times of a cron expression.
+    Cron {
+        /// Five fields, or six with the seconds first.
+        expression: String,
+        /// The IANA time zone that the expression is read in, such as `Europe/Berlin`.
+        time_zone: String,
+    },
+    /// Runs often enough for the tables to be at most this old.
+    TargetLag {
+        /// The most that the tables may be behind, in seconds: from 60 to 2,678,400.
+        seconds: i64,
+    },
+}
+
+impl From<PipelineTrigger> for CurrentPipelineTrigger {
+    fn from(trigger: PipelineTrigger) -> Self {
+        match trigger {
+            PipelineTrigger::Cron {
+                expression,
+                time_zone,
+            } => Self::Cron {
+                expression,
+                time_zone,
+            },
+            PipelineTrigger::TargetLag { seconds } => Self::TargetLag { seconds },
+        }
+    }
+}
+
+/// Replaces the triggers of a pipeline.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetPipelineTriggers {
+    /// Every trigger that the pipeline has from now on: at most 10, and at most one target lag. Empty for none.
+    pub triggers: Vec<PipelineTrigger>,
+}
+
+/// The triggers of a pipeline.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct PipelineTriggers {
+    /// Each trigger, in the order that they were set.
+    pub triggers: Vec<PipelineTriggerState>,
+}
+
+/// A trigger and how it does.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct PipelineTriggerState {
+    /// The trigger.
+    pub trigger: CurrentPipelineTrigger,
+    /// When a cron trigger starts a run next. A paused pipeline starts none then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub next_run_at: Option<String>,
+    /// Whether the last runs were short enough for the target lag. Absent before a run of every dataset completed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub attainable: Option<bool>,
+    /// Why it could not start a run the last time that it was due.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub last_error: Option<String>,
+}
+
 /// Starts a run.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -208,6 +312,10 @@ pub struct RunPipeline {
     /// The datasets to empty and fill again from their sources. They run whether `datasets` names them or not.
     #[serde(default)]
     pub full_refresh: Vec<String>,
+    /// The streaming tables of `full_refresh`, named again. Such a table is emptied and reads its sources from their
+    /// start: rows that a source no longer has are lost. Without its name here the run is refused.
+    #[serde(default)]
+    pub confirm_data_loss: Vec<String>,
     /// Why. Required with `full_refresh`. At most 1,024 characters.
     #[serde(default)]
     pub reason: Option<String>,
@@ -226,7 +334,7 @@ pub struct PipelineRun {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub wait_reason: Option<String>,
-    /// What started it: `manual`. More words may come.
+    /// What started it: `manual`, `cron` or `target_lag`. More words may come.
     pub trigger: String,
     /// Who asked for it.
     pub requested_by: PipelinePrincipal,
@@ -302,6 +410,62 @@ pub struct DatasetRefresh {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub committed_at: Option<String>,
+}
+
+/// Something that happened in a run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct PipelineEvent {
+    /// The run and the number in it: the list's last order field.
+    pub id: String,
+    /// The run.
+    #[schema(value_type = String)]
+    pub run: PipelineUpdateId,
+    /// Its number in the run, from 1.
+    pub seq: i64,
+    /// When it happened.
+    pub at: String,
+    /// What happened, such as `queued`, `started`, `dataset_state` or `ended`. More words may come.
+    pub kind: String,
+    /// Who says so: `platform` or `engine`.
+    pub source: String,
+    /// The dataset it is about.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub dataset: Option<String>,
+    /// More about it, by its kind.
+    #[schema(value_type = std::collections::HashMap<String, serde_json::Value>)]
+    pub detail: serde_json::Value,
+}
+
+/// The graph of the deployed version.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct PipelineGraph {
+    /// The number of the deployed version.
+    pub version: u32,
+    /// Its datasets.
+    pub datasets: Vec<GraphDataset>,
+    /// Whether something was left out because the caller may not see it.
+    pub hidden: bool,
+}
+
+/// One dataset of a graph.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct GraphDataset {
+    /// Its name.
+    pub name: String,
+    /// What it is.
+    pub kind: DatasetKind,
+    /// What it reads.
+    pub reads: Vec<GraphRead>,
+}
+
+/// Something that a dataset reads.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct GraphRead {
+    /// Its name.
+    pub name: String,
+    /// Whether it is a dataset of the same pipeline.
+    pub dataset: bool,
 }
 
 /// What a stop asked for.

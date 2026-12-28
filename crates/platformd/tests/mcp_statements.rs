@@ -379,6 +379,7 @@ impl Fixture {
             max_bytes: None,
             max_seconds: None,
             allow_heavy: false,
+            form: None,
         }
     }
 

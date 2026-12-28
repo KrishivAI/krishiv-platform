@@ -4,7 +4,7 @@
 // parent, a count at its limit is marked, and a counter the caller may not see (an ancestor row without Monitor)
 // is a dash. Pure functions, so the tree and every limit are unit-tested without a page.
 import type { components } from "#lib/api/schema.gen.ts";
-import * as m from "#lib/i18n/gen/computes.ts";
+import * as wm from "#lib/i18n/gen/computes-workload.ts";
 import { bytes } from "./model";
 
 export type ResourceGroup = components["schemas"]["ResourceGroup"];
@@ -32,8 +32,8 @@ export function ownName(g: Pick<ResourceGroup, "group_id" | "parent_id">): strin
 /** `Fair, weight 2` or `By priority, 5`. */
 export function policyText(g: Pick<ResourceGroup, "scheduling_policy" | "scheduling_weight" | "priority">): string {
   return g.scheduling_policy === "weighted_fair"
-    ? m.policyFair({ weight: g.scheduling_weight })
-    : m.policyPriority({ priority: g.priority });
+    ? wm.policyFair({ weight: g.scheduling_weight })
+    : wm.policyPriority({ priority: g.priority });
 }
 
 /** Whether platformd sent a field as 2^53 − 1 because the engine's value is larger. */
@@ -43,7 +43,7 @@ export function isClamped(g: Pick<ResourceGroup, "clamped">, field: keyof Resour
 
 /** A value as written, or `… or more` when it was clamped. */
 export function orMore(text: string, clamped: boolean): string {
-  return clamped ? m.roundedUp({ value: text }) : text;
+  return clamped ? wm.roundedUp({ value: text }) : text;
 }
 
 /**
@@ -58,7 +58,7 @@ export function usedOf(
 ): string {
   if (used == null) return "—";
   const u = orMore(fmt(used), over[0]);
-  return limit == null ? u : m.usedOf({ used: u, limit: orMore(fmt(limit), over[1]) });
+  return limit == null ? u : wm.usedOf({ used: u, limit: orMore(fmt(limit), over[1]) });
 }
 
 /** At its limit: nothing more of the group runs (or waits) until something ends. A queue limit of 0 is full at 0. */

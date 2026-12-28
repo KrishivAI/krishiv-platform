@@ -1,0 +1,1 @@
+- Added: the notebook relay reads a notebook’s current bytes through `POST /internal/v1/notebook-files:authorize`, which checks the ticket and the person’s rights again and records the read as a download.

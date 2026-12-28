@@ -16,6 +16,7 @@
   import { page } from "$app/state";
   import { createInfiniteQuery, createQuery } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as cm from "#lib/i18n/gen/jobs-compare.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
@@ -184,7 +185,7 @@
   </MoreMenu>
 {/snippet}
 
-<svelte:head><title>{cm.title()} · {name} · {ws} · {frame.productName()}</title></svelte:head>
+<svelte:head><title>{cm.title()} · {name} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 <div class="k-page">
   <PageHead
     title={cm.title()}
