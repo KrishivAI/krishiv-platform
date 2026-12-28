@@ -17,7 +17,8 @@ use super::db::{KEYS_FINGERPRINT_KEY, KIT_AUTHORITY_KEY, WORKER_IS_THERE, WORKER
 use crate::system_health::report;
 
 const NAME: &str = "backup";
-const FIX_NOT_SET_UP: &str = "run `platformd backup init` on the host";
+const FIX_NOT_SET_UP: &str =
+    "run `bin/krishiv-host backup init KIT_FILE` in the install folder on the host";
 const FIX_NO_WORKER: &str = "start `platformd backup-worker` on the host";
 const FIX_KIT: &str = "the install authority has changed since the backup kit was made: run `platformd backup \
                        kit` on the host and keep the new kit off the machine";

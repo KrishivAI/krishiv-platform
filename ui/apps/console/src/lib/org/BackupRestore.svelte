@@ -10,7 +10,7 @@
   import HelpTip from "#lib/ui/HelpTip.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import BackupCommand from "./BackupCommand.svelte";
-  import { restoreCommands, whenText, type Backup } from "./backups.ts";
+  import { RELEASE_COMMAND, restoreCommands, UNDO_COMMAND, whenText, type Backup } from "./backups.ts";
 
   /** The part of the list's query this page reads. */
   interface List {
@@ -51,6 +51,10 @@
       <p class="muted">
         {newest ? m.restoreNewest({ time: whenText(newest.requested_at, locale(), timeZone()) }) : m.restoreNone()}
       </p>
+      <p>{m.restoreHeld()}</p>
+      <BackupCommand command={RELEASE_COMMAND} label={m.copyRelease()} />
+      <p>{m.restoreUndo()}</p>
+      <BackupCommand command={UNDO_COMMAND} label={m.copyUndo()} />
     {/if}
   </div>
 </section>
