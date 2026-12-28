@@ -801,3 +801,67 @@ async fn a_connection_moves_to_the_new_owner_of_a_persons_objects() -> TestResul
     assert_eq!(seen.tag.as_deref(), Some("\"2\""), "a new version");
     Ok(())
 }
+
+#[tokio::test]
+async fn a_slot_made_elsewhere_is_watched_and_never_dropped() -> TestResult {
+    let w = world().await?;
+    let path = w.made().await?;
+    let slots = format!("{path}/slots");
+    let body = || Some(json!({"slot_name": "debezium"}));
+
+    let hidden = w.send(w.other, "POST", &slots, None, body()).await?;
+    assert_eq!(hidden.status, 404, "{}", hidden.body);
+    let bad = w
+        .send(
+            w.maker,
+            "POST",
+            &slots,
+            None,
+            Some(json!({"slot_name": "A-b"})),
+        )
+        .await?;
+    assert_eq!(code(&bad), (400, "invalid_request"), "{}", bad.body);
+
+    let made = w.send(w.maker, "POST", &slots, None, body()).await?;
+    assert_eq!(made.status, 201, "{}", made.body);
+    assert_eq!(made.body["origin"], "watched");
+    assert_eq!(made.body["state"], "created");
+    let id = made.body["id"].as_str().ok_or("no id")?.to_owned();
+    assert!(id.starts_with("slot_"), "{id}");
+    let again = w.send(w.maker, "POST", &slots, None, body()).await?;
+    assert_eq!(again.status, 409, "{}", again.body);
+
+    let listed = w.get(w.maker, "cdc/slots").await?;
+    assert_eq!(
+        listed.body["items"][0]["id"],
+        id.as_str(),
+        "{}",
+        listed.body
+    );
+    let unseen = w.get(w.other, "cdc/slots").await?;
+    assert_eq!(unseen.body["items"], json!([]), "{}", unseen.body);
+
+    let kept = w.delete(w.maker, &path).await?;
+    assert_eq!(kept.status, 409, "a connection with a slot: {}", kept.body);
+
+    let other_shop = w.create(w.maker, "another", "main.sales.pg").await?;
+    assert_eq!(other_shop.status, 201, "{}", other_shop.body);
+    let wrong = format!("{}/slots/{id}", path_of(&other_shop.body)?);
+    let not_there = w.send(w.maker, "DELETE", &wrong, None, None).await?;
+    assert_eq!(not_there.status, 404, "{}", not_there.body);
+    let one = format!("{slots}/{id}");
+    let hidden = w.send(w.other, "DELETE", &one, None, None).await?;
+    assert_eq!(hidden.status, 404, "{}", hidden.body);
+    let gone = w.send(w.maker, "DELETE", &one, None, None).await?;
+    assert_eq!(gone.status, 204, "{}", gone.body);
+    assert_eq!(w.delete(w.maker, &path).await?.status, 204);
+
+    let watched = w.outcomes("cdc_slot.watch").await?;
+    assert_eq!(
+        watched.iter().filter(|o| *o == "allowed").count(),
+        1,
+        "{watched:?}"
+    );
+    assert!(!w.outcomes("cdc_slot.unwatch").await?.is_empty());
+    Ok(())
+}

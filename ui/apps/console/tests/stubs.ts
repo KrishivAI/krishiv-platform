@@ -303,6 +303,7 @@ export const VERSION = { platform: "0.1.0", api: "1" };
 export const AUTH_METHODS = {
   password: true,
   passkey: false,
+  authenticator_app: true,
   oidc: [{ id: "okta", name: "Okta" }],
   device: true,
 };

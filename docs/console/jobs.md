@@ -40,11 +40,18 @@ Choose **New job**. A job has a name, which no other job of the workspace has, a
 | Field of a task | What to enter |
 |---|---|
 | Key | The task's short name: a lowercase letter, then lowercase letters, digits or `_`, 64 characters at most. |
-| Type | **SQL**, with one statement in each box. **Python** tasks are not run yet, and a job with one is not saved. |
+| Type | **SQL**, with one statement in each box. **Python** and **container** tasks are not run yet, and a job with one is not saved. |
 | Runs after | The tasks that end before this one starts. The lists cannot make a loop. |
 | Retries | 0 to 10. |
 | Wait before a retry | 30 seconds when empty. Each later retry waits twice as long, up to 15 minutes. |
 | Time limit | In minutes, for one attempt. 1 hour when empty. |
+
+A **For each** task runs one SQL or Run job task once for each item of a list. It is created through the API: the
+list (`items`, at most 1,000 strings, or a task value of a task that runs before it), how many run at once
+(`concurrency`, 1 to 100, 1 when empty) and the task to run (`task`). A statement reads its item as `:item`. The
+console shows such a task, and saving the job keeps it.
+A repair that runs a For each task again runs every item again, also the items that succeeded. The job has no
+parameter `item`, which is the item's name.
 
 **Compute, time limit and parameters** holds the settings of the whole job:
 

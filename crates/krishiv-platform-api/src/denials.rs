@@ -35,8 +35,8 @@ use krishiv_platform_types::clock::Clock;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::names::name_key;
 use krishiv_platform_types::{
-    AlertId, ApiError, AuditRecordId, ComputeId, ConnectionId, CredentialId, DashboardId,
-    ErrorCode, ExternalLocationId, HiddenObject, JobId, KernelId, NotebookSessionId,
+    AlertId, ApiError, AuditRecordId, CdcSlotId, ComputeId, ConnectionId, CredentialId,
+    DashboardId, ErrorCode, ExternalLocationId, HiddenObject, JobId, KernelId, NotebookSessionId,
     OidcProviderId, OperationId, OrgId, PersonId, PipelineId, PipelineUpdateId, PlatformId,
     ProjectDeploymentId, ProposalId, ResultShareId, RunId, SandboxId, SavedQueryId,
     ServicePrincipalId, SessionId, StatementId, StorageCredentialId, TagId, TeamId, TokenId,
@@ -72,6 +72,7 @@ pub const OBJECT_PARAMS: &[&[(&str, &str)]] = &[
         ("sch", "schema"),
         ("scr", "storage_credential"),
         ("share", "result_share"),
+        ("slot", "cdc_slot"),
         ("vol", "volume"),
         ("xlc", "external_location"),
     ],
@@ -403,6 +404,7 @@ fn canonical(param: &str, text: &str) -> Option<String> {
         "cat" | "id" | "sch" => text.parse::<Uuid>().ok().map(|id| id.to_string()),
         "con" => id::<ConnectionId>(text),
         "scr" => id::<StorageCredentialId>(text),
+        "slot" => id::<CdcSlotId>(text),
         "xlc" => id::<ExternalLocationId>(text),
         "credential" => id::<CredentialId>(text),
         "dashboard" => id::<DashboardId>(text),

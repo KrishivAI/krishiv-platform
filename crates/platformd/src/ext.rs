@@ -105,7 +105,7 @@ impl Tenancy for LegacyTenancy {
         router: ApiRouter<PublicState>,
         _store: &Store,
     ) -> Result<ApiRouter<PublicState>, MountError> {
-        krishiv_platform_tenancy::mount(router, &(Arc::new(WorkspaceNames) as _))
+        krishiv_platform_tenancy::mount_single(router, &(Arc::new(WorkspaceNames) as _))
     }
 
     fn work(&self, store: &Store) -> Vec<Arc<dyn Work>> {

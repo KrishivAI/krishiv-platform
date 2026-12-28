@@ -71,6 +71,10 @@ pub const GRACE_DAYS: i64 = 7;
 /// Draws of a new label before giving up (a taken label of 129 random bits is not expected even once).
 const LABEL_TRIES: usize = 3;
 
+/// Whether an organization may have only one live workspace (the open build).
+#[derive(Clone, Copy, Debug)]
+struct SingleWorkspace(bool);
+
 /// Mounts the seven workspace entries on `router`; `catalog` answers the three that give a workspace a name.
 ///
 /// # Errors
@@ -83,14 +87,48 @@ where
     S: Clone + Send + Sync + 'static,
     Store: FromRef<S>,
 {
+    mount_with(router, catalog, SingleWorkspace(false))
+}
+
+/// [`mount`] for an install with one workspace per organization: a create, or a restore, that would make a
+/// second live workspace is a conflict. Workspaces that exist already stay as they are.
+///
+/// # Errors
+/// [`MountError`] as for [`mount`].
+pub fn mount_single<S>(
+    router: ApiRouter<S>,
+    catalog: &Arc<dyn CatalogNames>,
+) -> Result<ApiRouter<S>, MountError>
+where
+    S: Clone + Send + Sync + 'static,
+    Store: FromRef<S>,
+{
+    mount_with(router, catalog, SingleWorkspace(true))
+}
+
+fn mount_with<S>(
+    router: ApiRouter<S>,
+    catalog: &Arc<dyn CatalogNames>,
+    single: SingleWorkspace,
+) -> Result<ApiRouter<S>, MountError>
+where
+    S: Clone + Send + Sync + 'static,
+    Store: FromRef<S>,
+{
     let catalog = Extension(Arc::clone(catalog));
+    let single = Extension(single);
     router
         .mount(&WORKSPACES, list)
-        .and_then(|r| r.mount(&WORKSPACE_CREATE, create.layer(catalog.clone())))
+        .and_then(|r| {
+            r.mount(
+                &WORKSPACE_CREATE,
+                create.layer(catalog.clone()).layer(single),
+            )
+        })
         .and_then(|r| r.mount(&WORKSPACE, get))
         .and_then(|r| r.mount(&WORKSPACE_UPDATE, rename.layer(catalog.clone())))
         .and_then(|r| r.mount(&WORKSPACE_DELETE, delete))
-        .and_then(|r| r.mount(&WORKSPACE_RESTORE, restore.layer(catalog)))
+        .and_then(|r| r.mount(&WORKSPACE_RESTORE, restore.layer(catalog).layer(single)))
         .and_then(|r| r.mount(&WORKSPACE_RETRY, retry))
 }
 
@@ -332,6 +370,31 @@ async fn name_taken(tx: &mut TenantTx, key: &str, except: Option<Uuid>) -> Resul
     Ok(taken)
 }
 
+/// Refuses a second live workspace. The lock makes two concurrent creates wait for each other.
+async fn refuse_second(tx: &mut TenantTx, org_id: Uuid) -> Result<(), HttpError> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('one_workspace:' || $1::text, 0))")
+        .bind(org_id)
+        .execute(&mut **tx)
+        .await
+        .map_err(sql_error)?;
+    let taken = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (SELECT 1 FROM workspaces WHERE deleted_at IS NULL)",
+    )
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(sql_error)?;
+    if taken {
+        return Err(HttpError(
+            ApiError::new(
+                ErrorCode::Conflict,
+                "This install allows one workspace, and it exists.",
+            )
+            .with_hint("Use the existing workspace."),
+        ));
+    }
+    Ok(())
+}
+
 fn name_conflict(name: &str) -> HttpError {
     HttpError(
         ApiError::new(
@@ -540,6 +603,7 @@ async fn list(
 async fn create(
     State(store): State<Store>,
     Extension(catalog): Extension<Arc<dyn CatalogNames>>,
+    Extension(single): Extension<SingleWorkspace>,
     who: Option<Extension<Caller>>,
     recorder: Recorder,
     IdempotentRequest(reservation): IdempotentRequest,
@@ -553,6 +617,7 @@ async fn create(
         .map_err(store_error)?;
     let mut attempt = Attempt::begin(tx).await?;
     let made = create_in(
+        single,
         attempt.tx(),
         &*catalog,
         caller,
@@ -573,6 +638,7 @@ async fn create(
 
 /// The create, in its transaction.
 async fn create_in(
+    single: SingleWorkspace,
     tx: &mut TenantTx,
     catalog: &dyn CatalogNames,
     caller: Caller,
@@ -581,6 +647,9 @@ async fn create_in(
 ) -> Result<StoredAnswer, HttpError> {
     if !is_org_admin(tx, caller.principal_id).await? {
         return Err(denied("make a workspace"));
+    }
+    if single.0 {
+        refuse_second(tx, caller.org_id).await?;
     }
     if name_taken(tx, key, None).await? {
         return Err(name_conflict(name));
@@ -924,9 +993,14 @@ struct RestoreBody {
 
 /// `POST /api/v1/org/workspaces/{ws}:restore`: a deleted workspace inside its grace period comes back `active`;
 /// `409 conflict` when a live workspace has its name now, and the request is sent again with `name`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "axum handler: one argument per extractor"
+)]
 async fn restore(
     State(store): State<Store>,
     Extension(catalog): Extension<Arc<dyn CatalogNames>>,
+    Extension(single): Extension<SingleWorkspace>,
     who: Option<Extension<Caller>>,
     recorder: Recorder,
     IdempotentRequest(reservation): IdempotentRequest,
@@ -964,6 +1038,7 @@ async fn restore(
     let target = WorkspaceId::from_uuid(id).to_string();
     let mut attempt = Attempt::begin(tx).await?;
     let made = restore_in(
+        single,
         attempt.tx(),
         &*catalog,
         caller,
@@ -985,6 +1060,7 @@ async fn restore(
 
 /// The restore, in its transaction.
 async fn restore_in(
+    single: SingleWorkspace,
     tx: &mut TenantTx,
     catalog: &dyn CatalogNames,
     caller: Caller,
@@ -1008,6 +1084,9 @@ async fn restore_in(
     .map_err(sql_error)?;
     if !in_grace {
         return Err(not_found());
+    }
+    if single.0 {
+        refuse_second(tx, caller.org_id).await?;
     }
     let before = row.name.clone();
     let old_key = before.to_ascii_lowercase();

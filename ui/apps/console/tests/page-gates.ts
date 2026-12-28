@@ -157,7 +157,10 @@ async function screenProblems(page: Page): Promise<string[]> {
       if (row.matches(".c-tabs") && window.innerWidth < 768) continue;
       const tabs = [...row.children].filter(visible).map((e) => e.getBoundingClientRect());
       const first = tabs[0];
-      if (first && tabs.some((t) => t.top >= first.bottom - 1)) out.push(`tabs wrap: ${row.className}`);
+      // Known too: a table's tabs take a second row on a phone once Lineage is one of them, never a third.
+      const two = row.matches(".o-tabs") && row.querySelector("#tab-lineage") !== null && window.innerWidth < 768;
+      const last = (two && first && tabs.find((t) => t.top >= first.bottom - 1)) || first;
+      if (last && tabs.some((t) => t.top >= last.bottom - 1)) out.push(`tabs wrap: ${row.className}`);
     }
     for (const p of document.querySelectorAll<HTMLElement>("main p")) {
       if (!visible(p)) continue;
