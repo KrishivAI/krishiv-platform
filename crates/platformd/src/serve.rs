@@ -126,7 +126,9 @@ use crate::member_admin::InstallMembers;
 use crate::mounts::{self, PublicState};
 use crate::program_engine::{Assertions, ProgramEngine};
 use crate::programs_tls::ProgramsTls;
+use crate::root_key::RootKeys;
 use crate::sandbox_loop::SandboxSettings;
+use crate::seed_sealer::RootSeeds;
 use crate::table_loads;
 use crate::task_logs::VolumeLogs;
 use crate::task_logs::retention::LogRetention;
@@ -166,6 +168,7 @@ mod sizes;
 mod storage;
 mod workspace;
 
+use crate::job_container::SandboxSlot;
 use catalog::{branch_work, end_stopped_installs};
 pub use config::{
     APP_URL_FILE, AUTHORITY_DIR, CONSOLE_DIR, CONTAINER_PUBLISHED_ON_LOOPBACK,
@@ -177,7 +180,7 @@ pub use config::{
 };
 pub use console::CONSOLE_FILES;
 pub use error::ServeError;
-use jobs::job_loops;
+use jobs::{TaskOutlets, job_loops};
 pub use listeners::{check_plain_listener, listen_loopback};
 pub use probe::PROBE_TIMEOUT;
 use probe::Ready;
@@ -245,6 +248,7 @@ pub struct Started {
     /// The worker that copies and clears the volumes' files; `None` without a store for them.
     copies: Option<VolumeCopies>,
     authority: Option<Arc<InstallAuthority>>,
+    root_keys: Option<Arc<RootKeys>>,
     /// The product events' queue and where `run` writes it; `None` without a place to write.
     events: Option<(Arc<EventQueue>, Arc<dyn EventSink>)>,
     engine: Arc<dyn StatementEngine>,
@@ -261,6 +265,8 @@ pub struct Started {
     signer: TokenSignerSlot,
     /// The sandbox manager's settings and clock; `run` starts it only with an authority.
     sandbox_manager: Option<(SandboxSettings, Arc<dyn Clock>)>,
+    /// Where the started sandbox manager is put, for the job loops.
+    sandbox_slot: SandboxSlot,
     /// The compute loop's part of `[admission]`.
     admission: Admission,
     /// The job scheduler's loops; `None` without the compute loop's settings and an authority.
@@ -348,6 +354,7 @@ struct Prepared {
     frame: FrameConfig,
     events: Option<events::ProductEvents>,
     auto_work: Vec<Arc<dyn Work>>,
+    root_keys: Option<Arc<RootKeys>>,
 }
 
 /// The mounted routes and what [`finish`] still needs from mounting them.
@@ -359,6 +366,8 @@ struct Routed {
     view_lineage: ViewLineage,
     log_retention: Option<LogRetention>,
     job_loops: Option<JobLoops>,
+    /// The job loops' sandbox runner slot, filled when the sandbox manager starts.
+    sandbox_slot: SandboxSlot,
     run_logs: RunLogs,
     pipelines: krishiv_platform_pipelines::pipelines::Pipelines,
     bundle: Arc<dyn krishiv_platform_catalog::samples::install::SampleData>,
@@ -403,6 +412,13 @@ async fn prepare(
     // One registry: the public, ops and program-internal frames and the install authority count into it, `/metrics` renders it.
     let metrics = Arc::new(Metrics::new());
     let authority = Box::pin(open_authority(config, &store, &metrics)).await?;
+    let root_keys = config
+        .root_key
+        .clone()
+        .map(|files| Arc::new(RootKeys::new(store.clone(), files, Arc::clone(&metrics))));
+    if let Some(root_keys) = &root_keys {
+        root_keys.check().await?;
+    }
     // The statement routes' and the housekeeping's engine: the program certificate once it exists, else no call.
     // The `platform` signer, set by the compute loop, for compute tokens and for act-as assertions (their issuer: below).
     let signer = TokenSignerSlot::default();
@@ -468,6 +484,11 @@ async fn prepare(
         .map(|settings| (settings, Arc::clone(&clock)));
     // Setup's redeem also makes the compute `default` (I12).
     let auth = auth_api(config, &store, &computes, &clock, &signer, oidc)?;
+    // Authenticator app seeds are sealed by the secrets store; without a root key those routes answer `503`.
+    let auth = match &root_keys {
+        Some(root_keys) => auth.with_seed_sealer(Arc::new(RootSeeds(Arc::clone(root_keys)))),
+        None => auth,
+    };
     let frame = FrameConfig {
         allowed_origins: vec![HeaderValue::from_str(&config.console_url).map_err(|e| {
             ServeError::Config(format!("{CONSOLE_URL} `{}`: {e}", config.console_url))
@@ -498,6 +519,7 @@ async fn prepare(
         frame,
         events,
         auto_work,
+        root_keys,
     });
     Ok((prepared, public_table, auth, sandboxes))
 }
@@ -569,17 +591,25 @@ fn routes(
     let router = workspace_routes(router, store, &queries, signer, statements)?;
     let task_logs = VolumeLogs::open(store, volumes.as_ref());
     let log_retention = LogRetention::new(store, volumes.as_ref(), config.jobs.log_retention_days);
+    let sandbox_slot = SandboxSlot::default();
+    // Runs need the job loops, so an installation without the compute loop has none.
+    let engine_calls = config.computes.as_ref().and(computes.engine.as_ref());
+    let pipelines =
+        crate::pipelines_mount::pipelines(store, config.storage_root.as_ref(), engine_calls);
     let job_loops = job_loops(
-        config,
         store,
-        authority.as_ref(),
+        config.computes.as_ref().and(authority.as_ref()),
         computes,
         clock,
         metrics,
-        task_logs.clone(),
+        TaskOutlets {
+            config,
+            logs: task_logs.clone(),
+            sandboxes: &sandbox_slot,
+        },
+        &pipelines,
     );
     let (router, run_logs) = job_routes(router, store, metrics, task_logs)?;
-    let pipelines = crate::pipelines_mount::pipelines(store, config.storage_root.as_ref());
     let router = krishiv_platform_pipelines::mount(router, &pipelines)?;
     let ManagedStorage {
         commits,
@@ -597,6 +627,7 @@ fn routes(
         view_lineage,
         log_retention,
         job_loops,
+        sandbox_slot,
         run_logs,
         pipelines,
         bundle,
@@ -635,6 +666,7 @@ async fn finish(
         frame,
         events,
         auto_work,
+        root_keys,
     } = *prepared;
     let Routed {
         router,
@@ -644,6 +676,7 @@ async fn finish(
         view_lineage,
         log_retention,
         job_loops,
+        sandbox_slot,
         run_logs,
         pipelines,
         bundle,
@@ -762,6 +795,7 @@ async fn finish(
         extra_work,
         copies,
         authority,
+        root_keys,
         events: events.map(|(_, queue, sink)| (queue, sink)),
         engine,
         computes: config.computes.clone(),
@@ -773,6 +807,7 @@ async fn finish(
         purge_files,
         signer,
         sandbox_manager,
+        sandbox_slot,
         ingest,
         admission: config.admission,
         job_loops,

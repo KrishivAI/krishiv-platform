@@ -194,6 +194,32 @@ test("an address with filters opens the same list", async ({ page }) => {
   expect(calls.every((p) => !p.has("person"))).toBe(true);
 });
 
+test("a person's name leads to their page in Access, for a viewer who may open it", async ({ page }) => {
+  await open(page, "/w/acme/queries?person=everyone", MONITOR);
+  const grid = page.getByRole("region", { name: "List of finished queries", exact: true });
+  await expect(grid.getByRole("link", { name: "Priya Shah" }).first()).toHaveAttribute(
+    "href",
+    /^\/w\/acme\/access\/[^/]+$/,
+  );
+  await open(page, "/w/acme/queries/q_7f3a91");
+  await expect(page.getByRole("main").getByRole("link", { name: "Asha Rao" })).toHaveAttribute(
+    "href",
+    /^\/w\/acme\/access\/[^/]+$/,
+  );
+});
+
+test("without Access a person's name is plain text", async ({ page }) => {
+  const caps = { ...CAPABILITIES, monitor: ["etl-m"], pages: CAPABILITIES.pages.filter((p) => p !== "access") };
+  const noAccess = { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: caps } };
+  await open(page, "/w/acme/queries?person=everyone", noAccess);
+  const grid = page.getByRole("region", { name: "List of finished queries", exact: true });
+  await expect(grid).toContainText("Priya Shah");
+  await expect(grid.getByRole("link", { name: "Priya Shah" })).toHaveCount(0);
+  await open(page, "/w/acme/queries/q_7f3a91", noAccess);
+  await expect(page.getByRole("main")).toContainText("Asha Rao");
+  await expect(page.getByRole("main").getByRole("link", { name: "Asha Rao" })).toHaveCount(0);
+});
+
 test("everyone in an address without Monitor reads as me", async ({ page }) => {
   const stubs = await open(page, "/w/acme/queries?person=everyone");
   await expect(page.getByRole("region", { name: "List of finished queries", exact: true })).not.toContainText(

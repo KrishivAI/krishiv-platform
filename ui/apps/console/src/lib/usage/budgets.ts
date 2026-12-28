@@ -134,7 +134,7 @@ function scopeOf(d: Draft): Scope {
 }
 
 /** Whether the form offers to stop queries for a scope. Not for a team: no compute has an owner team yet, so a
-    team's budget would stop nothing. The server refuses it for a tag and a job. */
+    team's budget would stop nothing. The server refuses it for a team, a tag and a job. */
 export const mayStop = (kind: Scope["kind"]) => kind === "workspace" || kind === "compute";
 
 /** The part of a checked draft that a change may send too. Of a scope whose choice the form does not offer, it says

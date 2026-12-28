@@ -522,6 +522,48 @@ mod tests {
         ));
         assert!(decided(&same, &BTreeMap::new()).is_ok());
         assert!(decided(&same, &of(Decision::FullRefresh)).is_err());
+
+        let unknown = BTreeMap::from([("gone".to_owned(), Decision::FullRefresh)]);
+        let refused = decided(&same, &unknown).unwrap_err();
+        assert!(refused.message().contains("needs no decision"));
+    }
+
+    #[test]
+    fn python_is_refused_with_the_name_of_its_owner() {
+        let owner = Uuid::now_v7();
+        let mut row = Row {
+            id: Uuid::now_v7(),
+            name: "p".to_owned(),
+            description: String::new(),
+            managed_by: "console".to_owned(),
+            storage: "s3://team/p".to_owned(),
+            owner,
+            owner_kind: None,
+            owner_name: Some("Ana".to_owned()),
+            current: Uuid::now_v7(),
+            number: 1,
+            version: 1,
+            created_us: 0,
+            updated_us: 0,
+            deleted_us: None,
+        };
+        let by = |principal_id| Caller {
+            org_id: Uuid::now_v7(),
+            principal_id,
+        };
+        let sql = member(DatasetKind::StreamingTable, DatasetClass::Added, true);
+        let mut python = sql.clone();
+        python.user_code = true;
+        let (sql, python) = (run(sql), run(python));
+        let other = by(Uuid::now_v7());
+        assert!(owners_code(&other, &row, &sql).is_ok());
+        assert!(owners_code(&by(owner), &row, &python).is_ok());
+        let refused = owners_code(&other, &row, &python).unwrap_err();
+        assert_eq!(refused.class(), Some(USER_CODE_REQUIRES_OWNER));
+        assert!(refused.message().contains("Only Ana may deploy it"));
+        row.owner_name = None;
+        let refused = owners_code(&other, &row, &python).unwrap_err();
+        assert!(refused.message().contains("Only its owner may deploy it"));
     }
 
     #[test]

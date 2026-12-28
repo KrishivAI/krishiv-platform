@@ -9,7 +9,9 @@ import type { components } from "../src/lib/api/schema.gen";
 import { WORKSPACE_MAINTENANCE, WORKSPACE_MAINTENANCE_PATH } from "./maintenance-stubs";
 import { agentAnswer, isAgentDelete, isAgentMade } from "./stubs-agents";
 import { auditAnswer } from "./stubs-audit";
+import { connectorAnswer } from "./stubs-connectors";
 import { flagAnswer, isFlagDelete } from "./stubs-flags";
+import { pipelineAnswer } from "./stubs-pipelines";
 import { projectAnswer } from "./stubs-projects";
 import { proposalAnswer, type Decisions } from "./stubs-proposals";
 
@@ -300,6 +302,7 @@ export const VERSION = { platform: "0.1.0", api: "1" };
 export const AUTH_METHODS = {
   password: true,
   passkey: false,
+  authenticator_app: true,
   oidc: [{ id: "okta", name: "Okta" }],
   device: true,
 };
@@ -1115,6 +1118,12 @@ export const WS_MEMBERS = {
     teamMember(person("Lena Fischer"), "2026-09-15T09:00:00Z"),
     teamMember(person("Meera Kapoor"), "2026-11-25T09:00:00Z"),
   ],
+};
+
+/** A person who is in acme only through the group data-eng: listed when team members are asked for. */
+export const THROUGH_TEAM = {
+  ...teamMember(person("Priya Shah"), "2026-10-03T09:00:00Z"),
+  through: WS_MEMBERS.items.filter((x) => x.name === "data-eng").map((x) => x.principal),
 };
 
 /** A service principal that is not a member of acme. */
@@ -2584,6 +2593,8 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
     }
     const project = projectAnswer(path, url.searchParams);
     if (project) return project;
+    const pipeline = pipelineAnswer(path, url.searchParams);
+    if (pipeline) return pipeline;
     const audit = auditAnswer(path, url.searchParams);
     if (audit) return audit;
     // Any other query by the engine's id, as the list holds it (Run again reads the text there).
@@ -2820,6 +2831,8 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
     return { ...found, ...request.postDataJSON(), version: found.version + 1 };
   }
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/connections") return { items: [] };
+  const connector = connectorAnswer(method, path);
+  if (connector) return connector;
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/branches" && !url.searchParams.has("table"))
     return { items: [] };
   if (method === "POST" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access:explain")

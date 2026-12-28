@@ -21,7 +21,7 @@ import { ORG_MENU, orgLabel } from "./admin";
 
 describe("the workspace menu", () => {
   it("shows only what the capability report names, in menu order (X8)", () => {
-    const ids = shownMenu(["audit", "home", "sql", "unknown-entry"]).map((e) => e.id);
+    const ids = shownMenu(["audit", "home", "sql", "unknown-entry"], false).map((e) => e.id);
     expect(ids).toEqual(["home", "sql", "audit"]);
   });
   it("shows nothing before the report arrives", () => {
@@ -34,7 +34,17 @@ describe("the workspace menu", () => {
     expect(activity(["monitoring", "alerts"])?.path).toBe("/alerts");
     expect(activity(["monitoring", "alerts"])?.pages?.map((p) => p.id)).toEqual(["alerts", "monitoring"]);
     expect(activity(["home"])).toBeUndefined();
-    expect(shownMenu(["approvals"]).map((e) => [e.id, e.path])).toEqual([["access", "/approvals"]]);
+    expect(shownMenu(["approvals"], false).map((e) => [e.id, e.path])).toEqual([["access", "/approvals"]]);
+  });
+  it("gives a person without Access the requests alone, once they are served", () => {
+    const access = (ids: string[], served = true) => shownMenu(ids, served).find((e) => e.id === "access");
+    expect(access(["home"])?.path).toBe("/access?tab=requests");
+    expect(access(["home", "approvals"])?.pages?.map((p) => p.id)).toEqual(["requests", "approvals"]);
+    expect(access(["home", "access"])?.pages?.map((p) => p.id)).toEqual(["access"]);
+    expect(access(["home"], false)).toBeUndefined();
+    expect(access([])).toBeUndefined();
+    const base = workspaceBase("acme");
+    expect(currentEntry("/w/acme/access", base, shownMenu(["home"], true))).toBe("access");
   });
   it("marks the entry a path is under", () => {
     const base = workspaceBase("acme");
@@ -80,6 +90,7 @@ describe("entries without a page in this build", () => {
     expect(created.filter((p) => p !== "/catalog/__new-table")).toEqual([
       "/sql",
       "/dashboards?new=dashboard",
+      "/catalog?new=catalog",
       "/catalog/__connect",
       "/alerts/new",
       "/computes/new",
@@ -89,8 +100,8 @@ describe("entries without a page in this build", () => {
   });
 
   // The entries that stay hidden although their pages are here. Jobs: the pinned engine cannot run a job's SQL task;
-  // row CN-E1, which moves the pin, removes it. Files: no server route makes a volume yet, so the page would be empty.
-  const HIDDEN_UNTIL_SERVED = ["jobs", "files"];
+  // row CN-E1, which moves the pin, removes it. Pipelines: the same engine cannot check or deploy one. Files: no server route makes a volume yet, so the page would be empty.
+  const HIDDEN_UNTIL_SERVED = ["jobs", "pipelines", "files"];
 
   it("are exactly the ones whose route is missing, and those the server cannot fill yet", () => {
     for (const e of flatPages(WORKSPACE_MENU)) {

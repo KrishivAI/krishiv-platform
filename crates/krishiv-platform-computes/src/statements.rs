@@ -1561,8 +1561,8 @@ impl From<HeldRow> for HeldOperation {
 }
 
 /// The open statements of a budget's stop, oldest first, without the ones in `tried`; with each, whether it is a
-/// load's append, which a budget leaves alone. `dimension` and `value` are the budget's: the whole workspace, or
-/// one compute by its id. A team's stop matches no statement until a compute has an owner team.
+/// load's append, which a budget leaves alone. The platform's own reads of a view's lineage are not among them.
+/// `dimension` and `value` are the budget's: the whole workspace, or one compute by its id.
 ///
 /// # Errors
 /// [`StoreError::Database`].
@@ -1583,6 +1583,7 @@ pub(crate) async fn open_in_scope(
          LEFT JOIN compute_members m ON m.org_id = s.org_id AND m.workspace_id = s.workspace_id \
              AND m.compute_id = s.compute_id AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed') \
          WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.state IN ('pending', 'running') \
+           AND s.origin <> 'lineage' \
            AND ($3 = 'workspace' OR ($3 = 'compute' AND s.compute_id::text = $4)) \
            AND s.id <> ALL($5) \
          ORDER BY s.created_at, s.id LIMIT $6",

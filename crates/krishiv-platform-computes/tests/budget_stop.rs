@@ -508,6 +508,7 @@ async fn a_used_up_budget_cancels_its_queries_and_leaves_appends_and_other_works
     let insert = w.statement("console", true, true).await?;
     let agent = w.statement("mcp", false, true).await?;
     let append = w.statement("load", true, true).await?;
+    let lineage = w.statement("lineage", false, true).await?;
     let waiting = w.statement("console", false, false).await?;
     let theirs = other.query().await?;
     let engine = Engine::new(Some(CancelAnswer::Cancelled));
@@ -522,6 +523,7 @@ async fn a_used_up_budget_cancels_its_queries_and_leaves_appends_and_other_works
     assert_eq!(engine.asked(), 3);
     let open = seen("running", None, [false; 3]);
     assert_eq!(w.see(append).await?, open);
+    assert_eq!(w.see(lineage).await?, open);
     assert_eq!(other.see(theirs).await?, open);
     assert_eq!(w.stop(budget).await?, (4, 0, 1, false));
 

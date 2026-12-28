@@ -6,6 +6,162 @@
  */
 
 export interface paths {
+  "/api/v1/w/{ws}/pipelines": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List the pipelines the caller may read */
+    get: operations["list_pipelines"];
+    put?: never;
+    /** Create a pipeline from its files, or from an example project */
+    post: operations["create_pipeline"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/pipelines/{pipeline}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get a pipeline by its id or name */
+    get: operations["get_pipeline"];
+    put?: never;
+    post?: never;
+    /** Delete a pipeline; its tables, files and folder stay */
+    delete: operations["delete_pipeline"];
+    options?: never;
+    head?: never;
+    /** Change a pipeline's name or description, or save its files as a new version */
+    patch: operations["update_pipeline"];
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/pipelines/{pipeline}/plan": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Compare the newest version with the deployed one, without asking the engine */
+    get: operations["get_pipeline_plan"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/pipelines/{pipeline}/versions": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List the versions of a pipeline's files */
+    get: operations["list_pipeline_versions"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/pipelines/{pipeline}/versions/{number}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get one version, with its files for a caller who may change the pipeline */
+    get: operations["get_pipeline_version"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/pipelines/{pipeline}:deploy": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Deploy the newest version of a pipeline */
+    post: operations["deploy_pipeline"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/pipelines/{pipeline}:resume-deploy": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Finish a deploy that the engine has and that stopped after it */
+    post: operations["resume_pipeline_deploy"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/pipelines/{pipeline}:undelete": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Bring a deleted pipeline back, by its id */
+    post: operations["undelete_pipeline"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/pipelines/{pipeline}:validate": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Check the newest version against the engine, without changing a table */
+    post: operations["validate_pipeline"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/w/{ws}/proposals": {
     parameters: {
       query?: never;
@@ -1820,7 +1976,7 @@ export interface paths {
     /** Catalogs the caller may USE (hidden means absent, X8), by name then id (TA4.3). */
     get: operations["list_catalogs"];
     put?: never;
-    /** Registers a database as a catalog; needs CREATE FOREIGN CATALOG on the connection and CREATE CATALOG on the workspace. Draft shapes of the external Postgres API: not yet in openapi.json. */
+    /** Creates a managed catalog, or registers a database as one; needs CREATE CATALOG on the workspace, and CREATE FOREIGN CATALOG on the connection for a database. The database shape is a draft of the external Postgres API: not yet in openapi.json. */
     post: operations["create_catalog"];
     delete?: never;
     options?: never;
@@ -1873,7 +2029,7 @@ export interface paths {
     get: operations["get_object"];
     put?: never;
     post?: never;
-    /** Deletes an object; a secret goes at once and never to the trash. */
+    /** Drops an object: to the trash, or for good where the trash does not keep its kind (a secret, an external table). */
     delete: operations["delete_object"];
     options?: never;
     head?: never;
@@ -2985,14 +3141,16 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** One connection. Draft shapes of the external Postgres API: not yet in openapi.json. */
+    /** Shows a connection. */
     get: operations["get_connection"];
     put?: never;
     post?: never;
-    delete?: never;
+    /** Deletes a connection and the grants on it, for good. Refused while a foreign catalog reads through it; `details` names the ones that the caller may see. The secrets stay. */
+    delete: operations["delete_connection"];
     options?: never;
     head?: never;
-    patch?: never;
+    /** Changes a connection. A change of the host, the port, the TLS mode or the replica also needs `READ` on every stored secret that the request does not replace, because the passwords are sent there. A secret that the request names needs `READ` too. */
+    patch: operations["update_connection"];
     trace?: never;
   };
   "/api/v1/w/{ws}/connections/{con}:test": {
@@ -4236,6 +4394,91 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/w/{ws}/connectors": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Lists the kinds of connection that this release has, all on one page, in the order of their names. */
+    get: operations["list_connectors"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/connectors/{kind}/manifest": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Shows what a connection of one kind takes: its options with their limits and defaults, its secrets, and what it can do. The check of a new connection follows the same manifest. */
+    get: operations["get_connector_manifest"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/objects/{id}:rename": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Gives an object another last name part, in its schema or another of the same catalog; 409 when the name is taken. */
+    post: operations["rename_object"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/lineage/graph": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** What a node reads from and what reads it, as far as the caller may see. */
+    get: operations["getLineageGraph"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/lineage/impact": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The visible objects a change of a node may break, by kind. Advice: it never refuses the change. */
+    get: operations["getLineageImpact"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -4385,46 +4628,106 @@ export interface components {
       /** @description The dotted name it resolved to (an alias resolved to its target), quoted as SQL writes it (a part that is not a plain identifier in backquotes, a backquote in it doubled). */
       full_name: string;
     };
-    /** @description A postgres connection's options; the read guards are under `read.*`. Never a password: only `secret_refs` names one. The user and the `read.*` guards are shown to a caller with `MANAGE` only. */
+    /**
+     * @description The options of a connection of kind `postgres`. An option that is not given has its default.
+     *
+     *     This is the shape that the API's document shows. A request's options are read as a map and checked against the
+     *     kind's manifest, which can tell an absent option from `null`.
+     */
     ConnectionOptions: {
-      host: string;
-      port?: number;
-      database: string;
-      user?: string | null;
-      /** @description 1 to 64; 4 by default. */
-      "read.max_sessions"?: number | null;
-      "read.statement_timeout_seconds"?: number | null;
+      /** @description The database. Required for a new connection. */
+      database?: string | null;
+      /** @description The name or the IP address of the server, with no scheme, user or port. Required for a new connection. */
+      host?: string | null;
+      /**
+       * Format: int32
+       * @description The port: 5432 unless it is given.
+       */
+      port?: number | null;
+      /** @description Who is told to import a table in place of reading it whole: `managers` (the default) or `everyone`. */
+      "read.large_scan_hint"?: string | null;
+      /**
+       * Format: int64
+       * @description The most rows that a scan may be estimated to read: 10,000,000 unless it is given.
+       */
       "read.max_estimated_rows"?: number | null;
+      /**
+       * Format: int32
+       * @description The sessions that the workspace opens at once at most: 1 to 64, and 4 unless it is given.
+       */
+      "read.max_sessions"?: number | null;
+      /**
+       * Format: int64
+       * @description The rows from which a table is read in parts at once: 1,000,000 unless it is given.
+       */
+      "read.parallel_min_rows"?: number | null;
+      /** @description Whether a table is read in parts from the primary too, and not from a replica alone. False unless it is given. */
+      "read.parallel_on_primary"?: boolean | null;
+      /** @description Always true: a connection reads and does not write. */
+      "read.read_only"?: boolean | null;
+      /** @description A replica to read from in place of the host. None unless it is given. */
       "read.replica_host"?: string | null;
+      /**
+       * Format: int32
+       * @description The seconds after which the server ends a statement: 300 unless it is given.
+       */
+      "read.statement_timeout_seconds"?: number | null;
+      /** @description How the server's certificate is checked: `verify-full` (the default) or `verify-ca`. */
+      tls?: string | null;
+      /**
+       * @description The user to sign in as. Required for a new connection. An answer shows it to a caller with `MANAGE` only, as
+       *     it does with every option below.
+       */
+      user?: string | null;
     };
     /** @description A connection. */
     Connection: {
-      id: string;
-      name: string;
-      /** @description postgres; open value. */
+      /**
+       * Format: date-time
+       * @description When it was made.
+       */
+      created_at: string;
+      /** @description Its id. */
+      id: components["schemas"]["ConnectionId"];
+      /** @description What it connects to. */
       kind: string;
+      /** @description Its name. */
+      name: string;
+      /** @description Its options, defaults included. A caller without `MANAGE` sees the host, the port and the database. */
       options: components["schemas"]["ConnectionOptions"];
-      /** @description The name of each secret, by slot; a value never leaves the server. Null when the caller does not see the secret and when it is gone. Empty for a caller without `MANAGE`. */
-      secret_refs?: {
+      /** @description The id of the principal who owns it. */
+      owner: string;
+      /**
+       * @description The full name of the secret in each slot that has one. A name is null when the caller does not see the secret
+       *     and when the secret is gone. A caller without `MANAGE` on the connection gets an empty object.
+       */
+      secret_refs: {
         [key: string]: string | null;
       };
-      owner: string;
-      created_at: string;
+      /**
+       * Format: int64
+       * @description Its version, for `If-Match`.
+       */
       version: number;
     };
     ConnectionList: {
       items: components["schemas"]["Connection"][];
       next_page_token?: string | null;
     };
-    /** @description POST /connections. */
+    /** @description A new connection. */
     CreateConnection: {
+      /** @description What it connects to: `postgres`. */
+      kind: string;
+      /** @description Its name, unique in the workspace. */
       name: string;
-      /** @enum {string} */
-      kind: "postgres";
+      /** @description Where it connects and how it reads. */
       options: components["schemas"]["ConnectionOptions"];
-      /** @description The name of a secret for each slot of the kind. */
+      /**
+       * @description The secret of each slot of the kind, by the slot's name: the full name of a secret (`catalog.schema.secret`),
+       *     never its value. The kind's manifest names the slots. The caller needs `READ` on each secret.
+       */
       secret_refs: {
-        [key: string]: string | null;
+        [key: string]: string;
       };
     };
     /** @description One answer of the connection test, with the fix when it is no. */
@@ -4459,6 +4762,11 @@ export interface components {
     ConnectionSessionList: {
       items: components["schemas"]["ConnectionSession"][];
       next_page_token?: string | null;
+    };
+    /** @description POST /catalogs for a managed catalog. */
+    CatalogCreate: {
+      name: string;
+      comment?: string | null;
     };
     /** @description POST /catalogs for a registered database. */
     CreateForeignCatalog: {
@@ -5278,6 +5586,8 @@ export interface components {
       email: string;
       /** Format: date-time */
       expires_at: string;
+      /** @description A reset of the second step only: `password` is the person's current password, which stays. */
+      keeps_password?: boolean;
       methods: components["schemas"]["SignInMethods"];
       purpose?: components["schemas"]["InvitationPurpose"];
     };
@@ -5614,6 +5924,8 @@ export interface components {
       name: string;
       /** @description The principal. */
       principal: components["schemas"]["PrincipalRef"];
+      /** @description The teams that make it a member of the workspace, by name, when it has no membership of its own. */
+      through?: components["schemas"]["PrincipalRef"][];
     };
     /** @description The body that makes or renames a team, a service principal or an organization (a merge patch for a rename). */
     Named: {
@@ -6325,6 +6637,11 @@ export interface components {
        * @enum {string|null}
        */
       health_reason?: "not_checked" | "dns" | "connection_refused" | "timeout" | "tls_refused" | "bad_answer" | null;
+      /**
+       * @description `records_buffer_full` while a live member's records collector has a full buffer and has stopped reading, so records arrive late; null otherwise.
+       * @enum {string|null}
+       */
+      records_reason?: "records_buffer_full" | null;
       /** @description Why the compute last failed, while its state is `failed` or `failed_restarting`; null otherwise and for a `registered` compute. */
       last_failure?: {
         /** @description A short word, such as `start_failed` or `crashed`. */
@@ -6527,6 +6844,8 @@ export interface components {
     SignInMethods: {
       password: boolean;
       passkey: boolean;
+      /** @description Whether an authenticator app can be added: the install can seal its seed. */
+      authenticator_app: boolean;
       oidc: components["schemas"]["OidcChoice"][];
       device: boolean;
     };
@@ -6941,11 +7260,15 @@ export interface components {
       /** @description Unique in the job. */
       key: string;
       /** @enum {string} */
-      kind: "sql" | "python" | "condition" | "run_job";
+      kind: "sql" | "python" | "condition" | "run_job" | "for_each" | "container";
       /** @description A SQL task's statements, in order. */
       statements?: string[];
       /** @description A Python task's file. */
       file?: string | null;
+      /** @description A container task's image, `<name>@sha256:<digest>`. */
+      image?: string | null;
+      /** @description A container task's program and arguments. */
+      command?: string[];
       /** @description A SQL task only: keep the columns and first rows of the last statement's result. */
       capture_result?: boolean;
       /** @description A condition task's expression. */
@@ -6956,6 +7279,12 @@ export interface components {
       parameters?: {
         [key: string]: string;
       };
+      /** @description A for_each task's items: a list of strings, or `{task, value}`, the task value of a task in `after`. */
+      items?: unknown;
+      /** @description A for_each task's items at once, 1 by default. */
+      concurrency?: number | null;
+      /** @description A for_each task's nested task, sql or run_job, run once for each item. */
+      task?: Record<string, never> | null;
       /** @description The branch this task is on: condition tasks of `after`, each with the value it must have had. */
       when?: {
         [key: string]: boolean;
@@ -10018,6 +10347,198 @@ export interface components {
       /** @description The new name: trimmed, NFC, 1 to 255 characters, no control character (setup's rule; else `400 name`). */
       name: string;
     };
+    /** @description A dataset that changed. */
+    ChangedDataset: {
+      /** @description Its name. */
+      name: string;
+    };
+    /** @description A pipeline to make. */
+    CreatePipeline: {
+      /** @description What the pipeline is for, at most 1,024 characters. */
+      description?: string;
+      /**
+       * @description Its files, with the project file `spark-pipeline.yml` at the root. Without them the pipeline starts from a small
+       *     example project. Where the project file names no `storage`, the workspace's own folder is written into it.
+       */
+      files?: components["schemas"]["PipelineFile"][] | null;
+      /** @description The name, 1 to 128 characters, which no other pipeline of the workspace has. */
+      name: string;
+    };
+    /** @description How a dataset differs from the engine's live version, as the engine's dry run says. */
+    DatasetClass:
+      | (
+          | "unchanged"
+          | "options_changed"
+          | "format_changed"
+          | "added"
+          | "removed"
+          | "definition_changed"
+          | "key_changed"
+        )
+      | string;
+    /** @description What a dataset is. */
+    DatasetKind: ("materialized_view" | "streaming_table" | "sink" | "temporary_view") | string;
+    /** @description What happens to the data of a changed dataset. */
+    Decision: ("keep" | "full_refresh") | string;
+    /** @description What to deploy, and what happens to the data of the datasets that changed. */
+    DeployPipeline: {
+      /** @description Deploys over a version that the platform did not make, or for which the engine lost its record. */
+      accept_diverged?: boolean;
+      /** @description A decision for each dataset that needs one, by its name. The plan of `:validate` lists what each may take. */
+      decisions?: {
+        [key: string]: "keep" | "full_refresh";
+      };
+      /**
+       * @description The `fingerprint` of the plan the decisions were made on. The deploy is refused when the pipeline is another one
+       *     by now. It is needed with `decisions`.
+       */
+      fingerprint?: string | null;
+      /** @description Why, for the audit log: at most 1,024 characters. */
+      reason?: string | null;
+    };
+    /** @description What to change of a pipeline. An absent field stays as it is. */
+    PatchPipeline: {
+      /** @description The new description. */
+      description?: string | null;
+      /**
+       * @description All files of the next version: a file that is not here is not in it. The `storage` of the project file cannot
+       *     change.
+       */
+      files?: components["schemas"]["PipelineFile"][] | null;
+      /** @description The new name. */
+      name?: string | null;
+    };
+    /** @description A pipeline. */
+    Pipeline: {
+      /** @description When it was made, RFC 3339 in UTC. */
+      created_at: string;
+      /**
+       * Format: int32
+       * @description The number of its newest saved version.
+       */
+      current_version: number;
+      /** @description When it was deleted, RFC 3339 in UTC: only on a deleted pipeline. */
+      deleted_at?: string;
+      /** @description What the pipeline is for. */
+      description: string;
+      /** @description The id, `pl_…`. */
+      id: string;
+      /** @description `console`, or `project:<id>` for a pipeline that a deployed project manages. */
+      managed_by: string;
+      /** @description The name. */
+      name: string;
+      /** @description Who owns it. */
+      owner: components["schemas"]["PipelinePrincipal"];
+      /** @description Whose rights it reads and writes with: always the owner. */
+      run_as: components["schemas"]["PipelinePrincipal"];
+      /** @description The folder of its state. It is the pipeline's identity and never changes. */
+      storage: string;
+      /** @description When it last changed, RFC 3339 in UTC. */
+      updated_at: string;
+      /**
+       * Format: int64
+       * @description The version of this record, for `If-Match`. It is not the version of the files.
+       */
+      version: number;
+    };
+    /** @description What differs between the newest version and the live one, for someone who may only read the pipeline. */
+    PipelineChanges: {
+      /** @description Whether it was ever checked. Without a check nothing is known about its datasets. */
+      checked: boolean;
+      /** @description The changed datasets that the caller may see. */
+      datasets: components["schemas"]["ChangedDataset"][];
+      /** @description Whether the check compared it with the version that is live now. */
+      up_to_date: boolean;
+      /**
+       * Format: int32
+       * @description The number of the newest version.
+       */
+      version: number;
+    };
+    /** @description One file of a pipeline. */
+    PipelineFile: {
+      /** @description Its text. */
+      content: string;
+      /**
+       * @description Its path from the root of the pipeline, such as `transformations/orders.sql`. It ends in `.sql`, `.py`, `.yml` or
+       *     `.yaml`.
+       */
+      path: string;
+    };
+    /** @description What a deploy of the newest version would do. */
+    PipelinePlan: {
+      /**
+       * Format: int64
+       * @description The engine's version that it was compared with; absent before the first deploy.
+       */
+      compared_with?: number;
+      /** @description Every dataset. */
+      datasets: components["schemas"]["PlannedDataset"][];
+      /** @description Names the graph that was checked. Send it with the deploy. */
+      fingerprint: string;
+      /**
+       * Format: int32
+       * @description The number of the version that was checked.
+       */
+      version: number;
+    };
+    /** @description A person, service principal or agent. */
+    PipelinePrincipal: {
+      /** @description The id, `usr_…` or `sp_…`. */
+      id: string;
+      /** @description `person`, `service` or `agent`. */
+      kind: string;
+      /** @description The name, absent for one that is gone. */
+      name?: string;
+    };
+    /** @description One version of a pipeline's files. It never changes once saved. */
+    PipelineVersion: {
+      /** @description When it was saved, RFC 3339 in UTC. */
+      created_at: string;
+      /** @description Who saved it. */
+      created_by: components["schemas"]["PipelinePrincipal"];
+      /** @description Its files, ordered by path: only when one version is read, and only for a caller who may change the pipeline. */
+      files?: components["schemas"]["PipelineFile"][];
+      /** @description The number as text. */
+      id: string;
+      /**
+       * Format: int32
+       * @description The number, from 1.
+       */
+      number: number;
+      /** @description What saved it: `console`, `api`, or `rath:<project>@<version>`. */
+      source: string;
+      /**
+       * @description `saved` for a version that was not deployed, `pending` while its deploy runs, `needs_decision` or `failed` when
+       *     the deploy ended without it, `live`, `superseded` by a later one, or `diverged` when the engine has another
+       *     version than the one deployed here.
+       */
+      state: string;
+    };
+    /** @description One dataset of a plan. */
+    PlannedDataset: {
+      /** @description How it differs from the live version. */
+      change: components["schemas"]["DatasetClass"];
+      /** @description The decisions it may take. Empty when it needs none. */
+      decisions: components["schemas"]["Decision"][];
+      /**
+       * @description Whether `full_refresh` can lose rows: a streaming table gets back only what its sources still hold. The
+       *     platform does not know whether they hold everything.
+       */
+      full_refresh_may_lose_data: boolean;
+      /** @description What it is. */
+      kind: components["schemas"]["DatasetKind"];
+      /** @description Its name. */
+      name: string;
+      /** @description What it reads. */
+      reads: string[];
+      /** @description Why it counts as changed. */
+      reasons: string[];
+      /** @description Whether it has code of its own, which only the pipeline's owner may deploy. */
+      user_code: boolean;
+      /** @description What the engine warns about. */
+      warnings: string[];
+    };
     /** @description The body of `PUT /api/v1/w/{ws}/objects/{type}/{id}/certification`. */
     CertificationBody: {
       /** @description Why (1 to 2,000 characters). */
@@ -10033,6 +10554,158 @@ export interface components {
        */
       status: "certified" | "deprecated";
     };
+    /**
+     * @description A connection id.
+     * @example con_01jde6x3rgf8xsrbaebxn7q34x
+     */
+    ConnectionId: string;
+    /** @description A kind of connection. */
+    Connector: {
+      /** @description The kind, as a connection names it. */
+      kind: string;
+      /**
+       * Format: int32
+       * @description The version of its manifest.
+       */
+      manifest_version: number;
+      /** @description The ways to load a table that the kind supports. */
+      modes: string[];
+    };
+    /** @description One option of a kind. */
+    ConnectorField: {
+      /** @description The words of a choice. */
+      choices?: string[] | null;
+      /** @description What an option that is not given means; `null` when it then means nothing or the option is required. */
+      default?: unknown;
+      /** @description Whether the option always has its default: a request may repeat it, and may not say otherwise. */
+      fixed: boolean;
+      /** @description The most characters of a text. */
+      max_length?: number | null;
+      /**
+       * Format: int64
+       * @description The largest number.
+       */
+      maximum?: number | null;
+      /**
+       * Format: int64
+       * @description The smallest number.
+       */
+      minimum?: number | null;
+      /**
+       * @description Whether the secrets go somewhere else when this changes. Such a change needs `READ` on every stored secret
+       *     that the request does not replace.
+       */
+      moves_secrets: boolean;
+      /** @description Its name in `options`. */
+      name: string;
+      /** @description Whether a new connection must have it. */
+      required: boolean;
+      /** @description What it holds. */
+      type: components["schemas"]["ConnectorFieldType"];
+    };
+    /** @description What an option holds. */
+    ConnectorFieldType: ("host" | "text" | "integer" | "choice" | "boolean") | string;
+    /** @description What a connection of one kind takes. */
+    ConnectorManifest: {
+      /** @description The checks that a test of a connection makes, in their order. */
+      checks: string[];
+      /** @description The options, in the order in which a form asks for them. */
+      fields: components["schemas"]["ConnectorField"][];
+      /** @description The kind, as a connection names it. */
+      kind: string;
+      /**
+       * Format: int32
+       * @description The version of this manifest. It goes up when a client that knows the older one would send something wrong.
+       */
+      manifest_version: number;
+      /**
+       * @description The ways to load a table that the kind supports: `full`, `append`, `merge` and `cdc`. Whether one table can be
+       *     loaded so also depends on the table and on the engine.
+       */
+      modes: string[];
+      /** @description The secrets, by slot. A connection names a stored secret for a slot, and never a value. */
+      secrets: components["schemas"]["ConnectorSecret"][];
+    };
+    /** @description A place for one secret of a kind. */
+    ConnectorSecret: {
+      /** @description Its name in `secret_refs`. */
+      name: string;
+      /** @description Whether a connection must have a secret here. */
+      required: boolean;
+    };
+    /** @description Changes to a connection. What is not given stays. */
+    UpdateConnection: {
+      /** @description The new name. */
+      name?: string | null;
+      options?: components["schemas"]["ConnectionOptions"] | null;
+      /**
+       * @description The slots to change: the full name of another secret, on which the caller needs `READ`, or `null` to empty a
+       *     slot that the kind does not require. A slot that is not named keeps its secret.
+       */
+      secret_refs?: {
+        [key: string]: string | null;
+      } | null;
+    };
+    /** @description What was dropped. */
+    DropAnswer: {
+      id: string;
+      kind: string;
+      full_name: string;
+      /** @description Undrop brings it back until its period ends; false when it is gone for good. */
+      in_trash: boolean;
+    };
+    /** @description The new last name part, and the schema to move to when it changes. */
+    RenameRequest: {
+      name: string;
+      schema_id?: string | null;
+    };
+    /** @description One object data is read from or written to. */
+    LineageGraphNode: {
+      /** @description The node's key: `table:<id>`, `table:<id>@<branch id>`, `volume:<id>` or `volume:<id>:<hash>`. */
+      id: string;
+      /** @description `table`, `view`, `materialized_view`, `streaming_table`, `metric_view` or `volume`. */
+      kind: string;
+      /** @description The object's full name; for a dropped one the last that was recorded. Left out when none was. */
+      name?: string | null;
+      /** @description The branch; left out for the table's main line. */
+      branch_id?: string | null;
+      dropped: boolean;
+    };
+    /** @description Data went from one node to another. */
+    LineageGraphEdge: {
+      source: string;
+      target: string;
+    };
+    /** @description One source whose reads and writes are recorded, and since when. A source that is not listed is not recorded. */
+    LineageCoveredSource: {
+      /** @description `engine`, `pipeline`, `ingest`, `view` or `sync`. */
+      source: string;
+      since: string;
+    };
+    /** @description GET /lineage/graph answer. */
+    LineageGraphAnswer: {
+      /** @description The nodes the reader may see, the one asked about among them. */
+      nodes: components["schemas"]["LineageGraphNode"][];
+      edges: components["schemas"]["LineageGraphEdge"][];
+      /** @description Pairs of nodes joined only through objects the reader cannot see. */
+      through_hidden: components["schemas"]["LineageGraphEdge"][];
+      /** @description There are more nodes than one answer holds. */
+      truncated: boolean;
+      coverage: components["schemas"]["LineageCoveredSource"][];
+    };
+    /** @description The objects of one kind. */
+    LineageImpactGroup: {
+      kind: string;
+      nodes: components["schemas"]["LineageGraphNode"][];
+    };
+    /** @description GET /lineage/impact answer. */
+    LineageImpactAnswer: {
+      groups: components["schemas"]["LineageImpactGroup"][];
+      /** @description Always said: there may be effects on objects the reader cannot see. */
+      notice: string;
+      truncated: boolean;
+      coverage: components["schemas"]["LineageCoveredSource"][];
+    };
   };
   responses: never;
   parameters: never;
@@ -10042,6 +10715,544 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+  list_pipelines: {
+    parameters: {
+      query?: {
+        /** @description Items on the page (default 50). */
+        page_size?: number;
+        /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order created_at, newest first, id. */
+        page_token?: string;
+        /** @description Only pipelines of this owner: a `usr_…` or `sp_…` id, or `me`. */
+        owner?: string;
+        /** @description Only pipelines with this text in their name, in any case: 1 to 320 characters. */
+        q?: string;
+        /** @description `true` for the deleted pipelines in place of the others. */
+        deleted?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description A page of pipelines. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @description The items, in the list's stated total order. */
+            items: components["schemas"]["Pipeline"][];
+            /** @description The token for the next page; absent on the last. */
+            next_page_token?: components["schemas"]["PageToken"];
+          };
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  create_pipeline: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CreatePipeline"];
+      };
+    };
+    responses: {
+      /** @description The pipeline. */
+      201: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Pipeline"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  get_pipeline: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description The id, not a name. */
+        pipeline: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The pipeline. */
+      200: {
+        headers: {
+          /** @description The resource's `version`. */
+          ETag?: string;
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Pipeline"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  delete_pipeline: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+        "If-Match"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description The id, not a name. */
+        pipeline: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Deleted. */
+      204: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  update_pipeline: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+        "If-Match"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description The id, not a name. */
+        pipeline: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["PatchPipeline"];
+      };
+    };
+    responses: {
+      /** @description The pipeline. */
+      200: {
+        headers: {
+          /** @description The resource's `version`. */
+          ETag?: string;
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Pipeline"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  get_pipeline_plan: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description The id, not a name. */
+        pipeline: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description What changed since the deployed version. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PipelineChanges"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  list_pipeline_versions: {
+    parameters: {
+      query?: {
+        /** @description Items on the page (default 50). */
+        page_size?: number;
+        /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order number, newest first, id. */
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description The id, not a name. */
+        pipeline: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description A page of versions. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @description The items, in the list's stated total order. */
+            items: components["schemas"]["PipelineVersion"][];
+            /** @description The token for the next page; absent on the last. */
+            next_page_token?: components["schemas"]["PageToken"];
+          };
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  get_pipeline_version: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description The id, not a name. */
+        pipeline: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        number: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The version. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PipelineVersion"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  deploy_pipeline: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description The id, not a name. */
+        pipeline: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["DeployPipeline"];
+      };
+    };
+    responses: {
+      /** @description The deployed version. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PipelineVersion"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  resume_pipeline_deploy: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description The id, not a name. */
+        pipeline: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The deployed version. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PipelineVersion"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  undelete_pipeline: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description The id, not a name. */
+        pipeline: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The pipeline. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Pipeline"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  validate_pipeline: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description The id, not a name. */
+        pipeline: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description What a deploy of the version would do. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PipelinePlan"];
+        };
+      };
+      /** @description The files make no graph, or one this release does not run. With the class `KRISHIV_PIPELINE_GRAPH_INVALID`, `details.problems` lists what is wrong: each has a `message` and, where known, `class`, `file`, `line` and `column` (both from 1) and `dataset`. */
+      422: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
   list_proposals: {
     parameters: {
       query?: {
@@ -14320,6 +15531,8 @@ export interface operations {
         q?: string;
         /** @description Only members of this kind. */
         kind?: "person" | "team" | "service_principal";
+        /** @description Also the principals that are members only through a team; `through` names the teams. */
+        include?: "team_members";
       };
       header?: never;
       path: {
@@ -15619,7 +16832,7 @@ export interface operations {
     };
     requestBody: {
       content: {
-        "application/json": components["schemas"]["CreateForeignCatalog"];
+        "application/json": components["schemas"]["CatalogCreate"] | components["schemas"]["CreateForeignCatalog"];
       };
     };
     responses: {
@@ -15761,12 +16974,14 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description Done. */
-      204: {
+      /** @description What was dropped. */
+      200: {
         headers: {
           [name: string]: unknown;
         };
-        content?: never;
+        content: {
+          "application/json": components["schemas"]["DropAnswer"];
+        };
       };
       /** @description The error object (TA4.6). */
       default: {
@@ -18870,25 +20085,121 @@ export interface operations {
       query?: never;
       header?: never;
       path: {
+        /** @description The workspace's id, not its name. */
         ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
         con: string;
       };
       cookie?: never;
     };
     requestBody?: never;
     responses: {
-      /** @description OK */
+      /** @description The connection. */
       200: {
         headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {
           "application/json": components["schemas"]["Connection"];
         };
       };
-      /** @description The error object (TA4.6). */
+      /** @description An error: `code` is what a program branches on. */
       default: {
         headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  delete_connection: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+        "If-Match"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        con: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description It is deleted. */
+      204: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  update_connection: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+        "If-Match"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        con: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["UpdateConnection"];
+      };
+    };
+    responses: {
+      /** @description The connection. */
+      200: {
+        headers: {
+          /** @description The resource's `version`. */
+          ETag?: string;
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Connection"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {
@@ -23203,6 +24514,196 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Maintenance"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  list_connectors: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The kinds. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @description The items, in the list's stated total order. */
+            items: components["schemas"]["Connector"][];
+            /** @description The token for the next page; absent on the last. */
+            next_page_token?: components["schemas"]["PageToken"];
+          };
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_connector_manifest: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        kind: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The manifest. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ConnectorManifest"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  rename_object: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        ws: string;
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["RenameRequest"];
+      };
+    };
+    responses: {
+      /** @description The object after the rename. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ObjectItem"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  getLineageGraph: {
+    parameters: {
+      query: {
+        /** @description The node's key, such as `table:<id>` or `volume:<id>`. */
+        node: string;
+        direction?: "up" | "down" | "both";
+        /** @description Steps from the node; 3 when left out. */
+        depth?: string;
+        /** @description Whether the platform's own copies are part of the answer; not when left out. */
+        copies?: "true" | "false";
+      };
+      header?: never;
+      path: {
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["LineageGraphAnswer"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  getLineageImpact: {
+    parameters: {
+      query: {
+        node: string;
+        change: "drop" | "rename" | "drop_column";
+        /** @description The column of drop_column. */
+        column?: string;
+      };
+      header?: never;
+      path: {
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["LineageImpactAnswer"];
         };
       };
       /** @description The error object (TA4.6). */

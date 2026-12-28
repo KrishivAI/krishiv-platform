@@ -481,6 +481,9 @@ const CATALOG_WORKSPACE_ROWS: &str = "\
     SELECT org_id, workspace_id, id, 'sql', '{}', '1', {p} FROM objects WHERE kind = 'function'; \
     INSERT INTO connections (org_id, workspace_id, id, name, name_key, kind, owner_id, database_identity, created_by) \
     VALUES ({org}, {ws}, gen_random_uuid(), 'shop', 'shop', 'postgres', {p}, 'db.example.com:5432/shop', {p}); \
+    INSERT INTO cdc_slots (org_id, workspace_id, id, connection_id, slot_name, origin, state, created_by) \
+    SELECT org_id, workspace_id, gen_random_uuid(), id, 'shop', 'watched', 'active', created_by FROM connections \
+    WHERE org_id = {org} AND workspace_id = {ws}; \
     WITH c AS (INSERT INTO storage_credentials (org_id, workspace_id, id, name, name_key, cloud, identity, owner_id, \
                                                 created_by) \
                VALUES ({org}, {ws}, gen_random_uuid(), 'lake', 'lake', 'aws', '{}', {p}, {p}) RETURNING id) \
@@ -593,8 +596,8 @@ const JOBS_WORKSPACE_ROWS: &str = "\
     INSERT INTO job_run_events (org_id, workspace_id, run_id, seq, kind) \
     SELECT {org}, {ws}, id, 1, 'run.state' FROM r";
 
-/// One row of every table of the pipelines module: a pipeline with its version, a file, its folder and a
-/// dataset's source, owned by `{p}`.
+/// One row of every table of the pipelines module: a pipeline with its version, a file, its folder, a
+/// dataset's source, and a run with what it did and its first event, owned by `{p}`.
 const PIPELINES_WORKSPACE_ROWS: &str = "\
     WITH n AS (SELECT gen_random_uuid() AS pipeline, gen_random_uuid() AS version), \
          p AS (INSERT INTO pipelines (org_id, workspace_id, id, name, name_key, owner_principal, storage_uri, \
@@ -607,7 +610,14 @@ const PIPELINES_WORKSPACE_ROWS: &str = "\
                VALUES ({org}, {ws}, sha256('x'), 'x', 1)), \
          s AS (INSERT INTO dataset_sources (org_id, workspace_id, id, pipeline_id, dataset_id, dataset_name, \
                                             source_name, version) \
-               SELECT {org}, {ws}, gen_random_uuid(), pipeline, gen_random_uuid(), 'd', 's', 1 FROM n) \
+               SELECT {org}, {ws}, gen_random_uuid(), pipeline, gen_random_uuid(), 'd', 's', 1 FROM n), \
+         u AS (INSERT INTO updates (org_id, workspace_id, id, pipeline_id, job_run_id, trigger_kind, requested_by, \
+                                    request_id) \
+               SELECT {org}, {ws}, pipeline, pipeline, gen_random_uuid(), 'manual', {p}, gen_random_uuid() FROM n), \
+         t AS (INSERT INTO table_refreshes (org_id, workspace_id, update_id, dataset_name, state) \
+               SELECT {org}, {ws}, pipeline, 'd', 'queued' FROM n), \
+         e AS (INSERT INTO pipeline_events (org_id, workspace_id, update_id, seq, kind, source) \
+               SELECT {org}, {ws}, pipeline, 1, 'update.state', 'platform' FROM n) \
     INSERT INTO pipeline_storage_claims (org_id, storage_uri, pipeline_workspace_id, pipeline_id) \
     SELECT {org}, 's3://b/' || pipeline, {ws}, pipeline FROM n";
 
@@ -744,6 +754,9 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("pipeline_versions", "org_id", "source = 'renamed'"),
     ("pipeline_files", "org_id", "stored_at = now()"),
     ("dataset_sources", "org_id", "source_name = 'renamed'"),
+    ("updates", "org_id", "reason = 'renamed'"),
+    ("table_refreshes", "org_id", "reason = 'renamed'"),
+    ("pipeline_events", "org_id", "kind = 'renamed'"),
     ("pipeline_storage_claims", "org_id", "claimed_at = now()"),
     ("backfills", "org_id", "max_concurrency = 1"),
     ("router_rows", "org_id", "content = '{}'"),
@@ -765,6 +778,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("context_items", "org_id", "state = 'published'"),
     // After `principals`: its owner is one.
     ("connections", "org_id", "read_default = true"),
+    ("cdc_slots", "org_id", "version = 2"),
     ("storage_credentials", "org_id", "cloud = 'other'"),
     // After `storage_credentials`: it names one.
     ("external_locations", "org_id", "read_only = true"),

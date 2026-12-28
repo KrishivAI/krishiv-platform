@@ -9,10 +9,10 @@
 # Required: the chart refuses an empty value.
 installId: ""
 
-# The namespace compute members run in: their KrishivCompute objects, Pods, Services, Secrets and ConfigMaps. The
-# operator's and platformd's Roles are made there. It is made by the cluster's operator, with Pod Security
-# `restricted` enforced, never by this chart; keep platformd and the operator out of it (their own namespace is
-# the release's).
+# The namespace compute members run in, of this install only: their KrishivCluster objects, Pods, Services,
+# Secrets and ConfigMaps. The operator's and platformd's Roles are made there. It is made by the cluster's operator,
+# with Pod Security `restricted` enforced, never by this chart; keep platformd and this chart's operator out of it
+# (their own namespace is the release's). The engine's operator, a chart of its own, must run in it.
 computeNamespace: krishiv-computes
 
 # Where the release's images are: `<registry>/platformd`, `<registry>/operator` and `<registry>/collector`, all at one
@@ -36,8 +36,8 @@ platformd:
   resources:
     requests: {cpu: 500m, memory: 512Mi}
     limits: {memory: 1Gi}
-  # The data volume (`/var/lib/krishiv`: the install authority). ReadWriteOnce, one copy (the Deployment is
-  # `Recreate`). Kept on uninstall. Empty storageClassName: the cluster's default class.
+  # The data volume (`/var/lib/krishiv`: the install authority and the secrets' root key). ReadWriteOnce, one copy
+  # (the Deployment is `Recreate`). Kept on uninstall. Empty storageClassName: the cluster's default class.
   persistence:
     size: 1Gi
     storageClassName: ""

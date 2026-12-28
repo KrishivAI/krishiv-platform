@@ -1,0 +1,2 @@
+- Added: the computes page warns when a records collector's local buffer is full, and `krishiv_platform_records_collector_buffer_full_total` counts such batches.
+- Upgrade: one migration adds `compute_members.records_buffer_full`; nothing to do by hand.

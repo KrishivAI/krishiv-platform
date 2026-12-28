@@ -1,11 +1,34 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The pictures of the catalog pages: see `page-pictures.ts`.
-import { CONNECTION_SESSIONS_SERVED, TABLE_LOADS_SERVED } from "../src/lib/catalog/served";
-import { DROPPED_PAGE, EXTERNAL, lookedUp, SCHEMA_PAGE, NOW, METRIC_VIEW_PAGE, VOLUME_PAGE } from "./stubs";
+import {
+  CONNECTION_SESSIONS_SERVED,
+  FOREIGN_CATALOGS_SERVED,
+  LINEAGE_SERVED,
+  TABLE_LOADS_SERVED,
+} from "../src/lib/catalog/served";
+import {
+  CAPABILITIES,
+  DROPPED_PAGE,
+  EXTERNAL,
+  lookedUp,
+  SCHEMA_PAGE,
+  NOW,
+  METRIC_VIEW_PAGE,
+  VOLUME_PAGE,
+} from "./stubs";
 import { TABLE_HEALTH } from "./table-health";
 import { TABLE_HISTORY } from "./table-history";
 import { pagePictures } from "./page-pictures";
+import { LINEAGE_PATH, lineagePage } from "./stubs-lineage";
+
+// A person who may create connections, in a workspace that has none.
+const MAY_CONNECT = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
+    json: { ...CAPABILITIES, verbs: { ...CAPABILITIES.verbs, connection: ["CREATE"] } },
+  },
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/connections": { json: { items: [] } },
+};
 
 pagePictures([
   { name: "catalog", path: "/w/acme/catalog", ready: "Catalog", at: NOW },
@@ -67,6 +90,22 @@ pagePictures([
     ? [{ name: "catalog-new-table", path: "/w/acme/catalog/__new-table", ready: "Load data", at: NOW }]
     : []),
   {
+    name: "catalog-connect-kinds",
+    path: "/w/acme/catalog/__connect",
+    ready: FOREIGN_CATALOGS_SERVED ? "Register a database" : "New connection",
+    at: NOW,
+    part: ".x-kinds",
+    overrides: MAY_CONNECT,
+  },
+  {
+    name: "catalog-connect-new",
+    path: "/w/acme/catalog/__connect?kind=postgres",
+    ready: "New Postgres connection",
+    at: NOW,
+    part: "[id$='-secret_refs.password']",
+    overrides: MAY_CONNECT,
+  },
+  {
     name: "catalog-connect",
     path: "/w/acme/catalog/__connect?connection=con_crm",
     ready: "Register a database",
@@ -80,6 +119,17 @@ pagePictures([
     ready: "crm_pg",
     at: NOW,
     part: CONNECTION_SESSIONS_SERVED ? "table" : "h1",
+    overrides: EXTERNAL,
+  },
+  ...(LINEAGE_SERVED
+    ? [{ name: "catalog-lineage", path: LINEAGE_PATH, ready: "order", at: NOW, overrides: lineagePage() }]
+    : []),
+  {
+    name: "catalog-connection-edit",
+    path: "/w/acme/catalog/__connections/con_crm/edit",
+    ready: "Edit crm_pg",
+    at: NOW,
+    part: "[id$='-options.host']",
     overrides: EXTERNAL,
   },
 ]);

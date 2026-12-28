@@ -12,7 +12,7 @@
 //! stay silent. A `PATCH` is a merge patch of the other fields; `null` is refused, since none of them can be absent.
 //!
 //! **Refused until it can work:** a job as scope (no job's time is metered yet) and `destination_ids` (there are no
-//! notification destinations yet).
+//! notification destinations yet). `cancel_queries` is refused for a tag and a team: neither has queries to stop.
 
 use std::sync::Arc;
 
@@ -270,7 +270,7 @@ pub struct BudgetCreate {
     /// Whether it alerts on a day that used more than twice what its weekday usually does; `true` when absent.
     #[serde(default = "yes")]
     pub anomaly: bool,
-    /// What it does when it is used up. A budget of a tag can only alert.
+    /// What it does when it is used up. A budget of a tag or a team can only alert.
     #[serde(default)]
     pub on_exceeded: OnExceeded,
     /// Whether it stops job runs too. Must be `false`: job runs cannot be stopped by a budget yet.
@@ -305,7 +305,7 @@ pub struct BudgetPatch {
     #[serde(default, deserialize_with = "given")]
     #[schema(nullable = false)]
     pub anomaly: Option<bool>,
-    /// What it does when it is used up. A budget of a tag can only alert.
+    /// What it does when it is used up. A budget of a tag or a team can only alert.
     #[serde(default, deserialize_with = "given")]
     #[schema(nullable = false)]
     pub on_exceeded: Option<OnExceeded>,
@@ -1227,9 +1227,9 @@ impl Budgets {
             }
         };
         if settings.on_exceeded == OnExceeded::CancelQueries
-            && matches!(scope, BudgetScope::Tag { .. })
+            && matches!(scope, BudgetScope::Tag { .. } | BudgetScope::Team { .. })
         {
-            return Err(tag_stops_nothing());
+            return Err(stops_nothing());
         }
         if body.unit == BudgetUnit::Cost {
             let without: Vec<&str> = self
@@ -1422,8 +1422,10 @@ async fn patch_in(
     }
     .checked(body.destination_ids.as_deref().unwrap_or_default())
     .map_err(invalid)?;
-    if settings.on_exceeded == OnExceeded::CancelQueries && before.dimension.starts_with("tag:") {
-        return Err(tag_stops_nothing());
+    if settings.on_exceeded == OnExceeded::CancelQueries
+        && (before.dimension == "team" || before.dimension.starts_with("tag:"))
+    {
+        return Err(stops_nothing());
     }
     if settings == before.settings {
         return answer(tx, asked, StatusCode::OK, before).await;
@@ -1479,11 +1481,12 @@ async fn end_stop(tx: &mut TenantTx, asked: Asked, id: Uuid, why: Ended) -> Resu
     Ok(())
 }
 
-/// The refusal of `cancel_queries` for a budget of a tag: a tag is known only when a query's hours are summed.
-fn tag_stops_nothing() -> HttpError {
+/// The refusal of `cancel_queries` for a budget of a tag or a team: a tag is known only when a query's hours are
+/// summed, and no compute belongs to a team yet.
+fn stops_nothing() -> HttpError {
     invalid(vec![(
         "on_exceeded",
-        "must be alert: a budget of a tag cannot stop queries".to_owned(),
+        "must be alert: a budget of a tag or a team cannot stop queries".to_owned(),
     )])
 }
 

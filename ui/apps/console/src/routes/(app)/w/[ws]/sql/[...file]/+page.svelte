@@ -40,7 +40,6 @@
   import { badgeClass, COMPUTE_STOPPED, price, stoppedRun } from "#lib/computes/model.ts";
   import { pickCompute } from "#lib/computes/picker.ts";
   import { computeSizesQuery, defaultComputeQuery, usableComputesQuery } from "#lib/computes/queries.ts";
-  import StoppedRun from "#lib/computes/StoppedRun.svelte";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/sql.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
@@ -83,6 +82,8 @@
   import { offerOf } from "#lib/requests/offer.ts";
   import Refused from "#lib/requests/Refused.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
+  import Loading from "#lib/states/Loading.svelte";
   import Icon from "#lib/ui/Icon.svelte";
 
   const ws = $derived(page.params.ws ?? "");
@@ -840,7 +841,12 @@
           {:else if noCompute}
             <Empty icon="cpu" title={m.noComputeTitle()} body={m.noComputeBody()} />
           {:else if stopped && runError}
-            <StoppedRun {ws} compute={stopped} failure={runError} onStarted={() => void run(lastRun)} />
+            {@const [compute, failure] = [stopped, runError]}
+            <Lazy load={() => import("#lib/computes/StoppedRun.svelte")} loading={Loading}>
+              {#snippet children(StoppedRun)}
+                <StoppedRun {ws} {compute} {failure} onStarted={() => void run(lastRun)} />
+              {/snippet}
+            </Lazy>
           {:else if callError}
             <SqlError error={callError} onRetry={reopened ? undefined : run} />
           {:else if early && usable.isError}

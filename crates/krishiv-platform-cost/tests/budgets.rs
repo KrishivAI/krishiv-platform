@@ -326,14 +326,13 @@ async fn a_budget_is_made_read_changed_deleted_and_recorded() -> TestResult {
     let same = f.call(f.admin, "PATCH", &path, Some(same), None).await?;
     assert_eq!(same.etag.as_deref(), Some("\"1\""), "nothing has changed");
 
-    let change = json!({ "amount": 250, "anomaly": false, "on_exceeded": "cancel_queries" });
+    let change = json!({ "amount": 250, "anomaly": false });
     let changed = f
         .call(f.admin, "PATCH", &path, Some(change.clone()), Some("\"1\""))
         .await?;
     assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
     assert_eq!(changed.etag.as_deref(), Some("\"2\""));
     assert_eq!(changed.body["amount"], 250);
-    assert_eq!(changed.body["on_exceeded"], "cancel_queries");
     for (method, body) in [("PATCH", Some(change)), ("DELETE", None)] {
         let stale = f.call(f.admin, method, &path, body, Some("\"1\"")).await?;
         assert_eq!(stale.status, StatusCode::PRECONDITION_FAILED, "{method}");
@@ -350,13 +349,37 @@ async fn a_budget_is_made_read_changed_deleted_and_recorded() -> TestResult {
     assert_eq!(actions, ["budget.create", "budget.update", "budget.delete"]);
     let update = records[1].1.to_string();
     assert!(
-        update.contains("amount") && update.contains("anomaly") && update.contains("on_exceeded"),
+        update.contains("amount") && update.contains("anomaly"),
         "{update}"
     );
     assert!(
         !update.contains("thresholds"),
         "only what changed: {update}"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_workspaces_and_a_computes_budget_can_be_set_to_stop_queries() -> TestResult {
+    let f = Fixture::new().await?;
+    for (name, scope) in [
+        ("all", json!({ "kind": "workspace" })),
+        ("etl", compute(f.compute)),
+    ] {
+        let path = f.made(name, scope).await?;
+        let change = json!({ "on_exceeded": "cancel_queries" });
+        let changed = f.call(f.admin, "PATCH", &path, Some(change), None).await?;
+        assert_eq!(changed.status, StatusCode::OK, "{name}: {}", changed.body);
+        assert_eq!(changed.body["on_exceeded"], "cancel_queries");
+    }
+    let records = f.records().await?;
+    let updates: Vec<String> = records
+        .iter()
+        .filter(|(action, _)| action == "budget.update")
+        .map(|(_, record)| record.to_string())
+        .collect();
+    assert_eq!(updates.len(), 2);
+    assert!(updates.iter().all(|u| u.contains("on_exceeded")));
     Ok(())
 }
 
@@ -450,9 +473,14 @@ async fn what_cannot_work_is_refused_with_its_field() -> TestResult {
         "name": "tag", "scope": { "kind": "tag", "key": "query_tag", "value": "data" }, "unit": "core_hours",
         "amount": 100
     });
-    let mut stops = tag.clone();
-    stops["on_exceeded"] = "cancel_queries".into();
-    assert_eq!(f.create(stops).await?.refused(), ["on_exceeded"]);
+    let mut teams = tag.clone();
+    teams["name"] = "team".into();
+    teams["scope"] = team(f.team);
+    for budget in [&tag, &teams] {
+        let mut stops = budget.clone();
+        stops["on_exceeded"] = "cancel_queries".into();
+        assert_eq!(f.create(stops).await?.refused(), ["on_exceeded"]);
+    }
     let both = json!({
         "name": " ", "scope": { "kind": "team" }, "unit": "core_hours", "amount": 0
     });
@@ -460,15 +488,17 @@ async fn what_cannot_work_is_refused_with_its_field() -> TestResult {
     assert_eq!(answer.refused(), ["name", "amount", "scope.id"]);
     assert!(f.records().await?.is_empty(), "nothing was made");
 
-    let tag = f.create(tag).await?;
-    assert_eq!(tag.status, StatusCode::CREATED, "{}", tag.body);
-    let path = format!("/{}", tag.body["id"].as_str().ok_or("an id")?);
-    for (body, named) in [
-        (json!({ "on_exceeded": "cancel_queries" }), "on_exceeded"),
-        (json!({ "include_jobs": true }), "include_jobs"),
-    ] {
-        let answer = f.call(f.admin, "PATCH", &path, Some(body), None).await?;
-        assert_eq!(answer.refused(), [named]);
+    for budget in [tag, teams] {
+        let made = f.create(budget).await?;
+        assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+        let path = format!("/{}", made.body["id"].as_str().ok_or("an id")?);
+        for (body, named) in [
+            (json!({ "on_exceeded": "cancel_queries" }), "on_exceeded"),
+            (json!({ "include_jobs": true }), "include_jobs"),
+        ] {
+            let answer = f.call(f.admin, "PATCH", &path, Some(body), None).await?;
+            assert_eq!(answer.refused(), [named]);
+        }
     }
 
     f.rates = true;

@@ -33,7 +33,8 @@ pub(crate) const PAGES: &[Page] = &[
     // `serve` mounts the job routes and the page is written, but the pinned engine (`engine-version.toml`) cannot run
     // a job's SQL task. CN-E1, which moves the pin, opens this entry and adds `job` to `CREATES`.
     ("jobs", None),
-    // `serve` mounts the routes; there is no page yet.
+    // The routes and the pages are there, but the pinned engine cannot check or deploy a pipeline. The change that moves
+    // the pin opens this entry and adds `pipeline` to `CREATES`.
     ("pipelines", None),
     (
         "computes",
@@ -76,6 +77,12 @@ pub(crate) const CREATES: &[Create] = &[
     ),
     // Edit and delete of a budget stand on the same right, so the console's Budgets page reads all three from this.
     ("budget", &krishiv_platform_cost::budgets::CREATE),
+    // `POST /catalogs` admits every member and its handler decides `CREATE CATALOG`; the install of the sample catalog
+    // asks for that same right at the gate, so it is the one that can answer here.
+    (
+        "catalog",
+        &krishiv_platform_catalog::samples::route::SAMPLES_INSTALL,
+    ),
 ];
 
 #[cfg(test)]
@@ -133,9 +140,9 @@ mod tests {
         for (page, under) in CLOSED_ROUTES {
             let mounted = served.iter().any(|e| is_under(e.path, under));
             let written = console.join(page).join("+page.svelte").is_file();
-            // Jobs has both and waits for the engine pin (CN-E1), which removes this exception.
+            // Jobs and pipelines have both and wait for the engine pin (CN-E1), which removes these exceptions.
             assert!(
-                *page == "jobs" || !(mounted && written),
+                matches!(*page, "jobs" | "pipelines") || !(mounted && written),
                 "the routes and the console page of `{page}` are both there: name its list route in PAGES"
             );
         }
