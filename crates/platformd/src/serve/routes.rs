@@ -9,6 +9,7 @@ use krishiv_platform_api::{ApiRouter, RouteEntry};
 use krishiv_platform_projects::routes::project_entries;
 use krishiv_platform_records::alert_routes::alert_rule_entries;
 use krishiv_platform_records::audit::audit_entries;
+use krishiv_platform_records::lineage_graph::lineage_entries;
 use krishiv_platform_records::queries::query_entries;
 use krishiv_platform_records::rule_coverage::rule_coverage_entries;
 use krishiv_platform_store::Store;
@@ -52,6 +53,8 @@ pub(super) fn identity_routes(
     let router = krishiv_platform_identity::workspace_member_routes::mount(router)?;
     let router = krishiv_platform_identity::people_routes::mount(router)?;
     let router = krishiv_platform_identity::passkey_routes::mount(router)?;
+    let router = krishiv_platform_identity::recovery_routes::mount(router)?;
+    let router = krishiv_platform_identity::totp_routes::mount(router)?;
     let router = krishiv_platform_identity::compute_token::mount(router)?;
     let router = krishiv_platform_identity::statement_token::mount(router)?;
     Ok(router)
@@ -71,6 +74,8 @@ pub(super) fn identity_entries() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_identity::workspace_member_routes::entries());
     entries.extend(krishiv_platform_identity::people_routes::entries());
     entries.extend(krishiv_platform_identity::passkey_routes::entries());
+    entries.extend(krishiv_platform_identity::recovery_routes::entries());
+    entries.extend(krishiv_platform_identity::totp_routes::entries());
     entries.extend(krishiv_platform_identity::compute_token::entries());
     entries.extend(krishiv_platform_identity::statement_token::entries());
     entries
@@ -103,6 +108,7 @@ pub fn public_entries_with(ext: &Extensions) -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_computes::compute_api::entries());
     entries.extend(krishiv_platform_sandboxes::sandbox_api::entries());
     entries.extend(query_entries());
+    entries.extend(lineage_entries());
     entries.extend(krishiv_platform_cost::entries());
     entries.extend(krishiv_platform_dashboards::routes::entries());
     entries.extend(krishiv_platform_dashboards::alert_api::entries());

@@ -5,7 +5,7 @@
 # The host CLI of the compose form (I4, I5, I9). install.sh writes it to
 # <dir>/bin/krishiv-host; it finds its install folder from its own path. <dir>/krishiv stays for one release as a
 # pointer to it (`krishiv` is the engine's command; `krishiv platform ...` finds either). The single-binary form's
-# <dir>/bin/krishiv-host and <dir>/krishiv are links to platformd, which answers `status --json`, `setup --open | --print` and `admin init` (and `init`) of the
+# <dir>/bin/krishiv-host and <dir>/krishiv are links to platformd, which answers `status --json`, `setup --open | --print`, `admin init` (and `init`) and `admin root-key add` of the
 # commands below, with the same answers, and its own `serve`, `migrate` and `probe --ready`; `start`
 # and `stop` are this script's only (ux K1d).
 #
@@ -15,6 +15,8 @@
 #                              use, where they can read the opener's and the browser's arguments, the link included
 #   krishiv admin init [--recover] [--print-link | --no-link] [--region <label>] [--cell <label>]
 #                              platformd init in its container: a new setup link (ux K1b; same flags)
+#   krishiv admin root-key add <file>
+#                              platformd makes a new root key file at that path in its container
 #   krishiv start | stop
 #   krishiv backup init [--replace] <kit file>
 #                              set backups up: the database role, the keys and the worker. The kit file opens the
@@ -41,7 +43,7 @@ pd() { dc exec -T platformd platformd "$@" </dev/null; }
 dcb() { dc --profile backup "$@"; }
 
 usage() {
-  printf '%s\n' 'usage: krishiv status --json | setup --open | setup --print | admin init [--recover] [--print-link | --no-link] [--region <label>] [--cell <label>] | start | stop | backup init [--replace] <kit file> | backup kit <kit file> <new kit file> | restore <backup> --kit <kit file> [--dry-run] [--keep-tokens] | restore accept <table id> | restore check-files | restore release | restore --undo' >&2
+  printf '%s\n' 'usage: krishiv status --json | setup --open | setup --print | admin init [--recover] [--print-link | --no-link] [--region <label>] [--cell <label>] | admin root-key add <file> | start | stop | backup init [--replace] <kit file> | backup kit <kit file> <new kit file> | restore <backup> --kit <kit file> [--dry-run] [--keep-tokens] | restore accept <table id> | restore check-files | restore release | restore --undo' >&2
   exit 64
 }
 
@@ -481,10 +483,12 @@ case $1 in
     esac
     ;;
   admin)
-    # `admin init` only, passed on as typed: platformd checks init's flags, and its usage line and errors
-    # then name `krishiv admin init` (ux K1c).
-    [ "${2:-}" = init ] || usage
-    pd "$@"
+    # `admin init` and `admin root-key` only, passed on as typed: platformd checks their words, and its usage
+    # line and errors then name `krishiv admin init` (ux K1c).
+    case ${2:-} in
+      init | root-key) pd "$@" ;;
+      *) usage ;;
+    esac
     ;;
   start)
     if [ -e "$RESTORE" ] && [ "$(restore_field step)" != held ]; then

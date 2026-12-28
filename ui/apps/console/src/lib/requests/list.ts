@@ -20,6 +20,12 @@ export function waitingCount(pages: readonly Page[], more: boolean, me: string):
   return n > 0 && pages.at(-1)?.truncated ? `${n}+` : n;
 }
 
+/** The open requests of the first page, for the menu. `more` where there may be others that were not read. */
+export const pageWaits = (first: Page & { next_page_token?: string | null }, me: string) => ({
+  count: waiting(first.items, me).length,
+  more: Boolean(first.next_page_token || first.truncated),
+});
+
 const at = (r: AccessRequest): number => Date.parse(r.created_at);
 
 /** The time of the newest of some requests; 0 without any. */
