@@ -10986,7 +10986,7 @@
       },
       "post": {
         "operationId": "create_catalog",
-        "summary": "Registers a database as a catalog; needs CREATE FOREIGN CATALOG on the connection and CREATE CATALOG on the workspace. Draft shapes of the external Postgres API: not yet in openapi.json.",
+        "summary": "Creates a managed catalog, or registers a database as one; needs CREATE CATALOG on the workspace, and CREATE FOREIGN CATALOG on the connection for a database. The database shape is a draft of the external Postgres API: not yet in openapi.json.",
         "parameters": [
           {
             "name": "ws",
@@ -11024,7 +11024,10 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CreateForeignCatalog"
+                "oneOf": [
+                  { "$ref": "#/components/schemas/CatalogCreate" },
+                  { "$ref": "#/components/schemas/CreateForeignCatalog" }
+                ]
               }
             }
           }
@@ -26464,6 +26467,20 @@
             }
           },
           "next_page_token": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "CatalogCreate": {
+        "type": "object",
+        "description": "POST /catalogs for a managed catalog.",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "comment": {
             "type": ["string", "null"]
           }
         }

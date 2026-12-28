@@ -79,6 +79,17 @@ pub enum Object<'a> {
         /// The view.
         view: &'a ViewRow,
     },
+    /// A metric view.
+    MetricView {
+        /// Its catalog.
+        catalog: &'a CatalogRow,
+        /// Its schema.
+        schema: &'a SchemaRow,
+        /// Its object id.
+        id: uuid::Uuid,
+        /// Its owner.
+        owner_id: uuid::Uuid,
+    },
 }
 
 /// Which rows a list below one object reads ([`View::children`]). It may be too wide, never too narrow: the list

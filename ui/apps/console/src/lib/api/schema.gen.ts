@@ -1941,7 +1941,7 @@ export interface paths {
     /** Catalogs the caller may USE (hidden means absent, X8), by name then id (TA4.3). */
     get: operations["list_catalogs"];
     put?: never;
-    /** Registers a database as a catalog; needs CREATE FOREIGN CATALOG on the connection and CREATE CATALOG on the workspace. Draft shapes of the external Postgres API: not yet in openapi.json. */
+    /** Creates a managed catalog, or registers a database as one; needs CREATE CATALOG on the workspace, and CREATE FOREIGN CATALOG on the connection for a database. The database shape is a draft of the external Postgres API: not yet in openapi.json. */
     post: operations["create_catalog"];
     delete?: never;
     options?: never;
@@ -4727,6 +4727,11 @@ export interface components {
     ConnectionSessionList: {
       items: components["schemas"]["ConnectionSession"][];
       next_page_token?: string | null;
+    };
+    /** @description POST /catalogs for a managed catalog. */
+    CatalogCreate: {
+      name: string;
+      comment?: string | null;
     };
     /** @description POST /catalogs for a registered database. */
     CreateForeignCatalog: {
@@ -16516,7 +16521,7 @@ export interface operations {
     };
     requestBody: {
       content: {
-        "application/json": components["schemas"]["CreateForeignCatalog"];
+        "application/json": components["schemas"]["CatalogCreate"] | components["schemas"]["CreateForeignCatalog"];
       };
     };
     responses: {

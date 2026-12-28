@@ -90,6 +90,7 @@ describe("entries without a page in this build", () => {
     expect(created.filter((p) => p !== "/catalog/__new-table")).toEqual([
       "/sql",
       "/dashboards?new=dashboard",
+      "/catalog?new=catalog",
       "/catalog/__connect",
       "/alerts/new",
       "/computes/new",
