@@ -110,7 +110,8 @@ fn written(
     database: &str,
     query_role: &str,
 ) -> Result<CdcScript, ApiError> {
-    let role = name("role", &request.role)?;
+    let role =
+        Identifier::role(request.role.as_str()).map_err(|e| field("role", &e.to_string()))?;
     if role.as_str() == query_role {
         return Err(field(
             "role",
@@ -263,6 +264,21 @@ mod tests {
         ] {
             let refused = written(&request, "sales", "reader").expect_err("refused");
             assert_eq!(refused.status(), 400, "{request:?}");
+        }
+    }
+
+    #[test]
+    fn a_role_that_postgres_reads_as_another_is_refused() {
+        for role in ["public", "pg_monitor", "pg_read_all_data"] {
+            for new_role in [true, false] {
+                let request = CdcScriptRequest {
+                    role: role.into(),
+                    new_role: Some(new_role),
+                    ..asked()
+                };
+                let refused = written(&request, "sales", "reader").expect_err("refused");
+                assert_eq!(refused.status(), 400, "{request:?}");
+            }
         }
     }
 }
