@@ -18,10 +18,12 @@ use krishiv_platform_computes::statement_api::{ConnectEngine, ConnectSessions, K
 use krishiv_platform_jobs::dispatch::Failure;
 use krishiv_platform_jobs::jobs::Jobs;
 use krishiv_platform_jobs::loops::{Loops, Observe, Report};
+use krishiv_platform_jobs::outside_task::OutsideRunner;
 use krishiv_platform_jobs::run_job_task::ChildRunRunner;
 use krishiv_platform_jobs::scheduler::AttemptKey;
 use krishiv_platform_jobs::sql_task::{SqlRunner, Timing};
 use krishiv_platform_jobs::task_log::LogStore;
+use krishiv_platform_pipelines::Pipelines;
 use krishiv_platform_store::Store;
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_types::clock::Clock;
@@ -31,6 +33,7 @@ use crate::install_authority::InstallAuthority;
 use crate::job_grants::HeldOnJobs;
 use crate::job_placement::JobPlacement;
 use crate::log_text::log_error;
+use crate::pipeline_runs::PipelineTask;
 use crate::program_engine::{RETRY_AFTER, tls_source};
 use crate::serve::log;
 use crate::statement_access::DecisionStatements;
@@ -49,6 +52,8 @@ pub(crate) struct JobLoops {
     pub metrics: Arc<Metrics>,
     /// Where the tasks' logs go; `None` without a store for the volumes.
     pub logs: Option<Arc<dyn LogStore>>,
+    /// The pipelines, whose runs are tasks of jobs.
+    pub pipelines: Pipelines,
 }
 
 impl JobLoops {
@@ -76,6 +81,7 @@ impl JobLoops {
             &self.metrics,
             engine,
             self.logs,
+            self.pipelines,
         )
         .serve(stop)
         .await;
@@ -90,6 +96,7 @@ pub(crate) fn loops(
     metrics: &Arc<Metrics>,
     engine: ConnectEngine,
     logs: Option<Arc<dyn LogStore>>,
+    pipelines: Pipelines,
 ) -> Loops {
     let copy = Uuid::new_v4();
     let access = DecisionStatements::new(store.clone(), Arc::clone(clock));
@@ -109,6 +116,12 @@ pub(crate) fn loops(
     )
     .with_grants(Arc::new(HeldOnJobs(store.clone())));
     let child_runs = ChildRunRunner::new(jobs, copy, Arc::clone(metrics));
+    let pipeline_runs = OutsideRunner::new(
+        store.clone(),
+        Arc::new(PipelineTask(pipelines)),
+        copy,
+        Arc::clone(metrics),
+    );
     Loops {
         // Without it, no file trigger of a saved job would ever fire.
         volumes: Arc::new(crate::JobVolumes::new(store.clone())),
@@ -116,7 +129,11 @@ pub(crate) fn loops(
             copy,
             store.clone(),
             Arc::new(JobPlacement::new(computes.clone(), Arc::clone(clock))),
-            vec![Arc::new(runner), Arc::new(child_runs)],
+            vec![
+                Arc::new(runner),
+                Arc::new(child_runs),
+                Arc::new(pipeline_runs),
+            ],
             observe(),
             Arc::clone(metrics),
         )

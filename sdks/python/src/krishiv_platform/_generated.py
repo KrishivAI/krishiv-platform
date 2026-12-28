@@ -1383,6 +1383,17 @@ class DashboardVersion(TypedDict):
     saved_at: Required[str]
 
 
+class DatasetRefresh(TypedDict):
+    """What a run did with one dataset."""
+
+    committed_at: NotRequired[str]
+    error_class: NotRequired[str]
+    method: NotRequired[str]
+    name: Required[str]
+    reason: NotRequired[str]
+    state: Required[str]
+
+
 class Deactivate(TypedDict):
     """`POST /api/v1/org/people/{person}:deactivate`; the body is optional (no `Content-Type` and no content: no
     `reassign_to`)."""
@@ -2890,6 +2901,31 @@ class PipelinePrincipal(TypedDict):
     name: NotRequired[str]
 
 
+class PipelineRun(TypedDict):
+    """A run of a pipeline."""
+
+    all_datasets: Required[bool]
+    cancel_requested: Required[bool]
+    datasets: Required[list[str]]
+    ended_at: NotRequired[str]
+    error_class: NotRequired[str]
+    error_message: NotRequired[str]
+    error_message_withheld: Required[bool]
+    full_refresh: Required[list[str]]
+    id: Required[str]
+    include_downstream: Required[bool]
+    queued_at: Required[str]
+    reason: NotRequired[str]
+    refreshes: NotRequired[list["DatasetRefresh"]]
+    requested_by: Required["PipelinePrincipal"]
+    run_as: NotRequired[str]
+    started_at: NotRequired[str]
+    state: Required[str]
+    trigger: Required[str]
+    version: NotRequired[int]
+    wait_reason: NotRequired[str]
+
+
 class PipelineVersion(TypedDict):
     """One version of a pipeline's files. It never changes once saved."""
 
@@ -3305,7 +3341,7 @@ class ResourceRef(TypedDict):
     """A resource: its kind and its id."""
 
     id: Required[str]
-    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "connection", "storage credential", "external location", "oidc provider", "grant", "job", "job trigger", "run", "pipeline", "pipeline version", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "backup", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch", "trust rule", "tag", "tag assignment", "compute policy", "report token", "backfill", "tag policy", "git copy", "git operation"], str]]
+    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "connection", "storage credential", "external location", "oidc provider", "grant", "job", "job trigger", "run", "pipeline", "pipeline version", "pipeline run", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "backup", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch", "trust rule", "tag", "tag assignment", "compute policy", "report token", "backfill", "tag policy", "git copy", "git operation"], str]]
 
 
 class RestoreRequest(TypedDict):
@@ -3426,6 +3462,15 @@ class RunJob(TypedDict):
     """`POST /jobs/{job}:run`."""
 
     parameters: NotRequired[dict[str, str]]
+
+
+class RunPipeline(TypedDict):
+    """Starts a run."""
+
+    datasets: NotRequired[list[str]]
+    full_refresh: NotRequired[list[str]]
+    include_downstream: NotRequired[bool]
+    reason: NotRequired[Union[str, None]]
 
 
 class RunRequest(TypedDict):
@@ -3752,6 +3797,13 @@ class StatsItem(TypedDict):
     total_equality_deletes: NotRequired[Union[int, None]]
     total_position_deletes: NotRequired[Union[int, None]]
     total_records: NotRequired[Union[int, None]]
+
+
+class StoppedRuns(TypedDict):
+    """What a stop asked for."""
+
+    cancelled: NotRequired[str]
+    stopping: NotRequired[str]
 
 
 class StorageCredential(TypedDict):
@@ -4715,6 +4767,7 @@ __all__ = [
     "DashboardVersion",
     "DatasetClass",
     "DatasetKind",
+    "DatasetRefresh",
     "Deactivate",
     "Decision",
     "DefinitionProblems",
@@ -4933,6 +4986,7 @@ __all__ = [
     "PipelineFile",
     "PipelinePlan",
     "PipelinePrincipal",
+    "PipelineRun",
     "PipelineVersion",
     "PlanChange",
     "PlanDrift",
@@ -4998,6 +5052,7 @@ __all__ = [
     "RunDashboard",
     "RunEvent",
     "RunJob",
+    "RunPipeline",
     "RunRequest",
     "Sandbox",
     "SandboxEnd",
@@ -5041,6 +5096,7 @@ __all__ = [
     "StatementsCapability",
     "StatementsUnavailable",
     "StatsItem",
+    "StoppedRuns",
     "StorageCredential",
     "StorageCredentialId",
     "StorageIdentity",
@@ -5293,6 +5349,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_person": ("GET", "/api/v1/org/people/{person}"),
     "get_pipeline": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}"),
     "get_pipeline_plan": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}/plan"),
+    "get_pipeline_update": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}/updates/{update}"),
     "get_pipeline_version": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}/versions/{number}"),
     "get_platform_keys": ("GET", "/api/v1/auth/keys"),
     "get_project_deployment": ("GET", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}"),
@@ -5380,6 +5437,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_org_role_bindings": ("GET", "/api/v1/org/role-bindings"),
     "list_people": ("GET", "/api/v1/org/people"),
     "list_person_owned": ("GET", "/api/v1/org/people/{person}/owned"),
+    "list_pipeline_updates": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}/updates"),
     "list_pipeline_versions": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}/versions"),
     "list_pipelines": ("GET", "/api/v1/w/{ws}/pipelines"),
     "list_project_deployments": ("GET", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments"),
@@ -5464,6 +5522,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "revoke_person_sessions": ("POST", "/api/v1/org/people/{person}/sessions:revoke-all"),
     "run_dashboard": ("POST", "/api/v1/w/{ws}/dashboards/{dashboard}:run"),
     "run_job": ("POST", "/api/v1/w/{ws}/jobs/{job}:run"),
+    "run_pipeline": ("POST", "/api/v1/w/{ws}/pipelines/{pipeline}:run"),
     "run_statement": ("POST", "/api/v1/w/{ws}/statements"),
     "search_audit": ("GET", "/api/v1/w/{ws}/audit"),
     "search_names": ("GET", "/api/v1/w/{ws}/search"),
@@ -5490,6 +5549,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "start_file_upload": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files:upload"),
     "stop_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:stop"),
     "stop_kernel": ("POST", "/api/v1/w/{ws}/notebook-sessions/{session}/kernels/{kernel}:stop"),
+    "stop_pipeline": ("POST", "/api/v1/w/{ws}/pipelines/{pipeline}:stop"),
     "stop_sandbox": ("POST", "/api/v1/w/{ws}/sandboxes/{sandbox}:stop"),
     "suspend_agent": ("POST", "/api/v1/org/agents/{agent}:suspend"),
     "switch_notebook_compute": ("PATCH", "/api/v1/w/{ws}/notebook-sessions/{session}"),
