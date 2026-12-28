@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use jiff::Timestamp;
 use krishiv_platform_catalog::volumes::keeper::{self, Kept, PERIOD, VersionKeeper};
+use krishiv_platform_catalog::volumes::version_trim;
 use krishiv_platform_ext::storage::folder::FolderBackend;
 use krishiv_platform_ext::storage::{
     Copied, CopyRequest, KeyGrant, KeyMode, KeyRequest, ObjectEntry, ObjectStat, ObjectVersion,
@@ -302,6 +303,20 @@ impl Vol {
         Ok(files)
     }
 
+    /// The store versions the volume still holds a copy of, in the order the trim ranks them.
+    async fn newest_first(&self) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        let versions = sqlx::query_scalar(
+            "SELECT v.store_version_id FROM file_versions v JOIN volume_files f ON f.id = v.file_id \
+             WHERE f.volume_id = $1 AND v.versions_key IS NOT NULL ORDER BY v.created_at DESC, v.id DESC",
+        )
+        .bind(self.volume)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(versions)
+    }
+
     async fn keep(&self, backend: &Versioned) -> Result<Kept, keeper::KeeperError> {
         keeper::keep(&self.db.store, self.org, self.ws, self.volume, backend).await
     }
@@ -495,6 +510,46 @@ async fn a_refused_copy_is_tried_again_and_a_folder_store_has_no_versions() -> T
 
     store.script().refuse.clear();
     assert_eq!(vol.keep(&store).await?.copied, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refused_outside_write_keeps_its_place_and_the_trim_removes_the_oldest() -> TestResult {
+    let (vol, store) = (volume().await?, Versioned::new());
+    vol.file("a.txt").await?;
+    store.list_as(&[
+        ("a.txt", "w5", true),
+        ("a.txt", "w4", false),
+        ("a.txt", "w3", false),
+        ("a.txt", "w2", false),
+        ("a.txt", "w1", false),
+    ]);
+    // One refused between two kept ones, and the oldest; the oldest is copied a walk before the other.
+    for (refuse, outside) in [(vec!["w3", "w1"], 2), (vec!["w3"], 1), (vec![], 1)] {
+        store.script().refuse = refuse.iter().map(ToString::to_string).collect();
+        let kept = vol.keep(&store).await?;
+        assert_eq!((kept.outside, kept.failed), (outside, refuse.len() as u64));
+    }
+    assert_eq!(vol.newest_first().await?, ["w4", "w3", "w2", "w1"]);
+
+    let mut tx = vol.db.store.workspace(vol.org, vol.ws).await?;
+    sqlx::query("UPDATE volumes SET versions_keep = 3 WHERE object_id = $1")
+        .bind(vol.volume)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let trimmed = version_trim::trim(
+        &vol.db.store,
+        vol.org,
+        vol.ws,
+        vol.volume,
+        store.inner(),
+        None,
+        Timestamp::now(),
+    )
+    .await?;
+    assert_eq!(trimmed.versions, 1);
+    assert_eq!(vol.newest_first().await?, ["w4", "w3", "w2"]);
     Ok(())
 }
 

@@ -105,22 +105,22 @@ impl Ws {
         Ok(())
     }
 
-    /// Returns once a session of this database waits on a lock.
-    async fn blocked(&self) -> TestResult {
+    /// Returns once a session waits on a lock that the session `holder` has.
+    async fn blocked_by(&self, holder: i32) -> TestResult {
         let mut admin = self.db.connect_admin().await?;
         for _ in 0..400 {
-            let waiting: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM pg_stat_activity \
-                 WHERE datname = current_database() AND wait_event_type = 'Lock'",
+            let waiting: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY (pg_blocking_pids(pid)))",
             )
+            .bind(holder)
             .fetch_one(&mut admin)
             .await?;
-            if waiting > 0 {
+            if waiting {
                 return Ok(());
             }
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
-        Err("nothing waited on a lock".into())
+        Err("nothing waited on the holder's lock".into())
     }
 
     async fn run(&self, sql: &'static str, id: Uuid) -> TestResult {
@@ -230,11 +230,14 @@ async fn a_deactivation_under_way_is_waited_for() -> TestResult {
         .bind(asha)
         .execute(&mut *tx)
         .await?;
+    let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *tx)
+        .await?;
     let joining = w.joined(asha);
     tokio::pin!(joining);
     tokio::select! {
         _ = &mut joining => return Err("the member step did not wait for the deactivation".into()),
-        blocked = w.blocked() => blocked?,
+        blocked = w.blocked_by(holder) => blocked?,
     }
     tx.commit().await?;
     joining.await?;
@@ -311,12 +314,15 @@ async fn a_member_removed_while_the_backfill_runs_gets_nothing() -> TestResult {
         .bind(asha)
         .execute(&mut *tx)
         .await?;
+    let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *tx)
+        .await?;
     // The pass still lists them, and waits for the removal before it keeps what it made.
     let filling = w.backfill();
     tokio::pin!(filling);
     tokio::select! {
         _ = &mut filling => return Err("the backfill did not wait for the removal".into()),
-        blocked = w.blocked() => blocked?,
+        blocked = w.blocked_by(holder) => blocked?,
     }
     tx.commit().await?;
     assert_eq!(filling.await?, 0);

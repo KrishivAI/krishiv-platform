@@ -63,6 +63,17 @@ pub struct Kept {
     pub failed: u64,
 }
 
+/// The time an outside write's row is given: `below` microseconds before `time`.
+#[derive(Default)]
+struct Place {
+    /// The key the place is for.
+    key: String,
+    /// The time of the key's nearest newer outside row, or of the walk when there is none.
+    time: String,
+    /// The outside writes listed since, those whose copy was refused too.
+    below: i64,
+}
+
 /// One volume of one workspace, walked once.
 struct Walk<'a, B> {
     store: &'a Store,
@@ -74,8 +85,8 @@ struct Walk<'a, B> {
     location: String,
     /// When the walk started, by the database's clock.
     snapshot: String,
-    /// How many outside writes were given a row's time.
-    stamped: i64,
+    /// Where the next outside write goes in its key's order.
+    place: Place,
     /// The rows whose version the walk listed.
     seen: Vec<Uuid>,
     kept: Kept,
@@ -114,7 +125,7 @@ pub async fn keep<B: StorageBackend>(
         volume_id,
         location,
         snapshot,
-        stamped: 0,
+        place: Place::default(),
         seen: Vec::new(),
         kept: Kept::default(),
     };
@@ -154,7 +165,7 @@ impl<B: StorageBackend> Walk<'_, B> {
         }
         let mut tx = self.tx().await?;
         let row = sqlx::query(
-            "SELECT fv.id, fv.file_id, fv.version_seq, \
+            "SELECT fv.id, fv.file_id, fv.version_seq, fv.kind = 'outside' AS outside, fv.created_at::text AS made, \
                     fv.kept AND fv.versions_key IS NULL AS history, \
                     fv.keeper_decided_at IS NOT NULL AS decided, \
                     f.deleted_at IS NULL \
@@ -182,6 +193,13 @@ impl<B: StorageBackend> Walk<'_, B> {
         };
         let id: Uuid = row.try_get("id")?;
         self.seen.push(id);
+        if row.try_get("outside")? {
+            self.place = Place {
+                key: version.key.clone(),
+                time: row.try_get("made")?,
+                below: 0,
+            };
+        }
         sqlx::query(
             "UPDATE file_versions SET keeper_seen_at = $2::timestamptz, updated_at = clock_timestamp(), \
                     version = version + 1 \
@@ -248,6 +266,16 @@ impl<B: StorageBackend> Walk<'_, B> {
         path: &FilePath,
         version: &ObjectVersion,
     ) -> Result<(), KeeperError> {
+        // The store lists a key's versions newest first: each row is made a microsecond before the one listed
+        // before it, so that the trim removes the oldest. A refused copy keeps its place for a later walk.
+        if self.place.key != version.key {
+            self.place = Place {
+                key: version.key.clone(),
+                time: self.snapshot.clone(),
+                below: 0,
+            };
+        }
+        self.place.below += 1;
         let file_id = self.file_of(path).await?;
         let key = format!(
             "{}.versions/{file_id}/x{}",
@@ -256,16 +284,13 @@ impl<B: StorageBackend> Walk<'_, B> {
         if !self.copy(version, &key).await {
             return Ok(());
         }
-        // The store lists a key's versions newest first: each row is made a microsecond before the one listed
-        // before it, so that the trim by age removes the oldest.
-        self.stamped += 1;
         let mut tx = self.tx().await?;
         let added = sqlx::query(
             "INSERT INTO file_versions (org_id, workspace_id, id, file_id, kind, kept, state, store_key, \
                                         store_version_id, versions_key, keeper_seen_at, keeper_decided_at, \
                                         created_at) \
              SELECT org_id, workspace_id, $2, id, 'outside', true, 'in_versions', $3, $4, $5, $6::timestamptz, \
-                    clock_timestamp(), $6::timestamptz - $7 * interval '1 microsecond' \
+                    clock_timestamp(), $7::timestamptz - $8 * interval '1 microsecond' \
              FROM volume_files WHERE id = $1 ON CONFLICT DO NOTHING",
         )
         .bind(file_id)
@@ -274,7 +299,8 @@ impl<B: StorageBackend> Walk<'_, B> {
         .bind(&version.version_id)
         .bind(&key)
         .bind(&self.snapshot)
-        .bind(self.stamped)
+        .bind(&self.place.time)
+        .bind(self.place.below)
         .execute(&mut *tx)
         .await?
         .rows_affected();
