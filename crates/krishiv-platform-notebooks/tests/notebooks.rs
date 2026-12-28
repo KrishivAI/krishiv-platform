@@ -147,8 +147,8 @@ impl TicketMint for Fakes {
 fn fake_key() -> Value {
     json!({
         "kid": "one", "kty": "EC", "crv": "P-256", "alg": "ES256", "use": "sig",
-        "x": "f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU",
-        "y": "x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0",
+        "x": "the-x-coordinate",
+        "y": "the-y-coordinate",
     })
 }
 
