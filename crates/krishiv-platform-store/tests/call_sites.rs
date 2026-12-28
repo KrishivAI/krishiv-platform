@@ -716,6 +716,11 @@ const ENGINE_SESSIONS: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        // An agent's one read-only query. The client asks for that mode itself.
+        "QueryClient::connect_lazy",
+        &["crates/krishiv-platform-computes/src/statement_api/connect.rs"],
+    ),
+    (
         "SessionMode::Write",
         &[
             // The question to the member, whether it takes such sessions: it carries no statement.
@@ -762,6 +767,8 @@ const ENGINE_SESSIONS: &[(&str, &[&str])] = &[
         "\"x-krishiv-act-as-",
         &[
             "crates/krishiv-platform-engine-client/src/client.rs",
+            // The agent of a Flight query, which always asks for a read-only session.
+            "crates/krishiv-platform-engine-client/src/flight.rs",
             // The other direction: what a compute sends to the platform's catalog.
             "crates/platformd/src/act_as.rs",
         ],

@@ -16,6 +16,8 @@
 //! a page. `ListResourceGroups` answers [`State::resource_groups`], two a page too, and refuses a page token it did
 //! not give.
 
+pub mod flight;
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::convert::Infallible;
 use std::future::Future;

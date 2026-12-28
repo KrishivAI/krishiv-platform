@@ -1120,6 +1120,16 @@
         ],
         "type": "object"
       },
+      "StatementForm": {
+        "description": "What a statement's answer is for.",
+        "enum": [
+          "explain",
+          "explain_analyze",
+          "sample"
+        ],
+        "type": "string",
+        "x-krishiv-open": true
+      },
       "StatementRequest": {
         "additionalProperties": false,
         "description": "One statement for the internal route (its body). Its `Debug` leaves the statement out: content\nstays out of logs.",
@@ -1137,6 +1147,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "form": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StatementForm",
+                "description": "What the answer is for, when it is not `run_query`'s text. A `platformd` that does not know the field\nrefuses the request, so nothing runs as something else."
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "jti": {
@@ -1199,6 +1220,9 @@
       "StatementText": {
         "description": "The route's answer: rows rendered as text by `platformd` (not part of the contract), cuts\nsaid in words. The role puts the data-framing sentence first. An answer, so unknown fields are ignored: a\nnewer `platformd` may add one (structured content, say) without breaking a role of the previous image.",
         "properties": {
+          "result": {
+            "description": "The same rows in the engine's result shape, for a request with a [`StatementForm`]."
+          },
           "text": {
             "description": "The rendering.",
             "type": "string"

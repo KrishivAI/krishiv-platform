@@ -76,7 +76,7 @@ mod program;
 mod programs;
 mod renew;
 pub use krishiv_platform_types::AdminTrust;
-pub use program::{ManagerCertificate, ProgramCertificate, StatementsCertificate};
+pub use program::{ManagerCertificate, McpCertificate, ProgramCertificate, StatementsCertificate};
 pub use programs::{
     LISTENER_NAMES_INVALID, ListenerNames, ListenerNamesError, MEMBER_NAME_REFUSED,
     PROGRAM_NOT_ISSUABLE, PROGRAMS_SERVER_ROLE, ProgramLeaf, certificate_not_after,
@@ -114,6 +114,8 @@ const FLIGHT_SQL_KEY: &str = "krishiv.flightSql.enabled";
 pub const ROLE_STATEMENTS: &str = "statements";
 /// The data plane's program name, in its certificates' subject and SPIFFE id.
 const DATAPLANE: &str = "krishiv-dataplane";
+/// The role of the data plane's certificate that runs the MCP data tools on a member.
+pub const ROLE_PLATFORM_MCP: &str = "platform-mcp";
 /// The role of the program certificate the sandbox manager presents to the agents of sandboxes.
 pub const ROLE_SANDBOX_CONTROL: &str = "sandbox-control";
 /// The role of the program certificate for a member's admin service: activity, probe, resource groups, sessions.
@@ -871,7 +873,7 @@ impl Authority {
     /// required, anchored at the program issuing certificate. The statements URI may only impersonate
     /// [`STATEMENTS_GROUP`] (role [`STATEMENTS_ROLE`]) and [`WRITES_GROUP`] (role [`ENGINE_ROLE`]); the manager URI has
     /// [`ENGINE_ROLE`] and no principal entry, so it acts for nobody. `trust` says what else the statements URI has.
-    /// Flight SQL is off: it shares the member's listener and nothing calls it.
+    /// Flight SQL is on, on the member's one listener: the MCP data tools use it with the data plane's certificate.
     #[must_use]
     pub fn member_trust(&self, trust: AdminTrust) -> MemberTrust {
         let statements = self.program_uri(Program::Platformd, ROLE_STATEMENTS);
@@ -916,7 +918,7 @@ impl Authority {
                 format!("krishiv.auth.impersonation.roles.{ENGINE_ROLE}"),
                 WRITES_GROUP.to_owned(),
             ),
-            (FLIGHT_SQL_KEY.to_owned(), "false".to_owned()),
+            (FLIGHT_SQL_KEY.to_owned(), "true".to_owned()),
         ]);
         MemberTrust {
             program_ca_pem: self.program.pem.clone(),
