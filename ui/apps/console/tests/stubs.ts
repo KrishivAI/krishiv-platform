@@ -2412,7 +2412,7 @@ export const COMPARE_PAGE = {
   },
 } satisfies Overrides;
 
-const FRAME_READS = ["/api/v1/me", "/api/v1/org/workspaces", "/api/v1/version"];
+const FRAME_READS = ["/api/v1/me", "/api/v1/org/workspaces"];
 /** The Admin area's frame also reads the organization, for its name. */
 const ADMIN_READ = "/api/v1/org";
 /** A workspace page's frame also reads the capabilities and the compute picker's list (`?usable=1`). */

@@ -761,6 +761,10 @@ code {
   .k-back .t {
     display: none;
   }
+  /* No room beside the title and the way back; the pages with the lists have their own "New". */
+  .k-top:has(.k-area) .k-new {
+    display: none;
+  }
   .k-nav {
     position: fixed;
     top: 0;

@@ -105,5 +105,6 @@
   "passwordWrong": "[Thát îš ñöt ýöür çürréñt páššwörd. ············]",
   "passwordOff": "[Yöür örgáñîzátîöñ šîgñš îñ wîthöüt páššwördš. ················]",
   "passwordChanged": "[Yöür páššwörd îš çháñgéd. Yöür öthér bröwšérš áñd “krîšhîv lögîñ” áré šîgñéd öüt. ·······························]",
-  "passwordFailed": "[Yöür páššwörd wáš ñöt çháñgéd. {reason} ··············]"
+  "passwordFailed": "[Yöür páššwörd wáš ñöt çháñgéd. {reason} ··············]",
+  "myUsage": "[Šéé ýöür üšágé ····]"
 }

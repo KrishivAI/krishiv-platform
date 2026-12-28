@@ -5,18 +5,18 @@ import { DRIFT_SERVED } from "../src/lib/projects/served";
 import { pageGates } from "./page-gates";
 
 pageGates([
-  { path: "/w/acme/projects", ready: "Projects", controls: 19 },
+  { path: "/w/acme/projects", ready: "Projects", controls: 18 },
   {
     path: "/w/acme/projects/sales/targets/prod",
     ready: "sales, target prod",
     longReady: /sales/,
-    controls: DRIFT_SERVED ? 21 : 20,
+    controls: DRIFT_SERVED ? 20 : 19,
   },
   {
     path: "/w/acme/projects/sales/targets/prod/deployments/pdep_3",
     ready: "Deployment c3c3c3c3c3c3",
     longReady: /c3c3c3c3c3c3/,
-    controls: 20,
+    controls: 19,
   },
   ...(DRIFT_SERVED
     ? [

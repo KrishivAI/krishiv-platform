@@ -110,3 +110,4 @@ export const passwordWrong = (): string => msg("profile", "passwordWrong", "That
 export const passwordOff = (): string => msg("profile", "passwordOff", "Your organization signs in without passwords.");
 export const passwordChanged = (): string => msg("profile", "passwordChanged", "Your password is changed. Your other browsers and “krishiv login” are signed out.");
 export const passwordFailed = (values: { reason: string | number }): string => msg("profile", "passwordFailed", "Your password was not changed. {reason}", values);
+export const myUsage = (): string => msg("profile", "myUsage", "See your usage");

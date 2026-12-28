@@ -102,8 +102,8 @@
             : t === "events"
               ? m.tabEvents()
               : t === "access"
-                  ? share.access()
-                  : m.tabSettings();
+                ? share.access()
+                : m.tabSettings();
 
   // The page is visible: the sessions poll stops in a hidden tab (refetchIntervalInBackground: false).
   // Sessions and workload are read only while a member takes sessions.

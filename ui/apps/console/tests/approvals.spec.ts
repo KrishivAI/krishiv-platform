@@ -36,13 +36,9 @@ test("the menu leads to what waits, and the lists hold what was decided and what
   await open(page, "/w/acme", {
     [`GET ${W}/me/capabilities`]: { json: { ...CAPABILITIES, pages: [...CAPABILITIES.pages, "approvals"] } },
   });
-  // The entry says how many wait; the requests are a tab of the Access page.
-  await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Access" }).click();
-  await page
-    .getByRole("navigation", { name: "Access" })
-    .getByRole("link", { name: /^Requests/ })
-    .click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Access");
+  // The entry is in the workspace's menu, apart from Admin: whoever manages one object answers here too.
+  await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Requests" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Requests");
   await expect(page).toHaveURL(/\/w\/acme\/approvals$/);
   await expect(rows(page, "Waiting")).toHaveCount(2);
   const first = rows(page, "Waiting").first();

@@ -9,7 +9,7 @@ pageGates([
   {
     path: "/w/acme/computes/new",
     ready: "New compute",
-    controls: 24,
+    controls: 23,
     overrides: { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE } },
   },
   { path: "/w/acme/computes/etl-m", ready: "etl-m", longReady: "etl-m", controls: 34 },
