@@ -132,4 +132,21 @@ impl<'a> Held<'a> {
             }
         }
     }
+
+    /// Like [`Self::renewing`] for a run that is being cancelled already: a cancel mark does not cut `work` short. The
+    /// attempt must have no deadline any more.
+    pub(crate) async fn renewing_through_cancel<T>(
+        &mut self,
+        work: impl Future<Output = T>,
+    ) -> Result<T, Left> {
+        let mut work = pin!(work);
+        loop {
+            match self.renewing(work.as_mut()).await {
+                Ok(answer) => return Ok(answer),
+                Err(Stop::Left(left)) => return Err(left),
+                // The renewal that found the mark counts, so the next one is a whole interval away.
+                Err(Stop::End(..)) => {}
+            }
+        }
+    }
 }
