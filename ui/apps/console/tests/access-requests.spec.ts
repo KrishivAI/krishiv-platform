@@ -169,8 +169,8 @@ servedTest("a request that fails says so and keeps the message for another try",
   expect(posts()).toHaveLength(1);
 });
 
-const answers = (page: Page) => page.getByRole("region", { name: "To answer" }).getByRole("listitem");
-const own = (page: Page) => page.getByRole("region", { name: "Your requests" }).getByRole("listitem");
+const answers = (page: Page) => page.getByRole("region", { name: "To answer" }).locator("tbody tr");
+const own = (page: Page) => page.getByRole("region", { name: "Your requests" }).locator("tbody tr");
 const button = (page: Page, what: "Approve" | "Decline", name: string) =>
   page.getByRole("button", { name: `${what} the request of Ravi Shah for ${name}` });
 /** Approves with another level than the one asked for. */
@@ -183,11 +183,12 @@ servedTest("the tab has what waits for an answer, its number, and what the perso
   await open(page, LIST, ACCESS_REQUESTS_PAGE);
   await expect(page.getByRole("link", { name: /^Access requests\s*2$/ })).toHaveAttribute("aria-current", "page");
   await expect(answers(page)).toHaveCount(2);
-  await expect(answers(page).first()).toContainText("Ravi Shah asks for “Can run” on fleet-health");
+  await expect(answers(page).first().getByRole("cell").first()).toHaveText("Ravi Shah");
+  await expect(answers(page).first().getByRole("cell").nth(1)).toHaveText(/Can run\s*fleet-health/);
   await expect(answers(page).first()).toContainText("“I am on call this week");
   await expect(own(page)).toHaveCount(2);
   await expect(own(page).nth(0)).toContainText("Waiting");
-  await expect(own(page).nth(1)).toContainText(/Approved\s*by Meera Kapoor/);
+  await expect(own(page).nth(1)).toContainText(/Approved.*Meera Kapoor/s);
   await expect(own(page).getByRole("button")).toHaveCount(0);
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 });

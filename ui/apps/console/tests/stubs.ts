@@ -1157,6 +1157,12 @@ export const WS_MEMBERS = {
   ],
 };
 
+/** A person who is in acme only through the group data-eng: listed when team members are asked for. */
+export const THROUGH_TEAM = {
+  ...teamMember(person("Priya Shah"), "2026-10-03T09:00:00Z"),
+  through: WS_MEMBERS.items.filter((x) => x.name === "data-eng").map((x) => x.principal),
+};
+
 /** A service principal that is not a member of acme. */
 export const NIGHTLY = { id: "sp_01jde6x3rgf8xsrbaebxn7q3ad", kind: "service_principal", name: "nightly-load" };
 /** An agent of acme: only the search of the workspace, which the Share dialog uses, answers agents. */

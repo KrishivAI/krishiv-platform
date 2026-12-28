@@ -2311,6 +2311,7 @@ class Member(TypedDict):
     id: Required[str]
     name: Required[str]
     principal: Required["PrincipalRef"]
+    through: NotRequired[list["PrincipalRef"]]
 
 
 class MoveAnswer(TypedDict):
