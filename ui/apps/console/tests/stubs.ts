@@ -2364,6 +2364,8 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
     if (ready()) for (const w of waiters.splice(0)) w();
   };
 
+  /** How many calls each override has answered. Set before the route: a page already open can call at once. */
+  const overrideCalls = new Map<string, number>();
   await page.route("**/api/v1/**", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -2394,8 +2396,6 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
     (route) => route.fulfill({ json: route.request().method() === "PUT" ? { object_version: "o1" } : { cells: [] } }),
   );
 
-  /** How many calls each override has answered. */
-  const overrideCalls = new Map<string, number>();
   async function reply(route: Route, method: string, url: URL) {
     const key = `${method} ${url.pathname}`;
     const own = overrides[key];

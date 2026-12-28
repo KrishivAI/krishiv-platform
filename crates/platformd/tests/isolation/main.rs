@@ -74,7 +74,7 @@ use krishiv_platform_projects::room::Limits;
 use krishiv_platform_projects::routes::{Projects, mount_projects, project_entries};
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_telemetry::metrics::Metrics;
-use krishiv_platform_testkit::TestDb;
+use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{
     OperationId, OrgId, PersonId, PlatformId, ServicePrincipalId, TeamId, TokenId, WorkspaceId,
@@ -222,6 +222,9 @@ fn public_gets() -> Vec<&'static RouteEntry> {
 
 /// Where the registered MCP clients are answered.
 const CLIENT_REDIRECT: &str = "http://127.0.0.1/callback";
+
+/// The time the cost routes read. The seeded hours are of this day, so a month that ends during the run changes nothing.
+const COST_NOW: &str = "2026-12-15T12:00:00Z";
 
 /// One organization of the test: a workspace, an admin (workspace admin and organization admin), a team the admin
 /// is in, a service principal that is a member, a session of the admin, and the admin's token.
@@ -564,11 +567,12 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
     sqlx::query(
         "INSERT INTO usage_day_sums (org_id, workspace_id, dimension, value, day, compute_size, size_cores, \
                                      quantity_us, final_us) \
-         VALUES ($1, $2, 'workspace', '', (now() AT TIME ZONE 'UTC')::date, 'small', 4, $3, $3)",
+         VALUES ($1, $2, 'workspace', '', ($4::timestamptz AT TIME ZONE 'UTC')::date, 'small', 4, $3, $3)",
     )
     .bind(org)
     .bind(ws)
     .bind(figure * 3_600_000_000)
+    .bind(COST_NOW)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -759,7 +763,7 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
     let router = mount_usage(router, &usage)?;
     let budgets = Budgets::new(
         db.store.clone(),
-        Arc::new(SystemClock),
+        Arc::new(ManualClock::at(COST_NOW.parse()?)),
         Arc::new(RoleCheck::new(db.store.clone())),
         Sizes {
             cores: [("small".to_owned(), 4)].into(),

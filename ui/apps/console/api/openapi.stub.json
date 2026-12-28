@@ -16461,7 +16461,7 @@
         "operationId": "get_usage_forecast",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,

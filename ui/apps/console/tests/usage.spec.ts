@@ -82,6 +82,8 @@ test("no query in the period", async ({ page }) => {
   await page.goto("/w/acme/usage");
   await expect(page.getByRole("heading", { name: "No queries ended in this period" })).toBeVisible();
   await expect(page.getByRole("table")).toHaveCount(0);
+  // The expected cost is the month's, whatever period is chosen.
+  await expect(page.getByText("Expected cost this month: about 825,000", { exact: true })).toBeVisible();
 });
 
 test("compute hours, core hours and cost, with the time no query used last", async ({ page }) => {
