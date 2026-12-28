@@ -25,6 +25,10 @@ export const ORG_MENU: readonly MenuEntry[] = [
   { id: "flags", icon: "code", path: "/flags", group: "admin" },
 ];
 
+/** `ORG_MENU` without the page of the workspaces where there is one, or while that is not known. */
+export const orgMenu = (several: boolean | undefined): readonly MenuEntry[] =>
+  several ? ORG_MENU : ORG_MENU.filter((e) => e.id !== "workspaces");
+
 const LABELS: Record<string, () => string> = {
   overview: m.overview,
   people: m.people,

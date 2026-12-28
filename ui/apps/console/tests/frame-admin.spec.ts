@@ -32,10 +32,9 @@ test.describe("the Admin area", () => {
     await expect(nav.getByRole("link", { name: "Overview" })).toHaveAttribute("aria-current", "page");
     const header = page.getByRole("banner");
     await expect(header.getByText("Admin · Acme Data", { exact: true })).toBeVisible();
-    // No search, compute picker or "+ New": help and the user menu only.
-    await expect(header.getByRole("button")).toHaveCount(2);
-    for (const name of ["Help", "Signed in as Asha Rao. Profile and sign out"])
-      await expect(header.getByRole("button", { name, exact: true })).toBeVisible();
+    // No search, compute picker or "+ New": the user menu only.
+    await expect(header.getByRole("button")).toHaveCount(1);
+    await expect(header.getByRole("button", { name: "Signed in as Asha Rao. Profile and sign out" })).toBeVisible();
     expect(stubs.sent.some((s) => s.path.endsWith("/me/capabilities"))).toBe(false);
   });
 

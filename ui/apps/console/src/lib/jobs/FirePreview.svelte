@@ -8,7 +8,7 @@
 <script lang="ts">
   import { createQuery } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
-  import { firePreviewQuery } from "#lib/jobs/queries.ts";
+  import { firePreviewQuery } from "#lib/jobs/preview-query.ts";
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
 

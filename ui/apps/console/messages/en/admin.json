@@ -2,6 +2,7 @@
   "title": "Admin · {organization}",
   "backToWorkspace": "Back to {ws}",
   "overview": "Overview",
+  "backToOnlyWorkspace": "Back to the workspace",
   "people": "People",
   "teams": "Teams",
   "servicePrincipals": "Service principals",

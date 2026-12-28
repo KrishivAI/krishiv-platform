@@ -342,7 +342,11 @@ pub async fn object_grants(
     }
     if last > 0 {
         // The grant on a value gives the same without a right on the tag above it.
-        let above = if kind == Kind::Tag { 1 } else { last };
+        let mut above = if kind == Kind::Tag { 1 } else { last };
+        // Nor are volumes and folders entered with `USE`: what has to be seen is the object above them.
+        while above > 0 && matches!(path[above - 1].node.kind, Kind::Volume | Kind::VolumePath) {
+            above -= 1;
+        }
         let parent: Vec<Node> = path[..above].iter().map(|n| n.node.clone()).collect();
         let grantees: BTreeSet<Uuid> = direct
             .iter()

@@ -2,12 +2,13 @@
 <!-- Copyright 2026 Krishiv AI -->
 <!-- The organization on one screen, `/org`: what needs an admin first, then its people, sign-in, workspaces and
      administrators; a number or name with a page of its own links to it. A section the install does not have is left
-     out. Only an organization administrator gets here (the layout). -->
+     out, and the workspaces where there is only one. Only an organization administrator gets here (the layout). -->
 <script lang="ts">
   import { resolve } from "$app/paths";
   import { createQuery } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
   import { getLive } from "#lib/api/live.svelte.ts";
+  import { severalWorkspaces } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/overview.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
@@ -169,31 +170,33 @@
           </div>
         </section>
 
-        <section class="k-panel" aria-labelledby="{id}-workspaces">
-          <div class="k-panel-head">
-            <h2 id="{id}-workspaces">{m.workspaces()}</h2>
-            <a href={resolve("/(app)/org/workspaces")} aria-labelledby="{id}-workspaces {id}-workspaces-n">
-              <span id="{id}-workspaces-n">{nf.format(o.workspaces.total)}</span>
-            </a>
-          </div>
-          <div class="k-panel-body">
-            {#if o.workspaces.items.length === 0}
-              <p>{m.workspacesNone()}</p>
-            {:else}
-              <ul class="ov-list">
-                {#each o.workspaces.items as w (w.id)}
-                  <li>
-                    <a href={resolve("/(app)/org/workspaces/[ws]", { ws: w.id })}>{w.name}</a>
-                    <span class="k-badge {stateTone(w.state)}">{stateWord(w.state)}</span>
-                  </li>
-                {/each}
-                {#if o.workspaces.total > o.workspaces.items.length}
-                  <li>{m.more({ count: o.workspaces.total - o.workspaces.items.length })}</li>
-                {/if}
-              </ul>
-            {/if}
-          </div>
-        </section>
+        {#if severalWorkspaces()}
+          <section class="k-panel" aria-labelledby="{id}-workspaces">
+            <div class="k-panel-head">
+              <h2 id="{id}-workspaces">{m.workspaces()}</h2>
+              <a href={resolve("/(app)/org/workspaces")} aria-labelledby="{id}-workspaces {id}-workspaces-n">
+                <span id="{id}-workspaces-n">{nf.format(o.workspaces.total)}</span>
+              </a>
+            </div>
+            <div class="k-panel-body">
+              {#if o.workspaces.items.length === 0}
+                <p>{m.workspacesNone()}</p>
+              {:else}
+                <ul class="ov-list">
+                  {#each o.workspaces.items as w (w.id)}
+                    <li>
+                      <a href={resolve("/(app)/org/workspaces/[ws]", { ws: w.id })}>{w.name}</a>
+                      <span class="k-badge {stateTone(w.state)}">{stateWord(w.state)}</span>
+                    </li>
+                  {/each}
+                  {#if o.workspaces.total > o.workspaces.items.length}
+                    <li>{m.more({ count: o.workspaces.total - o.workspaces.items.length })}</li>
+                  {/if}
+                </ul>
+              {/if}
+            </div>
+          </section>
+        {/if}
 
         <section class="k-panel" aria-labelledby="{id}-administrators">
           <div class="k-panel-head">

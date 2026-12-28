@@ -6,6 +6,7 @@
   import { page } from "$app/state";
   import { createQuery } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/pipelines-edit.ts";
   import * as p from "#lib/i18n/gen/pipelines.ts";
@@ -49,7 +50,7 @@
   });
 </script>
 
-<svelte:head><title>{pipeline.data?.name ?? m.title()} · {ws} · {frame.productName()}</title></svelte:head>
+<svelte:head><title>{pipeline.data?.name ?? m.title()} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 {#if start?.id === id && start.version.files}
   <div class="k-page k-page--full">
     {#key id}

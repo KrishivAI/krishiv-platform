@@ -41,14 +41,14 @@ const EXPLAIN_API = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access:explain";
 const GRANTS_API = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants";
 const MEMBERS_API = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/members";
 const tab = (page: Page, name: string) => page.getByRole("navigation", { name: "Access" }).getByRole("link", { name });
-const members = (page: Page) => page.getByRole("region", { name: "Members of acme" });
-const groups = (page: Page) => page.getByRole("region", { name: "Groups of acme" });
+const members = (page: Page) => page.getByRole("region", { name: "Members of this workspace" });
+const groups = (page: Page) => page.getByRole("region", { name: "Groups of this workspace" });
 const giveDialog = (page: Page) => page.getByRole("dialog", { name: /^Give access to/ });
 const addDialog = (page: Page) => page.getByRole("dialog", { name: "Add people" });
 /** Opens a member's menu and asks to remove them. */
 async function askRemove(page: Page, name: string) {
   await page.getByRole("button", { name: `More actions: ${name}` }).click();
-  await page.getByRole("menuitem", { name: "Remove from acme" }).click();
+  await page.getByRole("menuitem", { name: "Remove from this workspace" }).click();
 }
 
 test("People and Groups list who is in the workspace with their role, and an organization admin read-only", async ({

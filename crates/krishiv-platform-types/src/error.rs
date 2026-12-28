@@ -103,7 +103,7 @@ pub struct FieldProblem {
 pub enum ErrorDetails {
     /// For `invalid_request`.
     Fields(Vec<FieldProblem>),
-    /// For `quota_exceeded`, `rate_limited`, `conflict` and a `422 invalid_request`.
+    /// For `quota_exceeded`, `rate_limited`, `conflict`, `permission_denied` and a `422 invalid_request`.
     Facts(serde_json::Map<String, serde_json::Value>),
 }
 
@@ -281,8 +281,8 @@ impl ApiError {
     }
 
     /// `quota_exceeded` or `rate_limited` with PL5's facts, or a `conflict` with what it names (the admins of
-    /// `admins_would_lose_access`), a `permission_denied` with the object an access request can name, or a `422` with
-    /// what cannot be answered; any other error keeps no details.
+    /// `admins_would_lose_access`), a `permission_denied` with its `reason`, for a caller that acts on it, and the
+    /// object an access request can name, or a `422` with what cannot be answered; any other error keeps no details.
     #[must_use]
     pub fn with_facts(mut self, facts: serde_json::Map<String, serde_json::Value>) -> Self {
         if self.0.status == 422

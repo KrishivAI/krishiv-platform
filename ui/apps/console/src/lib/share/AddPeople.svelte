@@ -136,7 +136,7 @@
     <ErrorState error={search.error} onRetry={() => search.refetch()} />
   {/if}
   <p class="muted" role="status">
-    {#if debounced !== "" && search.isSuccess && found.length === 0}{m.addNone({ ws })}
+    {#if debounced !== "" && search.isSuccess && found.length === 0}{m.addNone()}
     {:else if found.length >= PICKER_LIMIT}{m.addMore()}
     {:else}{said}{/if}
   </p>

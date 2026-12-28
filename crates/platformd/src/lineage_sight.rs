@@ -13,14 +13,14 @@ use std::sync::Arc;
 use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_access::decision::{Node, Outcome, Verb};
 use krishiv_platform_access::grant_read::Named;
-use krishiv_platform_access::read::decide_many;
+use krishiv_platform_access::read::decide_many_in;
 use krishiv_platform_api::{Caller, store_error};
 use krishiv_platform_catalog::api::securable::{Securable, securables};
 use krishiv_platform_catalog::api::wire::SecurableKind;
 use krishiv_platform_records::lineage_graph::{
     Lineage, LineageSight, NodeRef, ObjectKind, Seen, SightFuture,
 };
-use krishiv_platform_store::{Store, StoreError};
+use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::clock::{Clock, SystemClock};
 use uuid::Uuid;
 
@@ -64,33 +64,35 @@ impl CatalogSight {
         }
     }
 
-    /// The securables of `kinds` among `ids`, live and in the trash.
+    /// The securables of `kinds` among `ids`, live and in the trash. The kinds after the one that names the last
+    /// id are not asked.
     async fn found(
         &self,
-        org: Uuid,
+        tx: &mut TenantTx,
         workspace: Uuid,
         kinds: &[SecurableKind],
         ids: &[Uuid],
     ) -> Result<BTreeMap<Uuid, Found>, StoreError> {
         let mut found = BTreeMap::new();
-        if ids.is_empty() {
-            return Ok(found);
-        }
-        let mut tx = self.store.workspace(org, workspace).await?;
+        let mut missing = ids.to_vec();
         for &kind in kinds {
-            for (id, one) in securables(&mut tx, kind, ids, self.clock.now()).await? {
+            if missing.is_empty() {
+                break;
+            }
+            let read = securables(tx, kind, &missing, self.clock.now()).await?;
+            missing.retain(|id| !read.contains_key(id));
+            for (id, one) in read {
                 if let Some(path) = named(workspace, &one) {
                     found.insert(id, Found { path, one, kind });
                 }
             }
         }
-        tx.commit().await?;
         Ok(found)
     }
 
     /// The ids of `found` that are live and on which the decision of `verb` passes `holds`.
     async fn decided(
-        &self,
+        tx: &mut TenantTx,
         caller: Caller,
         workspace: Uuid,
         found: &BTreeMap<Uuid, Found>,
@@ -111,15 +113,7 @@ impl CatalogSight {
             return Ok(BTreeSet::new());
         }
         let paths: Vec<&[Node]> = paths.iter().map(Vec::as_slice).collect();
-        let decisions = decide_many(
-            &self.store,
-            caller.org_id,
-            workspace,
-            caller.principal_id,
-            verb,
-            &paths,
-        )
-        .await?;
+        let decisions = decide_many_in(tx, workspace, caller.principal_id, verb, &paths).await?;
         Ok(ids
             .into_iter()
             .zip(decisions)
@@ -131,12 +125,10 @@ impl CatalogSight {
     /// The names of the catalogs and schemas above the objects of `found`.
     async fn parents(
         &self,
-        org: Uuid,
-        workspace: Uuid,
+        tx: &mut TenantTx,
         found: &BTreeMap<Uuid, Found>,
     ) -> Result<BTreeMap<Uuid, String>, StoreError> {
         let mut names = BTreeMap::new();
-        let mut tx = self.store.workspace(org, workspace).await?;
         for kind in [SecurableKind::Catalog, SecurableKind::Schema] {
             let ids: BTreeSet<Uuid> = found
                 .values()
@@ -148,12 +140,28 @@ impl CatalogSight {
                 continue;
             }
             let ids: Vec<Uuid> = ids.into_iter().collect();
-            for (id, one) in securables(&mut tx, kind, &ids, self.clock.now()).await? {
+            for (id, one) in securables(tx, kind, &ids, self.clock.now()).await? {
                 names.insert(id, one.name);
             }
         }
-        tx.commit().await?;
         Ok(names)
+    }
+
+    /// The views among `views` that the caller may read.
+    async fn readable(
+        &self,
+        caller: Caller,
+        workspace: Uuid,
+        views: &[Uuid],
+    ) -> Result<BTreeSet<Uuid>, StoreError> {
+        let mut tx = self.store.workspace(caller.org_id, workspace).await?;
+        let found = self.found(&mut tx, workspace, &TABLE_KINDS, views).await?;
+        let read = Self::decided(&mut tx, caller, workspace, &found, Verb::Read, |outcome| {
+            outcome == Outcome::Allowed
+        })
+        .await?;
+        tx.commit().await?;
+        Ok(read)
     }
 
     async fn see(
@@ -170,40 +178,54 @@ impl CatalogSight {
                 .collect();
             ids.into_iter().collect()
         };
-        let org = caller.org_id;
+        // One transaction for all of it: a walk asks here once a step, and each transaction is round trips.
+        let mut tx = self.store.workspace(caller.org_id, workspace).await?;
         let tables = self
-            .found(org, workspace, &TABLE_KINDS, &of(ObjectKind::Table))
+            .found(&mut tx, workspace, &TABLE_KINDS, &of(ObjectKind::Table))
             .await?;
         let volumes = self
             .found(
-                org,
+                &mut tx,
                 workspace,
                 &[SecurableKind::Volume],
                 &of(ObjectKind::Volume),
             )
             .await?;
-        let mut visible = self
-            .decided(caller, workspace, &tables, Verb::Use, |outcome| {
+        let mut visible =
+            Self::decided(&mut tx, caller, workspace, &tables, Verb::Use, |outcome| {
                 matches!(outcome, Outcome::Allowed | Outcome::Denied)
             })
             .await?;
         visible.extend(
-            self.decided(caller, workspace, &volumes, Verb::Read, |outcome| {
-                outcome == Outcome::Allowed
-            })
+            Self::decided(
+                &mut tx,
+                caller,
+                workspace,
+                &volumes,
+                Verb::Read,
+                |outcome| outcome == Outcome::Allowed,
+            )
             .await?,
         );
         let mut found = tables;
         found.extend(volumes);
-        let parents = self.parents(org, workspace, &found).await?;
-        let admin = RoleCheck::new(self.store.clone())
-            .workspace_admin(&caller, workspace)
-            .await?;
+        let parents = self.parents(&mut tx, &found).await?;
+        tx.commit().await?;
+        let dropped = |id: &Uuid| {
+            found
+                .get(id)
+                .is_none_or(|found| found.one.in_trash.is_some())
+        };
+        // Only a dropped node is shown to an admin for being one.
+        let admin = nodes.iter().any(|node| dropped(&node.id))
+            && RoleCheck::new(self.store.clone())
+                .workspace_admin(&caller, workspace)
+                .await?;
         Ok(nodes
             .iter()
             .filter_map(|node| {
                 let found = found.get(&node.id);
-                let dropped = found.is_none_or(|found| found.one.in_trash.is_some());
+                let dropped = dropped(&node.id);
                 if !(visible.contains(&node.id) || dropped && admin) {
                     return None;
                 }
@@ -257,15 +279,9 @@ impl LineageSight for CatalogSight {
         views: &'a [Uuid],
     ) -> SightFuture<'a, BTreeSet<Uuid>> {
         Box::pin(async move {
-            let found = self
-                .found(caller.org_id, workspace, &TABLE_KINDS, views)
+            self.readable(caller, workspace, views)
                 .await
-                .map_err(store_error)?;
-            self.decided(caller, workspace, &found, Verb::Read, |outcome| {
-                outcome == Outcome::Allowed
-            })
-            .await
-            .map_err(store_error)
+                .map_err(store_error)
         })
     }
 }

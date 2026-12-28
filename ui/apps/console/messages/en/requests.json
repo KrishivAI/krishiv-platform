@@ -1,6 +1,6 @@
 {
   "title": "You need access to {name}",
-  "ownedBy": "Owned by {owner}, in {ws}.",
+  "ownedBy": "Owned by {owner}, in this workspace.",
   "ask": "Ask for",
   "message": "Message (optional)",
   "count": "{n} of {max} characters",
@@ -13,7 +13,7 @@
   "sentBody": "You asked for “{level}” on {name}. The answer shows under Access, Access requests.",
   "home": "Go to Home",
   "listTitle": "Access requests",
-  "listIntro": "Who asked for access in {ws}: to what you manage, and what you asked for yourself.",
+  "listIntro": "Who asked for access in this workspace: to what you manage, and what you asked for yourself.",
   "toAnswer": "To answer",
   "toAnswerNone": "No open requests",
   "sent": "Your requests",
