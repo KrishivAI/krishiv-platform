@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The pictures of the catalog pages: see `page-pictures.ts`.
-import { CONNECTION_SESSIONS_SERVED, FOREIGN_CATALOGS_SERVED, TABLE_LOADS_SERVED } from "../src/lib/catalog/served";
+import {
+  CONNECTION_SESSIONS_SERVED,
+  FOREIGN_CATALOGS_SERVED,
+  LINEAGE_SERVED,
+  TABLE_LOADS_SERVED,
+} from "../src/lib/catalog/served";
 import {
   CAPABILITIES,
   DROPPED_PAGE,
@@ -15,6 +20,7 @@ import {
 import { TABLE_HEALTH } from "./table-health";
 import { TABLE_HISTORY } from "./table-history";
 import { pagePictures } from "./page-pictures";
+import { LINEAGE_PATH, lineagePage } from "./stubs-lineage";
 
 // A person who may create connections, in a workspace that has none.
 const MAY_CONNECT = {
@@ -115,6 +121,9 @@ pagePictures([
     part: CONNECTION_SESSIONS_SERVED ? "table" : "h1",
     overrides: EXTERNAL,
   },
+  ...(LINEAGE_SERVED
+    ? [{ name: "catalog-lineage", path: LINEAGE_PATH, ready: "order", at: NOW, overrides: lineagePage() }]
+    : []),
   {
     name: "catalog-connection-edit",
     path: "/w/acme/catalog/__connections/con_crm/edit",

@@ -312,6 +312,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/totp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The second step by a one-time code or a recovery code; answers `signed_in`. */
+        post: operations["sign_in_totp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/limits": {
         parameters: {
             query?: never;
@@ -444,6 +461,40 @@ export interface paths {
         put?: never;
         /** Makes ten new recovery codes and ends the old ones; the codes are shown once. A console session only: a token is `403 session_required`. Without a passkey or one-time code it is `409 no_second_step`. */
         post: operations["regenerate_my_recovery_codes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/credentials/totp:begin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Starts enrolling a one-time code app: its secret, shown once. */
+        post: operations["add_totp_begin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/credentials/totp:finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirms the app with one code; a restricted session becomes full. */
+        post: operations["add_totp_finish"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1209,6 +1260,23 @@ export interface paths {
         put?: never;
         /** Deletes a person's credentials, ends their sessions and tokens, and makes a reset code, shown once. A console session only: a token is `403 session_required`. */
         post: operations["reset_person_credentials"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/people/{person}:reset-second-step": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Deletes a person's passkeys, authenticator app and recovery codes, keeps their password, API tokens and MCP token ids, ends their sessions, and makes a reset code, shown once, that is redeemed together with the password. To cut off the tokens too, use `:reset-credentials`. A console session only: a token is `403 session_required`. */
+        post: operations["reset_person_second_step"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3099,6 +3167,40 @@ export interface paths {
         };
         /** The caller's live kernels, newest first; with `MANAGE` on the workspace, everyone's. The notebook is named only where the caller may read it. */
         get: operations["list_kernels"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/lineage/graph": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The lineage around a node, as far as the caller may see it. */
+        get: operations["get_lineage_graph"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/lineage/impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What a change to a node would reach, as far as the caller may see it. */
+        get: operations["get_lineage_impact"];
         put?: never;
         post?: never;
         delete?: never;
@@ -8510,6 +8612,8 @@ export interface components {
             expires_at: string;
             /** @description The inviter's name. */
             inviter: string;
+            /** @description A reset of the second step only: `password` is the person's current password, which stays. */
+            keeps_password?: boolean;
             /** @description What `:accept` will take. */
             methods: components["schemas"]["SignInMethods"];
             /** @description The organization's name. */
@@ -8759,6 +8863,64 @@ export interface components {
         };
         /** @description What happened to a line. */
         LineKind: ("same" | "added" | "removed") | string;
+        /** @description A source of lineage that is recorded. */
+        LineageCoveredSource: {
+            /** @description Since when it is recorded. */
+            since: string;
+            /** @description `engine`, `pipeline`, `ingest`, `view` or `sync`. */
+            source: string;
+        };
+        /** @description The graph around a node. */
+        LineageGraphAnswer: {
+            /** @description What is recorded: an edge that is missing may be one that nothing records. */
+            coverage: components["schemas"]["LineageCoveredSource"][];
+            /** @description The edges between them. */
+            edges: components["schemas"]["LineageGraphEdge"][];
+            /** @description The nodes the reader may see, the one asked about among them. */
+            nodes: components["schemas"]["LineageGraphNode"][];
+            /** @description Pairs of nodes joined only through objects the reader cannot see. */
+            through_hidden: components["schemas"]["LineageGraphEdge"][];
+            /** @description Whether nodes the reader may see were left out because the answer was full. */
+            truncated: boolean;
+        };
+        /** @description An edge of an answer: data goes from `source` to `target`. */
+        LineageGraphEdge: {
+            /** @description The id of the node the data comes from. */
+            source: string;
+            /** @description The id of the node the data goes to. */
+            target: string;
+        };
+        /** @description A node of an answer. */
+        LineageGraphNode: {
+            /** @description The branch the node is of; absent for the main table. */
+            branch_id?: string | null;
+            /** @description Whether the object is gone. */
+            dropped: boolean;
+            /** @description The node's key, as `node` takes it. */
+            id: string;
+            /** @description `table`, `view`, `materialized_view`, `streaming_table`, `metric_view` or `volume`. */
+            kind: string;
+            /** @description Its full name; for a dropped object, the name it was last recorded under. */
+            name?: string | null;
+        };
+        /** @description What a change to a node would reach. Advisory. */
+        LineageImpactAnswer: {
+            /** @description What is recorded. */
+            coverage: components["schemas"]["LineageCoveredSource"][];
+            /** @description The downstream nodes the reader may see, by kind. */
+            groups: components["schemas"]["LineageImpactGroup"][];
+            /** @description That there may be effects on objects the reader cannot see. The same on every answer. */
+            notice: string;
+            /** @description Whether nodes the reader may see were left out because the answer was full. */
+            truncated: boolean;
+        };
+        /** @description The nodes of one kind that a change would reach. */
+        LineageImpactGroup: {
+            /** @description The kind of the nodes. */
+            kind: string;
+            /** @description The nodes. */
+            nodes: components["schemas"]["LineageGraphNode"][];
+        };
         /** @description A kernel of the workspace's list. */
         ListedKernel: components["schemas"]["Kernel"] & {
             /** @description The compute's name. Absent when the compute no longer exists. */
@@ -9681,6 +9843,11 @@ export interface components {
         };
         /** @description A setup step's name. */
         OnboardingStepName: ("installed" | "organization" | "mcp_connected" | "data_connected" | "first_query") | string;
+        /** @description `POST /api/v1/auth/totp`: the second step by a one-time code, or by one of the recovery codes. */
+        OneTimeCode: {
+            /** @description Six digits, or a recovery code (each works once). */
+            code: components["schemas"]["Secret"];
+        };
         /** @description A one-use code shown once to the admin: an invitation or a reset. */
         OneUseCode: {
             /** @description The code, shown once. */
@@ -11569,6 +11736,8 @@ export interface components {
         };
         /** @description What the sign-in page offers (`GET /api/v1/auth/methods`). An unknown host label answers the default set. */
         SignInMethods: {
+            /** @description Whether an authenticator app can be added: the install can seal its seed. */
+            authenticator_app: boolean;
             /** @description Whether the device flow is on. */
             device: boolean;
             /** @description The providers. */
@@ -12192,6 +12361,22 @@ export interface components {
         };
         /** @description What a token may do: a cap on its holder's grants, never wider. */
         TokenScope: ("read" | "run" | "write") | string;
+        /** @description `…/totp:finish`: one code from the app. */
+        TotpConfirm: {
+            /** @description The enrolment's id from its `:begin`. */
+            challenge_id: string;
+            /** @description Six digits. */
+            code: components["schemas"]["Secret"];
+        };
+        /** @description A one-time code app being enrolled: the secret is shown once. */
+        TotpEnrolment: {
+            /** @description Names this enrolment in its `:finish`. */
+            challenge_id: string;
+            /** @description The shared secret, base 32. */
+            secret: components["schemas"]["Secret"];
+            /** @description The `otpauth://` address for a QR code. */
+            uri: components["schemas"]["Secret"];
+        };
         /** @description `POST /org/agents/{agent}:transfer`. */
         TransferAgent: {
             /** @description The new owner. */
@@ -13471,6 +13656,43 @@ export interface operations {
             };
         };
     };
+    sign_in_totp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OneTimeCode"];
+            };
+        };
+        responses: {
+            /** @description Where the sign-in stands. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignIn"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     get_limits: {
         parameters: {
             query?: never;
@@ -13847,6 +14069,86 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RecoveryCodes"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    add_totp_begin: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The secret. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TotpEnrolment"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    add_totp_finish: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TotpConfirm"];
+            };
+        };
+        responses: {
+            /** @description Enrolled. */
+            201: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Enrolled"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */
@@ -16324,6 +16626,47 @@ export interface operations {
         };
     };
     reset_person_credentials: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                person: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The reset code. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OneUseCode"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    reset_person_second_step: {
         parameters: {
             query?: never;
             header?: {
@@ -23798,6 +24141,94 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KernelList"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_lineage_graph: {
+        parameters: {
+            query?: {
+                /** @description The node's key: `table:<id>` or `volume:<id>`, as a lineage answer names it. */
+                node?: string;
+                /** @description Which way to walk; absent, both. */
+                direction?: "up" | "down" | "both";
+                /** @description How many edges to walk, 1 to 10; absent, 3. */
+                depth?: string;
+                /** @description `true` adds the edges that only copy pipelines recorded. */
+                copies?: "true" | "false";
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The graph. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LineageGraphAnswer"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_lineage_impact: {
+        parameters: {
+            query?: {
+                /** @description The node's key: `table:<id>` or `volume:<id>`, as a lineage answer names it. */
+                node?: string;
+                /** @description The change being considered. */
+                change?: "drop" | "rename" | "drop_column";
+                /** @description The column, with `change=drop_column` only. */
+                column?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The downstream nodes by kind. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LineageImpactAnswer"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */

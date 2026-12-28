@@ -210,6 +210,7 @@ impl World {
             router: None,
             sandboxes: None,
             authority_dir: None,
+            root_key: None,
             computes: None,
             storage_root: Some(StorageRoot::parse(&format!("file://{}", folder.display()))?),
             samples_dir: None,
@@ -329,25 +330,28 @@ impl World {
         Ok((nia, hers?))
     }
 
-    /// The text of a read-only token of Mira, a second admin of the organization and of the workspace. A refused change
-    /// is refused by the token's scope, whoever holds it; a second holder keeps each one's refusals of a minute under
-    /// the cap of denied records a principal writes.
-    async fn second_reader(&mut self) -> Result<String, Box<dyn Error>> {
-        let mira = Uuid::now_v7();
+    /// The text of a read-only token of `name`, one more admin of the organization and of the workspace. A refused
+    /// change is refused by the token's scope, whoever holds it; more holders keep each one's refusals of a minute
+    /// under the cap of denied records a principal writes.
+    async fn another_reader(&mut self, name: &str) -> Result<String, Box<dyn Error>> {
+        let id = Uuid::now_v7();
+        let email = format!("{name}@example.com");
         let mut tx = self.db.store.organization(self.org).await?;
         sqlx::query(
             "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key, state) \
-             VALUES ($1, $2, 'person', 'Mira', 'mira', 'mira@example.com', 'mira@example.com', 'active')",
+             VALUES ($1, $2, 'person', $3, $3, $4, $4, 'active')",
         )
         .bind(self.org)
-        .bind(mira)
+        .bind(id)
+        .bind(name)
+        .bind(&email)
         .execute(&mut *tx)
         .await?;
         sqlx::query(
             "INSERT INTO org_role_bindings (org_id, principal_id, role, bound_by) VALUES ($1, $2, 'org_admin', $3)",
         )
         .bind(self.org)
-        .bind(mira)
+        .bind(id)
         .bind(self.person)
         .execute(&mut *tx)
         .await?;
@@ -358,7 +362,7 @@ impl World {
         )
         .bind(self.org)
         .bind(self.ws)
-        .bind(mira)
+        .bind(id)
         .bind(self.person)
         .execute(&mut *tx)
         .await?;
@@ -368,12 +372,12 @@ impl World {
         )
         .bind(self.org)
         .bind(self.ws)
-        .bind(mira)
+        .bind(id)
         .bind(self.person)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
-        let asha = std::mem::replace(&mut self.person, mira);
+        let asha = std::mem::replace(&mut self.person, id);
         let hers = self.token(TokenScope::Read).await;
         self.person = asha;
         hers
@@ -515,7 +519,11 @@ async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> Tes
     let mut w = World::new().await?;
     // A token that may only read is refused every change but a statement, which it runs in a session that only reads
     // and may cancel; a statement and an audited read are refused to who has no role.
-    let readers = [w.token(TokenScope::Read).await?, w.second_reader().await?];
+    let readers = [
+        w.token(TokenScope::Read).await?,
+        w.another_reader("mira").await?,
+        w.another_reader("omar").await?,
+    ];
     let (_, his) = w.ravi().await?;
     let mut wrong = Vec::new();
     for (n, (operation, entry)) in operations().into_iter().enumerate() {

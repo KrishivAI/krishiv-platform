@@ -25,9 +25,11 @@ fn each_operation_leaves_its_records() -> TestResult {
 }
 
 /// The served operations of the area that record and need a caller, by name.
-const OPERATIONS: [&str; 16] = [
+const OPERATIONS: [&str; 18] = [
     "add_passkey_begin",
     "add_passkey_finish",
+    "add_totp_begin",
+    "add_totp_finish",
     "approve_device_request",
     "change_my_password",
     "create_my_token",
@@ -45,8 +47,11 @@ const OPERATIONS: [&str; 16] = [
 ];
 
 /// No allowed call here: they need an authenticator or a second step. The tests of their crate make them.
-const WITHOUT_ALLOWED: [&str; 4] = [
+const WITHOUT_ALLOWED: [&str; 6] = [
     "add_passkey_finish",
+    // Needs the secrets store, which this install has none of; the identity crate's tests make it.
+    "add_totp_begin",
+    "add_totp_finish",
     // Only a second credential may go, which needs an authenticator; the identity crate's tests delete one.
     "delete_my_credential",
     "regenerate_my_recovery_codes",
@@ -55,9 +60,13 @@ const WITHOUT_ALLOWED: [&str; 4] = [
 ];
 
 /// No failing call here, and why.
-const WITHOUT_FAILED: [&str; 7] = [
+const WITHOUT_FAILED: [&str; 9] = [
     // Fails only of an error of ours.
     "add_passkey_begin",
+    // As above: without the secrets store it is refused before a change is attempted.
+    "add_totp_begin",
+    // A wrong code or challenge is refused before a change is attempted.
+    "add_totp_finish",
     // `404` for a request that is not there, was decided or has ended; else only an error of ours.
     "approve_device_request",
     // `404` for a session or a token that is not the caller's; else only an error of ours.

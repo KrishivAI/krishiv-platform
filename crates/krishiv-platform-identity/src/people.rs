@@ -57,14 +57,16 @@ type PersonRow = (
     Option<String>,
 );
 
-/// SQL: the head of a statement that reads [`needs_reset`]: `methods`, the organization's (`$1`) sign-in method. The
-/// setting's absence is the default method.
+/// SQL: the head of a statement that reads [`needs_reset`]: `methods`, the organization's (`$1`) sign-in method and second steps.
+/// A setting's absence is its default.
 macro_rules! methods_cte {
     () => {
         concat!(
             "WITH methods AS (SELECT coalesce(",
             $crate::common::org_setting_text!("sign_in.methods"),
-            ", 'password_and_second_step') AS m) "
+            ", 'password_and_second_step') AS m, coalesce(",
+            $crate::common::org_setting_text!("sign_in.second_steps"),
+            ", '[\"passkey\", \"totp\", \"recovery\"]')::jsonb AS s) "
         )
     };
 }
@@ -78,7 +80,8 @@ macro_rules! needs_reset {
            CASE (SELECT m FROM methods) \
                WHEN 'passkey_only' THEN has.passkey \
                WHEN 'oidc_only' THEN has.oidc \
-               ELSE has.passkey OR (has.password AND has.totp) \
+               ELSE (has.passkey AND (SELECT s FROM methods) ? 'passkey') \
+                   OR (has.password AND has.totp AND (SELECT s FROM methods) ? 'totp') \
            END)) "
     };
 }

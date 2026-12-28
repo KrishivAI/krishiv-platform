@@ -27,7 +27,7 @@ fn each_operation_leaves_its_records() -> TestResult {
 }
 
 /// The served operations of the area that record and need a caller, by name.
-const OPERATIONS: [&str; 36] = [
+const OPERATIONS: [&str; 37] = [
     "add_person",
     "add_team_member",
     "cancel_org_operation",
@@ -50,6 +50,7 @@ const OPERATIONS: [&str; 36] = [
     "reinvite_person",
     "remove_team_member",
     "reset_person_credentials",
+    "reset_person_second_step",
     "restore_workspace",
     "retry_workspace",
     "revoke_person_sessions",
@@ -198,8 +199,19 @@ async fn people(run: &mut Run<'_>) -> TestResult {
         .bind(run.w.org)
         .execute(&mut *tx)
         .await?;
+    // A reset of the second step needs a password to keep.
+    sqlx::query(
+        "INSERT INTO credentials (org_id, id, principal_id, kind, secret) \
+         SELECT org_id, gen_random_uuid(), id, 'password', '\\x00' FROM principals \
+         WHERE org_id = $1 AND email_key = 'ben@example.com'",
+    )
+    .bind(run.w.org)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     run.fails("reset_person_credentials", to(&caller)).await?;
+    run.fails("reset_person_second_step", to(&caller)).await?;
+    run.made("reset_person_second_step", to(&person)).await?;
     run.made("reset_person_credentials", to(&person)).await?;
     run.made("deactivate_person", with(&person, json!({})))
         .await?;

@@ -13,11 +13,11 @@ pageGates([
     overrides: { "GET /api/v1/org/workspaces": { json: { items: [] } } },
   },
   { path: "/login", ready: "Sign in", controls: 4 },
-  { path: "/setup/c0de", ready: "Set up Krishiv", controls: 7 },
+  { path: "/setup/c0de", ready: "Set up Krishiv", controls: 8 },
   {
     path: "/setup/r3c0",
     ready: "Get back into Krishiv",
-    controls: 5,
+    controls: 6,
     overrides: { "GET /api/v1/auth/setup/r3c0": { json: { ...setupLink(), kind: "recover" } } },
   },
   { path: "/invite/c0de", ready: "You were added to Acme", controls: 4 },

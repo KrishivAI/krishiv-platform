@@ -54,6 +54,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("list_workspaces", [200, 200, 200, 200]),
     ("reactivate_person", [403, 403, 403, 200]),
     ("reset_person_credentials", [403, 403, 403, 409]),
+    ("reset_person_second_step", [403, 403, 403, 409]),
     ("reactivate_service_principal", [403, 403, 403, 200]),
     ("reinvite_person", [403, 403, 403, 200]),
     ("remove_team_member", [403, 403, 403, 204]),

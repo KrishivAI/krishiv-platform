@@ -261,6 +261,8 @@ checks.positive_data_acceptance.expected-statuses = [
 [[operations]]
 include-name = [
   "POST /api/v1/me/credentials/password:change",
+  "POST /api/v1/me/credentials/totp:begin",
+  "POST /api/v1/me/credentials/totp:finish",
   "POST /api/v1/me/credentials/{credential}:rename",
   "POST /api/v1/me/notices/{notice}:dismiss",
   "POST /api/v1/me/product-events",
@@ -278,6 +280,7 @@ include-name = [
   "POST /api/v1/org/people/{person}:reactivate",
   "POST /api/v1/org/people/{person}:reinvite",
   "POST /api/v1/org/people/{person}:reset-credentials",
+  "POST /api/v1/org/people/{person}:reset-second-step",
   "POST /api/v1/org/service-principals",
   "POST /api/v1/org/service-principals/{service_principal}/tokens",
   "POST /api/v1/org/service-principals/{service_principal}/trust-rules",
