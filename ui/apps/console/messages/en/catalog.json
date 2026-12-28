@@ -8,6 +8,7 @@
   "tabSample": "Sample data",
   "tabDetails": "Details",
   "tabHistory": "History",
+  "tabLineage": "Lineage",
   "tabBranches": "Branches",
   "tabGrants": "Permissions",
   "grantsManageFailed": "Whether you can change these grants is not known: the check failed. The grants are shown read-only.",

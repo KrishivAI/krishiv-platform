@@ -6,7 +6,17 @@
 // not a workspace admin.
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
-import { AUDIT_OVERRIDES, CAPABILITIES, GRANTS, ME, NOW, stubApi, WS_MEMBERS, type Overrides } from "./stubs";
+import {
+  AUDIT_OVERRIDES,
+  CAPABILITIES,
+  GRANTS,
+  ME,
+  NOW,
+  stubApi,
+  THROUGH_TEAM,
+  WS_MEMBERS,
+  type Overrides,
+} from "./stubs";
 import { AUDIT_FIRST } from "./stubs-audit";
 import { fitsEverywhere } from "./widths";
 
@@ -122,6 +132,20 @@ test("a team has no Activity, and its role is shown", async ({ page }) => {
   await open(page, id("data-eng"));
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("data-eng");
   await expect(tabs(page, "data-eng").getByRole("link")).toHaveText(["Can reach"]);
+});
+
+test("a person in only through a group has a page: the role says which group, and there is no Remove", async ({
+  page,
+}) => {
+  await open(page, THROUGH_TEAM.id, "", {
+    [`GET ${WS}/members`]: { json: { items: [...WS_MEMBERS.items, THROUGH_TEAM] } },
+  });
+  const main = page.getByRole("main");
+  await expect(main).toContainText("Operator, through data-eng");
+  await page.getByRole("button", { name: "More actions: Priya Shah" }).click();
+  await expect(page.getByRole("menuitem")).toHaveText(["Open the account"]);
+  await page.keyboard.press("Escape");
+  await fitsEverywhere(page, main);
 });
 
 test("removing the person goes back to the list; a refusal stays and says so", async ({ page }) => {

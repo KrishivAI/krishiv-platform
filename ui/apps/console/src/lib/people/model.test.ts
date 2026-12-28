@@ -164,9 +164,38 @@ describe("the row's teams, workspaces and last sign-in", () => {
 
   it("without names gives the roles alone, two alike told apart by the workspace's id", () => {
     const same = { ...p, workspaces: p.workspaces.map((w) => ({ ...w, role: "viewer" as const })) };
-    expect(workspaceRoles(same, false)).toEqual([
+    expect(workspaceRoles(same, [], false)).toEqual([
       { id: "ws_a", text: "Viewer" },
       { id: "ws_b", text: "Viewer" },
+    ]);
+  });
+
+  it("adds the workspaces held through a team, the strongest role once and the teams that give it", () => {
+    const ws = (id: string, name: string, role: string) => ({ id, name, role });
+    const teams = [
+      {
+        id: "team_b",
+        name: "data-eng",
+        workspaces: [ws("ws_a", "acme-prod", "viewer"), ws("ws_c", "lab", "operator")],
+      },
+      { id: "team_a", name: "analytics", workspaces: [ws("ws_b", "samples", "admin"), ws("ws_c", "lab", "operator")] },
+      { id: "team_z", name: "other", workspaces: [ws("ws_z", "hidden", "admin")] },
+    ];
+    expect(workspaceRoles(p, teams)).toEqual([
+      { id: "ws_a", text: "acme-prod: Operator" },
+      { id: "ws_c", text: "lab: Operator, through analytics, data-eng" },
+      { id: "ws_b", text: "samples: Admin, through analytics" },
+    ]);
+    // An equal role of their own stays theirs.
+    expect(workspaceRoles({ ...p, workspaces: [ws("ws_c", "lab", "operator")] }, teams)).toContainEqual({
+      id: "ws_c",
+      text: "lab: Operator",
+    });
+    // Without names a team's role still says which team gives it.
+    expect(workspaceRoles(p, teams, false).map((w) => w.text)).toEqual([
+      "Operator",
+      "Operator, through analytics, data-eng",
+      "Admin, through analytics",
     ]);
   });
 

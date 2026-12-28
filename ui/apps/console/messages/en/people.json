@@ -17,6 +17,7 @@
   "colWorkspaces": "Workspaces and role",
   "colSignIn": "Last sign-in",
   "workspaceRole": "{workspace}: {role}",
+  "roleThrough": "{role}, through {teams}",
   "resend": "Resend",
   "resent": "A new invitation link for {name}. The earlier link no longer works. Copy this one now. It is shown only once.",
   "notPending": "{name} has already accepted the invitation, so there is nothing to resend.",

@@ -35,6 +35,7 @@ export const groupData = (): string => msg("frame", "groupData", "Data");
 export const groupRun = (): string => msg("frame", "groupRun", "Run");
 export const workspaceChoose = (values: { ws: string | number }): string => msg("frame", "workspaceChoose", "{ws}. Change workspace", values);
 export const waiting = (values: { count: number }): string => plural("frame", "waiting", {"one":"{count} request waiting","other":"{count} requests waiting"} as { other: string }, values);
+export const waitingMore = (values: { count: number }): string => msg("frame", "waitingMore", "{count} or more requests waiting", values);
 export const docs = (): string => msg("frame", "docs", "Docs");
 export const helpNotices = (): string => msg("frame", "helpNotices", "Open source notices");
 export const helpSetup = (): string => msg("frame", "helpSetup", "Set up with your agent");

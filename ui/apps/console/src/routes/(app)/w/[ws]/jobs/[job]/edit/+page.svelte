@@ -19,6 +19,7 @@
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
+  import * as ep from "#lib/i18n/gen/jobs-edit-page.ts";
   import type { JobFormValues } from "#lib/jobs/form.ts";
   import { isManaged } from "#lib/jobs/managed.ts";
   import type { Job } from "#lib/jobs/model.ts";
@@ -96,7 +97,7 @@
   const missing = $derived(job.error instanceof ApiError && job.error.status === 404);
   // The address holds the id: the name shows once the job is read.
   const shown = $derived(base?.name ?? name);
-  const title = $derived(em.editTitle({ name: shown }));
+  const title = $derived(ep.editTitle({ name: shown }));
 </script>
 
 <svelte:head><title>{title} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
@@ -107,8 +108,8 @@
       { href: resolve("/(app)/w/[ws]/jobs", { ws }), label: em.crumb() },
       { href: resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: name }), label: shown },
     ]}
-    lead={base && !isManaged(base) ? em.editSub({ next: base.current_version + 1 }) : undefined}
-    help={base && !isManaged(base) ? em.editRunAs({ who: base.run_as.name ?? base.run_as.id }) : undefined}
+    lead={base && !isManaged(base) ? ep.editSub({ next: base.current_version + 1 }) : undefined}
+    help={base && !isManaged(base) ? ep.editRunAs({ who: base.run_as.name ?? base.run_as.id }) : undefined}
   />
   {#if missing}
     <Empty title={em.notFoundTitle()} body={em.notFoundBody()} icon="search" />
@@ -119,12 +120,12 @@
   {:else}
     {@const before = base}
     {#if conflict !== undefined}
-      <p class="k-callout k-callout--warn" role="alert">{em.editConflict({ current: conflict })}</p>
+      <p class="k-callout k-callout--warn" role="alert">{ep.editConflict({ current: conflict })}</p>
     {/if}
     {#if isManaged(before)}
       <p class="k-callout">
         {em.managedNote()}
-        <a href={resolve("/(app)/w/[ws]/projects", { ws })}>{em.managedLink()}</a>
+        <a href={resolve("/(app)/w/[ws]/projects", { ws })}>{ep.managedLink()}</a>
       </p>
     {/if}
     <Lazy load={() => import("#lib/jobs/JobForm.svelte")} loading={Loading}>

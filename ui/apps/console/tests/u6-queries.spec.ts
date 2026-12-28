@@ -9,6 +9,6 @@ pageGates([
     path: "/w/acme/queries/q_7f3a91",
     ready: "Which devices reported late yesterday?",
     longReady: "Which devices reported late yesterday?",
-    controls: 16,
+    controls: 17,
   },
 ]);
