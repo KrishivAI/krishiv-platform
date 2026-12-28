@@ -27,7 +27,9 @@ use krishiv_platform_outbound::{Client, Request, webhook};
 use krishiv_platform_store::outbox::Event;
 use krishiv_platform_store::webhooks::{self, Attempt, Endpoint, Halt};
 use krishiv_platform_store::{Store, StoreError};
-use krishiv_platform_types::{OrgId, PlatformId as _, Secret, TableId, WorkspaceId};
+use krishiv_platform_types::{
+    AccessRequestId, OrgId, PlatformId as _, Secret, TableId, WorkspaceId,
+};
 use tokio::task::JoinSet;
 
 use crate::log_text::log_error;
@@ -283,6 +285,7 @@ fn body(event: &Event) -> String {
     let subject = match event.subject_type.as_str() {
         "table" => TableId::from_uuid(event.subject_id).to_string(),
         "workspace" => WorkspaceId::from_uuid(event.subject_id).to_string(),
+        "access_request" => AccessRequestId::from_uuid(event.subject_id).to_string(),
         _ => event.subject_id.to_string(),
     };
     serde_json::json!({

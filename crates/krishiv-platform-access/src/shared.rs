@@ -81,9 +81,9 @@ type Candidate = (
 );
 
 /// The key a token resumes after: `(granted_at, id)`.
-type After = (String, Uuid);
+pub(crate) type After = (String, Uuid);
 
-fn bad_token() -> ApiError {
+pub(crate) fn bad_token() -> ApiError {
     ApiError::invalid_fields(
         "The page token is not one this server wrote.",
         vec![FieldProblem {
@@ -93,7 +93,7 @@ fn bad_token() -> ApiError {
     )
 }
 
-fn after_of(key: &[Value]) -> Result<After, ApiError> {
+pub(crate) fn after_of(key: &[Value]) -> Result<After, ApiError> {
     let at = key.first().and_then(Value::as_str).map(str::to_owned);
     let id = key
         .get(1)

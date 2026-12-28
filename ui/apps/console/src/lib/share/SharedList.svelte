@@ -9,6 +9,7 @@
   import { endText } from "#lib/access/ends.ts";
   import { nameOf } from "#lib/access/name.ts";
   import { api, body } from "#lib/api/client.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
   import { kindResult } from "#lib/i18n/gen/kinds.ts";
@@ -79,7 +80,7 @@
   }
 </script>
 
-<svelte:head><title>{title} · {ws} · {f.productName()}</title></svelte:head>
+<svelte:head><title>{title} · {inWorkspace(ws)}{f.productName()}</title></svelte:head>
 <div class="k-page">
   <SharedHead {ws} open={direction} help={mine ? m.byMeHelp() : m.withMeHelp()} />
   <FilterRow label={m.filtersLabel()} set={kind ? 1 : 0}>

@@ -13,6 +13,7 @@
   import { page } from "$app/state";
   import { createInfiniteQuery, createQuery, keepPreviousData, useQueryClient } from "@tanstack/svelte-query";
   import { computesQuery } from "#lib/computes/queries.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/queries.ts";
   import {
@@ -24,6 +25,7 @@
     parseFilters,
     showsFinished,
     showsLive,
+    REPORTERS,
     SOURCES,
     sourceWord,
     STATES,
@@ -131,7 +133,7 @@
   const failedRead = $derived(caps.isError && !isNotServed(caps.error) ? caps : me.isError ? me : undefined);
 </script>
 
-<svelte:head><title>{m.title()} · {ws} · {frame.productName()}</title></svelte:head>
+<svelte:head><title>{m.title()} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 <div class="k-page">
   <AreaHead
     {ws}
@@ -149,6 +151,7 @@
           <select
             class="k-select"
             value={filters.person}
+            disabled={filters.reported === "compute"}
             onchange={(e) => setFilter("person", e.currentTarget.value === "everyone" ? "everyone" : "me")}
           >
             <option value="me">{m.personMe()}</option>
@@ -192,6 +195,22 @@
         >
           <option value="">{m.any()}</option>
           {#each SOURCES as s (s)}<option value={s}>{sourceWord(s)}</option>{/each}
+        </select>
+        <Icon name="cd" small />
+      </span>
+    </label>
+    <label class="k-filter">
+      <span>{m.filterReported()}</span>
+      <span class="k-select-wrap">
+        <select
+          class="k-select"
+          value={filters.reported}
+          onchange={(e) => setFilter("reported", REPORTERS.find((r) => r === e.currentTarget.value) ?? "")}
+        >
+          <option value="">{m.any()}</option>
+          {#each REPORTERS as r (r)}<option value={r}>
+              {r === "platform" ? m.byPlatform() : m.byCompute()}
+            </option>{/each}
         </select>
         <Icon name="cd" small />
       </span>

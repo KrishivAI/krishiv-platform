@@ -30,23 +30,26 @@ pub(crate) struct Holder {
 /// The relation of `name` in the schema, locked until the transaction ends.
 pub(crate) async fn holder(
     conn: &mut PgConnection,
+    writer: Writer,
     schema_id: Uuid,
     name: &str,
 ) -> Result<Option<Holder>, sqlx::Error> {
-    relation(conn, schema_id, name, true).await
+    relation(conn, writer, schema_id, name, true).await
 }
 
 /// The relation of `name` in the schema, not locked.
 pub(crate) async fn find(
     conn: &mut PgConnection,
+    writer: Writer,
     schema_id: Uuid,
     name: &str,
 ) -> Result<Option<Holder>, sqlx::Error> {
-    relation(conn, schema_id, name, false).await
+    relation(conn, writer, schema_id, name, false).await
 }
 
 async fn relation(
     conn: &mut PgConnection,
+    writer: Writer,
     schema_id: Uuid,
     name: &str,
     lock: bool,
@@ -55,15 +58,17 @@ async fn relation(
         return Ok(None);
     };
     let query = if lock {
-        "SELECT id, kind, name, owner_id, version FROM objects WHERE schema_id = $1 AND name_key = $2 \
-         AND ns_class = 'relation' AND deleted_at IS NULL AND state = 'live' FOR UPDATE"
+        "SELECT id, kind, name, owner_id, version FROM objects WHERE org_id = $3 AND workspace_id = $4 AND schema_id = $1 \
+         AND name_key = $2 AND ns_class = 'relation' AND deleted_at IS NULL AND state = 'live' FOR UPDATE"
     } else {
-        "SELECT id, kind, name, owner_id, version FROM objects WHERE schema_id = $1 AND name_key = $2 \
-         AND ns_class = 'relation' AND deleted_at IS NULL AND state = 'live'"
+        "SELECT id, kind, name, owner_id, version FROM objects WHERE org_id = $3 AND workspace_id = $4 AND schema_id = $1 \
+         AND name_key = $2 AND ns_class = 'relation' AND deleted_at IS NULL AND state = 'live'"
     };
     let row = sqlx::query(query)
         .bind(schema_id)
         .bind(&name.key)
+        .bind(writer.org_id)
+        .bind(writer.workspace_id)
         .fetch_optional(&mut *conn)
         .await?;
     row.map(|row| {
@@ -78,12 +83,24 @@ async fn relation(
     .transpose()
 }
 
-/// The statement that last created or replaced the metric view.
-pub(crate) async fn written_by(conn: &mut PgConnection, id: Uuid) -> Result<Uuid, sqlx::Error> {
-    sqlx::query_scalar("SELECT created_by_statement FROM metric_views WHERE object_id = $1")
-        .bind(id)
-        .fetch_one(conn)
-        .await
+/// Whether `statement` has created or replaced the metric view, last or
+/// before.
+pub(crate) async fn wrote(
+    conn: &mut PgConnection,
+    writer: Writer,
+    id: Uuid,
+    statement: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT created_by_statement = $2 OR $2 = ANY(earlier_statements) FROM metric_views \
+         WHERE org_id = $3 AND workspace_id = $4 AND object_id = $1",
+    )
+    .bind(id)
+    .bind(statement)
+    .bind(writer.org_id)
+    .bind(writer.workspace_id)
+    .fetch_one(conn)
+    .await
 }
 
 /// Inserts a metric view and answers its id.
@@ -151,13 +168,15 @@ pub(crate) async fn insert(
 /// the new version.
 pub(crate) async fn replace(
     conn: &mut PgConnection,
+    writer: Writer,
     id: Uuid,
     definition: &Definition,
 ) -> Result<i64, IcebergError> {
     sqlx::query(
         "UPDATE metric_views SET yaml = $2, spec_version = $3, source_type = $4, source_text = $5, source_ids = $6, \
          resolved_in = $7, parse_options = $8, fields = $9, schema_json = $10, properties = $11, \
-         created_by_statement = $12, updated_at = now() WHERE object_id = $1",
+         created_by_statement = $12, earlier_statements = (array_prepend(created_by_statement, earlier_statements))[1:100], \
+         updated_at = now() WHERE org_id = $13 AND workspace_id = $14 AND object_id = $1",
     )
     .bind(id)
     .bind(&definition.yaml)
@@ -171,14 +190,19 @@ pub(crate) async fn replace(
     .bind(&definition.schema_json)
     .bind(&definition.properties)
     .bind(definition.statement_id)
+    .bind(writer.org_id)
+    .bind(writer.workspace_id)
     .execute(&mut *conn)
     .await
     .map_err(stored)?;
     let version = sqlx::query_scalar(
-        "UPDATE objects SET comment = $2, updated_at = now(), version = version + 1 WHERE id = $1 RETURNING version",
+        "UPDATE objects SET comment = $2, updated_at = now(), version = version + 1 \
+         WHERE org_id = $3 AND workspace_id = $4 AND id = $1 RETURNING version",
     )
     .bind(id)
     .bind(&definition.comment)
+    .bind(writer.org_id)
+    .bind(writer.workspace_id)
     .fetch_one(&mut *conn)
     .await?;
     Ok(version)
@@ -198,15 +222,21 @@ fn stored(e: sqlx::Error) -> IcebergError {
 }
 
 /// What the load route answers.
-pub(crate) async fn load(conn: &mut PgConnection, id: Uuid) -> Result<Value, sqlx::Error> {
+pub(crate) async fn load(
+    conn: &mut PgConnection,
+    writer: Writer,
+    id: Uuid,
+) -> Result<Value, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT jsonb_build_object('id', o.id, 'version', o.version, 'yaml', m.yaml, 'spec_version', m.spec_version, \
          'source_type', m.source_type, 'source_text', m.source_text, 'resolved_in', m.resolved_in, \
          'parse_options', m.parse_options, 'schema_json', m.schema_json) \
          FROM objects o JOIN metric_views m ON m.org_id = o.org_id AND m.workspace_id = o.workspace_id \
-         AND m.object_id = o.id WHERE o.id = $1",
+         AND m.object_id = o.id WHERE o.org_id = $2 AND o.workspace_id = $3 AND o.id = $1",
     )
     .bind(id)
+    .bind(writer.org_id)
+    .bind(writer.workspace_id)
     .fetch_one(conn)
     .await
 }
@@ -220,11 +250,14 @@ pub(crate) async fn trash(
 ) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar(
         "UPDATE objects SET deleted_at = now(), deleted_by = $3, purge_after = now() + $2 * interval '1 microsecond', \
-         updated_at = now(), version = version + 1 WHERE id = $1 AND deleted_at IS NULL RETURNING version",
+         updated_at = now(), version = version + 1 \
+         WHERE org_id = $4 AND workspace_id = $5 AND id = $1 AND deleted_at IS NULL RETURNING version",
     )
     .bind(id)
     .bind(trash_micros)
     .bind(writer.principal)
+    .bind(writer.org_id)
+    .bind(writer.workspace_id)
     .fetch_one(conn)
     .await
 }

@@ -5,6 +5,7 @@ import { ME } from "./stubs";
 import { pageGates } from "./page-gates";
 
 pageGates([
+  { path: "/org", ready: "Overview", controls: 31 },
   { path: "/org/people", ready: "People", controls: 30 },
   { path: "/org/people/usr_01jde6x3rgf8xsrbaebxn7q35d", ready: "Priya Shah", longReady: "Priya Shah", controls: 21 },
   { path: "/org/teams", ready: "Teams", controls: 23 },
@@ -38,12 +39,13 @@ pageGates([
   { path: "/org/quotas", ready: "Quotas", controls: 18 },
   { path: "/org/flags", ready: "Feature flags", controls: 26 },
   { path: "/org/flags/new_editor", ready: "new_editor", longReady: "new_editor", controls: 23 },
-  { path: "/org/audit", ready: "Audit", controls: 30 },
+  { path: "/org/audit", ready: "Audit", controls: 32 },
   { path: "/org/system", ready: "System health", controls: 19 },
   { path: "/org/system/backups", ready: "Backups", controls: 29 },
-  // The Admin area for anyone but an organization administrator: no frame, one link home.
+  // The Admin area for anyone but an organization administrator: no frame, one link home. The query only keeps its
+  // test titles apart from the Overview's.
   {
-    path: "/org",
+    path: "/org?as=member",
     ready: "Not found",
     controls: 1,
     overrides: { "GET /api/v1/me": { json: { ...ME, organization_admin: false } } },

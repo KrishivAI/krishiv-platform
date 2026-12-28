@@ -5,11 +5,14 @@
 <script lang="ts">
   import { resolve } from "$app/paths";
   import { createQuery } from "@tanstack/svelte-query";
+  import { severalWorkspaces } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/serviceprincipals.ts";
   import { roleWord } from "#lib/access/model.ts";
   import { servicePrincipalRolesQuery } from "#lib/serviceprincipals/roles.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+
+  const several = $derived(severalWorkspaces() === true);
 
   let { id, name }: { id: string; name: string } = $props();
   const roles = createQuery(() => servicePrincipalRolesQuery(id));
@@ -24,13 +27,19 @@
       <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.accessLabel({ name })}>
         <table class="k-grid">
           <thead>
-            <tr><th scope="col">{m.accessWorkspace()}</th><th scope="col">{m.accessRole()}</th></tr>
+            <tr>
+              {#if several}<th scope="col">{m.accessWorkspace()}</th>{/if}<th scope="col">{m.accessRole()}</th>
+            </tr>
           </thead>
           <tbody>
             {#each roles.data as r (r.workspace.id)}
+              {@const to = resolve("/(app)/w/[ws]/access", { ws: r.workspace.name })}
+              {@const held = r.roles.map(roleWord).join(", ")}
               <tr>
-                <td><a href={resolve("/(app)/w/[ws]/access", { ws: r.workspace.name })}>{r.workspace.name}</a></td>
-                <td>{r.roles.map(roleWord).join(", ")}</td>
+                {#if several}<td><a href={to}>{r.workspace.name}</a></td>{/if}
+                <td>
+                  {#if several}{held}{:else}<a href={to}>{held}</a>{/if}
+                </td>
               </tr>
             {/each}
           </tbody>

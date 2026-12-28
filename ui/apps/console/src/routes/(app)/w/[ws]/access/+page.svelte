@@ -105,7 +105,7 @@
       entry="access"
       current={tab}
       {title}
-      lead={tab === "requests" ? rq.listIntro({ ws }) : m.intro({ ws })}
+      lead={tab === "requests" ? rq.listIntro() : m.intro()}
       help={tab === "requests" ? undefined : m.rules()}
       counts={{ people: count("people"), groups: count("groups"), requests: open }}
     />

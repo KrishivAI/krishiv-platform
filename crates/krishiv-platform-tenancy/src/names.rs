@@ -30,7 +30,7 @@ pub fn workspace_name_key(name: &str, catalog: &dyn CatalogNames) -> Result<Stri
 #[cfg(test)]
 mod tests {
     use super::*;
-    use krishiv_platform_api::catalog_names::{NamedFuture, WorkspaceNamed};
+    use krishiv_platform_api::catalog_names::{NamedFuture, WorkspaceMade, WorkspaceNamed};
     use krishiv_platform_types::SupportId;
     use krishiv_platform_types::names::NAME_RESERVED;
 
@@ -46,6 +46,14 @@ mod tests {
             &'a self,
             _conn: &'a mut sqlx::PgConnection,
             _named: WorkspaceNamed<'a>,
+        ) -> NamedFuture<'a> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn made<'a>(
+            &'a self,
+            _conn: &'a mut sqlx::PgConnection,
+            _made: WorkspaceMade<'a>,
         ) -> NamedFuture<'a> {
             Box::pin(async { Ok(()) })
         }

@@ -51,6 +51,16 @@ test.describe("the Query page", () => {
     await expect(panel.getByText("Why can't I?")).toHaveCount(0);
   });
 
+  test("a query its compute reported is marked, and says why its text is missing", async ({ page }) => {
+    await open(page, "/w/acme/queries/q_7f3a91", {
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_7f3a91": {
+        json: { ...QUERY_RECORD, reported_by: "compute", statement_hidden: true, statement_text: null },
+      },
+    });
+    await expect(page.getByText("Reported by the compute", { exact: true })).toBeVisible();
+    await expect(page.getByText("Only people who can manage the compute see its text.")).toBeVisible();
+  });
+
   test("an id the person may not see is one not-found page", async ({ page }) => {
     await open(page, "/w/acme/queries/q_nope");
     await expect(page.getByRole("heading", { level: 1, name: "No such query" })).toBeVisible();

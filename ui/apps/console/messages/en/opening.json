@@ -5,6 +5,7 @@
   "noWorkspaceAdminBody": "This organization has no workspace yet. Create the first one on the Workspaces page.",
   "openWorkspaces": "Open Workspaces",
   "creatingTitle": "{name} is still being created",
+  "creatingOnlyTitle": "The workspace is still being created",
   "creatingBody": "This page opens it when it is ready, usually within a few minutes.",
   "creatingStuck": "If it takes longer, start the creation again.",
   "createAgain": "Start again",

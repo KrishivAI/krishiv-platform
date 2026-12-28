@@ -1,0 +1,1 @@
+- Added: `platformd` removes the old versions of a versioned volume's files once a day: those past the newest 30 of a file or replaced more than 30 days ago. A deleted file's last version stays 30 days.

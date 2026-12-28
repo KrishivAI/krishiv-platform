@@ -91,5 +91,5 @@
   busy={save.isPending}
   onconfirm={() => set(false)}
 >
-  <p>{m.setConfirmBody({ ws })}</p>
+  <p>{m.setConfirmBody()}</p>
 </Confirm>

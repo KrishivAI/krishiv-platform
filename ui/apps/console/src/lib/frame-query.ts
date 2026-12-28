@@ -116,6 +116,7 @@ export const frameKeys = {
   usableComputes: (ws: string) => ["w", ws, "compute", "usable"] as const,
   compute: (ws: string, c: string) => ["w", ws, "compute", "one", c] as const,
   computeSessions: (ws: string, c: string) => ["w", ws, "compute", "one", c, "sessions"] as const,
+  computeReports: (ws: string, c: string) => ["w", ws, "compute", "one", c, "report-tokens"] as const,
   computeEvents: (ws: string, c: string) => ["w", ws, "compute", "one", c, "events"] as const,
   computeWorkload: (ws: string, c: string) => ["w", ws, "compute", "one", c, "workload"] as const,
   computeCapabilities: (ws: string, c: string) => ["w", ws, "compute", "one", c, "capabilities"] as const,

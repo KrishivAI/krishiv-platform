@@ -26,7 +26,7 @@
 {#if shareable}
   <button
     type="button"
-    class="k-btn k-btn--sm sqlx-share"
+    class="k-btn k-btn--sm sqlx-sharerows"
     aria-haspopup="dialog"
     bind:this={shareButton}
     onclick={() => (sharing = { statement, columns })}

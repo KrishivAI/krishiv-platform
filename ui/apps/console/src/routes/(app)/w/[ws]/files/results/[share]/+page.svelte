@@ -10,6 +10,7 @@
   import { nameOf } from "#lib/access/name.ts";
   import { numberText } from "#lib/alerts/text.ts";
   import { ApiError } from "#lib/api/client.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/resultshare.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
@@ -38,7 +39,7 @@
   const grid = () => import("#lib/share/SharedRows.svelte");
 </script>
 
-<svelte:head><title>{title} · {ws} · {f.productName()}</title></svelte:head>
+<svelte:head><title>{title} · {inWorkspace(ws)}{f.productName()}</title></svelte:head>
 
 <div class="k-page">
   {#if one.isPending}

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! Zero-copy branches (C2): what is not tested yet of the journeys and the done criterion. Each test is ignored and fails
+//! Zero-copy branches (C2): what is not tested yet of the journeys. Each test is ignored and fails
 //! with what is missing when it is run. The rest is in `iceberg_routes/branch_warehouse.rs` (the warehouse and the
 //! journey J14), `iceberg_commit.rs` (the cut and the pins) and `platformd/tests/branch_routes.rs` (the API and the
 //! sweep).
@@ -11,14 +11,6 @@ type Outcome = Result<(), Box<dyn Error>>;
 
 fn not_built(what: &str) -> Outcome {
     Err(format!("C2 not built yet: {what}").into())
-}
-
-/// Done criterion: `POST /api/v1/w/{ws}/branches` on a workspace whose sample table is several
-/// GB answers `201` in under 5 s, and writes no object (the store's object count before and after is equal).
-#[test]
-#[ignore = "C2 draft: measured on a server, not here"]
-fn done_branch_create_under_5_s_on_a_multi_gb_table() -> Outcome {
-    not_built("the measurement on a table of several GB")
 }
 
 /// J-DEV step "`krishiv dev` on a zero-copy branch of a multi-GB sample table": a workspace branch made by the CLI's

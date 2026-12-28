@@ -5,7 +5,7 @@
 import { api, body } from "#lib/api/client.ts";
 import { paramsOf, type AuditEntry, type AuditFilters, type AuditPage } from "./model.ts";
 
-/** Reads one page of a trail: a workspace's, or the organization's. */
+/** Reads one page of a trail: a workspace's, the organization's, or the installation's. */
 export type ReadPage = (query: ReturnType<typeof paramsOf>, page_token: string | undefined) => Promise<AuditPage>;
 
 /** Reads one record of a trail by its id. */
@@ -32,6 +32,10 @@ export const workspacePage =
 export const orgPage: ReadPage = async (query, page_token) =>
   body(await api.GET("/api/v1/org/audit", { params: { query: { ...query, page_token } } }));
 
+/** The records of no organization, for the admins of a self-hosted install. */
+export const installationPage: ReadPage = async (query, page_token) =>
+  body(await api.GET("/api/v1/org/system/audit", { params: { query: { ...query, page_token } } }));
+
 export const workspaceRecord =
   (ws: string): ReadRecord =>
   async (record) =>
@@ -40,9 +44,13 @@ export const workspaceRecord =
 export const orgRecord: ReadRecord = async (record) =>
   body(await api.GET("/api/v1/org/audit/{record}", { params: { path: { record } } }));
 
+export const installationRecord: ReadRecord = async (record) =>
+  body(await api.GET("/api/v1/org/system/audit/{record}", { params: { path: { record } } }));
+
 // The keys are here and not with the others in `query.ts`: no event refreshes them, so the frame need not load them.
 // They are outside the workspace's root: a reload or a rename reads everything under that root again, and each read of
-// other people's records leaves an audit record. `scope` is the workspace, or "/org" (no workspace can have that name).
+// other people's records leaves an audit record. `scope` is the workspace, "/org" or "/install" (no workspace can have
+// those names).
 
 /** `reads` counts the presses of Read again: each one is a read of its own. */
 export const trailQuery = (scope: string, read: ReadPage, f: AuditFilters, asOf: number, reads: number) => ({

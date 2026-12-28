@@ -89,7 +89,7 @@
   "setTurnOff": "[Šwîtçh öff ··]",
   "setTurnOn": "[Šwîtçh öñ ··]",
   "setConfirm": "[Šwîtçh öff réšült šhárîñg? ·········]",
-  "setConfirmBody": "[Évérý réšült šháré îñ {ws} éñdš ñöw. Thîš çáññöt bé üñdöñé. ······················]",
+  "setConfirmBody": "[Évérý réšült šháré îñ thîš wörkšpáçé éñdš ñöw. Thîš çáññöt bé üñdöñé. ··························]",
   "setStale": "[Šömébödý élšé çháñgéd thîš šéttîñg. Ît ñöw šhöwš thé çürréñt válüé. ·························]",
   "setFailed": "[Thé šéttîñg wáš ñöt çháñgéd: {reason} ·············]"
 }

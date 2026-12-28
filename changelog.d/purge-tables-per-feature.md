@@ -1,0 +1,1 @@
+- Internal: the workspace purge lists its tables in one file per feature under `purge/`, so features stop editing one list.

@@ -1,6 +1,6 @@
 {
   "title": "Settings",
-  "lead": "How {ws} works for everyone in it.",
+  "lead": "How this workspace works for everyone in it.",
   "help": "Only workspace admins see this page. A change applies to everyone in the workspace.",
   "openSecrets": "Secrets",
   "openTags": "Tags",

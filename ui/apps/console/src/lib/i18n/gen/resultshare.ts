@@ -96,6 +96,6 @@ export const setOff = (): string => msg("resultshare", "setOff", "Off");
 export const setTurnOff = (): string => msg("resultshare", "setTurnOff", "Switch off");
 export const setTurnOn = (): string => msg("resultshare", "setTurnOn", "Switch on");
 export const setConfirm = (): string => msg("resultshare", "setConfirm", "Switch off result sharing?");
-export const setConfirmBody = (values: { ws: string | number }): string => msg("resultshare", "setConfirmBody", "Every result share in {ws} ends now. This cannot be undone.", values);
+export const setConfirmBody = (): string => msg("resultshare", "setConfirmBody", "Every result share in this workspace ends now. This cannot be undone.");
 export const setStale = (): string => msg("resultshare", "setStale", "Somebody else changed this setting. It now shows the current value.");
 export const setFailed = (values: { reason: string | number }): string => msg("resultshare", "setFailed", "The setting was not changed: {reason}", values);

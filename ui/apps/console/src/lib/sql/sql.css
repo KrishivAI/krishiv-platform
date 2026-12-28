@@ -291,6 +291,7 @@
 /* Result tabs: a tablist over the result, the gallery's underline tab. */
 .sqlx-tabs {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-end;
   gap: 12px;
   padding: 0 16px;
@@ -401,14 +402,11 @@
 }
 
 /* "Share results", at the end of the row of result tabs. */
-.sqlx-share {
+.sqlx-sharerows {
   margin-inline-start: auto;
   margin-block-end: var(--space-1);
 }
 /* Its dialog did not load: said on a line below the tabs. */
-.sqlx-tabs:has(> .k-not-loaded) {
-  flex-wrap: wrap;
-}
 .sqlx-tabs > .k-not-loaded {
   flex: 1 0 100%;
 }

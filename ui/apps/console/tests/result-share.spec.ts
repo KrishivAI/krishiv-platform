@@ -306,7 +306,7 @@ test("switching result sharing off asks first; switching it on does not", async 
   });
   await panel.getByRole("button", { name: "Switch off" }).click();
   const confirm = page.getByRole("dialog", { name: "Switch off result sharing?" });
-  await expect(confirm).toContainText("Every result share in acme ends now.");
+  await expect(confirm).toContainText("Every result share in this workspace ends now.");
   expect(calls(stubs, "PUT", SETTING)).toHaveLength(0);
   await confirm.getByRole("button", { name: "Switch off" }).click();
   await panel.getByRole("button", { name: "Switch on" }).click();

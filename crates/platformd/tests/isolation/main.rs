@@ -22,6 +22,7 @@ use std::sync::Arc;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
+use krishiv_platform_access::access_request_routes::mount_access_requests;
 use krishiv_platform_access::cache::Cache;
 use krishiv_platform_access::capabilities::{Capabilities, mount_capabilities};
 use krishiv_platform_access::certification_routes::{CertificationRoutes, mount_certifications};
@@ -61,11 +62,12 @@ use krishiv_platform_catalog::storage::locations::mount_external_locations;
 use krishiv_platform_cost::budgets::Budgets;
 use krishiv_platform_cost::watch::Sizes;
 use krishiv_platform_identity::authn::authenticate;
+use krishiv_platform_identity::org::Edition;
 use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_identity::token::{Expiry, NewRow};
 use krishiv_platform_identity::{
     TokenKind, TokenScope, agent_limits, agent_routes, device, mcp_sign_in, oidc_provider_routes,
-    own, people_routes, routes, service_principal_routes, team_routes, token,
+    overview, own, people_routes, routes, service_principal_routes, team_routes, token,
     workspace_member_routes,
 };
 use krishiv_platform_jobs::jobs::Jobs;
@@ -74,7 +76,7 @@ use krishiv_platform_projects::room::Limits;
 use krishiv_platform_projects::routes::{Projects, mount_projects, project_entries};
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_telemetry::metrics::Metrics;
-use krishiv_platform_testkit::TestDb;
+use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{
     OperationId, OrgId, PersonId, PlatformId, ServicePrincipalId, TeamId, TokenId, WorkspaceId,
@@ -195,6 +197,7 @@ fn served() -> Vec<&'static RouteEntry> {
     let mut entries = frame_entries();
     entries.extend(routes::entries());
     entries.extend(own::entries());
+    entries.extend(overview::entries());
     entries.extend(oidc_provider_routes::entries());
     entries.extend(people_routes::entries());
     entries.extend(team_routes::entries());
@@ -223,6 +226,9 @@ fn public_gets() -> Vec<&'static RouteEntry> {
 /// Where the registered MCP clients are answered.
 const CLIENT_REDIRECT: &str = "http://127.0.0.1/callback";
 
+/// The time the cost routes read. The seeded hours are of this day, so a month that ends during the run changes nothing.
+const COST_NOW: &str = "2026-12-15T12:00:00Z";
+
 /// One organization of the test: a workspace, an admin (workspace admin and organization admin), a team the admin
 /// is in, a service principal that is a member, a session of the admin, and the admin's token.
 struct Side {
@@ -243,7 +249,8 @@ struct Side {
     /// A branch of that table.
     branch: Uuid,
     /// The side's own number, which its answers without an id are told by: the data files of the table's commit and
-    /// the days its workspace keeps snapshots. The table keeps them one day more.
+    /// the days its workspace keeps snapshots. The table keeps them one day more. Its workspace ran as many hours
+    /// today.
     figure: i64,
     /// A connection of the workspace, and a replication slot watched on it.
     connection: Uuid,
@@ -492,6 +499,12 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
              VALUES ($1, $2, $4, 'dev', 'dev', 'table', $5, $3, now() + interval '1 day')",
             vec![branch, table],
         ),
+        // So `GET .../access-requests` has a row of its own to show.
+        (
+            "INSERT INTO access_requests (org_id, workspace_id, id, requester_id, object_type, object_id, verbs) \
+             VALUES ($1, $2, gen_random_uuid(), $3, 'table', $4::text, '{SELECT}')",
+            vec![table],
+        ),
         (
             "INSERT INTO connections (org_id, workspace_id, id, name, name_key, kind, options, owner_id, \
                                       database_identity, created_by) \
@@ -560,6 +573,17 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
     .bind(table)
     .execute(&mut *tx)
     .await?;
+    sqlx::query(
+        "INSERT INTO usage_day_sums (org_id, workspace_id, dimension, value, day, compute_size, size_cores, \
+                                     quantity_us, final_us) \
+         VALUES ($1, $2, 'workspace', '', ($4::timestamptz AT TIME ZONE 'UTC')::date, 'small', 4, $3, $3)",
+    )
+    .bind(org)
+    .bind(ws)
+    .bind(figure * 3_600_000_000)
+    .bind(COST_NOW)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     // A live session of the admin, so `GET /api/v1/me/sessions` has a row of its own to show.
     exec(
@@ -577,6 +601,15 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         org,
         None,
         "INSERT INTO credentials (org_id, id, principal_id, kind, secret) VALUES ($1, $2, $3, 'password', '\\x00')",
+        &[org, credential, admin],
+    )
+    .await?;
+    exec(
+        db,
+        org,
+        None,
+        "INSERT INTO notices (org_id, id, principal_id, kind, subject_kind, subject_id) \
+         VALUES ($1, gen_random_uuid(), $3, 'credential.enrolled', 'credential', $2::uuid::text)",
         &[org, credential, admin],
     )
     .await?;
@@ -714,6 +747,14 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
     let router = team_routes::mount(router)?;
     let router = service_principal_routes::mount(router)?;
     let router = agent_limits::mount(agent_routes::mount(router)?)?;
+    let router = overview::mount(
+        router,
+        overview::Install {
+            edition: Edition::Open,
+            version: "0.2.0".to_owned(),
+            health: None,
+        },
+    )?;
     let router = workspace_member_routes::mount(router)?;
     let grants = with_storage(with_connections(with_catalog_objects(GrantRoutes::new(
         db.store.clone(),
@@ -723,6 +764,7 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
         &grants,
     )?;
     let router = mount_roles(router, &RoleRoutes::new(db.store.clone()))?;
+    let router = mount_access_requests(router, &grants)?;
     let router = mount_tags(router, &TagRoutes::new(db.store.clone()))?;
     let router = mount_tag_assignments(
         router,
@@ -748,11 +790,12 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
     let router = mount_usage(router, &usage)?;
     let budgets = Budgets::new(
         db.store.clone(),
-        Arc::new(SystemClock),
+        Arc::new(ManualClock::at(COST_NOW.parse()?)),
         Arc::new(RoleCheck::new(db.store.clone())),
         Sizes {
             cores: [("small".to_owned(), 4)].into(),
-            rates: [].into(),
+            // One unit an hour: a side's cost is the hours it is seeded with.
+            rates: [("small".to_owned(), 1)].into(),
         },
     );
     let router = krishiv_platform_cost::mount(router, &budgets)?;
@@ -999,6 +1042,7 @@ fn assert_own_figures(path: &str, answer: &Value, me: &Side, other: &Side, what:
             ]
         }
         "/api/v1/w/{ws}/tables/{id}/health" => vec![(&answer["data_files"], me.figure)],
+        "/api/v1/w/{ws}/usage/forecast" => vec![(&answer["spent"], me.figure)],
         _ => Vec::new(),
     };
     for (number, own) in shown {
@@ -1111,8 +1155,8 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
             }
         }
     }
-    assert_eq!(tested, 24, "the workspace GETs served");
-    assert_eq!(figures, 3, "the workspace GETs of figures served");
+    assert_eq!(tested, 25, "the workspace GETs served");
+    assert_eq!(figures, 4, "the workspace GETs of figures served");
     // The other side's workspace as the object of the caller's own workspace's grants is an absent object.
     let absent_object = format!("?object=workspace/{absent}");
     for (me, other) in w.pairs() {
@@ -1278,7 +1322,7 @@ async fn org_and_own_lists_show_nothing_of_the_other_organization() -> TestResul
             }
         }
     }
-    assert_eq!(tested, 13, "the organization and own GETs served");
+    assert_eq!(tested, 15, "the organization and own GETs served");
     for (me, other) in w.pairs() {
         // The other side's team, by id, in the organization's grants.
         let theirs = format!(

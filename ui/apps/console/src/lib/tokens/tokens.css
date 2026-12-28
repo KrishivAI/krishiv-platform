@@ -16,7 +16,8 @@
   align-items: center;
   gap: var(--space-1);
 }
-.t-head h2 {
+.t-head h2,
+.t-head h3 {
   font: var(--t-section);
 }
 .t-secret .stack {

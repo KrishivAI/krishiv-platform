@@ -12,7 +12,7 @@ export const addTitle = (): string => msg("share", "addTitle", "Add people");
 export const addLabel = (): string => msg("share", "addLabel", "Person, team, service principal or agent");
 export const addHelp = (): string => msg("share", "addHelp", "Type the start of a name or address.");
 export const addChoices = (): string => msg("share", "addChoices", "Choose who to share with");
-export const addNone = (values: { ws: string | number }): string => msg("share", "addNone", "No one in {ws} matches.", values);
+export const addNone = (): string => msg("share", "addNone", "No one in this workspace matches.");
 export const addPeoplePage = (): string => msg("share", "addPeoplePage", "Add people on the Access page");
 export const addMore = (): string => msg("share", "addMore", "Showing the first 20 matches. Keep typing to narrow the list.");
 export const addHas = (): string => msg("share", "addHas", "already has access");
@@ -44,6 +44,7 @@ export const until = (values: { when: string | number }): string => msg("share",
 export const creates = (values: { kinds: string | number }): string => msg("share", "creates", "may create: {kinds}", values);
 export const otherAccess = (): string => msg("share", "otherAccess", "Access from elsewhere");
 export const fromParent = (values: { parent: string | number }): string => msg("share", "fromParent", "from {parent}", values);
+export const fromOnlyWorkspace = (): string => msg("share", "fromOnlyWorkspace", "from the workspace");
 export const fromRole = (values: { role: string | number }): string => msg("share", "fromRole", "as {role} of the workspace", values);
 export const fromOther = (): string => msg("share", "fromOther", "from elsewhere");
 export const selfTitle = (): string => msg("share", "selfTitle", "Change your own access?");

@@ -41,14 +41,14 @@ const EXPLAIN_API = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access:explain";
 const GRANTS_API = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants";
 const MEMBERS_API = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/members";
 const tab = (page: Page, name: string) => page.getByRole("navigation", { name: "Access" }).getByRole("link", { name });
-const members = (page: Page) => page.getByRole("region", { name: "Members of acme" });
-const groups = (page: Page) => page.getByRole("region", { name: "Groups of acme" });
+const members = (page: Page) => page.getByRole("region", { name: "Members of this workspace" });
+const groups = (page: Page) => page.getByRole("region", { name: "Groups of this workspace" });
 const giveDialog = (page: Page) => page.getByRole("dialog", { name: /^Give access to/ });
 const addDialog = (page: Page) => page.getByRole("dialog", { name: "Add people" });
 /** Opens a member's menu and asks to remove them. */
 async function askRemove(page: Page, name: string) {
   await page.getByRole("button", { name: `More actions: ${name}` }).click();
-  await page.getByRole("menuitem", { name: "Remove from acme" }).click();
+  await page.getByRole("menuitem", { name: "Remove from this workspace" }).click();
 }
 
 test("People and Groups list who is in the workspace with their role, and an organization admin read-only", async ({
@@ -683,6 +683,8 @@ test("people added to acme from People show here when the page is next open, wit
   const before = reads();
   await page.getByRole("button", { name: "Signed in as Asha Rao. Profile and sign out" }).click();
   await page.getByRole("menuitem", { name: "Admin" }).click();
+  await expect(page).toHaveURL(/\/org$/);
+  await page.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "People", exact: true }).click();
   await expect(page).toHaveURL(/\/org\/people$/);
   await page.getByRole("button", { name: "Invite", exact: true }).click();
   await page.getByLabel("People, one per line").fill("ana@example.com");
@@ -698,6 +700,8 @@ test("people added to acme from People show here when the page is next open, wit
   overrides["GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/members"] = {
     json: { ...WS_MEMBERS, items: [...WS_MEMBERS.items, row] },
   };
+  await page.goBack();
+  await expect(page).toHaveURL(/\/org$/);
   await page.goBack();
   await expect(page).toHaveURL(/\/w\/acme\/access$/);
   await expect.poll(reads).toBeGreaterThan(before);

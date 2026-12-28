@@ -89,7 +89,7 @@
   "setTurnOff": "Switch off",
   "setTurnOn": "Switch on",
   "setConfirm": "Switch off result sharing?",
-  "setConfirmBody": "Every result share in {ws} ends now. This cannot be undone.",
+  "setConfirmBody": "Every result share in this workspace ends now. This cannot be undone.",
   "setStale": "Somebody else changed this setting. It now shows the current value.",
   "setFailed": "The setting was not changed: {reason}"
 }
