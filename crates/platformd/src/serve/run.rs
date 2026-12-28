@@ -19,6 +19,7 @@ use krishiv_platform_cost::watch::{BudgetWatch, Sizes};
 use krishiv_platform_identity::agent_sweep::{Held, removal_work};
 use krishiv_platform_identity::authority::StatementsCertificate;
 use krishiv_platform_records::diagnoses::Diagnoses;
+use krishiv_platform_records::digests::AuditDigests;
 use krishiv_platform_records::expire::UsageExpire;
 use krishiv_platform_records::hours::UsageSplit;
 use krishiv_platform_records::late::UsageLate;
@@ -134,6 +135,7 @@ impl Started {
                 Arc::new(UsageSplit::new(self.store.clone(), size_cores())) as _,
                 Arc::new(UsageLate::new(self.store.clone(), counters.clone())) as _,
                 Arc::new(UsageExpire::default()) as _,
+                Arc::new(AuditDigests::new(self.store.clone())) as _,
                 Arc::new(BudgetWatch::new(
                     self.store.clone(),
                     Sizes {

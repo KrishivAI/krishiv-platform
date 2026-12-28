@@ -43,13 +43,6 @@ function sources(): { file: string; text: string }[] {
 const WAITING: Record<string, readonly string[]> = {
   // Replay from a task: `jobs/served.ts` keeps its button off the run page.
   "JB-2 replay": ["POST /w/{}/runs/{}:replay"],
-  // Access requests: `requests/served.ts` keeps the form off refused pages, and the link to the list off the shares.
-  "ACC-S": [
-    "GET /w/{}/access-requests",
-    "POST /w/{}/access-requests",
-    "POST /w/{}/access-requests/{}:approve",
-    "POST /w/{}/access-requests/{}:decline",
-  ],
   // My files. The SQL editor asks once, takes the 404 as "no files here" and keeps the text in the page.
   "DI1-b1b": ["POST /w/{}/tickets"],
   // What a connection's test found, its sessions, and the foreign catalogs of outside databases.
@@ -156,7 +149,9 @@ describe("the routes the console calls", () => {
   });
 
   it("link to the access requests exactly when the server answers all of them", () => {
-    expect(ACCESS_REQUESTS_SERVED).toBe(WAITING["ACC-S"]?.every((c) => served.has(c)) ?? true);
+    const routes = [...called.keys()].filter((c) => c.includes("/access-requests"));
+    expect(routes.length).toBe(4);
+    expect(ACCESS_REQUESTS_SERVED).toBe(routes.every((c) => served.has(c)));
   });
 
   it("open Backfill on a job exactly when the server answers all of it", () => {

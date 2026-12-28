@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- The Requests tab of the Access page: who asks for access to what the caller manages, to approve or to decline, and
+<!-- The Access requests tab of the Access page: who asks for access to what the caller manages, to approve or to decline, and
      the caller's own requests with their state. The server answers both in one list, newest first. An answered row
      stays with its result until the list is read again, and a request that came later waits behind a button, so no row
      moves under the pointer. -->
@@ -75,7 +75,8 @@
         (r) => !isNewer(r, upTo) && (open.includes(r) || said(r) !== undefined || refusal(r) !== undefined),
       ),
       ...gone,
-    ].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)),
+      // Ties go by id: a row that changes places loses the focus.
+    ].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || a.id.localeCompare(b.id)),
   );
   const later = $derived(open.filter((r) => isNewer(r, upTo)));
   // Nothing is on screen that could move: the first read, or a request that comes to an empty list.
@@ -351,6 +352,10 @@
   .wants,
   .because {
     overflow-wrap: anywhere;
+  }
+  /* Each part wraps as a block of its own: a long one never runs over the next. */
+  .wants > :is(span, a, b) {
+    display: inline-block;
   }
   .object {
     font-weight: 600;

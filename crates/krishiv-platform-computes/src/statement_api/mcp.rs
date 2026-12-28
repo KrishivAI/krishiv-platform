@@ -28,6 +28,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, sleep, sleep_until, timeout, timeout_at};
 use uuid::Uuid;
 
+use krishiv_platform_api::{TraceContext, trace};
 use krishiv_platform_engine_client::flight::Named;
 use krishiv_platform_engine_client::{Parameters, SessionMode};
 use krishiv_platform_types::log::Cause;
@@ -232,6 +233,7 @@ pub async fn run_read_only(
         id: Uuid::now_v7(),
         session_id: Uuid::now_v7(),
         operation_id: Uuid::now_v7(),
+        trace: trace::current(),
         statement,
     };
     tokio::spawn(work.drive(answer));
@@ -261,6 +263,8 @@ struct Work {
     id: Uuid,
     session_id: Uuid,
     operation_id: Uuid,
+    /// The trace of the tool call, taken before the task leaves its request.
+    trace: Option<TraceContext>,
 }
 
 impl Work {
@@ -315,6 +319,7 @@ impl Work {
             catalog,
             schema,
             parameters: Parameters::default(),
+            trace: self.trace,
         };
         let mut submit = self.api.engine.submit(&submission);
         let submitted = tokio::select! {

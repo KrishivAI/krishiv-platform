@@ -7,6 +7,7 @@
 //! by its entry here.
 
 mod common;
+mod notice_routes;
 
 pub mod accept;
 pub mod agent;
@@ -38,6 +39,7 @@ pub mod oidc_sign_in;
 pub mod opaque;
 pub mod org;
 pub mod org_setting_routes;
+pub mod overview;
 pub mod own;
 pub mod passkey_routes;
 pub mod password_change;

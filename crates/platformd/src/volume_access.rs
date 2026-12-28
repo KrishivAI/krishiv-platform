@@ -34,6 +34,7 @@ use krishiv_platform_access::check::{
 };
 use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_access::decision::{Kind, Node, folder_nodes};
+use krishiv_platform_access::grant_routes::GrantRoutes;
 use krishiv_platform_api::access::{AccessCheck, CheckFuture, HoldsCheck, HoldsFuture};
 use krishiv_platform_api::{Caller, RouteEntry};
 use krishiv_platform_catalog::volumes::files::{VolumeAt, granted_folders, volume_at};
@@ -46,6 +47,7 @@ use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_types::{ApiError, ErrorCode, PlatformId as _, VolumeId, WorkspaceId};
 use uuid::Uuid;
 
+use crate::catalog_objects::with_catalog_objects;
 use crate::connection_access::ConnectionResolver;
 use crate::storage_access::{CredentialResolver, LocationResolver};
 
@@ -78,7 +80,8 @@ impl PublicCheck {
             objects: volume_check(store)
                 .with(CONNECTION, Arc::new(ConnectionResolver))
                 .with(CREDENTIAL, Arc::new(CredentialResolver))
-                .with(LOCATION, Arc::new(LocationResolver)),
+                .with(LOCATION, Arc::new(LocationResolver))
+                .with_requests(with_catalog_objects(GrantRoutes::new(store.clone()))),
             roles: RoleCheck::new(store.clone()),
         }
     }

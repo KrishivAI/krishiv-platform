@@ -104,7 +104,8 @@ async fn walk(run: &mut Run<'_>, home: &str) -> TestResult {
         with("", json!({"compute": "etl", "text": "SELECT 1"})),
     )
     .await?;
-    let statement = json!({"compute": "bi", "text": "SELECT 1"});
+    // No engine runs it here, so a wait for its end would only take its 10 seconds.
+    let statement = json!({"compute": "bi", "text": "SELECT 1", "wait_timeout": 0});
     let statement = run.made("run_statement", with("", statement)).await?;
     run.made("cancel_statement", to(&text(&statement, "id")?))
         .await?;

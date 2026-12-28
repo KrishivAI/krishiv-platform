@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- The top of the Shared page: one title and a tab for each list, with a link to the Requests tab of the Access page.
+<!-- The top of the Shared page: one title and a tab for each list, with a link to the Access requests tab of the Access page.
      Each list keeps its own address, so links to one still work. What the open list holds is in the help beside the
      title. -->
 <script lang="ts">

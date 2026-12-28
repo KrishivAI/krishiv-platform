@@ -8,7 +8,7 @@ use krishiv_platform_api::system_health::system_health_entries;
 use krishiv_platform_api::{ApiRouter, RouteEntry};
 use krishiv_platform_projects::routes::project_entries;
 use krishiv_platform_records::alert_routes::alert_rule_entries;
-use krishiv_platform_records::audit::audit_entries;
+use krishiv_platform_records::audit::{audit_entries, install_audit_entries};
 use krishiv_platform_records::lineage_graph::lineage_entries;
 use krishiv_platform_records::queries::query_entries;
 use krishiv_platform_records::rule_coverage::rule_coverage_entries;
@@ -73,6 +73,7 @@ pub(super) fn identity_entries() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_identity::team_routes::entries());
     entries.extend(krishiv_platform_identity::workspace_member_routes::entries());
     entries.extend(krishiv_platform_identity::people_routes::entries());
+    entries.extend(krishiv_platform_identity::overview::entries());
     entries.extend(krishiv_platform_identity::passkey_routes::entries());
     entries.extend(krishiv_platform_identity::recovery_routes::entries());
     entries.extend(krishiv_platform_identity::totp_routes::entries());
@@ -118,11 +119,12 @@ pub fn public_entries_with(ext: &Extensions) -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_notebooks::routes::entries());
     entries.extend(webhook_routes::entries());
     entries.extend(flag_routes::entries());
-    // Self-hosted only: the open edition's binary is the one that mounts it.
+    // Self-hosted only: the open edition's binary is the one that mounts them.
     entries.extend(system_health_entries());
     entries.extend(backup_routes::entries());
     entries.extend(krishiv_platform_jobs::entries());
     entries.extend(krishiv_platform_pipelines::entries());
     entries.extend(project_entries());
+    entries.extend(install_audit_entries());
     entries
 }
