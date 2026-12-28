@@ -6123,7 +6123,7 @@ export interface components {
             /** @description Its name, 1 to 128 characters, once in the workspace. */
             name: string;
             /**
-             * @description What it does when it is used up. A budget of a tag can only alert.
+             * @description What it does when it is used up. A budget of a tag or a team can only alert.
              * @enum {string}
              */
             on_exceeded?: "alert" | "cancel_queries";
@@ -6162,7 +6162,7 @@ export interface components {
             /** @description Its name. */
             name?: string;
             /**
-             * @description What it does when it is used up. A budget of a tag can only alert.
+             * @description What it does when it is used up. A budget of a tag or a team can only alert.
              * @enum {string}
              */
             on_exceeded?: "alert" | "cancel_queries";

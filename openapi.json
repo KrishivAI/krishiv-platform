@@ -2412,7 +2412,7 @@
             "type": "string"
           },
           "on_exceeded": {
-            "description": "What it does when it is used up. A budget of a tag can only alert.",
+            "description": "What it does when it is used up. A budget of a tag or a team can only alert.",
             "enum": [
               "alert",
               "cancel_queries"
@@ -2511,7 +2511,7 @@
             "type": "string"
           },
           "on_exceeded": {
-            "description": "What it does when it is used up. A budget of a tag can only alert.",
+            "description": "What it does when it is used up. A budget of a tag or a team can only alert.",
             "enum": [
               "alert",
               "cancel_queries"
