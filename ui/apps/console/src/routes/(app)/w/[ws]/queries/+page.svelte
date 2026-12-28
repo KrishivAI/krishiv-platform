@@ -208,7 +208,9 @@
           onchange={(e) => setFilter("reported", REPORTERS.find((r) => r === e.currentTarget.value) ?? "")}
         >
           <option value="">{m.any()}</option>
-          {#each REPORTERS as r (r)}<option value={r}>{r === "platform" ? m.byPlatform() : m.byCompute()}</option>{/each}
+          {#each REPORTERS as r (r)}<option value={r}>
+              {r === "platform" ? m.byPlatform() : m.byCompute()}
+            </option>{/each}
         </select>
         <Icon name="cd" small />
       </span>
