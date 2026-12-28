@@ -6590,6 +6590,11 @@ export interface components {
        * @enum {string|null}
        */
       health_reason?: "not_checked" | "dns" | "connection_refused" | "timeout" | "tls_refused" | "bad_answer" | null;
+      /**
+       * @description `records_buffer_full` while a live member's records collector has a full buffer and has stopped reading, so records arrive late; null otherwise.
+       * @enum {string|null}
+       */
+      records_reason?: "records_buffer_full" | null;
       /** @description Why the compute last failed, while its state is `failed` or `failed_restarting`; null otherwise and for a `registered` compute. */
       last_failure?: {
         /** @description A short word, such as `start_failed` or `crashed`. */

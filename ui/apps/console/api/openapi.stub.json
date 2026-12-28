@@ -29981,6 +29981,11 @@
             "enum": ["not_checked", "dns", "connection_refused", "timeout", "tls_refused", "bad_answer", null],
             "description": "A `registered` compute's last health check, null while `running` and for every other backend. `not_checked`: no answer yet, or the last one older than 90 s."
           },
+          "records_reason": {
+            "type": ["string", "null"],
+            "enum": ["records_buffer_full", null],
+            "description": "`records_buffer_full` while a live member's records collector has a full buffer and has stopped reading, so records arrive late; null otherwise."
+          },
           "last_failure": {
             "type": ["object", "null"],
             "properties": {

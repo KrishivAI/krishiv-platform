@@ -416,6 +416,15 @@ pub static RECORDS_OUT_OF_WINDOW: MetricDef = MetricDef {
     help: "Records not stored for their time, by `reason`: `records_too_old` or `records_clock_ahead`.",
 };
 
+/// Records posts from a collector that had stopped reading because its buffer was full.
+pub static RECORDS_COLLECTOR_BUFFER_FULL: MetricDef = MetricDef {
+    name: "krishiv_platform_records_collector_buffer_full_total",
+    kind: MetricKind::Counter,
+    labels: &[],
+    help: "Accepted records posts from a collector whose buffer is full, so it has stopped reading \
+           (`krishiv_collector_buffer_full`).",
+};
+
 /// What a copy's records ingest counted since it started, for `/metrics`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RecordsIngest {
@@ -443,6 +452,8 @@ pub struct RecordsIngest {
     pub too_old: u64,
     /// Records past the window.
     pub clock_ahead: u64,
+    /// Accepted posts from a collector whose buffer is full.
+    pub buffer_full: u64,
 }
 
 /// Statement token exchanges refused by a rate limit.
@@ -508,6 +519,7 @@ pub static CATALOGUE: &[&MetricDef] = &[
     &RECORDS_BATCHES,
     &RECORDS_INGESTED,
     &RECORDS_OUT_OF_WINDOW,
+    &RECORDS_COLLECTOR_BUFFER_FULL,
     &ICEBERG_COMMIT_CONFLICTS,
     &START_SLOTS,
     &STARTS_QUEUED,
@@ -1087,6 +1099,10 @@ fn render_records(out: &mut String, r: &RecordsIngest) {
             number(out, def.name, &label_text(def.labels, &[value]), *count);
         }
     }
+    if r.buffer_full > 0 {
+        header(out, &RECORDS_COLLECTOR_BUFFER_FULL);
+        number(out, RECORDS_COLLECTOR_BUFFER_FULL.name, "", r.buffer_full);
+    }
 }
 
 /// A histogram's header and the lines of each of its series, under its label values.
@@ -1275,6 +1291,7 @@ mod tests {
             taken: 2,
             applied: 5,
             too_old: 1,
+            buffer_full: 3,
             ..RecordsIngest::default()
         });
         let text = metrics.render();
@@ -1282,6 +1299,7 @@ mod tests {
             "krishiv_platform_records_ingest_batches_total{result=\"taken\"} 2",
             "krishiv_platform_records_ingest_records_total{result=\"applied\"} 5",
             "krishiv_platform_records_out_of_window_total{reason=\"records_too_old\"} 1",
+            "krishiv_platform_records_collector_buffer_full_total 3",
         ] {
             assert!(text.contains(line), "{line} in:\n{text}");
         }

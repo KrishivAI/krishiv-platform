@@ -3707,6 +3707,13 @@
               "null"
             ]
           },
+          "records_reason": {
+            "description": "`records_buffer_full` while a live member's records collector has a full buffer and has stopped reading, so\nrecords arrive late; null otherwise.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "running_queries": {
             "description": "The live members' running queries; null until the query records are on main (AU-T2's `query_live`).",
             "format": "int64",

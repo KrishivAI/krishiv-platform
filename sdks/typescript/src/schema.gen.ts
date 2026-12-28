@@ -6508,6 +6508,11 @@ export interface components {
              */
             queued_queries?: number | null;
             /**
+             * @description `records_buffer_full` while a live member's records collector has a full buffer and has stopped reading, so
+             *     records arrive late; null otherwise.
+             */
+            records_reason?: string | null;
+            /**
              * Format: int64
              * @description The live members' running queries; null until the query records are on main (AU-T2's `query_live`).
              */
