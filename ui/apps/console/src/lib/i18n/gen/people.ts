@@ -116,6 +116,11 @@ export const signOutAll = (): string => msg("people", "signOutAll", "Sign out ev
 export const signOutAllTitle = (values: { name: string | number }): string => msg("people", "signOutAllTitle", "Sign {name} out everywhere?", values);
 export const signOutAllBody = (values: { name: string | number }): string => msg("people", "signOutAllBody", "Every session of {name} ends, and their CLI tokens stop working. They can sign in again.", values);
 export const signedOutAll = (values: { name: string | number }): string => msg("people", "signedOutAll", "{name} is signed out everywhere.", values);
+export const resetSecondStep = (): string => msg("people", "resetSecondStep", "Reset second step");
+export const resetSecondTitle = (values: { name: string | number }): string => msg("people", "resetSecondTitle", "Reset the second step for {name}?", values);
+export const resetSecondBody = (): string => msg("people", "resetSecondBody", "Their passkeys, authenticator app and recovery codes are deleted and every session of theirs ends. Their password stays, and their API tokens keep working: to cut those off too, use Reset sign-in. You get a link, shown once, that they open with their password to set up a new second step.");
+export const resetSecondDone = (values: { name: string | number }): string => msg("people", "resetSecondDone", "Second step reset for {name}. Copy their link now. It is shown only once.", values);
+export const resetNoPassword = (values: { name: string | number }): string => msg("people", "resetNoPassword", "{name} has no password to keep, so the second step cannot be reset alone. Use Reset sign-in instead.", values);
 export const resetSignIn = (): string => msg("people", "resetSignIn", "Reset sign-in");
 export const resetTitle = (values: { name: string | number }): string => msg("people", "resetTitle", "Reset sign-in for {name}?", values);
 export const resetBody = (): string => msg("people", "resetBody", "Their password, passkeys, authenticator app and recovery codes are deleted, every session and token of theirs ends, and you get a link, shown once, for them to set up a new sign-in.");

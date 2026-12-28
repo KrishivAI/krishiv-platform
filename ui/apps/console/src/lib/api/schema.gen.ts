@@ -1007,6 +1007,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/org/people/{person}:reset-second-step": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Deletes a person's passkeys, authenticator app and recovery codes, keeps their password, API tokens and MCP token ids, ends their sessions, and makes a reset code, shown once, that is redeemed together with the password. To cut off the tokens too, use `:reset-credentials`. A console session only: a token is `403 session_required`. */
+    post: operations["reset_person_second_step"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/org/people/{person}:reset-credentials": {
     parameters: {
       query?: never;
@@ -6847,7 +6864,11 @@ export interface components {
     SignInState: ("signed_in" | "second_step" | "enrol") | string;
     SignIn: {
       state: components["schemas"]["SignInState"];
+      /** @description Under `second_step`, the steps this person has enrolled, so the page offers only those; empty otherwise. */
+      second_steps?: components["schemas"]["SecondStepKind"][];
     };
+    /** @description A second step a person can take at sign-in; an open value. */
+    SecondStepKind: ("totp" | "passkey") | string;
     AcceptInvitation: {
       password?: string;
     };
@@ -13472,6 +13493,47 @@ export interface operations {
     requestBody?: never;
     responses: {
       /** @description The invitation. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OneUseCode"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  reset_person_second_step: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        person: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The reset code. */
       200: {
         headers: {
           /** @description The request's support id. */

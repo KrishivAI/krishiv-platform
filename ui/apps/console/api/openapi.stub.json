@@ -5101,6 +5101,87 @@
         }
       }
     },
+    "/api/v1/org/people/{person}:reset-second-step": {
+      "post": {
+        "operationId": "reset_person_second_step",
+        "parameters": [
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "person",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OneUseCode"
+                }
+              }
+            },
+            "description": "The reset code.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Deletes a person's passkeys, authenticator app and recovery codes, keeps their password, API tokens and MCP token ids, ends their sessions, and makes a reset code, shown once, that is redeemed together with the password. To cut off the tokens too, use `:reset-credentials`. A console session only: a token is `403 session_required`.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      }
+    },
     "/api/v1/org/people/{person}:reset-credentials": {
       "post": {
         "operationId": "reset_person_credentials",
@@ -30807,8 +30888,28 @@
         "properties": {
           "state": {
             "$ref": "#/components/schemas/SignInState"
+          },
+          "second_steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SecondStepKind"
+            },
+            "description": "Under `second_step`, the steps this person has enrolled, so the page offers only those; empty otherwise."
           }
         }
+      },
+      "SecondStepKind": {
+        "anyOf": [
+          {
+            "enum": ["totp", "passkey"],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "A second step a person can take at sign-in; an open value.",
+        "x-krishiv-open": true
       },
       "AcceptInvitation": {
         "type": "object",
