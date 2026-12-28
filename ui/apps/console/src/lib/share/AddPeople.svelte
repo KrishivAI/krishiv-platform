@@ -10,6 +10,7 @@
   import { api, ApiError, body } from "#lib/api/client.ts";
   import type { components } from "#lib/api/schema.gen.ts";
   import * as m from "#lib/i18n/gen/share.ts";
+  import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { rememberShareLevel, shareLevel } from "#lib/prefs.ts";
   import { capabilitiesQuery } from "#lib/session.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -68,6 +69,9 @@
     const want = wanted ?? (levels.includes("view") ? "view" : levels[0]);
     return want !== undefined && allowed.includes(want) ? want : allowed.at(-1);
   });
+
+  /** Who gets it, named before anything is shared. */
+  const pickedNames = $derived(new Intl.ListFormat(locale()).format(picked.map((p) => p.name)));
 
   function pick(choice: Choice, on: boolean) {
     missing = "";
@@ -174,7 +178,7 @@
         </select><Icon name="cd" small />
       </span>
       <p class="help" id="{id}-ld">
-        {level === undefined ? m.addAgentNone() : levelText(kind, level)}
+        {level === undefined ? m.addAgentNone() : m.addGets({ names: pickedNames, what: levelText(kind, level) })}
         {#if agents && level !== undefined}{m.addAgent()}{/if}
       </p>
     </div>

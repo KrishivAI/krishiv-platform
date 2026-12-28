@@ -2009,7 +2009,7 @@ export interface paths {
     /** Catalogs the caller may USE (hidden means absent, X8), by name then id (TA4.3). */
     get: operations["list_catalogs"];
     put?: never;
-    /** Registers a database as a catalog; needs CREATE FOREIGN CATALOG on the connection and CREATE CATALOG on the workspace. Draft shapes of the external Postgres API: not yet in openapi.json. */
+    /** Creates a managed catalog, or registers a database as one; needs CREATE CATALOG on the workspace, and CREATE FOREIGN CATALOG on the connection for a database. The database shape is a draft of the external Postgres API: not yet in openapi.json. */
     post: operations["create_catalog"];
     delete?: never;
     options?: never;
@@ -2409,6 +2409,23 @@ export interface paths {
     };
     /** One run. */
     get: operations["get_run"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/runs/{run}/tasks/{task_key}/output": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** What was kept of the last result of a `sql` task with `capture_result`: at most 100 rows and 1 MiB. Rows are read only by the principal the attempt ran as; anyone else who may read the run passes `rows=false`. */
+    get: operations["get_task_output"];
     put?: never;
     post?: never;
     delete?: never;
@@ -4427,6 +4444,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/w/{ws}/runs/{run}/logs": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The log of one task attempt, as a page of lines. With `follow=true` it is a stream of server-sent events: `line` (its id is the line's offset, and `Last-Event-ID` resumes there) and a last `end` with the reason `final`, `idle` or `max_age` and, after `final`, the retry that follows. */
+    get: operations["get_run_logs"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/w/{ws}/connectors": {
     parameters: {
       query?: never;
@@ -4881,6 +4915,11 @@ export interface components {
     ConnectionSessionList: {
       items: components["schemas"]["ConnectionSession"][];
       next_page_token?: string | null;
+    };
+    /** @description POST /catalogs for a managed catalog. */
+    CatalogCreate: {
+      name: string;
+      comment?: string | null;
     };
     /** @description POST /catalogs for a registered database. */
     CreateForeignCatalog: {
@@ -6033,6 +6072,8 @@ export interface components {
       name: string;
       /** @description The principal. */
       principal: components["schemas"]["PrincipalRef"];
+      /** @description The teams that make it a member of the workspace, by name, when it has no membership of its own. */
+      through?: components["schemas"]["PrincipalRef"][];
     };
     /** @description The body that makes or renames a team, a service principal or an organization (a merge patch for a rename). */
     Named: {
@@ -7349,6 +7390,48 @@ export interface components {
       sample: components["schemas"]["OnboardingSample"];
       /** @description The caller hid the page (`:dismiss`). */
       dismissed: boolean;
+    };
+    /** @description One column of a kept result. */
+    CapturedColumn: {
+      /** @description The column's name. */
+      name: string;
+      /** @description The Spark SQL type name (`bigint`, `decimal(10,2)`). */
+      type: string;
+    };
+    /** @description Whether an output is there. */
+    OutputState: ("captured" | "not_requested" | "unavailable") | string;
+    /** @description The output of one attempt of a task. */
+    TaskOutput: {
+      /**
+       * Format: int32
+       * @description The attempt in the pass.
+       */
+      attempt: number;
+      /**
+       * Format: int64
+       * @description The size of the kept rows.
+       */
+      bytes: number;
+      /** @description The result's columns; not given with `rows=false`. */
+      columns?: components["schemas"]["CapturedColumn"][] | null;
+      /** @description Why there is none, when `state` is `unavailable`. */
+      reason?: string | null;
+      /**
+       * Format: int32
+       * @description The repair pass of the attempt that is answered.
+       */
+      repair_pass: number;
+      /**
+       * Format: int64
+       * @description How many rows the result has, those left out included.
+       */
+      row_count: number;
+      /** @description The result's first rows, each cell as a page of a statement's result has it; not given with `rows=false`. */
+      rows?: unknown[][] | null;
+      /** @description Whether an output is there. */
+      state: components["schemas"]["OutputState"];
+      /** @description The result had more rows than were kept. */
+      truncated: boolean;
     };
     /** @description One task of a job definition. */
     TaskDefinition: {
@@ -10615,6 +10698,38 @@ export interface components {
        * @enum {string}
        */
       status: "certified" | "deprecated";
+    };
+    /** @description `GET /runs/{run}/logs` without `follow`. */
+    LogPage: {
+      /**
+       * Format: int32
+       * @description The attempt in the pass.
+       */
+      attempt: number;
+      /** @description The attempt has ended and no line follows. */
+      ended: boolean;
+      /** @description The lines, in the order of the log. */
+      items: components["schemas"]["LogLine"][];
+      /**
+       * Format: int64
+       * @description The `after` of the next page.
+       */
+      next_after: number;
+      /**
+       * Format: int32
+       * @description The repair pass of the attempt whose log it is.
+       */
+      repair_pass: number;
+    };
+    /** @description One line of a log. */
+    LogLine: {
+      /** @description The line as it was stored, a JSON object as text. */
+      line: string;
+      /**
+       * Format: int64
+       * @description The offset after it: where the next line starts.
+       */
+      offset: number;
     };
     /**
      * @description A connection id.
@@ -15883,6 +15998,8 @@ export interface operations {
         q?: string;
         /** @description Only members of this kind. */
         kind?: "person" | "team" | "service_principal";
+        /** @description Also the principals that are members only through a team; `through` names the teams. */
+        include?: "team_members";
       };
       header?: never;
       path: {
@@ -17054,7 +17171,7 @@ export interface operations {
     };
     requestBody: {
       content: {
-        "application/json": components["schemas"]["CreateForeignCatalog"];
+        "application/json": components["schemas"]["CatalogCreate"] | components["schemas"]["CreateForeignCatalog"];
       };
     };
     responses: {
@@ -17707,8 +17824,16 @@ export interface operations {
         page_token?: string;
         /** @description Jobs a person or service principal owns (`usr_…`, `sp_…`). Served by the jobs routes (`ListQuery`), not listed in openapi.json yet. */
         owner?: string;
+        /** @description Only jobs whose current definition names exactly this compute, for example `shared:<name>`. */
+        compute?: string;
         /** @description Jobs whose last run ended failed or timed out. Served by the jobs routes (`ListQuery`), not listed in openapi.json yet. */
         failing?: boolean;
+        /** @description Only jobs whose name starts with this text, in any case. */
+        q?: string;
+        /** @description `true`: only paused jobs; `false`: only the others; absent: both. */
+        paused?: boolean;
+        /** @description Only jobs whose latest ended run, skipped ones aside, ended in this state. */
+        last_result?: "succeeded" | "failed" | "cancelled" | "timed_out";
       };
       header?: never;
       path: {
@@ -18282,6 +18407,53 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_task_output: {
+    parameters: {
+      query?: {
+        /** @description The repair pass; the newest that fits without it. */
+        pass?: string;
+        /** @description The attempt in the pass; the newest that fits without it. */
+        attempt?: string;
+        /** @description `false` leaves out the columns and rows. They are given only to the principal the attempt ran as. */
+        rows?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        run: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        task_key: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The attempt's output. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["TaskOutput"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };
@@ -24745,6 +24917,55 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_run_logs: {
+    parameters: {
+      query?: {
+        /** @description The task's key. Needed: a run has one log for each attempt. */
+        task?: string;
+        /** @description The repair pass; the newest that fits without it. */
+        repair_pass?: string;
+        /** @description The attempt in the pass; the newest that fits without it. */
+        attempt?: string;
+        /** @description The offset to read from: `0`, a line's `offset` or a page's `next_after`. */
+        after?: string;
+        /** @description `true` answers `text/event-stream` and goes on until the attempt has ended. */
+        follow?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        run: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Lines of the log. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["LogPage"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };

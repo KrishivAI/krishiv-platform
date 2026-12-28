@@ -28,4 +28,5 @@ export const jobKeys = {
   // One run and its task attempts (`GET …/runs/{run}`, `…/tasks`).
   run: (ws: string, run: string) => ["w", ws, "run", "one", run] as const,
   runTasks: (ws: string, run: string) => ["w", ws, "run", "one", run, "tasks"] as const,
+  taskOutput: (ws: string, run: string, of: unknown) => ["w", ws, "run", "one", run, "output", of] as const,
 };

@@ -241,18 +241,17 @@
     gap: var(--space-2);
     min-width: 0;
   }
-  .fl-title,
-  .fl-under {
+  .fl-title {
     overflow: hidden;
+    font-weight: 600;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .fl-title {
-    font-weight: 600;
-  }
+  /* A card has room for the title and two of these lines. */
   .fl-under {
     color: var(--text-2);
     font-size: 13px;
+    line-height: 16px;
   }
   .fl-table {
     display: none;

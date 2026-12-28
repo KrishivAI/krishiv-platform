@@ -9318,6 +9318,17 @@
               "type": "string",
               "x-krishiv-open": true
             }
+          },
+          {
+            "description": "Also the principals that are members only through a team; `through` names the teams.",
+            "in": "query",
+            "name": "include",
+            "required": false,
+            "schema": {
+              "enum": ["team_members"],
+              "type": "string",
+              "x-krishiv-open": true
+            }
           }
         ],
         "responses": {
@@ -11356,7 +11367,7 @@
       },
       "post": {
         "operationId": "create_catalog",
-        "summary": "Registers a database as a catalog; needs CREATE FOREIGN CATALOG on the connection and CREATE CATALOG on the workspace. Draft shapes of the external Postgres API: not yet in openapi.json.",
+        "summary": "Creates a managed catalog, or registers a database as one; needs CREATE CATALOG on the workspace, and CREATE FOREIGN CATALOG on the connection for a database. The database shape is a draft of the external Postgres API: not yet in openapi.json.",
         "parameters": [
           {
             "name": "ws",
@@ -11394,7 +11405,10 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CreateForeignCatalog"
+                "oneOf": [
+                  { "$ref": "#/components/schemas/CatalogCreate" },
+                  { "$ref": "#/components/schemas/CreateForeignCatalog" }
+                ]
               }
             }
           }
@@ -12532,12 +12546,50 @@
             }
           },
           {
+            "description": "Only jobs whose current definition names exactly this compute, for example `shared:<name>`.",
+            "in": "query",
+            "name": "compute",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Jobs whose last run ended failed or timed out. Served by the jobs routes (`ListQuery`), not listed in openapi.json yet.",
             "in": "query",
             "name": "failing",
             "required": false,
             "schema": {
               "type": "boolean"
+            }
+          },
+          {
+            "description": "Only jobs whose name starts with this text, in any case.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`true`: only paused jobs; `false`: only the others; absent: both.",
+            "in": "query",
+            "name": "paused",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Only jobs whose latest ended run, skipped ones aside, ended in this state.",
+            "in": "query",
+            "name": "last_result",
+            "required": false,
+            "schema": {
+              "enum": ["succeeded", "failed", "cancelled", "timed_out"],
+              "type": "string",
+              "x-krishiv-open": true
             }
           }
         ],
@@ -13728,6 +13780,112 @@
           }
         },
         "summary": "One run.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/runs/{run}/tasks/{task_key}/output": {
+      "get": {
+        "operationId": "get_task_output",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "run",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "task_key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The repair pass; the newest that fits without it.",
+            "in": "query",
+            "name": "pass",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The attempt in the pass; the newest that fits without it.",
+            "in": "query",
+            "name": "attempt",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`false` leaves out the columns and rows. They are given only to the principal the attempt ran as.",
+            "in": "query",
+            "name": "rows",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskOutput"
+                }
+              }
+            },
+            "description": "The attempt's output.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "What was kept of the last result of a `sql` task with `capture_result`: at most 100 rows and 1 MiB. Rows are read only by the principal the attempt ran as; anyone else who may read the run passes `rows=false`.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -25915,6 +26073,121 @@
         }
       }
     },
+    "/api/v1/w/{ws}/runs/{run}/logs": {
+      "get": {
+        "operationId": "get_run_logs",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "run",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The task's key. Needed: a run has one log for each attempt.",
+            "in": "query",
+            "name": "task",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The repair pass; the newest that fits without it.",
+            "in": "query",
+            "name": "repair_pass",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The attempt in the pass; the newest that fits without it.",
+            "in": "query",
+            "name": "attempt",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The offset to read from: `0`, a line's `offset` or a page's `next_after`.",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`true` answers `text/event-stream` and goes on until the attempt has ended.",
+            "in": "query",
+            "name": "follow",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogPage"
+                }
+              }
+            },
+            "description": "Lines of the log.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The log of one task attempt, as a page of lines. With `follow=true` it is a stream of server-sent events: `line` (its id is the line's offset, and `Last-Event-ID` resumes there) and a last `end` with the reason `final`, `idle` or `max_age` and, after `final`, the retry that follows.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
     "/api/v1/w/{ws}/connectors": {
       "get": {
         "operationId": "list_connectors",
@@ -27354,6 +27627,20 @@
             }
           },
           "next_page_token": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "CatalogCreate": {
+        "type": "object",
+        "description": "POST /catalogs for a managed catalog.",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "comment": {
             "type": ["string", "null"]
           }
         }
@@ -29667,6 +29954,13 @@
           "principal": {
             "$ref": "#/components/schemas/PrincipalRef",
             "description": "The principal."
+          },
+          "through": {
+            "description": "The teams that make it a member of the workspace, by name, when it has no membership of its own.",
+            "items": {
+              "$ref": "#/components/schemas/PrincipalRef"
+            },
+            "type": "array"
           }
         },
         "required": ["id", "principal", "name", "added_at"],
@@ -32210,6 +32504,92 @@
             "type": "boolean"
           }
         }
+      },
+      "CapturedColumn": {
+        "description": "One column of a kept result.",
+        "properties": {
+          "name": {
+            "description": "The column's name.",
+            "type": "string"
+          },
+          "type": {
+            "description": "The Spark SQL type name (`bigint`, `decimal(10,2)`).",
+            "type": "string"
+          }
+        },
+        "required": ["name", "type"],
+        "type": "object"
+      },
+      "OutputState": {
+        "anyOf": [
+          {
+            "enum": ["captured", "not_requested", "unavailable"],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "Whether an output is there.",
+        "x-krishiv-open": true
+      },
+      "TaskOutput": {
+        "description": "The output of one attempt of a task.",
+        "properties": {
+          "attempt": {
+            "description": "The attempt in the pass.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "bytes": {
+            "description": "The size of the kept rows.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "columns": {
+            "description": "The result's columns; not given with `rows=false`.",
+            "items": {
+              "$ref": "#/components/schemas/CapturedColumn"
+            },
+            "type": ["array", "null"]
+          },
+          "reason": {
+            "description": "Why there is none, when `state` is `unavailable`.",
+            "type": ["string", "null"]
+          },
+          "repair_pass": {
+            "description": "The repair pass of the attempt that is answered.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "row_count": {
+            "description": "How many rows the result has, those left out included.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "rows": {
+            "description": "The result's first rows, each cell as a page of a statement's result has it; not given with `rows=false`.",
+            "items": {
+              "items": {},
+              "type": "array"
+            },
+            "type": ["array", "null"]
+          },
+          "state": {
+            "$ref": "#/components/schemas/OutputState",
+            "description": "Whether an output is there."
+          },
+          "truncated": {
+            "description": "The result had more rows than were kept.",
+            "type": "boolean"
+          }
+        },
+        "required": ["state", "row_count", "bytes", "truncated", "repair_pass", "attempt"],
+        "type": "object"
       },
       "TaskDefinition": {
         "type": "object",
@@ -38983,6 +39363,59 @@
           }
         },
         "required": ["status", "note"],
+        "type": "object"
+      },
+      "LogPage": {
+        "description": "`GET /runs/{run}/logs` without `follow`.",
+        "properties": {
+          "attempt": {
+            "description": "The attempt in the pass.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "ended": {
+            "description": "The attempt has ended and no line follows.",
+            "type": "boolean"
+          },
+          "items": {
+            "description": "The lines, in the order of the log.",
+            "items": {
+              "$ref": "#/components/schemas/LogLine"
+            },
+            "type": "array"
+          },
+          "next_after": {
+            "description": "The `after` of the next page.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "repair_pass": {
+            "description": "The repair pass of the attempt whose log it is.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["items", "next_after", "repair_pass", "attempt", "ended"],
+        "type": "object"
+      },
+      "LogLine": {
+        "description": "One line of a log.",
+        "properties": {
+          "line": {
+            "description": "The line as it was stored, a JSON object as text.",
+            "type": "string"
+          },
+          "offset": {
+            "description": "The offset after it: where the next line starts.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["offset", "line"],
         "type": "object"
       },
       "ConnectionId": {

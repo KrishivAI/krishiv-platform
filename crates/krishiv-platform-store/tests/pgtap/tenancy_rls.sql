@@ -154,6 +154,11 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO connections (org_id, workspace_id, id, name, name_key, kind, owner_id, database_identity, '
          'created_by) VALUES ({org}, {ws}, gen_random_uuid(), ''x'', ''x'', ''postgres'', '
          '''00000000-0000-4000-8000-0000000000c1'', ''db:5432/x'', gen_random_uuid())',
+         'updated_at = now()', false, 'name = ''spare''', false, NULL),
+        ('cdc_slots', 'org_id', 'workspace',
+         'INSERT INTO cdc_slots (org_id, workspace_id, id, connection_id, slot_name, origin, state, created_by) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), ''00000000-0000-4000-8000-0000000000a1'', ''x'', ''watched'', '
+         '''active'', gen_random_uuid())',
          'updated_at = now()', false, NULL, false, NULL),
         ('storage_credentials', 'org_id', 'workspace',
          'INSERT INTO storage_credentials (org_id, workspace_id, id, name, name_key, cloud, identity, owner_id, '
@@ -1116,9 +1121,14 @@ BEGIN
     SELECT tap_tests.id(o), tap_tests.id('t' || o), tap_tests.id('p' || o) FROM unnest(ARRAY['a', 'b']) AS o;
     -- A connection per workspace; its owner is a principal of the organization.
     INSERT INTO connections (org_id, workspace_id, id, name, name_key, kind, owner_id, database_identity, created_by)
-    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 'shop', 'shop', 'postgres', tap_tests.id('p' || o),
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id(w), 'shop', 'shop', 'postgres', tap_tests.id('p' || o),
            'db:5432/shop', gen_random_uuid()
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO cdc_slots (org_id, workspace_id, id, connection_id, slot_name, origin, state, created_by)
+    SELECT org_id, workspace_id, gen_random_uuid(), id, 'shop', 'watched', 'active', created_by FROM connections;
+    INSERT INTO connections (org_id, workspace_id, id, name, name_key, kind, owner_id, database_identity, created_by)
+    SELECT org_id, workspace_id, gen_random_uuid(), 'spare', 'spare', kind, owner_id, 'db:5432/spare', created_by
+    FROM connections;
     -- A storage credential per workspace, with the workspace's own id, and an external location on it; and a spare
     -- one that no location names.
     INSERT INTO storage_credentials (org_id, workspace_id, id, name, name_key, cloud, identity, owner_id, created_by)
