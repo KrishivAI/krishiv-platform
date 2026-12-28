@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The Python task: one attempt, run by one sandbox of profile `task`.
+//! The Python and container tasks: one attempt, run by one sandbox of profile `task`.
 //!
-//! [`PythonTask::run`] takes a claim of Dispatch or a take-over of the Reaper and goes on until the attempt ended or
+//! [`SandboxTask::run`] takes a claim of Dispatch or a take-over of the Reaper and goes on until the attempt ended or
 //! this copy must let go of it:
 //! - **The id before the call.** The sandbox's id is stored on the attempt, under the fence, before the sandbox is asked
 //!   for. A copy that takes the attempt over finds the id and follows that sandbox; it asks for one only when none
@@ -14,8 +14,9 @@
 //! - **No two runners.** Before an end that a retry may follow, and before a cancel is recorded, the sandbox is stopped
 //!   and waited for, at most [`Timing::close`].
 //!
-//! What runs in the sandbox (its image, command, environment and the run-as token) is not this crate's: the composition
-//! gives a [`TaskLaunch`].
+//! What runs in the sandbox is given by a [`TaskLaunch`] of the composition: its size, environment, mounts and the
+//! run-as token, and for a `python` task its image and command. A `container` task's image and command are its
+//! definition's.
 
 use std::collections::BTreeMap;
 use std::convert::Infallible;
@@ -38,6 +39,7 @@ use krishiv_sandbox_protocol::{End as ProcessEnd, FileName};
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
+use crate::definition::pinned_image;
 use crate::dispatch::Claim;
 use crate::executor::{Ended, Executor, Started};
 use crate::held::{Held, Stop, now};
@@ -68,12 +70,48 @@ pub struct LaunchRequest {
     pub compute_id: Uuid,
     /// Who the code runs as.
     pub run_as: Uuid,
-    /// The task's file in the workspace.
-    pub file: String,
+    /// What the task runs.
+    pub work: TaskWork,
     /// The run's parameters.
     pub parameters: BTreeMap<String, String>,
     /// What is left of the task's timeout.
     pub time_left: Duration,
+}
+
+/// What a task's definition says to run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TaskWork {
+    /// A `python` task.
+    Python {
+        /// The task's file in the workspace.
+        file: String,
+    },
+    /// A `container` task. The launch's image and command are not used.
+    Container {
+        /// The image, pinned by digest.
+        image: Image,
+        /// The program and its arguments.
+        command: Vec<String>,
+    },
+}
+
+impl TaskWork {
+    fn of(kind: TaskKind, started: &Started) -> Option<Self> {
+        match kind {
+            TaskKind::Container => {
+                let (reference, digest) = pinned_image(started.image.as_deref()?)?;
+                Some(Self::Container {
+                    image: Image::Pinned {
+                        reference: reference.to_owned(),
+                        digest: digest.to_owned(),
+                    },
+                    command: started.command.clone(),
+                })
+            }
+            TaskKind::Python => started.file.clone().map(|file| Self::Python { file }),
+            _ => None,
+        }
+    }
 }
 
 /// What runs in an attempt's sandbox: the parts of [`CreateSandbox`] the jobs module does not decide.
@@ -102,9 +140,9 @@ pub trait TaskLaunch: Send + Sync + 'static {
     fn launch<'a>(&'a self, request: &'a LaunchRequest) -> SandboxFuture<'a, Launch>;
 }
 
-/// Runs the Python attempts of one copy.
+/// Runs one sandbox attempt.
 #[derive(Clone, Copy)]
-pub struct PythonTask<'a> {
+pub struct SandboxTask<'a> {
     /// The copy's fenced writes.
     pub executor: Executor<'a>,
     /// The sandbox manager.
@@ -117,16 +155,16 @@ pub struct PythonTask<'a> {
     pub keep_every: Duration,
 }
 
-impl fmt::Debug for PythonTask<'_> {
+impl fmt::Debug for SandboxTask<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PythonTask")
+        f.debug_struct("SandboxTask")
             .field("timing", &self.timing)
             .field("keep_every", &self.keep_every)
             .finish_non_exhaustive()
     }
 }
 
-impl PythonTask<'_> {
+impl SandboxTask<'_> {
     /// Runs the attempt of `claim`.
     pub async fn run(&self, claim: &Claim) -> Left {
         let mut attempt = Attempt {
@@ -144,9 +182,11 @@ impl PythonTask<'_> {
     }
 }
 
-/// Runs the Python attempts the loops hand to one copy.
+/// Runs the attempts of one sandbox task kind that the loops hand to one copy.
 #[derive(Clone)]
-pub struct PythonRunner {
+pub struct SandboxRunner {
+    /// The kind it runs: `python` or `container`.
+    pub kind: TaskKind,
     /// The store.
     pub store: Store,
     /// The copy of the loops it runs for ([`crate::loops::Loops::copy`]).
@@ -163,9 +203,10 @@ pub struct PythonRunner {
     pub metrics: Arc<Metrics>,
 }
 
-impl PythonRunner {
+impl SandboxRunner {
     /// A runner with the default times.
     pub fn new(
+        kind: TaskKind,
         store: Store,
         copy: Uuid,
         sandboxes: Arc<dyn SandboxService>,
@@ -173,6 +214,7 @@ impl PythonRunner {
         metrics: Arc<Metrics>,
     ) -> Self {
         Self {
+            kind,
             store,
             copy,
             sandboxes,
@@ -184,23 +226,24 @@ impl PythonRunner {
     }
 }
 
-impl fmt::Debug for PythonRunner {
+impl fmt::Debug for SandboxRunner {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PythonRunner")
+        f.debug_struct("SandboxRunner")
+            .field("kind", &self.kind)
             .field("copy", &self.copy)
             .field("timing", &self.timing)
             .finish_non_exhaustive()
     }
 }
 
-impl TaskRunner for PythonRunner {
+impl TaskRunner for SandboxRunner {
     fn kind(&self) -> TaskKind {
-        TaskKind::Python
+        self.kind
     }
 
     fn run<'a>(&'a self, claim: &'a Claim) -> RunnerFuture<'a, ()> {
         Box::pin(async move {
-            let task = PythonTask {
+            let task = SandboxTask {
                 executor: Executor {
                     store: &self.store,
                     copy: self.copy,
@@ -260,7 +303,7 @@ fn key(holder: &Holder, id: SandboxId) -> SandboxKey {
 
 /// One attempt while this copy drives it.
 struct Attempt<'a> {
-    task: &'a PythonTask<'a>,
+    task: &'a SandboxTask<'a>,
     claim: &'a Claim,
     held: Held<'a>,
     /// The sandbox stored on the attempt.
@@ -361,8 +404,8 @@ impl Attempt<'_> {
     /// Asks for the attempt's sandbox.
     async fn create(&mut self, key: SandboxKey, started: &Started) -> Result<SandboxView, Stop> {
         let claim = self.claim;
-        let Some(file) = started.file.clone() else {
-            return Err(failed(TASK_FAILED, "the task names no file").into());
+        let Some(work) = TaskWork::of(claim.kind, started) else {
+            return Err(failed(TASK_FAILED, "the task names nothing to run").into());
         };
         let left = |deadline: Option<Duration>| {
             deadline.map_or(DEFAULT_TIMEOUT, |d| d.saturating_sub(now()))
@@ -373,7 +416,7 @@ impl Attempt<'_> {
             attempt: claim.attempt.clone(),
             compute_id: claim.compute_id,
             run_as: started.run_as,
-            file,
+            work,
             parameters: started.parameters.clone(),
             time_left: left(self.held.deadline),
         };
@@ -389,6 +432,12 @@ impl Attempt<'_> {
                     self.again(&e).await?;
                     continue;
                 }
+            };
+            let (image, command) = match &request.work {
+                TaskWork::Container { image, command } => {
+                    (Some(image.clone()), Some(command.clone()))
+                }
+                TaskWork::Python { .. } => (launch.image, launch.command),
             };
             let create = CreateSandbox {
                 id: key.id,
@@ -409,8 +458,8 @@ impl Attempt<'_> {
                 },
                 profile: Profile::Task,
                 size: launch.size,
-                image: launch.image,
-                command: launch.command,
+                image,
+                command,
                 env: launch.env,
                 mounts: launch.mounts,
                 secret_files: launch.secret_files,

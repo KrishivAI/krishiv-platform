@@ -30,8 +30,8 @@ use axum::response::{IntoResponse, Response};
 use krishiv_platform_api::access::{AccessCheck, CheckFuture};
 use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
 use krishiv_platform_api::{ApiJson, ApiQuery, Caller, ETag, HttpError, IfMatch, RouteEntry, page};
-use krishiv_platform_store::TenantTx;
 use krishiv_platform_store::records::audit::{Change, Object, RecordTable};
+use krishiv_platform_store::{TenantTx, ways_in};
 use krishiv_platform_types::{
     ApiError, ErrorCode, FieldProblem, Page, PageSize, PageToken, PersonId, PlatformId,
     ServicePrincipalId, SessionId, TokenId,
@@ -342,6 +342,17 @@ pub(crate) fn may_change(signed: &Signed) -> Result<(), HttpError> {
             .with_hint("Use Krishiv in your browser, or a token that can make changes."),
         )),
     }
+}
+
+pub(crate) fn second_step_not_allowed() -> HttpError {
+    HttpError(
+        ApiError::new(
+            ErrorCode::PermissionDenied,
+            "Your organization does not allow this second step.",
+        )
+        .with_class(ways_in::SECOND_STEP_NOT_ALLOWED, None)
+        .with_hint("Use another method, or ask an organization admin to allow this one."),
+    )
 }
 
 pub(crate) fn session_required() -> HttpError {
@@ -1037,6 +1048,7 @@ async fn regenerate_recovery(
         {
             Ok(codes) => codes,
             Err(RegenerateRefused::SessionRequired) => return Err(session_required()),
+            Err(RegenerateRefused::NotAllowed) => return Err(second_step_not_allowed()),
             Err(RegenerateRefused::NoSecondStep) => {
                 return Err(HttpError(
                 ApiError::new(
