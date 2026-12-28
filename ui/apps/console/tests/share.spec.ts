@@ -163,6 +163,10 @@ test("several people are added at once; the one that fails stays picked and is n
     .check();
   await expect(dialog(page).getByRole("checkbox", { name: /^Asha Rao/ })).toBeChecked();
   const access = dialog(page).getByRole("combobox", { name: "Access", exact: true });
+  // Who gets what is said before it is shared.
+  await expect(access).toHaveAccessibleDescription(
+    "What Asha Rao and analytics will get: Open and read, including the last results.",
+  );
   await expect(access).toHaveValue("view");
   await access.selectOption("edit");
   await dialog(page).getByRole("button", { name: "Share", exact: true }).click();

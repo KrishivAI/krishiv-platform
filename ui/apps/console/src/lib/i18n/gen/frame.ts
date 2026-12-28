@@ -81,3 +81,4 @@ export const homeMorning = (values: { name: string | number }): string => msg("f
 export const homeAfternoon = (values: { name: string | number }): string => msg("frame", "homeAfternoon", "Good afternoon, {name}", values);
 export const homeEvening = (values: { name: string | number }): string => msg("frame", "homeEvening", "Good evening, {name}", values);
 export const homeNewQuery = (): string => msg("frame", "homeNewQuery", "New query");
+export const homeLoadData = (): string => msg("frame", "homeLoadData", "Load data");

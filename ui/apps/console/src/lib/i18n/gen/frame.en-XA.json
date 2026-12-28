@@ -76,5 +76,6 @@
   "homeMorning": "[Gööd mörñîñg, {name} ······]",
   "homeAfternoon": "[Gööd áftérñööñ, {name} ·······]",
   "homeEvening": "[Gööd évéñîñg, {name} ······]",
-  "homeNewQuery": "[Ñéw qüérý ··]"
+  "homeNewQuery": "[Ñéw qüérý ··]",
+  "homeLoadData": "[Löád dátá ··]"
 }

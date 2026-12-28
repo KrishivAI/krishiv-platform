@@ -13,7 +13,6 @@ import { WORKSPACE_PAGES } from "#lib/frame/menu.ts";
 import { GIT_SERVED } from "#lib/notebooks/served.ts";
 import { BACKFILL_SERVED, REPLAY_SERVED } from "#lib/jobs/served.ts";
 import { ONBOARDING_SERVED } from "#lib/onboarding-served.ts";
-import { BACKUPS_SERVED } from "#lib/org/served.ts";
 import { DRIFT_SERVED } from "#lib/projects/served.ts";
 import { ACCESS_REQUESTS_SERVED } from "#lib/requests/served.ts";
 
@@ -147,17 +146,6 @@ describe("the routes the console calls", () => {
     // Not "exactly when": the page also waits for the address its agent prompt names (onboarding-served.ts).
     const routes = ["GET /w/{}/onboarding", "POST /w/{}/onboarding:dismiss", "POST /w/{}/onboarding:restore"];
     if (ONBOARDING_SERVED) expect(routes.filter((c) => !served.has(c))).toEqual([]);
-  });
-
-  it("lead to Backups only when the server answers all of it", () => {
-    // Not "exactly when": the page also waits for the restore command on the host (org/served.ts).
-    const routes = [
-      "GET /org/system/backup-schedule",
-      "PUT /org/system/backup-schedule",
-      "GET /org/system/backups",
-      "POST /org/system/backups",
-    ];
-    if (BACKUPS_SERVED) expect(routes.filter((c) => !served.has(c))).toEqual([]);
   });
 
   it("link to the access requests exactly when the server answers all of them", () => {

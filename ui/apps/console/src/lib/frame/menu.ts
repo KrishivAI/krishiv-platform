@@ -105,6 +105,7 @@ export const WORKSPACE_PAGES: ReadonlySet<string> = new Set([
 export const NEW_PAGES: ReadonlySet<string> = new Set([
   "query",
   "dashboard",
+  "catalog",
   "connection",
   "alert",
   "compute",

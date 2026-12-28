@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The page gates of the Admin area: see `page-gates.ts`.
-import { BACKUPS_SERVED } from "../src/lib/org/served";
 import { ME } from "./stubs";
 import { pageGates } from "./page-gates";
 
@@ -41,8 +40,8 @@ pageGates([
   { path: "/org/flags", ready: "Feature flags", controls: 27 },
   { path: "/org/flags/new_editor", ready: "new_editor", longReady: "new_editor", controls: 24 },
   { path: "/org/audit", ready: "Audit", controls: 33 },
-  { path: "/org/system", ready: "System health", controls: BACKUPS_SERVED ? 20 : 19 },
-  ...(BACKUPS_SERVED ? [{ path: "/org/system/backups", ready: "Backups", controls: 26 }] : []),
+  { path: "/org/system", ready: "System health", controls: 20 },
+  { path: "/org/system/backups", ready: "Backups", controls: 30 },
   // The Admin area for anyone but an organization administrator: no frame, one link home. The query only keeps its
   // test titles apart from the Overview's.
   {

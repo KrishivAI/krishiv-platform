@@ -81,15 +81,129 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
-/* A run's tasks: the list and the chosen task side by side from 1024 px, one below the other before. */
+/* A run's tasks: their order and the log on the left, the chosen task on the right from 1024 px; else one below the
+   other, the chosen task before its log. */
 .jb-run {
   display: grid;
   gap: var(--space-4);
   align-items: start;
 }
+.jb-run > * {
+  min-width: 0;
+}
+.jb-run-order {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+}
 @media (min-width: 1024px) {
   .jb-run {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) 320px;
+    grid-template-rows: auto 1fr;
+  }
+  .jb-run > .jb-detail {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+  .jb-run > .jb-run-log {
+    grid-column: 1;
+    grid-row: 2;
+  }
+}
+@media (min-width: 1600px) {
+  .jb-run {
+    grid-template-columns: minmax(0, 1fr) 400px;
+  }
+}
+/* What broke the run. */
+.jb-failure h2 {
+  margin: 0;
+  font-size: 16px;
+  color: var(--text);
+}
+.jb-failure p {
+  margin: 4px 0 0;
+}
+.jb-failure-text {
+  color: var(--text);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.jb-failure-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+/* An attempt's log. */
+.jb-log + .jb-log {
+  margin-top: var(--space-4);
+}
+.jb-log header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+.jb-log h3 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.jb-log-tools {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+.jb-log-box {
+  max-height: 60vh;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font: var(--t-data);
+}
+.jb-log-box ol {
+  list-style: none;
+  margin: 0;
+  padding: 8px 0;
+}
+.jb-log-box li {
+  display: flex;
+  gap: 0 12px;
+  padding: 1px 12px;
+}
+.jb-log-box time,
+.jb-log-level {
+  flex: none;
+  color: var(--text-2);
+}
+.jb-log-level {
+  min-width: 5ch;
+}
+.jb-log-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.jb-log-text code {
+  font: inherit;
+}
+.jb-log-sql {
+  display: block;
+  color: var(--text-2);
+}
+.jb-log-err,
+.jb-log-err .jb-log-level {
+  color: var(--err);
+}
+.jb-log-err {
+  background: var(--err-bg);
+}
+@media (max-width: 767px) {
+  .jb-log-box li {
+    flex-wrap: wrap;
+  }
+  .jb-log-text {
+    flex-basis: 100%;
   }
 }
 .jb-open {
@@ -158,6 +272,12 @@
 /* A run's time wraps as one piece, under its state. */
 .jb-wide {
   display: inline-block;
+}
+.jb-schedule {
+  display: block;
+}
+.jb-lately {
+  margin-bottom: var(--space-6);
 }
 
 @media (max-width: 767px) {

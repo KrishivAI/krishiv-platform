@@ -90,6 +90,9 @@ impl View for Fixed {
                 schema,
                 view,
             } => vec![&catalog.name, &schema.name, &view.name],
+            Object::MetricView {
+                catalog, schema, ..
+            } => vec![&catalog.name, &schema.name],
         };
         names.iter().all(|n| !self.hidden.contains(n.as_str()))
     }
