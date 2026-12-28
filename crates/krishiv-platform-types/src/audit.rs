@@ -608,6 +608,8 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("pipeline.validate", &["validate_pipeline"]),
     action("policy.create", &["create_tag_policy"]),
     action("policy.delete", &["delete_tag_policy"]),
+    action("program_secret.remove", &[]),
+    action("program_secret.set", &[]),
     AuditAction {
         audited_read: true,
         ..action(

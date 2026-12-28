@@ -53,6 +53,7 @@ mod pipeline_runs;
 mod pipelines_mount;
 pub mod probe;
 pub mod program_engine;
+pub mod program_secret;
 pub mod programs_tls;
 pub mod purge_release;
 pub mod root_key;
@@ -139,6 +140,7 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.extend(krishiv_platform_records::rule_coverage::rule_coverage_entries());
     entries.extend(krishiv_platform_records::audit::audit_entries());
     entries.extend(krishiv_platform_notebooks::routes::entries());
+    entries.extend(krishiv_platform_notebooks::internal::entries());
     entries.extend(krishiv_platform_jobs::entries());
     entries.extend(krishiv_platform_pipelines::entries());
     entries.extend(krishiv_platform_projects::routes::project_entries());

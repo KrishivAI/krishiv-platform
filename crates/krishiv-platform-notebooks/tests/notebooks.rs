@@ -11,16 +11,17 @@ use axum::http::{Request, StatusCode};
 use axum::{Extension, Router};
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::access::{AccessCheck, CheckFuture, HoldsCheck, HoldsFuture};
+use krishiv_platform_api::internal::{InternalAuth, InternalCaller, Program, ProgramCaller};
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
-use krishiv_platform_notebooks::Notebooks;
 use krishiv_platform_notebooks::routes::{entries, mount_notebooks};
 use krishiv_platform_notebooks::seams::{
     ComputeFacts, ComputePick, Computes, FileFacts, Files, SeamFuture, TicketClaims, TicketMint,
 };
+use krishiv_platform_notebooks::{Notebooks, internal};
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::{
-    ApiError, FileId, KernelId, NotebookSessionId, PersonId, PlatformId, WorkspaceId,
+    ApiError, ErrorCode, FileId, KernelId, NotebookSessionId, PersonId, PlatformId, WorkspaceId,
 };
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -43,6 +44,8 @@ struct Around {
     /// The last handle of a take over is still saving.
     saving: bool,
     voided: Vec<(Uuid, i64)>,
+    /// The signer has no key yet.
+    keyless: bool,
     minted: Vec<TicketClaims>,
 }
 
@@ -131,6 +134,22 @@ impl TicketMint for Fakes {
         self.with(|around| around.minted.push(claims.clone()));
         Ok("ticket".to_owned())
     }
+
+    fn key_set(&self) -> Result<String, ApiError> {
+        if self.with(|around| around.keyless) {
+            return Err(ApiError::new(ErrorCode::Unavailable, "no signing key yet"));
+        }
+        Ok(json!({ "keys": [fake_key()] }).to_string())
+    }
+}
+
+/// The public half of the key the fake signer holds, as a JSON Web Key.
+fn fake_key() -> Value {
+    json!({
+        "kid": "one", "kty": "EC", "crv": "P-256", "alg": "ES256", "use": "sig",
+        "x": "the-x-coordinate",
+        "y": "the-y-coordinate",
+    })
 }
 
 /// Everybody may use the workspace; `admin` manages it.
@@ -364,4 +383,55 @@ fn text<'a>(value: &'a Value, name: &str) -> TestResult<&'a str> {
         .get(name)
         .and_then(Value::as_str)
         .ok_or_else(|| format!("no text {name} in {value}").into())
+}
+
+/// Proves one fixed program caller.
+#[derive(Debug)]
+struct AsProgram(Program, &'static str);
+
+impl InternalAuth for AsProgram {
+    fn caller(&self, _request: &axum::extract::Request) -> Result<InternalCaller, ApiError> {
+        Ok(InternalCaller::Program(ProgramCaller {
+            program: self.0,
+            role: self.1.to_owned(),
+            install_id: Uuid::nil(),
+        }))
+    }
+}
+
+#[tokio::test]
+async fn only_the_relay_reads_the_ticket_keys() -> TestResult {
+    let world = world().await?;
+    let ticket_keys = |program, role| -> TestResult<Router> {
+        let table = RouteTable::new(internal::entries()).map_err(|p| format!("{p:?}"))?;
+        let router = ApiRouter::internal(
+            table,
+            Listener::ProgramInternal,
+            Arc::new(AsProgram(program, role)),
+        )?;
+        Ok(internal::mount(router, &world.notebooks)?.finish((), FrameConfig::default())?)
+    };
+    let asked = || Request::get("/internal/v1/notebook-ticket-keys").body(Body::empty());
+    let cases = [
+        (Program::Dataplane, "relay", StatusCode::OK),
+        (Program::Platformd, "platform-mcp", StatusCode::OK),
+        (Program::Dataplane, "default", StatusCode::FORBIDDEN),
+        (Program::Dataplane, "files", StatusCode::FORBIDDEN),
+        (Program::Platformd, "statements", StatusCode::FORBIDDEN),
+        (Program::Router, "default", StatusCode::FORBIDDEN),
+    ];
+    for (program, role, expected) in cases {
+        let response = ticket_keys(program, role)?.oneshot(asked()?).await?;
+        assert_eq!(response.status(), expected, "{program:?} {role}");
+        if expected == StatusCode::OK {
+            let bytes = to_bytes(response.into_body(), 1 << 16).await?;
+            let keys: Value = serde_json::from_slice(&bytes)?;
+            assert_eq!(keys, json!({ "keys": [fake_key()] }), "{program:?} {role}");
+        }
+    }
+    world.fakes.with(|around| around.keyless = true);
+    let router = ticket_keys(Program::Dataplane, "relay")?;
+    let response = router.oneshot(asked()?).await?;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    Ok(())
 }

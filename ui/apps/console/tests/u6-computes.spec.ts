@@ -5,13 +5,13 @@ import { CAPABILITIES_CREATE_COMPUTE } from "./stubs";
 import { pageGates } from "./page-gates";
 
 pageGates([
-  { path: "/w/acme/computes", ready: "Computes", controls: 22 },
+  { path: "/w/acme/computes", ready: "Computes", controls: 23 },
   {
     path: "/w/acme/computes/new",
     ready: "New compute",
     controls: 23,
     overrides: { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE } },
   },
-  { path: "/w/acme/computes/etl-m", ready: "etl-m", longReady: "etl-m", controls: 27 },
+  { path: "/w/acme/computes/etl-m", ready: "etl-m", longReady: "etl-m", controls: 33 },
   { path: "/w/acme/computes/etl-m/edit", ready: "Edit etl-m", controls: 20 },
 ]);

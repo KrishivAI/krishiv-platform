@@ -91,6 +91,13 @@
   "newQuery": "[Ñéw qüérý ··]",
   "tabsLabel": "[Réšült ·]",
   "tabResults": "[Réšültš ·]",
+  "tabChart": "[Çhárt ·]",
+  "chartAcross": "[Åçröšš ·]",
+  "chartUp": "[Üp ·]",
+  "chartTitle": "[{up} bý {across} ·····]",
+  "chartFirst": "[Dráwñ fröm thé fîršt {rows} röwš. ············]",
+  "chartNoRows": "[Ñö röwš tö dráw. ·····]",
+  "chartNone": "[Å çhárt ñéédš á ñümbér çölümñ áñd öñé möré çölümñ. ··················]",
   "tabPlan": "[Pláñ ·]",
   "tabMessages": "[Méššágéš ··]",
   "planLoading": "[Réádîñg thé pláñ… ·····]",
@@ -141,5 +148,13 @@
   "showCatalog": "[Çátálög ·]",
   "hideCatalog": "[Hîdé ·]",
   "errorClass": "[Érrör çlášš {class} ······]",
-  "errorClassSqlstate": "[Érrör çlášš {class}, ŠQLŠTÅTÉ {sqlstate} ··············]"
+  "errorClassSqlstate": "[Érrör çlášš {class}, ŠQLŠTÅTÉ {sqlstate} ··············]",
+  "closeCatalog": "[Çlöšé thé çátálög ·····]",
+  "shareQuery": "[Šháré thé qüérý ····]",
+  "schedule": "[Šçhédülé ··]",
+  "shareBody": "[Thé öthér péršöñ gétš thîš téxt, ñöt ýöür réšült. Théý rüñ ît wîth théîr öwñ áççéšš áñd máý šéé öthér röwš. ·········································]",
+  "shareText": "[Thé qüérý théý gét ······]",
+  "shareCopy": "[Çöpý thé qüérý ····]",
+  "shareCopied": "[Çöpîéd. Pášté ît îñ á méššágé. ··········]",
+  "shareCopyFailed": "[Çöpýîñg dîd ñöt wörk. Šéléçt thé téxt ábövé áñd çöpý ît. ·····················]"
 }

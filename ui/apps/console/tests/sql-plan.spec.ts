@@ -3,7 +3,8 @@
 // The SQL page's Plan and Messages tabs, and the Query page they lead to.
 import { expect, test } from "@playwright/test";
 import { NOW } from "./stubs";
-import { statement, open, typeSql } from "./sql-page";
+import { fitsEverywhere } from "./widths";
+import { COLUMNS, statement, open, typeSql } from "./sql-page";
 
 test("the Plan tab reads the query record when it opens; Messages lists the steps; arrows move between tabs", async ({
   page,
@@ -46,6 +47,9 @@ test("the Plan tab reads the query record when it opens; Messages lists the step
 
   await results.focus();
   await page.keyboard.press("ArrowRight");
+  await expect(tabs.getByRole("tab", { name: "Chart" })).toBeFocused();
+  expect(queryReads).toHaveLength(0);
+  await page.keyboard.press("ArrowRight");
   await expect(tabs.getByRole("tab", { name: "Plan" })).toBeFocused();
   await expect(page.getByRole("tabpanel", { name: "Plan" })).toBeVisible();
   await expect(page.getByRole("tabpanel", { name: "Plan" })).toContainText("Query plans are not shown here yet.");
@@ -62,6 +66,42 @@ test("the Plan tab reads the query record when it opens; Messages lists the step
   await page.keyboard.press("ArrowRight");
   await expect(results).toBeFocused();
   await expect(page.getByRole("region", { name: "Result rows" })).toBeVisible();
+});
+
+test("the Chart tab draws the rows read, keeps the columns chosen and fits every screen", async ({ page }) => {
+  test.setTimeout(90_000);
+  const columns = [
+    { name: "region", type: "string" },
+    { name: "devices", type: "bigint" },
+    { name: "late", type: "bigint" },
+  ];
+  const rows = [
+    ["eu-west", "312", "4"],
+    ["us-east", "120", "9"],
+  ];
+  await open(page, { result: () => ({ json: { columns, rows } }) });
+  await typeSql(page, "SELECT region, count(*) FROM samples.fleet.devices GROUP BY region");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await page.getByRole("tab", { name: "Chart" }).click();
+  const panel = page.getByRole("tabpanel", { name: "Chart" });
+  await expect(panel.getByRole("group", { name: /devices by region/ })).toBeVisible();
+  await expect(panel).toContainText("312");
+  await panel.getByRole("combobox", { name: "Up" }).selectOption("late");
+  await expect(panel.getByRole("group", { name: /late by region/ })).toBeVisible();
+  await page.getByRole("tab", { name: "Results" }).click();
+  await page.getByRole("tab", { name: "Chart" }).click();
+  await expect(panel.getByRole("combobox", { name: "Up" })).toHaveValue("late");
+  await fitsEverywhere(page, panel);
+});
+
+test("a result without a number column says what a chart needs", async ({ page }) => {
+  await open(page, { result: () => ({ json: { columns: COLUMNS.slice(0, 2), rows: [["dev-1", "eu-west"]] } }) });
+  await typeSql(page, "SELECT device_id, region FROM samples.fleet.devices");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await page.getByRole("tab", { name: "Chart" }).click();
+  await expect(page.getByRole("tabpanel", { name: "Chart" })).toContainText(
+    "A chart needs a number column and one more column.",
+  );
 });
 
 test("the Query page opens from the record the Plan tab read, as one cached shape", async ({ page }) => {
@@ -108,8 +148,10 @@ test("the Query page opens from the record the Plan tab read, as one cached shap
   const grid = page.getByRole("region", { name: "List of finished queries", exact: true });
   await grid.getByRole("link", { name: text }).click();
   await expect(page).toHaveURL(/\/w\/acme\/queries\/q-77$/);
-  await expect(page.getByLabel("What the query took")).toContainText(/Data read\s*2 KiB/);
-  await expect(page.getByLabel("What the query took")).toContainText(/Rows read\s*3/);
+  const fact = (label: string) =>
+    page.locator(".k-facts > div", { has: page.locator("dt", { hasText: label }) }).locator("dd");
+  await expect(fact("Data read")).toHaveText("2 KiB");
+  await expect(fact("Rows read")).toHaveText("3");
   // Shown from the Plan tab's read alone: any later read of the record is held unanswered.
   expect(reads).toBeGreaterThanOrEqual(1);
 });

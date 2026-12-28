@@ -10759,7 +10759,7 @@
             }
           },
           {
-            "description": "A compute's id: queries on that compute.",
+            "description": "A compute's id, as the computes list gives it (`cmp_`) or as a record's `compute_id`: queries on that compute.",
             "in": "query",
             "name": "compute",
             "required": false,
@@ -24450,6 +24450,291 @@
         }
       }
     },
+    "/api/v1/w/{ws}/tags/{tag}/policies": {
+      "get": {
+        "operationId": "list_tag_policies",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "tag",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order created_at, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/TagPolicy"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": ["items"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "One page.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The masks and row filters of a tag; needs `USE` on the tag.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "post": {
+        "operationId": "create_tag_policy",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "tag",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewTagPolicy"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TagPolicy"
+                }
+              }
+            },
+            "description": "The policy.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Gives a tag a mask for the columns that carry it, or a row filter for the tables that do; needs `MANAGE` on the tag. A table that a policy applies to is read through a compute only.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/tags/{tag}/policies/{id}": {
+      "delete": {
+        "operationId": "delete_tag_policy",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "tag",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Deletes a policy of a tag; needs `MANAGE` on the tag.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
     "/api/v1/org/system/backup-schedule": {
       "get": {
         "operationId": "get_backup_schedule",
@@ -26131,6 +26416,70 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LineageImpactAnswer"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/lineage/used-by": {
+      "get": {
+        "operationId": "getLineageUsedBy",
+        "summary": "The definitions that use a node, as far as the caller may see them.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "node",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000
+            }
+          },
+          {
+            "name": "page_token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LineageUsedByAnswer"
                 }
               }
             }
@@ -31700,7 +32049,7 @@
           },
           "kind": {
             "type": "string",
-            "enum": ["sql", "python", "condition", "run_job", "for_each", "container"],
+            "enum": ["sql", "python", "condition", "run_job", "for_each", "container", "ingest"],
             "x-krishiv-open": true
           },
           "statements": {
@@ -31743,6 +32092,11 @@
               "type": "string"
             },
             "description": "A run_job task's parameters for the run it starts."
+          },
+          "ingest": {
+            "type": ["object", "null"],
+            "additionalProperties": true,
+            "description": "An ingest task's source, target and streams."
           },
           "items": {
             "description": "A for_each task's items: a list of strings, or `{task, value}`, the task value of a task in `after`."
@@ -36962,6 +37316,72 @@
         },
         "type": "object"
       },
+      "TagPolicy": {
+        "description": "A policy of a tag: what a compute shows of what carries it.",
+        "properties": {
+          "created_at": {
+            "description": "When.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "created_by": {
+            "$ref": "#/components/schemas/PrincipalRef",
+            "description": "Who made it."
+          },
+          "except_teams": {
+            "description": "The teams it does not apply to; one deleted since is left out.",
+            "items": {
+              "$ref": "#/components/schemas/PrincipalRef"
+            },
+            "type": "array"
+          },
+          "expression": {
+            "description": "Its SQL.",
+            "type": "string"
+          },
+          "id": {
+            "$ref": "#/components/schemas/TagPolicyId",
+            "description": "The policy's id (`tgp_…`)."
+          },
+          "key": {
+            "description": "The tag's key.",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/TagPolicyKind",
+            "description": "A mask or a row filter."
+          },
+          "tag": {
+            "description": "The tag (`tag_…`).",
+            "type": "string"
+          },
+          "value": {
+            "description": "The value it is for; absent when it is for every value, and for a tag that takes none.",
+            "type": "string"
+          }
+        },
+        "required": ["id", "tag", "key", "kind", "expression", "except_teams", "created_by", "created_at"],
+        "type": "object"
+      },
+      "TagPolicyId": {
+        "description": "A tag policy id.",
+        "examples": ["tgp_01jde6x3rgf8xsrbaebxn7q34x"],
+        "pattern": "^tgp_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+        "type": "string"
+      },
+      "TagPolicyKind": {
+        "anyOf": [
+          {
+            "enum": ["mask", "row_filter"],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "What a tag's policy does.",
+        "x-krishiv-open": true
+      },
       "NewTag": {
         "additionalProperties": false,
         "description": "The body of `POST /api/v1/w/{ws}/tags`.",
@@ -36983,6 +37403,35 @@
           }
         },
         "required": ["key"],
+        "type": "object"
+      },
+      "NewTagPolicy": {
+        "additionalProperties": false,
+        "description": "The body of `POST /api/v1/w/{ws}/tags/{tag}/policies`.",
+        "properties": {
+          "except_teams": {
+            "description": "The teams it does not apply to (`team_…`), at most 100; none by default.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "expression": {
+            "description": "SQL of at most 4,000 characters, checked when it is saved: literals, operators, `CASE`, `CAST` and the\ndeterministic built-in functions. A mask names the column's value `col` and gives the value to show; a row\nfilter is a condition over the table's columns, and a row is shown when it is true. `:groups` is the list\nof the reader's teams. Subqueries, other tables, windows and aggregates are refused.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "A mask or a row filter.",
+            "enum": ["mask", "row_filter"],
+            "type": "string",
+            "x-krishiv-open": true
+          },
+          "value": {
+            "description": "One of the tag's allowed values; absent for every value, and for a tag that takes none.",
+            "type": "string"
+          }
+        },
+        "required": ["kind", "expression"],
         "type": "object"
       },
       "CreatedTrustRule": {
@@ -38671,6 +39120,96 @@
             "items": {
               "$ref": "#/components/schemas/LineageCoveredSource"
             }
+          }
+        }
+      },
+      "LineageUse": {
+        "type": "object",
+        "description": "One use of a node by a definition.",
+        "required": ["kind", "id", "name", "access"],
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "part": {
+            "type": ["string", "null"],
+            "description": "The task or panel, where the definition has parts."
+          },
+          "access": {
+            "type": "string",
+            "description": "read or write."
+          },
+          "analysed_at": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          }
+        }
+      },
+      "LineageIncompleteDefinition": {
+        "type": "object",
+        "description": "A visible definition that was not fully analysed.",
+        "required": ["kind", "id", "name"],
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "LineageUsedByCoverage": {
+        "type": "object",
+        "description": "What the used-by answer does not cover.",
+        "required": ["not_recorded", "incomplete", "incomplete_total"],
+        "properties": {
+          "not_recorded": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "incomplete": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LineageIncompleteDefinition"
+            },
+            "description": "The first 100."
+          },
+          "incomplete_total": {
+            "type": "integer"
+          }
+        }
+      },
+      "LineageUsedByAnswer": {
+        "type": "object",
+        "description": "GET /lineage/used-by answer.",
+        "required": ["items", "notice", "coverage"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LineageUse"
+            }
+          },
+          "next_page_token": {
+            "type": ["string", "null"]
+          },
+          "notice": {
+            "type": "string",
+            "description": "Always said: there may be uses the reader cannot see."
+          },
+          "coverage": {
+            "$ref": "#/components/schemas/LineageUsedByCoverage"
           }
         }
       }

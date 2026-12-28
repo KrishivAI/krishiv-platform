@@ -3,7 +3,7 @@
 // The Query page's profile: the plan as a tree with each operator's share of CPU time. Gold intensity means share
 // of time and nothing else on the page, and every bar also prints its percentage, so the hottest row is found in
 // greyscale too (WCAG 1.4.1).
-import { planLines, type PlanNode } from "#lib/sql/model.ts";
+import { planLines, type PlanNode } from "#lib/sql/plan.ts";
 
 import type { OperatorTime } from "./record.ts";
 

@@ -16,6 +16,7 @@ export const person = (): string => msg("audit", "person", "Person");
 export const personAll = (): string => msg("audit", "personAll", "Everyone I can see");
 export const personMe = (values: { name: string | number }): string => msg("audit", "personMe", "Me ({name})", values);
 export const action = (): string => msg("audit", "action", "Action");
+export const actionAny = (): string => msg("audit", "actionAny", "All actions");
 export const actionHelp = (): string => msg("audit", "actionHelp", "A whole name, or a start that ends in a dot.");
 export const outcome = (): string => msg("audit", "outcome", "Outcome");
 export const outcomeAny = (): string => msg("audit", "outcomeAny", "Any outcome");
