@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "#lib/api/client.ts";
 import { askedLevel, requestLevels, VERBS_OF } from "#lib/share/levels.ts";
-import { isNewer, newest, waiting, waitingCount } from "./list.ts";
+import { isNewer, pageWaits, newest, waiting, waitingCount } from "./list.ts";
 import { lengthOf, type AccessRequest } from "./queries.ts";
 import { offerOf, readOffer, REQUESTABLE } from "./offer.ts";
 import { ACCESS_REQUESTS_SERVED } from "./served.ts";
@@ -87,6 +87,13 @@ describe("the requests that wait for an answer", () => {
     expect(waitingCount([{ items, truncated: true }], false, "me")).toBe("2+");
     expect(waitingCount([{ items: [], truncated: true }], false, "me")).toBe(0);
     expect(waitingCount([], false, "me")).toBe(0);
+  });
+
+  it("count in the menu as far as the first page goes, and say when there may be more", () => {
+    expect(pageWaits({ items }, "me")).toEqual({ count: 2, more: false });
+    expect(pageWaits({ items, next_page_token: "p2" }, "me")).toEqual({ count: 2, more: true });
+    expect(pageWaits({ items, truncated: true }, "me")).toEqual({ count: 2, more: true });
+    expect(pageWaits({ items: [], truncated: true }, "me")).toEqual({ count: 0, more: true });
   });
 
   it("are newer only when they came after the ones on screen", () => {

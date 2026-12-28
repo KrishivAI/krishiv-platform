@@ -21,6 +21,7 @@ export const colTeams = (): string => msg("people", "colTeams", "Teams");
 export const colWorkspaces = (): string => msg("people", "colWorkspaces", "Workspaces and role");
 export const colSignIn = (): string => msg("people", "colSignIn", "Last sign-in");
 export const workspaceRole = (values: { workspace: string | number; role: string | number }): string => msg("people", "workspaceRole", "{workspace}: {role}", values);
+export const roleThrough = (values: { role: string | number; teams: string | number }): string => msg("people", "roleThrough", "{role}, through {teams}", values);
 export const resend = (): string => msg("people", "resend", "Resend");
 export const resent = (values: { name: string | number }): string => msg("people", "resent", "A new invitation link for {name}. The earlier link no longer works. Copy this one now. It is shown only once.", values);
 export const notPending = (values: { name: string | number }): string => msg("people", "notPending", "{name} has already accepted the invitation, so there is nothing to resend.", values);
