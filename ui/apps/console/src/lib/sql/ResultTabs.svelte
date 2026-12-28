@@ -1,23 +1,19 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- The result tabs of a finished run: Results (the page's grid, given as a snippet), Chart (of the same rows), Plan (the
-     query record's plan nodes, read when the tab first opens: GetQuery shape, section 2.7), Messages (what happened to the
+     query record's plan nodes: `PlanPanel.svelte`, loaded and read when the tab opens), Messages (what happened to the
      statement, from the statement itself). The Profile link to the Query page comes with that page's route: a link to it now would
      open a "not found".
      The tablist uses a roving tabindex (Arrow keys, Home, End), WAI-ARIA tabs with automatic activation. -->
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import { createQuery } from "@tanstack/svelte-query";
   import type { Rows } from "#lib/dashboards/rows.ts";
   import * as m from "#lib/i18n/gen/sql.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import type { Picked } from "./chart.ts";
-  import SqlError from "./SqlError.svelte";
-  import { isTerminal, messageLines, RESULT_TABS, tabAfterKey, type ResultTab, type Statement } from "./model.ts";
-  import { planLines } from "./plan.ts";
-  import { queryRecordQuery } from "./queries.ts";
+  import { messageLines, RESULT_TABS, tabAfterKey, type ResultTab, type Statement } from "./model.ts";
 
   let {
     ws,
@@ -39,8 +35,6 @@
   let tab = $state<ResultTab>("results");
   // Kept here, so that the choice is still there after a look at another tab.
   let picked = $state<Picked>({ x: "", y: "" });
-  // The plan is read the first time its tab opens, never for a run nobody looks at the plan of.
-  let planWanted = $state(false);
   const tabs: Record<ResultTab, HTMLButtonElement | undefined> = $state({
     results: undefined,
     chart: undefined,
@@ -48,10 +42,6 @@
     messages: undefined,
   });
 
-  // The record gets its plan when the statement ends; read before that it would stay without one.
-  const ended = $derived(isTerminal(statement.state));
-  const record = createQuery(() => queryRecordQuery(ws, statement.query_id ?? undefined, planWanted && ended));
-  const plan = $derived(record.data?.plan ? planLines(record.data.plan) : []);
   const lines = $derived(messageLines(statement, { truncated, oversized, locale: locale() }));
 
   const names: Record<ResultTab, () => string> = {
@@ -63,7 +53,6 @@
 
   function choose(t: ResultTab): void {
     tab = t;
-    if (t === "plan") planWanted = true;
   }
 
   function key(event: KeyboardEvent): void {
@@ -102,27 +91,11 @@
       {#snippet children(ResultChart)}<ResultChart {rows} bind:picked />{/snippet}
     </Lazy>
   {:else if tab === "plan"}
-    {#if !ended}
-      <p class="sqlx-note" role="status">{m.planPending()}</p>
-    {:else if !statement.query_id}
-      <p class="sqlx-note">{m.planNoQuery()}</p>
-    {:else if record.error}
-      <SqlError error={record.error} onRetry={() => void record.refetch()} />
-    {:else if !record.data}
-      <p class="sqlx-note" role="status">{m.planLoading()}</p>
-    {:else if record.data.plan_pending}
-      <p class="sqlx-note" role="status">{m.planPending()}</p>
-    {:else if plan.length === 0}
-      <p class="sqlx-note">{m.planNone()}</p>
-    {:else}
-      <ul class="sqlx-plan" aria-label={m.planLabel()}>
-        {#each plan as p, i (i)}
-          <li class="sqlx-plan-d{Math.min(p.depth, 12)}">
-            {p.name}{#if p.repeat}<span class="muted"> {m.planRepeat()}</span>{/if}
-          </li>
-        {/each}
-      </ul>
-    {/if}
+    <Lazy load={() => import("./PlanPanel.svelte")}>
+      {#snippet children(PlanPanel)}
+        <PlanPanel {ws} {statement} />
+      {/snippet}
+    </Lazy>
   {:else}
     <ol class="sqlx-msgs">
       {#each lines as l, i (i)}

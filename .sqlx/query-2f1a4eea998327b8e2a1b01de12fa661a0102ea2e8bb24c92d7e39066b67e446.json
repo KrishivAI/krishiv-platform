@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE compute_report_tokens SET revoked_at = clock_timestamp() WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND id = $4 AND revoked_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2f1a4eea998327b8e2a1b01de12fa661a0102ea2e8bb24c92d7e39066b67e446"
+}

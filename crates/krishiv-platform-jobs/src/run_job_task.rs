@@ -36,7 +36,7 @@ use crate::model::{RunState, TaskKind};
 use crate::outcome::{self, End, Failure};
 use crate::reaper::Work;
 use crate::record;
-use crate::runs::{NewRun, create_run, parameters_of};
+use crate::runs::{ManualRun, create_run, parameters_of};
 use crate::sandbox_task::TASK_FAILED;
 use crate::scheduler::{Actor, AttemptKey, Holder, stored};
 use crate::sql_task::{DEFAULT_TIMEOUT, Left, Timing};
@@ -382,7 +382,7 @@ impl Attempt<'_> {
                 .or_insert_with(|| item.clone());
         }
         let parameters = parameters_of(&definition.parameters, overrides)?;
-        let new = NewRun {
+        let new = ManualRun {
             holder,
             actor: ACTOR,
             job_id: row.id,

@@ -56,6 +56,7 @@ use krishiv_platform_types::clock::Clock;
 
 use super::listeners::browser_origin;
 use super::routes::{frame_routes, identity_routes};
+use super::sizes::size_rates;
 use super::storage::StorageHealth;
 use super::{
     AUTHORITY_DIR, CONSOLE_FILES, RELEASE, ServeConfig, ServeError, log, rp_id, sign_in_host,
@@ -185,6 +186,7 @@ pub(super) fn job_routes(
         Arc::new(RoleCheck::new(store.clone())),
         Arc::clone(metrics),
     )
+    .rates(size_rates())
     .with_volumes(Arc::new(crate::JobVolumes::new(store.clone())))
     .with_grants(Arc::new(HeldOnJobs(store.clone())));
     let run_logs = RunLogs::new(jobs.clone(), task_logs, FollowLimits::default());

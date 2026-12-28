@@ -23,6 +23,10 @@ export type QueryDetail = {
   plan_pending: boolean;
   title: string | null;
   text: string | null;
+  /** The compute itself reported the query. */
+  reported: boolean;
+  /** The text is kept from the caller, who may not manage the compute that reported it. */
+  text_hidden: boolean;
   person: string | null;
   person_id: string | null;
   source: QuerySource;
@@ -81,9 +85,11 @@ export function detailOf(r: QueryRecord, computeName?: string, computePresent = 
     plan_pending: false,
     title: null,
     text: r.statement_text ?? null,
+    reported: r.reported_by === "compute",
+    text_hidden: r.statement_hidden,
     person: r.principal_name ?? r.principal_id ?? null,
-    // An engine record of a person the server did not match has no name: an id alone leads to no page.
-    person_id: r.principal_name ? (r.principal_id ?? null) : null,
+    // Only a person has a page, and an engine record of one the server did not match has no name.
+    person_id: r.principal_kind === "person" && r.principal_name ? (r.principal_id ?? null) : null,
     source: (SOURCES.includes(r.source) ? r.source : "other") as QuerySource,
     source_name: r.actor_name ?? null,
     source_link: null,

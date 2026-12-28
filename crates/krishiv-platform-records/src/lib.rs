@@ -37,6 +37,7 @@
 pub mod alert_routes;
 pub mod alerts;
 pub mod audit;
+pub mod claim;
 pub mod collect;
 pub mod diagnoses;
 pub mod diagnosis;
@@ -54,6 +55,9 @@ pub mod lineage_graph;
 mod lineage_walk;
 pub mod openlineage;
 pub mod queries;
+pub mod report;
+pub mod report_expire;
+pub mod report_route;
 pub mod rule_coverage;
 pub mod serve;
 pub mod split;
@@ -64,12 +68,13 @@ pub mod write;
 use krishiv_platform_api::RouteEntry;
 
 /// The module's route entries, which `platformd` adds to the frame's: the query history API's, the audit search's,
-/// ingest's, the alert rules', then the failure causes'.
+/// ingest's, the compute reports', the alert rules', then the failure causes'.
 #[must_use]
 pub fn entries() -> Vec<&'static RouteEntry> {
     let mut entries = queries::query_entries();
     entries.extend(audit::audit_entries());
     entries.extend(ingest::ingest_entries());
+    entries.extend(report_route::report_entries());
     entries.extend(alert_routes::alert_rule_entries());
     entries.extend(rule_coverage::rule_coverage_entries());
     entries
