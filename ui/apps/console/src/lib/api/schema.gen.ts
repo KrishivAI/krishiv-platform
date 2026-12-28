@@ -1941,7 +1941,7 @@ export interface paths {
     /** Catalogs the caller may USE (hidden means absent, X8), by name then id (TA4.3). */
     get: operations["list_catalogs"];
     put?: never;
-    /** Registers a database as a catalog; needs CREATE FOREIGN CATALOG on the connection and CREATE CATALOG on the workspace. Draft shapes of the external Postgres API: not yet in openapi.json. */
+    /** Creates a managed catalog, or registers a database as one; needs CREATE CATALOG on the workspace, and CREATE FOREIGN CATALOG on the connection for a database. The database shape is a draft of the external Postgres API: not yet in openapi.json. */
     post: operations["create_catalog"];
     delete?: never;
     options?: never;
@@ -1994,7 +1994,7 @@ export interface paths {
     get: operations["get_object"];
     put?: never;
     post?: never;
-    /** Deletes an object; a secret goes at once and never to the trash. */
+    /** Drops an object: to the trash, or for good where the trash does not keep its kind (a secret, an external table). */
     delete: operations["delete_object"];
     options?: never;
     head?: never;
@@ -2341,6 +2341,23 @@ export interface paths {
     };
     /** One run. */
     get: operations["get_run"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/runs/{run}/tasks/{task_key}/output": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** What was kept of the last result of a `sql` task with `capture_result`: at most 100 rows and 1 MiB. Rows are read only by the principal the attempt ran as; anyone else who may read the run passes `rows=false`. */
+    get: operations["get_task_output"];
     put?: never;
     post?: never;
     delete?: never;
@@ -4183,6 +4200,41 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/w/{ws}/tags/{tag}/policies": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The masks and row filters of a tag; needs `USE` on the tag. */
+    get: operations["list_tag_policies"];
+    put?: never;
+    /** Gives a tag a mask for the columns that carry it, or a row filter for the tables that do; needs `MANAGE` on the tag. A table that a policy applies to is read through a compute only. */
+    post: operations["create_tag_policy"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/tags/{tag}/policies/{id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /** Deletes a policy of a tag; needs `MANAGE` on the tag. */
+    delete: operations["delete_tag_policy"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/org/system/backup-schedule": {
     parameters: {
       query?: never;
@@ -4359,6 +4411,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/w/{ws}/runs/{run}/logs": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The log of one task attempt, as a page of lines. With `follow=true` it is a stream of server-sent events: `line` (its id is the line's offset, and `Last-Event-ID` resumes there) and a last `end` with the reason `final`, `idle` or `max_age` and, after `final`, the retry that follows. */
+    get: operations["get_run_logs"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/w/{ws}/connectors": {
     parameters: {
       query?: never;
@@ -4385,6 +4454,57 @@ export interface paths {
     };
     /** Shows what a connection of one kind takes: its options with their limits and defaults, its secrets, and what it can do. The check of a new connection follows the same manifest. */
     get: operations["get_connector_manifest"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/objects/{id}:rename": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Gives an object another last name part, in its schema or another of the same catalog; 409 when the name is taken. */
+    post: operations["rename_object"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/lineage/graph": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** What a node reads from and what reads it, as far as the caller may see. */
+    get: operations["getLineageGraph"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/lineage/impact": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The visible objects a change of a node may break, by kind. Advice: it never refuses the change. */
+    get: operations["getLineageImpact"];
     put?: never;
     post?: never;
     delete?: never;
@@ -4676,6 +4796,11 @@ export interface components {
     ConnectionSessionList: {
       items: components["schemas"]["ConnectionSession"][];
       next_page_token?: string | null;
+    };
+    /** @description POST /catalogs for a managed catalog. */
+    CatalogCreate: {
+      name: string;
+      comment?: string | null;
     };
     /** @description POST /catalogs for a registered database. */
     CreateForeignCatalog: {
@@ -5490,6 +5615,8 @@ export interface components {
       email: string;
       /** Format: date-time */
       expires_at: string;
+      /** @description A reset of the second step only: `password` is the person's current password, which stays. */
+      keeps_password?: boolean;
       methods: components["schemas"]["SignInMethods"];
       purpose?: components["schemas"]["InvitationPurpose"];
     };
@@ -5826,6 +5953,8 @@ export interface components {
       name: string;
       /** @description The principal. */
       principal: components["schemas"]["PrincipalRef"];
+      /** @description The teams that make it a member of the workspace, by name, when it has no membership of its own. */
+      through?: components["schemas"]["PrincipalRef"][];
     };
     /** @description The body that makes or renames a team, a service principal or an organization (a merge patch for a rename). */
     Named: {
@@ -6537,6 +6666,11 @@ export interface components {
        * @enum {string|null}
        */
       health_reason?: "not_checked" | "dns" | "connection_refused" | "timeout" | "tls_refused" | "bad_answer" | null;
+      /**
+       * @description `records_buffer_full` while a live member's records collector has a full buffer and has stopped reading, so records arrive late; null otherwise.
+       * @enum {string|null}
+       */
+      records_reason?: "records_buffer_full" | null;
       /** @description Why the compute last failed, while its state is `failed` or `failed_restarting`; null otherwise and for a `registered` compute. */
       last_failure?: {
         /** @description A short word, such as `start_failed` or `crashed`. */
@@ -6739,6 +6873,8 @@ export interface components {
     SignInMethods: {
       password: boolean;
       passkey: boolean;
+      /** @description Whether an authenticator app can be added: the install can seal its seed. */
+      authenticator_app: boolean;
       oidc: components["schemas"]["OidcChoice"][];
       device: boolean;
     };
@@ -7136,16 +7272,62 @@ export interface components {
       /** @description The caller hid the page (`:dismiss`). */
       dismissed: boolean;
     };
+    /** @description One column of a kept result. */
+    CapturedColumn: {
+      /** @description The column's name. */
+      name: string;
+      /** @description The Spark SQL type name (`bigint`, `decimal(10,2)`). */
+      type: string;
+    };
+    /** @description Whether an output is there. */
+    OutputState: ("captured" | "not_requested" | "unavailable") | string;
+    /** @description The output of one attempt of a task. */
+    TaskOutput: {
+      /**
+       * Format: int32
+       * @description The attempt in the pass.
+       */
+      attempt: number;
+      /**
+       * Format: int64
+       * @description The size of the kept rows.
+       */
+      bytes: number;
+      /** @description The result's columns; not given with `rows=false`. */
+      columns?: components["schemas"]["CapturedColumn"][] | null;
+      /** @description Why there is none, when `state` is `unavailable`. */
+      reason?: string | null;
+      /**
+       * Format: int32
+       * @description The repair pass of the attempt that is answered.
+       */
+      repair_pass: number;
+      /**
+       * Format: int64
+       * @description How many rows the result has, those left out included.
+       */
+      row_count: number;
+      /** @description The result's first rows, each cell as a page of a statement's result has it; not given with `rows=false`. */
+      rows?: unknown[][] | null;
+      /** @description Whether an output is there. */
+      state: components["schemas"]["OutputState"];
+      /** @description The result had more rows than were kept. */
+      truncated: boolean;
+    };
     /** @description One task of a job definition. */
     TaskDefinition: {
       /** @description Unique in the job. */
       key: string;
       /** @enum {string} */
-      kind: "sql" | "python" | "condition" | "run_job";
+      kind: "sql" | "python" | "condition" | "run_job" | "for_each" | "container" | "ingest";
       /** @description A SQL task's statements, in order. */
       statements?: string[];
       /** @description A Python task's file. */
       file?: string | null;
+      /** @description A container task's image, `<name>@sha256:<digest>`. */
+      image?: string | null;
+      /** @description A container task's program and arguments. */
+      command?: string[];
       /** @description A SQL task only: keep the columns and first rows of the last statement's result. */
       capture_result?: boolean;
       /** @description A condition task's expression. */
@@ -7156,6 +7338,16 @@ export interface components {
       parameters?: {
         [key: string]: string;
       };
+      /** @description An ingest task's source, target and streams. */
+      ingest?: {
+        [key: string]: unknown;
+      } | null;
+      /** @description A for_each task's items: a list of strings, or `{task, value}`, the task value of a task in `after`. */
+      items?: unknown;
+      /** @description A for_each task's items at once, 1 by default. */
+      concurrency?: number | null;
+      /** @description A for_each task's nested task, sql or run_job, run once for each item. */
+      task?: Record<string, never> | null;
       /** @description The branch this task is on: condition tasks of `after`, each with the value it must have had. */
       when?: {
         [key: string]: boolean;
@@ -9624,6 +9816,37 @@ export interface components {
       /** @description The new description; an empty string removes it. */
       description?: string;
     };
+    /** @description A policy of a tag: what a compute shows of what carries it. */
+    TagPolicy: {
+      /**
+       * Format: date-time
+       * @description When.
+       */
+      created_at: string;
+      /** @description Who made it. */
+      created_by: components["schemas"]["PrincipalRef"];
+      /** @description The teams it does not apply to; one deleted since is left out. */
+      except_teams: components["schemas"]["PrincipalRef"][];
+      /** @description Its SQL. */
+      expression: string;
+      /** @description The policy's id (`tgp_…`). */
+      id: components["schemas"]["TagPolicyId"];
+      /** @description The tag's key. */
+      key: string;
+      /** @description A mask or a row filter. */
+      kind: components["schemas"]["TagPolicyKind"];
+      /** @description The tag (`tag_…`). */
+      tag: string;
+      /** @description The value it is for; absent when it is for every value, and for a tag that takes none. */
+      value?: string;
+    };
+    /**
+     * @description A tag policy id.
+     * @example tgp_01jde6x3rgf8xsrbaebxn7q34x
+     */
+    TagPolicyId: string;
+    /** @description What a tag's policy does. */
+    TagPolicyKind: ("mask" | "row_filter") | string;
     /** @description The body of `POST /api/v1/w/{ws}/tags`. */
     NewTag: {
       /** @description The values an assignment may name (at most 100, each 1 to 255 characters, no two alike); none by default. */
@@ -9632,6 +9855,25 @@ export interface components {
       description?: string;
       /** @description The key: 1 to 255 characters, no control character, `=` or `/`, no space at either end. */
       key: string;
+    };
+    /** @description The body of `POST /api/v1/w/{ws}/tags/{tag}/policies`. */
+    NewTagPolicy: {
+      /** @description The teams it does not apply to (`team_…`), at most 100; none by default. */
+      except_teams?: string[];
+      /**
+       * @description SQL of at most 4,000 characters, checked when it is saved: literals, operators, `CASE`, `CAST` and the
+       *     deterministic built-in functions. A mask names the column's value `col` and gives the value to show; a row
+       *     filter is a condition over the table's columns, and a row is shown when it is true. `:groups` is the list
+       *     of the reader's teams. Subqueries, other tables, windows and aggregates are refused.
+       */
+      expression: string;
+      /**
+       * @description A mask or a row filter.
+       * @enum {string}
+       */
+      kind: "mask" | "row_filter";
+      /** @description One of the tag's allowed values; absent for every value, and for a tag that takes none. */
+      value?: string;
     };
     /** @description A trust rule just made. */
     CreatedTrustRule: {
@@ -10294,6 +10536,38 @@ export interface components {
        */
       status: "certified" | "deprecated";
     };
+    /** @description `GET /runs/{run}/logs` without `follow`. */
+    LogPage: {
+      /**
+       * Format: int32
+       * @description The attempt in the pass.
+       */
+      attempt: number;
+      /** @description The attempt has ended and no line follows. */
+      ended: boolean;
+      /** @description The lines, in the order of the log. */
+      items: components["schemas"]["LogLine"][];
+      /**
+       * Format: int64
+       * @description The `after` of the next page.
+       */
+      next_after: number;
+      /**
+       * Format: int32
+       * @description The repair pass of the attempt whose log it is.
+       */
+      repair_pass: number;
+    };
+    /** @description One line of a log. */
+    LogLine: {
+      /** @description The line as it was stored, a JSON object as text. */
+      line: string;
+      /**
+       * Format: int64
+       * @description The offset after it: where the next line starts.
+       */
+      offset: number;
+    };
     /**
      * @description A connection id.
      * @example con_01jde6x3rgf8xsrbaebxn7q34x
@@ -10385,6 +10659,66 @@ export interface components {
       secret_refs?: {
         [key: string]: string | null;
       } | null;
+    };
+    /** @description What was dropped. */
+    DropAnswer: {
+      id: string;
+      kind: string;
+      full_name: string;
+      /** @description Undrop brings it back until its period ends; false when it is gone for good. */
+      in_trash: boolean;
+    };
+    /** @description The new last name part, and the schema to move to when it changes. */
+    RenameRequest: {
+      name: string;
+      schema_id?: string | null;
+    };
+    /** @description One object data is read from or written to. */
+    LineageGraphNode: {
+      /** @description The node's key: `table:<id>`, `table:<id>@<branch id>`, `volume:<id>` or `volume:<id>:<hash>`. */
+      id: string;
+      /** @description `table`, `view`, `materialized_view`, `streaming_table`, `metric_view` or `volume`. */
+      kind: string;
+      /** @description The object's full name; for a dropped one the last that was recorded. Left out when none was. */
+      name?: string | null;
+      /** @description The branch; left out for the table's main line. */
+      branch_id?: string | null;
+      dropped: boolean;
+    };
+    /** @description Data went from one node to another. */
+    LineageGraphEdge: {
+      source: string;
+      target: string;
+    };
+    /** @description One source whose reads and writes are recorded, and since when. A source that is not listed is not recorded. */
+    LineageCoveredSource: {
+      /** @description `engine`, `pipeline`, `ingest`, `view` or `sync`. */
+      source: string;
+      since: string;
+    };
+    /** @description GET /lineage/graph answer. */
+    LineageGraphAnswer: {
+      /** @description The nodes the reader may see, the one asked about among them. */
+      nodes: components["schemas"]["LineageGraphNode"][];
+      edges: components["schemas"]["LineageGraphEdge"][];
+      /** @description Pairs of nodes joined only through objects the reader cannot see. */
+      through_hidden: components["schemas"]["LineageGraphEdge"][];
+      /** @description There are more nodes than one answer holds. */
+      truncated: boolean;
+      coverage: components["schemas"]["LineageCoveredSource"][];
+    };
+    /** @description The objects of one kind. */
+    LineageImpactGroup: {
+      kind: string;
+      nodes: components["schemas"]["LineageGraphNode"][];
+    };
+    /** @description GET /lineage/impact answer. */
+    LineageImpactAnswer: {
+      groups: components["schemas"]["LineageImpactGroup"][];
+      /** @description Always said: there may be effects on objects the reader cannot see. */
+      notice: string;
+      truncated: boolean;
+      coverage: components["schemas"]["LineageCoveredSource"][];
     };
   };
   responses: never;
@@ -15211,6 +15545,8 @@ export interface operations {
         q?: string;
         /** @description Only members of this kind. */
         kind?: "person" | "team" | "service_principal";
+        /** @description Also the principals that are members only through a team; `through` names the teams. */
+        include?: "team_members";
       };
       header?: never;
       path: {
@@ -16382,7 +16718,7 @@ export interface operations {
     };
     requestBody: {
       content: {
-        "application/json": components["schemas"]["CreateForeignCatalog"];
+        "application/json": components["schemas"]["CatalogCreate"] | components["schemas"]["CreateForeignCatalog"];
       };
     };
     responses: {
@@ -16524,12 +16860,14 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description Done. */
-      204: {
+      /** @description What was dropped. */
+      200: {
         headers: {
           [name: string]: unknown;
         };
-        content?: never;
+        content: {
+          "application/json": components["schemas"]["DropAnswer"];
+        };
       };
       /** @description The error object (TA4.6). */
       default: {
@@ -17033,8 +17371,16 @@ export interface operations {
         page_token?: string;
         /** @description Jobs a person or service principal owns (`usr_…`, `sp_…`). Served by the jobs routes (`ListQuery`), not listed in openapi.json yet. */
         owner?: string;
+        /** @description Only jobs whose current definition names exactly this compute, for example `shared:<name>`. */
+        compute?: string;
         /** @description Jobs whose last run ended failed or timed out. Served by the jobs routes (`ListQuery`), not listed in openapi.json yet. */
         failing?: boolean;
+        /** @description Only jobs whose name starts with this text, in any case. */
+        q?: string;
+        /** @description `true`: only paused jobs; `false`: only the others; absent: both. */
+        paused?: boolean;
+        /** @description Only jobs whose latest ended run, skipped ones aside, ended in this state. */
+        last_result?: "succeeded" | "failed" | "cancelled" | "timed_out";
       };
       header?: never;
       path: {
@@ -17608,6 +17954,53 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_task_output: {
+    parameters: {
+      query?: {
+        /** @description The repair pass; the newest that fits without it. */
+        pass?: string;
+        /** @description The attempt in the pass; the newest that fits without it. */
+        attempt?: string;
+        /** @description `false` leaves out the columns and rows. They are given only to the principal the attempt ran as. */
+        rows?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        run: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        task_key: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The attempt's output. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["TaskOutput"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };
@@ -23390,6 +23783,142 @@ export interface operations {
       };
     };
   };
+  list_tag_policies: {
+    parameters: {
+      query?: {
+        /** @description Items on the page (default 50). */
+        page_size?: number;
+        /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order created_at, id. */
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        tag: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One page. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @description The items, in the list's stated total order. */
+            items: components["schemas"]["TagPolicy"][];
+            /** @description The token for the next page; absent on the last. */
+            next_page_token?: components["schemas"]["PageToken"];
+          };
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  create_tag_policy: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        tag: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["NewTagPolicy"];
+      };
+    };
+    responses: {
+      /** @description The policy. */
+      201: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["TagPolicy"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  delete_tag_policy: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        tag: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Deleted. */
+      204: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
   get_backup_schedule: {
     parameters: {
       query?: never;
@@ -24075,6 +24604,55 @@ export interface operations {
       };
     };
   };
+  get_run_logs: {
+    parameters: {
+      query?: {
+        /** @description The task's key. Needed: a run has one log for each attempt. */
+        task?: string;
+        /** @description The repair pass; the newest that fits without it. */
+        repair_pass?: string;
+        /** @description The attempt in the pass; the newest that fits without it. */
+        attempt?: string;
+        /** @description The offset to read from: `0`, a line's `offset` or a page's `next_after`. */
+        after?: string;
+        /** @description `true` answers `text/event-stream` and goes on until the attempt has ended. */
+        follow?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        run: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Lines of the log. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["LogPage"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
   list_connectors: {
     parameters: {
       query?: never;
@@ -24146,6 +24724,117 @@ export interface operations {
         headers: {
           /** @description The request's support id. */
           "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  rename_object: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        ws: string;
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["RenameRequest"];
+      };
+    };
+    responses: {
+      /** @description The object after the rename. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ObjectItem"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  getLineageGraph: {
+    parameters: {
+      query: {
+        /** @description The node's key, such as `table:<id>` or `volume:<id>`. */
+        node: string;
+        direction?: "up" | "down" | "both";
+        /** @description Steps from the node; 3 when left out. */
+        depth?: string;
+        /** @description Whether the platform's own copies are part of the answer; not when left out. */
+        copies?: "true" | "false";
+      };
+      header?: never;
+      path: {
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["LineageGraphAnswer"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  getLineageImpact: {
+    parameters: {
+      query: {
+        node: string;
+        change: "drop" | "rename" | "drop_column";
+        /** @description The column of drop_column. */
+        column?: string;
+      };
+      header?: never;
+      path: {
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["LineageImpactAnswer"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
           [name: string]: unknown;
         };
         content: {

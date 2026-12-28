@@ -295,6 +295,8 @@ ids! {
     ContextItemId => "ctx", "context item";
     /// A connection to an external system.
     ConnectionId => "con", "connection";
+    /// A replication slot of a connection, recorded so that it can be watched.
+    CdcSlotId => "slot", "replication slot";
     /// A storage credential: the cloud identity that reaches a customer's storage.
     StorageCredentialId => "scr", "storage credential";
     /// An external location: a folder of a customer's storage.
@@ -313,6 +315,8 @@ ids! {
     PipelineId => "pl", "pipeline";
     /// One kept version of a pipeline.
     PipelineVersionId => "plv", "pipeline version";
+    /// A run of a pipeline.
+    PipelineUpdateId => "plu", "pipeline run";
     /// A catalog.
     CatalogId => "cat", "catalog";
     /// A table.

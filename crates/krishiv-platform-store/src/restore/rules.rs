@@ -128,6 +128,13 @@ pub const RULES: &[TableRule] = &[
          not_before = NULL, ended_at = greatest(started_at, e.restored_to) FROM restore_epoch e WHERE \
          e.released_at IS NULL AND state IN ('pending', 'waiting', 'running')",
     ]),
+    // `settled_at` stays empty: no other run of the pipeline starts before the engine's run is known to be over.
+    table("updates", Rule::End).restore(&[
+        "UPDATE updates SET state = 'cancelled', wait_reason = NULL, error_class = 'KRISHIV_RESTORED', \
+         error_message = 'The install was restored from a backup taken while this run was open.', \
+         ended_at = greatest(started_at, e.restored_to) FROM restore_epoch e WHERE e.released_at IS NULL \
+         AND state IN ('queued', 'waiting', 'initializing', 'resolving', 'running')",
+    ]),
     table("operations", Rule::End).restore(&[
         "UPDATE operations SET state = 'failed', error = jsonb_build_object('code', 'conflict', \
          'message', 'The install was restored from a backup taken while this operation was open. Start \
@@ -358,6 +365,7 @@ pub const RULES: &[TableRule] = &[
     table("audit_records", Rule::Keep),
     table("branch_tables", Rule::Keep),
     table("budgets", Rule::Keep),
+    table("cdc_slots", Rule::Keep),
     table("certifications", Rule::Keep),
     table("compute_admission", Rule::Keep),
     table("compute_auto_decisions", Rule::Keep),
@@ -379,6 +387,7 @@ pub const RULES: &[TableRule] = &[
     table("grant_versions", Rule::Keep),
     table("grants", Rule::Keep),
     table("ingest_gaps", Rule::Keep),
+    table("ingest_loads", Rule::Keep),
     table("ingest_positions", Rule::Keep),
     table("install_audit_records", Rule::Keep),
     table("install_denial_counts", Rule::Keep),
@@ -410,6 +419,7 @@ pub const RULES: &[TableRule] = &[
     table("org_retention_settings", Rule::Keep),
     table("org_role_bindings", Rule::Keep),
     table("org_settings", Rule::Keep),
+    table("pipeline_events", Rule::Keep),
     table("pipeline_files", Rule::Keep),
     table("pipeline_storage_claims", Rule::Keep),
     table("pipeline_versions", Rule::Keep),
@@ -449,6 +459,7 @@ pub const RULES: &[TableRule] = &[
     table("table_commit_stats", Rule::Keep),
     table("table_loads", Rule::Keep),
     table("table_quality_state", Rule::Keep),
+    table("table_refreshes", Rule::Keep),
     table("table_scan_stats", Rule::Keep),
     table("tag_assignments", Rule::Keep),
     table("tag_policies", Rule::Keep),

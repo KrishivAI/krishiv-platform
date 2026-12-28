@@ -12,6 +12,8 @@ use krishiv_platform_api::{MountError, RouteProblem};
 use krishiv_platform_catalog::FoldVersionError;
 use krishiv_platform_catalog::samples::sweep::SweepError;
 use krishiv_platform_identity::authority::AuthorityError;
+use krishiv_platform_secrets::SecretError;
+use krishiv_platform_secrets::file_root::RootFileError;
 use krishiv_platform_store::StoreError;
 use krishiv_platform_store::migrate::{Release, SchemaCompat};
 
@@ -99,6 +101,24 @@ pub enum ServeError {
         recorded: String,
         /// The directory's root fingerprint.
         found: String,
+    },
+    /// A root key's file does not read ([`crate::root_key`]).
+    #[error("{0}")]
+    RootKeyFile(#[from] RootFileError),
+    /// A root key is not the one the database was sealed under, or the check could not run.
+    #[error("{0}")]
+    RootKey(#[from] SecretError),
+    /// The current root key's file is gone; never made anew, since nothing sealed would open.
+    #[error(
+        "no root key at {}, and the database's secrets are under {}: put its file back",
+        path.display(),
+        sealed_under.join(", ")
+    )]
+    RootKeyMissing {
+        /// The current root key's file.
+        path: PathBuf,
+        /// The root keys the database was sealed under.
+        sealed_under: Vec<String>,
     },
 }
 

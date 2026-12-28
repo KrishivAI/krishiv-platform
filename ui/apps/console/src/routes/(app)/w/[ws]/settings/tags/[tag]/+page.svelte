@@ -18,11 +18,12 @@
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
   import { kindText, placeOf, removeRefusal, type TagAssignment, targetOf } from "#lib/tags/assign.ts";
-  import AssignForm from "#lib/tags/AssignForm.svelte";
   import { isReserved, ownerText } from "#lib/tags/model.ts";
+  import Policies from "#lib/tags/Policies.svelte";
   import { assignmentsQuery, tagPageKeys, tagQuery, unassignTag } from "#lib/tags/queries.ts";
   import Icon from "#lib/ui/Icon.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
@@ -43,6 +44,8 @@
   const truncated = $derived(list.data?.pages.at(-1)?.truncated === true);
   const date = $derived(new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium" }));
 
+  // The form is loaded when first opened, for the page's size budget.
+  const form = () => import("#lib/tags/AssignForm.svelte");
   type Open = { at?: TagAssignment };
   let open = $state.raw<Open | undefined>();
   let said = $state("");
@@ -141,14 +144,18 @@
     {#key open}
       {#if open}
         {@const which = open}
-        <AssignForm
-          {ws}
-          {tag}
-          at={which.at}
-          {removed}
-          onclose={() => closing(which)}
-          onsaved={(text) => saved(text, which)}
-        />
+        <Lazy load={form}>
+          {#snippet children(AssignForm)}
+            <AssignForm
+              {ws}
+              {tag}
+              at={which.at}
+              {removed}
+              onclose={() => closing(which)}
+              onsaved={(text) => saved(text, which)}
+            />
+          {/snippet}
+        </Lazy>
       {/if}
     {/key}
 
@@ -164,6 +171,8 @@
       <More {list} label={m.more()} />
       {#if truncated}<p class="k-callout">{m.truncated()}</p>{/if}
     {/if}
+
+    {#key tag.id}<Policies {ws} {tag} />{/key}
   {/if}
 </div>
 

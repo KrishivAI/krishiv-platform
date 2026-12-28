@@ -49,6 +49,7 @@ fn config(db: &TestDb, socket: &Path, router_uid: u32) -> Result<ServeConfig, Bo
         mcp_spool_dir: None,
         authority_dir: None,
         computes: None,
+        root_key: None,
         sandboxes: None,
         storage_root: None,
         samples_dir: None,

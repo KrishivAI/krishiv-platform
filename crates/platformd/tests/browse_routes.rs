@@ -711,6 +711,22 @@ async fn a_metric_views_definition_takes_read_and_names_only_the_sources_the_cal
     );
     assert!(!read.to_string().contains(&hidden.to_string()), "{read}");
 
+    // A rename keeps the id and the definition.
+    let path = format!("objects/{metric}:rename");
+    let (status, _, body) = w
+        .write(
+            w.boss,
+            "POST",
+            &path,
+            None,
+            Some(&json!({"name": "revenue"})),
+        )
+        .await?;
+    assert_eq!(status, 200, "{body}");
+    let renamed = w.ok(w.boss, &format!("objects/{metric}")).await?;
+    assert_eq!(renamed["full_name"], "main.sales.revenue");
+    assert_eq!(renamed["details"], full["details"]);
+
     // The object's deletion takes the row with it.
     w.run(
         "DELETE FROM objects WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
