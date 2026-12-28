@@ -18,7 +18,7 @@
   import GrantsTab from "./GrantsTab.svelte";
   import { membersQuery } from "./members.ts";
   import { VERBS } from "./model.ts";
-  import { chainText, objectRef, objectWord } from "./objects.ts";
+  import { chainText, objectRef, objectWord, verbWord } from "./objects.ts";
 
   let {
     ws,

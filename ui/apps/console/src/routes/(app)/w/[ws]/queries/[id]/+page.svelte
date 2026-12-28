@@ -87,7 +87,7 @@
           ...(q.bytes_read == null ? [] : [{ label: m.statRead(), value: bytes(q.bytes_read), help: m.helpRead() }]),
           ...(q.rows == null ? [] : [{ label: m.statRows(), value: num(q.rows), help: m.helpRows() }]),
           ...(q.started_at ? [{ label: m.colStarted(), value: startedText(q.started_at, Date.now(), loc) }] : []),
-          ...(q.person ? [{ label: m.filterPerson(), value: q.person }] : []),
+          ...(q.person ? [{ label: m.filterPerson(), value: q.person_id && people ? person : q.person }] : []),
         ]
       : [],
   );
@@ -123,6 +123,11 @@
   {#if q}
     {@const view = stateView(q.state as QueryState)}
     <span class={badgeClass(view.tone)}>{view.word}</span>
+  {/if}
+{/snippet}
+{#snippet person()}
+  {#if q?.person_id}
+    <a href={resolve("/(app)/w/[ws]/access/[principal]", { ws, principal: q.person_id })}>{q.person}</a>
   {/if}
 {/snippet}
 {#snippet actions()}
