@@ -374,6 +374,11 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), ''running'', now(), now(), '
          '''1d'', ''UTC'', 1, false, 0, ''{}'')',
          'force = true', false, NULL, false, NULL),
+        ('ingest_loads', 'org_id', 'workspace',
+         'INSERT INTO ingest_loads (org_id, workspace_id, table_id, connection_id, remote, number, mode, replaces'
+         ', run_id) VALUES ({org}, {ws}, gen_random_uuid(), gen_random_uuid(), ''public.t'', 1, ''full'', true, g'
+         'en_random_uuid())',
+         'mode = ''renamed''', false, NULL, false, NULL),
         ('job_run_events', 'org_id', 'workspace',
          'WITH r AS (INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, trig'
          'ger_kind, run_as_principal) VALUES ({org}, {ws}, gen_random_uuid(), gen_random_uuid(), ''x'', gen_ra'
@@ -1108,6 +1113,10 @@ BEGIN
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO job_run_events (org_id, workspace_id, run_id, seq, kind)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('run_' || w), 1, 'run.state'
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO ingest_loads (org_id, workspace_id, table_id, connection_id, remote, number, mode, replaces, run_id)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), gen_random_uuid(), 'public.t', 1, 'full', true,
+           tap_tests.id('run_' || w)
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO backfills (org_id, workspace_id, id, job_id, job_name, job_version_id, actor_principal,
                            run_as_principal, operation_id, state, start_at, end_at, step, time_zone,

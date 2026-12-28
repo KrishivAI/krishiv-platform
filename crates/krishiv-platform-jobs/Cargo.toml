@@ -16,6 +16,7 @@ axum = { workspace = true }
 futures-util = { workspace = true }
 jiff = { workspace = true, features = ["serde", "tzdb-bundle-always"] }
 krishiv-platform-api = { workspace = true }
+krishiv-platform-loads = { workspace = true }
 krishiv-platform-sandbox-backend = { workspace = true }
 krishiv-sandbox-protocol = { workspace = true }
 krishiv-platform-store = { workspace = true }

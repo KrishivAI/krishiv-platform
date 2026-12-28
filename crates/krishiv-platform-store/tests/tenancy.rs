@@ -588,6 +588,9 @@ const JOBS_WORKSPACE_ROWS: &str = "\
                SELECT {org}, {ws}, id, 'a', 0, 1, 'pending', 'sql', job_version_id FROM r), \
          tv AS (INSERT INTO task_values (org_id, workspace_id, run_id, task_key, name, value, attempt) \
                 SELECT {org}, {ws}, id, 'a', 'n', '1', 1 FROM r), \
+         il AS (INSERT INTO ingest_loads (org_id, workspace_id, table_id, connection_id, remote, number, mode, \
+                                          replaces, run_id) \
+                SELECT {org}, {ws}, gen_random_uuid(), gen_random_uuid(), 'public.t', 1, 'full', true, id FROM r), \
          bf AS (INSERT INTO backfills (org_id, workspace_id, id, job_id, job_name, job_version_id, actor_principal, \
                                        run_as_principal, operation_id, state, start_at, end_at, step, time_zone, \
                                        max_concurrency, skip_succeeded, succeeded_steps, parameters) \
@@ -749,6 +752,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("task_attempts", "org_id", "executor_ref = 'renamed'"),
     ("task_values", "org_id", "value = '2'"),
     ("job_run_events", "org_id", "kind = 'renamed'"),
+    ("ingest_loads", "org_id", "mode = 'renamed'"),
     ("pipelines", "org_id", "version = 2"),
     ("pipeline_versions", "org_id", "source = 'renamed'"),
     ("pipeline_files", "org_id", "stored_at = now()"),

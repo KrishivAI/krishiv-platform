@@ -31974,7 +31974,7 @@
           },
           "kind": {
             "type": "string",
-            "enum": ["sql", "python", "condition", "run_job", "for_each", "container"],
+            "enum": ["sql", "python", "condition", "run_job", "for_each", "container", "ingest"],
             "x-krishiv-open": true
           },
           "statements": {
@@ -32017,6 +32017,11 @@
               "type": "string"
             },
             "description": "A run_job task's parameters for the run it starts."
+          },
+          "ingest": {
+            "type": ["object", "null"],
+            "additionalProperties": true,
+            "description": "An ingest task's source, target and streams."
           },
           "items": {
             "description": "A for_each task's items: a list of strings, or `{task, value}`, the task value of a task in `after`."

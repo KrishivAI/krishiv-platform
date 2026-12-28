@@ -1876,10 +1876,6 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
     display: block;
     margin-left: auto;
   }
-  /* Not drawn, so not reached with the keyboard: the "Sort" menu takes its place. */
-  .k-grid--rows thead button {
-    visibility: hidden;
-  }
   .k-grid--rows tbody tr:not(:has(> td.acts)) {
     padding-right: 14px;
   }

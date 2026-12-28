@@ -94,6 +94,7 @@
           {...at}
           class="k-input"
           list="{id}-actions"
+          placeholder={m.actionAny()}
           autocomplete="off"
           autocapitalize="off"
           spellcheck="false"
