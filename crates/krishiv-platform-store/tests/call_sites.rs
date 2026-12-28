@@ -10,6 +10,21 @@ use std::path::{Path, PathBuf};
 
 /// `(file relative to the repository root, what it calls)`. Library and binary code only; tests are not listed.
 const ALLOWED: &[(&str, &str)] = &[
+    // The secrets' store as the cross-organization role, which may change an organization key's state and move a
+    // data key to another version but reads no value: rotation and retirement, the start check of the install's
+    // roots, and the housekeeping that finds what is still under an old key. Each write names its organization.
+    (
+        "crates/krishiv-platform-secrets/src/keys.rs",
+        ".cross_organization()",
+    ),
+    (
+        "crates/krishiv-platform-secrets/src/checks.rs",
+        ".cross_organization()",
+    ),
+    (
+        "crates/krishiv-platform-secrets/src/rewrap.rs",
+        ".cross_organization()",
+    ),
     // The daily partition work reads whether the install is held after a restore, a row of no organization, before
     // it drops a day.
     (
@@ -71,6 +86,25 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-pipelines/src/settle.rs",
         "AssertSqlSafe",
     ),
+    // The jobs among a list of ids leave out those that belong to a pipeline: the constant condition `OF_THE_USER`;
+    // the ids are bound `$n`, never statement text.
+    (
+        "crates/krishiv-platform-jobs/src/granted.rs",
+        "AssertSqlSafe",
+    ),
+    // The runs of a pipeline are read through a constant column list and fixed conditions; every id and place in a
+    // list is a bound `$n`, never statement text.
+    (
+        "crates/krishiv-platform-pipelines/src/advance.rs",
+        "AssertSqlSafe",
+    ),
+    (
+        "crates/krishiv-platform-pipelines/src/runs.rs",
+        "AssertSqlSafe",
+    ),
+    // What a pipeline run asks about the members of its compute: a constant expression for the time a member was
+    // made; the ids are bound `$n`, never statement text.
+    ("crates/platformd/src/pipeline_runs.rs", "AssertSqlSafe"),
     // The job and run routes build their reads from fixed column lists and fixed fragments per filter (a
     // lock suffix, an owner condition, a cursor); every value the caller gives is a bound `$n`, never statement text.
     ("crates/krishiv-platform-jobs/src/jobs.rs", "AssertSqlSafe"),
@@ -275,6 +309,12 @@ const ALLOWED: &[(&str, &str)] = &[
     // organization: three ids a row, no content; each is then settled in its own workspace's transaction.
     (
         "crates/krishiv-platform-pipelines/src/sweeper.rs",
+        ".cross_organization()",
+    ),
+    // The sweep of pipeline runs whose job run is over lists the open runs of every organization: three ids a row, no
+    // content; each is then ended in its own workspace's transaction.
+    (
+        "crates/krishiv-platform-pipelines/src/left.rs",
         ".cross_organization()",
     ),
     // The orphan sweep (computes.md section 6.7) finds the member rows of the objects a backend lists, in every

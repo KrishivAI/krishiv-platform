@@ -28,12 +28,15 @@ export function jobForm(job: Job): JobFormValues {
       retries: String(t.retries ?? 0),
       backoff: t.retry_backoff_seconds == null ? "" : String(t.retry_backoff_seconds),
       timeoutMin: minutes(t.timeout_seconds),
-      ...(t.run_if || t.capture_result || t.parameters
+      ...(t.run_if || t.capture_result || t.parameters || t.items || t.concurrency || t.task
         ? {
             saved: {
               run_if: t.run_if,
               capture_result: t.capture_result,
               ...(t.parameters ? { parameters: { ...t.parameters } } : {}),
+              ...(t.items ? { items: t.items } : {}),
+              ...(t.concurrency ? { concurrency: t.concurrency } : {}),
+              ...(t.task ? { task: t.task } : {}),
             },
           }
         : {}),

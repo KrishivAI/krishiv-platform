@@ -9,7 +9,8 @@
      `steps` (setup, a three-page flow) puts "Step 2 of 3" and "Step 3 of 3" above the titles. While this release
      serves no one-time codes (`served.ts`), a passkey is the only second step: no choice, no recovery codes (the
      server's are not shown, since nothing takes them), a two-page setup, and one line on getting back in after a
-     lost passkey; a browser without passkeys is told to use one that has them. -->
+     lost passkey; a browser without passkeys is told to use one that has them. `app` is whether this install takes an
+     authenticator app now (`authenticator_app` of the sign-in methods); without one a passkey is the only choice. -->
 <script lang="ts">
   import { untrack } from "svelte";
   import { api, body } from "#lib/api/client.ts";
@@ -21,7 +22,7 @@
   import { begin, enrolPasskey, otpauthUri, SessionEnded } from "./ceremony";
   import type { Credential } from "./errors";
   import FormError from "./FormError.svelte";
-  import { ONE_TIME_CODES_SERVED } from "./served";
+  import { AUTHENTICATOR_APP_SERVED, RECOVERY_CODES_SERVED } from "./served";
   import { passkeysAvailable } from "./webauthn";
 
   type Kind = "passkey" | "totp";
@@ -33,15 +34,15 @@
     onDone,
     onSessionEnded,
     steps = false,
-  }: { kind?: Kind; onDone: () => void; onSessionEnded: () => void; steps?: boolean } = $props();
+    app = true,
+  }: { kind?: Kind; onDone: () => void; onSessionEnded: () => void; steps?: boolean; app?: boolean } = $props();
 
   const canPasskey = passkeysAvailable();
+  const apps = AUTHENTICATOR_APP_SERVED && untrack(() => app);
   // A page passes `passkey` when the person chose it (only offered where the browser can) or when the install allows
   // nothing else (`passkey_only`, rule 3). On a browser without passkeys the second case cannot go on: say so.
-  const passkeyNeeded = (untrack(() => chosen) === "passkey" || !ONE_TIME_CODES_SERVED) && !canPasskey;
-  let kind: Kind = $state(
-    ONE_TIME_CODES_SERVED && (untrack(() => chosen) === "totp" || !canPasskey) ? "totp" : "passkey",
-  );
+  const passkeyNeeded = (untrack(() => chosen) === "passkey" || !apps) && !canPasskey;
+  let kind: Kind = $state(apps && (untrack(() => chosen) === "totp" || !canPasskey) ? "totp" : "passkey");
   let stage: "choose" | "code" | "codes" = $state("choose");
   let enrolment: Enrolment | undefined = $state();
   let code = $state("");
@@ -50,7 +51,7 @@
   let copied = $state(false);
   let error: unknown = $state(undefined);
   let failedWith: Credential = $state("passkey");
-  const second = $derived(steps ? (ONE_TIME_CODES_SERVED ? m.stepSecond() : m.stepSecondOfTwo()) : undefined);
+  const second = $derived(steps ? (RECOVERY_CODES_SERVED ? m.stepSecond() : m.stepSecondOfTwo()) : undefined);
   // The app's address, only when it is an otpauth: one (anything else is not shown as a link).
   const appUri = $derived.by(() => {
     try {
@@ -75,7 +76,7 @@
   }
 
   function enrolled(done: Enrolled) {
-    codes = ONE_TIME_CODES_SERVED ? done.recovery_codes : [];
+    codes = RECOVERY_CODES_SERVED ? done.recovery_codes : [];
     if (codes.length) stage = "codes";
     else onDone();
   }
@@ -147,14 +148,14 @@
   </form>
 {:else if passkeyNeeded}
   <AuthHead title={m.enrolTitle()} step={second}>
-    <p role="alert">{ONE_TIME_CODES_SERVED ? m.passkeyNeeded() : m.passkeyRequired()}</p>
+    <p role="alert">{apps ? m.passkeyNeeded() : m.passkeyRequired()}</p>
   </AuthHead>
 {:else}
-  <AuthHead title={m.enrolTitle()} step={second} lead={ONE_TIME_CODES_SERVED ? m.enrolBody() : m.enrolPasskeyBody()}>
-    {#if !ONE_TIME_CODES_SERVED}<p class="muted">{m.recoverHow()}</p>{/if}
+  <AuthHead title={m.enrolTitle()} step={second} lead={apps ? m.enrolBody() : m.enrolPasskeyBody()}>
+    {#if !AUTHENTICATOR_APP_SERVED}<p class="muted">{m.recoverHow()}</p>{/if}
   </AuthHead>
   <form class="stack" onsubmit={start}>
-    {#if !chosen && canPasskey && ONE_TIME_CODES_SERVED}
+    {#if !chosen && canPasskey && apps}
       <fieldset class="auth-choice">
         <legend class="k-label">{m.enrolLegend()}</legend>
         <label class="k-check">
