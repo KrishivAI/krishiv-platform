@@ -1051,7 +1051,7 @@ const HISTORY_INSERTS: &[&str] = &[
     "crates/krishiv-platform-store/migrations/20261208174000_records_ingest.sql",
     "crates/krishiv-platform-store/migrations/20261208174100_records_ingest_end.sql",
     "crates/krishiv-platform-store/migrations/20261220100000_records_diagnoses.sql",
-    "crates/krishiv-platform-store/migrations/20261227201300_records_reported_by.sql",
+    "crates/krishiv-platform-store/migrations/20261227204300_records_reported_by.sql",
 ];
 
 /// Whether `text` inserts into `table`: lower case with whitespace and quotes folded, as [`written_tables`].
