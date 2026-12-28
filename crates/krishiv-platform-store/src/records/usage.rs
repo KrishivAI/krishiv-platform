@@ -487,7 +487,7 @@ pub struct Reported {
     pub name: String,
     /// The queries it reported.
     pub queries: i64,
-    /// Their CPU time in nanoseconds; `None` when none of them has one.
+    /// Their CPU time in nanoseconds, no more than `i64::MAX`; `None` when none of them has one.
     pub cpu_ns: Option<i64>,
 }
 
@@ -495,7 +495,7 @@ pub struct Reported {
 /// did not check it, so no figure of [`usage`] has it.
 ///
 /// # Errors
-/// A database refusal (a sum past `i64` included).
+/// A database refusal.
 pub async fn reported(
     tx: &mut TenantTx,
     from: Timestamp,
@@ -503,7 +503,8 @@ pub async fn reported(
 ) -> Result<Vec<Reported>, StoreError> {
     let rows: Vec<(Uuid, String, i64, Option<i64>)> = sqlx::query_as(
         "SELECT c.id, c.name, q.queries, q.cpu_ns \
-         FROM (SELECT compute_id, count(*) AS queries, sum(cpu_ns)::bigint AS cpu_ns FROM query_history \
+         FROM (SELECT compute_id, count(*) AS queries, CASE WHEN sum(cpu_ns) IS NOT NULL THEN least(sum(cpu_ns), 9223372036854775807)::bigint END \
+                 AS cpu_ns FROM query_history \
                WHERE reported_by = 'compute' AND ended_at >= timestamptz 'epoch' + $1 * interval '1 microsecond' \
                  AND ended_at < timestamptz 'epoch' + $2 * interval '1 microsecond' \
                GROUP BY compute_id) q \

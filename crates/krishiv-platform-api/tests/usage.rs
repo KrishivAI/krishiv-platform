@@ -841,6 +841,17 @@ async fn a_member_sees_their_own_time_and_the_idle_time_of_their_teams() -> Test
         assert_eq!(after[figure], before[figure], "{figure}");
     }
 
+    // The compute chooses what it reports: a sum past `i64` is bounded, and no CPU time at all stays none.
+    for (cpu, shown) in [(Some(i64::MAX), json!(i64::MAX)), (None, json!(null))] {
+        sqlx::query("UPDATE query_history SET cpu_ns = $1 WHERE reported_by = 'compute'")
+            .bind(cpu)
+            .execute(&mut admin)
+            .await?;
+        let (status, body) = get(&build(&f, Some(f.caller), Decide::admin())?, &uri).await?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["reported_by_computes"][0]["cpu_ns"], shown);
+    }
+
     sqlx::query(
         "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
          VALUES ($1, $2, 'team', 'Core', 'core', NULL, NULL), ($1, $3, 'person', 'Ann', 'ann', 'a@b.c', 'a@b.c')",
