@@ -188,6 +188,9 @@ pub struct Member {
     /// When it was added (RFC 3339).
     #[schema(format = DateTime)]
     pub added_at: String,
+    /// The teams that make it a member of the workspace, by name, when it has no membership of its own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub through: Vec<PrincipalRef>,
 }
 
 /// The body that adds a member.

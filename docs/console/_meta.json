@@ -1,6 +1,7 @@
 {
   "sql": "SQL editor and queries",
   "catalog": "Catalog and files",
+  "metric-views": "Metric views",
   "governance": "Governed tags",
   "load-data": "Load data",
   "dashboards-and-alerts": "Dashboards and alerts",
