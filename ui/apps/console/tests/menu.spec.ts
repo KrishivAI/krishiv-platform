@@ -26,6 +26,12 @@ async function open(page: Page, path = "/w/acme", more: Overrides = {}) {
 const ORDER = lookedUp("tbl_order", "table", "main.sales.order");
 const menu = (page: Page) => page.getByRole("navigation", { name: "Workspace" });
 const plus = (page: Page) => page.getByRole("button", { name: "New", exact: true });
+/** The new query holds the table. The page drops `?from=` from its address once it has read it, so the address with it
+ * is there for a moment only and no test may wait for it. */
+async function startsFromOrder(page: Page) {
+  await expect(page.getByRole("textbox", { name: "SQL statement" })).toContainText("FROM main.sales.`order`");
+  await expect(page).toHaveURL(/\/w\/acme\/sql\/?$/);
+}
 
 test("the menu holds its groups, and says how many requests wait", async ({ page }) => {
   await open(page);
@@ -99,7 +105,7 @@ test("New on a table names it, and a query starts from it", async ({ page }) => 
   await page.keyboard.press("n");
   await expect(page.getByRole("menu")).toContainText("Starts from main.sales.order");
   await page.getByRole("menuitem", { name: "Query" }).click();
-  await expect(page).toHaveURL(/\/w\/acme\/sql\?from=main\.sales\.order$/);
+  await startsFromOrder(page);
 });
 
 test("the palette has New's entries by the words a person would type, from the open table", async ({ page }) => {
@@ -109,7 +115,7 @@ test("the palette has New's entries by the words a person would type, from the o
   const palette = page.getByRole("dialog", { name: "Search and commands" });
   await palette.getByRole("combobox").fill("new query");
   await palette.getByRole("option", { name: "New query" }).click();
-  await expect(page).toHaveURL(/\/w\/acme\/sql\?from=main\.sales\.order$/);
+  await startsFromOrder(page);
 });
 
 test("Cancel on a page New opened leads back to where the person was", async ({ page }) => {

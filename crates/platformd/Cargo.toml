@@ -47,6 +47,8 @@ krishiv-platform-outbound = { workspace = true }
 krishiv-platform-pipelines = { workspace = true }
 krishiv-platform-projects = { workspace = true }
 krishiv-platform-records = { workspace = true }
+krishiv-platform-secrets = { workspace = true }
+zeroize = { workspace = true }
 krishiv-platform-sandbox-backend = { workspace = true }
 krishiv-platform-sandbox-docker = { workspace = true }
 krishiv-platform-sandbox-local = { workspace = true }
@@ -79,7 +81,6 @@ tokio-rustls = { workspace = true, features = ["aws_lc_rs", "tls12"] }
 tower = { workspace = true, features = ["util"] }
 utoipa = { workspace = true }
 uuid = { workspace = true, features = ["v4", "v7"] }
-zeroize = { workspace = true }
 
 [dev-dependencies]
 aws-lc-rs = { workspace = true }

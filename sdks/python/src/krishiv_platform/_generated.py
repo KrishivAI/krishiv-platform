@@ -1345,6 +1345,17 @@ class DashboardVersion(TypedDict):
     saved_at: Required[str]
 
 
+class DatasetRefresh(TypedDict):
+    """What a run did with one dataset."""
+
+    committed_at: NotRequired[str]
+    error_class: NotRequired[str]
+    method: NotRequired[str]
+    name: Required[str]
+    reason: NotRequired[str]
+    state: Required[str]
+
+
 class Deactivate(TypedDict):
     """`POST /api/v1/org/people/{person}:deactivate`; the body is optional (no `Content-Type` and no content: no
     `reassign_to`)."""
@@ -1806,6 +1817,7 @@ class Invitation(TypedDict):
     email: Required[str]
     expires_at: Required[str]
     inviter: Required[str]
+    keeps_password: NotRequired[bool]
     methods: Required["SignInMethods"]
     organization: Required[str]
     purpose: NotRequired["InvitationPurpose"]
@@ -1950,6 +1962,56 @@ class LimitsBody(TypedDict):
     enabled: Required[bool]
     organization: NotRequired[Union["PointsBody", None]]
     principal: NotRequired[Union["PointsBody", None]]
+
+
+class LineageCoveredSource(TypedDict):
+    """A source of lineage that is recorded."""
+
+    since: Required[str]
+    source: Required[str]
+
+
+class LineageGraphAnswer(TypedDict):
+    """The graph around a node."""
+
+    coverage: Required[list["LineageCoveredSource"]]
+    edges: Required[list["LineageGraphEdge"]]
+    nodes: Required[list["LineageGraphNode"]]
+    through_hidden: Required[list["LineageGraphEdge"]]
+    truncated: Required[bool]
+
+
+class LineageGraphEdge(TypedDict):
+    """An edge of an answer: data goes from `source` to `target`."""
+
+    source: Required[str]
+    target: Required[str]
+
+
+class LineageGraphNode(TypedDict):
+    """A node of an answer."""
+
+    branch_id: NotRequired[Union[str, None]]
+    dropped: Required[bool]
+    id: Required[str]
+    kind: Required[str]
+    name: NotRequired[Union[str, None]]
+
+
+class LineageImpactAnswer(TypedDict):
+    """What a change to a node would reach. Advisory."""
+
+    coverage: Required[list["LineageCoveredSource"]]
+    groups: Required[list["LineageImpactGroup"]]
+    notice: Required[str]
+    truncated: Required[bool]
+
+
+class LineageImpactGroup(TypedDict):
+    """The nodes of one kind that a change would reach."""
+
+    kind: Required[str]
+    nodes: Required[list["LineageGraphNode"]]
 
 
 class ListedKernel(Kernel):
@@ -2507,6 +2569,12 @@ OnboardingStep = TypedDict(
 )
 
 
+class OneTimeCode(TypedDict):
+    """`POST /api/v1/auth/totp`: the second step by a one-time code, or by one of the recovery codes."""
+
+    code: Required["Secret"]
+
+
 class OneUseCode(TypedDict):
     """A one-use code shown once to the admin: an invitation or a reset."""
 
@@ -2749,6 +2817,31 @@ class PipelinePrincipal(TypedDict):
     id: Required[str]
     kind: Required[str]
     name: NotRequired[str]
+
+
+class PipelineRun(TypedDict):
+    """A run of a pipeline."""
+
+    all_datasets: Required[bool]
+    cancel_requested: Required[bool]
+    datasets: Required[list[str]]
+    ended_at: NotRequired[str]
+    error_class: NotRequired[str]
+    error_message: NotRequired[str]
+    error_message_withheld: Required[bool]
+    full_refresh: Required[list[str]]
+    id: Required[str]
+    include_downstream: Required[bool]
+    queued_at: Required[str]
+    reason: NotRequired[str]
+    refreshes: NotRequired[list["DatasetRefresh"]]
+    requested_by: Required["PipelinePrincipal"]
+    run_as: NotRequired[str]
+    started_at: NotRequired[str]
+    state: Required[str]
+    trigger: Required[str]
+    version: NotRequired[int]
+    wait_reason: NotRequired[str]
 
 
 class PipelineVersion(TypedDict):
@@ -3114,7 +3207,7 @@ class ResourceRef(TypedDict):
     """A resource: its kind and its id."""
 
     id: Required[str]
-    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "connection", "storage credential", "external location", "oidc provider", "grant", "job", "job trigger", "run", "pipeline", "pipeline version", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "backup", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch", "trust rule", "tag", "tag assignment", "compute policy", "backfill", "tag policy"], str]]
+    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "connection", "storage credential", "external location", "oidc provider", "grant", "job", "job trigger", "run", "pipeline", "pipeline version", "pipeline run", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "backup", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch", "trust rule", "tag", "tag assignment", "compute policy", "backfill", "tag policy"], str]]
 
 
 class RestoreRequest(TypedDict):
@@ -3234,6 +3327,15 @@ class RunJob(TypedDict):
     """`POST /jobs/{job}:run`."""
 
     parameters: NotRequired[dict[str, str]]
+
+
+class RunPipeline(TypedDict):
+    """Starts a run."""
+
+    datasets: NotRequired[list[str]]
+    full_refresh: NotRequired[list[str]]
+    include_downstream: NotRequired[bool]
+    reason: NotRequired[Union[str, None]]
 
 
 class RunRequest(TypedDict):
@@ -3470,6 +3572,7 @@ class SignIn(TypedDict):
 class SignInMethods(TypedDict):
     """What the sign-in page offers (`GET /api/v1/auth/methods`). An unknown host label answers the default set."""
 
+    authenticator_app: Required[bool]
     device: Required[bool]
     oidc: Required[list["OidcChoice"]]
     passkey: Required[bool]
@@ -3553,6 +3656,13 @@ class StatsItem(TypedDict):
     total_equality_deletes: NotRequired[Union[int, None]]
     total_position_deletes: NotRequired[Union[int, None]]
     total_records: NotRequired[Union[int, None]]
+
+
+class StoppedRuns(TypedDict):
+    """What a stop asked for."""
+
+    cancelled: NotRequired[str]
+    stopping: NotRequired[str]
 
 
 class StorageCredential(TypedDict):
@@ -3775,6 +3885,21 @@ class TokenRequest(TypedDict):
     scope: NotRequired[str]
     subject_token: NotRequired["Secret"]
     subject_token_type: NotRequired[str]
+
+
+class TotpConfirm(TypedDict):
+    """`…/totp:finish`: one code from the app."""
+
+    challenge_id: Required[str]
+    code: Required["Secret"]
+
+
+class TotpEnrolment(TypedDict):
+    """A one-time code app being enrolled: the secret is shown once."""
+
+    challenge_id: Required[str]
+    secret: Required["Secret"]
+    uri: Required["Secret"]
 
 
 class TransferAgent(TypedDict):
@@ -4516,6 +4641,7 @@ __all__ = [
     "DashboardVersion",
     "DatasetClass",
     "DatasetKind",
+    "DatasetRefresh",
     "Deactivate",
     "Decision",
     "DefinitionProblems",
@@ -4607,6 +4733,12 @@ __all__ = [
     "Limits",
     "LimitsBody",
     "LineKind",
+    "LineageCoveredSource",
+    "LineageGraphAnswer",
+    "LineageGraphEdge",
+    "LineageGraphNode",
+    "LineageImpactAnswer",
+    "LineageImpactGroup",
     "ListedKernel",
     "LoadColumn",
     "LoadEncoding",
@@ -4682,6 +4814,7 @@ __all__ = [
     "OnboardingSampleState",
     "OnboardingStep",
     "OnboardingStepName",
+    "OneTimeCode",
     "OneUseCode",
     "Operation",
     "OperationId",
@@ -4722,6 +4855,7 @@ __all__ = [
     "PipelineFile",
     "PipelinePlan",
     "PipelinePrincipal",
+    "PipelineRun",
     "PipelineVersion",
     "PlanChange",
     "PlanDrift",
@@ -4781,6 +4915,7 @@ __all__ = [
     "RunDashboard",
     "RunEvent",
     "RunJob",
+    "RunPipeline",
     "RunRequest",
     "Sandbox",
     "SandboxEnd",
@@ -4823,6 +4958,7 @@ __all__ = [
     "StatementsCapability",
     "StatementsUnavailable",
     "StatsItem",
+    "StoppedRuns",
     "StorageCredential",
     "StorageCredentialId",
     "StorageIdentity",
@@ -4858,6 +4994,8 @@ __all__ = [
     "TokenKind",
     "TokenRequest",
     "TokenScope",
+    "TotpConfirm",
+    "TotpEnrolment",
     "TransferAgent",
     "TriggerRef",
     "TrustProvider",
@@ -4919,6 +5057,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "add_passkey_finish": ("POST", "/api/v1/me/credentials/passkey:finish"),
     "add_person": ("POST", "/api/v1/org/people"),
     "add_team_member": ("POST", "/api/v1/org/teams/{team}/members"),
+    "add_totp_begin": ("POST", "/api/v1/me/credentials/totp:begin"),
+    "add_totp_finish": ("POST", "/api/v1/me/credentials/totp:finish"),
     "admit_agent": ("POST", "/api/v1/w/{ws}/agents"),
     "approve_device_request": ("POST", "/api/v1/me/device-requests/{user_code}:approve"),
     "assign_tag": ("PUT", "/api/v1/w/{ws}/objects/{type}/{id}/tags/{tag}"),
@@ -5049,6 +5189,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_invitation": ("GET", "/api/v1/auth/invitations/{code}"),
     "get_job": ("GET", "/api/v1/w/{ws}/jobs/{job}"),
     "get_limits": ("GET", "/api/v1/limits"),
+    "get_lineage_graph": ("GET", "/api/v1/w/{ws}/lineage/graph"),
+    "get_lineage_impact": ("GET", "/api/v1/w/{ws}/lineage/impact"),
     "get_me": ("GET", "/api/v1/me"),
     "get_my_capabilities": ("GET", "/api/v1/w/{ws}/me/capabilities"),
     "get_notebook_presence": ("GET", "/api/v1/w/{ws}/notebook-presence/{file}"),
@@ -5065,6 +5207,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_person": ("GET", "/api/v1/org/people/{person}"),
     "get_pipeline": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}"),
     "get_pipeline_plan": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}/plan"),
+    "get_pipeline_update": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}/updates/{update}"),
     "get_pipeline_version": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}/versions/{number}"),
     "get_platform_keys": ("GET", "/api/v1/auth/keys"),
     "get_project_deployment": ("GET", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}"),
@@ -5150,6 +5293,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_org_role_bindings": ("GET", "/api/v1/org/role-bindings"),
     "list_people": ("GET", "/api/v1/org/people"),
     "list_person_owned": ("GET", "/api/v1/org/people/{person}/owned"),
+    "list_pipeline_updates": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}/updates"),
     "list_pipeline_versions": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}/versions"),
     "list_pipelines": ("GET", "/api/v1/w/{ws}/pipelines"),
     "list_project_deployments": ("GET", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments"),
@@ -5213,6 +5357,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "rename_object": ("POST", "/api/v1/w/{ws}/objects/{id}:rename"),
     "repair_run": ("POST", "/api/v1/w/{ws}/runs/{run}:repair"),
     "reset_person_credentials": ("POST", "/api/v1/org/people/{person}:reset-credentials"),
+    "reset_person_second_step": ("POST", "/api/v1/org/people/{person}:reset-second-step"),
     "resize_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:resize"),
     "restart_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:restart"),
     "restore_dashboard": ("POST", "/api/v1/w/{ws}/dashboards/{dashboard}:restore"),
@@ -5228,6 +5373,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "revoke_person_sessions": ("POST", "/api/v1/org/people/{person}/sessions:revoke-all"),
     "run_dashboard": ("POST", "/api/v1/w/{ws}/dashboards/{dashboard}:run"),
     "run_job": ("POST", "/api/v1/w/{ws}/jobs/{job}:run"),
+    "run_pipeline": ("POST", "/api/v1/w/{ws}/pipelines/{pipeline}:run"),
     "run_statement": ("POST", "/api/v1/w/{ws}/statements"),
     "search_audit": ("GET", "/api/v1/w/{ws}/audit"),
     "search_names": ("GET", "/api/v1/w/{ws}/search"),
@@ -5248,12 +5394,14 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "sign_in_passkey_begin": ("POST", "/api/v1/auth/passkey:begin"),
     "sign_in_passkey_finish": ("POST", "/api/v1/auth/passkey:finish"),
     "sign_in_password": ("POST", "/api/v1/auth/password"),
+    "sign_in_totp": ("POST", "/api/v1/auth/totp"),
     "sign_out": ("POST", "/api/v1/auth/sign-out"),
     "start_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:start"),
     "start_device_sign_in": ("POST", "/api/v1/auth/device"),
     "start_file_upload": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files:upload"),
     "stop_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:stop"),
     "stop_kernel": ("POST", "/api/v1/w/{ws}/notebook-sessions/{session}/kernels/{kernel}:stop"),
+    "stop_pipeline": ("POST", "/api/v1/w/{ws}/pipelines/{pipeline}:stop"),
     "stop_sandbox": ("POST", "/api/v1/w/{ws}/sandboxes/{sandbox}:stop"),
     "suspend_agent": ("POST", "/api/v1/org/agents/{agent}:suspend"),
     "switch_notebook_compute": ("PATCH", "/api/v1/w/{ws}/notebook-sessions/{session}"),

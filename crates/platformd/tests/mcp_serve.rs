@@ -126,6 +126,7 @@ fn config(
         router: None,
         sandboxes: None,
         authority_dir: Some(base.join("authority")),
+        root_key: None,
         admission: Admission::default(),
         backup: platformd::backup::targets::BackupSettings::default(),
         limits: RequestLimits::default(),

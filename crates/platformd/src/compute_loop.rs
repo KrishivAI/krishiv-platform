@@ -2,8 +2,8 @@
 // Copyright 2026 Krishiv AI
 //! `serve`'s compute manager loop (J6-A2, KB-1): with [`LOCAL_ENGINE`] or [`KUBERNETES_NAMESPACE`] set, `serve`
 //! runs one [`Executor`] beside its listeners, so a compute asked to start gets a member, given the spec of
-//! [`PlatformSpecs`]: a `krishiv server` child of `platformd` ([`LocalBackend`]), or a `KrishivCompute` object the
-//! operator runs ([`KubernetesBackend`]), either checked ready by the admin probe ([`AdminProbe`]). Without either
+//! [`PlatformSpecs`]: a `krishiv server` child of `platformd` ([`LocalBackend`]), or a `KrishivCluster` object the
+//! engine's operator runs ([`KubernetesBackend`]), either checked ready by the admin probe ([`AdminProbe`]). Without either
 //! `serve` runs no loop (logged once): a compute asked to start stays `starting`. A `kubernetes` member declares no
 //! catalogs and has no client address yet.
 //!
@@ -315,7 +315,7 @@ impl KubernetesComputes {
 pub enum Computes {
     /// Members are children of `platformd`.
     Local(LocalComputes),
-    /// Members are `KrishivCompute` objects.
+    /// Members are `KrishivCluster` objects.
     Kubernetes(KubernetesComputes),
 }
 

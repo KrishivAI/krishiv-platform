@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The audit trail, the query history and alert rules.
+//! The audit trail, the query history, alert rules and lineage.
 
 use krishiv_platform_types::{PersonId, PlatformId as _};
 use serde_json::{Value, json};
@@ -10,7 +10,7 @@ use crate::{Area, TestResult, World};
 pub(crate) const AREA: Area = Area {
     answers: ANSWERS,
     empty: EMPTY,
-    query: |_, _| None,
+    query,
     body,
 };
 
@@ -21,6 +21,8 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_alert_rule", [404, 404, 404, 404]),
     ("get_audit_record", [404, 404, 404, 404]),
     ("get_failure_causes", [200, 200, 404, 200]),
+    ("get_lineage_graph", [404, 404, 404, 200]),
+    ("get_lineage_impact", [404, 404, 404, 200]),
     ("get_org_audit_record", [403, 403, 403, 404]),
     ("get_query", [404, 404, 404, 200]),
     ("list_alert_rules", [200, 200, 404, 200]),
@@ -53,6 +55,16 @@ pub(crate) async fn fill(w: &mut World) -> TestResult {
     // As a webhook: a rule that is not there.
     w.name("rule", krishiv_platform_records::alerts::new_rule_id());
     Ok(())
+}
+
+/// See [`Area::query`]. The node is the catalog area's table.
+fn query(w: &World, operation: &str) -> Option<String> {
+    let table = || w.named.get("id").map_or("", String::as_str);
+    Some(match operation {
+        "get_lineage_graph" => format!("?node=table:{}", table()),
+        "get_lineage_impact" => format!("?node=table:{}&change=drop", table()),
+        _ => return None,
+    })
 }
 
 /// See [`Area::body`].
