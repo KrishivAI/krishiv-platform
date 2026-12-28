@@ -7,6 +7,7 @@
 
 mod assess;
 pub mod routes;
+pub mod script;
 mod store;
 
 pub use assess::{

@@ -24,7 +24,7 @@ use krishiv_platform_catalog::volumes::handles::void_older_generations;
 use krishiv_platform_computes::compute_api;
 use krishiv_platform_computes::home::DEFAULT_COMPUTE;
 use krishiv_platform_identity::compute_token::SignerSlot;
-use krishiv_platform_identity::signer::NotebookTicket;
+use krishiv_platform_identity::signer::{NotebookTicket, Signer};
 use krishiv_platform_notebooks::Notebooks;
 use krishiv_platform_notebooks::seams::{
     ComputeFacts, ComputePick, Computes, FileFacts, Files, SeamFuture, TicketClaims, TicketMint,
@@ -283,15 +283,28 @@ impl Computes for UsableComputes {
 /// Tickets signed with the install's key.
 struct SignerMint(SignerSlot);
 
-impl TicketMint for SignerMint {
-    fn mint(&self, claims: &TicketClaims) -> Result<String, ApiError> {
-        let Some(signer) = self.0.get() else {
-            return Err(ApiError::new(
+impl SignerMint {
+    fn signer(&self) -> Result<Arc<Signer>, ApiError> {
+        self.0.get().ok_or_else(|| {
+            ApiError::new(
                 ErrorCode::Unavailable,
                 "Notebooks are still starting. Try again in a few seconds.",
-            ));
-        };
-        signer
+            )
+        })
+    }
+}
+
+fn unsigned(cause: &'static str) -> ApiError {
+    ApiError::new(
+        ErrorCode::Internal,
+        "This did not finish. Try again. If it keeps happening, send the support id to your admin.",
+    )
+    .with_cause(cause)
+}
+
+impl TicketMint for SignerMint {
+    fn mint(&self, claims: &TicketClaims) -> Result<String, ApiError> {
+        self.signer()?
             .notebook_ticket(&NotebookTicket {
                 person_id: claims.person,
                 org_id: claims.org,
@@ -304,10 +317,13 @@ impl TicketMint for SignerMint {
                 issued_at: claims.issued_at,
                 expires_at: claims.expires_at,
             })
-            .map_err(|_| {
-                ApiError::new(ErrorCode::Internal, "This did not finish. Try again. If it keeps happening, send the support id to your admin.")
-                    .with_cause("the notebook ticket could not be signed")
-            })
+            .map_err(|_| unsigned("the notebook ticket could not be signed"))
+    }
+
+    fn key_set(&self) -> Result<String, ApiError> {
+        self.signer()?
+            .jwks()
+            .map_err(|_| unsigned("the notebook ticket keys could not be written"))
     }
 }
 

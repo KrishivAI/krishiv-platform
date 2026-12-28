@@ -4,6 +4,7 @@
 // and cost with what is missing from them, the month against its budgets, what grew most in a week, the search and the
 // file, and its empty and failed states.
 import { readFile } from "node:fs/promises";
+import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { arrowsOf } from "./arrows";
 import { BUDGET_STATUS, BUDGETS, CAPABILITIES, FORECAST, NOW, stubApi, USAGE, USAGE_DAYS } from "./stubs";
@@ -97,7 +98,7 @@ test("compute hours, core hours and cost, with the time no query used last", asy
     "Compute hours",
     "Core hours",
     "Cost",
-    "Share of the highest",
+    "Share of the highest Core hours",
   ]);
   const idle = table.locator("tbody tr").last();
   await expect(idle).toContainText("Free compute time");
@@ -296,6 +297,11 @@ test("on a phone a row is the name and the chosen figure", async ({ page }) => {
   await expect(row.locator("td:visible")).toHaveCount(2);
   await expect(row).toContainText("167,400");
   expect((await row.boundingBox())?.height).toBeLessThanOrEqual(80);
+  // The headers are not drawn, but a screen reader still has their names, and the keyboard finds no button there.
+  const head = page.getByRole("region", { name: "Usage by Person" }).locator("thead");
+  await expect(head.getByRole("columnheader", { name: "Person" })).toHaveCount(1);
+  await expect(head.locator("button")).toHaveCount(0);
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 });
 
 test("this month is shown against the workspace's budget, with the budgets that need a look", async ({ page }) => {
@@ -406,6 +412,34 @@ test("without the Access page a person's name is no link", async ({ page }) => {
   await expect(table.getByRole("link")).toHaveCount(0);
 });
 
+test("a person whose name is not known is no link", async ({ page }) => {
+  const groups = USAGE.groups.map((g, i) => (i === 0 ? { ...g, person: "usr_gone", person_name: null } : g));
+  await stubApi(page, { [READ]: { json: { ...USAGE, groups } } });
+  await page.goto("/w/acme/usage");
+  const table = page.getByRole("region", { name: "Usage by Person" });
+  const row = table.getByRole("row", { name: /Unknown person/ });
+  await expect(row).toContainText("usr_gone");
+  await expect(table.getByRole("link").first(), "the others stay links").toBeVisible();
+  await expect(row.getByRole("link")).toHaveCount(0);
+});
+
+test("without a cost on the page nothing says that some is missing", async ({ page }) => {
+  const bare = <T extends object>(g: T) => ({ ...g, cost: undefined });
+  const json = { ...USAGE, totals: bare(USAGE.totals), groups: USAGE.groups.map(bare), cost_missing_sizes: ["XS"] };
+  await stubApi(page, { [READ]: { json } });
+  await page.goto("/w/acme/usage");
+  await expect(page.getByRole("region", { name: "Usage by Person" })).toContainText("nightly-stats");
+  await expect(page.getByRole("columnheader", { name: "Cost" })).toHaveCount(0);
+  await expect(page.getByText("Some cost is missing")).toHaveCount(0);
+});
+
+test("a month that has used less than 1 core hour does not say 0", async ({ page }) => {
+  const status = { ...BUDGET_STATUS.find((b) => b.budget_id === "bud_all"), spent: 0 };
+  await stubApi(page, { [`GET ${API}/budgets/bud_all/status`]: { json: status } });
+  await page.goto("/w/acme/usage");
+  await expect(page.locator(".us-month dd").first()).toHaveText("Less than 1 core hour");
+});
+
 test("each row's share is of the highest row, in the chosen figure", async ({ page }) => {
   await stubApi(page);
   await page.goto("/w/acme/usage?measure=cost");
@@ -438,14 +472,19 @@ test("the search narrows the rows, and the file has every row in plain numbers",
   await expect(rows).toHaveCount(4);
 });
 
-test("usage fits every width, light and dark, with its help open", async ({ page }) => {
+test("usage and its help fit every width, light and dark", async ({ page }) => {
   await stubApi(page, { [READ]: { json: weekly } });
   await page.goto("/w/acme/usage");
   await expect(page.locator("path.bar")).toHaveCount(30);
   await expect(page.locator(".us-driver")).toBeVisible();
   await expect(page.locator(".us-warn li")).toHaveCount(2);
   await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
-  await page.getByLabel("About these figures").click();
+  await page.getByRole("button", { name: "Help: Usage" }).click();
   await expect(page.getByText("A query counts when it ends.")).toBeVisible();
+  // The help lies over the page, so each is checked by itself.
+  const panel = page.getByRole("dialog", { name: "Help: Usage" });
+  await fitsEverywhere(page, panel);
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeHidden();
   await fitsEverywhere(page, page.locator(".k-page"));
 });

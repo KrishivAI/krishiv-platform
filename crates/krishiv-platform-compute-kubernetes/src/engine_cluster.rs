@@ -27,6 +27,12 @@ pub const GROUP: &str = "cluster.krishiv.ai";
 /// The `krishiv.ai/crd-revision` of the `KrishivCluster` definition this module writes for; the chart's preflight
 /// refuses a cluster with an older one.
 pub const CRD_REVISION: u32 = 4;
+/// The annotation of the definition that holds its revision.
+pub const CRD_REVISION_ANNOTATION: &str = "krishiv.ai/crd-revision";
+/// The field manager of `platformd`'s server-side applies (TA2.4 rule 1).
+pub const FIELD_MANAGER: &str = "platformd";
+/// The label naming the install an object belongs to (TA4.11 id as the value).
+pub const INSTALL_LABEL: &str = "krishiv.ai/install";
 
 /// Where the server finds the keys of `trustSecret`. It reloads the certificate, its key and the client CA.
 pub const TRUST_DIR: &str = "/run/krishiv/trust";
