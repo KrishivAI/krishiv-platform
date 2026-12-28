@@ -175,12 +175,18 @@ describe("the detail's tabs", () => {
   const open = { sessions: true, workload: true, events: true, roots: true };
   const docker = { backend: "docker" } as const;
   it("are all there once the server answers their routes", () => {
-    expect(detailTabs(docker, open)).toEqual(["overview", "sessions", "workload", "events", "settings"]);
+    expect(detailTabs(docker, open)).toEqual(["overview", "sessions", "workload", "events", "access", "settings"]);
   });
   it.each(["sessions", "workload", "events"] as const)("leave out %s while its route is not served", (part) => {
     expect(detailTabs(docker, { ...open, [part]: false })).not.toContain(part);
   });
   it("give a registered compute no Workload", () => {
-    expect(detailTabs({ backend: "registered" }, open)).toEqual(["overview", "sessions", "events", "settings"]);
+    expect(detailTabs({ backend: "registered" }, open)).toEqual([
+      "overview",
+      "sessions",
+      "events",
+      "access",
+      "settings",
+    ]);
   });
 });

@@ -10,7 +10,7 @@ pageGates([
   {
     path: "/w/acme/files/main/raw/landing",
     ready: "Files",
-    controls: 28,
+    controls: 30,
     part: ".fp-files input[type=file]",
     overrides: FILES_PAGE,
   },

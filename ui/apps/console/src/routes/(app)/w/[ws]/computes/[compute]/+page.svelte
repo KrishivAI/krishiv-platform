@@ -49,6 +49,7 @@
   import * as shared from "#lib/i18n/gen/compute.ts";
   import * as m from "#lib/i18n/gen/computes.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
+  import * as share from "#lib/i18n/gen/share-tab.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { workspaceIdQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
@@ -59,6 +60,7 @@
 
   // This tab's code is loaded when it is opened: the page stays inside its size budget (U5).
   const shareActions = () => import("#lib/share/ShareActions.svelte");
+  const accessTab = () => import("#lib/share/AccessTab.svelte");
   const workloadPanel = () => import("#lib/computes/WorkloadPanel.svelte");
 
   type Tab = DetailTab;
@@ -114,7 +116,9 @@
           ? m.tabWorkload()
           : t === "events"
             ? m.tabEvents()
-            : m.tabSettings();
+            : t === "access"
+              ? share.access()
+              : m.tabSettings();
 
   // The page is visible: the sessions poll stops in a hidden tab (refetchIntervalInBackground: false).
   // Sessions and workload are read only while a member takes sessions.
@@ -519,6 +523,14 @@
         <Lazy load={workloadPanel}>
           {#snippet children(WorkloadPanel)}
             <WorkloadPanel {ws} compute={name} computeState={c.state} view={caps.data?.views.workload} />
+          {/snippet}
+        </Lazy>
+      {/if}
+
+      {#if tab === "access"}
+        <Lazy load={accessTab} loading={Loading}>
+          {#snippet children(AccessTab)}
+            <AccessTab {ws} object="compute/{c.id}" name={c.name} />
           {/snippet}
         </Lazy>
       {/if}

@@ -25,7 +25,7 @@ pageGates([
     path: "/w/acme/jobs/daily_device_stats",
     ready: "daily_device_stats",
     longReady: "daily_device_stats",
-    controls: 25,
+    controls: 26,
   },
   {
     path: "/w/acme/jobs/daily_device_stats/runs/run_212",

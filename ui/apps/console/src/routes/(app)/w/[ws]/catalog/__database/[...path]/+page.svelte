@@ -14,6 +14,7 @@
   import * as c from "#lib/i18n/gen/catalog.ts";
   import * as m from "#lib/i18n/gen/external.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
+  import * as share from "#lib/i18n/gen/share-tab.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
@@ -21,10 +22,13 @@
   import { loadPart } from "#lib/nav.ts";
   import { capabilitiesQuery } from "#lib/session.ts";
   import PageHead from "#lib/ui/PageHead.svelte";
+  import Tabs from "#lib/ui/Tabs.svelte";
+  import { openTab } from "#lib/ui/tabs.ts";
 
   // Asked for with the page, not after its first answer.
   const view = () => import("#lib/catalog/ForeignView.svelte");
   void loadPart(view).catch(() => undefined);
+  const accessTab = () => import("#lib/share/AccessTab.svelte");
 
   const ws = $derived(page.params.ws ?? "");
   const parts = $derived(addressParts(page.url.pathname).slice(1));
@@ -42,6 +46,9 @@
   // The lookup calls every catalog a catalog; its own record, which the view below reads too, says it is a database's.
   const catalog = createQuery(() => ({ ...catalogQuery(ws, found?.id ?? ""), enabled: found !== undefined }));
   const external = $derived(catalog.data?.kind === "foreign");
+  // Access is given on the database as a whole: its schemas and tables have no grants of their own.
+  const whole = $derived(external && parts.length === 1);
+  const tab = $derived(whole ? openTab(page.url, ["overview", "access"]) : "overview");
   const caps = createQuery(() => capabilitiesQuery(ws));
   const canQuery = $derived(external && parts.length === 3 && caps.data?.menu.includes("sql") === true);
   const queryHref = $derived(
@@ -85,8 +92,26 @@
   {:else if lookup.isError || !found}
     <ErrorState read error={lookup.error} onRetry={() => lookup.refetch()} />
   {:else}
-    {#key found.id}<Lazy load={view} loading={Loading}>
-        {#snippet children(ForeignView)}<ForeignView {ws} cat={found.id} {parts} />{/snippet}
-      </Lazy>{/key}
+    {#if whole}
+      <Tabs
+        tabs={[
+          { id: "overview", label: share.overview() },
+          { id: "access", label: share.access() },
+        ]}
+        current={tab}
+        label={share.tabsLabel()}
+      />
+    {/if}
+    {#if tab === "access"}
+      <Lazy load={accessTab} loading={Loading}>
+        {#snippet children(AccessTab)}
+          <AccessTab {ws} object="foreign_catalog/{found.id}" name={found.full_name} />
+        {/snippet}
+      </Lazy>
+    {:else}
+      {#key found.id}<Lazy load={view} loading={Loading}>
+          {#snippet children(ForeignView)}<ForeignView {ws} cat={found.id} {parts} />{/snippet}
+        </Lazy>{/key}
+    {/if}
   {/if}
 </div>

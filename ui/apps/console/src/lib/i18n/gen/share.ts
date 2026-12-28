@@ -7,6 +7,11 @@ import { msg, plural, register } from "../runtime.svelte";
 register("share", { "en-XA": () => import("./share.en-XA.json") });
 
 export const title = (values: { name: string | number }): string => msg("share", "title", "Share {name}", values);
+export const accessTitle = (): string => msg("share", "accessTitle", "Access");
+export const accessOf = (values: { name: string | number }): string => msg("share", "accessOf", "Access to {name}", values);
+export const manageFailed = (): string => msg("share", "manageFailed", "Whether you can change the access is not known: the check failed. The access is shown read-only.");
+export const manageRetry = (): string => msg("share", "manageRetry", "Check again");
+export const single = (): string => msg("share", "single", "Permissions one by one");
 export const done = (): string => msg("share", "done", "Done");
 export const addTitle = (): string => msg("share", "addTitle", "Add people");
 export const addLabel = (): string => msg("share", "addLabel", "Person, team, service principal or agent");
@@ -97,5 +102,5 @@ export const listNoneOfKindBody = (): string => msg("share", "listNoneOfKindBody
 export const listNoneSoFar = (): string => msg("share", "listNoneSoFar", "Nothing found so far");
 export const listNoneSoFarBody = (): string => msg("share", "listNoneSoFarBody", "There is more to look through.");
 export const requests = (): string => msg("share", "requests", "Access requests");
-export const levelNone = (): string => msg("share", "levelNone", "No level");
+export const levelNone = (): string => msg("share", "levelNone", "Custom");
 export const verbs = (values: { verbs: string | number }): string => msg("share", "verbs", "holds: {verbs}", values);

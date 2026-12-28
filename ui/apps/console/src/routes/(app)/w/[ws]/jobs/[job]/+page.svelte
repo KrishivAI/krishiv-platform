@@ -2,7 +2,7 @@
 <!-- Copyright 2026 Krishiv AI -->
 <!-- Job, `/w/{ws}/jobs/{job}`: the title with Run now, Share and the "…" menu (Edit, Backfill, Pause or Resume); the
      facts (last and next run, compute, who it runs as, version); tabs Runs (`GET …/runs?job=`, read again while a run
-     moves), Tasks and Settings (triggers, versions, the definition). Backfill and the progress of open backfills show
+     moves), Tasks, Access and Settings (triggers, versions, the definition). Backfill and the progress of open backfills show
      once the server has them (`served.ts`). -->
 <script lang="ts">
   import "#lib/computes/computes.css";
@@ -15,6 +15,7 @@
   import { badgeClass } from "#lib/computes/badge.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
+  import * as share from "#lib/i18n/gen/share-tab.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { isManaged } from "#lib/jobs/managed.ts";
   import { lastRun, nextRun, principalText, runStateView, type Job, type Run } from "#lib/jobs/model.ts";
@@ -57,6 +58,7 @@
   const jobRuns = () => import("#lib/jobs/JobRuns.svelte");
   void loadPart(jobRuns).catch(() => undefined);
   const jobTab = () => import("#lib/jobs/JobTab.svelte");
+  const accessTab = () => import("#lib/share/AccessTab.svelte");
   const runValues = () => import("#lib/jobs/RunValues.svelte");
   const backfill = () => import("#lib/jobs/Backfill.svelte");
   const backfills = () => import("#lib/jobs/Backfills.svelte");
@@ -65,7 +67,7 @@
   let backfillPresses = $state(0);
   let backfillOpen = $state(false);
 
-  const tab = $derived(openTab(page.url, ["runs", "tasks", "settings"]));
+  const tab = $derived(openTab(page.url, ["runs", "tasks", "access", "settings"]));
   const last = $derived(runList[0] ?? (j ? lastRun(j) : undefined));
 
   const loc = $derived(locale());
@@ -258,6 +260,7 @@
       tabs={[
         { id: "runs", label: m.tabRuns() },
         { id: "tasks", label: m.tabTasks() },
+        { id: "access", label: share.access() },
         { id: "settings", label: m.tabSettings() },
       ]}
       current={tab}
@@ -286,6 +289,12 @@
             {/snippet}
           </Lazy>
         {/if}
+      {:else if tab === "access"}
+        <Lazy load={accessTab} loading={Loading}>
+          {#snippet children(AccessTab)}
+            <AccessTab {ws} object="job/{j.id}" name={j.name} />
+          {/snippet}
+        </Lazy>
       {:else}
         {@const other = tab === "tasks" ? "tasks" : "settings"}
         <Lazy load={jobTab} loading={Loading}>

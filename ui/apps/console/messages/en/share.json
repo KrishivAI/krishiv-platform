@@ -1,5 +1,10 @@
 {
   "title": "Share {name}",
+  "accessTitle": "Access",
+  "accessOf": "Access to {name}",
+  "manageFailed": "Whether you can change the access is not known: the check failed. The access is shown read-only.",
+  "manageRetry": "Check again",
+  "single": "Permissions one by one",
   "done": "Done",
   "addTitle": "Add people",
   "addLabel": "Person, team, service principal or agent",
@@ -90,6 +95,6 @@
   "listNoneSoFar": "Nothing found so far",
   "listNoneSoFarBody": "There is more to look through.",
   "requests": "Access requests",
-  "levelNone": "No level",
+  "levelNone": "Custom",
   "verbs": "holds: {verbs}"
 }

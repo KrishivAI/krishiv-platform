@@ -138,7 +138,7 @@ pageGates([
     path: "/w/acme/catalog/__connections/con_crm",
     ready: "crm_pg",
     longReady: "crm_pg",
-    controls: 21 + Number(CONNECTION_TEST_SERVED) + Number(FOREIGN_CATALOGS_SERVED),
+    controls: 23 + Number(CONNECTION_TEST_SERVED) + Number(FOREIGN_CATALOGS_SERVED),
     part: CONNECTION_SESSIONS_SERVED ? "table" : "h1",
     overrides: EXTERNAL,
   },
@@ -150,13 +150,13 @@ pageGates([
     part: "[id$='-options.host']",
     overrides: EXTERNAL,
   },
-  // A table's Permissions tab for a person with MANAGE: the rows, Remove on the direct one, Give access (the tab is its own chunk).
+  // A table's Access tab for a person with MANAGE: who has access, with a level to choose and Remove on the direct rows.
   {
     path: "/w/acme/catalog/main/sales/order?tab=grants",
     ready: "order",
     longReady: "order",
-    controls: 39,
-    part: ".a-ends button",
+    controls: 41,
+    part: ".sh-people select",
     overrides: {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
         json: { items: [{ id: "tbl_order", kind: "table", full_name: "main.sales.order" }] },
@@ -189,7 +189,7 @@ pageGates([
     part: "#h-reasons",
     overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...TABLE_HISTORY, ...TABLE_HEALTH },
   },
-  { path: "/w/acme/catalog/__database/crm", ready: "crm", longReady: "crm", controls: 21, overrides: CRM },
+  { path: "/w/acme/catalog/__database/crm", ready: "crm", longReady: "crm", controls: 23, overrides: CRM },
   ...(LINEAGE_SERVED
     ? [
         {

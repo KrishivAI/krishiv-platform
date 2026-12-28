@@ -1,5 +1,10 @@
 {
   "title": "[Šháré {name} ···]",
+  "accessTitle": "[Åççéšš ·]",
+  "accessOf": "[Åççéšš tö {name} ·····]",
+  "manageFailed": "[Whéthér ýöü çáñ çháñgé thé áççéšš îš ñöt kñöwñ: thé çhéçk fáîléd. Thé áççéšš îš šhöwñ réád-öñlý. ·····································]",
+  "manageRetry": "[Çhéçk ágáîñ ···]",
+  "single": "[Pérmîššîöñš öñé bý öñé ·······]",
   "done": "[Döñé ·]",
   "addTitle": "[Ådd péöplé ··]",
   "addLabel": "[Péršöñ, téám, šérvîçé prîñçîpál ör ágéñt ··············]",
@@ -90,6 +95,6 @@
   "listNoneSoFar": "[Ñöthîñg föüñd šö fár ······]",
   "listNoneSoFarBody": "[Théré îš möré tö löök thröügh. ··········]",
   "requests": "[Åççéšš réqüéštš ····]",
-  "levelNone": "[Ñö lévél ··]",
+  "levelNone": "[Çüštöm ·]",
   "verbs": "[höldš: {verbs} ····]"
 }

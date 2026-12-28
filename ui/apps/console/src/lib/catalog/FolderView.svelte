@@ -75,7 +75,7 @@
   };
 
   // Loaded when first shown.
-  const grantsView = () => import("./GrantsView.svelte");
+  const accessTab = () => import("#lib/share/AccessTab.svelte");
 </script>
 
 {#if own.isPending || foreign}
@@ -102,9 +102,9 @@
   />
 
   {#if tab === "grants"}
-    <Lazy load={grantsView} loading={Loading}>
-      {#snippet children(GrantsView)}
-        <GrantsView {ws} object="{kind}/{id}" />
+    <Lazy load={accessTab} loading={Loading}>
+      {#snippet children(AccessTab)}
+        <AccessTab {ws} object="{kind}/{id}" name={parts.join(".")} />
       {/snippet}
     </Lazy>
   {:else if list.isPending}

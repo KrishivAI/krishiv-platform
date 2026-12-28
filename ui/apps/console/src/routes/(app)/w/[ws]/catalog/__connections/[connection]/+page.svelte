@@ -14,6 +14,7 @@
   import * as c from "#lib/i18n/gen/explorer.ts";
   import * as m from "#lib/i18n/gen/external.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
+  import * as share from "#lib/i18n/gen/share-tab.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -23,10 +24,14 @@
   import Facts from "#lib/ui/Facts.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
+  import Tabs from "#lib/ui/Tabs.svelte";
+  import { openTab } from "#lib/ui/tabs.ts";
 
   const check = () => import("#lib/catalog/ConnectionCheck.svelte");
   const secrets = () => import("#lib/catalog/ConnectionSecrets.svelte");
   const drop = () => import("#lib/catalog/DropConnection.svelte");
+  const accessTab = () => import("#lib/share/AccessTab.svelte");
+  const tab = $derived(openTab(page.url, ["overview", "access"]));
 
   const ws = $derived(page.params.ws ?? "");
   const id = $derived(page.params.connection ?? "");
@@ -132,54 +137,70 @@
       actions={manages || FOREIGN_CATALOGS_SERVED ? actions : undefined}
     />
     <Facts items={[...where, { label: c.factCreated(), value: when.format(Date.parse(of.created_at)) }]} />
-    <div class="stack">
-      {#if CONNECTION_TEST_SERVED}{#key id}<Lazy load={check}>
-            {#snippet children(ConnectionCheck)}<ConnectionCheck {ws} {id} />{/snippet}
-          </Lazy>{/key}{/if}
-      {#if manages}{#key id}<Lazy load={secrets} loading={Loading}>
-            {#snippet children(ConnectionSecrets)}<ConnectionSecrets {ws} connection={of} />{/snippet}
-          </Lazy>{/key}{/if}
-      {#if limits.length > 0}
-        <section>
-          <h2>{m.limits()}</h2>
-          <Facts items={limits} />
-        </section>
-      {/if}
-      {#if CONNECTION_SESSIONS_SERVED}
-        <section>
-          <h2>{m.sessions()}</h2>
-          {#if sessions.isPending}
-            <Loading lines={2} />
-          {:else if hidden}
-            <p class="muted">{m.sessionsHidden()}</p>
-          {:else if sessions.isError && !sessions.isFetchNextPageError}
-            <ErrorState error={sessions.error} onRetry={() => sessions.refetch()} />
-          {:else if held.length === 0 && !sessions.hasNextPage}
-            <p class="muted">{m.sessionsNone()}</p>
-          {:else}
-            <table class="k-grid k-grid--rows" aria-label={m.sessions()}>
-              <thead>
-                <tr>
-                  <th scope="col">{m.sessionsCompute()}</th>
-                  <th scope="col">{m.sessionsCount()}</th>
-                  <th scope="col">{m.sessionsSince()}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {#each held as s, i (i)}
+    <Tabs
+      tabs={[
+        { id: "overview", label: share.overview() },
+        { id: "access", label: share.access() },
+      ]}
+      current={tab}
+      label={share.tabsLabel()}
+    />
+    {#if tab === "access"}
+      <Lazy load={accessTab} loading={Loading}>
+        {#snippet children(AccessTab)}
+          <AccessTab {ws} object="connection/{id}" name={of.name} />
+        {/snippet}
+      </Lazy>
+    {:else}
+      <div class="stack">
+        {#if CONNECTION_TEST_SERVED}{#key id}<Lazy load={check}>
+              {#snippet children(ConnectionCheck)}<ConnectionCheck {ws} {id} />{/snippet}
+            </Lazy>{/key}{/if}
+        {#if manages}{#key id}<Lazy load={secrets} loading={Loading}>
+              {#snippet children(ConnectionSecrets)}<ConnectionSecrets {ws} connection={of} />{/snippet}
+            </Lazy>{/key}{/if}
+        {#if limits.length > 0}
+          <section>
+            <h2>{m.limits()}</h2>
+            <Facts items={limits} />
+          </section>
+        {/if}
+        {#if CONNECTION_SESSIONS_SERVED}
+          <section>
+            <h2>{m.sessions()}</h2>
+            {#if sessions.isPending}
+              <Loading lines={2} />
+            {:else if hidden}
+              <p class="muted">{m.sessionsHidden()}</p>
+            {:else if sessions.isError && !sessions.isFetchNextPageError}
+              <ErrorState error={sessions.error} onRetry={() => sessions.refetch()} />
+            {:else if held.length === 0 && !sessions.hasNextPage}
+              <p class="muted">{m.sessionsNone()}</p>
+            {:else}
+              <table class="k-grid k-grid--rows" aria-label={m.sessions()}>
+                <thead>
                   <tr>
-                    <td class="lead" data-label={m.sessionsCompute()}>{s.compute}</td>
-                    <td data-label={m.sessionsCount()}>{number.format(s.slots)}</td>
-                    <td data-label={m.sessionsSince()}>{when.format(Date.parse(s.granted_at))}</td>
+                    <th scope="col">{m.sessionsCompute()}</th>
+                    <th scope="col">{m.sessionsCount()}</th>
+                    <th scope="col">{m.sessionsSince()}</th>
                   </tr>
-                {/each}
-              </tbody>
-            </table>
-            <More list={sessions} label={m.dbMore()} />
-          {/if}
-        </section>
-      {/if}
-    </div>
+                </thead>
+                <tbody>
+                  {#each held as s, i (i)}
+                    <tr>
+                      <td class="lead" data-label={m.sessionsCompute()}>{s.compute}</td>
+                      <td data-label={m.sessionsCount()}>{number.format(s.slots)}</td>
+                      <td data-label={m.sessionsSince()}>{when.format(Date.parse(s.granted_at))}</td>
+                    </tr>
+                  {/each}
+                </tbody>
+              </table>
+              <More list={sessions} label={m.dbMore()} />
+            {/if}
+          </section>
+        {/if}
+      </div>
+    {/if}
     {#if manages && dropAsked}
       <Lazy load={drop}>
         {#snippet children(DropConnection)}<DropConnection {ws} connection={of} bind:open={dropping} />{/snippet}

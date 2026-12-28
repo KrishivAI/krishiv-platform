@@ -88,7 +88,7 @@
     });
   }
 
-  const shareActions = () => import("#lib/share/ShareActions.svelte");
+  const copyLink = () => import("#lib/share/CopyLink.svelte");
 </script>
 
 {#snippet toList()}<a class="k-btn" href={resolve("/(app)/w/[ws]/dashboards", { ws })}>{m.backToList()}</a>{/snippet}
@@ -120,9 +120,9 @@
         </p>
       </div>
       <div class="actions">
-        <Lazy load={shareActions}>
-          {#snippet children(ShareActions)}
-            <ShareActions {ws} object={`dashboard/${id}`} name={d.title} />
+        <Lazy load={copyLink}>
+          {#snippet children(CopyLink)}
+            <CopyLink />
           {/snippet}
         </Lazy>
         {#if d.panels.some(hasRows)}

@@ -63,13 +63,13 @@ export function detailTabs(
   served: Readonly<Record<ServedPart, boolean>> = SERVED,
 ): readonly DetailTab[] {
   return DETAIL_TABS.filter((t) => {
-    if (t === "overview" || t === "settings") return true;
+    if (t === "overview" || t === "access" || t === "settings") return true;
     return served[t] && !(t === "workload" && c?.backend === "registered");
   });
 }
 
-export type DetailTab = "overview" | "sessions" | "workload" | "events" | "settings";
-export const DETAIL_TABS: readonly DetailTab[] = ["overview", "sessions", "workload", "events", "settings"];
+export type DetailTab = "overview" | "sessions" | "workload" | "events" | "access" | "settings";
+export const DETAIL_TABS: readonly DetailTab[] = ["overview", "sessions", "workload", "events", "access", "settings"];
 
 /** The sentence for a refusal (the page shows the one it sends). */
 export function refusalText(refusal: StartRefusal): string {

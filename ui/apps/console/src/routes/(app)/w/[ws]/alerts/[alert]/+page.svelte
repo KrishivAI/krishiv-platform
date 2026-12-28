@@ -34,7 +34,7 @@
   import { may } from "#lib/rights.ts";
   import { meQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
-  import ShareActions from "#lib/share/ShareActions.svelte";
+  import CopyLink from "#lib/share/CopyLink.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
 
@@ -120,7 +120,7 @@
         {#if may(a, "WRITE")}
           <a class="k-btn" href={resolve("/(app)/w/[ws]/alerts/[alert]/edit", { ws, alert: id })}>{m.edit()}</a>
         {/if}
-        <ShareActions {ws} object={`alert/${id}`} name={title} />
+        <CopyLink />
         {#if may(a, "MANAGE")}
           <button class="k-btn k-btn--danger" disabled={busy} onclick={() => (deleting = true)}>{m.remove()}</button>
         {/if}
