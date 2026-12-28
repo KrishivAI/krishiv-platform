@@ -239,6 +239,7 @@ describe("refusal", () => {
   it("says a refused reset of sign-in: the caller's own, or one the identity provider holds", () => {
     expect(refusal(error(400, "reset_self"), "Asha")).toMatch(/your own sign-in/);
     expect(refusal(error(409, "reset_oidc_only"), "Priya")).toMatch(/^Priya signs in with single sign-on/);
+    expect(refusal(error(409, "reset_no_password"), "Priya")).toMatch(/^Priya has no password to keep/);
   });
 
   it("says why Suspend's new owner was refused, naming the workspaces a 409 lists", () => {

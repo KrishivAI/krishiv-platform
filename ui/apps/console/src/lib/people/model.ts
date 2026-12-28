@@ -148,6 +148,7 @@ export function refusal(error: unknown, name: string, reassign: Reassign = {}): 
   if (error.code === "last_admin") return m.lastAdmin({ name });
   if (error.code === "reset_self") return m.resetSelf();
   if (error.code === "reset_oidc_only") return m.resetOidcOnly({ name });
+  if (error.code === "reset_no_password") return m.resetNoPassword({ name });
   return undefined;
 }
 

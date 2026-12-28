@@ -137,7 +137,7 @@ use crate::table_loads::{self, StatementLoads};
 use crate::task_logs::VolumeLogs;
 use crate::task_logs::retention::LogRetention;
 use crate::view_lineage::ViewLineage;
-use crate::volume_files::{self, VolumeCopies, VolumeStore};
+use crate::volume_files::{self, Mounted, VolumeCopies, VolumeStore};
 use crate::{compute_internal, mcp_mount, webhook_routes};
 
 use events::product_events;
@@ -744,11 +744,16 @@ async fn finish(
         &samples,
         &browse,
     )?;
-    let (router, copies) = match volumes {
+    let (router, copies, contents) = match volumes {
         Some(volumes) => {
             log("volumes", &format!("files on {volumes}"));
-            let (router, copies, files) = volumes.mount(router, &store).await?;
-            let router = match files.filter(|_| with_loads) {
+            let Mounted {
+                router,
+                copies,
+                sources,
+                contents,
+            } = volumes.mount(router, &store).await?;
+            let router = match sources.filter(|_| with_loads) {
                 Some(files) => {
                     let runner = StatementLoads::new(public_state.statements(), store.clone());
                     let loads =
@@ -757,7 +762,7 @@ async fn finish(
                 }
                 None => router,
             };
-            (router, Some(copies))
+            (router, Some(copies), Some(contents))
         }
         None => {
             log(
@@ -767,7 +772,7 @@ async fn finish(
                     crate::object_store::URL
                 ),
             );
-            (router, None)
+            (router, None, None)
         }
     };
     let (router, context) = proposal_routes(router, &store, &iceberg_state)?;
@@ -789,7 +794,10 @@ async fn finish(
     )?;
     let keys = PlatformKeys::new();
     let install_id = install_id(&store).await?;
-    let relay_notebooks = crate::notebooks_mount::notebooks(&store, signer.clone());
+    let mut relay_notebooks = crate::notebooks_mount::notebooks(&store, signer.clone());
+    if let Some(contents) = contents {
+        relay_notebooks = relay_notebooks.with_contents(contents);
+    }
     // Boxed: its future would otherwise add to this one's stack frame.
     let router_routes = Box::pin(start_router(config, &store, &metrics)).await?;
     // A plain function: the routers it assembles stay off this future's stack frame.

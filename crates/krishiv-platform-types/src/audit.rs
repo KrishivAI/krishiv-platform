@@ -523,7 +523,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("file.delete", &["delete_file"]),
     AuditAction {
         audited_read: true,
-        ..action("file.download", &["read_file"])
+        ..action("file.download", &["read_file", "authorize_notebook_file"])
     },
     action("file.move", &["move_file"]),
     action("file.restore", &["restore_file"]),
@@ -601,10 +601,16 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
         "pipeline.deploy",
         &["deploy_pipeline", "resume_pipeline_deploy"],
     ),
+    action("pipeline.pause", &["pause_pipeline"]),
+    action("pipeline.resume", &["resume_pipeline"]),
     action("pipeline.run", &["run_pipeline"]),
     action("pipeline.stop", &["stop_pipeline"]),
     action("pipeline.undelete", &["undelete_pipeline"]),
-    changing("pipeline.update", &["update_pipeline"], PIPELINE),
+    changing(
+        "pipeline.update",
+        &["set_pipeline_triggers", "update_pipeline"],
+        PIPELINE,
+    ),
     action("pipeline.validate", &["validate_pipeline"]),
     action("policy.create", &["create_tag_policy"]),
     action("policy.delete", &["delete_tag_policy"]),

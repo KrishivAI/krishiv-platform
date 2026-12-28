@@ -73,6 +73,7 @@ export const ORG_SETTINGS: Record<string, { key: string; value: unknown; version
   Object.fromEntries(
     [
       { key: "sign_in.methods", value: "password_and_second_step", version: 0 },
+      { key: "sign_in.second_steps", value: ["passkey", "totp", "recovery"], version: 0 },
       { key: "session.idle_minutes", value: 720, version: 0 },
       { key: "token.max_days", value: 90, version: 3 },
       { key: "analytics.events", value: "off", version: 0 },
@@ -2734,13 +2735,14 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
       state: change[2] === "deactivate" ? "deactivated" : "active",
       version: changed.version + 1,
     };
-  const one = /^\/api\/v1\/org\/people\/([^/:]+)(\/owned|:reset-credentials)?$/.exec(path);
+  const one = /^\/api\/v1\/org\/people\/([^/:]+)(\/owned|:reset-credentials|:reset-second-step)?$/.exec(path);
   const person = one && PEOPLE.items.find((p) => p.id === one[1]);
   if (person && method === "GET" && one[2] === undefined) return person;
   if (person && method === "GET" && one[2] === "/owned") return person.name === "Priya Shah" ? OWNED : { items: [] };
   if (person && method === "PATCH" && one[2] === undefined)
     return { ...person, ...request.postDataJSON(), version: person.version + 1 };
-  if (person && method === "POST" && one[2] === ":reset-credentials") return RESET_CODE;
+  if (person && method === "POST" && (one[2] === ":reset-credentials" || one[2] === ":reset-second-step"))
+    return RESET_CODE;
   if (method === "POST" && path === "/api/v1/org/teams") {
     const sent = request.postDataJSON() as { name: string };
     return {

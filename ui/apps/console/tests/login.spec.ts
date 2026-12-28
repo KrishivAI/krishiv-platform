@@ -149,12 +149,54 @@ test("no authenticator app: the second step is the passkey or a recovery code", 
     "Lost your passkey? Whoever runs the Krishiv server can make you a recovery link with “krishiv admin init --recover”",
   );
   await answerWith(page, "POST", "/api/v1/auth/totp", { json: { state: "signed_in" } });
-  await page.getByRole("button", { name: "Lost your phone? Use a recovery code" }).click();
+  await page.getByRole("button", { name: "Use a recovery code" }).click();
   await expect(page.getByLabel("Recovery code")).toBeFocused();
   await page.getByLabel("Recovery code").fill("abcd-efgh-ijkm-nop2");
   const sent = await bodyOf(page, "/api/v1/auth/totp", () => page.getByRole("button", { name: "Continue" }).click());
   expect(sent).toEqual({ code: "abcd-efgh-ijkm-nop2" });
   await expect(page).toHaveURL(/\/w\/acme$/);
+});
+
+test("the second step offers what the person has: an app only, no passkey", async ({ page }) => {
+  test.skip(!AUTHENTICATOR_APP_SERVED, "no authenticator app yet (served.ts)");
+  await standInPasskey(page);
+  await stubApi(page);
+  await answerWith(page, "POST", "/api/v1/auth/password", { json: { state: "second_step", second_steps: ["totp"] } });
+  await page.goto("/login");
+  await signIn(page);
+  await expect(page.getByLabel("Code from your authenticator app")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Use your passkey" })).toHaveCount(0);
+});
+
+test("the second step offers what the person has: a passkey only, and a recovery code on request", async ({ page }) => {
+  await standInPasskey(page);
+  await stubApi(page);
+  await answerWith(page, "POST", "/api/v1/auth/password", {
+    json: { state: "second_step", second_steps: ["passkey"] },
+  });
+  await answerWith(page, "POST", "/api/v1/auth/totp", { json: { state: "signed_in" } });
+  await page.goto("/login?next=%2Fw%2Facme");
+  await signIn(page);
+  await expect(page.getByRole("button", { name: "Use your passkey" })).toBeVisible();
+  await expect(page.getByLabel("Code from your authenticator app")).toHaveCount(0);
+  await expect(page.locator("main")).toContainText("Ask an admin of your organization to reset your second step.");
+  await page.getByRole("button", { name: "Use a recovery code" }).click();
+  await expect(page.getByLabel("Recovery code")).toBeFocused();
+  await page.getByLabel("Recovery code").fill("abcd-efgh-ijkm-nop2");
+  const sent = await bodyOf(page, "/api/v1/auth/totp", () => page.getByRole("button", { name: "Continue" }).click());
+  expect(sent).toEqual({ code: "abcd-efgh-ijkm-nop2" });
+  await expect(page).toHaveURL(/\/w\/acme$/);
+});
+
+test("the second step offers both when the answer names no steps", async ({ page }) => {
+  test.skip(!AUTHENTICATOR_APP_SERVED, "no authenticator app yet (served.ts)");
+  await standInPasskey(page);
+  await stubApi(page);
+  await answerWith(page, "POST", "/api/v1/auth/password", { json: { state: "second_step" } });
+  await page.goto("/login");
+  await signIn(page);
+  await expect(page.getByLabel("Code from your authenticator app")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Use your passkey" })).toBeVisible();
 });
 
 test("no authenticator app: an enrolment at sign-in adds a passkey, then shows the codes", async ({ page }) => {
