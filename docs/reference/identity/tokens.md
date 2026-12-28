@@ -56,7 +56,7 @@ and only that person can list or dismiss it.
 
 | `kind` | When |
 |---|---|
-| `credential.enrolled` | A passkey was added to your account. If you did not add it, delete it and change your password. |
+| `credential.enrolled` | A passkey or an authenticator app was added to your account. If you did not add it, delete it and change your password. |
 | `share.received` | Somebody granted you, or a team you are in, a verb on an object of a workspace you are a member of. |
 | `access_request.received` | Somebody asks for access to an object you, or your team, own. |
 | `access_request.approved`, `access_request.declined` | Your request for access was decided. |
