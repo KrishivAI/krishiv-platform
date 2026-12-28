@@ -333,6 +333,7 @@ impl Install {
             router: None,
             sandboxes: None,
             authority_dir: files.as_ref().map(|files| files.0.join("authority")),
+            root_key: None,
             computes,
             storage_root,
             samples_dir: None,

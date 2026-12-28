@@ -8937,6 +8937,17 @@
               "type": "string",
               "x-krishiv-open": true
             }
+          },
+          {
+            "description": "Also the principals that are members only through a team; `through` names the teams.",
+            "in": "query",
+            "name": "include",
+            "required": false,
+            "schema": {
+              "enum": ["team_members"],
+              "type": "string",
+              "x-krishiv-open": true
+            }
           }
         ],
         "responses": {
@@ -10975,7 +10986,7 @@
       },
       "post": {
         "operationId": "create_catalog",
-        "summary": "Registers a database as a catalog; needs CREATE FOREIGN CATALOG on the connection and CREATE CATALOG on the workspace. Draft shapes of the external Postgres API: not yet in openapi.json.",
+        "summary": "Creates a managed catalog, or registers a database as one; needs CREATE CATALOG on the workspace, and CREATE FOREIGN CATALOG on the connection for a database. The database shape is a draft of the external Postgres API: not yet in openapi.json.",
         "parameters": [
           {
             "name": "ws",
@@ -11013,7 +11024,10 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CreateForeignCatalog"
+                "oneOf": [
+                  { "$ref": "#/components/schemas/CatalogCreate" },
+                  { "$ref": "#/components/schemas/CreateForeignCatalog" }
+                ]
               }
             }
           }
@@ -11262,7 +11276,7 @@
       },
       "delete": {
         "operationId": "delete_object",
-        "summary": "Deletes an object; a secret goes at once and never to the trash.",
+        "summary": "Drops an object: to the trash, or for good where the trash does not keep its kind (a secret, an external table).",
         "parameters": [
           {
             "name": "ws",
@@ -11291,8 +11305,15 @@
           }
         ],
         "responses": {
-          "204": {
-            "description": "Done."
+          "200": {
+            "description": "What was dropped.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DropAnswer"
+                }
+              }
+            }
           },
           "default": {
             "description": "The error object (TA4.6).",
@@ -12144,12 +12165,50 @@
             }
           },
           {
+            "description": "Only jobs whose current definition names exactly this compute, for example `shared:<name>`.",
+            "in": "query",
+            "name": "compute",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Jobs whose last run ended failed or timed out. Served by the jobs routes (`ListQuery`), not listed in openapi.json yet.",
             "in": "query",
             "name": "failing",
             "required": false,
             "schema": {
               "type": "boolean"
+            }
+          },
+          {
+            "description": "Only jobs whose name starts with this text, in any case.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`true`: only paused jobs; `false`: only the others; absent: both.",
+            "in": "query",
+            "name": "paused",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Only jobs whose latest ended run, skipped ones aside, ended in this state.",
+            "in": "query",
+            "name": "last_result",
+            "required": false,
+            "schema": {
+              "enum": ["succeeded", "failed", "cancelled", "timed_out"],
+              "type": "string",
+              "x-krishiv-open": true
             }
           }
         ],
@@ -13340,6 +13399,112 @@
           }
         },
         "summary": "One run.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/runs/{run}/tasks/{task_key}/output": {
+      "get": {
+        "operationId": "get_task_output",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "run",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "task_key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The repair pass; the newest that fits without it.",
+            "in": "query",
+            "name": "pass",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The attempt in the pass; the newest that fits without it.",
+            "in": "query",
+            "name": "attempt",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`false` leaves out the columns and rows. They are given only to the principal the attempt ran as.",
+            "in": "query",
+            "name": "rows",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskOutput"
+                }
+              }
+            },
+            "description": "The attempt's output.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "What was kept of the last result of a `sql` task with `capture_result`: at most 100 rows and 1 MiB. Rows are read only by the principal the attempt ran as; anyone else who may read the run passes `rows=false`.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -25527,6 +25692,121 @@
         }
       }
     },
+    "/api/v1/w/{ws}/runs/{run}/logs": {
+      "get": {
+        "operationId": "get_run_logs",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "run",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The task's key. Needed: a run has one log for each attempt.",
+            "in": "query",
+            "name": "task",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The repair pass; the newest that fits without it.",
+            "in": "query",
+            "name": "repair_pass",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The attempt in the pass; the newest that fits without it.",
+            "in": "query",
+            "name": "attempt",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The offset to read from: `0`, a line's `offset` or a page's `next_after`.",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`true` answers `text/event-stream` and goes on until the attempt has ended.",
+            "in": "query",
+            "name": "follow",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogPage"
+                }
+              }
+            },
+            "description": "Lines of the log.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The log of one task attempt, as a page of lines. With `follow=true` it is a stream of server-sent events: `line` (its id is the line's offset, and `Last-Event-ID` resumes there) and a last `end` with the reason `final`, `idle` or `max_age` and, after `final`, the retry that follows.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
     "/api/v1/w/{ws}/connectors": {
       "get": {
         "operationId": "list_connectors",
@@ -25670,6 +25950,201 @@
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/objects/{id}:rename": {
+      "post": {
+        "operationId": "rename_object",
+        "summary": "Gives an object another last name part, in its schema or another of the same catalog; 409 when the name is taken.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenameRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The object after the rename.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObjectItem"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/lineage/graph": {
+      "get": {
+        "operationId": "getLineageGraph",
+        "summary": "What a node reads from and what reads it, as far as the caller may see.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "node",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The node's key, such as `table:<id>` or `volume:<id>`."
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["up", "down", "both"]
+            }
+          },
+          {
+            "name": "depth",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Steps from the node; 3 when left out."
+          },
+          {
+            "name": "copies",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"]
+            },
+            "description": "Whether the platform's own copies are part of the answer; not when left out."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LineageGraphAnswer"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/lineage/impact": {
+      "get": {
+        "operationId": "getLineageImpact",
+        "summary": "The visible objects a change of a node may break, by kind. Advice: it never refuses the change.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "node",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "change",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": ["drop", "rename", "drop_column"]
+            }
+          },
+          {
+            "name": "column",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The column of drop_column."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LineageImpactAnswer"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
         }
       }
     }
@@ -26251,6 +26726,20 @@
             }
           },
           "next_page_token": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "CatalogCreate": {
+        "type": "object",
+        "description": "POST /catalogs for a managed catalog.",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "comment": {
             "type": ["string", "null"]
           }
         }
@@ -27885,6 +28374,10 @@
             "type": "string",
             "format": "date-time"
           },
+          "keeps_password": {
+            "type": "boolean",
+            "description": "A reset of the second step only: `password` is the person's current password, which stays."
+          },
           "methods": {
             "$ref": "#/components/schemas/SignInMethods"
           },
@@ -28560,6 +29053,13 @@
           "principal": {
             "$ref": "#/components/schemas/PrincipalRef",
             "description": "The principal."
+          },
+          "through": {
+            "description": "The teams that make it a member of the workspace, by name, when it has no membership of its own.",
+            "items": {
+              "$ref": "#/components/schemas/PrincipalRef"
+            },
+            "type": "array"
           }
         },
         "required": ["id", "principal", "name", "added_at"],
@@ -29775,6 +30275,11 @@
             "enum": ["not_checked", "dns", "connection_refused", "timeout", "tls_refused", "bad_answer", null],
             "description": "A `registered` compute's last health check, null while `running` and for every other backend. `not_checked`: no answer yet, or the last one older than 90 s."
           },
+          "records_reason": {
+            "type": ["string", "null"],
+            "enum": ["records_buffer_full", null],
+            "description": "`records_buffer_full` while a live member's records collector has a full buffer and has stopped reading, so records arrive late; null otherwise."
+          },
           "last_failure": {
             "type": ["object", "null"],
             "properties": {
@@ -30261,12 +30766,16 @@
       },
       "SignInMethods": {
         "type": "object",
-        "required": ["password", "passkey", "oidc", "device"],
+        "required": ["password", "passkey", "authenticator_app", "oidc", "device"],
         "properties": {
           "password": {
             "type": "boolean"
           },
           "passkey": {
+            "type": "boolean"
+          },
+          "authenticator_app": {
+            "description": "Whether an authenticator app can be added: the install can seal its seed.",
             "type": "boolean"
           },
           "oidc": {
@@ -31095,6 +31604,92 @@
           }
         }
       },
+      "CapturedColumn": {
+        "description": "One column of a kept result.",
+        "properties": {
+          "name": {
+            "description": "The column's name.",
+            "type": "string"
+          },
+          "type": {
+            "description": "The Spark SQL type name (`bigint`, `decimal(10,2)`).",
+            "type": "string"
+          }
+        },
+        "required": ["name", "type"],
+        "type": "object"
+      },
+      "OutputState": {
+        "anyOf": [
+          {
+            "enum": ["captured", "not_requested", "unavailable"],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "Whether an output is there.",
+        "x-krishiv-open": true
+      },
+      "TaskOutput": {
+        "description": "The output of one attempt of a task.",
+        "properties": {
+          "attempt": {
+            "description": "The attempt in the pass.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "bytes": {
+            "description": "The size of the kept rows.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "columns": {
+            "description": "The result's columns; not given with `rows=false`.",
+            "items": {
+              "$ref": "#/components/schemas/CapturedColumn"
+            },
+            "type": ["array", "null"]
+          },
+          "reason": {
+            "description": "Why there is none, when `state` is `unavailable`.",
+            "type": ["string", "null"]
+          },
+          "repair_pass": {
+            "description": "The repair pass of the attempt that is answered.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "row_count": {
+            "description": "How many rows the result has, those left out included.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "rows": {
+            "description": "The result's first rows, each cell as a page of a statement's result has it; not given with `rows=false`.",
+            "items": {
+              "items": {},
+              "type": "array"
+            },
+            "type": ["array", "null"]
+          },
+          "state": {
+            "$ref": "#/components/schemas/OutputState",
+            "description": "Whether an output is there."
+          },
+          "truncated": {
+            "description": "The result had more rows than were kept.",
+            "type": "boolean"
+          }
+        },
+        "required": ["state", "row_count", "bytes", "truncated", "repair_pass", "attempt"],
+        "type": "object"
+      },
       "TaskDefinition": {
         "type": "object",
         "description": "One task of a job definition.",
@@ -31105,7 +31700,7 @@
           },
           "kind": {
             "type": "string",
-            "enum": ["sql", "python", "condition", "run_job"],
+            "enum": ["sql", "python", "condition", "run_job", "for_each", "container", "ingest"],
             "x-krishiv-open": true
           },
           "statements": {
@@ -31118,6 +31713,17 @@
           "file": {
             "type": ["string", "null"],
             "description": "A Python task's file."
+          },
+          "image": {
+            "type": ["string", "null"],
+            "description": "A container task's image, `<name>@sha256:<digest>`."
+          },
+          "command": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "A container task's program and arguments."
           },
           "capture_result": {
             "type": "boolean",
@@ -31137,6 +31743,24 @@
               "type": "string"
             },
             "description": "A run_job task's parameters for the run it starts."
+          },
+          "ingest": {
+            "type": ["object", "null"],
+            "additionalProperties": true,
+            "description": "An ingest task's source, target and streams."
+          },
+          "items": {
+            "description": "A for_each task's items: a list of strings, or `{task, value}`, the task value of a task in `after`."
+          },
+          "concurrency": {
+            "type": ["integer", "null"],
+            "minimum": 1,
+            "maximum": 100,
+            "description": "A for_each task's items at once, 1 by default."
+          },
+          "task": {
+            "type": ["object", "null"],
+            "description": "A for_each task's nested task, sql or run_job, run once for each item."
           },
           "when": {
             "type": "object",
@@ -37650,6 +38274,59 @@
         "required": ["status", "note"],
         "type": "object"
       },
+      "LogPage": {
+        "description": "`GET /runs/{run}/logs` without `follow`.",
+        "properties": {
+          "attempt": {
+            "description": "The attempt in the pass.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "ended": {
+            "description": "The attempt has ended and no line follows.",
+            "type": "boolean"
+          },
+          "items": {
+            "description": "The lines, in the order of the log.",
+            "items": {
+              "$ref": "#/components/schemas/LogLine"
+            },
+            "type": "array"
+          },
+          "next_after": {
+            "description": "The `after` of the next page.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "repair_pass": {
+            "description": "The repair pass of the attempt whose log it is.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["items", "next_after", "repair_pass", "attempt", "ended"],
+        "type": "object"
+      },
+      "LogLine": {
+        "description": "One line of a log.",
+        "properties": {
+          "line": {
+            "description": "The line as it was stored, a JSON object as text.",
+            "type": "string"
+          },
+          "offset": {
+            "description": "The offset after it: where the next line starts.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["offset", "line"],
+        "type": "object"
+      },
       "ConnectionId": {
         "description": "A connection id.",
         "examples": ["con_01jde6x3rgf8xsrbaebxn7q34x"],
@@ -37836,6 +38513,171 @@
           }
         },
         "type": "object"
+      },
+      "DropAnswer": {
+        "type": "object",
+        "description": "What was dropped.",
+        "required": ["id", "kind", "full_name", "in_trash"],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "full_name": {
+            "type": "string"
+          },
+          "in_trash": {
+            "type": "boolean",
+            "description": "Undrop brings it back until its period ends; false when it is gone for good."
+          }
+        }
+      },
+      "RenameRequest": {
+        "type": "object",
+        "description": "The new last name part, and the schema to move to when it changes.",
+        "required": ["name"],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "schema_id": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "LineageGraphNode": {
+        "type": "object",
+        "description": "One object data is read from or written to.",
+        "required": ["id", "kind", "dropped"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The node's key: `table:<id>`, `table:<id>@<branch id>`, `volume:<id>` or `volume:<id>:<hash>`."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`table`, `view`, `materialized_view`, `streaming_table`, `metric_view` or `volume`."
+          },
+          "name": {
+            "type": ["string", "null"],
+            "description": "The object's full name; for a dropped one the last that was recorded. Left out when none was."
+          },
+          "branch_id": {
+            "type": ["string", "null"],
+            "description": "The branch; left out for the table's main line."
+          },
+          "dropped": {
+            "type": "boolean"
+          }
+        }
+      },
+      "LineageGraphEdge": {
+        "type": "object",
+        "description": "Data went from one node to another.",
+        "required": ["source", "target"],
+        "properties": {
+          "source": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        }
+      },
+      "LineageCoveredSource": {
+        "type": "object",
+        "description": "One source whose reads and writes are recorded, and since when. A source that is not listed is not recorded.",
+        "required": ["source", "since"],
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "`engine`, `pipeline`, `ingest`, `view` or `sync`."
+          },
+          "since": {
+            "type": "string"
+          }
+        }
+      },
+      "LineageGraphAnswer": {
+        "type": "object",
+        "description": "GET /lineage/graph answer.",
+        "required": ["nodes", "edges", "through_hidden", "truncated", "coverage"],
+        "properties": {
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LineageGraphNode"
+            },
+            "description": "The nodes the reader may see, the one asked about among them."
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LineageGraphEdge"
+            }
+          },
+          "through_hidden": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LineageGraphEdge"
+            },
+            "description": "Pairs of nodes joined only through objects the reader cannot see."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "There are more nodes than one answer holds."
+          },
+          "coverage": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LineageCoveredSource"
+            }
+          }
+        }
+      },
+      "LineageImpactGroup": {
+        "type": "object",
+        "description": "The objects of one kind.",
+        "required": ["kind", "nodes"],
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LineageGraphNode"
+            }
+          }
+        }
+      },
+      "LineageImpactAnswer": {
+        "type": "object",
+        "description": "GET /lineage/impact answer.",
+        "required": ["groups", "notice", "truncated", "coverage"],
+        "properties": {
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LineageImpactGroup"
+            }
+          },
+          "notice": {
+            "type": "string",
+            "description": "Always said: there may be effects on objects the reader cannot see."
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "coverage": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LineageCoveredSource"
+            }
+          }
+        }
       }
     }
   }

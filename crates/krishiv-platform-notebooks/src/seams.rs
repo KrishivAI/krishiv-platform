@@ -121,4 +121,10 @@ pub trait TicketMint: Send + Sync + 'static {
     /// # Errors
     /// `503 unavailable` while the installation has no signing key yet.
     fn mint(&self, claims: &TicketClaims) -> Result<String, ApiError>;
+
+    /// The public keys the tickets verify against, as a JSON Web Key Set.
+    ///
+    /// # Errors
+    /// `503 unavailable` while the installation has no signing key yet.
+    fn key_set(&self) -> Result<String, ApiError>;
 }

@@ -5,7 +5,7 @@
 // address (oidc only), or `{}` then a passkey enrolled (passkey only). An unknown, used and expired code answer the
 // same `404`, one state.
 import { expect, test } from "@playwright/test";
-import { ONE_TIME_CODES_SERVED } from "../src/lib/auth/served";
+import { AUTHENTICATOR_APP_SERVED, RECOVERY_CODES_SERVED } from "../src/lib/auth/served";
 import { answerWith, bodyOf, CHALLENGE, ENROLLED, ERROR, standInPasskey, TOTP } from "./auth-helpers";
 import { AUTH_METHODS, INVITATION, stubApi } from "./stubs";
 import { fitsEverywhere } from "./widths";
@@ -33,6 +33,22 @@ test("a reset of someone's sign-in is worded as a reset, never as an addition", 
   await expect(page.getByText(/You were added|invited you/)).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Set password and continue" })).toBeVisible();
   await fitsEverywhere(page, page.getByRole("main"));
+});
+
+test("a second-step reset asks for the current password, whatever its length", async ({ page }) => {
+  await stubApi(page);
+  await page.route("**/api/v1/auth/invitations/c0de", (r) =>
+    r.fulfill({ json: { ...INVITATION, purpose: "reset", keeps_password: true } }),
+  );
+  await page.goto("/invite/c0de");
+  const password = page.getByLabel("Current password");
+  await expect(password).toHaveAttribute("autocomplete", "current-password");
+  await expect(page.getByLabel("New password")).toHaveCount(0);
+  await password.fill("short");
+  await fitsEverywhere(page, page.getByRole("main"));
+  const sent = page.waitForRequest("**/api/v1/auth/invitations/c0de:accept");
+  await page.getByRole("button", { name: "Set password and continue" }).click();
+  expect((await sent).postDataJSON()).toEqual({ password: "short" });
 });
 
 test("an email that already has an account says so, and to sign in instead", async ({ page }) => {
@@ -93,7 +109,7 @@ test("a 400 that names no field says the invitation did not work and whom to ask
 });
 
 test("a password and a one-time code, then the codes and the console", async ({ page }) => {
-  test.skip(!ONE_TIME_CODES_SERVED, "0.1 serves no one-time or recovery codes (served.ts)");
+  test.skip(!AUTHENTICATOR_APP_SERVED, "no authenticator app yet (served.ts)");
   await stubApi(page);
   await answerWith(page, "POST", "/api/v1/auth/invitations/c0de:accept", { json: { state: "enrol" } });
   await answerWith(page, "POST", "/api/v1/me/credentials/totp:begin", { json: TOTP });
@@ -131,7 +147,7 @@ test("oidc only: accepting sends the browser to the provider", async ({ page }) 
   await expect(page).toHaveURL(IDP);
 });
 
-test("passkey only: accepting enrols a passkey, then the console (0.1 shows no recovery codes)", async ({ page }) => {
+test("passkey only: accepting enrols a passkey, then the codes and the console", async ({ page }) => {
   await standInPasskey(page);
   await stubApi(page, {
     "GET /api/v1/auth/invitations/c0de": {
@@ -159,7 +175,7 @@ test("passkey only: accepting enrols a passkey, then the console (0.1 shows no r
     page.getByRole("button", { name: "Add passkey" }).click(),
   );
   expect(finish).toEqual({ challenge_id: "ch-passkey", credential: { id: "new-passkey", type: "public-key" } });
-  if (ONE_TIME_CODES_SERVED) await page.getByRole("button", { name: "I have saved them, continue" }).click();
+  if (RECOVERY_CODES_SERVED) await page.getByRole("button", { name: "I have saved them, continue" }).click();
   await expect(page).toHaveURL(/\/w\/acme$/);
   // What an earlier person's sign-in left here is forgotten: Home may open the setup page for this one.
   expect(await page.evaluate(() => localStorage.getItem("krishiv.setupShown"))).toBeNull();

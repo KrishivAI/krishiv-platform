@@ -6,6 +6,7 @@
 // null here and the pages say "not recorded". No messages: the SQL editor imports this module, which must not pull
 // the Queries pages' messages into its chunk.
 import { api, body } from "#lib/api/client.ts";
+import { publicId } from "#lib/api/public-id.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 import type { QuerySource } from "./model.ts";
 
@@ -23,6 +24,7 @@ export type QueryDetail = {
   title: string | null;
   text: string | null;
   person: string | null;
+  person_id: string | null;
   source: QuerySource;
   source_name: string | null;
   source_link: string | null;
@@ -49,18 +51,17 @@ const SOURCES: readonly string[] = ["sql_editor", "notebook", "job_run", "bi_too
 const ms = (ns: number | null | undefined) => (ns == null ? null : Math.round(ns / 1_000_000));
 
 /**
- * The compute a record ran on, of the workspace's computes. A record names its compute by the stored UUID while the
- * computes list gives the public id (`ComputeId`), so the two ids differ for the same compute in 0.1: the record's
- * stored compute name finds it then. Undefined when neither matches (the compute is gone or renamed).
+ * The compute a record ran on, of the workspace's computes: by its id, which a record may give as the stored UUID,
+ * else by the name the record holds. Undefined when neither matches (the compute is gone or renamed).
  */
 export function ranOn<C extends { id: string; name: string }>(
   computes: readonly C[],
   r: QueryRecord | undefined,
 ): C | undefined {
   if (!r) return undefined;
+  const id = publicId("cmp", r.compute_id);
   return (
-    computes.find((c) => c.id === r.compute_id) ??
-    (r.compute_name ? computes.find((c) => c.name === r.compute_name) : undefined)
+    computes.find((c) => c.id === id) ?? (r.compute_name ? computes.find((c) => c.name === r.compute_name) : undefined)
   );
 }
 
@@ -77,6 +78,8 @@ export function detailOf(r: QueryRecord, computeName?: string, computePresent = 
     title: null,
     text: r.statement_text ?? null,
     person: r.principal_name ?? r.principal_id ?? null,
+    // An engine record of a person the server did not match has no name: an id alone leads to no page.
+    person_id: r.principal_name ? (r.principal_id ?? null) : null,
     source: (SOURCES.includes(r.source) ? r.source : "other") as QuerySource,
     source_name: r.actor_name ?? null,
     source_link: null,

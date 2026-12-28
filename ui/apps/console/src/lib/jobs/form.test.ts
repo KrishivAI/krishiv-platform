@@ -278,6 +278,13 @@ describe("task list edits", () => {
     v.tasks[0]!.kind = "python";
     expect(definitionOf(v).tasks[0]).not.toHaveProperty("capture_result");
   });
+  it("send back a run_job task's job and parameters", () => {
+    const saved = structuredClone(JOB);
+    saved.definition.tasks[1] = { key: "child", kind: "run_job", job: "nightly", parameters: { day: "today" } };
+    const v = jobForm(saved);
+    expect(patchOf(v, saved)).toEqual({});
+    expect(definitionOf(v).tasks[1]).toMatchObject({ job: "nightly", parameters: { day: "today" } });
+  });
   it("drop a removed task from every after list", () => {
     const v = form();
     removeTask(v, 0);
@@ -310,5 +317,53 @@ describe("a condition task and a task on its branch", () => {
     expect(definitionOf(v).tasks[2]?.when).toEqual({ gate: true });
     v.tasks[2]!.after = [];
     expect(definitionOf(v).tasks[2]).not.toHaveProperty("when");
+  });
+});
+
+describe("an ingest task", () => {
+  const ingest = {
+    source: { connection: "shop_db" },
+    into: "main.shop",
+    streams: [{ table: "public.orders", mode: "full" }],
+  };
+  const job: Job = { ...JOB, definition: { tasks: [{ key: "load_shop", kind: "ingest", ingest }] } };
+
+  it("keeps its kind and its definition through the form", () => {
+    const v = jobForm(job);
+    expect(v.tasks[0]?.kind).toBe("ingest");
+    expect(check(v)).toEqual({});
+    expect(definitionOf(v).tasks[0]).toMatchObject({ kind: "ingest", ingest });
+    expect(patchOf(v, job)).toEqual({});
+  });
+
+  it("drops the definition when the task becomes another kind", () => {
+    const v = jobForm(job);
+    const [task] = v.tasks;
+    if (task) Object.assign(task, { kind: "sql", statements: ["SELECT 1"] });
+    expect(definitionOf(v).tasks[0]).not.toHaveProperty("ingest");
+  });
+
+  it("leaves the server's problems under the definition to be shown above the form", () => {
+    const p = { "/definition/tasks/0/ingest/into": "name the target schema" };
+    expect(unclaimed(p, jobForm(job))).toEqual(Object.entries(p));
+  });
+});
+
+describe("a saved for_each task", () => {
+  it("is sent back with its items, concurrency and nested task", () => {
+    const each = {
+      key: "each",
+      kind: "for_each",
+      after: ["load"],
+      items: { task: "load", value: "days" },
+      concurrency: 4,
+      task: {},
+    };
+    const tasks = [{ key: "load", kind: "sql", statements: ["SELECT 1"] }, each];
+    const job = { ...JOB, definition: { tasks } } as unknown as typeof JOB;
+    const v = jobForm(job);
+    expect(definitionOf(v).tasks[1]).toMatchObject(each);
+    expect(definitionOf(v).tasks[1]).not.toHaveProperty("statements");
+    expect(check(v)).toEqual({});
   });
 });

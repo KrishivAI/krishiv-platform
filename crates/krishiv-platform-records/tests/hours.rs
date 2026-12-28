@@ -230,6 +230,7 @@ impl Fixture {
             final_batch: false,
             read_through: None,
             lost: None,
+            buffer_full: false,
         };
         let member = Member {
             org_id: self.org,
