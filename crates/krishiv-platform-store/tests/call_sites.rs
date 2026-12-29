@@ -86,6 +86,16 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-pipelines/src/settle.rs",
         "AssertSqlSafe",
     ),
+    // The event triggers' reads of the outbox are built from the constant conditions `MATCHING` and `DUE` and the
+    // constant batch size; the ids and positions are bound `$n`, never statement text.
+    (
+        "crates/krishiv-platform-pipelines/src/feed.rs",
+        "AssertSqlSafe",
+    ),
+    (
+        "crates/krishiv-platform-pipelines/src/triggers.rs",
+        "AssertSqlSafe",
+    ),
     // The jobs among a list of ids leave out those that belong to a pipeline: the constant condition `OF_THE_USER`;
     // the ids are bound `$n`, never statement text.
     (

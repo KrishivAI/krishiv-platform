@@ -510,6 +510,43 @@ pub struct JobEnd {
     pub message: Option<String>,
 }
 
+/// Something of the workspace whose events start a pipeline, besides a volume.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EventSource {
+    /// A job, by its id.
+    Job(Uuid),
+    /// A table of the catalog, by its id.
+    Table(Uuid),
+}
+
+/// The jobs and tables that a pipeline's triggers name. Volumes are read through
+/// [`krishiv_platform_api::volumes::VolumeReader`].
+pub trait Watch: Send + Sync {
+    /// The job with this id or name, when `caller` may read it.
+    fn job<'a>(
+        &'a self,
+        caller: &'a Caller,
+        workspace_id: Uuid,
+        name: &'a str,
+    ) -> SeamFuture<'a, Option<Uuid>>;
+
+    /// The table `catalog.schema.table`, when `caller` may read it.
+    fn table<'a>(
+        &'a self,
+        caller: &'a Caller,
+        workspace_id: Uuid,
+        name: &'a str,
+    ) -> SeamFuture<'a, Option<Uuid>>;
+
+    /// Whether `caller` may still read `source`.
+    fn may_read<'a>(
+        &'a self,
+        caller: &'a Caller,
+        workspace_id: Uuid,
+        source: EventSource,
+    ) -> SeamFuture<'a, bool>;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -566,41 +603,4 @@ mod tests {
             }
         }
     }
-}
-
-/// Something of the workspace whose events start a pipeline, besides a volume.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EventSource {
-    /// A job, by its id.
-    Job(Uuid),
-    /// A table of the catalog, by its id.
-    Table(Uuid),
-}
-
-/// The jobs and tables that a pipeline's triggers name. Volumes are read through
-/// [`krishiv_platform_api::volumes::VolumeReader`].
-pub trait Watch: Send + Sync {
-    /// The job with this id or name, when `caller` may read it.
-    fn job<'a>(
-        &'a self,
-        caller: &'a Caller,
-        workspace_id: Uuid,
-        name: &'a str,
-    ) -> SeamFuture<'a, Option<Uuid>>;
-
-    /// The table `catalog.schema.table`, when `caller` may read it.
-    fn table<'a>(
-        &'a self,
-        caller: &'a Caller,
-        workspace_id: Uuid,
-        name: &'a str,
-    ) -> SeamFuture<'a, Option<Uuid>>;
-
-    /// Whether `caller` may still read `source`.
-    fn may_read<'a>(
-        &'a self,
-        caller: &'a Caller,
-        workspace_id: Uuid,
-        source: EventSource,
-    ) -> SeamFuture<'a, bool>;
 }

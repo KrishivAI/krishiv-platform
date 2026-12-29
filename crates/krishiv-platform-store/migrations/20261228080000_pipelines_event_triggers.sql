@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- Copyright 2026 Krishiv AI
 SET lock_timeout = '5s';
 
 -- What a trigger of kind job_finished, table_updated or file_arrived watches, and how far it has read the events.
