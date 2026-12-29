@@ -293,3 +293,39 @@ fn a_start_without_a_token_does_not_use_up_the_state_upgrade() -> Fallible {
     );
     Ok(())
 }
+
+#[test]
+fn a_flow_that_stops_enforcing_takes_an_older_or_missing_token() -> Fallible {
+    let engine = StreamEngine::default();
+    started(engine.start(ask(2, FIRST)))?;
+    engine.does_not_enforce("orders");
+    started(engine.start(ask(1, FIRST)))?;
+    let mut bare = ask(3, FIRST);
+    bare.token = None;
+    started(engine.start(bare))?;
+    Ok(())
+}
+
+#[test]
+fn a_sealed_root_takes_no_commit_from_a_run_that_is_not_enforced() -> Fallible {
+    let engine = StreamEngine::default();
+    engine.does_not_enforce("orders_clean");
+    let run = started(engine.start(ask(1, FIRST)))?;
+    assert!(engine.commit(&run.id));
+    engine.seal(PIPELINE, "orders");
+    assert!(!engine.commit(&run.id));
+    Ok(())
+}
+
+#[test]
+fn a_delayed_start_answers_nothing_while_its_generation_is_cut_off() -> Fallible {
+    let engine = StreamEngine::default();
+    engine.will([Reply::Delays]);
+    assert_eq!(engine.start(ask(1, FIRST)), Answer::Silence);
+    engine.cut_off(FIRST);
+    assert_eq!(engine.land(Uuid::from_u128(1)), Some(Answer::Silence));
+    engine.reconnect(FIRST);
+    let runs = engine.runs(FIRST).ok_or("not reached")?;
+    assert_eq!(runs.first().and_then(|run| run.token), Some(1));
+    Ok(())
+}

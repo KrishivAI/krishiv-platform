@@ -149,6 +149,9 @@ impl State {
             if root.sealed {
                 return Some(Self::fenced("SEALED"));
             }
+            if self.unenforced.contains(flow) {
+                continue;
+            }
             match (ask.token, root.max_token) {
                 (None, Some(_)) => return Some(Self::fenced("TOKEN_REQUIRED")),
                 (Some(token), Some(max)) if token < max => {
@@ -205,14 +208,17 @@ impl State {
     }
 
     fn could_commit(&self, run: &Run) -> bool {
+        let enforced = run.enforced();
         run.status == Status::AtWork
-            && (!run.enforced()
+            && ((!enforced && run.flows.is_empty())
                 || run.flows.iter().any(|(flow, _)| {
-                    self.roots
-                        .get(&(run.scope, flow.clone()))
-                        .is_some_and(|root| {
-                            !root.sealed && root.holder.as_deref() == Some(run.id.as_str())
-                        })
+                    match self.roots.get(&(run.scope, flow.clone())) {
+                        Some(root) => {
+                            !root.sealed
+                                && (!enforced || root.holder.as_deref() == Some(run.id.as_str()))
+                        }
+                        None => !enforced,
+                    }
                 }))
     }
 
@@ -299,7 +305,8 @@ impl StreamEngine {
         answer
     }
 
-    /// A delayed start arrives. `None` when there is none with that request.
+    /// A delayed start arrives. `None` when there is none with that request. A generation that nobody reaches
+    /// takes the start in and answers nothing.
     pub(crate) fn land(&self, request_id: Uuid) -> Option<Answer> {
         let mut state = self.state();
         let at = state
@@ -307,7 +314,10 @@ impl StreamEngine {
             .iter()
             .position(|ask| ask.request_id == request_id)?;
         let ask = state.delayed.remove(at);
-        let answer = state.arrive(&ask);
+        let mut answer = state.arrive(&ask);
+        if state.cut_off.contains(&ask.generation) {
+            answer = Answer::Silence;
+        }
         state.look();
         Some(answer)
     }
