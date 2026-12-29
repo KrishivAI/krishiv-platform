@@ -15,6 +15,7 @@
 
 use std::time::{Duration, SystemTime};
 
+use arrow_array::RecordBatch;
 use krishiv_platform_api::TraceContext;
 use krishiv_platform_engine_client::flight::Named;
 use krishiv_platform_engine_client::load::LoadPlan;
@@ -26,7 +27,8 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use super::rows::ResultTypes;
-use crate::statements::{ErrorDetail, Sqlstate};
+use super::session_mode::OPERATION_CANCELED;
+use crate::statements::{End, ErrorDetail, Sqlstate};
 
 use super::connect;
 

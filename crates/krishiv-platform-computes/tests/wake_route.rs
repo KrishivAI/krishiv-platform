@@ -1045,3 +1045,30 @@ async fn a_remembered_wake_of_a_compute_stopped_since_is_refused() -> TestResult
     assert_eq!(status, StatusCode::CONFLICT, "{answer}");
     Ok(())
 }
+
+#[tokio::test]
+async fn guard_2_counts_an_ipv6_slash_64_as_one_source() -> TestResult {
+    let db = TestDb::new().await?;
+    let key = compute(&db, "wsn").await?;
+    let causes = Arc::new(Causes::default());
+    let mut api = wake_api(db.store.clone(), Arc::clone(&causes) as _);
+    api.window = Duration::ZERO;
+    let router = router(api)?;
+    let id = key.compute_id.to_string();
+    let name = format!("{COMPUTE_LABEL}.wsn.local.krishiv.test");
+    for (source, expected) in [
+        ("2001:db8:0:1::1", StatusCode::ACCEPTED),
+        ("2001:db8:0:1::2", StatusCode::ACCEPTED),
+        ("2001:db8:0:1:ffff::3", StatusCode::ACCEPTED),
+        // A fourth address of the same /64 is the same source; the next /64 is another.
+        ("2001:db8:0:1::4", StatusCode::TOO_MANY_REQUESTS),
+        ("2001:db8:0:2::1", StatusCode::ACCEPTED),
+    ] {
+        // A queued start answers without counting a wake, so its place goes first.
+        lose_place(&db).await?;
+        let (status, answer) =
+            call(&router, Some("krishiv-router"), &id, &from(&name, source)).await?;
+        assert_eq!(status, expected, "{source}: {answer}");
+    }
+    Ok(())
+}

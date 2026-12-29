@@ -2,6 +2,7 @@
 // Copyright 2026 Krishiv AI
 // The SQL page: running, selecting, cancelling and typing in the editor.
 import { expect, test } from "@playwright/test";
+import { fitsEverywhere } from "./widths";
 import { COMPUTES } from "./stubs";
 import { statement, type Script, open, typeSql, gate } from "./sql-page";
 
@@ -148,4 +149,22 @@ test("typing over a selection of several lines breaks no policy and keeps the te
   // Shift+Up from the end of "b" selects from the end of "y": the line break and "b" give way to "z".
   await expect(page.getByRole("textbox", { name: "SQL statement" })).toHaveText("yz");
   expect(violations).toEqual([]);
+});
+
+test("a query tag is sent with the run, and a blank one is not", async ({ page }) => {
+  const calls = await open(page);
+  const toolbar = page.getByRole("toolbar", { name: "Query actions" });
+  const run = toolbar.getByRole("button", { name: /^Run/ });
+  await typeSql(page, "SELECT 1");
+  await page.getByRole("textbox", { name: "Query tag" }).fill(" nightly ");
+  await fitsEverywhere(page, toolbar);
+  await run.click();
+  await expect(page.getByText("3 rows in 1.4 s.")).toBeVisible();
+  await page.getByRole("textbox", { name: "Query tag" }).fill("  ");
+  await run.click();
+  await expect.poll(() => calls.filter((c) => c.method === "POST").length).toBe(2);
+  expect(calls.filter((c) => c.method === "POST").map((c) => c.body)).toEqual([
+    { text: "SELECT 1", compute: "default", wait_timeout: 0, query_tag: "nightly" },
+    { text: "SELECT 1", compute: "default", wait_timeout: 0 },
+  ]);
 });

@@ -29,6 +29,7 @@
   "sourceBiTool": "BI tool",
   "sourceAgent": "Agent",
   "sourceOther": "Other",
+  "taggedAs": "Tag: {tag}",
   "sourceNamed": "{source} {name}",
   "runAgainNoText": "Its record holds no text.",
   "againMasked": "The text as the query's record keeps it: its values are masked. Check them before you run it.",

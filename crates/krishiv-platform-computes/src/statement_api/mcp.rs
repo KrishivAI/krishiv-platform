@@ -38,9 +38,10 @@ use super::engine::{
     ActAs, AgentQuery, CANCEL_CALL, CancelAnswer, EngineFailure, NoAnswer, PageLimits, PageRead,
     Progress, Queried, Submission, Submitted, Target,
 };
+use super::housekeeping::end_of;
 use super::read::release;
 use super::rows::{self, RowError};
-use super::session_mode::{ENGINE_NOT_READ_ONLY, READ_ONLY};
+use super::session_mode::{ENGINE_NOT_READ_ONLY, OPERATION_CANCELED, READ_ONLY};
 use super::start_row::{NotAsked, ask_start, end_unsubmitted, not_run, stopped_before};
 use super::{StatementApi, internal, store_internal};
 use crate::claims::ComputeKey;
@@ -48,7 +49,7 @@ use crate::start::Outside;
 use crate::statement_history::keep_error;
 use crate::statements::{
     self, End, ErrorDetail, Inserted, MCP_CALLS_AT_ONCE, NewStatement, NotRun, OUTCOME_UNKNOWN,
-    OUTCOME_UNKNOWN_MESSAGE, Origin, Owner, StatementError, Submitting, Waiting,
+    OUTCOME_UNKNOWN_MESSAGE, Origin, Owner, Sqlstate, StatementError, Submitting, Waiting,
 };
 
 /// What a page call may take past the statement's time: the engine answers with the rows it has at that time, and
@@ -452,7 +453,7 @@ impl Work {
             }
             Read::Answered(Ok(Queried::Refused(failure))) => {
                 keep_error(&self.api.store, &self.owner, self.id, &failure).await;
-                let end = failed_end(&failure);
+                let end = failure.end();
                 (Err(McpRefused::engine(failure)), end)
             }
             Read::Answered(Err(NoAnswer(cause))) => {
@@ -483,6 +484,7 @@ impl Work {
             // Never repeated: each call is a statement of its own.
             idempotency_key: self.id.to_string(),
             request_hash: request_hash(&self.statement),
+            query_tag: None,
             may_write: false,
             created_at: now,
         };
@@ -735,6 +737,17 @@ impl Work {
         .await;
         match asked {
             Ok(Ok(Progress::Failed(failure))) => self.failed(failure).await,
+            // The caller did not cancel it, so it is told in the engine's class; the record says `cancelled`.
+            Ok(Ok(Progress::Cancelled)) => (
+                Err(McpRefused::Engine(EngineFailure {
+                    class: OPERATION_CANCELED.to_owned(),
+                    sqlstate: Sqlstate::new("HY008"),
+                    start: None,
+                    stop: None,
+                    message: "The statement was cancelled.".to_owned(),
+                })),
+                Stopped::Ended(End::Cancelled),
+            ),
             Ok(Err(NoAnswer(cause))) => (Err(McpRefused::NoAnswer(cause)), Stopped::Unknown),
             Ok(Ok(_)) | Err(_) => (
                 Err(McpRefused::NoAnswer(Cause::new(
@@ -751,16 +764,31 @@ impl Work {
     async fn close(&self, target: &Target, stopped: Stopped) {
         let end = match stopped {
             Stopped::Ended(end) => Some(end),
-            Stopped::Running => self.cancel(target).await.map(|answer| match answer {
-                CancelAnswer::AlreadyEnded => End::Succeeded,
-                CancelAnswer::Cancelled | CancelAnswer::Unknown => End::Cancelled,
-            }),
+            Stopped::Running => match self.cancel(target).await {
+                Some(CancelAnswer::AlreadyEnded) => Some(self.ended_before_cancel(target).await),
+                Some(CancelAnswer::Cancelled | CancelAnswer::Unknown) => Some(End::Cancelled),
+                None => None,
+            },
             Stopped::Unknown => self.cancel(target).await.map(|_| outcome_unknown()),
         };
         if let Some(end) = end {
             self.finish(&end).await;
         }
         release(&self.api, target).await;
+    }
+
+    /// How a statement ended that the cancel came too late for. The cancel's answer does not say, so the engine is
+    /// asked; without a clear answer the outcome is unknown, never a guessed success.
+    async fn ended_before_cancel(&self, target: &Target) -> End {
+        timeout(
+            CANCEL_CALL,
+            self.api.engine.progress(target, Duration::ZERO),
+        )
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .and_then(end_of)
+        .unwrap_or_else(outcome_unknown)
     }
 
     async fn cancel(&self, target: &Target) -> Option<CancelAnswer> {
@@ -773,7 +801,7 @@ impl Work {
     /// The engine's own failure: the answer and the row's end. Its message is kept before that end.
     async fn failed(&self, failure: EngineFailure) -> (Result<McpRows, McpRefused>, Stopped) {
         keep_error(&self.api.store, &self.owner, self.id, &failure).await;
-        let end = failed_end(&failure);
+        let end = failure.end();
         (Err(McpRefused::engine(failure)), Stopped::Ended(end))
     }
 
@@ -839,13 +867,6 @@ impl FlightRows {
             self.read.rows.push(row.into_iter().map(text).collect());
         }
         Ok(false)
-    }
-}
-
-fn failed_end(failure: &EngineFailure) -> End {
-    End::Failed {
-        class: failure.class.clone(),
-        error: Some(failure.detail()),
     }
 }
 

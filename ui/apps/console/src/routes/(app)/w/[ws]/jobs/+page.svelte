@@ -34,6 +34,7 @@
   import { jobFiresQuery, jobsQuery } from "#lib/jobs/queries.ts";
   import { repeatText } from "#lib/jobs/schedule-text.ts";
   import { startedText } from "#lib/queries/live.ts";
+  import { capabilitiesQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
@@ -51,6 +52,9 @@
   const shown = $derived(list.data?.pages.flatMap((p) => p.items) ?? []);
   const fires = createQuery(() => jobFiresQuery(ws));
   const soonest = $derived(firstFires(fires.data?.fires ?? []));
+  // As "+ New" does: only with the right, and only in a release whose engine runs a job.
+  const caps = createQuery(() => capabilitiesQuery(ws));
+  const canCreate = $derived(caps.data?.create.includes("job") ?? false);
   const nf = $derived(new Intl.NumberFormat(locale()));
   const loc = $derived(locale());
   let now = $state(Date.now());
@@ -117,7 +121,9 @@
 {/snippet}
 
 {#snippet newJob(look: string)}
-  <a class={look} href={resolve("/(app)/w/[ws]/jobs/new", { ws })}>{m.newJob()}</a>
+  {#if canCreate}
+    <a class={look} href={resolve("/(app)/w/[ws]/jobs/new", { ws })}>{m.newJob()}</a>
+  {/if}
 {/snippet}
 
 <svelte:head><title>{m.title()} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>

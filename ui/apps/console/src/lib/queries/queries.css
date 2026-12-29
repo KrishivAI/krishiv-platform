@@ -226,3 +226,9 @@ td.qy-op.qy-depth-8 {
     inset: auto;
   }
 }
+
+/* A tag is up to 128 characters and may have no place to break at. */
+.qy-tag {
+  display: block;
+  overflow-wrap: anywhere;
+}

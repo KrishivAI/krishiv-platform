@@ -272,6 +272,9 @@ const COMPUTE_POLICY: &[AuditField] = &[
     plain("profiles_allowed"),
 ];
 
+/// The mode, and an entry a change added, removed or relabelled.
+const NETWORK_ALLOWLIST: &[AuditField] = &[plain("mode"), plain("entries")];
+
 /// The change of an agent's limits.
 const AGENT_LIMITS: &[AuditField] = &[
     plain("limits_max_concurrent"),
@@ -586,6 +589,11 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("mcp_statement.run", &["mcp_run_statement"]),
     action("mcp_token.issue", &["issue_mcp_token"]),
     action("me.update", &["update_me"]),
+    changing(
+        "network.allowlist.update",
+        &["put_network_allowlist"],
+        NETWORK_ALLOWLIST,
+    ),
     action("network.connection.refused", &[]),
     action("notebook_session.create", &["create_notebook_session"]),
     action("notebook_session.delete", &["delete_notebook_session"]),
@@ -674,6 +682,10 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("query.cancel", &["cancel_statement"]),
     changing("quota.set", &["set_workspace_quota"], WORKSPACE_QUOTA),
     action("records.partition_drop", &[]),
+    AuditAction {
+        audited_read: true,
+        ..action("result.download", &["get_statement_result"])
+    },
     action("result_share.create", &["create_result_share"]),
     action("result_share.end", &["end_result_share"]),
     AuditAction {

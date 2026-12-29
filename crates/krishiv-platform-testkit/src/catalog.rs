@@ -955,6 +955,7 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
             "cancel_marked_at",
             "cancel_recorded_at",
             "cancel_copied_at",
+            "query_tag",
         ],
     ),
     // The sweep of shared results: never a title, a column name or whose share it is.

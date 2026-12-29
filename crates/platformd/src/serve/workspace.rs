@@ -30,5 +30,14 @@ pub(super) fn workspace_routes(
     let router = dashboards::mount(router, store, statements)?;
     let router = notebooks::mount(router, store, signer)?;
     // The Git copies, their operations and conflicts.
+    with_git(router, store)
+}
+
+/// Mounts the Git routes in a frame of its own: `workspace_routes` is on the start path, whose stack is bounded.
+#[inline(never)]
+fn with_git(
+    router: ApiRouter<mounts::PublicState>,
+    store: &Store,
+) -> Result<ApiRouter<mounts::PublicState>, ServeError> {
     Ok(mount_git(router, &git_mount::git(store))?)
 }

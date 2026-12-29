@@ -129,6 +129,7 @@
     {@const view = stateView(q.state as QueryState)}
     <span class={badgeClass(view.tone)}>{view.word}</span>
     {#if q.reported}<span class="k-badge k-badge--nodot">{m.reportedMark()}</span>{/if}
+    {#if q.query_tag}<span class="qy-tag">{m.taggedAs({ tag: q.query_tag })}</span>{/if}
   {/if}
 {/snippet}
 {#snippet person()}
