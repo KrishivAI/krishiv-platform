@@ -759,10 +759,17 @@ async fn start(
         .map_err(|_| "the install authority's install is not an id".to_owned())?;
     let trust = Arc::new(RecordedTrust::new(store.clone()));
     let presented = certificates.clone();
-    let probe = AdminProbe::new(Arc::new(move |member| {
+    let mut probe = AdminProbe::new(Arc::new(move |member| {
         let (certificates, trust) = (presented.clone(), Arc::clone(&trust));
         Box::pin(async move { trust.tls(&certificates, member).await })
     }));
+    let named = match computes {
+        Computes::Local(computes) => computes.engine.member_id,
+        Computes::Kubernetes(computes) => computes.engine.member_id,
+    };
+    if !named {
+        probe = probe.with_unnamed_members();
+    }
     let backend = match computes {
         Computes::Local(computes) => {
             let config = computes.local.clone();

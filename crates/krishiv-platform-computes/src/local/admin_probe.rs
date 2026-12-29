@@ -44,6 +44,8 @@ pub type ProbeTls = Arc<dyn Fn(MemberId) -> BoxFuture<'static, Option<TlsMateria
 #[derive(Clone)]
 pub struct AdminProbe {
     tls: Option<ProbeTls>,
+    /// Members are started with no member id, so an empty report says nothing about who answered.
+    unnamed_members: bool,
 }
 
 impl std::fmt::Debug for AdminProbe {
@@ -58,13 +60,27 @@ impl AdminProbe {
     /// A probe presenting `tls`'s material.
     #[must_use]
     pub fn new(tls: ProbeTls) -> Self {
-        Self { tls: Some(tls) }
+        Self {
+            tls: Some(tls),
+            unnamed_members: false,
+        }
+    }
+
+    /// For members started with no member id (engine need CM-E1 off): an engine that reports ids then answers
+    /// an empty one, and the name its certificate proved is the identity.
+    #[must_use]
+    pub fn with_unnamed_members(mut self) -> Self {
+        self.unnamed_members = true;
+        self
     }
 
     /// A probe without TLS (a member started without a certificate, tests): never the below-the-floor reading.
     #[must_use]
     pub fn plain() -> Self {
-        Self { tls: None }
+        Self {
+            tls: None,
+            unnamed_members: false,
+        }
     }
 }
 
@@ -89,7 +105,9 @@ impl ReadyProbe for AdminProbe {
             .await
             .ok()?
             .ok()?;
+        let unnamed = self.unnamed_members && tls.is_some();
         let reported = match version.member_id {
+            Some(text) if unnamed && text.is_empty() => Some(member),
             Some(text) => Uuid::parse_str(&text).ok().map(MemberId),
             // Below the floor: the verified name is the identity; with no TLS nothing was verified.
             None if tls.is_some() => Some(member),
