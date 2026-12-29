@@ -30,6 +30,7 @@ use crate::claims::ComputeKey;
 use crate::quota::KRISHIV_COMPUTE_QUOTA_EXCEEDED;
 use crate::refusal::GateRefusal;
 use crate::start::{AskError, AskedStart, Outside};
+use crate::statement_history::keep_error;
 use crate::statements::{
     self, End, ErrorDetail, Inserted, NewStatement, NotRun, OUTCOME_UNKNOWN,
     OUTCOME_UNKNOWN_MESSAGE, Origin, Owner, RESUBMIT_WINDOW, Statement, StatementError,
@@ -658,6 +659,7 @@ impl Task {
                 };
                 // Before the row's end, which a waiting call or a state read answers with it.
                 api.refusals.remember(id, &failure);
+                keep_error(&api.store, owner, id, &failure).await;
                 let ended =
                     statements::end_pending(&api.store, owner, id, &end, now, Unsubmitted::Any)
                         .await;

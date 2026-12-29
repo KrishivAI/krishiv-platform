@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // A query's record as the Query page and the SQL editor's Plan tab read it (GetQuery shape), made from the served
-// `GET …/queries/{query_id}`. The served record holds the outcome and the numbers; the plan, the profile, the
-// advisor's line and the error's message are the engine's (`GetQuery`) and no route serves them yet, so they are
-// null here and the pages say "not recorded". No messages: the SQL editor imports this module, which must not pull
-// the Queries pages' messages into its chunk.
+// `GET …/queries/{query_id}`. The served record holds the outcome and the numbers, and the error's message for the
+// person who ran the query only. The plan, the profile and the advisor's line are the engine's (`GetQuery`) and no
+// route serves them yet, so they are null here and the pages say "not recorded". No messages: the SQL editor imports
+// this module, which must not pull the Queries pages' messages into its chunk.
 import { api, body } from "#lib/api/client.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 import type { QuerySource } from "./model.ts";
@@ -94,7 +94,7 @@ export function detailOf(r: QueryRecord, computeName?: string, computePresent = 
     peak_memory_bytes: r.peak_memory_bytes ?? null,
     spill_bytes: r.spill_bytes ?? null,
     cost_credits: null,
-    error: r.error_class ? { error_class: r.error_class, message: "" } : null,
+    error: r.error_class ? { error_class: r.error_class, message: r.error_message ?? "" } : null,
     profile: null,
     advice: null,
   };

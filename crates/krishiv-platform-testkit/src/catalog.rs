@@ -776,6 +776,7 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
     ),
     // The retention delete ages a diagnosis by `ended_at` (OP-1 piece 6).
     ("query_diagnoses", &["org_id", "workspace_id", "ended_at"]),
+    ("query_errors", &["org_id", "workspace_id", "recorded_at"]),
     // The retention delete ages an event by its day and ends its batch at a row's number (LI-1a); the purge's `WHERE`
     // on the other two.
     (

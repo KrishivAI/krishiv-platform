@@ -54,7 +54,7 @@ fn target(s: &HeldOperation) -> Option<Target> {
     })
 }
 
-/// The end an answer says, `None` while running. The engine's message is never stored.
+/// The end an answer says, `None` while running. It keeps no message of the engine's.
 fn end(progress: Progress) -> Option<End> {
     Some(match progress {
         Progress::Running => return None,

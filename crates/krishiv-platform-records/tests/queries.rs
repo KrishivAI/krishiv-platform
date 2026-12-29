@@ -556,6 +556,56 @@ async fn the_detail_is_the_live_row_else_the_newest_ended_one() -> TestResult {
     Ok(())
 }
 
+/// A failed query's message can quote the data it read: only the principal who ran it gets it, and only in the
+/// single-query read. Rights over the compute show another principal the class, never the message.
+#[tokio::test]
+async fn only_the_principal_who_ran_a_failed_query_reads_its_message() -> TestResult {
+    let f = fixture().await?;
+    let me = f.me();
+    let other = PersonId::from_uuid(Uuid::new_v4());
+    seed(
+        &f,
+        &[
+            Row::new("cmp_a", "q_mine", "failed", &me),
+            Row::new("cmp_a", "q_done", "finished", &me),
+        ],
+    )
+    .await?;
+    let mut admin = f.db.connect_admin().await?;
+    for query in ["q_mine", "q_done"] {
+        sqlx::query(
+            "INSERT INTO query_errors (org_id, workspace_id, compute_id, session_id, query_id, owner_principal, \
+             error_sqlstate, error_message) VALUES ($1, $2, 'cmp_a', 's1', $3, $4, '22012', 'Division by zero.')",
+        )
+        .bind(f.caller.org_id)
+        .bind(f.workspace)
+        .bind(query)
+        .bind(f.caller.principal_id)
+        .execute(&mut admin)
+        .await?;
+    }
+    let ws = f.ws();
+    let mine = app(&f, Some(f.caller), &[])?;
+    let (status, record) = get(&mine, &format!("/api/v1/w/{ws}/queries/q_mine")).await?;
+    assert_eq!(status, StatusCode::OK, "{record}");
+    assert_eq!(record["error_message"], "Division by zero.", "{record}");
+    assert_eq!(record["error_sqlstate"], "22012", "{record}");
+    let (_, page) = get(&mine, &format!("/api/v1/w/{ws}/queries")).await?;
+    assert!(!page.to_string().contains("Division by zero."), "{page}");
+    let (_, record) = get(&mine, &format!("/api/v1/w/{ws}/queries/q_done")).await?;
+    assert_eq!(record.get("error_message"), None, "{record}");
+    let manager = Caller {
+        org_id: f.caller.org_id,
+        principal_id: other.as_uuid(),
+    };
+    let theirs = app(&f, Some(manager), &["cmp_a"])?;
+    let (status, record) = get(&theirs, &format!("/api/v1/w/{ws}/queries/q_mine")).await?;
+    assert_eq!(status, StatusCode::OK, "{record}");
+    assert_eq!(record.get("error_message"), None, "{record}");
+    assert_eq!(record.get("error_sqlstate"), None, "{record}");
+    Ok(())
+}
+
 /// A row that the platform wrote before the submit has no member until the engine's first event, and none at all when
 /// no event comes. `/api/v1` (v0.1.0) promises `member_id` on every query, so both phases leave such a row out, in the
 /// list and by id (404), and show it once a member is known.

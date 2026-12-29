@@ -58,7 +58,7 @@ pub struct EngineFailure {
     pub start: Option<u32>,
     /// Its last byte.
     pub stop: Option<u32>,
-    /// The engine's message: answered, never stored.
+    /// The engine's message: answered, and kept only in `query_errors`, for the principal who ran the statement.
     pub message: String,
 }
 

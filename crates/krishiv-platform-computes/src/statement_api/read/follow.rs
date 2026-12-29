@@ -4,6 +4,7 @@
 //! Following a submitted statement to its end.
 
 use super::*;
+use crate::statement_history::keep_error;
 
 /// The compute's name and the target of the row's member, when the member is not gone.
 pub(super) async fn place(
@@ -48,6 +49,7 @@ pub(super) async fn settle(
         }
         Progress::Failed(failure) => {
             live.message = Some(failure.message.clone());
+            keep_error(&api.store, owner, id, &failure).await;
             End::Failed {
                 error: Some(failure.detail()),
                 class: failure.class,

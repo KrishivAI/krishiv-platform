@@ -9,8 +9,9 @@
 //! a replace's switch the endpoint would reach a member that never saw the operation.
 //!
 //! **The engine's message** (`EngineFailure::message`) is answered to the statement's owner while the member
-//! holds the result and is **never stored**; the row keeps the class, the SQLSTATE and the position
-//! ([`crate::statements::ErrorDetail`]).
+//! holds the result. The statement's row never holds it: it keeps the class, the SQLSTATE and the position
+//! ([`crate::statements::ErrorDetail`]). `query_errors` keeps it for the query record, which answers it to that
+//! owner alone (`crate::statement_history::keep_error`).
 
 use std::time::{Duration, SystemTime};
 

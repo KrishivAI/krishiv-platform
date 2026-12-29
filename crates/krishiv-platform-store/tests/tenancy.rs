@@ -838,6 +838,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("budgets", "org_id", "amount = 2"),
     ("budget_alerts", "org_id", "created_at = now()"),
     ("query_diagnoses", "org_id", "rule = 'renamed'"),
+    ("query_errors", "org_id", "error_message = 'renamed'"),
     ("query_diagnoses_due", "org_id", "tries = 1"),
     ("query_diagnoses_first_pass", "org_id", "began_at = now()"),
     ("lineage_events", "org_id", "source_name = 'renamed'"),

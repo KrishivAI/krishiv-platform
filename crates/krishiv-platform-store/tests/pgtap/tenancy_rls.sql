@@ -751,6 +751,11 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'history_order, cause, rule, rules_version, facts) VALUES ({org}, {ws}, ''cmp-1'', ''ses-1'', '
          'gen_random_uuid()::text, now(), 1, ''unknown'', ''none'', 1, ''{}'')',
          'rule = ''renamed''', false, NULL, false, NULL),
+        -- A failed statement's message (OT-3).
+        ('query_errors', 'org_id', 'workspace',
+         'INSERT INTO query_errors (org_id, workspace_id, compute_id, session_id, query_id, owner_principal, '
+         'error_message) VALUES ({org}, {ws}, ''cmp-1'', ''ses-1'', gen_random_uuid()::text, gen_random_uuid(), ''m'')',
+         'error_message = ''renamed''', false, NULL, false, NULL),
         ('query_diagnoses_due', 'org_id', 'workspace',
          'INSERT INTO query_diagnoses_due (org_id, workspace_id, compute_id, session_id, query_id, ended_at, due_at) '
          'VALUES ({org}, {ws}, ''cmp-1'', ''ses-1'', gen_random_uuid()::text, now(), now())',

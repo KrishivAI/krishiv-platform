@@ -37,6 +37,7 @@ use super::start_row::{NotAsked, ask_start, end_unsubmitted, not_run, stopped_be
 use super::{StatementApi, internal, store_internal};
 use crate::claims::ComputeKey;
 use crate::start::Outside;
+use crate::statement_history::keep_error;
 use crate::statements::{
     self, End, ErrorDetail, Inserted, MCP_CALLS_AT_ONCE, NewStatement, NotRun, OUTCOME_UNKNOWN,
     OUTCOME_UNKNOWN_MESSAGE, Origin, Owner, StatementError, Submitting, Waiting,
@@ -315,7 +316,7 @@ impl Work {
                 ))),
                 Stopped::Ended(outcome_unknown()),
             ),
-            Ok(Submitted::Refused(failure)) => failed(failure),
+            Ok(Submitted::Refused(failure)) => self.failed(failure).await,
             Err(NoAnswer(cause)) => (Err(McpRefused::NoAnswer(cause)), Stopped::Unknown),
         };
         let _ = answer.send(result);
@@ -593,7 +594,7 @@ impl Work {
         )
         .await;
         match asked {
-            Ok(Ok(Progress::Failed(failure))) => failed(failure),
+            Ok(Ok(Progress::Failed(failure))) => self.failed(failure).await,
             Ok(Err(NoAnswer(cause))) => (Err(McpRefused::NoAnswer(cause)), Stopped::Unknown),
             Ok(Ok(_)) | Err(_) => (
                 Err(McpRefused::NoAnswer(Cause::new(
@@ -629,6 +630,16 @@ impl Work {
             .ok()
     }
 
+    /// The engine's own failure: the answer and the row's end. Its message is kept before that end.
+    async fn failed(&self, failure: EngineFailure) -> (Result<McpRows, McpRefused>, Stopped) {
+        keep_error(&self.api.store, &self.owner, self.id, &failure).await;
+        let end = End::Failed {
+            class: failure.class.clone(),
+            error: Some(failure.detail()),
+        };
+        (Err(McpRefused::engine(failure)), Stopped::Ended(end))
+    }
+
     async fn finish(&self, end: &End) {
         let now = self.api.clock.now();
         let _ = statements::finish(&self.api.store, &self.owner, self.id, end, now).await;
@@ -644,15 +655,6 @@ impl Work {
             timed_out: true,
         }
     }
-}
-
-/// The engine's own failure: the answer and the row's end.
-fn failed(failure: EngineFailure) -> (Result<McpRows, McpRefused>, Stopped) {
-    let end = End::Failed {
-        class: failure.class.clone(),
-        error: Some(failure.detail()),
-    };
-    (Err(McpRefused::engine(failure)), Stopped::Ended(end))
 }
 
 pub(super) fn outcome_unknown() -> End {
