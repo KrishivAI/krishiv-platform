@@ -2119,7 +2119,7 @@ export interface paths {
         /** The workspace's budgets by name: all for an admin, else those of the caller's teams. */
         get: operations["list_budgets"];
         put?: never;
-        /** Creates a budget for a calendar month. It alerts and stops nothing. */
+        /** Creates a budget for a calendar month. It alerts, and stops queries only if asked to. */
         post: operations["create_budget"];
         delete?: never;
         options?: never;
@@ -6779,7 +6779,7 @@ export interface components {
         BudgetBody: {
             /**
              * Format: int64
-             * @description The amount for a calendar month in UTC. An alert level, not a limit: nothing is stopped.
+             * @description The amount for a calendar month in UTC. Not a hard limit: see `on_exceeded`.
              */
             amount: number;
             /** @description Whether it alerts on an unusual day. */
@@ -6795,8 +6795,12 @@ export interface components {
             forecast: boolean;
             /** @description Its id (`bud_...`). */
             id: string;
+            /** @description Whether it stops job runs too. */
+            include_jobs: boolean;
             /** @description Its name. */
             name: string;
+            /** @description What it does when it is used up. */
+            on_exceeded: components["schemas"]["OnExceeded"];
             /** @description What it counts. */
             scope: components["schemas"]["BudgetScope"];
             /** @description The name of the team or compute; null for another scope and when it is deleted. */
@@ -6826,8 +6830,15 @@ export interface components {
             destination_ids?: string[];
             /** @description Whether it alerts when the month is on its way past the amount; `true` when absent. */
             forecast?: boolean;
+            /** @description Whether it stops job runs too. Must be `false`: job runs cannot be stopped by a budget yet. */
+            include_jobs?: boolean;
             /** @description Its name, 1 to 128 characters, once in the workspace. */
             name: string;
+            /**
+             * @description What it does when it is used up. A budget of a tag or a team can only alert.
+             * @enum {string}
+             */
+            on_exceeded?: "alert" | "cancel_queries";
             /** @description What it counts. Cannot be changed later. */
             scope: components["schemas"]["BudgetScopeCreate"];
             /** @description The percentages of the amount that alert, each once; 50, 80 and 100 when absent. */
@@ -6858,8 +6869,15 @@ export interface components {
             destination_ids?: string[];
             /** @description Whether it alerts on its forecast. */
             forecast?: boolean;
+            /** @description Whether it stops job runs too. Must be `false`: job runs cannot be stopped by a budget yet. */
+            include_jobs?: boolean;
             /** @description Its name. */
             name?: string;
+            /**
+             * @description What it does when it is used up. A budget of a tag or a team can only alert.
+             * @enum {string}
+             */
+            on_exceeded?: "alert" | "cancel_queries";
             /** @description All percentages that alert. */
             thresholds?: number[];
         };
@@ -6914,10 +6932,20 @@ export interface components {
             alerts: components["schemas"]["BudgetAlert"][];
             /** @description The budget's id. */
             budget_id: string;
+            /**
+             * Format: int64
+             * @description The queries that it stopped, now or when it last did this month.
+             */
+            cancelled: number;
             /** @description The sizes that ran and have no core count. */
             cores_missing_sizes: string[];
             /** @description The sizes that ran and have no rate. */
             cost_missing_sizes: string[];
+            /**
+             * Format: int64
+             * @description The cancels that got no answer. They are tried again.
+             */
+            failed: number;
             /**
              * Format: int64
              * @description The spending at the month's end at the pace of the last days; null before day 4 and with too few days.
@@ -6925,8 +6953,23 @@ export interface components {
             forecast?: number | null;
             /** @description The day on which the amount is reached at that pace; null when it is not in this month or is reached already. */
             forecast_date?: string | null;
+            /**
+             * Format: date-time
+             * @description Its last cancel. `null` when there was none.
+             */
+            last_cancel_at?: string | null;
             /** @description The month, `2026-12`. */
             month: string;
+            /**
+             * @description The computes of its scope with running queries that do not say what they have used: those are counted only when
+             *     they end. Empty for a budget that only alerts.
+             */
+            no_progress: string[];
+            /**
+             * Format: int64
+             * @description The queries that it left alone at its last check because they load data.
+             */
+            not_cancellable: number;
             /**
              * Format: int64
              * @description Used so far, in the budget's unit, rounded down; null when it cannot be worked out.
@@ -6939,6 +6982,17 @@ export interface components {
             spent_final?: number | null;
             /** @description Whether it can be worked out. */
             state: components["schemas"]["BudgetState"];
+            /**
+             * Format: date-time
+             * @description Since when it stops running queries. `null` while it does not.
+             */
+            stopping_since?: string | null;
+            /**
+             * Format: int64
+             * @description The running queries of its scope that it cannot stop, since the platform did not submit them. 0 for a budget
+             *     that only alerts.
+             */
+            without_statement: number;
         };
         /** @description The unit of a budget's amounts. */
         BudgetUnit: ("core_hours" | "cost") | string;
@@ -10703,6 +10757,8 @@ export interface components {
             /** @description Whether the provider owns its address domains. */
             owns_email_domains?: boolean;
         };
+        /** @description What a budget does when it is used up. */
+        OnExceeded: ("alert" | "cancel_queries") | string;
         /**
          * @description The state of an evaluation that had nothing to compare.
          * @enum {string}
@@ -12970,6 +13026,8 @@ export interface components {
             started_at?: string;
             /** @description Its state. */
             state: components["schemas"]["WireState"];
+            /** @description The budget that stopped a cancelled statement; absent for every other end. */
+            stopped_by_budget?: components["schemas"]["StoppedByBudget"];
             /**
              * Format: date-time
              * @description When `platformd` took the request (RFC 3339).
@@ -13101,6 +13159,13 @@ export interface components {
              * @description Rows in the table after the commit.
              */
             total_records?: number | null;
+        };
+        /** @description The budget that stopped a statement. The person may have no right to read budgets, so this is all they learn. */
+        StoppedByBudget: {
+            /** @description The month that it is used up for (`YYYY-MM`, UTC). */
+            month: string;
+            /** @description The budget's name when it stopped the statement. */
+            name: string;
         };
         /** @description What a stop asked for. */
         StoppedRuns: {

@@ -20,6 +20,7 @@
     zones,
     problem,
     zoneProblem,
+    overlaps = true,
     onchange,
   }: {
     ws: string;
@@ -28,6 +29,8 @@
     zones: readonly string[];
     problem: string | undefined;
     zoneProblem: string | undefined;
+    /** Whether it asks what to do while the last run is going. */
+    overlaps?: boolean;
     onchange: (change: Partial<TriggerValues>) => void;
   } = $props();
 
@@ -160,15 +163,21 @@
     </span>
     {#if zoneProblem}<p class="k-field-msg" id="{id}-tz-e">{zoneProblem}</p>{/if}
   </div>
-  <div class="k-field">
-    <label for="{id}-overlap">{em.formOverlap()}</label>
-    <span class="k-select-wrap">
-      <select id="{id}-overlap" class="k-select" bind:value={() => trigger.overlap, (overlap) => onchange({ overlap })}>
-        {#each OVERLAPS as o (o)}<option value={o}>{OVERLAP_LABELS[o]()}</option>{/each}
-      </select>
-      <Icon name="cd" small />
-    </span>
-  </div>
+  {#if overlaps}
+    <div class="k-field">
+      <label for="{id}-overlap">{em.formOverlap()}</label>
+      <span class="k-select-wrap">
+        <select
+          id="{id}-overlap"
+          class="k-select"
+          bind:value={() => trigger.overlap, (overlap) => onchange({ overlap })}
+        >
+          {#each OVERLAPS as o (o)}<option value={o}>{OVERLAP_LABELS[o]()}</option>{/each}
+        </select>
+        <Icon name="cd" small />
+      </span>
+    </div>
+  {/if}
 </div>
 <Lazy load={preview}>
   {#snippet children(FirePreview)}

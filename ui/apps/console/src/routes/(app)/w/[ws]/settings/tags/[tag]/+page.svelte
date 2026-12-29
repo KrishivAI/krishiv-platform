@@ -14,6 +14,7 @@
   import Confirm from "#lib/computes/Confirm.svelte";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
+  import * as share from "#lib/i18n/gen/share-tab.ts";
   import * as m from "#lib/i18n/gen/tags-assign.ts";
   import * as tags from "#lib/i18n/gen/tags.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
@@ -29,10 +30,16 @@
   import Icon from "#lib/ui/Icon.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
+  import Tabs from "#lib/ui/Tabs.svelte";
+  import { openTab } from "#lib/ui/tabs.ts";
 
   const ws = $derived(page.params.ws ?? "");
   const id = $derived(page.params.tag ?? "");
   const back = $derived({ href: resolve("/(app)/w/[ws]/settings/tags", { ws }), label: tags.title() });
+  // The form is loaded when first opened, for the page's size budget.
+  const assignForm = () => import("#lib/tags/AssignForm.svelte");
+  const accessTab = () => import("#lib/share/AccessTab.svelte");
+  const tab = $derived(openTab(page.url, ["places", "access"]));
   const client = useQueryClient();
   $effect(() => getLive()?.watch(["tag.create", "tag.update", "tag.delete", "tag.assign", "tag.unassign"]));
 
@@ -45,8 +52,6 @@
   const truncated = $derived(list.data?.pages.at(-1)?.truncated === true);
   const date = $derived(new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium" }));
 
-  // The form is loaded when first opened, for the page's size budget.
-  const form = () => import("#lib/tags/AssignForm.svelte");
   type Open = { at?: TagAssignment };
   let open = $state.raw<Open | undefined>();
   let said = $state("");
@@ -115,7 +120,7 @@
   {:else if !tag}
     <Loading lines={6} />
   {:else}
-    <PageHead title={tag.key} {back} actions={reserved ? undefined : actions} />
+    <PageHead title={tag.key} {back} actions={reserved || tab === "access" ? undefined : actions} />
     <div class="tg-head">
       {#if tag.description}<p>{tag.description}</p>{/if}
       <p>{m.ownedBy({ who: ownerText(tag) })}</p>
@@ -128,6 +133,15 @@
         </ul>
       {/if}
     </div>
+
+    <Tabs
+      tabs={[
+        { id: "places", label: m.listTitle() },
+        { id: "access", label: share.access() },
+      ]}
+      current={tab}
+      label={share.tabsLabel()}
+    />
 
     <div role="status">
       {#if said}<div class="k-callout k-callout--ok">
@@ -142,38 +156,46 @@
       </div>
     {/if}
 
-    {#key open}
-      {#if open}
-        {@const which = open}
-        <Lazy load={form}>
-          {#snippet children(AssignForm)}
-            <AssignForm
-              {ws}
-              {tag}
-              at={which.at}
-              {removed}
-              onclose={() => closing(which)}
-              onsaved={(text) => saved(text, which)}
-            />
-          {/snippet}
-        </Lazy>
-      {/if}
-    {/key}
-
-    <h2 class="tg-where">{m.listTitle()}</h2>
-    {#if list.isPending}
-      <Loading lines={4} />
-    {:else if list.isError && !list.isFetchNextPageError && places.length === 0}
-      <ErrorState error={list.error} read onRetry={() => list.refetch()} />
-    {:else if places.length === 0 && !list.hasNextPage && !truncated}
-      <Empty title={m.emptyTitle()} body={m.emptyBody()} icon="layers" />
+    {#if tab === "access"}
+      <Lazy load={accessTab} loading={Loading}>
+        {#snippet children(AccessTab)}
+          <AccessTab {ws} object="tag/{id}" name={tag.key} />
+        {/snippet}
+      </Lazy>
     {:else}
-      {#if places.length > 0}{@render table(tag.allowed_values.length > 0)}{/if}
-      <More {list} label={m.more()} />
-      {#if truncated}<p class="k-callout">{m.truncated()}</p>{/if}
-    {/if}
+      {#key open}
+        {#if open}
+          {@const which = open}
+          <Lazy load={assignForm}>
+            {#snippet children(AssignForm)}
+              <AssignForm
+                {ws}
+                {tag}
+                at={which.at}
+                {removed}
+                onclose={() => closing(which)}
+                onsaved={(text) => saved(text, which)}
+              />
+            {/snippet}
+          </Lazy>
+        {/if}
+      {/key}
 
-    {#key tag.id}<Policies {ws} {tag} />{/key}
+      <h2 class="tg-where">{m.listTitle()}</h2>
+      {#if list.isPending}
+        <Loading lines={4} />
+      {:else if list.isError && !list.isFetchNextPageError && places.length === 0}
+        <ErrorState error={list.error} read onRetry={() => list.refetch()} />
+      {:else if places.length === 0 && !list.hasNextPage && !truncated}
+        <Empty title={m.emptyTitle()} body={m.emptyBody()} icon="layers" />
+      {:else}
+        {#if places.length > 0}{@render table(tag.allowed_values.length > 0)}{/if}
+        <More {list} label={m.more()} />
+        {#if truncated}<p class="k-callout">{m.truncated()}</p>{/if}
+      {/if}
+
+      {#key tag.id}<Policies {ws} {tag} />{/key}
+    {/if}
   {/if}
 </div>
 

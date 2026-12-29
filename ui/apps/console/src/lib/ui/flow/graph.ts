@@ -8,7 +8,7 @@ export type GraphNode = { id: string; title: string; under?: string; state?: Sta
 /** `to` comes after `from`; `label` says when, if it is not the usual rule. */
 export type GraphEdge = { from: string; to: string; label?: string };
 
-export const CARD = { width: 192, height: 60, across: 48, down: 16 };
+export const CARD = { width: 192, height: 72, across: 48, down: 16 };
 /** The height a passing line takes in a column. */
 const LANE = 12;
 /** The room under the cards for the lines that go back (a cycle). */

@@ -7,7 +7,7 @@ import { msg, plural, register } from "../runtime.svelte";
 register("agents", { "en-XA": () => import("./agents.en-XA.json") });
 
 export const title = (): string => msg("agents", "title", "Agents");
-export const intro = (values: { count: number }): string => plural("agents", "intro", {"one":"For AI agents that work with your data. {count} agent in the organization.","other":"For AI agents that work with your data. {count} agents in the organization."} as { other: string }, values);
+export const intro = (values: { count: number }): string => plural("agents", "intro", {"one":"For AI agents that work with your data. {count} agent.","other":"For AI agents that work with your data. {count} agents."} as { other: string }, values);
 export const newOne = (): string => msg("agents", "newOne", "New agent");
 export const nameLabel = (): string => msg("agents", "nameLabel", "Name");
 export const nameHelp = (): string => msg("agents", "nameHelp", "It cannot be changed later. Say what the agent does: support-triage, sales-digest.");

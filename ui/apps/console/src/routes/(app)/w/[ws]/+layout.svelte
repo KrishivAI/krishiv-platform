@@ -2,7 +2,8 @@
 <!-- Copyright 2026 Krishiv AI -->
 <!-- The workspace area: the frame around every `/w/{ws}` page and the capability report read once (TA5.4). A
      workspace the person cannot see is "not found" (X8). The feature flags of the workspace are read here too: a
-     page never waits for them, and a read that fails leaves every flag off. -->
+     page never waits for them, and a read that fails leaves every flag off. The pages of the
+     workspace's Admin area keep their addresses here and the frame shows them with that area's menu. -->
 <script lang="ts">
   import { page } from "$app/state";
   import { createQuery } from "@tanstack/svelte-query";

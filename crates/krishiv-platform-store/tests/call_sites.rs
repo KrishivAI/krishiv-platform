@@ -1117,14 +1117,15 @@ fn tokens_are_minted_by_the_listed_callers_only() -> Result<(), Box<dyn Error>> 
 
 /// Where a row of `query_history` is inserted (OP-1 piece 6): each place also queues the diagnosis of a failed or
 /// cancelled end, so a new place would leave its failures undiagnosed. The ingest's two definer functions (their
-/// first versions, and the diagnoses migration that makes both again with the queue, and the one that adds
-/// `reported_by`) and the platform's end of a statement (`record_ends`).
+/// first versions, the diagnoses migration that makes both again with the queue, the one that adds
+/// `reported_by`, and the one that keeps a budget's reason) and the platform's end of a statement (`record_ends`).
 const HISTORY_INSERTS: &[&str] = &[
     "crates/krishiv-platform-computes/src/statement_history.rs",
     "crates/krishiv-platform-store/migrations/20261208174000_records_ingest.sql",
     "crates/krishiv-platform-store/migrations/20261208174100_records_ingest_end.sql",
     "crates/krishiv-platform-store/migrations/20261220100000_records_diagnoses.sql",
     "crates/krishiv-platform-store/migrations/20261227211400_records_reported_by.sql",
+    "crates/krishiv-platform-store/migrations/20261227212400_budget_stops.sql",
 ];
 
 /// Whether `text` inserts into `table`: lower case with whitespace and quotes folded, as [`written_tables`].

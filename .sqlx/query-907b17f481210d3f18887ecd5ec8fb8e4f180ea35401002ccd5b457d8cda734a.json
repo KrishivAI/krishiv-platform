@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT org_id, workspace_id, id, owner_principal, origin, jti, compute_id, member_id, session_id, operation_id, writes, engine_handle, page_cursor, result_types, request_hash, state, error_class, error, (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_us!\", (extract(epoch FROM submitted_at) * 1000000)::bigint AS submitted_us, (extract(epoch FROM finished_at) * 1000000)::bigint AS finished_us, (extract(epoch FROM expires_at) * 1000000)::bigint AS \"expires_us!\" FROM console_statements WHERE org_id = $1 AND workspace_id = $2 AND owner_principal = $3 AND origin = $4 AND coalesce(jti, '') = $5 AND idempotency_key = $6",
+  "query": "SELECT org_id, workspace_id, id, owner_principal, origin, jti, compute_id, member_id, session_id, operation_id, writes, engine_handle, page_cursor, result_types, request_hash, state, error_class, error, cancel_detail, (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_us!\", (extract(epoch FROM submitted_at) * 1000000)::bigint AS submitted_us, (extract(epoch FROM finished_at) * 1000000)::bigint AS finished_us, (extract(epoch FROM expires_at) * 1000000)::bigint AS \"expires_us!\" FROM console_statements WHERE org_id = $1 AND workspace_id = $2 AND owner_principal = $3 AND origin = $4 AND coalesce(jti, '') = $5 AND idempotency_key = $6",
   "describe": {
     "columns": [
       {
@@ -203,24 +203,35 @@
       },
       {
         "ordinal": 18,
+        "name": "cancel_detail",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "console_statements",
+            "name": "cancel_detail"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
         "name": "created_us!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 19,
+        "ordinal": 20,
         "name": "submitted_us",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 20,
+        "ordinal": 21,
         "name": "finished_us",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 21,
+        "ordinal": 22,
         "name": "expires_us!",
         "type_info": "Int8",
         "origin": "Expression"
@@ -255,11 +266,12 @@
       false,
       true,
       true,
+      true,
       null,
       null,
       null,
       null
     ]
   },
-  "hash": "b3a5172aee989fa5dd05ea7af42b4f0f8cd9b54e1fae98a0efd11f9eb49965b6"
+  "hash": "907b17f481210d3f18887ecd5ec8fb8e4f180ea35401002ccd5b457d8cda734a"
 }

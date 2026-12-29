@@ -64,7 +64,7 @@ export function detailTabs(
 ): readonly [DetailTab, ...DetailTab[]] {
   const rest = DETAIL_TABS.filter((t) => {
     if (t === "overview") return false;
-    if (t === "queries" || t === "settings") return true;
+    if (t === "queries" || t === "access" || t === "settings") return true;
     return served[t] && !(t === "workload" && c?.backend === "registered");
   });
   return ["overview", ...rest];
@@ -97,8 +97,16 @@ export function listSearch(f: ListFilters): string {
   return query && `?${query}`;
 }
 
-export type DetailTab = "overview" | "queries" | "sessions" | "workload" | "events" | "settings";
-export const DETAIL_TABS: readonly DetailTab[] = ["overview", "queries", "sessions", "workload", "events", "settings"];
+export type DetailTab = "overview" | "queries" | "sessions" | "workload" | "events" | "access" | "settings";
+export const DETAIL_TABS: readonly DetailTab[] = [
+  "overview",
+  "queries",
+  "sessions",
+  "workload",
+  "events",
+  "access",
+  "settings",
+];
 
 /** The sentence for a refusal (the page shows the one it sends). */
 export function refusalText(refusal: StartRefusal): string {

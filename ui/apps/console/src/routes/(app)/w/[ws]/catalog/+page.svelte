@@ -21,6 +21,7 @@
   import * as m from "#lib/i18n/gen/catalog.ts";
   import * as x from "#lib/i18n/gen/external.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
+  import { SECRETS_SERVED } from "#lib/secrets/served.ts";
   import { capabilitiesQuery, meQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -126,6 +127,10 @@
           <a role="menuitem" href={resolve("/(app)/w/[ws]/catalog/[...path]", { ws, path: "__deleted" })}>
             {m.deletedTitle()}
           </a>
+          <a role="menuitem" href={resolve("/(app)/w/[ws]/settings/tags", { ws })}>{m.openTags()}</a>
+          {#if SECRETS_SERVED}
+            <a role="menuitem" href={resolve("/(app)/w/[ws]/settings/secrets", { ws })}>{m.openSecrets()}</a>
+          {/if}
         {/snippet}
       </MoreMenu>
     {/snippet}

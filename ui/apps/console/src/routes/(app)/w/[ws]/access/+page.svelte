@@ -40,7 +40,7 @@
   const object = $derived(page.url.searchParams.get("object") ?? "");
   const mayOpen = $derived(allowed || tab === "requests");
   // Without the other views there are no tabs, and the page has the name of the one view.
-  const title = $derived(caps.isFetched && !allowed && tab === "requests" ? rq.listTitle() : m.title());
+  const title = $derived(tab === "requests" ? rq.listTitle() : m.title());
   // The first pages of the two lists, which their tabs read too. A tab says its number once all of it is read.
   const people = createInfiniteQuery(() => ({ ...memberPagesQuery(ws, "people", ""), enabled: allowed }));
   const groups = createInfiniteQuery(() => ({ ...memberPagesQuery(ws, "groups", ""), enabled: allowed }));
@@ -102,7 +102,7 @@
   {:else}
     <AreaHead
       {ws}
-      entry="access"
+      entry={tab === "requests" ? "requests" : "access"}
       current={tab}
       {title}
       lead={tab === "requests" ? rq.listIntro() : m.intro()}

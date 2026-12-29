@@ -8,13 +8,13 @@
   import { createQuery } from "@tanstack/svelte-query";
   import { installationPage, installationRecord, orgPage, orgRecord } from "#lib/audit/queries.ts";
   import Trail from "#lib/audit/Trail.svelte";
+  import PairHead from "#lib/frame/PairHead.svelte";
   import * as m from "#lib/i18n/gen/audit.ts";
   import * as trails from "#lib/i18n/gen/audit-trails.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import { peopleQuery } from "#lib/people/state.ts";
   import { servicePrincipalsQuery } from "#lib/serviceprincipals/model.ts";
   import { meQuery } from "#lib/session.ts";
-  import PageHead from "#lib/ui/PageHead.svelte";
 
   // The two trails hold different records, so a tab opens without the other's search.
   const trail = $derived(page.url.searchParams.get("trail") === "installation" ? "installation" : "organization");
@@ -36,13 +36,15 @@
 <svelte:head><title>{m.title()} · {frame.areaOrganization()} · {frame.productName()}</title></svelte:head>
 
 <div class="k-page">
-  <PageHead
+  <PairHead
+    page="audit"
+    side={trail === "installation" ? "installation" : "org"}
     title={m.title()}
     lead={trail === "installation" ? undefined : m.orgIntro()}
     help={trail === "installation" ? trails.installationIntro() : m.orgHelp()}
-    tabsLabel={trails.trailsLabel()}
+    unpairedLabel={trails.trailsLabel()}
   >
-    {#snippet tabs()}
+    {#snippet unpaired()}
       {@const here = resolve("/(app)/org/audit")}
       <a class="k-tab" href={here} aria-current={trail === "organization" ? "page" : undefined}>
         {trails.trailOrganization()}
@@ -51,7 +53,7 @@
         {trails.trailInstallation()}
       </a>
     {/snippet}
-  </PageHead>
+  </PairHead>
   {#key trail}
     <Trail
       scope={trail === "installation" ? "/install" : "/org"}

@@ -14,7 +14,7 @@ test("a listed workspace whose capability read answers 404 shows the frame with 
   await page.goto("/w/acme");
   const nav = page.getByRole("navigation", { name: "Workspace" });
   await expect(nav.getByRole("link", { name: "Computes" })).toBeVisible({ timeout: 15_000 });
-  await expect(nav.getByRole("link", { name: "Settings" })).toBeVisible();
+  await expect(nav.getByRole("link", { name: "Admin" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Not found" })).toHaveCount(0);
 });
 
@@ -133,10 +133,14 @@ test("Access, Settings and Queries render and ask the server for themselves when
 }) => {
   const report = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities";
   const stubs = await stubApi(page, { [`GET ${report}`]: NOT_SERVED });
-  for (const path of ["access", "settings", "queries"]) {
+  for (const [path, menu, entry] of [
+    ["access", "Admin", "Access"],
+    ["settings", "Admin", "Settings"],
+    ["queries", "Workspace", "Home"],
+  ] as const) {
     const before = stubs.sent.length;
     await page.goto(`/w/acme/${path}`);
-    await expect(page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Home" })).toBeVisible({
+    await expect(page.getByRole("navigation", { name: menu }).getByRole("link", { name: entry })).toBeVisible({
       timeout: 15_000,
     });
     await expect(page.getByRole("heading", { name: "Not found" })).toHaveCount(0);
