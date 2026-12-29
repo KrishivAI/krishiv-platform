@@ -205,6 +205,7 @@ impl Origin {
             ("mcp", Some(jti)) => Ok(Self::Mcp { jti }),
             ("load", None) => Ok(Self::Load),
             ("lineage", None) => Ok(Self::Lineage),
+            ("check", None) => Ok(Self::Check),
             (w, _) => Err(StoreError::Refused(format!(
                 "console_statements: origin {w:?} with that jti"
             ))),
@@ -855,7 +856,7 @@ pub(crate) async fn finish_in(
 ) -> Result<bool, StoreError> {
     let expires = later(at, RESULT_LIFE)?;
     let done = sqlx::query!(
-        "UPDATE console_statements SET state = $5, error_class = $6, error = $7, \
+        "UPDATE console_statements SET state = $5, error_class = $6, error = CASE WHEN origin = 'check' THEN NULL ELSE $7::jsonb END, \
              finished_at = to_timestamp($8::bigint / 1000000.0), updated_at = to_timestamp($8::bigint / 1000000.0), \
              expires_at = greatest(expires_at, to_timestamp($9::bigint / 1000000.0)), \
              cancel_reason = CASE WHEN $10::boolean THEN NULL ELSE cancel_reason END, \
@@ -1120,7 +1121,7 @@ pub(crate) async fn end_pending_in(
 ) -> Result<bool, StoreError> {
     let expires = later(at, RESULT_LIFE)?;
     let done = sqlx::query!(
-        "UPDATE console_statements SET state = $5, error_class = $6, error = $7, \
+        "UPDATE console_statements SET state = $5, error_class = $6, error = CASE WHEN origin = 'check' THEN NULL ELSE $7::jsonb END, \
              finished_at = to_timestamp($8::bigint / 1000000.0), updated_at = to_timestamp($8::bigint / 1000000.0), \
              expires_at = greatest(expires_at, to_timestamp($9::bigint / 1000000.0)), \
              cancel_reason = CASE WHEN $11::boolean THEN NULL ELSE cancel_reason END, \

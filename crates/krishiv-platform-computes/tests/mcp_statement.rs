@@ -21,7 +21,7 @@ use krishiv_platform_computes::statement_api::{
     ResultTypes, RunDecision, StatementAccess, StatementApi, StatementEngine, Submission,
     Submitted, Target, run_read_only,
 };
-use krishiv_platform_computes::statements::{OUTCOME_UNKNOWN, Sqlstate};
+use krishiv_platform_computes::statements::{self, OUTCOME_UNKNOWN, Owner, Sqlstate};
 use krishiv_platform_engine_client::flight::Named;
 use krishiv_platform_engine_client::load::LoadPlan;
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
@@ -714,6 +714,17 @@ async fn a_failed_check_keeps_the_class_and_nothing_else_the_engine_said() -> Te
                 .await?;
         assert_eq!(stored_class.as_deref(), Some(class), "{label}");
         assert_eq!(error.is_none(), check, "{label}: {error:?}");
+        let (id, principal): (Uuid, Uuid) =
+            sqlx::query_as("SELECT id, owner_principal FROM console_statements")
+                .fetch_one(&mut *tx)
+                .await?;
+        let owner = Owner {
+            org_id: w.key.org_id,
+            workspace_id: w.key.workspace_id,
+            principal,
+        };
+        let row = statements::get(&w.db.store, &owner, id).await?;
+        assert!(row.is_some(), "{label}: the row reads back");
     }
     Ok(())
 }

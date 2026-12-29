@@ -156,7 +156,8 @@ checks:
 
 - A name has 1 to 64 letters, digits and underscores, and is used once for each dataset. A dataset has at most 50 checks.
 - `expr` is a condition on one row: columns of the dataset and literals, with comparisons, arithmetic, `AND`, `OR`,
-  `NOT`, `IS NULL`, `IN`, `BETWEEN`, `LIKE` and `CASE`. It has no function calls, no subqueries and no aggregates.
+  `NOT`, `IS NULL`, `IN`, `BETWEEN`, `LIKE` and `CASE`. It may use `CAST`, `DATE` and `TIMESTAMP` literals and a fixed set of built-in scalar
+  functions, but no user-defined function, subquery, window or aggregate.
 - A row for which the condition is not true fails the check, so a null fails. Write `amount IS NULL OR amount > 0` to
   let nulls pass.
 - The only action is `warn`. A file with `drop`, `fail` or `quarantine` is refused at deploy with
