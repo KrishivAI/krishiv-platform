@@ -10,6 +10,8 @@
 //! Hold caps (section 5.2): [`HOLDS_PER_NAME`] held connections per name, [`HOLDS_PER_SOURCE`] per source
 //! address, [`HOLDS_PER_COPY`] per router copy; past a cap the connection closes at once. A [`Hold`] gives its
 //! place back when dropped, so a held connection that ends for any reason frees it.
+//!
+//! A source is an IPv4 address or an IPv6 `/64` ([`network`]), in both.
 
 use std::collections::{HashMap, VecDeque};
 use std::net::IpAddr;
@@ -17,6 +19,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use tokio::time::Instant;
+
+use crate::source::network;
 
 /// Wakes per source address per compute in [`SOURCE_WINDOW`].
 pub const WAKES_PER_SOURCE: usize = 3;
@@ -93,7 +97,7 @@ impl WakeGuard {
         source: IpAddr,
         now: Instant,
     ) -> Result<(), WakeRefusal> {
-        let key = (compute_id.to_owned(), source);
+        let key = (compute_id.to_owned(), network(source));
         let source_times = self.per_source.entry(key).or_default();
         if recent(source_times, now, SOURCE_WINDOW) >= WAKES_PER_SOURCE {
             return Err(WakeRefusal::PerSource);
@@ -178,6 +182,7 @@ impl Holds {
     /// # Errors
     /// One of the three caps is reached.
     pub fn admit(&self, name: &str, source: IpAddr) -> Result<Hold, HoldRefusal> {
+        let source = network(source);
         let mut counts = self.counts.lock().unwrap_or_else(PoisonError::into_inner);
         if counts.total >= HOLDS_PER_COPY {
             return Err(HoldRefusal::PerCopy);
@@ -277,6 +282,34 @@ mod tests {
             guard.admit("c1", A, t0 + SOURCE_WINDOW),
             Err(WakeRefusal::PerSource)
         );
+    }
+
+    #[test]
+    fn an_ipv6_slash_64_is_one_source_for_wakes_and_holds() {
+        let host = |net: u16, n: u16| IpAddr::from([0x2001, 0xdb8, 0, net, 0, 0, 0, n]);
+        let mut guard = WakeGuard::new();
+        let now = Instant::now();
+        for n in 0..3 {
+            assert_eq!(guard.admit("c1", host(1, n), now), Ok(()));
+        }
+        assert_eq!(
+            guard.admit("c1", host(1, 9), now),
+            Err(WakeRefusal::PerSource)
+        );
+        assert_eq!(guard.admit("c1", host(2, 9), now), Ok(()));
+
+        let holds = Holds::new();
+        let held: Vec<_> = (0..16).map(|n| holds.admit("a.k", host(1, n))).collect();
+        assert!(held.iter().all(Result::is_ok));
+        assert_eq!(
+            holds.admit("a.k", host(1, 99)).err(),
+            Some(HoldRefusal::PerSource)
+        );
+        assert!(holds.admit("a.k", host(2, 99)).is_ok());
+        // The place is given back under the key it was taken with.
+        drop(held);
+        assert_eq!(holds.total(), 0);
+        assert!(holds.admit("a.k", host(1, 99)).is_ok());
     }
 
     #[test]

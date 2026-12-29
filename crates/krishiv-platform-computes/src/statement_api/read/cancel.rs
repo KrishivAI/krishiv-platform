@@ -6,7 +6,10 @@
 use super::super::engine::StatementEngine;
 use super::*;
 
-async fn begin(api: &StatementApi, owner: &Owner) -> Result<TenantTx, HttpError> {
+pub(in crate::statement_api) async fn begin(
+    api: &StatementApi,
+    owner: &Owner,
+) -> Result<TenantTx, HttpError> {
     api.store
         .workspace(owner.org_id, owner.workspace_id)
         .await

@@ -1,0 +1,33 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH fresh AS (\n               INSERT INTO router_bytes (org_id, workspace_id, id, period_start, copy_id, incarnation, compute_id,\n                                         path, bytes_in, bytes_out, connections)\n               SELECT $1, $2, r.id, to_timestamp(r.period_start), r.copy_id, r.incarnation, r.compute_id, r.path,\n                      r.bytes_in, r.bytes_out, r.connections\n               FROM unnest($3::text[], $4::bigint[], $5::text[], $6::bigint[], $7::uuid[], $8::text[],\n                           $9::bigint[], $10::bigint[], $11::bigint[]) WITH ORDINALITY\n                    AS r (id, period_start, copy_id, incarnation, compute_id, path, bytes_in, bytes_out,\n                          connections, ord)\n               ORDER BY r.ord\n               ON CONFLICT (org_id, workspace_id, id) DO NOTHING\n               RETURNING 1\n           )\n           SELECT count(*) AS \"new!\" FROM fresh",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "new!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "TextArray",
+        "Int8Array",
+        "TextArray",
+        "Int8Array",
+        "UuidArray",
+        "TextArray",
+        "Int8Array",
+        "Int8Array",
+        "Int8Array"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "33314122063cd4c46ac8a258cbe8e96eade1da1d58f600d41732217872484975"
+}

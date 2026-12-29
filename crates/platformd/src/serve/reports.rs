@@ -3,6 +3,7 @@
 //! What the job loops are handed: a member's memory by size, and the log of the diagnoses task's failures, and the
 //! ingest counts as the metrics page takes them.
 
+use krishiv_platform_records::alert_eval::AlertFailure;
 use std::sync::Arc;
 
 use krishiv_platform_computes::sizes::SizeList;
@@ -20,6 +21,18 @@ pub(super) fn memory_of_size(sizes: SizeList) -> MemoryOfSize {
         let bytes = size.memory_bytes.checked_mul(u64::from(size.machines))?;
         i64::try_from(bytes).ok()
     })
+}
+
+/// A workspace whose alert rules could not be checked.
+pub(super) fn log_alert_failure(failure: &AlertFailure<'_>) {
+    log_error(
+        "alert_rules_workspace_failed",
+        Some(&format!(
+            "org {} workspace {}",
+            failure.org_id, failure.workspace_id
+        )),
+        failure.error,
+    );
 }
 
 /// The diagnoses task's failures: a rule that panicked (by name), a query or a workspace whose transaction the

@@ -67,6 +67,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
+use arrow_array::RecordBatch;
 use krishiv_platform_api::trace;
 use krishiv_platform_engine_client::flight::{Named, QueryClient, QueryError};
 use krishiv_platform_engine_client::load::LoadPlan;
@@ -87,8 +88,8 @@ use super::engine::{
 use super::rows::{self, ResultTypes, RowError};
 use super::session_mode::{
     ENGINE_NOT_READ_ONLY, ENGINE_NOT_READ_ONLY_MESSAGE, ERROR_LOST, NO_PATH_GRANT_MESSAGE,
-    NOT_BY_NAME, NOT_BY_NAME_MESSAGE, POSITION_MESSAGE, READ_ONLY, READ_ONLY_MESSAGE,
-    READ_ONLY_POSITION_MESSAGE, groups,
+    NOT_BY_NAME, NOT_BY_NAME_MESSAGE, OPERATION_CANCELED, POSITION_MESSAGE, READ_ONLY,
+    READ_ONLY_MESSAGE, READ_ONLY_POSITION_MESSAGE, groups,
 };
 use crate::statements::Sqlstate;
 
@@ -386,6 +387,7 @@ impl ConnectEngine {
 
     /// The failed operation's error: reattaches replay what the engine holds and end with it. An engine that no
     /// longer has it (the operation was abandoned or released since) still said `FAILED`: [`ERROR_LOST`].
+    /// An operation that a cancel stopped can end `FAILED` with [`OPERATION_CANCELED`]: that one is cancelled.
     async fn failed(&self, client: &EngineClient, owned: &OwnedIds) -> Result<Progress, NoAnswer> {
         let mut last: Option<String> = None;
         let error = loop {
@@ -415,6 +417,9 @@ impl ConnectEngine {
             Some(CallError::Engine(e)) if e.is("INVALID_CURSOR.DISCONNECTED") => Err(NoAnswer(
                 "another stream of the operation was attached".into(),
             )),
+            // The cancel won over the statement's end, and the engine recorded it as the error: nothing failed. A
+            // killed or limited query has another class.
+            Some(CallError::Engine(e)) if e.is(OPERATION_CANCELED) => Ok(Progress::Cancelled),
             Some(CallError::Engine(e)) if !e.is("INVALID_HANDLE") && !e.is("INVALID_CURSOR") => Ok(
                 Progress::Failed(Self::failure(client, owned.ids(), e).await),
             ),
