@@ -37,6 +37,17 @@ impl TableName {
             .join(".")
     }
 
+    /// A name written in full, as Spark reads it; `None` for any other text.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        let [catalog, schema, table]: [String; 3] = parts(name).ok()?.try_into().ok()?;
+        Some(Self {
+            catalog,
+            schema,
+            table,
+        })
+    }
+
     pub(super) fn parts(&self) -> [String; 3] {
         [
             self.catalog.clone(),
