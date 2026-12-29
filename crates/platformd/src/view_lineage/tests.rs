@@ -445,3 +445,45 @@ fn a_refusal_is_named_without_the_engines_words() {
         "the member's engine did not answer: down"
     );
 }
+
+#[tokio::test]
+async fn work_without_a_request_records_a_refused_run() -> TestResult {
+    let w = World::new().await?;
+    let other = Uuid::new_v4();
+    let mut tx = w.db.store.organization(w.org).await?;
+    (&mut *tx)
+        .execute(AssertSqlSafe(format!(
+            "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
+             VALUES ('{}', '{other}', 'person', 'b', 'b', 'b@x', 'b@x')",
+            w.org
+        )))
+        .await?;
+    tx.commit().await?;
+    let compute = w.compute("ab", w.owner, true).await?;
+    let access = DecisionStatements::new(w.db.store.clone(), Arc::new(SystemClock));
+    let refused = || async {
+        let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+        let found: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM audit_records \
+             WHERE org_id = $1 AND workspace_id = $2 AND outcome = 'denied'",
+        )
+        .bind(w.org)
+        .bind(w.ws)
+        .fetch_one(&mut *tx)
+        .await?;
+        Ok::<_, Box<dyn Error>>(found)
+    };
+    let allowed = access
+        .decide_background(w.org, w.owner, w.ws, compute)
+        .await
+        .map_err(|e| e.message().to_owned())?;
+    assert!(matches!(allowed, RunDecision::Allowed { .. }));
+    assert_eq!(refused().await?, 0);
+    let denied = access
+        .decide_background(w.org, other, w.ws, compute)
+        .await
+        .map_err(|e| e.message().to_owned())?;
+    assert!(!matches!(denied, RunDecision::Allowed { .. }));
+    assert_eq!(refused().await?, 1);
+    Ok(())
+}

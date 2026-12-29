@@ -11599,6 +11599,34 @@ export interface components {
              */
             version: number;
         };
+        /** @description What a check of a dataset found after a run. */
+        PipelineCheck: {
+            /** @description What a failing row does: `warn`. More words may come. */
+            action: string;
+            /** @description The dataset it is a check of. */
+            dataset: string;
+            /**
+             * Format: int64
+             * @description The rows in the table that fail. Only where it was measured.
+             */
+            failed_rows?: number;
+            /** @description When it was measured. */
+            measured_at?: string;
+            /** @description Its name in the files. */
+            name: string;
+            /**
+             * Format: int64
+             * @description The rows in the table that pass. Only where it was measured.
+             */
+            passed_rows?: number;
+            /**
+             * @description Why it was not measured: `cancelled`, `compute_stopped`, `timeout`, `error`, `masked`, `superseded`,
+             *     `unavailable` or `interrupted`. More words may come.
+             */
+            reason?: string;
+            /** @description `passed`, `failed`, `not_measured` or `pending`. Only `passed` says that every row holds it. */
+            state: string;
+        };
         /** @description Something that happened in a run. */
         PipelineEvent: {
             /** @description When it happened. */
@@ -11677,6 +11705,11 @@ export interface components {
             all_datasets: boolean;
             /** @description Whether someone asked to stop it. */
             cancel_requested: boolean;
+            /**
+             * @description What the checks of the datasets that the run committed found. Only where one run is read, and only of datasets
+             *     that the caller may see.
+             */
+            checks?: components["schemas"]["PipelineCheck"][];
             /**
              * @description The datasets it runs: the ones asked for until it starts, every one it runs after. Only those the caller may
              *     see. Empty when it runs all.

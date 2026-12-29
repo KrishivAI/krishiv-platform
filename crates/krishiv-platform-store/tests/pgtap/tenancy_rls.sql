@@ -363,6 +363,10 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'RETURNING id) INSERT INTO dataset_usage_daily (org_id, workspace_id, dataset_id, day, reads) SELECT {org}, '
          '{ws}, id, current_date, 1 FROM d',
          'reads = 2', false, NULL, false, NULL),
+        ('check_results', 'org_id', 'workspace',
+         'INSERT INTO check_results (org_id, workspace_id, update_id, dataset_name, check_name, action, scope) '
+         'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-000000001da1'', ''own'', ''c'', ''warn'', ''table'')',
+         'reason = ''renamed''', false, NULL, false, NULL),
         ('pipeline_triggers', 'org_id', 'workspace',
          'INSERT INTO pipeline_triggers (org_id, workspace_id, id, pipeline_id, kind, spec, created_by) '
          'VALUES ({org}, {ws}, gen_random_uuid(), ''00000000-0000-4000-8000-000000001ba1'', ''cron'', ''{}'', '
@@ -1214,6 +1218,9 @@ BEGIN
     FROM (VALUES ('wa'), ('wa2'), ('wb')) AS f (w) JOIN pipeline_datasets d ON d.workspace_id = tap_tests.id(w);
     INSERT INTO dataset_usage_daily (org_id, workspace_id, dataset_id, day, reads)
     SELECT org_id, workspace_id, id, current_date, 1 FROM pipeline_datasets;
+    INSERT INTO check_results (org_id, workspace_id, update_id, dataset_name, check_name, action, scope)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('upd_' || w), 'd', 'c', 'warn', 'table'
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO pipeline_triggers (org_id, workspace_id, id, pipeline_id, kind, spec, created_by)
     SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), tap_tests.id('pl_' || w), 'cron', '{}',
            gen_random_uuid()

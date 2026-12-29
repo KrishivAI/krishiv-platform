@@ -132,7 +132,7 @@ fn source(origin: &str) -> &'static str {
     match origin {
         "mcp" => "agent",
         // A table load, or the platform's look at a view: no client of the list ran it.
-        "load" | "lineage" => "other",
+        "load" | "lineage" | "check" => "other",
         _ => "sql_editor",
     }
 }
@@ -169,7 +169,7 @@ macro_rules! select_ended {
              WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.id = ANY($3) \
                AND s.member_id IS NOT NULL AND s.finished_at IS NOT NULL \
                AND s.state IN ('succeeded', 'failed', 'cancelled') \
-               AND s.origin <> 'lineage' \
+               AND s.origin NOT IN ('lineage', 'check') \
              ORDER BY s.id"
         )
     };

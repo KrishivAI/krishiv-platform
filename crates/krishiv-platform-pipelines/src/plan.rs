@@ -220,8 +220,9 @@ impl Pipelines {
         subject: &Subject,
         files: &Files,
     ) -> Result<Planned, ApiError> {
-        let run = deploys.engine.dry_run(caller, subject, files).await?;
+        let mut run = deploys.engine.dry_run(caller, subject, files).await?;
         supported(&run)?;
+        crate::expectations::attach(files, &mut run.members)?;
         let names: Vec<String> = run
             .members
             .iter()
@@ -460,6 +461,7 @@ mod tests {
             check_actions: Vec::new(),
             auto_cdc: false,
             connections: Vec::new(),
+            checks: Vec::new(),
         }
     }
 

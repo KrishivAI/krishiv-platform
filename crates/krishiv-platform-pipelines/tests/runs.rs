@@ -20,17 +20,18 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use axum::Router;
 use axum::http::StatusCode;
-use common::{ALL, Answer, Fallible, Setup, Workspace, app, pipelines, send};
+use common::{ALL, Answer, Fallible, Setup, Workspace, app, pipelines, send, send_with};
 use deployed::{Case, FILTERED, member};
 use krishiv_platform_api::Caller;
 use krishiv_platform_api::lineage::{
     LineageObject, LineageRecord, LineageRecorded, LineageRun, LineageSink, RecordedFuture,
 };
 use krishiv_platform_pipelines::pipelines::MANAGED_BY_PROJECT;
+use krishiv_platform_pipelines::project::PROJECT_FILE;
 use krishiv_platform_pipelines::run_state::RunEnd;
 use krishiv_platform_pipelines::seams::{
-    Calendar, DatasetClass, DatasetRun, EngineRun, Generation, JobEnd, Member, Queue, RunAsk, Runs,
-    SeamFuture, Subject, UsedName,
+    Calendar, CheckQuery, Checker, DatasetClass, DatasetRun, EngineRun, Generation, JobEnd, Member,
+    Queue, RunAsk, Runs, SeamFuture, Subject, Unmeasured, UsedName,
 };
 use krishiv_platform_pipelines::{
     AWAITING_OWNER, COMPUTE_LOST, Left, MAY_LOSE_DATA, NOT_DEPLOYED, PAUSED, Pipelines, Progress,
@@ -1743,5 +1744,239 @@ async fn a_target_lag_runs_when_the_data_is_about_to_be_too_old() -> Fallible {
         .await?;
     assert_eq!(it.fire().await?, 1, "too old");
     assert_eq!(it.last("state").await?, "queued");
+    Ok(())
+}
+
+/// Answers each query of checks with the next scripted answer, and keeps what it was asked.
+#[derive(Clone, Default)]
+struct Reader(Arc<Mutex<Script>>);
+
+#[derive(Default)]
+struct Script {
+    answers: Vec<Result<Vec<i64>, Unmeasured>>,
+    asked: Vec<String>,
+}
+
+impl Reader {
+    fn script(&self) -> MutexGuard<'_, Script> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn answering(answers: &[Result<Vec<i64>, Unmeasured>]) -> Self {
+        let reader = Self::default();
+        reader.script().answers = answers.to_vec();
+        reader
+    }
+}
+
+impl Checker for Reader {
+    fn read<'a>(
+        &'a self,
+        _subject: &'a Subject,
+        query: &'a CheckQuery,
+        _within: std::time::Duration,
+    ) -> SeamFuture<'a, Result<Vec<i64>, Unmeasured>> {
+        Box::pin(async move {
+            let mut script = self.script();
+            script.asked.push(query.select.clone());
+            if script.answers.is_empty() {
+                return Ok(Err(Unmeasured::Error));
+            }
+            Ok(script.answers.remove(0))
+        })
+    }
+}
+
+const CHECKS: &str = "dataset: orders
+checks:
+  - name: positive
+    expr: id > 0
+    action: warn
+  - name: known
+    expr: id IS NOT NULL
+    action: warn
+";
+
+/// A deployed pipeline whose `orders` has two checks, with `reader` to count.
+async fn checked(reader: &Reader) -> Fallible<Running> {
+    let case = Case::new().await?;
+    let files = json!([
+        {
+            "path": PROJECT_FILE,
+            "content": "name: Orders\nlibraries:\n  - glob:\n      include: transformations/**\n",
+        },
+        { "path": "transformations/orders.sql", "content": "SELECT 1" },
+        { "path": "checks/orders.yml", "content": CHECKS },
+    ]);
+    let changed = send_with(
+        &case.owner,
+        "PATCH",
+        &case.at(""),
+        Some(&json!({ "files": files })),
+        &[("if-match", "\"1\"")],
+    )
+    .await?;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
+    case.deployed().await?;
+    let mut it = Running::over(case)?;
+    it.pipelines = pipelines(&it.case.db, &setup(&it.case, &it.work, &[]))
+        .with_checker(Arc::new(reader.clone()));
+    Ok(it)
+}
+
+/// Runs `orders` to its commit and to the end of its checks, and gives the run's checks as the API shows them.
+async fn run_checked(it: &Running) -> Fallible<Vec<String>> {
+    let job_run = it.started().await?;
+    it.work.says(0, "SUCCEEDED", vec![committed()])?;
+    for _ in 0..3 {
+        it.step(job_run).await?;
+    }
+    assert_eq!(
+        it.last("state").await?,
+        "completed",
+        "a check never fails a run"
+    );
+    let runs = send(&it.owner, "GET", &it.case.at("/updates"), None).await?;
+    let run = runs.body["items"][0]["id"].as_str().ok_or("no run")?;
+    let got = send(
+        &it.owner,
+        "GET",
+        &it.case.at(&format!("/updates/{run}")),
+        None,
+    )
+    .await?;
+    assert_eq!(got.status, StatusCode::OK, "{}", got.body);
+    let checks = got.body["checks"].as_array().ok_or("no checks")?;
+    Ok(checks
+        .iter()
+        .map(|c| {
+            format!(
+                "{} {} {} {} {}",
+                c["name"], c["state"], c["passed_rows"], c["failed_rows"], c["reason"]
+            )
+            .replace('"', "")
+        })
+        .collect())
+}
+
+#[tokio::test]
+async fn the_rows_that_fail_a_check_are_counted_and_the_run_completes() -> Fallible {
+    let reader = Reader::answering(&[Ok(vec![5, 2, 0])]);
+    let it = checked(&reader).await?;
+    assert_eq!(
+        run_checked(&it).await?,
+        ["known passed 5 0 null", "positive failed 3 2 null"]
+    );
+    assert_eq!(
+        reader.script().asked.len(),
+        1,
+        "one query for the dataset, once"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_check_that_cannot_be_counted_is_not_measured_and_the_others_are() -> Fallible {
+    let reader = Reader::answering(&[Err(Unmeasured::Error), Ok(vec![5, 1])]);
+    let it = checked(&reader).await?;
+    assert_eq!(
+        run_checked(&it).await?,
+        [
+            "known not_measured null null error",
+            "positive failed 4 1 null"
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_table_under_a_mask_is_never_shown_as_passed() -> Fallible {
+    let reader = Reader::answering(&[Err(Unmeasured::Masked)]);
+    let it = checked(&reader).await?;
+    assert_eq!(
+        run_checked(&it).await?,
+        [
+            "known not_measured null null masked",
+            "positive not_measured null null masked"
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_checks_of_a_run_are_measured_once() -> Fallible {
+    let reader = Reader::answering(&[Ok(vec![5, 0, 0])]);
+    let it = checked(&reader).await?;
+    let job_run = it.started().await?;
+    it.work.says(0, "SUCCEEDED", vec![committed()])?;
+    for _ in 0..5 {
+        it.step(job_run).await?;
+    }
+    assert_eq!(reader.script().asked.len(), 1);
+    assert_eq!(
+        it.texts("SELECT count(*)::text FROM check_results").await?,
+        ["2"]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_cancelled_run_does_not_measure_its_checks() -> Fallible {
+    let reader = Reader::answering(&[Ok(vec![5, 0, 0])]);
+    let it = checked(&reader).await?;
+    let job_run = it.started().await?;
+    it.work.says(0, "RUNNING", vec![committed()])?;
+    assert_eq!(it.stop().await?.status, StatusCode::OK);
+    assert_eq!(it.step(job_run).await?, Progress::Running);
+    it.work.says(0, "CANCELLED", vec![committed()])?;
+    assert_eq!(it.step(job_run).await?, CANCELLED);
+    assert!(reader.script().asked.is_empty());
+    assert_eq!(
+        it.texts(
+            "SELECT concat_ws(' ', check_name, reason, passed::text) FROM check_results ORDER BY 1"
+        )
+        .await?,
+        ["known cancelled", "positive cancelled"]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_cancelled_run_has_no_check_for_a_dataset_it_did_not_commit() -> Fallible {
+    let reader = Reader::default();
+    let it = checked(&reader).await?;
+    let job_run = it.started().await?;
+    it.work.says(0, "RUNNING", vec![dataset("RUNNING")])?;
+    assert_eq!(it.stop().await?.status, StatusCode::OK);
+    assert_eq!(it.step(job_run).await?, Progress::Running);
+    it.work.says(0, "CANCELLED", vec![dataset("CANCELLED")])?;
+    assert_eq!(it.step(job_run).await?, CANCELLED);
+    assert_eq!(
+        it.texts("SELECT count(*)::text FROM check_results").await?,
+        ["0"]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn counts_read_after_a_later_run_began_again_are_superseded() -> Fallible {
+    let reader = Reader::answering(&[Ok(vec![5, 0, 0])]);
+    let it = checked(&reader).await?;
+    let first = it.started().await?;
+    it.work.says(0, "SUCCEEDED", vec![committed()])?;
+    it.step(first).await?;
+    assert!(reader.script().asked.is_empty(), "not counted yet");
+    let later = it.started().await?;
+    it.sql("UPDATE updates SET stale_since = now() WHERE state = 'running'")
+        .await?;
+    it.work.says(1, "FAILED", vec![])?;
+    it.step(later).await?;
+    assert_eq!(it.last("state").await?, "initializing");
+    it.step(first).await?;
+    assert_eq!(
+        it.texts("SELECT concat_ws(' ', check_name, reason) FROM check_results ORDER BY 1")
+            .await?,
+        ["known superseded", "positive superseded"]
+    );
     Ok(())
 }

@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
+use std::time::Duration;
 
 use krishiv_platform_api::Caller;
 use krishiv_platform_store::TenantTx;
@@ -162,6 +163,9 @@ pub struct Member {
     pub user_code: bool,
     /// The actions of its data checks.
     pub check_actions: Vec<String>,
+    /// Its data checks, read from the files under `checks/`; the engine does not report them.
+    #[serde(default)]
+    pub checks: Vec<crate::Check>,
     /// Whether a flow of it is `AUTO CDC`.
     pub auto_cdc: bool,
     /// The connections it reads or writes through.
@@ -483,6 +487,44 @@ pub trait Runs: Send + Sync + 'static {
     ) -> SeamFuture<'a, bool>;
 }
 
+/// The query that counts the rows of a dataset that its checks do not hold for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckQuery {
+    /// The compute of the run that is measured.
+    pub compute: Uuid,
+    /// The table of the dataset.
+    pub table: Uuid,
+    /// The `SELECT` list: counts only. The reader adds `FROM` with the name that it resolves for `table`.
+    pub select: String,
+}
+
+/// Why a query of checks has no counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unmeasured {
+    /// A mask or row filter applies to the owner, so the counts would be wrong.
+    Masked,
+    /// The owner may not read the table, or it is gone.
+    Unavailable,
+    /// The compute does not serve.
+    ComputeStopped,
+    /// The query took longer than it was given.
+    Timeout,
+    /// The query failed.
+    Error,
+}
+
+/// Reads the counts of checks, as the pipeline's owner and through the normal query path.
+pub trait Checker: Send + Sync + 'static {
+    /// The one row of `query`, asked for no longer than `within`. An error says that nothing is known yet: the same
+    /// is asked again later.
+    fn read<'a>(
+        &'a self,
+        subject: &'a Subject,
+        query: &'a CheckQuery,
+        within: Duration,
+    ) -> SeamFuture<'a, Result<Vec<i64>, Unmeasured>>;
+}
+
 /// Reads cron schedules, with the rules that jobs have.
 pub trait Calendar: Send + Sync + 'static {
     /// The first time after `after` that `expression` names in `time_zone`; `None` when there is none.
@@ -618,6 +660,7 @@ mod tests {
                     reads: Vec::new(),
                     user_code: false,
                     check_actions: Vec::new(),
+                    checks: Vec::new(),
                     auto_cdc: false,
                     connections: Vec::new(),
                 };
