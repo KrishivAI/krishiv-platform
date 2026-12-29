@@ -27,7 +27,8 @@ use crate::{
     checks::{internal, principal, sql_error},
     datasets::{Seen, emptied, held_by_another, release_holds, saw, take_holds, write_datasets},
     deploy::{refused, subject_of, write_sources},
-    lease, measure,
+    lease,
+    measure::{self, Limits},
     pipelines::{Pipelines, Row, by_id},
     run_state::{
         Asked, RunEnd, asked_whole, dataset_at_end, dataset_is_over, dataset_state, every, runs,
@@ -309,7 +310,7 @@ impl Pipelines {
         tx.rollback().await.map_err(store_error)?;
         if let Some(over) = over {
             let subject = subject_of(org, ws, &pipeline);
-            return self.measure(&subject, run.id, over).await;
+            return self.measure(&subject, run.id, over, Limits::PATIENT).await;
         }
         self.step(run, &pipeline).await
     }
@@ -340,6 +341,33 @@ impl Pipelines {
         let pipeline = by_id(&mut tx, run.pipeline).await?;
         tx.rollback().await.map_err(store_error)?;
         self.step(run, &pipeline).await
+    }
+
+    /// Measures the checks of the continuous run `id`, which is over.
+    pub(crate) async fn measure_led(
+        &self,
+        lease: &PipelineLease,
+        id: Uuid,
+        limits: Limits,
+    ) -> Result<(), ApiError> {
+        let (org, ws) = (lease.org.as_uuid(), lease.ws.as_uuid());
+        let mut tx = self.store.workspace(org, ws).await.map_err(store_error)?;
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "{RUN_COLUMNS} WHERE u.id = $1"
+        )))
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(sql_error)?;
+        let Some(over) = Run::of(&row)?.over() else {
+            return Ok(());
+        };
+        let pipeline = by_id(&mut tx, lease.pipeline).await?;
+        tx.rollback().await.map_err(store_error)?;
+        let subject = subject_of(org, ws, &pipeline);
+        // No guard: the counts are stored once, whoever takes them.
+        self.measure(&subject, id, over, limits).await?;
+        Ok(())
     }
 
     /// Does the one step that `run` needs next.

@@ -26,8 +26,33 @@ use crate::{
     seams::{CheckQuery, Subject, Unmeasured},
 };
 
-/// How long after the end of its run a check can still be measured.
-const DEADLINE: Duration = Duration::from_secs(10 * 60);
+/// How long measuring may take.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Limits {
+    /// How long after the end of its run a check can still be measured. After it, what is missing is a timeout.
+    deadline: Duration,
+    /// The longest that all queries of one step may take together.
+    step: Duration,
+}
+
+impl Limits {
+    /// Nothing waits for the counts.
+    pub(crate) const PATIENT: Self = Self {
+        deadline: Duration::from_mins(10),
+        step: Duration::from_mins(10),
+    };
+    /// The supervisor's step has an end of its own, and must store what it has before that.
+    pub(crate) const SUPERVISED: Self = Self {
+        step: Duration::from_secs(45),
+        ..Self::PATIENT
+    };
+    /// The next run of a continuous pipeline begins only after the counts.
+    pub(crate) const BEFORE_RESTART: Self = Self {
+        deadline: Duration::from_mins(2),
+        ..Self::SUPERVISED
+    };
+}
+
 /// The longest one query may take.
 const QUERY: Duration = Duration::from_secs(90);
 /// What the counts are over: every row of the table, not the rows of one run.
@@ -330,6 +355,7 @@ impl Pipelines {
         subject: &Subject,
         update: Uuid,
         over: Progress,
+        limits: Limits,
     ) -> Result<Progress, ApiError> {
         let (org, ws) = (subject.org_id, subject.workspace_id);
         let started = Instant::now();
@@ -347,7 +373,8 @@ impl Pipelines {
         };
         let compute: Option<Uuid> = run.try_get("compute_id").map_err(sql_error)?;
         let age: i64 = run.try_get("age").map_err(sql_error)?;
-        let left = DEADLINE.saturating_sub(Duration::from_secs(u64::try_from(age).unwrap_or(0)));
+        let age = Duration::from_secs(u64::try_from(age).unwrap_or(0));
+        let left = limits.deadline.saturating_sub(age).min(limits.step);
         let mut checks = of_run(&mut tx, update).await?;
         let completed = sqlx::query(
             "SELECT r.dataset_name, t.table_id FROM table_refreshes r LEFT JOIN pipeline_datasets t \

@@ -7,6 +7,9 @@
 //! run starts after a wait that doubles, and after [`MOST_RESTARTS`] in an hour the pipeline is left alone until a
 //! person resumes it. A run whose writer was replaced is never started again by itself.
 //!
+//! The checks of a run that is over are measured before the next one begins, which would write to the same tables. A
+//! pipeline that is not to run any more keeps its supervisor until they are.
+//!
 //! A supervisor drives only runs without a job run, and a job run's task never drives those. A new supervisor goes on
 //! with the run that it finds, under the token that the run has.
 
@@ -27,6 +30,7 @@ use crate::advance::{Ending, Progress, RUN_STALE, end_unstarted, replaced};
 use crate::asks::unclosed;
 use crate::checks::sql_error;
 use crate::lease;
+use crate::measure::Limits;
 use crate::pipelines::Pipelines;
 use crate::runs::event;
 use crate::seams::PipelineLease;
@@ -59,7 +63,7 @@ pub enum Carried {
     Nothing,
     /// A run is to start, but not yet.
     Waiting,
-    /// A run is open.
+    /// A run is open, or one that is over had checks to measure.
     Working,
     /// It failed, with this class, and stays so until a person resumes it.
     GaveUp(String),
@@ -87,7 +91,7 @@ struct Last {
 
 impl Pipelines {
     /// Does the next step for the continuous pipeline of `lease`: ends the run that is no longer wanted, begins the
-    /// one that is, or carries the open one on.
+    /// one that is, or carries the open one on. The checks of a run that is over come before the next run.
     ///
     /// # Errors
     /// The lease is no longer in force, or the database or the engine does not answer.
@@ -109,6 +113,16 @@ impl Pipelines {
         .await
         .map_err(sql_error)?;
         let Some(open) = open else {
+            if let Some(ended) = unmeasured(&mut tx, lease).await? {
+                tx.commit().await.map_err(store_error)?;
+                let limits = if standing.wanted {
+                    Limits::BEFORE_RESTART
+                } else {
+                    Limits::SUPERVISED
+                };
+                self.measure_led(lease, ended, limits).await?;
+                return Ok(Carried::Working);
+            }
             let carried = if standing.wanted {
                 next_run(&mut tx, lease, &standing).await?
             } else {
@@ -154,7 +168,8 @@ impl Pipelines {
         lease::claim(&self.store, place, owner).await
     }
 
-    /// The pipelines that need a supervisor and have none.
+    /// The pipelines that need a supervisor and have none: those that are to run, those with an open run, and those
+    /// with a run that ended within a day and has checks to measure. The day lets the index on `ended_at` find them.
     async fn unled(&self) -> Result<Vec<(Uuid, Uuid, Uuid)>, ApiError> {
         let mut tx = self.store.cross_organization().await.map_err(store_error)?;
         // A restored database starts nothing until an administrator lets it.
@@ -169,7 +184,8 @@ impl Pipelines {
              AND ((p.mode = 'continuous' AND p.engine_state = 'active' AND p.deleted_at IS NULL \
              AND l.failed_class IS NULL) OR EXISTS (SELECT 1 FROM updates u WHERE u.org_id = p.org_id \
              AND u.workspace_id = p.workspace_id AND u.pipeline_id = p.id AND u.job_run_id IS NULL \
-             AND u.ended_at IS NULL)) ORDER BY p.org_id, p.workspace_id, p.id",
+             AND (u.ended_at IS NULL OR (u.checks_state = 'pending' AND u.ended_at > now() - interval '1 day')))) \
+             ORDER BY p.org_id, p.workspace_id, p.id",
         )
         .fetch_all(&mut *tx)
         .await
@@ -210,6 +226,18 @@ async fn standing(tx: &mut TenantTx, lease: &PipelineLease) -> Result<Option<Sta
         owner: pipeline.try_get("owner_principal").map_err(sql_error)?,
         restarts: row.try_get("restarts").map_err(sql_error)?,
     }))
+}
+
+/// The first continuous run of the pipeline that is over and whose checks nobody measured.
+async fn unmeasured(tx: &mut TenantTx, lease: &PipelineLease) -> Result<Option<Uuid>, ApiError> {
+    sqlx::query_scalar(
+        "SELECT id FROM updates WHERE pipeline_id = $1 AND job_run_id IS NULL AND ended_at IS NOT NULL \
+         AND checks_state = 'pending' ORDER BY ended_at, id LIMIT 1",
+    )
+    .bind(lease.pipeline)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(sql_error)
 }
 
 /// Begins the next run of a pipeline that is meant to run and has none open, waits, or gives the pipeline up.
