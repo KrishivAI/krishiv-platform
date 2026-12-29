@@ -18,21 +18,21 @@ pageGates([
   {
     path: "/w/acme/approvals",
     ready: "Requests",
-    controls: ACCESS_REQUESTS_SERVED ? 27 : 26,
+    controls: ACCESS_REQUESTS_SERVED ? 28 : 27,
     overrides: APPROVALS_OVERRIDES,
   },
   {
     path: `/w/acme/approvals/${WAITING_UPDATE}`,
     ready: "update_context_item",
     longReady: "update_context_item",
-    controls: 18,
+    controls: 19,
   },
   ...(ACCESS_REQUESTS_SERVED
     ? [
         {
           path: "/w/acme/access?tab=requests",
           ready: "Access requests",
-          controls: 22,
+          controls: 23,
           overrides: ACCESS_REQUESTS_PAGE,
         },
       ]

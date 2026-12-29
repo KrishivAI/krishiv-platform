@@ -9,21 +9,21 @@ pageGates([
   {
     path: "/w/acme/dashboards",
     ready: "Dashboards",
-    controls: ACCESS_REQUESTS_SERVED ? 22 : 21,
+    controls: ACCESS_REQUESTS_SERVED ? 23 : 22,
     overrides: salesPage(),
   },
   {
     path: SALES_PAGE,
     ready: "Sales",
     longReady: "Sales",
-    controls: ACCESS_REQUESTS_SERVED ? 37 : 36,
+    controls: ACCESS_REQUESTS_SERVED ? 38 : 37,
     overrides: salesPage(),
   },
   {
     path: `${HISTORY_PAGE}&version=5`,
     ready: "Sales",
     longReady: "Sales",
-    controls: ACCESS_REQUESTS_SERVED ? 47 : 46,
+    controls: ACCESS_REQUESTS_SERVED ? 48 : 47,
     part: "#db-history .k-diff >> nth=0",
     overrides: historyPage(),
   },
@@ -31,7 +31,7 @@ pageGates([
     path: `${SALES_PAGE}/edit`,
     ready: "Edit Sales",
     longReady: /Sales/,
-    controls: ACCESS_REQUESTS_SERVED ? 49 : 48,
+    controls: ACCESS_REQUESTS_SERVED ? 50 : 49,
     overrides: editPage(),
   },
 ]);
