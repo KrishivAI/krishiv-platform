@@ -256,6 +256,17 @@ async fn what_was_open_ends_and_the_policies_are_forced_again() -> TestResult {
                 ("bill_reason", "'normal'"),
             ],
         ),
+        (
+            "git_operations",
+            &[
+                ("id", "$id"),
+                ("copy_id", "$id"),
+                ("kind", "'pull'"),
+                ("state", "'running'"),
+                ("lease_until", later),
+                ("started_at", old),
+            ],
+        ),
     ];
     for (table, values) in seeds {
         let row: Vec<_> = ws.iter().chain(values.iter()).copied().collect();
@@ -271,11 +282,11 @@ async fn what_was_open_ends_and_the_policies_are_forced_again() -> TestResult {
     assert_eq!(
         text(&mut admin, "SELECT concat_ws(' ', r.state, r.ended_at = e.restored_to, a.state, a.error_class, \
              o.state, o.error ->> 'code', s.state, s.error_class, c.desired_state, m.state, \
-             i.stopped_at = e.restored_to, b.state, b.ended_at = e.restored_to, h.state, h.end_reason, \
-             h.ended_at = e.restored_to) \
+             i.stopped_at = e.restored_to, b.state, b.ended_at = e.restored_to, g.state, g.error ->> 'code', g.put_back_pending, \
+             g.ended_at = e.restored_to, h.state, h.end_reason, h.ended_at = e.restored_to) \
              FROM restore_epoch e, runs r, task_attempts a, operations o, console_statements s, computes c, \
-             compute_members m, compute_intervals i, backfills b, result_shares h").await?,
-        "cancelled t cancelled KRISHIV_RESTORED failed conflict failed KRISHIV_RESTORED stopped stopped t stopped t ended restored t"
+             compute_members m, compute_intervals i, backfills b, git_operations g, result_shares h").await?,
+        "cancelled t cancelled KRISHIV_RESTORED failed conflict failed KRISHIV_RESTORED stopped stopped t stopped t failed KRISHIV_RESTORED t t ended restored t"
     );
     assert_eq!(unforced(&mut admin).await?, Vec::<String>::new());
     Ok(())

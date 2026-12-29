@@ -55,6 +55,7 @@ mod clients;
 mod compute;
 mod connections;
 mod files;
+mod git;
 mod governance;
 mod jobs;
 mod lineage;
@@ -72,6 +73,7 @@ mod webhooks;
 const ROWS: &[&[(&str, &str)]] = &[
     notebooks::ROWS,
     compute::ROWS,
+    git::ROWS,
     alerts::ROWS,
     webhooks::ROWS,
     jobs::ROWS,

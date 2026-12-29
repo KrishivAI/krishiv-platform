@@ -155,6 +155,9 @@ impl Started {
                 &self.store,
             ))
             .chain(krishiv_platform_catalog::maintenance::planner::maintenance_work(&self.store))
+            .chain(krishiv_platform_git::housekeeping::git_work(
+                self.store.clone(),
+            ))
             // The statements' housekeeping asks the members with the statement routes' engine (HQ1-2b).
             .chain(statements_work(Arc::new(EngineReattach::new(self.engine))))
             .chain([
