@@ -15,15 +15,15 @@ test.describe("a part whose code does not load", () => {
       },
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/tbl_order": { json: OBJECT_ORDER },
     });
-    await expect(tab(page, "Permissions")).toBeVisible();
+    await expect(tab(page, "Access")).toBeVisible();
     chunks.failing = true;
-    await tab(page, "Permissions").click();
+    await tab(page, "Access").click();
     await expect(shownPart(page).getByRole("heading", NOT_LOADED)).toBeVisible();
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("order");
     expect(chunks.refused).toBeGreaterThan(0);
     chunks.failing = false;
     await shownPart(page).getByRole("button", { name: "Reload" }).click();
-    await expect(tab(page, "Permissions")).toBeVisible();
+    await expect(tab(page, "Access")).toBeVisible();
     await expect(page.getByRole("heading", NOT_LOADED)).toHaveCount(0);
   });
 });

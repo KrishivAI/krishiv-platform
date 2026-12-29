@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The parts of the start that wait for nothing: the sign-in state, the public routes and the console.
+//! The parts of the start that wait for nothing: the sign-in state, the order of the public mounts and the console.
+//! Each feature's mounts are in [`super::features`].
 //!
 //! They are plain functions, called in this order by the start: what each one builds and moves is on its own stack
 //! frame, gone when it returns, and not on the frame of the start's future, which lies under every call it makes.
@@ -8,7 +9,6 @@
 use std::sync::Arc;
 
 use axum::Router;
-use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_api::access::AccessCheck;
 use krishiv_platform_api::console::Console;
 use krishiv_platform_api::denials::Denials;
@@ -16,64 +16,43 @@ use krishiv_platform_api::emit::Events;
 use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::limits::RequestLimits;
 use krishiv_platform_api::operation_routes::{Operations, mount_operations};
-use krishiv_platform_api::system_health::{SystemHealth, mount_system_health};
-use krishiv_platform_api::{ApiRouter, FrameConfig, Listener, Metrics, Protocol, RouteTable};
-use krishiv_platform_catalog::api::branch_routes::mount_branches;
-use krishiv_platform_catalog::api::browse::{BrowseRoutes, mount_browse};
-use krishiv_platform_catalog::api::trash_routes::mount_trash;
-use krishiv_platform_catalog::connections::Connections;
-use krishiv_platform_catalog::connections::routes::mount_connections;
-use krishiv_platform_catalog::context::ContextItems;
-use krishiv_platform_catalog::context::routes::mount_context;
+use krishiv_platform_api::{ApiRouter, FrameConfig, Listener, Protocol, RouteTable};
+use krishiv_platform_catalog::api::browse::BrowseRoutes;
 use krishiv_platform_catalog::iceberg::routes::{
     BODY_LIMIT as ICEBERG_BODY_LIMIT, DEADLINE as ICEBERG_DEADLINE, IcebergState,
     ROOT as ICEBERG_ROOT, frame_error,
 };
-use krishiv_platform_catalog::location::Location;
-use krishiv_platform_catalog::proposals::routes::{Proposals, mount_proposals};
-use krishiv_platform_catalog::samples::route::{Samples, mount_samples};
-use krishiv_platform_catalog::storage::Storage;
-use krishiv_platform_catalog::storage::credentials::mount_storage_credentials;
-use krishiv_platform_catalog::storage::locations::mount_external_locations;
+use krishiv_platform_catalog::samples::route::Samples;
 use krishiv_platform_catalog::trash::FolderPurge;
-use krishiv_platform_computes::compute_api::ComputeApi;
+use krishiv_platform_computes::admission::Admission;
+use krishiv_platform_computes::compute_api::{ComputeApi, ComputeRules};
 use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::compute_token::SignerSlot as TokenSignerSlot;
 use krishiv_platform_identity::credential::passkey::Party;
 use krishiv_platform_identity::exchange_keys::OutboundExchangeKeys;
 use krishiv_platform_identity::oidc_client::OutboundOidcClient;
 use krishiv_platform_identity::routes::AuthApi;
-use krishiv_platform_jobs::jobs::Jobs;
-use krishiv_platform_jobs::logs::{FollowLimits, RunLogs};
-use krishiv_platform_jobs::task_log::LogStore;
-use krishiv_platform_projects::room::Limits;
-use krishiv_platform_projects::routes::{Projects, mount_projects};
+use krishiv_platform_records::serve::{IngestCounters, IngestService};
 use krishiv_platform_store::Store;
 use krishiv_platform_store::queue::housekeeping::Work;
 use krishiv_platform_types::clock::Clock;
 
+use super::features::{access, catalog, computes, health, identity, records, webhooks};
 use super::listeners::browser_origin;
-use super::routes::{frame_routes, identity_routes};
+use super::routes::frame_routes;
 use super::storage::StorageHealth;
-use super::{
-    AUTHORITY_DIR, CONSOLE_FILES, RELEASE, ServeConfig, ServeError, log, rp_id, sign_in_host,
-};
-use crate::access_mount::access_routes;
-use crate::backup::{health::BackupPart, routes as backup_routes};
-use crate::computes_mount::SetupComputes;
-use crate::connection_access::ConnectionGrants;
+use super::{CONSOLE_FILES, ServeConfig, ServeError, log, rp_id, sign_in_host};
+use crate::compute_loop::Computes;
+use crate::computes_mount::{self, SetupComputes};
 use crate::ext::Extensions;
 use crate::folder_purge::{FolderPurges, TemporaryFiles};
 use crate::install_authority::InstallAuthority;
-use crate::job_grants::HeldOnJobs;
-use crate::managed::{STORAGE_ROOT, StorageRoot};
+use crate::managed::StorageRoot;
 use crate::mounts::{self, PublicState};
 use crate::statement_access::DecisionStatements;
-use crate::storage_access::StorageGrants;
-use crate::system_health::{CollectorPart, DatabasePart, DiskPart, KeptRoot, SigningKeyPart};
+use crate::system_health::KeptRoot;
 use crate::volume_access::PublicCheck;
 use crate::volume_files::VolumeStore;
-use crate::{flag_routes, webhook_routes};
 
 /// The sign-in routes' state, over the install's `computes` and `signer`.
 pub(super) fn auth_api(
@@ -113,6 +92,7 @@ pub(super) fn auth_api(
             .chain(krishiv_platform_pipelines::OWNED_KINDS)
             .copied(),
     );
+    let auth = crate::catalog_wiring::wire(auth);
     // The passkey relying party is the console's host (WebAuthn's RP id, no port) at the console's origin. A console
     // address WebAuthn refuses (an IP address) leaves the passkey routes answering `503`; the rest still serves.
     let auth = match Party::new(&rp_id(&config.console_url), &config.console_url, "Krishiv") {
@@ -161,38 +141,34 @@ pub(super) fn api_routes(
         // Before the mounts: only what is mounted after it is recorded.
         .events(events);
     let router = frame_routes(router, store, limits)?;
-    let router = identity_routes(router)?;
-    let router = access_routes(router, store, Arc::clone(&access))?;
-    let router = ext.tenancy.mount(router, store)?;
-    let router = krishiv_platform_computes::statement_api::mount(router)?;
-    // The compute routes (CM-T11) over the role decision and the install's rules (see `computes_mount`).
-    let router = krishiv_platform_computes::compute_api::mount(router)?;
+    let router = identity::mount(router)?;
+    let router = access::mount(router, store, Arc::clone(&access), ext)?;
+    let router = computes::mount(router)?;
     Ok((router, access))
 }
 
-/// Mounts the jobs', their runs' and the projects' routes; the run logs are also the job loops'.
-pub(super) fn job_routes(
+/// The computes' rules under the configured engines and admission limits. Out of line, like [`records_ingest`]: what
+/// it holds would otherwise widen the start future's stack frame.
+#[inline(never)]
+pub(super) fn compute_rules(
+    backend: &str,
+    computes: Option<&Computes>,
+    admission: Admission,
+) -> Result<ComputeRules, ServeError> {
+    let engines = computes.map(Computes::engines).transpose()?;
+    computes_mount::install_rules(backend, engines, admission)
+        .map_err(|e| ServeError::Config(format!("the computes' idle maximum: {e}")))
+}
+
+/// The records ingest and its report route on `router`.
+#[inline(never)]
+pub(super) fn records_ingest(
     router: ApiRouter<PublicState>,
     store: &Store,
-    metrics: &Arc<Metrics>,
-    task_logs: Option<Arc<dyn LogStore>>,
-) -> Result<(ApiRouter<PublicState>, RunLogs), ServeError> {
-    let jobs = Jobs::new(
-        store.clone(),
-        Arc::new(RoleCheck::new(store.clone())),
-        Arc::clone(metrics),
-    )
-    .with_volumes(Arc::new(crate::JobVolumes::new(store.clone())))
-    .with_grants(Arc::new(HeldOnJobs(store.clone())));
-    let run_logs = RunLogs::new(jobs.clone(), task_logs, FollowLimits::default());
-    let router = krishiv_platform_jobs::mount(router, &jobs, &run_logs)?;
-    // Project deployments. No module brings a kind of object yet, so a plan that declares a resource is refused.
-    let projects = Projects::new(
-        store.clone(),
-        Arc::new(RoleCheck::new(store.clone())),
-        Limits::default(),
-    );
-    Ok((mount_projects(router, &projects)?, run_logs))
+    records: Arc<IngestCounters>,
+) -> Result<(ApiRouter<PublicState>, IngestService), ServeError> {
+    let ingest = IngestService::new(store.clone(), records);
+    Ok((records::mount_ingest(router, &ingest)?, ingest))
 }
 
 /// What [`folder_purges`] prepares: the removal of purged folders and of the storage root's temporary files.
@@ -226,7 +202,8 @@ pub(super) fn folder_purges(
     (purge_files, temporary_files)
 }
 
-/// Mounts the samples, the install's health, the backups, the trash and the catalog's browse routes.
+/// Mounts the samples, the install's health, the organization's overview, the backups, the trash and the catalog's
+/// browse routes.
 pub(super) fn catalog_routes(
     router: ApiRouter<PublicState>,
     config: &ServeConfig,
@@ -236,66 +213,9 @@ pub(super) fn catalog_routes(
     samples: &Samples,
     browse: &BrowseRoutes,
 ) -> Result<ApiRouter<PublicState>, ServeError> {
-    let router = mount_samples(router, samples)?;
-    // The install's health (OP-1 piece 4), for the organization's admins; mounted here only (self-hosted).
-    let disk_folders = storage
-        .kept_root
-        .as_ref()
-        .map(|r: &KeptRoot| (r.folder().to_owned(), STORAGE_ROOT))
-        .into_iter()
-        .chain(config.authority_dir.clone().map(|d| (d, AUTHORITY_DIR)));
-    let system_health = SystemHealth::new(env!("CARGO_PKG_VERSION"), &RELEASE.to_string())
-        .part(Arc::new(DatabasePart::new(store.clone(), RELEASE)))
-        .part(Arc::new(storage.part))
-        .part(Arc::new(SigningKeyPart::new(authority.cloned())))
-        .part(Arc::new(CollectorPart))
-        .part(Arc::new(DiskPart::new(disk_folders)))
-        .part(Arc::new(BackupPart::new(store.clone())));
-    let router = mount_system_health(router, &system_health)?;
-    let has_store = config.object_store.is_some();
-    let backups = backup_routes::Backups::new(store.clone(), &config.backup, has_store);
-    let router = backup_routes::mount(router, &backups)?;
-    let router = mount_trash(router, &crate::trash::trash_routes(store.clone()))?;
-    Ok(mount_browse(router, browse)?)
-}
-
-/// Mounts the branches', the context items' and the proposals' routes; the MCP tools read the same context items.
-pub(super) fn proposal_routes(
-    router: ApiRouter<PublicState>,
-    store: &Store,
-    iceberg_state: &IcebergState,
-) -> Result<(ApiRouter<PublicState>, ContextItems), ServeError> {
-    let router = mount_branches(router, &crate::trash::branch_routes(store.clone()))?;
-    // What the workspace wrote about its tables: the routes, and the MCP tools that read the same items.
-    let context = ContextItems::new(
-        iceberg_state.clone(),
-        Arc::new(RoleCheck::new(store.clone())),
-    );
-    let router = mount_context(router, &context)?;
-    // The inbox of what agents proposed.
-    let proposals = Proposals::new(store.clone(), Arc::new(RoleCheck::new(store.clone())));
-    Ok((mount_proposals(router, &proposals)?, context))
-}
-
-/// Mounts the connections', the storage credentials' and the external locations' routes.
-pub(super) fn connection_routes(
-    router: ApiRouter<PublicState>,
-    config: &ServeConfig,
-    store: &Store,
-) -> Result<ApiRouter<PublicState>, ServeError> {
-    let connections = Connections::new(store.clone(), Arc::new(ConnectionGrants));
-    let router = mount_connections(router, &connections)?;
-    // An external location never lies in the platform's own bucket. The storage folder needs no such check: a location
-    // is on S3, and the folder is not.
-    let lake = config
-        .object_store
-        .as_ref()
-        .map(|o| Location::parse(&format!("s3://{}", o.bucket)))
-        .transpose()
-        .map_err(|e| ServeError::Config(format!("{}: {e}", crate::object_store::BUCKET)))?;
-    let storage = Storage::new(store.clone(), Arc::new(StorageGrants), lake);
-    let router = mount_storage_credentials(router, &storage)?;
-    Ok(mount_external_locations(router, &storage)?)
+    let router = catalog::mount_sample_routes(router, samples)?;
+    let router = health::mount(router, config, store, storage, authority)?;
+    catalog::mount_pages(router, store, browse)
 }
 
 /// Mounts the last routes and the Iceberg protocol root, and ends the public router.
@@ -315,9 +235,7 @@ pub(super) fn finished_api(
     )
     .deadline(ICEBERG_DEADLINE)
     .body_limit(ICEBERG_BODY_LIMIT);
-    // The webhook routes (`api.md` section 8a). No secrets store yet, so a create answers `503`.
-    let router = webhook_routes::mount(router)?;
-    let router = flag_routes::mount(router)?;
+    let router = webhooks::mount(router)?;
     Ok(mount_operations(router, operations)?
         .protocol(iceberg)?
         .finish(public_state, frame)?)

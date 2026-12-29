@@ -21,6 +21,13 @@
   const time = (iso: string | null | undefined) => (iso ? startedText(iso, now, loc) : m.noValue());
 
   let copied = $state(false);
+  /** A for_each task's list, or the task value it is read from. */
+  function itemsText(items: unknown): string {
+    if (Array.isArray(items)) return items.join(", ");
+    const { task, value } = items as { task: string; value: string };
+    return `${task}: ${value}`;
+  }
+
   async function copy(text: string) {
     copied = false;
     await navigator.clipboard.writeText(text).then(
@@ -59,6 +66,9 @@
               {#if t.kind === "python" && t.file}<span class="jb-quiet">{t.file}</span>{/if}
               {#if t.kind === "condition" && t.expression}<span class="jb-quiet mono">{t.expression}</span>{/if}
               {#if t.kind === "run_job" && t.job}<span class="jb-quiet mono">{t.job}</span>{/if}
+              {#if t.kind === "for_each" && t.items}
+                <span class="jb-quiet mono">{itemsText(t.items)}</span>
+              {/if}
               {#if t.kind === "sql"}
                 <span class="jb-quiet">{m.statementsLine({ count: t.statements?.length ?? 0 })}</span>
               {/if}
@@ -70,9 +80,13 @@
                   ? m.kindPython()
                   : t.kind === "condition"
                     ? m.kindCondition()
-                    : t.kind === "run_job"
-                      ? m.kindRunJob()
-                      : t.kind}
+                    : t.kind === "ingest"
+                      ? m.kindIngest()
+                      : t.kind === "run_job"
+                        ? m.kindRunJob()
+                        : t.kind === "for_each"
+                          ? m.kindForEach()
+                          : t.kind}
             </td>
             <td data-label={m.colAfter()}>
               {t.after?.length

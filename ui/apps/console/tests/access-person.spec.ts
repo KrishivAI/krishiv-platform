@@ -6,7 +6,17 @@
 // not a workspace admin.
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
-import { AUDIT_OVERRIDES, CAPABILITIES, GRANTS, ME, NOW, stubApi, WS_MEMBERS, type Overrides } from "./stubs";
+import {
+  AUDIT_OVERRIDES,
+  CAPABILITIES,
+  GRANTS,
+  ME,
+  NOW,
+  stubApi,
+  THROUGH_TEAM,
+  WS_MEMBERS,
+  type Overrides,
+} from "./stubs";
 import { AUDIT_FIRST } from "./stubs-audit";
 import { fitsEverywhere } from "./widths";
 
@@ -124,11 +134,25 @@ test("a team has no Activity, and its role is shown", async ({ page }) => {
   await expect(tabs(page, "data-eng").getByRole("link")).toHaveText(["Can reach"]);
 });
 
+test("a person in only through a group has a page: the role says which group, and there is no Remove", async ({
+  page,
+}) => {
+  await open(page, THROUGH_TEAM.id, "", {
+    [`GET ${WS}/members`]: { json: { items: [...WS_MEMBERS.items, THROUGH_TEAM] } },
+  });
+  const main = page.getByRole("main");
+  await expect(main).toContainText("Operator, through data-eng");
+  await page.getByRole("button", { name: "More actions: Priya Shah" }).click();
+  await expect(page.getByRole("menuitem")).toHaveText(["Open the account"]);
+  await page.keyboard.press("Escape");
+  await fitsEverywhere(page, main);
+});
+
 test("removing the person goes back to the list; a refusal stays and says so", async ({ page }) => {
   const path = `${WS}/members/${id("Lena Fischer")}`;
   const remove = async () => {
     await page.getByRole("button", { name: "More actions: Lena Fischer" }).click();
-    await page.getByRole("menuitem", { name: "Remove from acme" }).click();
+    await page.getByRole("menuitem", { name: "Remove from this workspace" }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
   };
   await open(page, id("Lena Fischer"), "", { [`DELETE ${path}`]: { status: 409, json: ERROR("conflict") } });
@@ -143,7 +167,7 @@ test("removing the person goes back to the list; a refusal stays and says so", a
 
 test("not found: a principal that is not a member, and a caller who is not a workspace admin", async ({ page }) => {
   await open(page, "usr_nobody");
-  await expect(page.getByText("There is no such member in acme.")).toBeVisible();
+  await expect(page.getByText("There is no such member in this workspace.")).toBeVisible();
   await page.unrouteAll();
   const stubs = await open(page, id("Asha Rao"), "", {
     [`GET ${WS}/me/capabilities`]: {

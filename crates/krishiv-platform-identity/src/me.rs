@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! The caller's own (section 6a rules 1a and 2 and the device-request row): the caller and their preferences,
-//! tokens, sessions, credentials and enrolling a second step, and the device page's requests.
+//! tokens, sessions, notices, credentials and enrolling a second step, and the device page's requests.
 
 use krishiv_platform_api::openapi::{Answer, Doc, page_of, schema};
 use krishiv_platform_api::{Audit, Method, RouteEntry, VersionField};
@@ -153,6 +153,32 @@ pub struct Session {
     /// When it ends (RFC 3339).
     #[schema(format = DateTime)]
     pub expires_at: String,
+}
+
+/// A notice: a change that concerns the caller (`api.md` section 3).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct Notice {
+    /// Its id.
+    pub id: krishiv_platform_types::NoticeId,
+    /// What it reports: `share.received`, `credential.enrolled`, `access_request.received`,
+    /// `access_request.approved` or `access_request.declined`. A later version adds kinds; a client shows one it
+    /// does not know in a general form.
+    pub kind: String,
+    /// The workspace of what it reports; absent for the caller's own account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub workspace: Option<krishiv_platform_types::WorkspaceId>,
+    /// The kind of thing it is about (`table`, `credential`, `access_request`).
+    pub subject_kind: String,
+    /// Its id, as its own routes take it. The thing can be gone, or no longer the caller's to see.
+    pub subject_id: String,
+    /// When the change was made (RFC 3339).
+    #[schema(format = DateTime)]
+    pub created_at: String,
+    /// When the caller dismissed it (RFC 3339); absent: not yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false, format = DateTime)]
+    pub dismissed_at: Option<String>,
 }
 
 /// The kinds of credential (`credentials.kind`).
@@ -367,6 +393,37 @@ pub static SESSION_DELETE: RouteEntry = RouteEntry::new(
     summary: "Ends one of the caller's sessions.",
     request: None,
     answers: &[Answer::empty(204, "Ended.")],
+});
+
+/// `GET /api/v1/me/notices`.
+pub static NOTICES: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/me/notices",
+    SELF,
+    Audit::ReadNotRecorded,
+)
+.phase(1)
+.lists(&["created_at", "id"])
+.doc(Doc {
+    operation_id: "list_my_notices",
+    summary: "The caller's notices, newest first. One is kept 90 days, or 30 days after it is dismissed.",
+    request: None,
+    answers: &[Answer::json(200, "One page.", page_of::<Notice>)],
+});
+
+/// `POST /api/v1/me/notices/{notice}:dismiss`.
+pub static NOTICE_DISMISS: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/me/notices/{notice}:dismiss",
+    SELF,
+    Audit::Action("notice.dismiss"),
+)
+.phase(1)
+.doc(Doc {
+    operation_id: "dismiss_my_notice",
+    summary: "Marks one of the caller's notices dismissed; a repeat changes nothing.",
+    request: None,
+    answers: &[Answer::empty(204, "Dismissed.")],
 });
 
 /// `POST /api/v1/me/sessions:revoke-all`.
@@ -663,7 +720,7 @@ pub static CLIENT_DECIDE: RouteEntry = RouteEntry::new(
 });
 
 /// The caller's own entries.
-pub(crate) fn entries() -> [&'static RouteEntry; 23] {
+pub(crate) fn entries() -> [&'static RouteEntry; 25] {
     [
         &ME,
         &ME_UPDATE,
@@ -674,6 +731,8 @@ pub(crate) fn entries() -> [&'static RouteEntry; 23] {
         &SESSIONS,
         &SESSION_DELETE,
         &SESSIONS_REVOKE_ALL,
+        &NOTICES,
+        &NOTICE_DISMISS,
         &CREDENTIALS,
         &PASSWORD_CHANGE,
         &RECOVERY_REGENERATE,

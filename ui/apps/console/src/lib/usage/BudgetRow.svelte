@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- One budget as a row group of the table on the Budgets page: what it counts, what it used, its forecast and its
-     state, its alerts in a second row on request, with a menu to edit or delete it for who may change it. Each row reads
-     its own status, so a slow or failed one leaves the others alone. -->
+     state, with a menu to edit or delete it for who may change it. More rows say what it stops while it stops queries,
+     and show its alerts on request. Each budget reads its own status, so a slow or failed one leaves the others alone. -->
 <script lang="ts">
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { tick } from "svelte";
@@ -12,6 +12,7 @@
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import BudgetForm from "./BudgetForm.svelte";
   import {
@@ -23,6 +24,7 @@
     percentOf,
     refusal,
     scopeText,
+    spentText,
     standing,
   } from "./budgets.ts";
   import { usageKeys } from "./keys.ts";
@@ -41,6 +43,9 @@
   // A budget's month and its days are in UTC, whatever the reader's time zone.
   const day = $derived(new Intl.DateTimeFormat(locale(), { timeZone: "UTC", dateStyle: "medium" }));
   const month = $derived(new Intl.DateTimeFormat(locale(), { timeZone: "UTC", month: "long", year: "numeric" }));
+  const time = $derived(
+    new Intl.DateTimeFormat(locale(), { timeZone: "UTC", dateStyle: "medium", timeStyle: "short" }),
+  );
   const monthOf = (of: string) => month.format(new Date(`${of}-01T00:00:00Z`));
   // The column says "this month": a status of another month (read before midnight UTC of its last day, say) names it.
   const thisMonth = () => new Date().toISOString().slice(0, 7);
@@ -103,6 +108,7 @@
         </span>
         {#if b.scope_state === "deleted"}<span class="bu-quiet">{m.deletedScopeNote()}</span>{/if}
         {#if b.scope_state === "not_declared"}<span class="bu-quiet">{m.undeclaredNote()}</span>{/if}
+        {#if b.on_exceeded === "cancel_queries"}<span class="bu-quiet">{m.stopsNote()}</span>{/if}
       </td>
       {#if status.isPending}
         <td class="bu-wait" colspan="3"><Loading lines={1} /></td>
@@ -138,7 +144,10 @@
                 <span>{m.percent({ n: nf.format(percent) })}</span>
               </span>
               <span class="bu-quiet">
-                {m.spentOf({ spent: nf.format(s.spent), amount: amountText(b.amount, b.unit, nf) })}
+                {m.spentOf({
+                  spent: s.spent > 0 ? nf.format(s.spent) : spentText(0, b.unit, nf),
+                  amount: amountText(b.amount, b.unit, nf),
+                })}
               </span>
             {/if}
             {#if s.month !== thisMonth()}<span class="bu-quiet">{monthOf(s.month)}</span>{/if}
@@ -228,6 +237,27 @@
           {:else}
             <ErrorState error={remove.error} title={m.deleteFailed()} />
           {/if}
+        </td>
+      </tr>
+    {/if}
+    {#if status.data?.stopping_since}
+      {@const s = status.data}
+      <tr>
+        <td class="bu-wait" colspan={columns}>
+          <div class="k-callout k-callout--warn">
+            <Icon name="warn" />
+            <div>
+              <p>{m.stoppingSince({ time: time.format(new Date(status.data.stopping_since)) })}</p>
+              {#if s.cancelled > 0}<p>{m.stoppedCount({ n: nf.format(s.cancelled) })}</p>{/if}
+              {#if s.last_cancel_at}<p>{m.stoppedLast({ time: time.format(new Date(s.last_cancel_at)) })}</p>{/if}
+              {#if s.failed > 0}<p>{m.stopFailed({ n: nf.format(s.failed) })}</p>{/if}
+              {#if s.not_cancellable > 0}<p>{m.stopLoads({ n: nf.format(s.not_cancellable) })}</p>{/if}
+              {#if s.without_statement > 0}<p>{m.stopUnknown({ n: nf.format(s.without_statement) })}</p>{/if}
+              {#if s.no_progress.length > 0}
+                <p>{m.stopNoProgress({ computes: list.format(s.no_progress) })}</p>
+              {/if}
+            </div>
+          </div>
         </td>
       </tr>
     {/if}

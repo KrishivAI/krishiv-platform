@@ -15,7 +15,9 @@ use std::time::{Duration, SystemTime};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use krishiv_platform_api::internal::{InternalClaims, TokenKind};
-use krishiv_platform_api::workspace_token::{JobAttempt, SandboxRun, Subject};
+use krishiv_platform_api::workspace_token::{
+    GatewayClaims, GatewayPrincipal, JobAttempt, SandboxRun, Subject,
+};
 use krishiv_platform_identity::authority::AuthorityError;
 use krishiv_platform_identity::signer::rotate::{
     KeyRotation, KeyStep, OVERLAP, PUBLISH_AHEAD, ROTATE_AFTER,
@@ -246,6 +248,33 @@ fn the_compute_token_carries_its_claims_and_no_other() -> TestResult {
 
 /// The page's statement token: that compute's own audience and claim, ten minutes, nothing of a sandbox.
 #[test]
+fn a_gateway_token_lives_as_long_as_asked_and_at_most_fifteen_minutes() -> TestResult {
+    let dir = Dir::new()?;
+    let now = SystemTime::now();
+    let (signer, _) = Signer::load_or_create(&dir.0, now)?;
+    let workspace = WorkspaceId::from_uuid(Uuid::new_v4());
+    let subject = Subject {
+        org_id: Uuid::new_v4(),
+        workspace_id: workspace,
+        principal_id: Uuid::new_v4(),
+    };
+    let claims = GatewayClaims::new(subject, GatewayPrincipal::Person, None, None);
+    for (asked, want) in [(60, 60), (60 * 60, 15 * 60)] {
+        let minted = signer.gateway_token(&claims, Duration::from_secs(asked), now)?;
+        let claims = checked(&signer, minted.token.expose())?;
+        let iat = claims["iat"].as_u64().ok_or("iat")?;
+        assert_eq!(claims["exp"], json!(iat + want));
+        assert_eq!(claims["iss"], json!("platform"));
+        assert_eq!(
+            claims["aud"],
+            json!(format!("krishiv:ws:{workspace}:gateway"))
+        );
+        assert_eq!(minted.expires_at.as_second(), i64::try_from(iat + want)?);
+    }
+    Ok(())
+}
+
+#[test]
 fn the_statement_token_has_its_computes_audience_and_ten_minutes() -> TestResult {
     let dir = Dir::new()?;
     let now = SystemTime::now();
@@ -305,7 +334,8 @@ fn a_notebook_ticket_is_signed_for_the_relay_alone_and_is_no_internal_token() ->
         person_id: Uuid::new_v4(),
         org_id: Uuid::new_v4(),
         workspace_id: Uuid::new_v4(),
-        file_id: Uuid::new_v4(),
+        file_id: Some(Uuid::new_v4()),
+        git_copy_id: None,
         right: "run",
         kernel_id: Some(kernel),
         generation: None,

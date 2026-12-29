@@ -221,6 +221,7 @@ impl Work<'_> {
             request_hash,
             may_write: self.mode == SessionMode::Load(LoadStep::Append),
             created_at: api.clock.now(),
+            query_tag: None,
         };
         match statements::insert(&api.store, &self.owner, &new).await {
             Ok(Inserted::New) => {}

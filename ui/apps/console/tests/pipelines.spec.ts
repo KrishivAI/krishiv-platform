@@ -122,13 +122,18 @@ test.describe("the list", () => {
 
 test.describe("a pipeline", () => {
   test("shows its facts and the version that runs", async ({ page }) => {
-    await open(page, PAGE);
+    await open(page, `${PAGE}?tab=versions`);
     await expect(page.getByRole("heading", { level: 1, name: "orders_daily" })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Edit", exact: true })).toHaveAttribute("href", EDIT);
     const main = page.getByRole("main");
     await expect(main.getByText("Deployed version")).toBeVisible();
     await expect(main.getByText("Deployed", { exact: true })).toBeVisible();
     await expect(main.getByText("Replaced", { exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Versions", exact: true })).toHaveAttribute("aria-current", "page");
+    await main
+      .getByRole("button", { name: /^More actions/ })
+      .first()
+      .click();
+    await expect(page.getByRole("menuitem", { name: "Edit", exact: true })).toHaveAttribute("href", EDIT);
   });
 
   test("a version shows its files, and what changed since the one before", async ({ page }) => {
@@ -166,6 +171,7 @@ test.describe("a pipeline", () => {
     await open(page, `${LIST}/pl_devices`);
     await expect(page.getByText("Managed by a project")).toBeVisible();
     await expect(page.getByRole("link", { name: "Open editor" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Run", exact: true })).toBeVisible();
     await expect(page.getByRole("link", { name: "Edit", exact: true })).toHaveCount(0);
     await expect(page.getByText("prj_devices")).toBeVisible();
   });
@@ -185,7 +191,7 @@ test.describe("a pipeline", () => {
     expect(sent?.request.headers()["if-match"]).toBe('"7"');
   });
 
-  test("a deleted pipeline offers Restore in place of Edit", async ({ page }) => {
+  test("a deleted pipeline offers Restore in place of Run", async ({ page }) => {
     const stubs = await open(page, PAGE, {
       [`DELETE ${ONE}`]: { status: 204 },
       [`GET ${ONE}`]: [{ json: ORDERS }, { json: { ...ORDERS, deleted_at: NOW } }],
@@ -200,12 +206,16 @@ test.describe("a pipeline", () => {
     await expect(dialog).toContainText("Its tables and their data stay");
     await dialog.getByRole("button", { name: /^Delete/ }).click();
     await expect(page.getByRole("button", { name: "Restore" })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Edit", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Run", exact: true })).toHaveCount(0);
     expect(stubs.sent.filter((s) => s.method === "DELETE")).toHaveLength(1);
   });
 
   for (const [what, path] of [
-    ["the versions", PAGE],
+    ["the graph", PAGE],
+    ["a dataset", `${PAGE}?dataset=main.sales.orders_by_day`],
+    ["the runs", `${PAGE}?tab=runs`],
+    ["the schedule", `${PAGE}?tab=schedule`],
+    ["the versions", `${PAGE}?tab=versions`],
     ["a version", `${PAGE}?version=3`],
     ["the settings", `${PAGE}?tab=settings`],
     ["a managed one", `${LIST}/pl_devices`],
@@ -213,7 +223,8 @@ test.describe("a pipeline", () => {
     test(`${what}: fits every size`, async ({ page }) => {
       await open(page, path);
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-      await fitsEverywhere(page, page.getByRole("main"));
+      // The panel of a dataset lies over the page below 1600 px, so it is measured by itself.
+      await fitsEverywhere(page, page.getByRole(path.includes("dataset=") ? "dialog" : "main"));
     });
   }
 });

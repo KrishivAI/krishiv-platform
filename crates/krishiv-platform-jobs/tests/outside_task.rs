@@ -370,7 +370,7 @@ async fn a_refusal_fails_the_task_though_every_later_look_is_refused_too() -> Te
     let script =
         Script::stopping_after(vec![Ok(Look::Going), Err(ErrorCode::Conflict)], usize::MAX);
     follow(&runner(&db, COPY, &script), &claim_one(&db).await?).await?;
-    let class = krishiv_platform_jobs::python_task::TASK_FAILED;
+    let class = krishiv_platform_jobs::sandbox_task::TASK_FAILED;
     assert_eq!(
         texts(&db, w, ATTEMPT).await?,
         [format!("failed {class} The task's work was refused.")]

@@ -200,7 +200,7 @@ impl Read {
             };
         }
         if tool == "describe_table" {
-            // No sample rows are read yet, so the number is only checked.
+            // The server reads the rows themselves, as a statement; here the number is only checked.
             if uint_arg(args, "sample_rows")?.is_some_and(|n| n > MAX_SAMPLE_ROWS) {
                 return Err(format!("`sample_rows` is at most {MAX_SAMPLE_ROWS}"));
             }
@@ -309,6 +309,7 @@ impl ReadRequest {
             max_bytes: None,
             max_seconds: None,
             allow_heavy: false,
+            form: None,
         }
     }
 }

@@ -2,7 +2,17 @@
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
 import { ApiError } from "#lib/api/client.ts";
-import { idleChoices, idleWord, isHttps, losesAdmins, methodWord, outcomeWord, parse, textOf } from "./model.ts";
+import {
+  idleChoices,
+  idleWord,
+  isHttps,
+  losesAdmins,
+  methodWord,
+  outcomeWord,
+  parse,
+  stepWord,
+  textOf,
+} from "./model.ts";
 
 describe("sign-in settings", () => {
   it("reads a number inside its range, and nothing else", () => {
@@ -15,6 +25,20 @@ describe("sign-in settings", () => {
     expect(textOf(720)).toBe("720");
     expect(textOf(null)).toBe("");
     expect(methodWord("ldap_only")).toBe("ldap_only");
+  });
+  it("takes second steps with a passkey or an app among them, never recovery codes alone", () => {
+    expect(parse("steps", "passkey,recovery")).toEqual({ ok: true, value: ["passkey", "recovery"] });
+    expect(parse("steps", "totp")).toEqual({ ok: true, value: ["totp"] });
+    for (const t of ["recovery", ""]) expect(parse("steps", t).ok).toBe(false);
+  });
+  it("shows second steps in the order offered, one it does not know last and as written", () => {
+    expect(textOf(["recovery", "sms", "passkey"])).toBe("passkey,recovery,sms");
+    expect(["passkey", "totp", "recovery", "sms"].map(stepWord)).toEqual([
+      "Passkey",
+      "Authenticator app",
+      "Recovery codes",
+      "sms",
+    ]);
   });
   it("offers the idle times in words, with the one set among them", () => {
     expect(idleChoices("720")).toEqual([60, 480, 720, 1440, 10_080]);

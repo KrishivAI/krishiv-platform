@@ -39,7 +39,7 @@ const MAY_NOT_CONNECT = {
   },
 };
 
-test("while the release has no guided setup, Home stays Home, Help does not name it and the page is not found", async ({
+test("while the release has no guided setup, Home stays Home, the user menu does not name it and the page is not found", async ({
   page,
 }) => {
   test.skip(ONBOARDING_SERVED, "the guided setup is served");
@@ -48,7 +48,7 @@ test("while the release has no guided setup, Home stays Home, Help does not name
   await stubs.idle();
   await expect(page).toHaveURL(/\/w\/acme$/);
   await expect(page.getByRole("button", { name: "Load sample data" })).toBeVisible();
-  await page.getByRole("button", { name: "Help", exact: true }).click();
+  await page.getByRole("button", { name: "Signed in as Asha Rao. Profile and sign out" }).click();
   await expect(page.getByRole("menuitem").first()).toBeVisible();
   await expect(page.getByRole("menuitem", { name: "Set up with your agent" })).toHaveCount(0);
   await page.goto("/w/acme/onboarding");
@@ -391,6 +391,21 @@ pageTest("without the right to create a connection, own data says who can", asyn
   await expect(page.getByRole("link", { name: "Connect your own data" })).toBeHidden();
 });
 
+pageTest(
+  "without the right to create a catalog, the sample's button gives way to who can load it",
+  async ({ page }) => {
+    await stubApi(page, {
+      [READ]: { json: onboarding(2) },
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
+        json: { ...CAPABILITIES, verbs: { ...CAPABILITIES.verbs, catalog: [] } },
+      },
+    });
+    await page.goto("/w/acme/onboarding");
+    await expect(page.getByText("Loading the sample data needs the right to create a catalog.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Load sample data" })).toHaveCount(0);
+  },
+);
+
 pageTest("in a release without connections, own data shows neither the link nor who can", async ({ page }) => {
   await stubApi(page, { [READ]: { json: onboarding(2) } });
   await page.goto("/w/acme/onboarding");
@@ -450,7 +465,7 @@ pageTest("Hide this page dismisses it and goes Home; Show it again restores it",
   await expect(page).toHaveURL(/\/w\/acme$/);
   expect(posted).toEqual(["POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/onboarding:dismiss"]);
 
-  await page.getByRole("button", { name: "Help" }).click();
+  await page.getByRole("button", { name: "Signed in as Asha Rao. Profile and sign out" }).click();
   await page.getByRole("menuitem", { name: "Set up with your agent" }).click();
   await expect(page.getByText("This page is hidden from Home.")).toBeVisible();
   await page.getByRole("button", { name: "Open this page again after sign-in" }).click();

@@ -39,7 +39,7 @@ async function choose(page: Page, name: string, action: string) {
 
 test("the list says who answers for each agent and what it is for, and opens one", async ({ page }) => {
   await open(page, "/org/agents");
-  await expect(page.getByText("3 agents in the organization.")).toBeVisible();
+  await expect(page.getByText("3 agents.")).toBeVisible();
   await expect(rows(page)).toHaveCount(3);
   const triage = rows(page).filter({ hasText: "ticket-triage" });
   await expect(triage).toContainText("analytics");
@@ -259,7 +259,7 @@ test("a secret shown once stays while the other tab is read", async ({ page }) =
   await page.getByRole("button", { name: "New credential" }).click();
   await page.getByRole("button", { name: "Create credential" }).click();
   await expect(page.getByRole("textbox", { name: "Client secret" })).toHaveValue(MADE_SECRET);
-  await page.getByRole("link", { name: "Overview", exact: true }).click();
+  await page.getByRole("navigation", { name: "Views of the agent" }).getByRole("link", { name: "Overview" }).click();
   await expect(page.getByRole("textbox", { name: "Client secret" })).toBeHidden();
   await page.getByRole("link", { name: "Credentials", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "Client secret" })).toHaveValue(MADE_SECRET);

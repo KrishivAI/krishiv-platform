@@ -45,7 +45,7 @@ use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
 use crate::api::{Attempt, Job, Run, RunEvent, RunJob, attempt_state_text, run_state_text};
-use crate::definition::{JobDefinition, key_ok};
+use crate::definition::{JobDefinition, attempt_key_ok};
 use crate::jobs::{
     JobFilter, Jobs, KRISHIV_JOB_LIMIT_EXCEEDED, Target, WORKSPACE_USE, after_of, bad_field,
     internal, job_of, object_body, parameters_fit, principal, signed_in, sql_error,
@@ -54,6 +54,7 @@ use crate::jobs::{
 use crate::managed::RUN_OF_THE_USER;
 use crate::metrics::RunEnd;
 use crate::model::{RunState, TaskKind, TriggerKind, WaitReason};
+use crate::new_run::{self, Start};
 use crate::outcome;
 use crate::record::By;
 use crate::repair::REPAIR_RUN;
@@ -374,6 +375,7 @@ fn run_of(r: &sqlx::postgres::PgRow) -> Result<(Run, i64), ApiError> {
         queued_at: time_text(queued)?,
         started_at: optional_time(r.try_get("started_us").map_err(get)?)?,
         ended_at: optional_time(r.try_get("ended_us").map_err(get)?)?,
+        cost: None,
     };
     Ok((run, queued))
 }
@@ -412,7 +414,7 @@ fn idempotency_key(headers: &HeaderMap) -> Option<String> {
 }
 
 /// A manual run to insert.
-pub(crate) struct NewRun<'a> {
+pub(crate) struct ManualRun<'a> {
     /// The job's organization and workspace.
     pub(crate) holder: Holder,
     /// Who the run's first event names.
@@ -429,7 +431,7 @@ pub(crate) struct NewRun<'a> {
 /// Admits and inserts a manual run of `definition`, with its first event and its root attempts.
 pub(crate) async fn create_run(
     tx: &mut TenantTx,
-    new: NewRun<'_>,
+    new: ManualRun<'_>,
     definition: &JobDefinition,
 ) -> Result<Uuid, ApiError> {
     let (org, ws) = (new.holder.org_id, new.holder.workspace_id);
@@ -440,30 +442,24 @@ pub(crate) async fn create_run(
     .execute(&mut **tx)
     .await
     .map_err(sql_error)?;
-    let id: Uuid = sqlx::query_scalar(
-        "INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, trigger_kind, \
-                           actor_principal, run_as_principal, parameters, idempotency_key, queued_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, clock_timestamp()) \
-         RETURNING id",
-    )
-    .bind(org)
-    .bind(ws)
-    .bind(Uuid::now_v7())
-    .bind(new.job_id)
-    .bind(new.job_name)
-    .bind(new.version_id)
-    .bind(RunState::Queued.as_str())
-    .bind(TriggerKind::Manual.as_str())
-    .bind(new.actor_principal)
-    .bind(new.run_as)
-    .bind(
-        serde_json::to_value(&new.parameters)
+    let row = new_run::NewRun {
+        org_id: org,
+        workspace_id: ws,
+        job_id: new.job_id,
+        job_name: new.job_name,
+        job_version_id: new.version_id,
+        run_as: new.run_as,
+        parameters: serde_json::to_value(&new.parameters)
             .map_err(|_| internal("run parameters do not serialize"))?,
-    )
-    .bind(new.key)
-    .fetch_one(&mut **tx)
-    .await
-    .map_err(sql_error)?;
+        start: Start::Manual {
+            actor: new.actor_principal,
+            idempotency_key: new.key,
+        },
+    };
+    let id = new_run::insert(tx, row)
+        .await
+        .map_err(store_error)?
+        .ok_or_else(|| internal("a run started by hand was not inserted"))?;
     // Under the admission lock: two calls, or a call and a fire, do not both take the last place.
     let active: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT count(*) FROM runs WHERE job_id = $1 AND state IN {ACTIVE} \
@@ -618,7 +614,7 @@ impl Jobs {
         } else {
             let definition = stored_definition(&row.definition)?;
             let parameters = parameters_of(&definition.parameters, body.parameters)?;
-            let new = NewRun {
+            let new = ManualRun {
                 holder: holder(caller, ws),
                 actor: actor(caller),
                 job_id: row.id,
@@ -916,10 +912,12 @@ impl Jobs {
             .await
             .map_err(store_error)?;
         let rows = sql.fetch_all(&mut *tx).await.map_err(sql_error)?;
-        tx.rollback().await.map_err(store_error)?;
         let mut runs = rows.iter().map(run_of).collect::<Result<Vec<_>, _>>()?;
         let more = runs.len() > room(size);
         runs.truncate(room(size));
+        self.add_costs(&mut tx, runs.iter_mut().map(|(run, queued)| (run, *queued)))
+            .await?;
+        tx.rollback().await.map_err(store_error)?;
         let token = runs.last().filter(|_| more).and_then(|(run, queued)| {
             let id = run.id.parse::<RunId>().ok()?;
             Some(encode(
@@ -999,6 +997,14 @@ impl Jobs {
             .await
             .map_err(store_error)?;
         let mut found = self.readable_run(&mut tx, &caller, ws, run).await?;
+        // A run that is read is one this release parses the time of.
+        let queued = found
+            .queued_at
+            .parse::<jiff::Timestamp>()
+            .map_err(|_| internal("a stored time is out of range"))?
+            .as_microsecond();
+        self.add_costs(&mut tx, std::iter::once((&mut found, queued)))
+            .await?;
         let stored: Option<Value> =
             sqlx::query_scalar("SELECT trigger_ref FROM runs WHERE id = $1")
                 .bind(
@@ -1060,7 +1066,7 @@ impl Jobs {
                 _ => None,
             }
             .and_then(|(p, t, a)| Some((p?, t, a?)))
-            .filter(|(_, task, _)| key_ok(task))
+            .filter(|(_, task, _)| attempt_key_ok(task))
             .map(Some)
             .ok_or_else(|| bad_field("page_token", "is not valid"))?,
         };

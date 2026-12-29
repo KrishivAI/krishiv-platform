@@ -446,6 +446,26 @@ async fn a_repair_waits_for_the_old_session_or_for_a_person_to_accept_it() -> Te
 }
 
 #[tokio::test]
+async fn a_repair_waits_for_the_old_session_of_a_for_each_item() -> TestResult {
+    let each = json!({"key": "each", "kind": "for_each", "after": ["load"], "items": ["a"],
+        "task": {"kind": "sql", "statements": ["SELECT :item"]}});
+    let (db, w) = run(json!([sql("load"), each])).await?;
+    let load = claim_one(&db).await?;
+    executor(&db).end(&load, &End::Succeeded).await?;
+    executor(&db).session_closed(&load).await?;
+    let item = claim_one(&db).await?;
+    executor(&db).end(&item, &failed()).await?;
+
+    let open = (StatusCode::CONFLICT, "KRISHIV_JOB_SESSION_OPEN");
+    refused(&db, w, json!({}), open).await?;
+    repaired(&db, w, json!({"accept_unfinished": true})).await?;
+    let waived = "SELECT task_key || ' ' || repair_pass FROM task_attempts WHERE close_waived_at IS NOT NULL";
+    assert_eq!(texts(&db, w, waived).await?, ["each.0 0"]);
+    assert_eq!(claim_one(&db).await?.attempt.task_key, "each.0");
+    Ok(())
+}
+
+#[tokio::test]
 async fn one_of_two_repairs_at_once_is_taken_and_a_deleted_jobs_run_is_not_repaired() -> TestResult
 {
     let (db, w) = run(json!([sql("a")])).await?;
@@ -461,4 +481,22 @@ async fn one_of_two_repairs_at_once_is_taken_and_a_deleted_jobs_run_is_not_repai
     );
     exec(&db, w, "DELETE FROM jobs").await?;
     refused(&db, w, json!({}), NOTHING).await
+}
+
+#[tokio::test]
+async fn a_repair_keeps_what_the_run_is_charged_to() -> TestResult {
+    let (db, w) = run(json!([sql("a")])).await?;
+    exec(
+        &db,
+        w,
+        "UPDATE runs SET owner_team_id = gen_random_uuid(), cost_tags = '{\"project\": \"x\"}'",
+    )
+    .await?;
+    let charged = "SELECT concat_ws(' ', owner_team_id, cost_tags) FROM runs";
+    let before = texts(&db, w, charged).await?;
+    step(&db, &[("a", failed())]).await?;
+    exec(&db, w, "UPDATE jobs SET cost_tags = '{\"project\": \"y\"}'").await?;
+    repaired(&db, w, Value::Null).await?;
+    assert_eq!(texts(&db, w, charged).await?, before);
+    Ok(())
 }

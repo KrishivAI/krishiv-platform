@@ -5101,6 +5101,87 @@
         }
       }
     },
+    "/api/v1/org/people/{person}:reset-second-step": {
+      "post": {
+        "operationId": "reset_person_second_step",
+        "parameters": [
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "person",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OneUseCode"
+                }
+              }
+            },
+            "description": "The reset code.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Deletes a person's passkeys, authenticator app and recovery codes, keeps their password, API tokens and MCP token ids, ends their sessions, and makes a reset code, shown once, that is redeemed together with the password. To cut off the tokens too, use `:reset-credentials`. A console session only: a token is `403 session_required`.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      }
+    },
     "/api/v1/org/people/{person}:reset-credentials": {
       "post": {
         "operationId": "reset_person_credentials",
@@ -8937,6 +9018,17 @@
               "type": "string",
               "x-krishiv-open": true
             }
+          },
+          {
+            "description": "Also the principals that are members only through a team; `through` names the teams.",
+            "in": "query",
+            "name": "include",
+            "required": false,
+            "schema": {
+              "enum": ["team_members"],
+              "type": "string",
+              "x-krishiv-open": true
+            }
           }
         ],
         "responses": {
@@ -9252,6 +9344,579 @@
           "resource_kind": "workspace",
           "verb": "use"
         }
+      }
+    },
+    "/api/v1/w/{ws}/result-shares": {
+      "get": {
+        "operationId": "list_result_shares",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order created_at, newest first, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`with_me`: results shared with the caller; `by_me`: results the caller shared; `all`: every share of the workspace, for its admins, without rows.",
+            "in": "query",
+            "name": "direction",
+            "required": true,
+            "schema": {
+              "enum": ["with_me", "by_me", "all"],
+              "type": "string",
+              "x-krishiv-open": true
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResultSharePage"
+                }
+              }
+            },
+            "description": "One page of shares.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Results shared with the caller, or by it",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "read"
+        },
+        "x-krishiv-stability": "preview"
+      },
+      "post": {
+        "operationId": "create_result_share",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateResultShare"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResultShare"
+                }
+              }
+            },
+            "description": "The share, `copying`: its rows are copied in the background. Read it again until its `state` is `ready` or `failed`.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The statement has not succeeded, or sharing is switched off.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "The result has expired.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Too many results are being copied. Try again shortly.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Shares a statement's result with people of the workspace, as the caller sees its rows.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "read"
+        },
+        "x-krishiv-stability": "preview"
+      }
+    },
+    "/api/v1/w/{ws}/result-shares/{share}": {
+      "delete": {
+        "operationId": "end_result_share",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "share",
+            "required": true,
+            "schema": {
+              "pattern": "^rsh_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Ended: nobody can read its rows any more.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`KRISHIV_RESULT_SHARE_ENDED`: the share has ended.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "End a share now",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "read"
+        },
+        "x-krishiv-stability": "preview"
+      },
+      "get": {
+        "operationId": "get_result_share",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "share",
+            "required": true,
+            "schema": {
+              "pattern": "^rsh_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResultShare"
+                }
+              }
+            },
+            "description": "The share.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One share, without its rows",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "read"
+        },
+        "x-krishiv-stability": "preview"
+      },
+      "patch": {
+        "operationId": "change_result_share",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "share",
+            "required": true,
+            "schema": {
+              "pattern": "^rsh_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeResultShare"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResultShare"
+                }
+              }
+            },
+            "description": "The share as it is now.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`KRISHIV_RESULT_SHARE_ENDED`: the share has ended.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Change who can read a share, or when it ends",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "read"
+        },
+        "x-krishiv-stability": "preview"
+      }
+    },
+    "/api/v1/w/{ws}/result-shares/{share}/rows": {
+      "get": {
+        "operationId": "read_result_share",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "share",
+            "required": true,
+            "schema": {
+              "pattern": "^rsh_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The page of rows, from 1.",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResultPage"
+                }
+              }
+            },
+            "description": "One page of rows. Each read is recorded.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`KRISHIV_RESULT_SHARE_ENDED`: the share has ended.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One page of a share's rows",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "read"
+        },
+        "x-krishiv-stability": "preview"
       }
     },
     "/api/v1/w/{ws}/role-bindings": {
@@ -10349,6 +11014,255 @@
         }
       }
     },
+    "/api/v1/w/{ws}/computes/{compute}/report-tokens": {
+      "get": {
+        "operationId": "list_compute_report_tokens",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "compute",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportTokens"
+                }
+              }
+            },
+            "description": "The tokens.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The tokens a registered compute reports its queries with (MANAGE), without their text, and what it reported.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "post": {
+        "operationId": "create_compute_report_token",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "compute",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateReportToken"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedReportToken"
+                }
+              }
+            },
+            "description": "The token and its text.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Makes a token a registered compute reports its queries with (MANAGE); its text is shown once.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/computes/{compute}/report-tokens/{token}": {
+      "delete": {
+        "operationId": "revoke_compute_report_token",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "compute",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Revoked.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Revokes a report token (MANAGE): the next report made with it is refused.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
     "/api/v1/me/credentials/password:change": {
       "post": {
         "operationId": "change_my_password",
@@ -10748,7 +11662,7 @@
             }
           },
           {
-            "description": "A compute's id: queries on that compute.",
+            "description": "A compute's id, as the computes list gives it (`cmp_`) or as a record's `compute_id`: queries on that compute.",
             "in": "query",
             "name": "compute",
             "required": false,
@@ -10763,6 +11677,17 @@
             "required": false,
             "schema": {
               "enum": ["sql_editor", "notebook", "job_run", "bi_tool", "agent", "other"],
+              "type": "string",
+              "x-krishiv-open": true
+            }
+          },
+          {
+            "description": "`platform`: queries this platform ran; `compute`: those the engine of a registered compute reported.",
+            "in": "query",
+            "name": "reported_by",
+            "required": false,
+            "schema": {
+              "enum": ["platform", "compute"],
               "type": "string",
               "x-krishiv-open": true
             }
@@ -10975,7 +11900,7 @@
       },
       "post": {
         "operationId": "create_catalog",
-        "summary": "Registers a database as a catalog; needs CREATE FOREIGN CATALOG on the connection and CREATE CATALOG on the workspace. Draft shapes of the external Postgres API: not yet in openapi.json.",
+        "summary": "Creates a managed catalog, or registers a database as one; needs CREATE CATALOG on the workspace, and CREATE FOREIGN CATALOG on the connection for a database. The database shape is a draft of the external Postgres API: not yet in openapi.json.",
         "parameters": [
           {
             "name": "ws",
@@ -11013,7 +11938,14 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CreateForeignCatalog"
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/CatalogCreate"
+                  },
+                  {
+                    "$ref": "#/components/schemas/CreateForeignCatalog"
+                  }
+                ]
               }
             }
           }
@@ -11262,7 +12194,7 @@
       },
       "delete": {
         "operationId": "delete_object",
-        "summary": "Deletes an object; a secret goes at once and never to the trash.",
+        "summary": "Drops an object: to the trash, or for good where the trash does not keep its kind (a secret, an external table).",
         "parameters": [
           {
             "name": "ws",
@@ -11291,8 +12223,15 @@
           }
         ],
         "responses": {
-          "204": {
-            "description": "Done."
+          "200": {
+            "description": "What was dropped.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DropAnswer"
+                }
+              }
+            }
           },
           "default": {
             "description": "The error object (TA4.6).",
@@ -12144,12 +13083,50 @@
             }
           },
           {
+            "description": "Only jobs whose current definition names exactly this compute, for example `shared:<name>`.",
+            "in": "query",
+            "name": "compute",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Jobs whose last run ended failed or timed out. Served by the jobs routes (`ListQuery`), not listed in openapi.json yet.",
             "in": "query",
             "name": "failing",
             "required": false,
             "schema": {
               "type": "boolean"
+            }
+          },
+          {
+            "description": "Only jobs whose name starts with this text, in any case.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`true`: only paused jobs; `false`: only the others; absent: both.",
+            "in": "query",
+            "name": "paused",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Only jobs whose latest ended run, skipped ones aside, ended in this state.",
+            "in": "query",
+            "name": "last_result",
+            "required": false,
+            "schema": {
+              "enum": ["succeeded", "failed", "cancelled", "timed_out"],
+              "type": "string",
+              "x-krishiv-open": true
             }
           }
         ],
@@ -13340,6 +14317,112 @@
           }
         },
         "summary": "One run.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/runs/{run}/tasks/{task_key}/output": {
+      "get": {
+        "operationId": "get_task_output",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "run",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "task_key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The repair pass; the newest that fits without it.",
+            "in": "query",
+            "name": "pass",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The attempt in the pass; the newest that fits without it.",
+            "in": "query",
+            "name": "attempt",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`false` leaves out the columns and rows. They are given only to the principal the attempt ran as.",
+            "in": "query",
+            "name": "rows",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskOutput"
+                }
+              }
+            },
+            "description": "The attempt's output.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "What was kept of the last result of a `sql` task with `capture_result`: at most 100 rows and 1 MiB. Rows are read only by the principal the attempt ran as; anyone else who may read the run passes `rows=false`.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -16288,6 +17371,67 @@
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/usage/forecast": {
+      "get": {
+        "operationId": "get_usage_forecast",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageForecast"
+                }
+              }
+            },
+            "description": "The forecast.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error: `code` is what a program branches on.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "What a workspace's present month has cost and is expected to cost.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "manage"
         }
       }
     },
@@ -20361,7 +21505,7 @@
             }
           }
         },
-        "summary": "Creates a budget for a calendar month. It alerts and stops nothing.",
+        "summary": "Creates a budget for a calendar month. It alerts, and stops queries only if asked to.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "manage"
@@ -24285,6 +25429,291 @@
         }
       }
     },
+    "/api/v1/w/{ws}/tags/{tag}/policies": {
+      "get": {
+        "operationId": "list_tag_policies",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "tag",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order created_at, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/TagPolicy"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": ["items"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "One page.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The masks and row filters of a tag; needs `USE` on the tag.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "post": {
+        "operationId": "create_tag_policy",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "tag",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewTagPolicy"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TagPolicy"
+                }
+              }
+            },
+            "description": "The policy.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Gives a tag a mask for the columns that carry it, or a row filter for the tables that do; needs `MANAGE` on the tag. A table that a policy applies to is read through a compute only.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/tags/{tag}/policies/{id}": {
+      "delete": {
+        "operationId": "delete_tag_policy",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "tag",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Deletes a policy of a tag; needs `MANAGE` on the tag.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
     "/api/v1/org/system/backup-schedule": {
       "get": {
         "operationId": "get_backup_schedule",
@@ -24995,6 +26424,280 @@
         }
       }
     },
+    "/api/v1/org/overview": {
+      "get": {
+        "operationId": "get_org_overview",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Overview"
+                }
+              }
+            },
+            "description": "The overview.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The organization on one screen: counts, who administers it, and what needs attention.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/org/system/audit": {
+      "get": {
+        "operationId": "search_install_audit",
+        "parameters": [
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order at, newest first, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A person's (`usr_`) or service principal's (`sp_`) id: what it did, or an agent did for it.",
+            "in": "query",
+            "name": "principal",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id (`sp_`) of the agent or service that acted for someone else.",
+            "in": "query",
+            "name": "actor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "An action of `GET /api/v1/audit/actions`, or the start of one that ends in `.`, such as `compute.`.",
+            "in": "query",
+            "name": "action",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The kind of the object acted on, such as `workspace`.",
+            "in": "query",
+            "name": "object_kind",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id of the object acted on.",
+            "in": "query",
+            "name": "object_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "How it ended: `allowed`, `denied` or `failed`.",
+            "in": "query",
+            "name": "outcome",
+            "required": false,
+            "schema": {
+              "enum": ["allowed", "denied", "failed"],
+              "type": "string",
+              "x-krishiv-open": true
+            }
+          },
+          {
+            "description": "Records of this time or later; absent, 24 hours before `to`. At most 31 days before `to`.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Records before this time; absent, up to now.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/AuditEntry"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": ["items"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "One page of records.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The installation's own audit records, newest first, for the admins of the organization that runs it: failed sign-ins before there was an organization, and the events of the installation's signing key. A read leaves an audit record in the organization's list, one for each page. Self-hosted only.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/org/system/audit/{record}": {
+      "get": {
+        "operationId": "get_install_audit_record",
+        "parameters": [
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "record",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditEntry"
+                }
+              }
+            },
+            "description": "The record.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One of the installation's own audit records, for the admins of the organization that runs it. A read leaves an audit record in the organization's list. Self-hosted only.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      }
+    },
     "/api/v1/w/{ws}/certifications": {
       "get": {
         "operationId": "list_certifications",
@@ -25527,6 +27230,121 @@
         }
       }
     },
+    "/api/v1/w/{ws}/runs/{run}/logs": {
+      "get": {
+        "operationId": "get_run_logs",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "run",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The task's key. Needed: a run has one log for each attempt.",
+            "in": "query",
+            "name": "task",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The repair pass; the newest that fits without it.",
+            "in": "query",
+            "name": "repair_pass",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The attempt in the pass; the newest that fits without it.",
+            "in": "query",
+            "name": "attempt",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The offset to read from: `0`, a line's `offset` or a page's `next_after`.",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`true` answers `text/event-stream` and goes on until the attempt has ended.",
+            "in": "query",
+            "name": "follow",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogPage"
+                }
+              }
+            },
+            "description": "Lines of the log.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The log of one task attempt, as a page of lines. With `follow=true` it is a stream of server-sent events: `line` (its id is the line's offset, and `Last-Event-ID` resumes there) and a last `end` with the reason `final`, `idle` or `max_age` and, after `final`, the retry that follows.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
     "/api/v1/w/{ws}/connectors": {
       "get": {
         "operationId": "list_connectors",
@@ -25672,10 +27490,1222 @@
           "verb": "use"
         }
       }
+    },
+    "/api/v1/w/{ws}/objects/{id}:rename": {
+      "post": {
+        "operationId": "rename_object",
+        "summary": "Gives an object another last name part, in its schema or another of the same catalog; 409 when the name is taken.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenameRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The object after the rename.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObjectItem"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/lineage/graph": {
+      "get": {
+        "operationId": "getLineageGraph",
+        "summary": "What a node reads from and what reads it, as far as the caller may see.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "node",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The node's key, such as `table:<id>` or `volume:<id>`."
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["up", "down", "both"]
+            }
+          },
+          {
+            "name": "depth",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Steps from the node; 3 when left out."
+          },
+          {
+            "name": "copies",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"]
+            },
+            "description": "Whether the platform's own copies are part of the answer; not when left out."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LineageGraphAnswer"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/lineage/impact": {
+      "get": {
+        "operationId": "getLineageImpact",
+        "summary": "The visible objects a change of a node may break, by kind. Advice: it never refuses the change.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "node",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "change",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": ["drop", "rename", "drop_column"]
+            }
+          },
+          {
+            "name": "column",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The column of drop_column."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LineageImpactAnswer"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/lineage/used-by": {
+      "get": {
+        "operationId": "getLineageUsedBy",
+        "summary": "The definitions that use a node, as far as the caller may see them.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "node",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000
+            }
+          },
+          {
+            "name": "page_token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LineageUsedByAnswer"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/pipelines/{pipeline}/updates": {
+      "get": {
+        "operationId": "list_pipeline_updates",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "pipeline",
+            "required": true,
+            "schema": {
+              "pattern": "^pl_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order queued_at, newest first, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/PipelineRun"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": ["items"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "A page of runs.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "List the runs of a pipeline",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/pipelines/{pipeline}/updates/{update}": {
+      "get": {
+        "operationId": "get_pipeline_update",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "pipeline",
+            "required": true,
+            "schema": {
+              "pattern": "^pl_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "update",
+            "required": true,
+            "schema": {
+              "pattern": "^plu_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineRun"
+                }
+              }
+            },
+            "description": "The run.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Read a run and what became of its datasets",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/pipelines/{pipeline}:run": {
+      "post": {
+        "operationId": "run_pipeline",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "pipeline",
+            "required": true,
+            "schema": {
+              "pattern": "^pl_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunPipeline"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineRun"
+                }
+              }
+            },
+            "description": "The run that will do it.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Run the deployed version. While a run waits, asking again adds to that one",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/pipelines/{pipeline}:stop": {
+      "post": {
+        "operationId": "stop_pipeline",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "pipeline",
+            "required": true,
+            "schema": {
+              "pattern": "^pl_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoppedRuns"
+                }
+              }
+            },
+            "description": "The runs it stops. None when nothing ran.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Stop the run under way after the dataset it is at, and cancel the one that waits",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/pipelines/{pipeline}/graph": {
+      "get": {
+        "operationId": "get_pipeline_graph",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "pipeline",
+            "required": true,
+            "schema": {
+              "pattern": "^pl_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineGraph"
+                }
+              }
+            },
+            "description": "The graph.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Read the graph of the deployed version",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/pipelines/{pipeline}/events": {
+      "get": {
+        "operationId": "list_pipeline_events",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "pipeline",
+            "required": true,
+            "schema": {
+              "pattern": "^pl_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order at, newest first, run, seq, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/PipelineEvent"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": ["items"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "A page of events.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "List what happened in the runs of a pipeline in the last 30 days",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/pipelines/{pipeline}/triggers": {
+      "get": {
+        "operationId": "get_pipeline_triggers",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "pipeline",
+            "required": true,
+            "schema": {
+              "pattern": "^pl_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineTriggers"
+                }
+              }
+            },
+            "description": "Its triggers.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "What starts runs of a pipeline besides a person",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "put": {
+        "operationId": "set_pipeline_triggers",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "pipeline",
+            "required": true,
+            "schema": {
+              "pattern": "^pl_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetPipelineTriggers"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineTriggers"
+                }
+              }
+            },
+            "description": "Its triggers from now on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Replace what starts runs of a pipeline. Its runs use the rights of the pipeline's owner",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/pipelines/{pipeline}:pause": {
+      "post": {
+        "operationId": "pause_pipeline",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "pipeline",
+            "required": true,
+            "schema": {
+              "pattern": "^pl_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Pipeline"
+                }
+              }
+            },
+            "description": "The paused pipeline.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Start no more runs, and cancel the one that waits. The run under way goes to its end",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/pipelines/{pipeline}:resume": {
+      "post": {
+        "operationId": "resume_pipeline",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "pipeline",
+            "required": true,
+            "schema": {
+              "pattern": "^pl_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Pipeline"
+                }
+              }
+            },
+            "description": "The pipeline.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Let a paused pipeline run again. It starts no run by itself",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "ChangeResultShare": {
+        "additionalProperties": false,
+        "description": "What to change; a field left out stays as it is.",
+        "properties": {
+          "ends_at": {
+            "description": "At most 30 days after the share was made.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "people": {
+            "description": "The ids of everyone who can read the share from now on. An empty list ends the share.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "CreateResultShare": {
+        "additionalProperties": false,
+        "description": "A result to share.",
+        "properties": {
+          "ends_at": {
+            "description": "When it ends. Between 1 hour and 30 days from now. Left out: 7 days from now.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "people": {
+            "description": "The ids of the people it is for: active members of the workspace.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "type": "array"
+          },
+          "statement_id": {
+            "description": "The statement whose result is shared: one of the caller's own, run in the console.",
+            "type": "string"
+          },
+          "title": {
+            "description": "What the people see as its name.",
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": ["statement_id", "title", "people"],
+        "type": "object"
+      },
       "Proposal": {
         "description": "A proposal as a list shows it.",
         "properties": {
@@ -26255,6 +29285,20 @@
           }
         }
       },
+      "CatalogCreate": {
+        "type": "object",
+        "description": "POST /catalogs for a managed catalog.",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "comment": {
+            "type": ["string", "null"]
+          }
+        }
+      },
       "CreateForeignCatalog": {
         "type": "object",
         "description": "POST /catalogs for a registered database.",
@@ -26401,6 +29445,105 @@
             "type": ["string", "null"]
           }
         }
+      },
+      "ResultShare": {
+        "description": "A shared result.",
+        "properties": {
+          "bytes": {
+            "description": "The bytes it stores, once it is ready.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "columns": {
+            "description": "Its columns. Only the sharer and the people it is for see them.",
+            "items": {
+              "$ref": "#/components/schemas/ResultColumn"
+            },
+            "type": "array"
+          },
+          "created_at": {
+            "description": "When it was shared.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "end_reason": {
+            "description": "Why the share ended, once it has.",
+            "type": "string"
+          },
+          "ended_at": {
+            "description": "When it ended.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "ends_at": {
+            "description": "When it ends.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "description": "Its id.",
+            "type": "string"
+          },
+          "people": {
+            "description": "Who it is for. Only the sharer and administrators see them.",
+            "items": {
+              "$ref": "#/components/schemas/PrincipalRef"
+            },
+            "type": "array"
+          },
+          "ran_at": {
+            "description": "When the statement finished: the rows are of that time.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "row_count": {
+            "description": "Its rows, once it is ready.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "shared_by": {
+            "$ref": "#/components/schemas/PrincipalRef",
+            "description": "Who shared it."
+          },
+          "state": {
+            "$ref": "#/components/schemas/ResultShareState",
+            "description": "Where it is."
+          },
+          "statement_id": {
+            "description": "The statement it was made from. Only the sharer sees it.",
+            "type": "string"
+          },
+          "title": {
+            "description": "Its name.",
+            "type": "string"
+          }
+        },
+        "required": ["id", "title", "state", "shared_by", "ran_at", "created_at", "ends_at"],
+        "type": "object"
+      },
+      "ResultSharePage": {
+        "description": "One page of result shares.",
+        "properties": {
+          "items": {
+            "description": "Newest first.",
+            "items": {
+              "$ref": "#/components/schemas/ResultShare"
+            },
+            "type": "array"
+          },
+          "next_page_token": {
+            "$ref": "#/components/schemas/PageToken",
+            "description": "The next page's token; absent on the last page."
+          },
+          "sharing_enabled": {
+            "description": "False when an admin of the workspace has switched result sharing off.",
+            "type": "boolean"
+          }
+        },
+        "required": ["items", "sharing_enabled"],
+        "type": "object"
       },
       "UndropRequest": {
         "type": "object",
@@ -27001,6 +30144,12 @@
         "type": "string",
         "x-krishiv-open": true
       },
+      "NoForecast": {
+        "description": "Why there is no expected cost.",
+        "enum": ["no_rate", "month_too_young", "too_little_history"],
+        "type": "string",
+        "x-krishiv-open": true
+      },
       "UsageBody": {
         "description": "The answer of `GET /api/v1/w/{ws}/usage`.",
         "properties": {
@@ -27107,6 +30256,13 @@
             "description": "The part of the queries' time, from 0 to 1, that was shared by wall time, since a query had no CPU figure. Null\nwithout such time.",
             "format": "double",
             "type": ["number", "null"]
+          },
+          "reported_by_computes": {
+            "description": "What registered computes reported of their queries in the range. The platform did not check it: no other figure,\ntotal, cost or budget has it. Empty for a caller who is no admin.",
+            "items": {
+              "$ref": "#/components/schemas/ReportedByCompute"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -27125,8 +30281,55 @@
           "cost_missing_sizes",
           "totals",
           "groups",
-          "truncated"
+          "truncated",
+          "reported_by_computes"
         ],
+        "type": "object"
+      },
+      "UsageForecast": {
+        "description": "What the present month has cost and is expected to cost.",
+        "properties": {
+          "cost_missing_sizes": {
+            "description": "The sizes that ran this month and have no rate.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "expected": {
+            "description": "The cost at the month's end: `spent`, and the median daily cost of the last full days for each day after today.",
+            "format": "int64",
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
+          "month": {
+            "description": "The month in UTC, `2026-12`.",
+            "type": "string"
+          },
+          "pace_days": {
+            "description": "How many of the last seven full days that median is of; null without `expected`.",
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
+          "reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NoForecast",
+                "description": "Why `expected` is null."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "spent": {
+            "description": "The cost so far at the rates set now, in the smallest unit of the currency, rounded down; null when a size has\nno rate.",
+            "format": "int64",
+            "minimum": 0,
+            "type": ["integer", "null"]
+          }
+        },
+        "required": ["month", "cost_missing_sizes"],
         "type": "object"
       },
       "UsageScope": {
@@ -27885,6 +31088,10 @@
             "type": "string",
             "format": "date-time"
           },
+          "keeps_password": {
+            "type": "boolean",
+            "description": "A reset of the second step only: `password` is the person's current password, which stays."
+          },
           "methods": {
             "$ref": "#/components/schemas/SignInMethods"
           },
@@ -28560,6 +31767,13 @@
           "principal": {
             "$ref": "#/components/schemas/PrincipalRef",
             "description": "The principal."
+          },
+          "through": {
+            "description": "The teams that make it a member of the workspace, by name, when it has no membership of its own.",
+            "items": {
+              "$ref": "#/components/schemas/PrincipalRef"
+            },
+            "type": "array"
           }
         },
         "required": ["id", "principal", "name", "added_at"],
@@ -29775,6 +32989,11 @@
             "enum": ["not_checked", "dns", "connection_refused", "timeout", "tls_refused", "bad_answer", null],
             "description": "A `registered` compute's last health check, null while `running` and for every other backend. `not_checked`: no answer yet, or the last one older than 90 s."
           },
+          "records_reason": {
+            "type": ["string", "null"],
+            "enum": ["records_buffer_full", null],
+            "description": "`records_buffer_full` while a live member's records collector has a full buffer and has stopped reading, so records arrive late; null otherwise."
+          },
           "last_failure": {
             "type": ["object", "null"],
             "properties": {
@@ -30261,12 +33480,16 @@
       },
       "SignInMethods": {
         "type": "object",
-        "required": ["password", "passkey", "oidc", "device"],
+        "required": ["password", "passkey", "authenticator_app", "oidc", "device"],
         "properties": {
           "password": {
             "type": "boolean"
           },
           "passkey": {
+            "type": "boolean"
+          },
+          "authenticator_app": {
+            "description": "Whether an authenticator app can be added: the install can seal its seed.",
             "type": "boolean"
           },
           "oidc": {
@@ -30298,8 +33521,28 @@
         "properties": {
           "state": {
             "$ref": "#/components/schemas/SignInState"
+          },
+          "second_steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SecondStepKind"
+            },
+            "description": "Under `second_step`, the steps this person has enrolled, so the page offers only those; empty otherwise."
           }
         }
+      },
+      "SecondStepKind": {
+        "anyOf": [
+          {
+            "enum": ["totp", "passkey"],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "A second step a person can take at sign-in; an open value.",
+        "x-krishiv-open": true
       },
       "AcceptInvitation": {
         "type": "object",
@@ -30449,6 +33692,12 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 30
+          },
+          "query_tag": {
+            "description": "The query's tag: the query list shows it and usage and cost can be grouped by it. 1 to 128 characters, no\ncontrol characters.",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": ["string", "null"]
           }
         }
       },
@@ -30554,6 +33803,10 @@
           "credits": {
             "type": "number",
             "description": "Proposed: the run's metered cost in credits once finished (UI8), cloud only; absent in the open edition."
+          },
+          "stopped_by_budget": {
+            "$ref": "#/components/schemas/StoppedByBudget",
+            "description": "The budget that stopped a cancelled statement; absent for every other end."
           }
         }
       },
@@ -30808,6 +34061,10 @@
             "description": "The engine's query id.",
             "type": "string"
           },
+          "query_tag": {
+            "description": "The query's tag: the one its console statement was sent with, or a client's own `query_tag` once the query has\nended.",
+            "type": ["string", "null"]
+          },
           "queued_ns": {
             "description": "Nanoseconds queued.",
             "format": "int64",
@@ -30876,9 +34133,28 @@
             "description": "Nanoseconds from start to end.",
             "format": "int64",
             "type": ["integer", "null"]
+          },
+          "reported_by": {
+            "description": "`platform`, or `compute` for a record that the engine of a registered compute reported. The platform did not\ncheck such a record; its `member_id` is `registered` and no usage, cost or budget counts it.",
+            "type": "string"
+          },
+          "statement_hidden": {
+            "description": "Whether a statement is there and not shown: a registered compute reported it, and the caller does not manage\nthat compute.",
+            "type": "boolean"
           }
         },
-        "required": ["id", "phase", "query_id", "compute_id", "session_id", "member_id", "state", "source"],
+        "required": [
+          "id",
+          "phase",
+          "query_id",
+          "compute_id",
+          "session_id",
+          "member_id",
+          "state",
+          "source",
+          "reported_by",
+          "statement_hidden"
+        ],
         "type": "object"
       },
       "CatalogList": {
@@ -31095,6 +34371,92 @@
           }
         }
       },
+      "CapturedColumn": {
+        "description": "One column of a kept result.",
+        "properties": {
+          "name": {
+            "description": "The column's name.",
+            "type": "string"
+          },
+          "type": {
+            "description": "The Spark SQL type name (`bigint`, `decimal(10,2)`).",
+            "type": "string"
+          }
+        },
+        "required": ["name", "type"],
+        "type": "object"
+      },
+      "OutputState": {
+        "anyOf": [
+          {
+            "enum": ["captured", "not_requested", "unavailable"],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "Whether an output is there.",
+        "x-krishiv-open": true
+      },
+      "TaskOutput": {
+        "description": "The output of one attempt of a task.",
+        "properties": {
+          "attempt": {
+            "description": "The attempt in the pass.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "bytes": {
+            "description": "The size of the kept rows.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "columns": {
+            "description": "The result's columns; not given with `rows=false`.",
+            "items": {
+              "$ref": "#/components/schemas/CapturedColumn"
+            },
+            "type": ["array", "null"]
+          },
+          "reason": {
+            "description": "Why there is none, when `state` is `unavailable`.",
+            "type": ["string", "null"]
+          },
+          "repair_pass": {
+            "description": "The repair pass of the attempt that is answered.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "row_count": {
+            "description": "How many rows the result has, those left out included.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "rows": {
+            "description": "The result's first rows, each cell as a page of a statement's result has it; not given with `rows=false`.",
+            "items": {
+              "items": {},
+              "type": "array"
+            },
+            "type": ["array", "null"]
+          },
+          "state": {
+            "$ref": "#/components/schemas/OutputState",
+            "description": "Whether an output is there."
+          },
+          "truncated": {
+            "description": "The result had more rows than were kept.",
+            "type": "boolean"
+          }
+        },
+        "required": ["state", "row_count", "bytes", "truncated", "repair_pass", "attempt"],
+        "type": "object"
+      },
       "TaskDefinition": {
         "type": "object",
         "description": "One task of a job definition.",
@@ -31105,7 +34467,7 @@
           },
           "kind": {
             "type": "string",
-            "enum": ["sql", "python", "condition", "run_job"],
+            "enum": ["sql", "python", "condition", "run_job", "for_each", "container", "ingest"],
             "x-krishiv-open": true
           },
           "statements": {
@@ -31118,6 +34480,17 @@
           "file": {
             "type": ["string", "null"],
             "description": "A Python task's file."
+          },
+          "image": {
+            "type": ["string", "null"],
+            "description": "A container task's image, `<name>@sha256:<digest>`."
+          },
+          "command": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "A container task's program and arguments."
           },
           "capture_result": {
             "type": "boolean",
@@ -31137,6 +34510,24 @@
               "type": "string"
             },
             "description": "A run_job task's parameters for the run it starts."
+          },
+          "ingest": {
+            "type": ["object", "null"],
+            "additionalProperties": true,
+            "description": "An ingest task's source, target and streams."
+          },
+          "items": {
+            "description": "A for_each task's items: a list of strings, or `{task, value}`, the task value of a task in `after`."
+          },
+          "concurrency": {
+            "type": ["integer", "null"],
+            "minimum": 1,
+            "maximum": 100,
+            "description": "A for_each task's items at once, 1 by default."
+          },
+          "task": {
+            "type": ["object", "null"],
+            "description": "A for_each task's nested task, sql or run_job, run once for each item."
           },
           "when": {
             "type": "object",
@@ -34543,7 +37934,7 @@
         "description": "A budget.",
         "properties": {
           "amount": {
-            "description": "The amount for a calendar month in UTC. An alert level, not a limit: nothing is stopped.",
+            "description": "The amount for a calendar month in UTC. Not a hard limit: see `on_exceeded`.",
             "format": "int64",
             "type": "integer"
           },
@@ -34604,6 +37995,14 @@
             "description": "Raised by every change; the `ETag`.",
             "format": "int64",
             "type": "integer"
+          },
+          "on_exceeded": {
+            "$ref": "#/components/schemas/OnExceeded",
+            "description": "What it does when it is used up."
+          },
+          "include_jobs": {
+            "description": "Whether it stops job runs too.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -34618,7 +38017,9 @@
           "anomaly",
           "destination_ids",
           "created_at",
-          "version"
+          "version",
+          "on_exceeded",
+          "include_jobs"
         ],
         "type": "object"
       },
@@ -34672,6 +38073,14 @@
             "enum": ["core_hours", "cost"],
             "type": "string",
             "x-krishiv-open": true
+          },
+          "on_exceeded": {
+            "$ref": "#/components/schemas/OnExceeded",
+            "description": "What it does when it is used up. A budget of a tag or a team can only alert."
+          },
+          "include_jobs": {
+            "description": "Whether it stops job runs too. Must be `false`: job runs cannot be stopped by a budget yet.",
+            "type": "boolean"
           }
         },
         "required": ["name", "scope", "unit", "amount"],
@@ -34735,6 +38144,14 @@
             "maxItems": 5,
             "minItems": 1,
             "type": "array"
+          },
+          "on_exceeded": {
+            "$ref": "#/components/schemas/OnExceeded",
+            "description": "What it does when it is used up. A budget of a tag or a team can only alert."
+          },
+          "include_jobs": {
+            "description": "Whether it stops job runs too. Must be `false`: job runs cannot be stopped by a budget yet.",
+            "type": "boolean"
           }
         },
         "type": "object"
@@ -34917,9 +38334,58 @@
           "state": {
             "$ref": "#/components/schemas/BudgetState",
             "description": "Whether it can be worked out."
+          },
+          "stopping_since": {
+            "description": "Since when it stops running queries. `null` while it does not.",
+            "format": "date-time",
+            "type": ["string", "null"]
+          },
+          "cancelled": {
+            "description": "The queries that it stopped, now or when it last did this month.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "failed": {
+            "description": "The cancels that got no answer. They are tried again.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "not_cancellable": {
+            "description": "The queries that it left alone at its last check because they load data.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "last_cancel_at": {
+            "description": "Its last cancel. `null` when there was none.",
+            "format": "date-time",
+            "type": ["string", "null"]
+          },
+          "without_statement": {
+            "description": "The running queries of its scope that it cannot stop, since the platform did not submit them. 0 for a budget that only alerts.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "no_progress": {
+            "description": "The computes of its scope with running queries that do not say what they have used: those are counted only when they end. Empty for a budget that only alerts.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
-        "required": ["budget_id", "month", "state", "cores_missing_sizes", "cost_missing_sizes", "alerts"],
+        "required": [
+          "budget_id",
+          "month",
+          "state",
+          "cores_missing_sizes",
+          "cost_missing_sizes",
+          "alerts",
+          "cancelled",
+          "failed",
+          "not_cancellable",
+          "without_statement",
+          "no_progress"
+        ],
         "type": "object"
       },
       "BudgetUnit": {
@@ -36343,6 +39809,72 @@
         },
         "type": "object"
       },
+      "TagPolicy": {
+        "description": "A policy of a tag: what a compute shows of what carries it.",
+        "properties": {
+          "created_at": {
+            "description": "When.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "created_by": {
+            "$ref": "#/components/schemas/PrincipalRef",
+            "description": "Who made it."
+          },
+          "except_teams": {
+            "description": "The teams it does not apply to; one deleted since is left out.",
+            "items": {
+              "$ref": "#/components/schemas/PrincipalRef"
+            },
+            "type": "array"
+          },
+          "expression": {
+            "description": "Its SQL.",
+            "type": "string"
+          },
+          "id": {
+            "$ref": "#/components/schemas/TagPolicyId",
+            "description": "The policy's id (`tgp_…`)."
+          },
+          "key": {
+            "description": "The tag's key.",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/TagPolicyKind",
+            "description": "A mask or a row filter."
+          },
+          "tag": {
+            "description": "The tag (`tag_…`).",
+            "type": "string"
+          },
+          "value": {
+            "description": "The value it is for; absent when it is for every value, and for a tag that takes none.",
+            "type": "string"
+          }
+        },
+        "required": ["id", "tag", "key", "kind", "expression", "except_teams", "created_by", "created_at"],
+        "type": "object"
+      },
+      "TagPolicyId": {
+        "description": "A tag policy id.",
+        "examples": ["tgp_01jde6x3rgf8xsrbaebxn7q34x"],
+        "pattern": "^tgp_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+        "type": "string"
+      },
+      "TagPolicyKind": {
+        "anyOf": [
+          {
+            "enum": ["mask", "row_filter"],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "What a tag's policy does.",
+        "x-krishiv-open": true
+      },
       "NewTag": {
         "additionalProperties": false,
         "description": "The body of `POST /api/v1/w/{ws}/tags`.",
@@ -36364,6 +39896,35 @@
           }
         },
         "required": ["key"],
+        "type": "object"
+      },
+      "NewTagPolicy": {
+        "additionalProperties": false,
+        "description": "The body of `POST /api/v1/w/{ws}/tags/{tag}/policies`.",
+        "properties": {
+          "except_teams": {
+            "description": "The teams it does not apply to (`team_…`), at most 100; none by default.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "expression": {
+            "description": "SQL of at most 4,000 characters, checked when it is saved: literals, operators, `CASE`, `CAST` and the\ndeterministic built-in functions. A mask names the column's value `col` and gives the value to show; a row\nfilter is a condition over the table's columns, and a row is shown when it is true. `:groups` is the list\nof the reader's teams. Subqueries, other tables, windows and aggregates are refused.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "A mask or a row filter.",
+            "enum": ["mask", "row_filter"],
+            "type": "string",
+            "x-krishiv-open": true
+          },
+          "value": {
+            "description": "One of the tag's allowed values; absent for every value, and for a tag that takes none.",
+            "type": "string"
+          }
+        },
+        "required": ["kind", "expression"],
         "type": "object"
       },
       "CreatedTrustRule": {
@@ -36873,26 +40434,25 @@
         "description": "The state of an access request.",
         "x-krishiv-open": true
       },
-      "CertificationPage": {
-        "description": "One page of `GET /api/v1/w/{ws}/certifications`: only the objects the caller sees.",
+      "OnExceeded": {
+        "description": "What a budget does when it is used up.",
+        "enum": ["alert", "cancel_queries"],
+        "type": "string",
+        "x-krishiv-open": true
+      },
+      "StoppedByBudget": {
+        "description": "The budget that stopped a statement. The person may have no right to read budgets, so this is all they learn.",
         "properties": {
-          "items": {
-            "description": "The certifications, by when they were set.",
-            "items": {
-              "$ref": "#/components/schemas/Certification"
-            },
-            "type": "array"
+          "month": {
+            "description": "The month that it is used up for (`YYYY-MM`, UTC).",
+            "type": "string"
           },
-          "next_page_token": {
-            "$ref": "#/components/schemas/PageToken",
-            "description": "The token for the next page; absent on the last, and when `truncated`."
-          },
-          "truncated": {
-            "description": "The scan stopped at its bound (1,000 certifications) before the page was full: the list ends here.",
-            "type": "boolean"
+          "name": {
+            "description": "The budget's name when it stopped the statement.",
+            "type": "string"
           }
         },
-        "required": ["items"],
+        "required": ["name", "month"],
         "type": "object"
       },
       "Certification": {
@@ -36940,6 +40500,28 @@
         "required": ["id", "object", "status", "note", "certified_by", "certified_at"],
         "type": "object"
       },
+      "CertificationPage": {
+        "description": "One page of `GET /api/v1/w/{ws}/certifications`: only the objects the caller sees.",
+        "properties": {
+          "items": {
+            "description": "The certifications, by when they were set.",
+            "items": {
+              "$ref": "#/components/schemas/Certification"
+            },
+            "type": "array"
+          },
+          "next_page_token": {
+            "$ref": "#/components/schemas/PageToken",
+            "description": "The token for the next page; absent on the last, and when `truncated`."
+          },
+          "truncated": {
+            "description": "The scan stopped at its bound (1,000 certifications) before the page was full: the list ends here.",
+            "type": "boolean"
+          }
+        },
+        "required": ["items"],
+        "type": "object"
+      },
       "CertificationStatus": {
         "anyOf": [
           {
@@ -36952,6 +40534,133 @@
         ],
         "description": "Whether an object is certified or deprecated.",
         "x-krishiv-open": true
+      },
+      "CreateReportToken": {
+        "additionalProperties": false,
+        "description": "The body of a create.",
+        "properties": {
+          "expires_at": {
+            "description": "When the token stops working, an RFC 3339 time with an offset. It works until it is revoked without one.",
+            "type": ["string", "null"]
+          }
+        },
+        "type": "object"
+      },
+      "CreatedReportToken": {
+        "description": "A token just made: its text is in this answer once, and never again.",
+        "properties": {
+          "secret": {
+            "$ref": "#/components/schemas/Secret",
+            "description": "The text the engine sends, shown once."
+          },
+          "token": {
+            "$ref": "#/components/schemas/ReportToken",
+            "description": "The token."
+          }
+        },
+        "required": ["token", "secret"],
+        "type": "object"
+      },
+      "ReportToken": {
+        "description": "A token a compute reports with, without its text.",
+        "properties": {
+          "created_at": {
+            "description": "When it was made (RFC 3339).",
+            "type": "string"
+          },
+          "expires_at": {
+            "description": "When it stops working; `null` for one that works until it is revoked.",
+            "type": ["string", "null"]
+          },
+          "id": {
+            "description": "The token's id.",
+            "type": "string"
+          },
+          "last_used_at": {
+            "description": "The last report made with it, to the minute; `null` before the first.",
+            "type": ["string", "null"]
+          }
+        },
+        "required": ["id", "created_at"],
+        "type": "object"
+      },
+      "ReportTokens": {
+        "description": "The tokens of a compute that were not revoked, the live ones first, and what it reported.",
+        "properties": {
+          "items": {
+            "description": "The tokens; an expired one stays here until it is revoked.",
+            "items": {
+              "$ref": "#/components/schemas/ReportToken"
+            },
+            "type": "array"
+          },
+          "reports": {
+            "$ref": "#/components/schemas/ReportsSeen",
+            "description": "What the compute reported so far."
+          }
+        },
+        "required": ["items", "reports"],
+        "type": "object"
+      },
+      "ReportedByCompute": {
+        "description": "What the engine of a registered compute reported of its own queries.",
+        "properties": {
+          "cpu_ns": {
+            "description": "Their CPU time in nanoseconds, as reported. Null when no query has one.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          },
+          "id": {
+            "description": "The compute (`cmp_...`).",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name.",
+            "type": "string"
+          },
+          "queries": {
+            "description": "The queries it reported that ended in the range.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": ["id", "name", "queries"],
+        "type": "object"
+      },
+      "ReportsSeen": {
+        "description": "What a compute reported so far.",
+        "properties": {
+          "gaps": {
+            "description": "How often a report started after the end of the one before it, so events between them were lost.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "last_report_at": {
+            "description": "The last report that was taken (RFC 3339); `null` before the first.",
+            "type": ["string", "null"]
+          },
+          "lost_bytes": {
+            "description": "The bytes lost in those gaps, as far as known.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "not_taken_today": {
+            "description": "The records of this UTC day that were not taken: a line that cannot be read, or one the platform keeps for its\nown computes.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "path": {
+            "description": "The path of the server the engine posts its events to.",
+            "type": "string"
+          },
+          "taken_today": {
+            "description": "The records taken in this UTC day.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": ["path", "taken_today", "not_taken_today", "gaps", "lost_bytes"],
+        "type": "object"
       },
       "HealthGrade": {
         "description": "The grade of a [`TableHealth`].",
@@ -37400,6 +41109,10 @@
             "$ref": "#/components/schemas/PipelinePrincipal",
             "description": "Whose rights it reads and writes with: always the owner."
           },
+          "state": {
+            "description": "Whether it may run: `active`, `paused`, `stopped`, or `awaiting_owner` until its new owner starts it. Only on a\npipeline that was deployed.",
+            "type": "string"
+          },
           "storage": {
             "description": "The folder of its state. It is the pipeline's identity and never changes.",
             "type": "string"
@@ -37628,6 +41341,278 @@
         ],
         "type": "object"
       },
+      "Attention": {
+        "description": "Something that needs an admin's attention.",
+        "properties": {
+          "count": {
+            "description": "How many it concerns; absent when it is not a count.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/AttentionKind",
+            "description": "What it is."
+          }
+        },
+        "required": ["kind"],
+        "type": "object"
+      },
+      "AttentionKind": {
+        "anyOf": [
+          {
+            "enum": ["system", "single_administrator", "needs_reset", "invitations_expired", "invitations_expiring"],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "What needs attention (a closed list; adding one is an API change).",
+        "x-krishiv-open": true
+      },
+      "Edition": {
+        "anyOf": [
+          {
+            "enum": ["open", "enterprise", "cloud"],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "The edition of an install.",
+        "x-krishiv-open": true
+      },
+      "Overview": {
+        "description": "`GET /api/v1/org/overview`: the organization on one screen. A section whose module this install does not have is\nabsent, never empty.",
+        "properties": {
+          "administrators": {
+            "$ref": "#/components/schemas/OverviewAdministrators",
+            "description": "Who holds the organization admin role, by name."
+          },
+          "attention": {
+            "description": "What needs an admin's attention, the most urgent first; at most five.",
+            "items": {
+              "$ref": "#/components/schemas/Attention"
+            },
+            "type": "array"
+          },
+          "organization": {
+            "$ref": "#/components/schemas/OverviewOrganization",
+            "description": "The organization and the install."
+          },
+          "people": {
+            "$ref": "#/components/schemas/OverviewPeople",
+            "description": "The people, teams, service principals and tokens, counted."
+          },
+          "sign_in": {
+            "$ref": "#/components/schemas/OverviewSignIn",
+            "description": "How people sign in."
+          },
+          "system": {
+            "$ref": "#/components/schemas/OverviewSystem",
+            "description": "The install's health; absent where the install does not report it."
+          },
+          "workspaces": {
+            "$ref": "#/components/schemas/OverviewWorkspaces",
+            "description": "The workspaces, by name."
+          }
+        },
+        "required": ["organization", "people", "sign_in", "workspaces", "administrators", "attention"],
+        "type": "object"
+      },
+      "OverviewAdministrators": {
+        "description": "The overview's administrators.",
+        "properties": {
+          "items": {
+            "description": "The first twenty.",
+            "items": {
+              "$ref": "#/components/schemas/PrincipalRef"
+            },
+            "type": "array"
+          },
+          "total": {
+            "description": "How many active principals hold the organization admin role.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": ["total", "items"],
+        "type": "object"
+      },
+      "OverviewOrganization": {
+        "description": "The overview's organization.",
+        "properties": {
+          "created_at": {
+            "description": "When the organization was made (RFC 3339).",
+            "format": "date-time",
+            "type": "string"
+          },
+          "edition": {
+            "$ref": "#/components/schemas/Edition",
+            "description": "The install's edition."
+          },
+          "name": {
+            "description": "The organization's name.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The platform's version.",
+            "type": "string"
+          }
+        },
+        "required": ["name", "edition", "version", "created_at"],
+        "type": "object"
+      },
+      "OverviewPeople": {
+        "description": "The overview's counts of people and of what acts for them.",
+        "properties": {
+          "active": {
+            "description": "People who sign in.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "active_tokens": {
+            "description": "API tokens that still work, people's and service principals': not expired, nor a CLI token unused too long.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "deactivated": {
+            "description": "People who sign in no more.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "invitations_expired": {
+            "description": "Those of `invited` whose invitation has ended: they need a new one.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "invitations_expiring": {
+            "description": "Those of `invited` whose invitation ends within two days.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "invited": {
+            "description": "People added who have not accepted their invitation.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "needs_reset": {
+            "description": "Active people with no credential the sign-in method accepts (the people list's `needs_reset`).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "service_principals": {
+            "description": "Active service principals.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "teams": {
+            "description": "Teams.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "active",
+          "invited",
+          "invitations_expiring",
+          "invitations_expired",
+          "deactivated",
+          "needs_reset",
+          "teams",
+          "service_principals",
+          "active_tokens"
+        ],
+        "type": "object"
+      },
+      "OverviewProvider": {
+        "description": "An OIDC provider as the overview names it.",
+        "properties": {
+          "enabled": {
+            "description": "Whether people may sign in with it.",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "Its name.",
+            "type": "string"
+          }
+        },
+        "required": ["name", "enabled"],
+        "type": "object"
+      },
+      "OverviewSignIn": {
+        "description": "The overview's sign-in section.",
+        "properties": {
+          "methods": {
+            "description": "The method in force: `password_and_second_step`, `passkey_only` or `oidc_only`.",
+            "type": "string"
+          },
+          "oidc_providers": {
+            "description": "The first of the OIDC providers, by name.",
+            "items": {
+              "$ref": "#/components/schemas/OverviewProvider"
+            },
+            "type": "array"
+          },
+          "oidc_providers_total": {
+            "description": "How many OIDC providers there are.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": ["methods", "oidc_providers", "oidc_providers_total"],
+        "type": "object"
+      },
+      "OverviewSystem": {
+        "description": "The overview's system section; `GET /api/v1/org/system/health` has the parts.",
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/HealthState",
+            "description": "The install's state."
+          }
+        },
+        "required": ["state"],
+        "type": "object"
+      },
+      "OverviewWorkspace": {
+        "description": "A workspace as the overview names it.",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/WorkspaceId",
+            "description": "Its id."
+          },
+          "name": {
+            "description": "Its name.",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/WorkspaceState",
+            "description": "Its state; one that is deleted is not listed."
+          }
+        },
+        "required": ["id", "name", "state"],
+        "type": "object"
+      },
+      "OverviewWorkspaces": {
+        "description": "The overview's workspaces.",
+        "properties": {
+          "items": {
+            "description": "The first twenty.",
+            "items": {
+              "$ref": "#/components/schemas/OverviewWorkspace"
+            },
+            "type": "array"
+          },
+          "total": {
+            "description": "How many there are.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": ["total", "items"],
+        "type": "object"
+      },
       "CertificationBody": {
         "additionalProperties": false,
         "description": "The body of `PUT /api/v1/w/{ws}/objects/{type}/{id}/certification`.",
@@ -37648,6 +41633,59 @@
           }
         },
         "required": ["status", "note"],
+        "type": "object"
+      },
+      "LogPage": {
+        "description": "`GET /runs/{run}/logs` without `follow`.",
+        "properties": {
+          "attempt": {
+            "description": "The attempt in the pass.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "ended": {
+            "description": "The attempt has ended and no line follows.",
+            "type": "boolean"
+          },
+          "items": {
+            "description": "The lines, in the order of the log.",
+            "items": {
+              "$ref": "#/components/schemas/LogLine"
+            },
+            "type": "array"
+          },
+          "next_after": {
+            "description": "The `after` of the next page.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "repair_pass": {
+            "description": "The repair pass of the attempt whose log it is.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["items", "next_after", "repair_pass", "attempt", "ended"],
+        "type": "object"
+      },
+      "LogLine": {
+        "description": "One line of a log.",
+        "properties": {
+          "line": {
+            "description": "The line as it was stored, a JSON object as text.",
+            "type": "string"
+          },
+          "offset": {
+            "description": "The offset after it: where the next line starts.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["offset", "line"],
         "type": "object"
       },
       "ConnectionId": {
@@ -37836,6 +41874,722 @@
           }
         },
         "type": "object"
+      },
+      "ResultShareState": {
+        "anyOf": [
+          {
+            "enum": ["copying", "ready", "failed", "ended"],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "Where a share is.",
+        "x-krishiv-open": true
+      },
+      "DropAnswer": {
+        "type": "object",
+        "description": "What was dropped.",
+        "required": ["id", "kind", "full_name", "in_trash"],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "full_name": {
+            "type": "string"
+          },
+          "in_trash": {
+            "type": "boolean",
+            "description": "Undrop brings it back until its period ends; false when it is gone for good."
+          }
+        }
+      },
+      "RenameRequest": {
+        "type": "object",
+        "description": "The new last name part, and the schema to move to when it changes.",
+        "required": ["name"],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "schema_id": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "LineageGraphNode": {
+        "type": "object",
+        "description": "One object data is read from or written to.",
+        "required": ["id", "kind", "dropped"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The node's key: `table:<id>`, `table:<id>@<branch id>`, `volume:<id>` or `volume:<id>:<hash>`."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`table`, `view`, `materialized_view`, `streaming_table`, `metric_view` or `volume`."
+          },
+          "name": {
+            "type": ["string", "null"],
+            "description": "The object's full name; for a dropped one the last that was recorded. Left out when none was."
+          },
+          "branch_id": {
+            "type": ["string", "null"],
+            "description": "The branch; left out for the table's main line."
+          },
+          "dropped": {
+            "type": "boolean"
+          }
+        }
+      },
+      "LineageGraphEdge": {
+        "type": "object",
+        "description": "Data went from one node to another.",
+        "required": ["source", "target"],
+        "properties": {
+          "source": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        }
+      },
+      "LineageCoveredSource": {
+        "type": "object",
+        "description": "One source whose reads and writes are recorded, and since when. A source that is not listed is not recorded.",
+        "required": ["source", "since"],
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "`engine`, `pipeline`, `ingest`, `view` or `sync`."
+          },
+          "since": {
+            "type": "string"
+          }
+        }
+      },
+      "LineageGraphAnswer": {
+        "type": "object",
+        "description": "GET /lineage/graph answer.",
+        "required": ["nodes", "edges", "through_hidden", "truncated", "coverage"],
+        "properties": {
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LineageGraphNode"
+            },
+            "description": "The nodes the reader may see, the one asked about among them."
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LineageGraphEdge"
+            }
+          },
+          "through_hidden": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LineageGraphEdge"
+            },
+            "description": "Pairs of nodes joined only through objects the reader cannot see."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "There are more nodes than one answer holds."
+          },
+          "coverage": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LineageCoveredSource"
+            }
+          }
+        }
+      },
+      "LineageImpactGroup": {
+        "type": "object",
+        "description": "The objects of one kind.",
+        "required": ["kind", "nodes"],
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LineageGraphNode"
+            }
+          }
+        }
+      },
+      "LineageImpactAnswer": {
+        "type": "object",
+        "description": "GET /lineage/impact answer.",
+        "required": ["groups", "notice", "truncated", "coverage"],
+        "properties": {
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LineageImpactGroup"
+            }
+          },
+          "notice": {
+            "type": "string",
+            "description": "Always said: there may be effects on objects the reader cannot see."
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "coverage": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LineageCoveredSource"
+            }
+          }
+        }
+      },
+      "LineageUse": {
+        "type": "object",
+        "description": "One use of a node by a definition.",
+        "required": ["kind", "id", "name", "access"],
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "part": {
+            "type": ["string", "null"],
+            "description": "The task or panel, where the definition has parts."
+          },
+          "access": {
+            "type": "string",
+            "description": "read or write."
+          },
+          "analysed_at": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          }
+        }
+      },
+      "LineageIncompleteDefinition": {
+        "type": "object",
+        "description": "A visible definition that was not fully analysed.",
+        "required": ["kind", "id", "name"],
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "LineageUsedByCoverage": {
+        "type": "object",
+        "description": "What the used-by answer does not cover.",
+        "required": ["not_recorded", "incomplete", "incomplete_total"],
+        "properties": {
+          "not_recorded": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "incomplete": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LineageIncompleteDefinition"
+            },
+            "description": "The first 100."
+          },
+          "incomplete_total": {
+            "type": "integer"
+          }
+        }
+      },
+      "LineageUsedByAnswer": {
+        "type": "object",
+        "description": "GET /lineage/used-by answer.",
+        "required": ["items", "notice", "coverage"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LineageUse"
+            }
+          },
+          "next_page_token": {
+            "type": ["string", "null"]
+          },
+          "notice": {
+            "type": "string",
+            "description": "Always said: there may be uses the reader cannot see."
+          },
+          "coverage": {
+            "$ref": "#/components/schemas/LineageUsedByCoverage"
+          }
+        }
+      },
+      "PipelineRun": {
+        "description": "A run of a pipeline.",
+        "properties": {
+          "all_datasets": {
+            "description": "Whether it runs every dataset.",
+            "type": "boolean"
+          },
+          "cancel_requested": {
+            "description": "Whether someone asked to stop it.",
+            "type": "boolean"
+          },
+          "datasets": {
+            "description": "The datasets it runs: the ones asked for until it starts, every one it runs after. Only those the caller may\nsee. Empty when it runs all.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "ended_at": {
+            "description": "When it ended.",
+            "type": "string"
+          },
+          "error_class": {
+            "description": "Why it failed.",
+            "type": "string"
+          },
+          "error_message": {
+            "description": "The error's text, for a caller who may read every source of the pipeline: it can hold values of their rows.",
+            "type": "string"
+          },
+          "error_message_withheld": {
+            "description": "Whether there is a text that the caller may not read.",
+            "type": "boolean"
+          },
+          "full_refresh": {
+            "description": "The datasets it empties and fills again. Only those the caller may see.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "description": "Its id, `plu_...`.",
+            "type": "string"
+          },
+          "include_downstream": {
+            "description": "Whether the datasets that read the named ones run too.",
+            "type": "boolean"
+          },
+          "queued_at": {
+            "description": "When it was asked for.",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why it was asked for. Absent for a caller who may not change the pipeline.",
+            "type": "string"
+          },
+          "refreshes": {
+            "description": "What became of each dataset that the caller may see. Only where one run is read.",
+            "items": {
+              "$ref": "#/components/schemas/DatasetRefresh"
+            },
+            "type": "array"
+          },
+          "requested_by": {
+            "$ref": "#/components/schemas/PipelinePrincipal",
+            "description": "Who asked for it."
+          },
+          "run_as": {
+            "description": "Whose rights it read and wrote with, as the engine recorded them. Absent until it started.",
+            "type": "string"
+          },
+          "started_at": {
+            "description": "When the engine began it.",
+            "type": "string"
+          },
+          "state": {
+            "description": "`queued`, `waiting`, `initializing`, `resolving`, `running`, `completed`, `failed` or `cancelled`. More words\nmay come.",
+            "type": "string"
+          },
+          "trigger": {
+            "description": "What started it: `manual`, `cron` or `target_lag`. More words may come.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The number of the version it runs. Absent until it started.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "wait_reason": {
+            "description": "What a run that waits is waiting for: `previous_run`, `compute_unreachable` or `deploying`. More words may\ncome.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "trigger",
+          "requested_by",
+          "all_datasets",
+          "datasets",
+          "include_downstream",
+          "full_refresh",
+          "cancel_requested",
+          "error_message_withheld",
+          "queued_at"
+        ],
+        "type": "object"
+      },
+      "DatasetRefresh": {
+        "description": "What a run did with one dataset.",
+        "properties": {
+          "committed_at": {
+            "description": "When its new content was committed. A stopped run keeps what it committed.",
+            "type": "string"
+          },
+          "error_class": {
+            "description": "Why it failed.",
+            "type": "string"
+          },
+          "method": {
+            "description": "How the engine refreshed it, in the engine's words.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The dataset's name.",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why it was refreshed that way.",
+            "type": "string"
+          },
+          "state": {
+            "description": "`queued`, `running`, `completed`, `failed`, `skipped`, `cancelled` or `not_selected`. More words may come.",
+            "type": "string"
+          }
+        },
+        "required": ["name", "state"],
+        "type": "object"
+      },
+      "RunPipeline": {
+        "additionalProperties": false,
+        "description": "Starts a run.",
+        "properties": {
+          "confirm_data_loss": {
+            "description": "The streaming tables of `full_refresh`, named again. Such a table is emptied and reads its sources from their\nstart: rows that a source no longer has are lost. Without its name here the run is refused.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "datasets": {
+            "description": "The datasets to refresh. Empty for every dataset, unless `full_refresh` names some: then only those run.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "full_refresh": {
+            "description": "The datasets to empty and fill again from their sources. They run whether `datasets` names them or not.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "include_downstream": {
+            "description": "Whether the datasets that read the named ones run too.",
+            "type": "boolean"
+          },
+          "reason": {
+            "description": "Why. Required with `full_refresh`. At most 1,024 characters.",
+            "type": ["string", "null"]
+          }
+        },
+        "type": "object"
+      },
+      "StoppedRuns": {
+        "description": "What a stop asked for.",
+        "properties": {
+          "cancelled": {
+            "description": "The run that has not started and never will.",
+            "type": "string"
+          },
+          "stopping": {
+            "description": "The run that is under way. It stops after the dataset it is at; what it committed stays.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "PipelineTriggers": {
+        "description": "The triggers of a pipeline.",
+        "properties": {
+          "triggers": {
+            "description": "Each trigger, in the order that they were set.",
+            "items": {
+              "$ref": "#/components/schemas/PipelineTriggerState"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["triggers"],
+        "type": "object"
+      },
+      "PipelineGraph": {
+        "description": "The graph of the deployed version.",
+        "properties": {
+          "datasets": {
+            "description": "Its datasets.",
+            "items": {
+              "$ref": "#/components/schemas/GraphDataset"
+            },
+            "type": "array"
+          },
+          "hidden": {
+            "description": "Whether something was left out because the caller may not see it.",
+            "type": "boolean"
+          },
+          "version": {
+            "description": "The number of the deployed version.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["version", "datasets", "hidden"],
+        "type": "object"
+      },
+      "SetPipelineTriggers": {
+        "additionalProperties": false,
+        "description": "Replaces the triggers of a pipeline.",
+        "properties": {
+          "triggers": {
+            "description": "Every trigger that the pipeline has from now on: at most 10, and at most one target lag. Empty for none.",
+            "items": {
+              "$ref": "#/components/schemas/PipelineTrigger"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["triggers"],
+        "type": "object"
+      },
+      "GraphDataset": {
+        "description": "One dataset of a graph.",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/DatasetKind",
+            "description": "What it is."
+          },
+          "name": {
+            "description": "Its name.",
+            "type": "string"
+          },
+          "reads": {
+            "description": "What it reads.",
+            "items": {
+              "$ref": "#/components/schemas/GraphRead"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["name", "kind", "reads"],
+        "type": "object"
+      },
+      "PipelineEvent": {
+        "description": "Something that happened in a run.",
+        "properties": {
+          "at": {
+            "description": "When it happened.",
+            "type": "string"
+          },
+          "dataset": {
+            "description": "The dataset it is about.",
+            "type": "string"
+          },
+          "detail": {
+            "additionalProperties": {},
+            "description": "More about it, by its kind.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "id": {
+            "description": "The run and the number in it: the list's last order field.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "What happened, such as `queued`, `started`, `dataset_state` or `ended`. More words may come.",
+            "type": "string"
+          },
+          "run": {
+            "description": "The run.",
+            "type": "string"
+          },
+          "seq": {
+            "description": "Its number in the run, from 1.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "source": {
+            "description": "Who says so: `platform` or `engine`.",
+            "type": "string"
+          }
+        },
+        "required": ["id", "run", "seq", "at", "kind", "source", "detail"],
+        "type": "object"
+      },
+      "GraphRead": {
+        "description": "Something that a dataset reads.",
+        "properties": {
+          "dataset": {
+            "description": "Whether it is a dataset of the same pipeline.",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "Its name.",
+            "type": "string"
+          }
+        },
+        "required": ["name", "dataset"],
+        "type": "object"
+      },
+      "PipelineTrigger": {
+        "description": "What starts a run of a pipeline besides a person, as a request sets it and the platform stores it.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "Runs at the times of a cron expression.",
+            "properties": {
+              "expression": {
+                "description": "Five fields, or six with the seconds first.",
+                "type": "string"
+              },
+              "kind": {
+                "enum": ["cron"],
+                "type": "string",
+                "x-krishiv-open": true
+              },
+              "time_zone": {
+                "description": "The IANA time zone that the expression is read in, such as `Europe/Berlin`.",
+                "type": "string"
+              }
+            },
+            "required": ["expression", "time_zone", "kind"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Runs often enough for the tables to be at most this old.",
+            "properties": {
+              "kind": {
+                "enum": ["target_lag"],
+                "type": "string",
+                "x-krishiv-open": true
+              },
+              "seconds": {
+                "description": "The most that the tables may be behind, in seconds: from 60 to 2,678,400.",
+                "format": "int64",
+                "type": "integer"
+              }
+            },
+            "required": ["seconds", "kind"],
+            "type": "object"
+          }
+        ]
+      },
+      "PipelineTriggerState": {
+        "description": "A trigger and how it does.",
+        "properties": {
+          "attainable": {
+            "description": "Whether the last runs were short enough for the target lag. Absent before a run of every dataset completed.",
+            "type": "boolean"
+          },
+          "last_error": {
+            "description": "Why it could not start a run the last time that it was due.",
+            "type": "string"
+          },
+          "next_run_at": {
+            "description": "When a cron trigger starts a run next. A paused pipeline starts none then.",
+            "type": "string"
+          },
+          "trigger": {
+            "$ref": "#/components/schemas/CurrentPipelineTrigger",
+            "description": "The trigger."
+          }
+        },
+        "required": ["trigger"],
+        "type": "object"
+      },
+      "CurrentPipelineTrigger": {
+        "description": "What starts a run of a pipeline besides a person, in an answer. A later release may answer with a kind that is not\nhere.",
+        "oneOf": [
+          {
+            "description": "Runs at the times of a cron expression.",
+            "properties": {
+              "expression": {
+                "description": "Five fields, or six with the seconds first.",
+                "type": "string"
+              },
+              "kind": {
+                "anyOf": [
+                  {
+                    "enum": ["cron"],
+                    "type": "string"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "x-krishiv-open": true
+              },
+              "time_zone": {
+                "description": "The IANA time zone that the expression is read in, such as `Europe/Berlin`.",
+                "type": "string"
+              }
+            },
+            "required": ["expression", "time_zone", "kind"],
+            "type": "object"
+          },
+          {
+            "description": "Runs often enough for the tables to be at most this old.",
+            "properties": {
+              "kind": {
+                "anyOf": [
+                  {
+                    "enum": ["target_lag"],
+                    "type": "string"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "x-krishiv-open": true
+              },
+              "seconds": {
+                "description": "The most that the tables may be behind, in seconds: from 60 to 2,678,400.",
+                "format": "int64",
+                "type": "integer"
+              }
+            },
+            "required": ["seconds", "kind"],
+            "type": "object"
+          }
+        ]
       }
     }
   }

@@ -67,6 +67,7 @@ impl ConnectEngine {
                 rows: filling.rows,
                 next_cursor: next.map(|c| c.token()),
                 oversized_row: filling.oversized_row,
+                arrow: filling.arrow,
                 types,
             }))
         };
@@ -223,6 +224,8 @@ pub(super) struct Filling {
     pub(super) rows: Vec<Vec<serde_json::Value>>,
     pub(super) bytes: u64,
     pub(super) oversized_row: bool,
+    /// The same rows as record batches ([`Page::arrow`]).
+    pub(super) arrow: Vec<RecordBatch>,
 }
 
 /// Where [`Filling::take`] stopped inside a batch.
@@ -278,7 +281,25 @@ impl Filling {
         let end = decoded.len();
         self.columns
             .get_or_insert(std::mem::take(&mut decoded.columns));
-        for k in skip..end {
+        let before = self.rows.len();
+        let stop = self.take_rows(&decoded, skip..end, limits)?;
+        let taken = self.rows.len() - before;
+        // An empty batch only where nothing is kept yet: the schema of a result without rows.
+        if taken > 0 || self.arrow.is_empty() {
+            self.arrow.retain(|b| b.num_rows() > 0);
+            self.arrow.extend(decoded.slice(skip, skip + taken));
+        }
+        Ok(stop)
+    }
+
+    /// Converts the `rows` of `decoded` until the page is full, as [`Filling::take`] says.
+    fn take_rows(
+        &mut self,
+        decoded: &rows::Batch,
+        rows: std::ops::Range<usize>,
+        limits: PageLimits,
+    ) -> Result<Option<Stop>, RowError> {
+        for k in rows {
             // Before the conversion: a row the page cannot take is the next page's, and so is its error.
             if self.full(limits) {
                 return Ok(Some(Stop::Full(k)));

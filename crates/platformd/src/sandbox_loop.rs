@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! The sandbox manager in `platformd`: its settings ([`SandboxSettings`]), over the `local-process` backend or the
-//! `docker` one ([`crate::sandbox_docker`]), and its run ([`run`]).
+//! `docker` one ([`crate::sandbox_docker`]), and its run (`run`).
 //!
 //! **`local-process` is only for an install of one person.** A `local-process` sandbox runs as the user `platformd` runs as, with no wall
 //! between the sandboxes of two people. So the settings are refused until [`SINGLE_PERSON`] says `true`: whoever
@@ -37,6 +37,7 @@ use uuid::Uuid;
 
 use crate::compute_loop::{WAIT_INSTALL, boolean};
 use crate::install_authority::InstallAuthority;
+use crate::job_container::SandboxSlot;
 use crate::log_text::error_text;
 use crate::sandbox_caller::SandboxCaller;
 use crate::sandbox_docker::{DOCKER_SOCKET, DockerSandboxSettings};
@@ -253,6 +254,7 @@ pub struct Deps {
 /// The task of the manager: [`run`] until `stop`, or only the wait for `stop` without settings or an authority.
 pub(crate) fn spawn(
     setup: Option<(SandboxSettings, Arc<dyn Clock>)>,
+    slot: SandboxSlot,
     authority: Option<Arc<InstallAuthority>>,
     store: Store,
     signer: TokenSignerSlot,
@@ -278,7 +280,7 @@ pub(crate) fn spawn(
     };
     tokio::spawn(async move {
         match setup {
-            Some((deps, settings)) => run(deps, settings, stop).await,
+            Some((deps, settings)) => run(deps, settings, slot, stop).await,
             None => stop.await,
         }
     })
@@ -286,7 +288,12 @@ pub(crate) fn spawn(
 
 /// Runs the sandbox manager until `stop` resolves. Before `init`, and after a start that failed, it tries again every
 /// [`WAIT_INSTALL`].
-pub async fn run(deps: Deps, settings: SandboxSettings, stop: impl Future<Output = ()>) {
+pub(crate) async fn run(
+    deps: Deps,
+    settings: SandboxSettings,
+    slot: SandboxSlot,
+    stop: impl Future<Output = ()>,
+) {
     tokio::pin!(stop);
     let manager = loop {
         match start(&deps, &settings).await {
@@ -304,6 +311,8 @@ pub async fn run(deps: Deps, settings: SandboxSettings, stop: impl Future<Output
         SandboxSettings::Docker(_) => DOCKER_KIND,
     };
     log("sandbox_manager", &format!("started over {kind}"));
+    let manager = Arc::new(manager);
+    slot.set(Arc::clone(&manager));
     manager.run(stop).await;
 }
 
@@ -621,7 +630,12 @@ mod tests {
             !tokio::fs::try_exists(&dir).await?,
             "an install that is not there has no key"
         );
-        let stopped = run(deps.clone(), settings.clone(), std::future::ready(()));
+        let stopped = run(
+            deps.clone(),
+            settings.clone(),
+            SandboxSlot::default(),
+            std::future::ready(()),
+        );
         tokio::time::timeout(WAIT_INSTALL, stopped).await?;
 
         let mut tx = db.store.cross_organization().await?;
@@ -660,6 +674,7 @@ mod tests {
         ] {
             let task = spawn(
                 setup,
+                SandboxSlot::default(),
                 authority,
                 deps.store.clone(),
                 TokenSignerSlot::default(),

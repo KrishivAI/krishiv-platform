@@ -3,6 +3,8 @@
 
 //! Result pages and previews of a statement.
 
+use jiff::Timestamp;
+
 use super::*;
 
 /// `GET /api/v1/w/{ws}/statements/{statement}/result`.
@@ -10,15 +12,24 @@ pub(in crate::statement_api) async fn result(
     State(api): State<StatementApi>,
     caught: Caught,
     path: Result<Path<(String, String)>, PathRejection>,
+    recorder: Recorder,
     ApiQuery(query): ApiQuery<ResultQuery>,
-) -> Result<ApiJson<ResultPage>, HttpError> {
+) -> Result<Response, HttpError> {
     let (owner, id) = statement_path(caught, path)?;
     // The client's token is the member's cursor as the last page answered it; the member checks it. Pages are read
     // forward: the last one may be read again, an earlier one the member dropped is `PAGE_GONE`. The row keeps the
     // newest cursor (`page_read`) as the resume point of a whole-result read (the download, a later slice), not as
     // a check of this token.
     let token = page_token(query.page_token)?;
-    Ok(ApiJson(page_of(&api, &owner, id, token).await?))
+    if let Some(format) = query.download {
+        if token.is_some() {
+            return Err(invalid(
+                "`page_token` and `download` cannot be given together.",
+            ));
+        }
+        return super::super::download::download(&api, &owner, id, format, recorder).await;
+    }
+    Ok(ApiJson(page_of(&api, &owner, id, token).await?).into_response())
 }
 
 /// `GET /api/v1/w/{ws}/table-loads/{operation}/preview`.
@@ -58,6 +69,38 @@ pub(in crate::statement_api) async fn page_of(
     id: Uuid,
     token: Option<String>,
 ) -> Result<ResultPage, HttpError> {
+    Ok(result_page(read_page(api, owner, id, token).await?))
+}
+
+fn result_page(page: Page) -> ResultPage {
+    ResultPage {
+        columns: page
+            .columns
+            .into_iter()
+            .map(|c| ResultColumn {
+                name: c.name,
+                type_name: c.type_name,
+                nullable: c.nullable,
+            })
+            .collect(),
+        rows: page.rows,
+        next_page_token: page.next_cursor,
+        oversized_row: page.oversized_row,
+        limits: ResultLimits {
+            rows: CONSOLE_PAGE.rows,
+            bytes: CONSOLE_PAGE.bytes,
+        },
+    }
+}
+
+/// One page of a statement's result as the engine gave it, at `token` (none: the first). A read is a use: the
+/// result's life counts from it.
+pub(in crate::statement_api) async fn read_page(
+    api: &StatementApi,
+    owner: &Owner,
+    id: Uuid,
+    token: Option<String>,
+) -> Result<Page, HttpError> {
     let row = console_row(api, owner, id).await?;
     page_of_row(api, owner, row, token).await
 }
@@ -74,7 +117,46 @@ pub async fn load_page(
 ) -> Result<ResultPage, HttpError> {
     let token = page_token(token)?;
     let row = preview_row(api, owner, id).await?;
-    page_of_row(api, owner, row, token).await
+    Ok(result_page(page_of_row(api, owner, row, token).await?))
+}
+
+/// When the caller's own console statement `id` finished, if it may be shared: it succeeded and its
+/// result is still kept.
+///
+/// # Errors
+/// `404` for any other row, `410` for an expired one, and the result route's answer for one that
+/// did not succeed.
+pub async fn share_source(
+    api: &StatementApi,
+    owner: &Owner,
+    id: Uuid,
+) -> Result<Option<Timestamp>, HttpError> {
+    Ok(shareable(api, owner, id).await?.finished_at)
+}
+
+/// One page of the rows of the caller's own succeeded console statement `id`, at `token` (none:
+/// the first), for the copy a result share keeps.
+///
+/// # Errors
+/// As [`share_source`], and as the statements' result route for the page.
+pub async fn share_page(
+    api: &StatementApi,
+    owner: &Owner,
+    id: Uuid,
+    token: Option<String>,
+) -> Result<ResultPage, HttpError> {
+    let token = page_token(token)?;
+    let row = shareable(api, owner, id).await?;
+    Ok(result_page(page_of_row(api, owner, row, token).await?))
+}
+
+async fn shareable(api: &StatementApi, owner: &Owner, id: Uuid) -> Result<Statement, HttpError> {
+    let row = console_row(api, owner, id).await?;
+    if row.state == StatementState::Succeeded {
+        Ok(row)
+    } else {
+        Err(not_succeeded(&row))
+    }
 }
 
 async fn page_of_row(
@@ -82,7 +164,7 @@ async fn page_of_row(
     owner: &Owner,
     row: Statement,
     token: Option<String>,
-) -> Result<ResultPage, HttpError> {
+) -> Result<Page, HttpError> {
     let id = row.id;
     // A running statement's pages are read as its rows come: a page waits a while for more, then answers what it has
     // (maybe none) with the next page at the same place; the last has no next page once the statement ends.
@@ -189,22 +271,5 @@ async fn page_of_row(
     )
     .await
     .map_err(store_internal)?;
-    Ok(ResultPage {
-        columns: page
-            .columns
-            .into_iter()
-            .map(|c| ResultColumn {
-                name: c.name,
-                type_name: c.type_name,
-                nullable: c.nullable,
-            })
-            .collect(),
-        rows: page.rows,
-        next_page_token: page.next_cursor,
-        oversized_row: page.oversized_row,
-        limits: ResultLimits {
-            rows: CONSOLE_PAGE.rows,
-            bytes: CONSOLE_PAGE.bytes,
-        },
-    })
+    Ok(page)
 }

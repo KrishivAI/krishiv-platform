@@ -47,6 +47,7 @@ async fn running_waiting(
         catalog: None,
         schema: None,
         parameters: Default::default(),
+        trace: None,
     };
     engine.submit(&submission).await?;
     Ok((fake, engine, target))
@@ -414,6 +415,7 @@ fn a_page_is_full_once_its_smallest_row_does_not_fit() {
         rows: vec![vec![]],
         bytes,
         oversized_row: false,
+        arrow: Vec::new(),
     };
     let limits = PageLimits {
         rows: 10,

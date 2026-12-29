@@ -144,6 +144,21 @@ pub fn session_policy_for(
             s.extend(create_only(&objects, dialect));
             s
         }
+        AccessMode::ShareWrite | AccessMode::ShareRead => {
+            if place != Place::ShareFolder {
+                return Err(StorageError::WrongShape {
+                    prefix: prefix.to_string(),
+                    expected: "one result share's folder",
+                });
+            }
+            if mode == AccessMode::ShareRead {
+                vec![allow(&["s3:GetObject"], &objects)]
+            } else {
+                let mut s = vec![allow(&["s3:AbortMultipartUpload"], &objects)];
+                s.extend(create_only(&objects, dialect));
+                s
+            }
+        }
         AccessMode::FileCopy
         | AccessMode::VersionCopy
         | AccessMode::GitSides
@@ -531,6 +546,45 @@ mod tests {
                 session_policy("lake", AccessMode::Stage, &elsewhere),
                 Err(StorageError::WrongShape { .. })
             ));
+        }
+    }
+
+    #[test]
+    fn a_share_key_reaches_its_one_share() {
+        use super::{PolicyDialect, session_policy_for};
+        let share = Prefix::folder("o/a/w/b/v/vol/shares/s1").unwrap();
+        for dialect in [PolicyDialect::Aws, PolicyDialect::Minio] {
+            for (mode, may) in [
+                (
+                    AccessMode::ShareWrite,
+                    &["s3:PutObject", "s3:AbortMultipartUpload"][..],
+                ),
+                (AccessMode::ShareRead, &["s3:GetObject"][..]),
+            ] {
+                let p = session_policy_for("lake", "eu/", mode, &share, dialect).unwrap();
+                for action in actions(&p, "Allow") {
+                    assert!(may.contains(&action.as_str()), "{mode:?} {action}");
+                }
+                for s in p["Statement"].as_array().unwrap() {
+                    assert_eq!(
+                        s["Resource"],
+                        "arn:aws:s3:::lake/eu/o/a/w/b/v/vol/shares/s1/*"
+                    );
+                }
+            }
+        }
+        for elsewhere in [
+            table(),
+            Prefix::folder("o/a/w/b/v/vol").unwrap(),
+            Prefix::folder("o/a/w/b/v/vol/shares").unwrap(),
+            Prefix::key("o/a/w/b/v/vol/shares/s1/page-0.json").unwrap(),
+        ] {
+            for mode in [AccessMode::ShareWrite, AccessMode::ShareRead] {
+                assert!(matches!(
+                    session_policy("lake", mode, &elsewhere),
+                    Err(StorageError::WrongShape { .. })
+                ));
+            }
         }
     }
 

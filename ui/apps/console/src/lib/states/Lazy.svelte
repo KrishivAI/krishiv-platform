@@ -18,14 +18,15 @@
     /** Shown meanwhile (`Loading.svelte`), for a part that fills a page or a tab. The caller brings it: the frame and
      *  Home load this file and show none. */
     loading?: Component;
-    children: Snippet<[C]>;
+    /** Left out where the part shows itself elsewhere and only its failure is said here. */
+    children?: Snippet<[C]>;
   } = $props();
 </script>
 
 {#await loadPart(load)}
   <Meanwhile />
 {:then { default: Part }}
-  {@render children(Part)}
+  {@render children?.(Part)}
 {:catch error}
   <!-- Its place can be out of view of the button that asked for it. The margin keeps it clear of the top bar. -->
   <div class="k-not-loaded" {@attach (node) => node.scrollIntoView({ block: "nearest" })}>

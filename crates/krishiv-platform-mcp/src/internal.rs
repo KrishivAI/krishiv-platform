@@ -21,7 +21,7 @@ use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::Extension;
 use axum::extract::State;
@@ -41,7 +41,7 @@ use crate::errors::{
 use crate::proposals::McpProposals;
 use crate::reads::McpReads;
 use crate::secret::find_secret;
-use crate::statement::{StatementRequest, StatementText};
+use crate::statement::{StatementForm, StatementRequest, StatementText};
 
 /// The MCP role's name, on both programs that may run it (ARCH-CHANGE-1).
 pub const MCP_ROLE: &str = "platform-mcp";
@@ -661,8 +661,20 @@ async fn statement(
     let compute = backends.computes.resolve(request).await?;
     pending.compute(&compute);
     backends.computes.may_run(request, &compute).await?;
+    let started = Instant::now();
     let rows = backends.computes.run(request, &compute, caps).await?;
-    let text = render(&rows, caps);
+    let (text, result) = match request.form {
+        None => (render(&rows, caps), None),
+        Some(form) => {
+            let result = result_shape(&rows, started);
+            let text = match form {
+                // A plan is read whole: no cell cap, and its line breaks stay.
+                StatementForm::Explain | StatementForm::ExplainAnalyze => plan_text(&rows),
+                StatementForm::Sample => render(&rows, caps),
+            };
+            (text, Some(result))
+        }
+    };
     // No column is known when the time was up before the engine's first answer: nothing came back, so this is not
     // a query that ran (the onboarding counts those).
     let outcome = if rows.timed_out && rows.columns.is_empty() {
@@ -670,7 +682,54 @@ async fn statement(
     } else {
         StatementOutcome::Succeeded
     };
-    Ok((StatementText { text }, rows.query_id, outcome))
+    Ok((StatementText { text, result }, rows.query_id, outcome))
+}
+
+/// The lines of a plan: the engine gives it in one column.
+fn plan_text(rows: &StatementRows) -> String {
+    let lines: Vec<&str> = rows
+        .rows
+        .iter()
+        .flatten()
+        .filter_map(Option::as_deref)
+        .collect();
+    let mut text = lines.join("\n");
+    if rows.more || rows.bytes_cut || rows.timed_out {
+        text.push_str("\nCut: a row, byte or time cap was reached.");
+    }
+    text
+}
+
+/// `rows` in the shape of the engine MCP's statement result. The runner gives no column types and no list of the
+/// tables read: a column is `string` (its cells are text) and `tables` is empty.
+fn result_shape(rows: &StatementRows, started: Instant) -> serde_json::Value {
+    let status = if rows.timed_out {
+        "time_cap"
+    } else if rows.bytes_cut {
+        "byte_cap"
+    } else if rows.more {
+        "row_cap"
+    } else {
+        "complete"
+    };
+    let complete = status == "complete";
+    let columns: Vec<serde_json::Value> = rows
+        .columns
+        .iter()
+        .map(|name| serde_json::json!({"name": name, "type": "string"}))
+        .collect();
+    serde_json::json!({
+        "query_id": rows.query_id,
+        "columns": columns,
+        "rows": rows.rows,
+        "status": status,
+        "rows_shown": rows.rows.len(),
+        "rows_total": rows.rows.len(),
+        "total_exact": complete,
+        "hash": null,
+        "elapsed_ms": u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        "tables": [],
+    })
 }
 
 /// The text of `rows`: a header line, then one line a row, cells split by ` | `; `NULL` for a SQL null; a cell
@@ -826,6 +885,7 @@ mod tests {
             max_bytes: None,
             max_seconds: None,
             allow_heavy: false,
+            form: None,
         }
     }
 

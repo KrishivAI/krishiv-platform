@@ -19,7 +19,7 @@ use crate::errors::{internal, sql_error};
 use crate::jobs::definition_json;
 use crate::model::{RunIf, TaskKind};
 use crate::outcome;
-use crate::runs::{NewRun, actor, create_run, holder};
+use crate::runs::{ManualRun, actor, create_run, holder};
 
 /// Keeps the jobs of the user's, of the row `j` of `jobs`.
 pub(crate) const OF_THE_USER: &str = "NOT starts_with(j.managed_by, 'pipeline:')";
@@ -62,6 +62,11 @@ fn definition_of(compute: &str) -> JobDefinition {
             file: None,
             expression: None,
             job: None,
+            image: None,
+            command: Vec::new(),
+            items: None,
+            task: None,
+            concurrency: None,
             parameters: BTreeMap::new(),
             when: BTreeMap::new(),
             after: Vec::new(),
@@ -71,6 +76,7 @@ fn definition_of(compute: &str) -> JobDefinition {
             retry_backoff_seconds: 30,
             timeout_seconds: None,
             capture_result: false,
+            ingest: None,
         }],
         triggers: Vec::new(),
         parameters: BTreeMap::new(),
@@ -93,7 +99,7 @@ pub async fn queue_run(
 ) -> Result<Uuid, ApiError> {
     let definition = definition_of(of.compute);
     let (job, version) = settle_job(tx, caller, ws, of, &definition).await?;
-    let new = NewRun {
+    let new = ManualRun {
         holder: holder(caller, ws),
         actor: actor(caller),
         job_id: job,

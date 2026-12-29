@@ -78,7 +78,7 @@
 {:else if connection.isError}
   <ErrorState read error={connection.error} onRetry={() => connection.refetch()} />
 {:else}
-  <div class="stack x-form">
+  <div class="stack k-measure">
     <p><strong>{connection.data.name}</strong></p>
     {#if CONNECTION_TEST_SERVED}{#key chosen}<Lazy load={check}>
           {#snippet children(ConnectionCheck)}<ConnectionCheck {ws} id={chosen} />{/snippet}
@@ -128,9 +128,6 @@
 {/if}
 
 <style>
-  .x-form {
-    max-width: 44rem;
-  }
   fieldset {
     border: 0;
     margin: 0;

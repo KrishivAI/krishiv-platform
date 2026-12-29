@@ -35,11 +35,12 @@ use krishiv_platform_types::clock::Clock;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::names::name_key;
 use krishiv_platform_types::{
-    AlertId, ApiError, AuditRecordId, ComputeId, ConnectionId, CredentialId, DashboardId,
-    ErrorCode, ExternalLocationId, HiddenObject, JobId, KernelId, NotebookSessionId,
-    OidcProviderId, OperationId, OrgId, PersonId, PipelineId, PipelineUpdateId, PlatformId,
-    ProjectDeploymentId, ProposalId, RunId, SandboxId, SavedQueryId, ServicePrincipalId, SessionId,
-    StatementId, StorageCredentialId, TagId, TeamId, TokenId, VolumeId, WorkspaceId,
+    AccessRequestId, AlertId, ApiError, AuditRecordId, CdcSlotId, ComputeId, ConnectionId,
+    CredentialId, DashboardId, ErrorCode, ExternalLocationId, GitCopyId, HiddenObject, JobId,
+    KernelId, NotebookSessionId, NoticeId, OidcProviderId, OperationId, OrgId, PersonId,
+    PipelineId, PipelineUpdateId, PlatformId, ProjectDeploymentId, ProposalId, ResultShareId,
+    RunId, SandboxId, SavedQueryId, ServicePrincipalId, SessionId, StatementId,
+    StorageCredentialId, TagId, TeamId, TokenId, VolumeId, WorkspaceId,
 };
 use uuid::Uuid;
 
@@ -52,9 +53,13 @@ use crate::{Audit, Caller, Credential, RouteEntry};
 /// those parameters. A route of a workspace means a notebook session by `session`, and a route of the caller their own
 /// sign-in. A group for each area of the platform, so that a new parameter changes the lines of its area only.
 pub const OBJECT_PARAMS: &[&[(&str, &str)]] = &[
+    // Git.
+    &[("copy", "git_copy")],
     // Access.
     &[
         ("principal", "principal"),
+        ("request", "access_request"),
+        ("notice", "notice"),
         ("tag", "tag"),
         // A kind word (`…/objects/{type}/{id}/…`): it names no object itself, the `id` or `tag` with it does.
         ("type", "object"),
@@ -70,6 +75,8 @@ pub const OBJECT_PARAMS: &[&[(&str, &str)]] = &[
         ("item", "context_item"),
         ("sch", "schema"),
         ("scr", "storage_credential"),
+        ("share", "result_share"),
+        ("slot", "cdc_slot"),
         ("vol", "volume"),
         ("xlc", "external_location"),
     ],
@@ -99,9 +106,12 @@ pub const OBJECT_PARAMS: &[&[(&str, &str)]] = &[
     &[("kernel", "kernel")],
     // Organization.
     &[
+        ("holder", "quota"),
         ("key", "workspace_setting"),
         ("person", "person"),
         ("provider", "oidc_provider"),
+        // The quota's word: it names no object itself, the `holder` with it does.
+        ("quota", "quota"),
         ("service_principal", "service_principal"),
         ("team", "team"),
         ("ws", "workspace"),
@@ -171,19 +181,20 @@ impl Denials {
         self
     }
 
-    /// Commits the record of the refusal `refused` of a call of `entry` with the path's `params`, when it leaves one.
+    /// Commits the record of the refusal `refused` of a call of `entry` with the path's `params`, when it leaves one:
+    /// `audit` is what this call leaves ([`RouteEntry::audit_of`]).
     ///
     /// # Errors
     /// What to answer instead of `refused`: `503`, the record could not be written.
     pub(crate) async fn record(
         &self,
         recorder: &Recorder,
-        entry: &'static RouteEntry,
+        (entry, audit): (&'static RouteEntry, Audit),
         params: &[(String, String)],
         refused: &ApiError,
     ) -> Result<(), ApiError> {
         let (Audit::Action(action) | Audit::AuditedRead(action), Some(caller)) =
-            (entry.audit, recorder.caller())
+            (audit, recorder.caller())
         else {
             return Ok(());
         };
@@ -400,7 +411,9 @@ fn canonical(param: &str, text: &str) -> Option<String> {
         // A catalog's securables are named by their row's UUID.
         "cat" | "id" | "sch" => text.parse::<Uuid>().ok().map(|id| id.to_string()),
         "con" => id::<ConnectionId>(text),
+        "copy" => id::<GitCopyId>(text),
         "scr" => id::<StorageCredentialId>(text),
+        "slot" => id::<CdcSlotId>(text),
         "xlc" => id::<ExternalLocationId>(text),
         "credential" => id::<CredentialId>(text),
         "dashboard" => id::<DashboardId>(text),
@@ -411,6 +424,11 @@ fn canonical(param: &str, text: &str) -> Option<String> {
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_.".contains(&b)))
         .then(|| text.to_owned()),
         "deployment" => id::<ProjectDeploymentId>(text),
+        // Whom a quota is for, as its audit record names it: a person, a service principal, or `default`.
+        "holder" => (text == "default")
+            .then(|| text.to_owned())
+            .or_else(|| id::<PersonId>(text))
+            .or_else(|| id::<ServicePrincipalId>(text)),
         "job" => id::<JobId>(text),
         "kernel" => id::<KernelId>(text),
         "op" => id::<OperationId>(text),
@@ -422,6 +440,8 @@ fn canonical(param: &str, text: &str) -> Option<String> {
             .or_else(|| id::<TeamId>(text)),
         "proposal" => id::<ProposalId>(text),
         "provider" => id::<OidcProviderId>(text),
+        "request" => id::<AccessRequestId>(text),
+        "notice" => id::<NoticeId>(text),
         "run" => id::<RunId>(text),
         "sandbox" => id::<SandboxId>(text),
         "saved_query" => id::<SavedQueryId>(text),
@@ -438,13 +458,14 @@ fn canonical(param: &str, text: &str) -> Option<String> {
         "record" => text.parse::<AuditRecordId>().ok().map(|id| id.to_string()),
         "agent" | "service_principal" => id::<ServicePrincipalId>(text),
         "session" => id::<SessionId>(text),
+        "share" => id::<ResultShareId>(text),
         "statement" => id::<StatementId>(text),
         "tag" => id::<TagId>(text),
         "team" => id::<TeamId>(text),
         "token" => id::<TokenId>(text),
         "vol" => id::<VolumeId>(text),
         "ws" => id::<WorkspaceId>(text),
-        // `type` is a kind word, never an object of its own.
+        // `type` is a kind word and `quota` a quota's word, never an object of its own.
         _ => None,
     }
 }

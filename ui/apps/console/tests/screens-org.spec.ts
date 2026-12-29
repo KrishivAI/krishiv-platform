@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The pictures of the Admin area: see `page-pictures.ts`.
-import { BACKUPS_SERVED } from "../src/lib/org/served";
 import { NOW } from "./stubs";
 import { pagePictures } from "./page-pictures";
 
 pagePictures([
+  { name: "org-overview", path: "/org", ready: "Overview", at: NOW },
   { name: "people", path: "/org/people", ready: "People", at: NOW },
   { name: "person", path: "/org/people/usr_01jde6x3rgf8xsrbaebxn7q35d", ready: "Priya Shah", at: NOW },
   { name: "teams", path: "/org/teams", ready: "Teams", at: NOW },
@@ -28,5 +28,5 @@ pagePictures([
   { name: "flag", path: "/org/flags/new_editor", ready: "new_editor", at: NOW },
   { name: "org-audit", path: "/org/audit", ready: "Audit", at: NOW },
   { name: "org-system", path: "/org/system", ready: "System health", at: NOW },
-  ...(BACKUPS_SERVED ? [{ name: "org-backups", path: "/org/system/backups", ready: "Backups", at: NOW }] : []),
+  { name: "org-backups", path: "/org/system/backups", ready: "Backups", at: NOW },
 ]);

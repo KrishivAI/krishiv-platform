@@ -32,6 +32,8 @@ pub struct Submission {
     pub schema: Option<String>,
     /// The statement's parameters, checked (their `Debug` shows names and types, never values).
     pub parameters: Parameters,
+    /// The trace of the request that started it, which the engine's continues. `None` when no request did.
+    pub trace: Option<TraceContext>,
 }
 
 impl std::fmt::Debug for Submission {
@@ -84,6 +86,18 @@ impl EngineFailure {
             stop: self.stop,
         }
     }
+
+    /// The end of a statement that this error stopped: cancelled when a cancel did ([`OPERATION_CANCELED`]), else
+    /// failed.
+    pub(in crate::statement_api) fn end(&self) -> End {
+        if self.class == OPERATION_CANCELED {
+            return End::Cancelled;
+        }
+        End::Failed {
+            class: self.class.clone(),
+            error: Some(self.detail()),
+        }
+    }
 }
 
 /// The engine's answer to a submit.
@@ -100,7 +114,8 @@ pub enum Submitted {
     /// The session ran the operation and released it (`INVALID_HANDLE.OPERATION_ABANDONED`): it may have
     /// committed, so the row ends `KRISHIV_STATEMENT_OUTCOME_UNKNOWN`.
     Abandoned,
-    /// The engine refused the statement before running it (a parse or analysis error, a missing grant).
+    /// The engine refused the statement before running it (a parse or analysis error, a missing grant), or a cancel
+    /// met it there: [`EngineFailure::class`] is then `OPERATION_CANCELED`.
     Refused(EngineFailure),
 }
 

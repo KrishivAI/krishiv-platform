@@ -63,6 +63,7 @@ use uuid::Uuid;
 
 use crate::branches::store::BranchKey;
 use crate::branches::{self, Branch, BranchScope, BranchState, BranchTable};
+use crate::iceberg::address::CatalogRef;
 use crate::iceberg::address::{
     PageToken, Prefix, Warehouse, existing_namespace, levels_of_table, namespace_from_levels,
     namespace_of_table, page_size,
@@ -652,6 +653,54 @@ async fn look(
         catalog,
         writer: writer(&caller, parsed.workspace_id),
     }))
+}
+
+/// Opens the workspace's catalog of `name`, for a route that names a catalog
+/// and no prefix. A catalog the caller cannot see is [`IcebergError::NoSuchWarehouse`].
+pub(crate) async fn open_named_for(
+    want: &Want<'_>,
+    caller: Caller,
+    cap: &Cap,
+    workspace_id: uuid::Uuid,
+    name: &str,
+) -> Result<Scope, IcebergError> {
+    let absent = IcebergError::NoSuchWarehouse(name.to_owned());
+    let state = want.state;
+    let writer = writer(&caller, workspace_id);
+    let (tx, table, hidden) = match view(state, &caller, cap, workspace_id).await? {
+        None => hidden_workspace(state, &caller, workspace_id).await?,
+        Some(view) => {
+            let mut tx = state.store.workspace(caller.org_id, workspace_id).await?;
+            let catalog = if store::workspace_live(&mut tx, workspace_id).await? {
+                let named = CatalogRef::Named(name.to_owned());
+                store::resolve_catalog(&mut tx, &named).await?
+            } else {
+                None
+            };
+            let hidden = match catalog {
+                Some(catalog) if view.sees(Object::Catalog(&catalog)) => {
+                    return Ok(Scope {
+                        tx,
+                        branch: None,
+                        view,
+                        cap: cap.clone(),
+                        catalog,
+                        writer,
+                    });
+                }
+                Some(catalog) => Some(Subject::catalog(&catalog)),
+                None => None,
+            };
+            (tx, RecordTable::Workspace, hidden)
+        }
+    };
+    let by = trace::By {
+        writer,
+        token: cap.token(),
+        sent: cap.sent().clone(),
+        support_id: want.support_id,
+    };
+    Err(want.unseen((tx, table), by, hidden, absent).await)
 }
 
 fn writer(caller: &Caller, workspace_id: uuid::Uuid) -> Writer {
@@ -1310,6 +1359,11 @@ async fn drop_namespace(
                 subject: Subject::schema(&scope.catalog, &schema),
             };
             return Err(scope.refused(&state, &support_id, &asked, no).await);
+        }
+        if schema.personal_of.is_some() {
+            return Err(IcebergError::Forbidden(
+                "A person's own schema is never dropped.".to_owned(),
+            ));
         }
         let version = store::drop_schema(
             &mut scope.tx,

@@ -21,7 +21,9 @@
   import Dropdown from "#lib/frame/Dropdown.svelte";
   import { price } from "#lib/computes/model.ts";
   import { pickCompute } from "#lib/computes/picker.ts";
-  import { computeSizesQuery, defaultComputeQuery, usableComputesQuery } from "#lib/computes/queries.ts";
+  import { defaultComputeQuery, usableComputesQuery } from "#lib/computes/queries.ts";
+  import { computeSizesQuery } from "#lib/computes/sizes.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/notebook.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
@@ -792,9 +794,9 @@
 
 <svelte:window onbeforeunload={beforeUnload} onpagehide={leave} onpageshow={shownAgain} />
 <svelte:head>
-  <title>{title} · {ws} · {frame.productName()}</title>
+  <title>{title} · {inWorkspace(ws)}{frame.productName()}</title>
 </svelte:head>
-<div class="k-page k-page--wide">
+<div class="k-page">
   {#if loading && !nb}
     <h1 class="sr-only">{m.loading()}</h1>
     <Loading lines={6} />

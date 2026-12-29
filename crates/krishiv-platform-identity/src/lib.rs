@@ -7,6 +7,7 @@
 //! by its entry here.
 
 mod common;
+mod notice_routes;
 
 pub mod accept;
 pub mod agent;
@@ -38,6 +39,7 @@ pub mod oidc_sign_in;
 pub mod opaque;
 pub mod org;
 pub mod org_setting_routes;
+pub mod overview;
 pub mod own;
 pub mod passkey_routes;
 pub mod password_change;
@@ -47,6 +49,7 @@ pub mod person;
 pub mod picker;
 mod principal_state;
 pub mod profile;
+pub mod recovery_routes;
 pub mod routes;
 pub mod sandbox_key;
 pub mod secret_ref;
@@ -64,6 +67,7 @@ pub mod throttle;
 pub mod time_zone_names;
 pub mod token;
 pub mod token_exchange;
+pub mod totp_routes;
 pub mod trust_rule;
 pub mod trust_rule_routes;
 pub mod verifier;

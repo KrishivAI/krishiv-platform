@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
-import type { QueryParameter } from "./document.ts";
+import type { QueryParameter } from "./query.ts";
 import {
   check,
   documentOf,

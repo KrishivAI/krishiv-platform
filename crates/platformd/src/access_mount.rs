@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use krishiv_platform_access::access_request_routes::mount_access_requests;
 use krishiv_platform_access::capabilities::{Capabilities, mount_capabilities};
 use krishiv_platform_access::certification_routes::{CertificationRoutes, mount_certifications};
 use krishiv_platform_access::decision::Kind;
@@ -19,8 +20,9 @@ use krishiv_platform_api::ApiRouter;
 use krishiv_platform_api::access::AccessCheck;
 use krishiv_platform_store::Store;
 
-use crate::capability_lists::{CREATES, PAGES};
+use crate::capability_lists::{ADMIN, CREATES, PAGES};
 use crate::catalog_objects::with_catalog_objects;
+use crate::compute_grants::ComputeObject;
 use crate::connection_access::with_connections;
 use crate::job_grants::JobObject;
 use crate::mounts;
@@ -34,17 +36,19 @@ pub(crate) fn access_routes(
     access: Arc<dyn AccessCheck>,
 ) -> Result<ApiRouter<mounts::PublicState>, ServeError> {
     // Grants, `access:explain`, shared-with, role bindings and organization grants (ID1-6, ID1-7). `GrantRoutes::new`
-    // resolves the `workspace` kind only: governed tags (ID2-3a), jobs, the catalog's securables, connections,
-    // storage credentials and external locations are added here, and grants on any other kind answer `404`.
+    // resolves the `workspace` kind only: governed tags (ID2-3a), jobs, computes, the catalog's securables,
+    // connections, storage credentials and external locations are added here, and grants on any other kind answer `404`.
     let grants = with_storage(with_connections(with_catalog_objects(
         GrantRoutes::new(store.clone())
             .with(Kind::Tag, Arc::new(TagObject))
-            .with(Kind::Job, Arc::new(JobObject)),
+            .with(Kind::Job, Arc::new(JobObject))
+            .with(Kind::Compute, Arc::new(ComputeObject)),
     )));
     let router = mount_shared(
         mount_explain(mount_grants(router, &grants)?, &grants)?,
         &grants,
     )?;
+    let router = mount_access_requests(router, &grants)?;
     let router = mount_roles(router, &RoleRoutes::new(store.clone()))?;
     let router = mount_tags(router, &TagRoutes::new(store.clone()))?;
     // Tag assignments resolve their objects with the grants' resolvers.
@@ -57,7 +61,10 @@ pub(crate) fn access_routes(
         router,
         &CertificationRoutes::new(TagRoutes::new(store.clone()), grants.clone()),
     )?;
-    let router = mount_capabilities(router, &Capabilities::new(access, PAGES, CREATES))?;
+    let router = mount_capabilities(
+        router,
+        &Capabilities::new(access, PAGES, CREATES).also_needs(ADMIN),
+    )?;
     let router = mount_org_grants(router, &OrgGrantRoutes::new(store.clone()))?;
     Ok(router)
 }

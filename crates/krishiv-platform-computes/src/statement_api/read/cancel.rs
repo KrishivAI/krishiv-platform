@@ -3,9 +3,13 @@
 
 //! Cancelling statements and recording how that went.
 
+use super::super::engine::StatementEngine;
 use super::*;
 
-async fn begin(api: &StatementApi, owner: &Owner) -> Result<TenantTx, HttpError> {
+pub(in crate::statement_api) async fn begin(
+    api: &StatementApi,
+    owner: &Owner,
+) -> Result<TenantTx, HttpError> {
     api.store
         .workspace(owner.org_id, owner.workspace_id)
         .await
@@ -85,7 +89,8 @@ pub(in crate::statement_api) async fn cancel(
         _ => Cancels::Any,
     };
     // In the request's own task, so a dropped request cannot part the engine's cancel from its record.
-    tokio::spawn(async move { cancel_one(&api, &owner, id, &recorder, of).await })
+    let work = async move { cancel_one(&api, &owner, id, &recorder, of).await };
+    tokio::spawn(trace::carry(work))
         .await
         .map_err(|e| {
             internal(if e.is_panic() {
@@ -179,9 +184,8 @@ pub(in crate::statement_api) async fn cancel_one(
             // `OUTCOME_UNKNOWN`); a running one was ended `MEMBER_LOST` by `follow`.
             None => {}
             Some(target) => {
-                let answer = tokio::time::timeout(CANCEL_CALL, api.engine.cancel(&target)).await;
-                match answer {
-                    Ok(Ok(CancelAnswer::Cancelled | CancelAnswer::Unknown)) => {
+                match stop_on_engine(&*api.engine, &target).await {
+                    Stop::Cancelled => {
                         // Recorded also when the row ended meanwhile: the engine had this cancel.
                         let mut tx = begin(api, owner).await?;
                         let now = api.clock.now();
@@ -192,21 +196,15 @@ pub(in crate::statement_api) async fn cancel_one(
                         tx.commit().await.map_err(store_internal)?;
                         release(api, &target).await;
                     }
-                    Ok(Ok(CancelAnswer::AlreadyEnded)) => {
-                        if let Ok(Ok(progress)) = tokio::time::timeout(
-                            PROGRESS_SLACK,
-                            api.engine.progress(&target, Duration::ZERO),
-                        )
-                        .await
-                        {
-                            let result = matches!(progress, Progress::Succeeded { .. });
-                            settle(api, owner, id, progress, &mut live).await?;
-                            if !result {
-                                release(api, &target).await;
-                            }
+                    Stop::Ended(Some(progress)) => {
+                        let result = matches!(progress, Progress::Succeeded { .. });
+                        settle(api, owner, id, progress, &mut live).await?;
+                        if !result {
+                            release(api, &target).await;
                         }
                     }
-                    Ok(Err(_)) | Err(_) => {
+                    Stop::Ended(None) => {}
+                    Stop::NoAnswer => {
                         let error = HttpError(ApiError::new(
                             ErrorCode::Unavailable,
                             "The compute did not answer the cancel; try again.",
@@ -223,4 +221,30 @@ pub(in crate::statement_api) async fn cancel_one(
     }
     let (compute, _) = place(api, owner, &row, None).await?;
     Ok(body(&row, &compute, live))
+}
+
+/// What became of a cancel sent to a member.
+pub(in crate::statement_api) enum Stop {
+    /// The engine stopped the statement, or no longer knows it.
+    Cancelled,
+    /// The statement had ended before the cancel reached it, with its end when the member told it in time.
+    Ended(Option<Progress>),
+    /// The member did not answer.
+    NoAnswer,
+}
+
+/// Cancels the statement at `target`. No transaction may be open: the member has [`CANCEL_CALL`] to answer.
+pub(in crate::statement_api) async fn stop_on_engine(
+    engine: &dyn StatementEngine,
+    target: &Target,
+) -> Stop {
+    match tokio::time::timeout(CANCEL_CALL, engine.cancel(target)).await {
+        Ok(Ok(CancelAnswer::Cancelled | CancelAnswer::Unknown)) => Stop::Cancelled,
+        Ok(Ok(CancelAnswer::AlreadyEnded)) => {
+            let progress =
+                tokio::time::timeout(PROGRESS_SLACK, engine.progress(target, Duration::ZERO)).await;
+            Stop::Ended(progress.ok().and_then(Result::ok))
+        }
+        Ok(Err(_)) | Err(_) => Stop::NoAnswer,
+    }
 }

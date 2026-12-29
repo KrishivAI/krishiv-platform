@@ -74,3 +74,17 @@ fn a_reference_to_nothing_or_to_itself_is_an_error() {
     });
     assert!(names(&looped, &none).is_err_and(|e| e.contains("itself")));
 }
+
+#[test]
+fn the_module_lists_each_path_once_under_its_method() -> Result<(), String> {
+    let operations = ["POST /api/v1/a", "DELETE /api/v1/b/{id}", "POST /api/v1/c"];
+    let text = typescript(&operations.map(str::to_owned).into())?;
+    assert!(text.contains("  DELETE: `\nb/{id}\n`,\n  POST: `\na\nc\n`,\n};"));
+    Ok(())
+}
+
+#[test]
+fn an_operation_outside_the_api_is_an_error() {
+    let outside = ["POST /healthz".to_owned()].into();
+    assert!(typescript(&outside).is_err_and(|e| e.contains("/healthz")));
+}

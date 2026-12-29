@@ -1,9 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 /* Copyright 2026 Krishiv AI */
-/* Sign-in settings (wireframe signin-settings.html): one column of panels. */
-.si-page {
-  max-width: 56rem;
-}
+/* Sign-in settings (wireframe signin-settings.html): panels side by side where they fit (.k-flow). */
 .si-page fieldset {
   border: 0;
   margin: 0;
@@ -25,4 +22,7 @@
 }
 .si-methods .k-check {
   min-height: 44px;
+}
+.si-steps {
+  border-top: 1px solid var(--border);
 }

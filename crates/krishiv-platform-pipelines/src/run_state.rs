@@ -91,6 +91,30 @@ pub struct Asked {
     pub full_refresh: Vec<String>,
 }
 
+impl Asked {
+    /// Whether this asks for every dataset.
+    pub(crate) fn whole(&self) -> bool {
+        self.datasets.is_empty() && self.full_refresh.is_empty()
+    }
+}
+
+/// The condition that a row of `updates` was asked for every dataset, for the alias `$u`. Rows written before
+/// `every_dataset` was there, or by a server that does not know it yet, say it with two empty lists.
+macro_rules! asked_whole {
+    ($u:literal) => {
+        concat!(
+            "(",
+            $u,
+            ".every_dataset OR (",
+            $u,
+            ".requested_datasets = '{}' AND ",
+            $u,
+            ".full_refresh = '{}'))"
+        )
+    };
+}
+pub(crate) use asked_whole;
+
 /// What the engine is asked to compute: it computes the named datasets and no other.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Selection {
@@ -103,6 +127,15 @@ pub struct Selection {
 /// Whether a run can compute `member` by itself.
 pub(crate) fn runs(member: &Member) -> bool {
     member.class != DatasetClass::Removed && member.kind != DatasetKind::TemporaryView
+}
+
+/// The names of all the datasets of `run` that a run computes.
+pub(crate) fn every(run: &DryRun) -> Vec<String> {
+    run.members
+        .iter()
+        .filter(|member| runs(member))
+        .map(|member| member.name.clone())
+        .collect()
 }
 
 /// Finds what `asked` means in the deployed graph `run`.
@@ -152,6 +185,23 @@ pub fn select(run: &DryRun, asked: &Asked) -> Result<Selection, ApiError> {
         datasets: owned(chosen),
         full_refresh: owned(full),
     })
+}
+
+/// The datasets of `full_refresh` that can lose rows by it and are not in `confirmed`, each once.
+///
+/// A streaming table reads its sources from their start, and a source may no longer have what the table holds. Nothing
+/// here knows whether it does, so every streaming table counts. A materialized view is computed from tables.
+pub(crate) fn unconfirmed<'a>(
+    run: &'a DryRun,
+    full_refresh: &[String],
+    confirmed: &[String],
+) -> BTreeSet<&'a str> {
+    run.members
+        .iter()
+        .filter(|m| m.kind == DatasetKind::StreamingTable && m.class != DatasetClass::Removed)
+        .filter(|m| full_refresh.contains(&m.name) && !confirmed.contains(&m.name))
+        .map(|m| m.name.as_str())
+        .collect()
 }
 
 /// Adds to `chosen` everything that reads it, also through temporary views.

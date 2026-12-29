@@ -1,0 +1,54 @@
+{
+  "title": "Overview",
+  "intro": "The organization on one screen. Linked numbers and names open their pages.",
+  "forbiddenTitle": "Only organization admins see the overview",
+  "forbiddenBody": "Ask an organization admin to make you one.",
+  "attention": "Needs attention",
+  "attentionNone": "Nothing needs your attention.",
+  "systemAttention": "A part of the system needs a look.",
+  "systemFailing": "A part of the system does not work.",
+  "systemUnavailable": "The system's health could not be read.",
+  "attentionSingleAdministrator": "The organization has one administrator. Make a second one, so losing one account does not lock you out.",
+  "attentionNeedsReset": {
+    "one": "{count} active person has no way to sign in. Reset their sign-in.",
+    "other": "{count} active people have no way to sign in. Reset their sign-in."
+  },
+  "attentionExpired": {
+    "one": "{count} invitation ended before it was accepted. Send a new one.",
+    "other": "{count} invitations ended before they were accepted. Send new ones."
+  },
+  "attentionExpiring": {
+    "one": "{count} invitation ends within two days.",
+    "other": "{count} invitations end within two days."
+  },
+  "openPeople": "Open People",
+  "openSystem": "Open System health",
+  "organization": "Organization",
+  "name": "Name",
+  "edition": "Edition",
+  "editionOpen": "Open",
+  "editionEnterprise": "Enterprise",
+  "editionCloud": "Krishiv Cloud",
+  "version": "Version",
+  "created": "Created",
+  "people": "People",
+  "active": "Active",
+  "invited": "Invited",
+  "deactivated": "Deactivated",
+  "teams": "Teams",
+  "servicePrincipals": "Service principals",
+  "tokens": "Active tokens",
+  "signIn": "Sign-in",
+  "method": "How people sign in",
+  "providers": "Identity providers",
+  "providersNone": "None",
+  "providerOff": "Off",
+  "workspaces": "Workspaces",
+  "administrators": "Administrators",
+  "administratorsNone": "Nobody holds the organization admin role.",
+  "workspacesNone": "No workspaces yet.",
+  "more": {
+    "one": "and {count} more",
+    "other": "and {count} more"
+  }
+}

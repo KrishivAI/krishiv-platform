@@ -19,6 +19,7 @@
   import Facts from "#lib/ui/Facts.svelte";
   import Tabs from "#lib/ui/Tabs.svelte";
   import { openTab } from "#lib/ui/tabs.ts";
+  import { addressName } from "./address.ts";
   import { kindName } from "./kindnames.ts";
   import { catalogQuery, schemaQuery } from "./objects.ts";
   import { objectsQuery, ownerQuery, ownerText, schemasQuery } from "./queries.ts";
@@ -75,7 +76,7 @@
   };
 
   // Loaded when first shown.
-  const grantsView = () => import("./GrantsView.svelte");
+  const accessTab = () => import("#lib/share/AccessTab.svelte");
 </script>
 
 {#if own.isPending || foreign}
@@ -102,9 +103,9 @@
   />
 
   {#if tab === "grants"}
-    <Lazy load={grantsView} loading={Loading}>
-      {#snippet children(GrantsView)}
-        <GrantsView {ws} object="{kind}/{id}" />
+    <Lazy load={accessTab} loading={Loading}>
+      {#snippet children(AccessTab)}
+        <AccessTab {ws} object="{kind}/{id}" name={addressName(parts) ?? ""} />
       {/snippet}
     </Lazy>
   {:else if list.isPending}
@@ -153,7 +154,7 @@
 <style>
   .f-comment {
     margin: 0 0 var(--space-4);
-    max-width: 60rem;
+    max-width: var(--w-text);
     overflow-wrap: anywhere;
   }
 </style>

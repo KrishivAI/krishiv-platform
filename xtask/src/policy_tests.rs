@@ -1066,9 +1066,11 @@ fn the_queue_and_nightly_need_the_heavy_jobs() {
     let jobs = r#"jobs="rust openapi generated private-terms machete""#;
     let base_relative =
         r#"[ "$EVENT" = merge_group ] && jobs="$jobs migrations-queue pr-policy-result""#;
-    let expected = format!("{jobs}\n            {base_relative}");
+    let console = r#"[ "$EVENT" = merge_group ] && jobs="$jobs console-on-engine""#;
+    let expected = format!("{jobs}\n            {base_relative}\n            {console}");
     assert!(queue.trim_end().ends_with(&expected), "{queue}");
     // The queue's migration rules run against the queue's base, and the gate waits for them.
+    assert!(gates.contains("migrations-queue, console-on-engine,"));
     let job = job_of(CI, "migrations-queue");
     for line in [
         "if: github.event_name == 'merge_group'",
@@ -1099,7 +1101,8 @@ fn the_console_e2e_runs_in_the_queue_and_not_on_a_pull_request() {
 }
 
 /// rust-docs leaves pull requests the same way (owner, 2026-12-26). The Kubernetes tests leave the queue (owner,
-/// 2026-12-27): they run on a ready pull request that changes a chart or operator path, on a push to main and nightly.
+/// 2026-12-27): they run on a ready pull request that changes the chart or the Kubernetes backend, on a push to main and
+/// nightly.
 #[test]
 fn rust_docs_run_in_the_queue_and_the_kubernetes_tests_outside_it() {
     let docs = "      docs: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft != true && startsWith(github.base_ref, 'release/') }}\n";
@@ -1199,7 +1202,9 @@ fn a_failed_run_on_main_is_reported() {
         // Quoted: the text holds ": ", and GitHub refuses the whole file when it is a plain scalar.
         assert!(report.contains("run: '.github/scripts/report-failure.sh \""));
     }
-    assert!(job_of(nightly, "report").contains("    needs: [ci, real-engine]\n"));
+    assert!(job_of(nightly, "report").contains(
+        "    needs: [ci, sandbox-docker, real-engine, catalog-conformance, mcp-clients]\n"
+    ));
     assert!(job_of(codspeed, "benchmarks").contains("    if: needs.scope.outputs.run == 'true'\n"));
 }
 

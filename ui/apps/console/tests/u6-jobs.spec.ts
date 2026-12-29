@@ -1,18 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The page gates of the jobs and run pages: see `page-gates.ts`.
-import { COMPARE_PAGE } from "./stubs";
+import { CAPABILITIES_CREATE_JOB, COMPARE_PAGE } from "./stubs";
 import { pageGates } from "./page-gates";
 
+const CAN_CREATE = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_JOB },
+};
+
 pageGates([
-  { path: "/w/acme/jobs", ready: "Jobs", controls: 24 },
+  { path: "/w/acme/jobs", ready: "Jobs", controls: 26, overrides: CAN_CREATE },
   { path: "/w/acme/pipelines", ready: "Pipelines", controls: 25 },
-  { path: "/w/acme/pipelines/pl_orders", ready: "orders_daily", longReady: "orders_daily", controls: 25 },
+  { path: "/w/acme/pipelines/pl_orders", ready: "orders_daily", longReady: "orders_daily", controls: 31 },
+  { path: "/w/acme/pipelines/pl_orders/runs/run_3", ready: /^Run of/, longReady: /./, controls: 24 },
   {
     path: "/w/acme/pipelines/pl_orders?tab=settings",
     ready: "orders_daily",
     longReady: "orders_daily",
-    controls: 27,
+    controls: 30,
   },
   {
     path: "/w/acme/pipelines/pl_orders/edit",
@@ -25,13 +30,13 @@ pageGates([
     path: "/w/acme/jobs/daily_device_stats",
     ready: "daily_device_stats",
     longReady: "daily_device_stats",
-    controls: 25,
+    controls: 27,
   },
   {
     path: "/w/acme/jobs/daily_device_stats/runs/run_212",
     ready: "Run run_212",
     longReady: /run_212/,
-    controls: 25,
+    controls: 32,
   },
   {
     path: "/w/acme/jobs/daily_device_stats/compare?a=run_211&b=run_212",
