@@ -14461,6 +14461,10 @@
             "description": "`console`, or `project:<id>` for a pipeline that a deployed project manages.",
             "type": "string"
           },
+          "mode": {
+            "description": "How it runs: `triggered`, on a schedule or on demand, or `continuous`, all the time.",
+            "type": "string"
+          },
           "name": {
             "description": "The name.",
             "type": "string"
@@ -14498,6 +14502,7 @@
           "description",
           "storage",
           "managed_by",
+          "mode",
           "current_version",
           "owner",
           "run_as",

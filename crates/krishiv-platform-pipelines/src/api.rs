@@ -78,6 +78,8 @@ pub struct Pipeline {
     pub storage: String,
     /// `console`, or `project:<id>` for a pipeline that a deployed project manages.
     pub managed_by: String,
+    /// How it runs: `triggered`, on a schedule or on demand, or `continuous`, all the time.
+    pub mode: String,
     /// The number of its newest saved version.
     pub current_version: u32,
     /// Whether it may run: `active`, `paused`, `stopped`, or `awaiting_owner` until its new owner starts it. Only on a

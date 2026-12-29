@@ -11534,6 +11534,8 @@ export interface components {
             id: string;
             /** @description `console`, or `project:<id>` for a pipeline that a deployed project manages. */
             managed_by: string;
+            /** @description How it runs: `triggered`, on a schedule or on demand, or `continuous`, all the time. */
+            mode: string;
             /** @description The name. */
             name: string;
             /** @description Who owns it. */

@@ -63,7 +63,7 @@ pub const MAX_PIPELINES: i64 = 500;
 pub const MAX_STORED_BYTES: i64 = 512 * 1024 * 1024;
 const MAX_DESCRIPTION: usize = 1_024;
 
-const ROW_SELECT: &str = "SELECT p.id, p.name, p.description, p.managed_by, p.storage_uri, p.owner_principal, \
+const ROW_SELECT: &str = "SELECT p.id, p.name, p.description, p.managed_by, p.mode, p.storage_uri, p.owner_principal, \
      o.kind AS owner_kind, o.name AS owner_name, p.current_version_id, v.number, p.version, \
      p.engine_state, \
      (extract(epoch FROM p.created_at) * 1000000)::bigint AS created_us, \
@@ -116,6 +116,7 @@ pub(crate) struct Row {
     pub(crate) name: String,
     pub(crate) description: String,
     pub(crate) managed_by: String,
+    pub(crate) mode: String,
     pub(crate) storage: String,
     pub(crate) owner: Uuid,
     pub(crate) owner_kind: Option<String>,
@@ -137,6 +138,7 @@ impl Row {
             name: row.try_get("name")?,
             description: row.try_get("description")?,
             managed_by: row.try_get("managed_by")?,
+            mode: row.try_get("mode")?,
             storage: row.try_get("storage_uri")?,
             owner: row.try_get("owner_principal")?,
             owner_kind: row.try_get("owner_kind")?,
@@ -159,6 +161,7 @@ impl Row {
             description: self.description,
             storage: self.storage,
             managed_by: self.managed_by,
+            mode: self.mode,
             current_version: number_of(self.number)?,
             state: self.engine_state,
             run_as: owner.clone(),

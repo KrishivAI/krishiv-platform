@@ -140,6 +140,14 @@ version before. **Edit from this version** opens the editor with those files; no
 | Replaced | A later version was deployed |
 | Differs from the engine | The tables were changed outside the pipeline since the deploy |
 
+## Triggered and continuous
+
+A **triggered** pipeline runs when you start it or on its schedule, then stops. A **continuous** pipeline runs all the
+time. Continuous runs are not available yet: **Settings** shows the choice, turned off.
+
+A continuous pipeline will filter and reshape the rows of one source and append them to an Iceberg table. Counts,
+deduplication (`DISTINCT`) and joins need a materialized view with a triggered run.
+
 ## Rename or delete it
 
 **Settings** changes the name and the description, and shows the storage folder and whose rights the pipeline runs with.

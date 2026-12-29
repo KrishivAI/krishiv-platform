@@ -191,6 +191,17 @@ test.describe("a pipeline", () => {
     expect(sent?.request.headers()["if-match"]).toBe('"7"');
   });
 
+  test("the settings say how it runs, with continuous runs turned off", async ({ page }) => {
+    await open(page, `${PAGE}?tab=settings`);
+    const mode = page.getByRole("group", { name: "How it runs" });
+    await expect(mode.getByRole("radio", { name: /^Triggered/ })).toBeChecked();
+    await expect(mode.getByRole("radio", { name: /^Triggered/ })).toBeDisabled();
+    await expect(mode.getByRole("radio", { name: /^Continuous/ })).toBeDisabled();
+    await expect(mode).toContainText("Counts, deduplication and joins need a triggered run.");
+    await expect(mode.getByText("Continuous runs are not available yet.")).toBeVisible();
+    await fitsEverywhere(page, page.getByRole("main"));
+  });
+
   test("a deleted pipeline offers Restore in place of Run", async ({ page }) => {
     const stubs = await open(page, PAGE, {
       [`DELETE ${ONE}`]: { status: 204 },
