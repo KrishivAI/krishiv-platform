@@ -219,6 +219,15 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
         .execute(&mut *tx)
         .await?;
         sqlx::query(
+            "INSERT INTO query_errors (org_id, workspace_id, compute_id, session_id, query_id, owner_principal, \
+             error_message) VALUES ($1, $2, 'cmp-1', 'ses-1', 'q-1', $3, 'refused')",
+        )
+        .bind(org)
+        .bind(ws)
+        .bind(principal)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
             "INSERT INTO query_live (org_id, workspace_id, compute_id, session_id, query_id, member_id, \
              state, seq) VALUES ($1, $2, 'cmp-1', 'ses-1', 'q-2', 'mem-1', 'running', 2)",
         )
@@ -927,6 +936,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("budget_alerts", "org_id", "created_at = now()"),
     ("budget_stops", "org_id", "spent = 2"),
     ("query_diagnoses", "org_id", "rule = 'renamed'"),
+    ("query_errors", "org_id", "error_message = 'renamed'"),
     ("query_diagnoses_due", "org_id", "tries = 1"),
     ("query_diagnoses_first_pass", "org_id", "began_at = now()"),
     ("lineage_events", "org_id", "source_name = 'renamed'"),

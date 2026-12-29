@@ -10,16 +10,22 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use krishiv_platform_store::Store;
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 
 use super::engine::{ActAs, CANCEL_CALL, Progress, RELEASE_CALL, StatementEngine, Target};
+use crate::statement_history::keep_error;
 use crate::statements::{
-    End, ErrorDetail, HeldOperation, OUTCOME_UNKNOWN, OUTCOME_UNKNOWN_MESSAGE, Reattach, Reattached,
+    End, ErrorDetail, HeldOperation, OUTCOME_UNKNOWN, OUTCOME_UNKNOWN_MESSAGE, Owner, Reattach,
+    Reattached,
 };
 
 /// [`Reattach`] by a [`StatementEngine`]'s progress.
 #[derive(Clone)]
-pub struct EngineReattach(Arc<dyn StatementEngine>);
+pub struct EngineReattach {
+    engine: Arc<dyn StatementEngine>,
+    store: Store,
+}
 
 impl std::fmt::Debug for EngineReattach {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -28,16 +34,25 @@ impl std::fmt::Debug for EngineReattach {
 }
 
 impl EngineReattach {
-    /// Over the engine the statement routes use.
+    /// Over the engine the statement routes use; a failure it reads keeps its message in `store`.
     #[must_use]
-    pub fn new(engine: Arc<dyn StatementEngine>) -> Self {
-        Self(engine)
+    pub fn new(engine: Arc<dyn StatementEngine>, store: Store) -> Self {
+        Self { engine, store }
     }
 
     /// `None`: no member to ask, or it gave no answer.
     async fn progress(&self, s: &HeldOperation) -> Option<Progress> {
         let target = target(s)?;
-        self.0.progress(&target, Duration::ZERO).await.ok()
+        let progress = self.engine.progress(&target, Duration::ZERO).await.ok()?;
+        if let Progress::Failed(failure) = &progress {
+            let owner = Owner {
+                org_id: s.org_id,
+                workspace_id: s.workspace_id,
+                principal: s.owner_principal,
+            };
+            keep_error(&self.store, &owner, s.id, failure).await;
+        }
+        Some(progress)
     }
 }
 
@@ -54,7 +69,7 @@ pub(super) fn target(s: &HeldOperation) -> Option<Target> {
     })
 }
 
-/// The end an answer says, `None` while running. The engine's message is never stored.
+/// The end an answer says, `None` while running. The row's end holds no message of the engine's: [`keep_error`] does, before it.
 pub(super) fn end_of(progress: Progress) -> Option<End> {
     Some(match progress {
         Progress::Running => return None,
@@ -93,7 +108,7 @@ impl Reattach for EngineReattach {
 
     fn release(&self, removed: Vec<HeldOperation>) {
         for target in removed.iter().filter_map(target) {
-            let engine = Arc::clone(&self.0);
+            let engine = Arc::clone(&self.engine);
             tokio::spawn(async move {
                 let _ = tokio::time::timeout(RELEASE_CALL, engine.release(&target)).await;
             });
@@ -102,7 +117,7 @@ impl Reattach for EngineReattach {
 
     fn cancel(&self, timed_out: Vec<HeldOperation>) {
         for target in timed_out.iter().filter_map(target) {
-            let engine = Arc::clone(&self.0);
+            let engine = Arc::clone(&self.engine);
             tokio::spawn(async move {
                 let _ = tokio::time::timeout(CANCEL_CALL, engine.cancel(&target)).await;
             });
@@ -111,7 +126,7 @@ impl Reattach for EngineReattach {
 
     fn stop(&self, ended: Vec<HeldOperation>) {
         for target in ended.iter().filter_map(target) {
-            let engine = Arc::clone(&self.0);
+            let engine = Arc::clone(&self.engine);
             tokio::spawn(async move {
                 let _ = tokio::time::timeout(CANCEL_CALL, engine.cancel(&target)).await;
                 let _ = tokio::time::timeout(RELEASE_CALL, engine.release(&target)).await;

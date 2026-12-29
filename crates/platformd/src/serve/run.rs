@@ -166,6 +166,7 @@ impl Started {
         // The statements' housekeeping asks the members with the statement routes' engine (HQ1-2b).
         .chain(statements_work(Arc::new(EngineReattach::new(
             self.engine.clone(),
+            self.store.clone(),
         ))))
         // The queries that a used-up budget stops, with the same engine.
         .chain([Arc::new(BudgetStops::new(self.store.clone(), self.engine)) as _])
