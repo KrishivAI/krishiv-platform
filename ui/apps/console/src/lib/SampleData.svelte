@@ -35,7 +35,9 @@
   const operation = createQuery(() => operationQuery(ws, install.data));
   const loaded = createQuery(() => sampleLoadedQuery(ws));
   const state = $derived(sampleInstallState(install, operation, loaded));
-  const caps = createQuery(() => capabilitiesQuery(ws));
+  // Home draws this once the report is settled. Asking again on mount after a failed report would make it pending, take
+  // this off the page and start over.
+  const caps = createQuery(() => ({ ...capabilitiesQuery(ws), retryOnMount: false }));
   // The first answer is waited for, so the button does not come and go; a report that failed hides nothing.
   const asking = $derived(caps.isPending && caps.failureCount === 0);
   // Kept for the next visit, whose own look at the catalog starts from it.
