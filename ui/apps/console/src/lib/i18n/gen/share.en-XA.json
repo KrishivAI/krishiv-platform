@@ -92,5 +92,10 @@
   "listNoneSoFarBody": "[Théré îš möré tö löök thröügh. ··········]",
   "requests": "[Åççéšš réqüéštš ····]",
   "levelNone": "[Ñö lévél ··]",
-  "verbs": "[höldš: {verbs} ····]"
+  "verbs": "[höldš: {verbs} ····]",
+  "resultsNone": "[Ñö šháréd réšültš ·····]",
+  "resultsNoneWithMe": "[Réšültš thát péöplé šháré wîth ýöü áré lîštéd héré üñtîl théý éñd. ·························]",
+  "resultsNoneByMe": "[Tö šháré thé röwš öf á qüérý, rüñ ît îñ ŠQL áñd çhööšé Šháré réšültš. ··························]",
+  "resultsFailed": "[Thé šháréd réšültš çöüld ñöt bé löádéd ··············]",
+  "resultsMore": "[Šhöw möré réšültš ·····]"
 }

@@ -48,7 +48,7 @@ pub(super) use cancel::cancel;
 pub(super) use cancel::{Cancels, cancel_one};
 use follow::{Message, engine_message, follow_keeping, place, settle};
 pub(super) use follow::{Sent, follow, reattach, refusal_text, release};
-pub use result::load_page;
+pub use result::{load_page, share_page, share_source};
 pub(super) use result::{load_preview, page_of, result};
 
 /// A progress call's bound beyond its own wait.

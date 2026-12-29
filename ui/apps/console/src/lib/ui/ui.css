@@ -2343,6 +2343,9 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
 .k-dialog--wide {
   width: min(720px, 100%);
 }
+.k-dialog--share {
+  width: min(640px, 100%);
+}
 .k-dialog .notice {
   padding: 0 20px 12px;
 }
@@ -2849,4 +2852,44 @@ progress.k-heat::-webkit-progress-value {
     height: 40px;
     margin-left: 0;
   }
+}
+
+/* Sharing (`lib/share`). Its parts are loaded one by one, and a stylesheet for each costs more than these rules here. */
+.sh-choices {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+  max-height: 14rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.sh-columns,
+.sh-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  overflow-wrap: anywhere;
+}
+.sh-columns {
+  column-gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  max-height: 7rem;
+  overflow: auto;
+  list-style: none;
+}
+.sh-results {
+  margin-block-start: var(--space-6);
+}
+.sh-results h2 {
+  margin-block-end: var(--space-3);
+}
+.sh-results td.wraps {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.sh-rows {
+  margin-block: var(--space-4);
 }

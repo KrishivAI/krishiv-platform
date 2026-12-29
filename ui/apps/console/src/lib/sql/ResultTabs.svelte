@@ -4,12 +4,14 @@
      query record's plan nodes: `PlanPanel.svelte`, loaded and read when the tab opens), Messages (what happened to the
      statement, from the statement itself). The Profile link to the Query page comes with that page's route: a link to it now would
      open a "not found".
+     Beside the tabs, "Share results" (`ShareResults.svelte`) opens the dialog that copies the rows for other people.
      The tablist uses a roving tabindex (Arrow keys, Home, End), WAI-ARIA tabs with automatic activation. -->
 <script lang="ts">
   import type { Snippet } from "svelte";
   import type { Rows } from "#lib/dashboards/rows.ts";
   import * as m from "#lib/i18n/gen/sql.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
+  import { loadPart } from "#lib/nav.ts";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import type { Picked } from "./chart.ts";
@@ -27,7 +29,7 @@
     statement: Statement;
     truncated: boolean;
     oversized: boolean;
-    /** The rows the page holds, for the chart. */
+    /** The rows the page holds, for the chart, and their columns, for sharing. */
     rows: Rows;
     results: Snippet;
   } = $props();
@@ -81,6 +83,10 @@
       </button>
     {/each}
   </div>
+  <!-- Loaded after the results. It is an offer: when its code does not load, the tabs stay as they are. -->
+  {#await loadPart(() => import("./ShareResults.svelte")) then { default: ShareResults }}
+    <ShareResults {ws} {statement} columns={rows.columns} />
+  {:catch}{/await}
 </div>
 
 <div id="sqlx-panel-{tab}" class="sqlx-panel" role="tabpanel" aria-labelledby="sqlx-tab-{tab}">

@@ -1570,6 +1570,60 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/w/{ws}/result-shares": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Results shared with the caller, or by it */
+    get: operations["list_result_shares"];
+    put?: never;
+    /** Shares a statement's result with people of the workspace, as the caller sees its rows. */
+    post: operations["create_result_share"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/result-shares/{share}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** One share, without its rows */
+    get: operations["get_result_share"];
+    put?: never;
+    post?: never;
+    /** End a share now */
+    delete: operations["end_result_share"];
+    options?: never;
+    head?: never;
+    /** Change who can read a share, or when it ends */
+    patch: operations["change_result_share"];
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/result-shares/{share}/rows": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** One page of a share's rows */
+    get: operations["read_result_share"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/w/{ws}/role-bindings": {
     parameters: {
       query?: never;
@@ -4654,6 +4708,30 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    /** @description What to change; a field left out stays as it is. */
+    ChangeResultShare: {
+      /**
+       * Format: date-time
+       * @description At most 30 days after the share was made.
+       */
+      ends_at?: string;
+      /** @description The ids of everyone who can read the share from now on. An empty list ends the share. */
+      people?: string[];
+    };
+    /** @description A result to share. */
+    CreateResultShare: {
+      /**
+       * Format: date-time
+       * @description When it ends. Between 1 hour and 30 days from now. Left out: 7 days from now.
+       */
+      ends_at?: string;
+      /** @description The ids of the people it is for: active members of the workspace. */
+      people: string[];
+      /** @description The statement whose result is shared: one of the caller's own, run in the console. */
+      statement_id: string;
+      /** @description What the people see as its name. */
+      title: string;
+    };
     /** @description A proposal as a list shows it. */
     Proposal: {
       /**
@@ -4991,6 +5069,64 @@ export interface components {
     CommitList: {
       items: components["schemas"]["CommitItem"][];
       next_page_token?: string | null;
+    };
+    /** @description A shared result. */
+    ResultShare: {
+      /**
+       * Format: int64
+       * @description The bytes it stores, once it is ready.
+       */
+      bytes?: number;
+      /** @description Its columns. Only the sharer and the people it is for see them. */
+      columns?: components["schemas"]["ResultColumn"][];
+      /**
+       * Format: date-time
+       * @description When it was shared.
+       */
+      created_at: string;
+      /** @description Why the share ended, once it has. */
+      end_reason?: string;
+      /**
+       * Format: date-time
+       * @description When it ended.
+       */
+      ended_at?: string;
+      /**
+       * Format: date-time
+       * @description When it ends.
+       */
+      ends_at: string;
+      /** @description Its id. */
+      id: string;
+      /** @description Who it is for. Only the sharer and administrators see them. */
+      people?: components["schemas"]["PrincipalRef"][];
+      /**
+       * Format: date-time
+       * @description When the statement finished: the rows are of that time.
+       */
+      ran_at: string;
+      /**
+       * Format: int64
+       * @description Its rows, once it is ready.
+       */
+      row_count?: number;
+      /** @description Who shared it. */
+      shared_by: components["schemas"]["PrincipalRef"];
+      /** @description Where it is. */
+      state: components["schemas"]["ResultShareState"];
+      /** @description The statement it was made from. Only the sharer sees it. */
+      statement_id?: string;
+      /** @description Its name. */
+      title: string;
+    };
+    /** @description One page of result shares. */
+    ResultSharePage: {
+      /** @description Newest first. */
+      items: components["schemas"]["ResultShare"][];
+      /** @description The next page's token; absent on the last page. */
+      next_page_token?: components["schemas"]["PageToken"];
+      /** @description False when an admin of the workspace has switched result sharing off. */
+      sharing_enabled: boolean;
     };
     UndropRequest: {
       /** @description Set only after a 409 conflict: the new last name part (UNDROP ... AS new_name). */
@@ -11067,6 +11203,8 @@ export interface components {
         [key: string]: string | null;
       } | null;
     };
+    /** @description Where a share is. */
+    ResultShareState: ("copying" | "ready" | "failed" | "ended") | string;
     /** @description What was dropped. */
     DropAnswer: {
       id: string;
@@ -16190,6 +16328,311 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  list_result_shares: {
+    parameters: {
+      query: {
+        /** @description Items on the page (default 50). */
+        page_size?: number;
+        /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order created_at, newest first, id. */
+        page_token?: string;
+        /** @description `with_me`: results shared with the caller; `by_me`: results the caller shared; `all`: every share of the workspace, for its admins, without rows. */
+        direction: "with_me" | "by_me" | "all";
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One page of shares. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ResultSharePage"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  create_result_share: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CreateResultShare"];
+      };
+    };
+    responses: {
+      /** @description The share, `copying`: its rows are copied in the background. Read it again until its `state` is `ready` or `failed`. */
+      202: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ResultShare"];
+        };
+      };
+      /** @description The statement has not succeeded, or sharing is switched off. */
+      409: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The result has expired. */
+      410: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Too many results are being copied. Try again shortly. */
+      503: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  get_result_share: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description The id, not a name. */
+        share: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The share. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ResultShare"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  end_result_share: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description The id, not a name. */
+        share: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Ended: nobody can read its rows any more. */
+      204: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description `KRISHIV_RESULT_SHARE_ENDED`: the share has ended. */
+      410: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  change_result_share: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description The id, not a name. */
+        share: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ChangeResultShare"];
+      };
+    };
+    responses: {
+      /** @description The share as it is now. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ResultShare"];
+        };
+      };
+      /** @description `KRISHIV_RESULT_SHARE_ENDED`: the share has ended. */
+      410: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  read_result_share: {
+    parameters: {
+      query?: {
+        /** @description The page of rows, from 1. */
+        page?: number;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description The id, not a name. */
+        share: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One page of rows. Each read is recorded. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ResultPage"];
+        };
+      };
+      /** @description `KRISHIV_RESULT_SHARE_ENDED`: the share has ended. */
+      410: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };

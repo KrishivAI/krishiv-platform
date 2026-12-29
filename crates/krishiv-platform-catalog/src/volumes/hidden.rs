@@ -4,7 +4,7 @@
 //! `objects` rows live in the workspace's `system` catalog, hidden schema [`WORKSPACE_SCHEMA`], their files at
 //! `w/<ws>/v/<volume id>/`. Not listed, not grantable, absent from `SHOW`, the platform API,
 //! `:credentials` and the REST surface; each written and read only by the one service named. A workspace gets all
-//! three with its default catalogs, and one that lacks some gets them from the backfill ([`crate::defaults`]).
+//! four with its default catalogs, and one that lacks some gets them from the backfill ([`crate::defaults`]).
 
 /// The hidden schema of the workspace's `system` catalog that holds them.
 pub const WORKSPACE_SCHEMA: &str = "__workspace";
@@ -20,8 +20,8 @@ pub struct HiddenVolume {
     pub counted: bool,
 }
 
-/// The three volumes every workspace gets at creation.
-pub const WORKSPACE_VOLUMES: [HiddenVolume; 3] = [
+/// The four volumes every workspace gets at creation.
+pub const WORKSPACE_VOLUMES: [HiddenVolume; 4] = [
     HiddenVolume {
         name: "__notebook_outputs",
         service: "kernel relay",
@@ -30,6 +30,11 @@ pub const WORKSPACE_VOLUMES: [HiddenVolume; 3] = [
     HiddenVolume {
         name: "__git_repositories",
         service: "git sandboxes",
+        counted: true,
+    },
+    HiddenVolume {
+        name: "__shared_results",
+        service: "result shares",
         counted: true,
     },
     HiddenVolume {

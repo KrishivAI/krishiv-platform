@@ -14,6 +14,7 @@ use krishiv_platform_api::access::AccessCheck;
 use krishiv_platform_api::serve::{OpsProbe, bind_unix, ops_entries, ops_router};
 use krishiv_platform_api::{ApiRouter, FrameConfig, Metrics, RouteTable};
 use krishiv_platform_catalog::iceberg::routes::IcebergState;
+use krishiv_platform_catalog::result_shares::source::ShareSource;
 use krishiv_platform_catalog::table_loads::route::TableLoads;
 use krishiv_platform_computes::statement_api::StatementApi;
 use krishiv_platform_mcp::spool::{DEFAULT_SHARE, Spool};
@@ -125,11 +126,13 @@ type FilesRoutes = (
     Option<Arc<dyn Contents>>,
 );
 
-/// The volumes' files routes and, with `loads`, the table loads from them; without a store for files, neither.
+/// The volumes' files routes, the shared results read from `shares` and, with `loads`, the table loads from them;
+/// without a store for files, none of them.
 pub(super) async fn files_routes(
     router: ApiRouter<PublicState>,
     store: &Store,
     volumes: Option<VolumeStore>,
+    shares: Arc<dyn ShareSource>,
     loads: Option<(StatementApi, IcebergState, Arc<dyn AccessCheck>)>,
 ) -> Result<FilesRoutes, ServeError> {
     let Some(volumes) = volumes else {
@@ -148,7 +151,7 @@ pub(super) async fn files_routes(
         copies,
         sources,
         contents,
-    } = volumes.mount(router, store).await?;
+    } = Box::pin(volumes.mount(router, store, shares)).await?;
     let router = match sources.zip(loads) {
         Some((files, (statements, iceberg_state, access))) => {
             let runner = StatementLoads::new(statements, store.clone());
