@@ -28,12 +28,13 @@ CREATE TABLE check_results (
 SELECT tenancy_apply('check_results', 'workspace');
 
 -- The platform counts through the statement service, as an origin of its own. Such a statement only reads, and one
--- that finds no running compute is not run.
+-- that finds no running compute is not run. The constraints are added NOT VALID, so no row is read under this file's
+-- lock; the next file validates them.
 ALTER TABLE console_statements
     DROP CONSTRAINT console_statements_origin_check,
-    ADD CONSTRAINT console_statements_origin_check CHECK (origin IN ('console', 'mcp', 'load', 'lineage', 'check')),
+    ADD CONSTRAINT console_statements_origin_check CHECK (origin IN ('console', 'mcp', 'load', 'lineage', 'check')) NOT VALID,
     DROP CONSTRAINT console_statements_mcp_reads,
-    ADD CONSTRAINT console_statements_mcp_reads CHECK (NOT writes OR origin NOT IN ('mcp', 'lineage', 'check')),
+    ADD CONSTRAINT console_statements_mcp_reads CHECK (NOT writes OR origin NOT IN ('mcp', 'lineage', 'check')) NOT VALID,
     DROP CONSTRAINT console_statements_not_started,
     ADD CONSTRAINT console_statements_not_started
-        CHECK (state <> 'not_started' OR origin IN ('mcp', 'lineage', 'check'));
+        CHECK (state <> 'not_started' OR origin IN ('mcp', 'lineage', 'check')) NOT VALID;

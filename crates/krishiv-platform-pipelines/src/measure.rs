@@ -110,7 +110,8 @@ pub(crate) async fn at_end(
     };
     let mut state = None;
     for (name, last) in datasets {
-        let Some(of_dataset) = checks.get(name) else {
+        // Only a dataset that the run committed has checks to count, or to say why it was not counted.
+        let Some(of_dataset) = checks.get(name).filter(|_| *last == "completed") else {
             continue;
         };
         if let Some(reason) = lost {
@@ -118,7 +119,7 @@ pub(crate) async fn at_end(
                 write(tx, run, name, check, Err(reason)).await?;
             }
             state = Some("done");
-        } else if *last == "completed" {
+        } else {
             state = Some("pending");
         }
     }
@@ -402,11 +403,14 @@ impl Pipelines {
             return Ok(());
         }
         for (target, found) in results {
-            // A later run that writes this dataset may have committed before the query read it.
+            // A later run that writes this dataset may have committed before the query read it. One that began again
+            // forgets its engine run for a while, so its `restarted` event counts too.
             let superseded: bool = sqlx::query_scalar(
                 "SELECT EXISTS (SELECT 1 FROM updates l, updates u WHERE u.id = $1 AND l.pipeline_id = u.pipeline_id \
-                 AND l.id <> u.id AND (l.state = 'resolving' OR l.engine_run_id IS NOT NULL) \
-                 AND coalesce(l.started_at, now()) >= u.ended_at \
+                 AND l.id <> u.id AND (((l.state = 'resolving' OR l.engine_run_id IS NOT NULL) \
+                 AND coalesce(l.started_at, now()) >= u.ended_at) \
+                 OR EXISTS (SELECT 1 FROM pipeline_events e WHERE e.update_id = l.id AND e.kind = 'restarted' \
+                 AND e.at >= u.ended_at)) \
                  AND (l.selected_datasets = '{}' OR $2 = ANY(l.selected_datasets)))",
             )
             .bind(update)

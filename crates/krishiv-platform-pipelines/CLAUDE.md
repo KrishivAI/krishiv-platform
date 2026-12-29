@@ -51,7 +51,8 @@ its form only; what the SQL and Python files mean is the engine's to say when th
 ## Rules
 - A version never changes after it is saved. A file is kept once per workspace, by the SHA-256 of its bytes.
 - A deleted pipeline keeps its files and its storage folder, so that a restore finds the same state.
-- A change and its audit record are one transaction. A refusal is recorded too.
+- A change and its audit record are one transaction. A refusal is recorded too. What a run's own steps write about the
+  run (its state, its datasets, its check counts) is run history, not a change that a person made: no audit record.
 - One deploy of a pipeline at a time, under the session lock. The holder asks the lock before each step that must not
   run twice: a lost connection is a lost lock.
 - A deploy supersedes the open one, which opens again where the new one ends before the engine has it.

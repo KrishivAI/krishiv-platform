@@ -100,7 +100,7 @@ impl ComputeChecks {
         };
         let decision = self
             .access
-            .decide_unrecorded(
+            .decide_background(
                 subject.org_id,
                 subject.owner,
                 subject.workspace_id,
