@@ -348,6 +348,12 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-pipelines/src/sweeper.rs",
         ".cross_organization()",
     ),
+    // The supervisor of continuous pipelines lists those that nobody carries on, in every organization: three ids a
+    // row, no content; each is then claimed and carried on in its own workspace's transactions.
+    (
+        "crates/krishiv-platform-pipelines/src/supervisor.rs",
+        ".cross_organization()",
+    ),
     // The trim of pipeline runs and their events finds the workspaces with any over 30 days old, in every organization:
     // two ids a row, no content; they are removed in each workspace's own transaction.
     (

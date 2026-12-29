@@ -16,6 +16,8 @@ mod common;
     reason = "tests/deploy.rs uses the helpers this file does not"
 )]
 mod deployed;
+#[path = "runs/supervisor.rs"]
+mod supervisor;
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};

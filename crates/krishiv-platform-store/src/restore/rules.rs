@@ -280,6 +280,10 @@ pub const RULES: &[TableRule] = &[
         "UPDATE relay_lease SET holder = NULL, expires_at = NULL, epoch = epoch + 1 WHERE holder IS \
          NOT NULL",
     ]),
+    table("pipeline_leases", Rule::Clear).restore(&[
+        "UPDATE pipeline_leases SET lease_owner = NULL, lease_expires_at = NULL, lease_epoch = lease_epoch + 1 \
+         WHERE lease_owner IS NOT NULL",
+    ]),
     table("proposals", Rule::Clear).restore(&[
         "UPDATE proposals SET lease_until = NULL, lease_epoch = lease_epoch + 1 WHERE lease_until IS \
          NOT NULL",
@@ -467,7 +471,11 @@ pub const RULES: &[TableRule] = &[
     table("pipeline_files", Rule::Keep),
     table("pipeline_storage_claims", Rule::Keep),
     table("pipeline_versions", Rule::Keep),
-    table("pipelines", Rule::Keep),
+    // Runs that started after the backup was made may still write, and nothing here names them. Releasing the restore
+    // does not take the mark away; an administrator does, once the old computes are stopped.
+    table("pipelines", Rule::Keep).restore(&[
+        "UPDATE pipelines SET writer_unproven = true, takeover_update_id = NULL",
+    ]),
     table("principals", Rule::Keep),
     table("project_blobs", Rule::Keep),
     table("project_bundles", Rule::Keep),

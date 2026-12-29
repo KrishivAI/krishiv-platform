@@ -9,7 +9,7 @@ use std::pin::Pin;
 
 use krishiv_platform_api::Caller;
 use krishiv_platform_store::TenantTx;
-use krishiv_platform_types::ApiError;
+use krishiv_platform_types::{ApiError, OrgId, WorkspaceId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
@@ -598,6 +598,21 @@ pub struct AttemptLease {
     pub epoch: i64,
 }
 
+/// The lease of a pipeline: who supervises it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PipelineLease {
+    /// The organization.
+    pub org: OrgId,
+    /// The workspace.
+    pub ws: WorkspaceId,
+    /// The pipeline.
+    pub pipeline: Uuid,
+    /// The supervisor that holds it.
+    pub owner: Uuid,
+    /// Its epoch. Whoever claims the lease raises it.
+    pub epoch: i64,
+}
+
 /// Who carries a run on. Every write of a step checks it, so a driver that was replaced changes nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Guard {
@@ -605,6 +620,8 @@ pub enum Guard {
     Attempt(AttemptLease),
     /// Whoever finds a run whose job run is over.
     JobOver,
+    /// The supervisor of a continuous pipeline, while it holds the pipeline's lease.
+    Lease(PipelineLease),
 }
 
 /// How a job run ended.

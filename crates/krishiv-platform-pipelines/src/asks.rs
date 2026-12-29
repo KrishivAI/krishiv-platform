@@ -29,6 +29,16 @@ pub(crate) struct Ask {
     pub(crate) sent: SentAsk,
     /// The engine's run it started, once that is known.
     pub(crate) engine_run: Option<String>,
+    /// Whether it was made while the pipeline had the mark of a restore.
+    under_mark: bool,
+}
+
+impl Ask {
+    /// Whether "its generation is stopped" says anything about it. After a restore, the compute that the database
+    /// names may be another one than the engine that got the ask; only asks made since then are surely its own.
+    pub(crate) const fn stop_counts(&self, pipeline_marked: bool) -> bool {
+        !pipeline_marked || self.under_mark
+    }
 }
 
 /// How an ask is closed.
@@ -64,13 +74,14 @@ fn ask_of(row: &PgRow) -> Result<Ask, ApiError> {
             asked_us: row.try_get("asked_us").map_err(sql_error)?,
         },
         engine_run: row.try_get("engine_run_id").map_err(sql_error)?,
+        under_mark: row.try_get("under_mark").map_err(sql_error)?,
     })
 }
 
 /// The asks of the run `update` that are not closed, the oldest first.
 pub(crate) async fn unclosed(tx: &mut TenantTx, update: Uuid) -> Result<Vec<Ask>, ApiError> {
     sqlx::query(
-        "SELECT request_id, token, compute_id, compute_generation, engine_run_id, \
+        "SELECT request_id, token, compute_id, compute_generation, engine_run_id, under_mark, \
          (extract(epoch FROM asked_at) * 1000000)::bigint AS asked_us \
          FROM update_asks WHERE update_id = $1 AND closed_at IS NULL ORDER BY token",
     )
@@ -110,6 +121,15 @@ pub(crate) async fn blocked(
     .map_err(sql_error)
 }
 
+/// Whether a restore marked `pipeline`: a run that the database does not know of may still write.
+pub(crate) async fn unproven(tx: &mut TenantTx, pipeline: Uuid) -> Result<bool, ApiError> {
+    sqlx::query_scalar("SELECT writer_unproven FROM pipelines WHERE id = $1")
+        .bind(pipeline)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(sql_error)
+}
+
 /// Raises the token of `pipeline` and stores an ask of the run `update` under it, in `tx`, which holds both rows.
 /// `asked_us` is when it was made; now, where it is `None`.
 pub(crate) async fn store(
@@ -129,8 +149,10 @@ pub(crate) async fn store(
     .map_err(sql_error)?;
     sqlx::query(
         "INSERT INTO update_asks (org_id, workspace_id, pipeline_id, update_id, request_id, token, compute_id, \
-         compute_generation, asked_at) SELECT org_id, workspace_id, pipeline_id, id, $2, $3, $4, $5, \
-         coalesce(to_timestamp($6::bigint / 1000000.0), clock_timestamp()) FROM updates WHERE id = $1",
+         compute_generation, asked_at, under_mark) SELECT u.org_id, u.workspace_id, u.pipeline_id, u.id, $2, $3, $4, \
+         $5, coalesce(to_timestamp($6::bigint / 1000000.0), clock_timestamp()), \
+         p.writer_unproven AND $6::bigint IS NULL FROM updates u JOIN pipelines p ON p.org_id = u.org_id \
+         AND p.workspace_id = u.workspace_id AND p.id = u.pipeline_id WHERE u.id = $1",
     )
     .bind(update)
     .bind(request)
