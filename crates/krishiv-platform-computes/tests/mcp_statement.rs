@@ -689,10 +689,15 @@ async fn a_failed_check_keeps_the_class_and_nothing_else_the_engine_said() -> Te
                 w.db.store
                     .workspace(w.key.org_id, w.key.workspace_id)
                     .await?;
-            sqlx::query("UPDATE computes SET desired_state = 'running' WHERE id = $1")
-                .bind(w.key.compute_id)
-                .execute(&mut *tx)
-                .await?;
+            sqlx::query(
+                "UPDATE computes SET desired_state = 'running' \
+                 WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+            )
+            .bind(w.key.org_id)
+            .bind(w.key.workspace_id)
+            .bind(w.key.compute_id)
+            .execute(&mut *tx)
+            .await?;
             tx.commit().await?;
         }
         match w.run(statement).await {
@@ -712,21 +717,33 @@ async fn a_failed_check_keeps_the_class_and_nothing_else_the_engine_said() -> Te
             w.db.store
                 .workspace(w.key.org_id, w.key.workspace_id)
                 .await?;
-        let (stored_class, error): (Option<String>, Option<String>) =
-            sqlx::query_as("SELECT error_class, error::text FROM console_statements")
-                .fetch_one(&mut *tx)
-                .await?;
+        let (stored_class, error): (Option<String>, Option<String>) = sqlx::query_as(
+            "SELECT error_class, error::text FROM console_statements \
+                 WHERE org_id = $1 AND workspace_id = $2",
+        )
+        .bind(w.key.org_id)
+        .bind(w.key.workspace_id)
+        .fetch_one(&mut *tx)
+        .await?;
         assert_eq!(stored_class.as_deref(), Some(class), "{label}");
         assert_eq!(error.is_none(), check, "{label}: {error:?}");
         // Nor does the query record take a check's message.
-        let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM query_errors")
-            .fetch_one(&mut *tx)
-            .await?;
+        let kept: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM query_errors WHERE org_id = $1 AND workspace_id = $2",
+        )
+        .bind(w.key.org_id)
+        .bind(w.key.workspace_id)
+        .fetch_one(&mut *tx)
+        .await?;
         assert_eq!(kept == 0, check, "{label}: {kept}");
-        let (id, principal): (Uuid, Uuid) =
-            sqlx::query_as("SELECT id, owner_principal FROM console_statements")
-                .fetch_one(&mut *tx)
-                .await?;
+        let (id, principal): (Uuid, Uuid) = sqlx::query_as(
+            "SELECT id, owner_principal FROM console_statements \
+             WHERE org_id = $1 AND workspace_id = $2",
+        )
+        .bind(w.key.org_id)
+        .bind(w.key.workspace_id)
+        .fetch_one(&mut *tx)
+        .await?;
         let owner = Owner {
             org_id: w.key.org_id,
             workspace_id: w.key.workspace_id,

@@ -1940,3 +1940,43 @@ async fn a_cancelled_run_does_not_measure_its_checks() -> Fallible {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn a_cancelled_run_has_no_check_for_a_dataset_it_did_not_commit() -> Fallible {
+    let reader = Reader::default();
+    let it = checked(&reader).await?;
+    let job_run = it.started().await?;
+    it.work.says(0, "RUNNING", vec![dataset("RUNNING")])?;
+    assert_eq!(it.stop().await?.status, StatusCode::OK);
+    assert_eq!(it.step(job_run).await?, Progress::Running);
+    it.work.says(0, "CANCELLED", vec![dataset("CANCELLED")])?;
+    assert_eq!(it.step(job_run).await?, CANCELLED);
+    assert_eq!(
+        it.texts("SELECT count(*)::text FROM check_results").await?,
+        ["0"]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn counts_read_after_a_later_run_began_again_are_superseded() -> Fallible {
+    let reader = Reader::answering(&[Ok(vec![5, 0, 0])]);
+    let it = checked(&reader).await?;
+    let first = it.started().await?;
+    it.work.says(0, "SUCCEEDED", vec![committed()])?;
+    it.step(first).await?;
+    assert!(reader.script().asked.is_empty(), "not counted yet");
+    let later = it.started().await?;
+    it.sql("UPDATE updates SET stale_since = now() WHERE state = 'running'")
+        .await?;
+    it.work.says(1, "FAILED", vec![])?;
+    it.step(later).await?;
+    assert_eq!(it.last("state").await?, "initializing");
+    it.step(first).await?;
+    assert_eq!(
+        it.texts("SELECT concat_ws(' ', check_name, reason) FROM check_results ORDER BY 1")
+            .await?,
+        ["known superseded", "positive superseded"]
+    );
+    Ok(())
+}

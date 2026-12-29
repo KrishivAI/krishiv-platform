@@ -163,11 +163,13 @@ checks:
 - The only action is `warn`. A file with `drop`, `fail` or `quarantine` is refused at deploy with
   `KRISHIV_PIPELINE_CHECK_ACTION_UNSUPPORTED`.
 
-When a run ends, the dataset's table is read once, as the pipeline's owner, and the rows that pass and fail are counted.
+When a run ends, the table of each dataset that it committed is read as the pipeline's owner, and the rows that pass and
+fail are counted. One query counts all checks of a dataset; if it fails and there is more than one check, each check is
+then counted with a query of its own, so that only the one that cannot be evaluated is left uncounted.
 The counts are of **all rows in the table**, not only of the rows that run wrote. A failing check does not fail the run.
 `GET /api/v1/w/{ws}/pipelines/{pipeline}/updates/{update}` answers the results in `checks`; the console does not show
-them yet. Everyone who can see the run and the dataset sees the counts, also without `SELECT` on the table. No row is
-kept.
+them yet. Everyone who can see the run and the dataset sees the counts, also without `SELECT` on the table, and also if a
+row filter or a column mask applies to them: a count can say something about rows that they cannot read. No row is kept.
 
 | State | Meaning |
 |---|---|
@@ -185,7 +187,7 @@ A check that is `not_measured` says why in `reason`:
 | `compute_stopped` | No compute was running to read it |
 | `timeout` | The read took too long |
 | `error` | The engine could not evaluate the condition |
-| `superseded` | A later run changed the table before it was counted |
+| `superseded` | A later run for this dataset had started, or was starting, before the counts were stored, so they may include its rows |
 | `cancelled` | The run was cancelled |
 | `interrupted` | The platform stopped before the rows were counted |
 
