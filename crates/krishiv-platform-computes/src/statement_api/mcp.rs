@@ -46,6 +46,7 @@ use super::start_row::{NotAsked, ask_start, end_unsubmitted, not_run, stopped_be
 use super::{StatementApi, internal, store_internal};
 use crate::claims::ComputeKey;
 use crate::start::Outside;
+use crate::statement_history::keep_error;
 use crate::statements::{
     self, End, ErrorDetail, Inserted, MCP_CALLS_AT_ONCE, NewStatement, NotRun, OUTCOME_UNKNOWN,
     OUTCOME_UNKNOWN_MESSAGE, Origin, Owner, Sqlstate, StatementError, Submitting, Waiting,
@@ -361,7 +362,7 @@ impl Work {
                 ))),
                 Stopped::Ended(outcome_unknown()),
             ),
-            Ok(Submitted::Refused(failure)) => failed(failure),
+            Ok(Submitted::Refused(failure)) => self.failed(failure).await,
             Err(NoAnswer(cause)) => (Err(McpRefused::NoAnswer(cause)), Stopped::Unknown),
         };
         let _ = answer.send(result);
@@ -451,6 +452,7 @@ impl Work {
                 (Ok(read), End::Cancelled)
             }
             Read::Answered(Ok(Queried::Refused(failure))) => {
+                keep_error(&self.api.store, &self.owner, self.id, &failure).await;
                 let end = failure.end();
                 (Err(McpRefused::engine(failure)), end)
             }
@@ -734,7 +736,7 @@ impl Work {
         )
         .await;
         match asked {
-            Ok(Ok(Progress::Failed(failure))) => failed(failure),
+            Ok(Ok(Progress::Failed(failure))) => self.failed(failure).await,
             // The caller did not cancel it, so it is told in the engine's class; the record says `cancelled`.
             Ok(Ok(Progress::Cancelled)) => (
                 Err(McpRefused::Engine(EngineFailure {
@@ -794,6 +796,13 @@ impl Work {
             .await
             .ok()?
             .ok()
+    }
+
+    /// The engine's own failure: the answer and the row's end. Its message is kept before that end.
+    async fn failed(&self, failure: EngineFailure) -> (Result<McpRows, McpRefused>, Stopped) {
+        keep_error(&self.api.store, &self.owner, self.id, &failure).await;
+        let end = failure.end();
+        (Err(McpRefused::engine(failure)), Stopped::Ended(end))
     }
 
     async fn finish(&self, end: &End) {
@@ -859,12 +868,6 @@ impl FlightRows {
         }
         Ok(false)
     }
-}
-
-/// The engine's own failure: the answer and the row's end.
-fn failed(failure: EngineFailure) -> (Result<McpRows, McpRefused>, Stopped) {
-    let end = failure.end();
-    (Err(McpRefused::engine(failure)), Stopped::Ended(end))
 }
 
 pub(super) fn outcome_unknown() -> End {

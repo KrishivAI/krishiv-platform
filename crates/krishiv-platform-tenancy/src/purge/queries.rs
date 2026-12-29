@@ -6,6 +6,7 @@ pub(super) const ROWS: &[(&str, &str)] = &tables![
     "query_diagnoses" whole,
     "query_diagnoses_due" whole,
     "query_diagnoses_first_pass" whole,
+    "query_errors" whole,
     "query_live" whole,
     "query_history" whole,
     "console_statements" whole,

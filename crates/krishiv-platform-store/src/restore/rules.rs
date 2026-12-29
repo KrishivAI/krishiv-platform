@@ -487,6 +487,7 @@ pub const RULES: &[TableRule] = &[
     table("projects", Rule::Keep),
     table("query_diagnoses", Rule::Keep),
     table("query_diagnoses_first_pass", Rule::Keep),
+    table("query_errors", Rule::Keep),
     table("query_history", Rule::Keep),
     table("quota_usage", Rule::Keep),
     table("quotas", Rule::Keep),
