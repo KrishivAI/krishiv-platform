@@ -31,9 +31,11 @@ async fn run(w: &World, access: Access, kinds: &Arc<Schemas>) -> TestResult {
         [kind],
         Arc::new(|_, _| {}),
     );
+    // One time for every step, so that a slow run does not end the pass at its time limit.
+    let now = SystemClock.now();
     for _ in 0..50 {
         let mut tx = w.db.store.cross_organization().await?;
-        let step = apply.run(&mut tx, SystemClock.now()).await?;
+        let step = apply.run(&mut tx, now).await?;
         tx.commit().await?;
         if step == Step::Done {
             return Ok(());

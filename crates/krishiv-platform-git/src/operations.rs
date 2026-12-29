@@ -112,8 +112,11 @@ pub(crate) async fn insert_operation(
     work: &Work,
 ) -> Result<Uuid, ApiError> {
     let id = Uuid::now_v7();
+    // The time of the insert, not of the transaction's start: the copy's row lock is held by now, so the newest
+    // operation has the latest time.
     sqlx::query(
-        "INSERT INTO git_operations (org_id, workspace_id, id, copy_id, kind) VALUES ($1, $2, $3, $4, $5)",
+        "INSERT INTO git_operations (org_id, workspace_id, id, copy_id, kind, started_at) \
+         VALUES ($1, $2, $3, $4, $5, clock_timestamp())",
     )
     .bind(caller.org_id)
     .bind(workspace)

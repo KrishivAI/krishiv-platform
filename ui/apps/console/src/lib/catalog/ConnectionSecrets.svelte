@@ -144,7 +144,7 @@
 
 <style>
   ul {
-    max-width: 44rem;
+    max-width: var(--w-form);
     margin: var(--space-2) 0 0;
     padding: 0;
     list-style: none;

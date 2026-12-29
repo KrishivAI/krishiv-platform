@@ -422,6 +422,11 @@
       grid-template-columns: minmax(0, 1fr) 280px;
     }
   }
+  @container (min-width: 1100px) {
+    .o-cols {
+      grid-template-columns: minmax(0, 1fr) var(--w-side);
+    }
+  }
   .o-end {
     margin-left: auto;
   }
@@ -443,7 +448,7 @@
   .o-comment {
     display: grid;
     gap: var(--space-2);
-    max-width: 40rem;
+    max-width: var(--w-form);
   }
   .o-actions {
     display: flex;

@@ -165,9 +165,9 @@
   let failed = $state<unknown>();
   // The new owner a refused Suspend named, for its refusal's words.
   let failedTarget = $state<string | undefined>();
-  let code = $state<{ for: "resend" | "reset2" | "reset"; code: OneUseCode } | undefined>();
+  let code = $state<{ for: Action; code: OneUseCode } | undefined>();
   /** What the callout with the link says was done. */
-  function linkSaid(to: "resend" | "reset2" | "reset", name: string): string {
+  function linkSaid(to: Action, name: string): string {
     if (to === "reset2") return m.resetSecondDone({ name });
     return to === "reset" ? m.resetDone({ name }) : m.resent({ name });
   }
@@ -213,7 +213,8 @@
     },
     onSuccess: (answer: OneUseCode | undefined, { person, to }: Act) => {
       askOpen = false;
-      if ((to === "resend" || to === "reset2" || to === "reset") && answer) {
+      // Only a resend and the two resets answer a link.
+      if (answer) {
         code = { for: to, code: answer };
         copied = false;
       } else if (to === "suspend") done = m.suspended({ name: person.name });
@@ -254,12 +255,13 @@
     <Empty heading={2} title={m.notFoundTitle()} body={m.notFoundBody()} icon="users">
       {#snippet actions()}<a class="k-btn" href={resolve("/(app)/org/people")}>{m.backToList()}</a>{/snippet}
     </Empty>
-  {:else if one.isError}
+  {:else if one.isError || !p}
     <PageHead title={m.title()} {back} />
-    <ErrorState error={one.error} onRetry={() => one.refetch()} />
-  {:else if !p}
-    <PageHead title={m.title()} {back} />
-    <Loading lines={5} />
+    {#if one.isError}
+      <ErrorState error={one.error} onRetry={() => one.refetch()} />
+    {:else}
+      <Loading lines={5} />
+    {/if}
   {:else}
     {@const tone = stateTone(p.state)}
     <PageHead
@@ -284,18 +286,17 @@
               close();
               run();
             }}
+            {#snippet asks(to: Action, label: string)}
+              <button type="button" role="menuitem" disabled={act.isPending} onclick={item(() => ask(to))}>
+                {label}
+              </button>
+            {/snippet}
             <button type="button" role="menuitem" onclick={item(openRename)}>{m.rename()}</button>
             {#if !self}
-              <button type="button" role="menuitem" disabled={act.isPending} onclick={item(() => ask("signout"))}>
-                {m.signOutAll()}
-              </button>
+              {@render asks("signout", m.signOutAll())}
               {#if p.state !== "pending"}
-                <button type="button" role="menuitem" disabled={act.isPending} onclick={item(() => ask("reset2"))}>
-                  {m.resetSecondStep()}
-                </button>
-                <button type="button" role="menuitem" disabled={act.isPending} onclick={item(() => ask("reset"))}>
-                  {m.resetSignIn()}
-                </button>
+                {@render asks("reset2", m.resetSecondStep())}
+                {@render asks("reset", m.resetSignIn())}
               {/if}
             {/if}
             {#if p.state === "deactivated"}

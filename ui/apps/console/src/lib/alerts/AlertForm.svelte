@@ -157,7 +157,7 @@
   <p class="k-field-msg" id="{id}-{key}-msg">{text}</p>
 {/snippet}
 
-<form class="k-form al-form" novalidate bind:this={form} onsubmit={submit}>
+<form class="k-form al-form k-measure--side" novalidate bind:this={form} onsubmit={submit}>
   <fieldset class="al-sides" disabled={busy}>
     <div class="al-stack al-fields">
       <div class="k-field" class:k-field--error={bad("title")}>

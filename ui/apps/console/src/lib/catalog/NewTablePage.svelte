@@ -464,7 +464,7 @@
   const ACTION_LABEL: Record<WriteMode, () => string> = { create: m.create, append: m.append };
 </script>
 
-<div class="k-page k-page--wide">
+<div class="k-page">
   <PageHead
     title={m.title()}
     lead={step === 1 ? m.leadSource() : m.fileIn({ path, volume })}
@@ -483,7 +483,7 @@
   </ol>
 
   {#if step === 1}
-    <section class="k-panel n-source">
+    <section class="k-panel k-measure">
       <div class="k-panel-body n-form">
         <Field label={m.volume()} id="nt-volume" help={m.volumeHelp()}>
           {#snippet control(attrs)}
@@ -870,9 +870,6 @@
 <style>
   .n-steps {
     margin-block: var(--space-4);
-  }
-  .n-source {
-    max-width: 44rem;
   }
   .n-stack,
   .n-form {
