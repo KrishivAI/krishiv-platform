@@ -252,6 +252,44 @@ async fn after_ten_refusals_in_a_row_a_person_must_look() -> Fallible {
 }
 
 #[tokio::test]
+async fn a_refusal_with_a_run_queued_behind_closes_the_ask_and_keeps_the_turn() -> Fallible {
+    let it = Running::new().await?;
+    let first = it.queued().await?;
+    assert_eq!(it.step(first).await?, Progress::Running, "resolved");
+    let second = it.queued().await?;
+    assert_ne!(first, second);
+    it.work.shop().not_yet = true;
+    assert_eq!(it.step(first).await?, NOT_READY);
+    assert_eq!(it.asked().await?, ["1 refused"]);
+    assert_eq!(it.step(first).await?, NOT_READY, "too early");
+    assert_eq!(sent(&it), [1]);
+    assert_eq!(it.step(second).await?, Progress::Waiting("previous_run"));
+
+    it.work.shop().not_yet = false;
+    an_hour_later(&it).await?;
+    assert_eq!(it.step(first).await?, Progress::Running, "started");
+    assert_eq!(it.asked().await?, ["1 refused", "2 started"]);
+    assert_eq!(committers(&it).await?, [2]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn ten_refusals_stop_a_run_that_has_another_queued_behind() -> Fallible {
+    let it = Running::new().await?;
+    let first = it.queued().await?;
+    assert_eq!(it.step(first).await?, Progress::Running, "resolved");
+    it.queued().await?;
+    it.work.shop().not_yet = true;
+    for _ in 0..10 {
+        assert_eq!(it.step(first).await?, NOT_READY);
+        an_hour_later(&it).await?;
+    }
+    assert_eq!(it.step(first).await?, Progress::Waiting("start_refused"));
+    assert_eq!(sent(&it).len(), 10);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_compute_without_a_generation_is_not_asked() -> Fallible {
     let it = Running::new().await?;
     let job_run = it.queued().await?;

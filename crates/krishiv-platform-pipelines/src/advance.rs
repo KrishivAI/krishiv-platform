@@ -845,8 +845,16 @@ impl Pipelines {
         if asks::unproven(&mut tx, now.pipeline).await? {
             return waits(tx, &now, WRITER_UNPROVEN).await;
         }
-        if asks::tries(&mut tx, now.id).await?.unanswered >= asks::MOST_UNANSWERED {
+        let tries = asks::tries(&mut tx, now.id).await?;
+        if tries.unanswered >= asks::MOST_UNANSWERED {
             return waits(tx, &now, START_UNANSWERED).await;
+        }
+        // A refused run is still resolving here when another waits behind it, so it is paced here as in `begin`.
+        if tries.refused >= asks::MOST_REFUSED {
+            return waits(tx, &now, START_REFUSED).await;
+        }
+        if tries.too_early() {
+            return waits(tx, &now, ENGINE_NOT_READY).await;
         }
         let blocked = asks::blocked(&mut tx, now.pipeline, now.id).await?;
         drop(tx);
@@ -942,9 +950,14 @@ impl Pipelines {
                     &json!({"class": e.class(), "message": e.message()}),
                 )
                 .await?;
-                sqlx::query("UPDATE updates SET state = 'waiting', wait_reason = $2 WHERE id = $1")
+                // Only one run can wait. With one queued behind, this one keeps its turn and stays resolving.
+                sqlx::query(
+                    "UPDATE updates SET state = CASE WHEN EXISTS (SELECT 1 FROM updates WHERE pipeline_id = $3 \
+                     AND state IN ('queued', 'waiting')) THEN state ELSE 'waiting' END, wait_reason = $2 WHERE id = $1",
+                )
                     .bind(now.id)
                     .bind(ENGINE_NOT_READY)
+                    .bind(now.pipeline)
                     .execute(&mut *tx)
                     .await
                     .map_err(sql_error)?;
