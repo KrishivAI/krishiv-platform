@@ -18,6 +18,7 @@ use krishiv_platform_computes::{router_stream::ChangesRemoval, wake_route};
 use krishiv_platform_cost::watch::{BudgetWatch, Sizes};
 use krishiv_platform_identity::agent_sweep::{Held, removal_work};
 use krishiv_platform_identity::authority::StatementsCertificate;
+use krishiv_platform_records::alert_eval::AlertChecks;
 use krishiv_platform_records::diagnoses::Diagnoses;
 use krishiv_platform_records::digests::AuditDigests;
 use krishiv_platform_records::expire::UsageExpire;
@@ -33,7 +34,7 @@ use krishiv_platform_types::clock::{Clock, SystemClock};
 use tokio::sync::watch;
 use uuid::Uuid;
 
-use super::reports::{log_diagnoses_failure, memory_of_size};
+use super::reports::{log_alert_failure, log_diagnoses_failure, memory_of_size};
 use super::sizes::{size_cores, size_rates};
 use super::{ServeError, Started, log};
 use crate::compute_loop::{self, SignerReaders};
@@ -126,11 +127,12 @@ impl Started {
             Arc::clone(&counters),
             Arc::new(log_diagnoses_failure),
         );
+        let alerts = AlertChecks::new(self.store.clone(), Arc::new(log_alert_failure));
         // The file events a Trigger loop has still to read stay in the outbox.
         for work in store_work_holding(vec![Arc::new(krishiv_platform_jobs::feed::FeedHold)])
             .into_iter()
             .chain(records::records_work(&self.store, &counters))
-            .chain([Arc::new(diagnoses) as _])
+            .chain([Arc::new(diagnoses) as _, Arc::new(alerts) as _])
             .chain(krishiv_platform_api::housekeeping::api_work())
             .chain([
                 Arc::new(UsageSplit::new(self.store.clone(), size_cores())) as _,

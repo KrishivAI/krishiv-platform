@@ -24,7 +24,6 @@
   } from "#lib/queries/model.ts";
   import { startedText } from "#lib/queries/live.ts";
   import { firstLine, listText, sourceText, zoneText } from "#lib/queries/words.ts";
-  import { cancelQuery } from "#lib/queries/queries.ts";
   import { NewRows } from "#lib/queries/waiting.svelte.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -100,7 +99,10 @@
 
   // Cancel: only your own console statement's query (`cancel_by`), so at once, without a question.
   const cancel = createMutation(() => ({
-    mutationFn: (q: QuerySummary) => cancelQuery(ws, q.cancel_by ?? ""),
+    mutationFn: async (q: QuerySummary) => {
+      const { cancelQuery } = await loadPart(() => import("#lib/queries/again.ts"));
+      return cancelQuery(ws, q.cancel_by ?? "");
+    },
     onMutate: () => onfailed(undefined),
     onSuccess: (stopped: boolean, q: QuerySummary) => {
       // The person's own action moves it to the finished list, so it does not wait there.
@@ -163,10 +165,15 @@
   <span class={badgeClass(view.tone)}>{view.word}</span>
 {/snippet}
 
+{#snippet tagLine(tag: string | null | undefined)}
+  {#if tag}<span class="qy-meta qy-tag">{m.taggedAs({ tag })}</span>{/if}
+{/snippet}
+
 {#snippet queryCell(q: QuerySummary)}
   <a class="k-row-link qy-text" href={resolve("/(app)/w/[ws]/queries/[id]", { ws, id: q.id })}>
     {listText(q.text) || q.id}
   </a>
+  {@render tagLine(q.query_tag)}
   {#if q.reported}<span class="k-badge k-badge--nodot">{m.reportedMark()}</span>{/if}
   {#if q.error_class}<code class="qy-error">{q.error_class}</code>{/if}
 {/snippet}
@@ -224,6 +231,7 @@
                 {listText(q.text) || q.id}
               </a>
               <span class="qy-meta">{metaLine(q)}</span>
+              {@render tagLine(q.query_tag)}
               {#if q.reported}<span class="k-badge k-badge--nodot">{m.reportedMark()}</span>{/if}
               {#if q.state === "running"}
                 <span class="qy-meta">{lm.elapsedLine({ elapsed: elapsed(q) })}</span>

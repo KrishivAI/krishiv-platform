@@ -24,7 +24,7 @@ export const COLUMNS = [
   { name: "late_readings", type: "bigint" },
 ];
 
-const ROWS = [
+export const ROWS = [
   ["dev-04417", "eu-west", "312"],
   ["dev-07730", null, "201"],
   ["dev-03302", "ap-south", "9223372036854775807"],
@@ -69,6 +69,15 @@ export async function statements(page: Page, script: Script) {
       }
       if (req.method() === "POST" && verb === ":cancel")
         return route.fulfill({ json: script.cancel?.() ?? statement("cancelled") });
+      if (verb === "/result" && url.searchParams.has("download")) {
+        const csv = url.searchParams.get("download") === "csv";
+        return route.fulfill({
+          contentType: csv ? "text/csv" : "application/vnd.apache.parquet",
+          headers: { "Content-Disposition": "attachment" },
+          // Not a real Parquet file: the console never reads the body, it only hands it to the browser.
+          body: csv ? "device_id,region,late_readings\ndev-04417,eu-west,312\n" : "placeholder for a Parquet file",
+        });
+      }
       if (verb === "/result") {
         const r = script.result?.(url.searchParams.get("page_token")) ?? { json: { columns: COLUMNS, rows: ROWS } };
         return route.fulfill({ status: r.status ?? 200, json: r.json });

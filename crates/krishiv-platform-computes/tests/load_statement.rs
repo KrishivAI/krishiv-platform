@@ -120,6 +120,7 @@ impl StatementEngine for Engine {
                 next_cursor: None,
                 oversized_row: false,
                 types: None,
+                arrow: Vec::new(),
             }))
         })
     }

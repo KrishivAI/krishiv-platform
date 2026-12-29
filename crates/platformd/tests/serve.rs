@@ -909,7 +909,8 @@ async fn request_limits_hold_through_serve() -> TestResult {
 /// Over serve, the capabilities report says who may create dashboards, alerts, budgets and catalogs: the admin may,
 /// and a member without a role may not, so the console offers each button only to a caller whose request would pass.
 #[tokio::test]
-async fn the_report_says_who_may_create_dashboards_and_alerts_through_serve() -> TestResult {
+async fn the_report_says_who_may_create_dashboards_alerts_and_catalogs_through_serve() -> TestResult
+{
     let db = TestDb::new().await?;
     let acme = acme(&db).await?;
     let admin = bearer(&db, acme.org, acme.admin).await?;
@@ -3041,8 +3042,9 @@ impl Drop for LocalMembers {
 /// `default`, the loop starts its member with the install authority's trust, the probe sees it ready (below the
 /// floor: the engine has no CM-E1 yet, so its verified name is its identity), and `platformd`'s program certificate
 /// runs a statement on it as the owner; the engine's events then bring the statement's text, its literals masked,
-/// into the query history, under the statement's session and owner. Ignored by default (CI has no engine binary; build it with
-/// `cargo build --release -p krishiv-cli --features server` in krishiv-engine); run it with
+/// into the query history, under the statement's session and owner. Ignored by default; nightly's `real-engine` job
+/// runs it with the released engine. By hand, build one with `cargo build --release -p krishiv-cli --features server`
+/// in krishiv-engine and run it with
 /// `KRISHIV_PLATFORM_TEST_ENGINE=<krishiv binary> cargo nextest run -p platformd --run-ignored only -E
 /// 'test(a_setup_default_compute_starts_a_real_member)'`.
 #[tokio::test]

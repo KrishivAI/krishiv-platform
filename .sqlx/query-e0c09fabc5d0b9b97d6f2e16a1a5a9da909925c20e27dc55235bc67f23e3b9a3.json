@@ -1,0 +1,48 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT name, compute_id, content::text AS \"content!\" FROM router_rows WHERE org_id = $1 AND workspace_id = $2 ORDER BY name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "router_rows",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "compute_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "router_rows",
+            "name": "compute_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "content!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "e0c09fabc5d0b9b97d6f2e16a1a5a9da909925c20e27dc55235bc67f23e3b9a3"
+}

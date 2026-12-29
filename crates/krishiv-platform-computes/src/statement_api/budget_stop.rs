@@ -31,7 +31,7 @@ use tokio::task::JoinSet;
 use uuid::Uuid;
 
 use super::engine::{RELEASE_CALL, StatementEngine};
-use super::housekeeping::{end, target};
+use super::housekeeping::{end_of, target};
 use super::read::{Stop, stop_on_engine};
 use crate::statements::{
     End, HeldOperation, Owner, Unsubmitted, appends_in_scope, end_pending_in, finish_in,
@@ -468,7 +468,7 @@ async fn cancel(
     let (end, outcome, release) = match stop_on_engine(&*engine, &target).await {
         Stop::Cancelled => (Some(End::EngineCancelled), Outcome::Cancelled, true),
         Stop::Ended(Some(progress)) => {
-            let end = end(progress);
+            let end = end_of(progress);
             let release = end.as_ref().is_some_and(|e| !matches!(e, End::Succeeded));
             (end, Outcome::Nothing, release)
         }
