@@ -1537,6 +1537,9 @@ SELECT org_id, workspace_id, gen_random_uuid(), id, 'mask', 'NULL', owner_id FRO
                                seq, ended_by)
     SELECT tap_tests.id(o), tap_tests.id(w), 'cmp-1', 'ses-1', 'q-1', now(), 'mem-1', 'finished', 3, 'engine'
     FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO query_errors (org_id, workspace_id, compute_id, session_id, query_id, owner_principal, error_message)
+    SELECT tap_tests.id(o), tap_tests.id(w), 'cmp-1', 'ses-1', 'q-1', gen_random_uuid(), 'refused'
+    FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
     INSERT INTO query_live (org_id, workspace_id, compute_id, session_id, query_id, member_id, state, seq)
     SELECT tap_tests.id(o), tap_tests.id(w), 'cmp-1', 'ses-1', 'q-2', 'mem-1', 'running', 2
     FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);

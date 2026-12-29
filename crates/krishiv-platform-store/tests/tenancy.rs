@@ -219,6 +219,15 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
         .execute(&mut *tx)
         .await?;
         sqlx::query(
+            "INSERT INTO query_errors (org_id, workspace_id, compute_id, session_id, query_id, owner_principal, \
+             error_message) VALUES ($1, $2, 'cmp-1', 'ses-1', 'q-1', $3, 'refused')",
+        )
+        .bind(org)
+        .bind(ws)
+        .bind(principal)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
             "INSERT INTO query_live (org_id, workspace_id, compute_id, session_id, query_id, member_id, \
              state, seq) VALUES ($1, $2, 'cmp-1', 'ses-1', 'q-2', 'mem-1', 'running', 2)",
         )
