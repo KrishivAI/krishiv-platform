@@ -483,13 +483,19 @@ async fn metric_world() -> Result<MetricWorld, Box<dyn std::error::Error>> {
     tx.commit().await?;
     let (catalog, schema) = (Uuid::new_v4(), Uuid::new_v4());
     let mut tx = w.db.store.workspace(w.org, w.ws).await?;
-    sqlx::query("UPDATE workspaces SET state = 'active' WHERE id = $1")
+    sqlx::query("UPDATE workspaces SET state = 'active' WHERE org_id = $1 AND id = $2")
+        .bind(w.org)
         .bind(w.ws)
         .execute(&mut *tx)
         .await?;
-    sqlx::query("UPDATE console_statements SET writes = true WHERE idempotency_key = 'k0'")
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "UPDATE console_statements SET writes = true \
+         WHERE org_id = $1 AND workspace_id = $2 AND idempotency_key = 'k0'",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .execute(&mut *tx)
+    .await?;
     for member in [w.asha, bob] {
         sqlx::query(
             "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ($1, $2, $3, $4)",
@@ -576,6 +582,29 @@ async fn a_metric_view_is_written_loaded_and_dropped_by_name() -> TestResult {
     quiet["if_not_exists"] = json!(true);
     let (status, kept) = metric(&app, &w, w.asha, "PUT", "revenue", Some(quiet)).await?;
     assert_eq!((status, kept), (StatusCode::OK, json!({"created": false})));
+    let mut bad_quiet = definition(Uuid::new_v4());
+    bad_quiet["if_not_exists"] = json!(true);
+    bad_quiet["schema_json"]["fields"] = json!([{"id": 1}]);
+    let (status, refused) = metric(&app, &w, w.asha, "PUT", "revenue", Some(bad_quiet)).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    for (field, value) in [
+        ("spec_version", json!("9")),
+        (
+            "sources",
+            json!([{"catalog": "main", "schema": "sales", "name": "nothing"}]),
+        ),
+    ] {
+        let mut bad_quiet = definition(Uuid::new_v4());
+        bad_quiet["if_not_exists"] = json!(true);
+        bad_quiet[field] = value;
+        let (status, refused) = metric(&app, &w, w.asha, "PUT", "revenue", Some(bad_quiet)).await?;
+        let expected = if field == "sources" {
+            StatusCode::NOT_FOUND
+        } else {
+            StatusCode::BAD_REQUEST
+        };
+        assert_eq!(status, expected, "{field}: {refused}");
+    }
     let mut short = definition(Uuid::new_v4());
     short["schema_json"]["fields"] = json!([{"id": 1}]);
     let (status, refused) = metric(&app, &w, w.asha, "PUT", "other", Some(short)).await?;
@@ -591,23 +620,36 @@ async fn a_metric_view_is_written_loaded_and_dropped_by_name() -> TestResult {
     let (status, moved) = metric(&app, &w, w.asha, "PUT", "revenue", Some(replace.clone())).await?;
     assert_eq!(status, StatusCode::PRECONDITION_FAILED, "{moved}");
     replace["if_version"] = json!(1);
-    let (status, next) = metric(&app, &w, w.asha, "PUT", "revenue", Some(replace)).await?;
+    replace["yaml"] = json!("version: 0.1\nsecret_second");
+    let (status, next) = metric(&app, &w, w.asha, "PUT", "revenue", Some(replace.clone())).await?;
     assert_eq!(status, StatusCode::OK, "{next}");
     assert_eq!((&next["id"], &next["version"]), (&made["id"], &json!(2)));
     let (status, loaded) = metric(&app, &w, w.asha, "GET", "revenue", None).await?;
     assert_eq!(status, StatusCode::OK, "{loaded}");
-    assert_eq!(loaded["yaml"], create["yaml"]);
+    assert_eq!(loaded["yaml"], replace["yaml"]);
+    // A retry of the earlier statement answers and writes nothing over the later one.
+    let (status, retried) =
+        metric(&app, &w, w.asha, "PUT", "revenue", Some(create.clone())).await?;
+    assert_eq!((status, &retried), (StatusCode::OK, &next));
+    let (_, kept) = metric(&app, &w, w.asha, "GET", "revenue", None).await?;
+    assert_eq!(kept["yaml"], replace["yaml"]);
     assert_eq!(loaded["schema_json"], create["schema_json"]);
 
     let mut tx = w.db.store.workspace(w.org, w.ws).await?;
-    let records: String =
-        sqlx::query_scalar("SELECT coalesce(string_agg(a::text, ' '), '') FROM audit_records a")
-            .fetch_one(&mut *tx)
-            .await?;
+    let records: String = sqlx::query_scalar(
+        "SELECT coalesce(string_agg(a::text, ' '), '') FROM audit_records a \
+             WHERE a.org_id = $1 AND a.workspace_id = $2",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .fetch_one(&mut *tx)
+    .await?;
     assert!(records.contains("dimensions"), "{records}");
     assert!(!records.contains("secret_"), "{records}");
-    sqlx::query("UPDATE console_statements SET owner_principal = $1")
+    sqlx::query("UPDATE console_statements SET owner_principal = $1 WHERE org_id = $2 AND workspace_id = $3")
         .bind(bob)
+        .bind(w.org)
+        .bind(w.ws)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
@@ -617,7 +659,8 @@ async fn a_metric_view_is_written_loaded_and_dropped_by_name() -> TestResult {
     }
 
     // `WRITE` shows bob the metric view and neither reads nor manages it: each refusal is recorded.
-    let denied = "SELECT count(*) FROM audit_records a WHERE a::text LIKE '%denied%'";
+    let denied = "SELECT count(*) FROM audit_records a \
+                  WHERE a.org_id = $1 AND a.workspace_id = $2 AND a::text LIKE '%denied%'";
     let mut tx = w.db.store.workspace(w.org, w.ws).await?;
     let id = made["id"].as_str().ok_or("an id")?.to_owned();
     for (verb, on, object) in [
@@ -639,20 +682,37 @@ async fn a_metric_view_is_written_loaded_and_dropped_by_name() -> TestResult {
         .execute(&mut *tx)
         .await?;
     }
-    let before: i64 = sqlx::query_scalar(denied).fetch_one(&mut *tx).await?;
+    let before: i64 = sqlx::query_scalar(denied)
+        .bind(w.org)
+        .bind(w.ws)
+        .fetch_one(&mut *tx)
+        .await?;
     tx.commit().await?;
     let mut theirs = definition(Uuid::new_v4());
     theirs["or_replace"] = json!(true);
-    for (method, body) in [("GET", None), ("PUT", Some(theirs)), ("DELETE", None)] {
+    // The last two repeat asha's statements, an earlier one and the current one: a retry needs the write's rights too.
+    for (method, body) in [
+        ("GET", None),
+        ("PUT", Some(theirs)),
+        ("DELETE", None),
+        ("PUT", Some(create.clone())),
+        ("PUT", Some(replace.clone())),
+    ] {
         let (status, refused) = metric(&app, &w, bob, method, "revenue", body).await?;
         assert_eq!(status, StatusCode::FORBIDDEN, "{method} {refused}");
         assert!(!refused.to_string().contains("secret_"), "{refused}");
     }
     let mut tx = w.db.store.workspace(w.org, w.ws).await?;
-    let after: i64 = sqlx::query_scalar(denied).fetch_one(&mut *tx).await?;
-    assert_eq!(after, before + 3);
-    sqlx::query("UPDATE console_statements SET owner_principal = $1")
+    let after: i64 = sqlx::query_scalar(denied)
+        .bind(w.org)
+        .bind(w.ws)
+        .fetch_one(&mut *tx)
+        .await?;
+    assert_eq!(after, before + 5);
+    sqlx::query("UPDATE console_statements SET owner_principal = $1 WHERE org_id = $2 AND workspace_id = $3")
         .bind(w.asha)
+        .bind(w.org)
+        .bind(w.ws)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
@@ -664,16 +724,28 @@ async fn a_metric_view_is_written_loaded_and_dropped_by_name() -> TestResult {
 
     // A statement that only reads may not write one, and the refusal is recorded.
     let mut tx = w.db.store.workspace(w.org, w.ws).await?;
-    let before: i64 = sqlx::query_scalar(denied).fetch_one(&mut *tx).await?;
-    sqlx::query("UPDATE console_statements SET writes = false")
-        .execute(&mut *tx)
+    let before: i64 = sqlx::query_scalar(denied)
+        .bind(w.org)
+        .bind(w.ws)
+        .fetch_one(&mut *tx)
         .await?;
+    sqlx::query(
+        "UPDATE console_statements SET writes = false WHERE org_id = $1 AND workspace_id = $2",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     let body = definition(Uuid::new_v4());
     let (status, refused) = metric(&app, &w, w.asha, "PUT", "readonly", Some(body)).await?;
     assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
     let mut tx = w.db.store.workspace(w.org, w.ws).await?;
-    let after: i64 = sqlx::query_scalar(denied).fetch_one(&mut *tx).await?;
+    let after: i64 = sqlx::query_scalar(denied)
+        .bind(w.org)
+        .bind(w.ws)
+        .fetch_one(&mut *tx)
+        .await?;
     assert_eq!(after, before + 1);
     tx.commit().await?;
 
@@ -708,10 +780,16 @@ async fn grant(m: &MetricWorld, on: &str, object: Uuid, verb: &str, kind: &str) 
     Ok(())
 }
 
-/// Runs one statement with the schema's id as `$1`, in the workspace.
+/// Runs one statement in the workspace, with the schema's id as `$1`, the organization as `$2` and the workspace
+/// as `$3`.
 async fn change(m: &MetricWorld, sql: &'static str) -> TestResult {
     let mut tx = m.w.db.store.workspace(m.w.org, m.w.ws).await?;
-    sqlx::query(sql).bind(m.schema).execute(&mut *tx).await?;
+    sqlx::query(sql)
+        .bind(m.schema)
+        .bind(m.w.org)
+        .bind(m.w.ws)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     Ok(())
 }
@@ -766,7 +844,7 @@ async fn a_metric_view_write_is_checked_before_it_answers() -> TestResult {
         &m,
         "WITH o AS (INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, \
          owner_id, created_by) SELECT org_id, workspace_id, gen_random_uuid(), id, 'view', 'relation', 'daily', \
-         'daily', owner_id, owner_id FROM schemas WHERE id = $1 RETURNING org_id, workspace_id, id, owner_id) \
+         'daily', owner_id, owner_id FROM schemas WHERE org_id = $2 AND workspace_id = $3 AND id = $1 RETURNING org_id, workspace_id, id, owner_id) \
          INSERT INTO views (org_id, workspace_id, object_id, dialects, created_by) \
          SELECT org_id, workspace_id, id, '{\"spark\": \"SELECT 1\"}', owner_id FROM o",
     )
@@ -780,8 +858,10 @@ async fn a_metric_view_write_is_checked_before_it_answers() -> TestResult {
     // Bob uses the schema and may not create in it: a taken name and a free one answer alike.
     // The statement is now bob's.
     let mut tx = w.db.store.workspace(w.org, w.ws).await?;
-    sqlx::query("UPDATE console_statements SET owner_principal = $1")
+    sqlx::query("UPDATE console_statements SET owner_principal = $1 WHERE org_id = $2 AND workspace_id = $3")
         .bind(bob)
+        .bind(w.org)
+        .bind(w.ws)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
@@ -806,6 +886,14 @@ async fn a_metric_view_write_is_checked_before_it_answers() -> TestResult {
     .await?;
     assert_eq!(status, StatusCode::CONFLICT, "{taken}");
     assert_eq!(taken["error"]["details"]["existing_kind"], Value::Null);
+    // His first create with `or_replace` needs only that `CREATE`; its retry finds the view, which he owns.
+    let mut own = definition(Uuid::new_v4());
+    own["or_replace"] = json!(true);
+    let (status, made) = metric(app, w, bob, "PUT", "his", Some(own.clone())).await?;
+    assert_eq!(status, StatusCode::OK, "{made}");
+    assert_eq!(made["version"], 1);
+    let (status, again) = metric(app, w, bob, "PUT", "his", Some(own)).await?;
+    assert_eq!((status, again), (StatusCode::OK, made));
     Ok(())
 }
 
@@ -831,11 +919,13 @@ async fn a_metric_view_write_needs_a_managed_catalog_that_takes_writes() -> Test
     change(
         &m,
         "UPDATE schemas SET personal_of = (SELECT principal_id FROM workspace_members \
-         WHERE principal_id <> added_by) WHERE id = $1",
+         WHERE org_id = $2 AND workspace_id = $3 AND principal_id <> added_by) \
+         WHERE org_id = $2 AND workspace_id = $3 AND id = $1",
     )
     .await?;
     let mut tx = w.db.store.organization(w.org).await?;
-    sqlx::query("UPDATE principals SET state = 'deactivated' WHERE id = $1")
+    sqlx::query("UPDATE principals SET state = 'deactivated' WHERE org_id = $1 AND id = $2")
+        .bind(w.org)
         .bind(m.bob)
         .execute(&mut *tx)
         .await?;
@@ -847,20 +937,25 @@ async fn a_metric_view_write_needs_a_managed_catalog_that_takes_writes() -> Test
         let (status, refused) = metric(app, w, w.asha, "PUT", name, Some(body)).await?;
         assert_eq!(status, StatusCode::FORBIDDEN, "{name} {refused}");
     }
-    change(&m, "UPDATE schemas SET personal_of = NULL WHERE id = $1").await?;
+    change(
+        &m,
+        "UPDATE schemas SET personal_of = NULL WHERE org_id = $2 AND workspace_id = $3 AND id = $1",
+    )
+    .await?;
 
     // Not a managed catalog.
     change(
         &m,
-        "UPDATE catalogs SET kind = 'shared_in', role = NULL \
-         WHERE id = (SELECT catalog_id FROM schemas WHERE id = $1)",
+        "UPDATE catalogs SET kind = 'shared_in', role = NULL WHERE org_id = $2 AND workspace_id = $3 \
+         AND id = (SELECT catalog_id FROM schemas WHERE org_id = $2 AND workspace_id = $3 AND id = $1)",
     )
     .await?;
     let (status, refused) = metric(app, w, w.asha, "PUT", "revenue", Some(replace.clone())).await?;
     assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{refused}");
     change(
         &m,
-        "UPDATE catalogs SET kind = 'managed' WHERE id = (SELECT catalog_id FROM schemas WHERE id = $1)",
+        "UPDATE catalogs SET kind = 'managed' WHERE org_id = $2 AND workspace_id = $3 \
+         AND id = (SELECT catalog_id FROM schemas WHERE org_id = $2 AND workspace_id = $3 AND id = $1)",
     )
     .await?;
 

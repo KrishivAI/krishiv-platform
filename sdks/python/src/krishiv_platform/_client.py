@@ -16,9 +16,10 @@ from email.message import Message
 from typing import Any
 from urllib.parse import quote, urlencode
 
-from ._generated import OPERATIONS, Operation
+from ._generated import OPERATIONS, Operation, PipelineRun
 
 _FINISHED = ("succeeded", "failed", "cancelled")
+_UPDATE_FINISHED = ("completed", "failed", "cancelled")
 # The longest one `GET` of an operation may wait on the server.
 _WAIT_SECONDS = 30
 
@@ -57,6 +58,14 @@ class OperationFailed(Exception):
     def __init__(self, operation: Operation) -> None:
         self.operation = operation
         super().__init__(f"operation {operation['id']} {operation['state']}: {operation.get('error')}")
+
+
+class PipelineUpdateFailed(Exception):
+    """A pipeline update that ended as ``failed`` or ``cancelled``."""
+
+    def __init__(self, update: PipelineRun) -> None:
+        self.update = update
+        super().__init__(f"pipeline update {update['id']} {update['state']}: {update.get('error_message')}")
 
 
 class ApiDeprecationWarning(FutureWarning):
@@ -179,6 +188,34 @@ class Client:
         if operation["state"] != "succeeded":
             raise OperationFailed(operation)
         return operation
+
+    def wait_for_pipeline_update(
+        self,
+        update: PipelineRun,
+        *,
+        workspace: str,
+        pipeline: str,
+        timeout: float = 3600.0,
+        poll_seconds: float = 2.0,
+    ) -> PipelineRun:
+        """Waits for a pipeline update to end, such as the answer of ``run_pipeline``. ``workspace`` and
+        ``pipeline`` are the ids the update was started with.
+
+        Raises:
+            PipelineUpdateFailed: it ended as ``failed`` or ``cancelled``.
+            TimeoutError: it did not end within ``timeout`` seconds. The update itself goes on.
+        """
+        path = {"ws": workspace, "pipeline": pipeline, "update": update["id"]}
+        deadline = time.monotonic() + timeout
+        while update["state"] not in _UPDATE_FINISHED:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise TimeoutError(f"pipeline update {update['id']} is still {update['state']}")
+            time.sleep(min(poll_seconds, left))
+            update = self.request("get_pipeline_update", path=path).body
+        if update["state"] != "completed":
+            raise PipelineUpdateFailed(update)
+        return update
 
 
 def _fill(template: str, values: Mapping[str, str]) -> str:

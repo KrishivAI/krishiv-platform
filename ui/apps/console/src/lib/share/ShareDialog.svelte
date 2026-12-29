@@ -7,11 +7,13 @@
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { onMount } from "svelte";
   import { endText } from "#lib/access/ends.ts";
-  import { kindWord, roleWord } from "#lib/access/model.ts";
+  import { kindWord } from "#lib/access/members.ts";
+  import { roleWord } from "#lib/access/model.ts";
   import { nameOf } from "#lib/access/name.ts";
   import { grantsQuery } from "#lib/access/objects.ts";
   import { ApiError } from "#lib/api/client.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
+  import { severalWorkspaces } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/share.ts";
   import { keys } from "#lib/query.ts";
   import { meQuery } from "#lib/session.ts";
@@ -99,7 +101,9 @@
     if (typeof from === "object" && "role" in from) return { text: m.fromRole({ role: roleWord(from.role) }) };
     if (typeof from !== "object" || !("inherited_from" in from)) return { text: m.fromOther() };
     const ref = from.inherited_from;
-    if (kindOf(ref) === "workspace") return { text: m.fromParent({ parent: ws }) };
+    if (kindOf(ref) === "workspace") {
+      return { text: severalWorkspaces() ? m.fromParent({ parent: ws }) : m.fromOnlyWorkspace() };
+    }
     const parent = parents.data?.find((p) => p.object === ref);
     if (!parent) return { text: m.fromParent({ parent: kindName(kindOf(ref)) }) };
     return { text: m.fromParent({ parent: parent.name }), href: pageOf(ws, parent.kind, parent.name) };
@@ -121,7 +125,7 @@
 
 <dialog
   bind:this={dialog}
-  class="k-dialog sh-dialog"
+  class="k-dialog k-dialog--share"
   aria-labelledby="{id}-h"
   onclose={() => {
     if (!dialog?.open) onclose();
@@ -309,9 +313,6 @@
 </Confirm>
 
 <style>
-  .sh-dialog {
-    width: min(640px, 100%);
-  }
   .sh-people {
     display: grid;
     margin: 0;
@@ -340,15 +341,5 @@
   }
   .sh-levels dd {
     margin: 0;
-  }
-  .sh-dialog :global(.sh-choices) {
-    display: grid;
-    margin: 0;
-    padding: 0;
-    border: 0;
-    min-width: 0;
-    max-height: 14rem;
-    overflow: auto;
-    overflow-wrap: anywhere;
   }
 </style>

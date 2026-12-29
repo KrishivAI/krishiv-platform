@@ -45,7 +45,7 @@
   "dismissed": "This page is hidden from Home.",
   "restore": "Open this page again after sign-in",
   "notAvailable": "This server does not offer the guided setup. You can load the sample data here and run a first query.",
-  "homeAllQueries": "All activity",
+  "homeAllQueries": "All queries",
   "homeKindQuery": "Query",
   "homeKindNotebook": "Notebook",
   "homeKindRun": "Job run",

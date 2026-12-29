@@ -167,8 +167,16 @@ const NAME: &[AuditField] = &[AuditField {
 
 /// The change of a quota.
 const QUOTA: &[AuditField] = &[plain("compute_vcpus")];
+const WORKSPACE_QUOTA: &[AuditField] = &[plain("limit")];
 /// What a person may change of a job; a new definition is a version, in the record's details.
-const JOB: &[AuditField] = &[plain("name"), plain("run_as")];
+const JOB: &[AuditField] = &[
+    plain("name"),
+    plain("run_as"),
+    plain("owner_team_id"),
+    plain("cost_tags"),
+];
+/// What the costs of a new job are charged to.
+const NEW_JOB: &[AuditField] = &[plain("owner_team_id"), plain("cost_tags")];
 /// What a person may change of a pipeline; `files_version` is the number of the version its files are in.
 const PIPELINE: &[AuditField] = &[plain("name"), plain("description"), plain("files_version")];
 
@@ -381,6 +389,9 @@ const fn starting(
 pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("access.deny", &[]),
     action("access.explain", &["explain_access"]),
+    action("access_request.approve", &["approve_access_request"]),
+    action("access_request.create", &["create_access_request"]),
+    action("access_request.decline", &["decline_access_request"]),
     action("agent.create", &["create_agent"]),
     action("agent.delete", &["delete_agent"]),
     action("agent.resume", &["resume_agent"]),
@@ -415,8 +426,10 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
             "audit.search",
             &[
                 "get_audit_record",
+                "get_install_audit_record",
                 "get_org_audit_record",
                 "search_audit",
+                "search_install_audit",
                 "search_org_audit",
             ],
         )
@@ -449,6 +462,14 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("client.register", &["register_mcp_client"]),
     action("compute.create", &["create_compute"]),
     action("compute.delete", &["delete_compute"]),
+    action(
+        "compute.report_token_create",
+        &["create_compute_report_token"],
+    ),
+    action(
+        "compute.report_token_revoke",
+        &["revoke_compute_report_token"],
+    ),
     starting("compute.resize", &["resize_compute"], "compute.resize"),
     starting("compute.restart", &["restart_compute"], "compute.restart"),
     AuditAction {
@@ -523,7 +544,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("file.delete", &["delete_file"]),
     AuditAction {
         audited_read: true,
-        ..action("file.download", &["read_file"])
+        ..action("file.download", &["read_file", "authorize_notebook_file"])
     },
     action("file.move", &["move_file"]),
     action("file.restore", &["restore_file"]),
@@ -533,11 +554,20 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     changing("flag.update", &["update_flag"], FLAG),
     changing("flag_rule.delete", &["delete_flag_rule"], FLAG),
     changing("flag_rule.set", &["set_flag_rule"], FLAG),
+    action("git.abort_merge", &["abort_git_merge"]),
+    action("git.checkout", &["checkout_git_branch"]),
+    action("git.clone", &["create_git_copy"]),
+    action("git.commit", &["commit_git_copy"]),
+    action("git.delete", &["delete_git_copy"]),
+    action("git.discard", &["discard_git_changes"]),
+    action("git.pull", &["pull_git_copy"]),
+    action("git.push", &["push_git_copy"]),
+    action("git.resolve", &["resolve_git_conflict"]),
     each("grant.create", &["add_grants"]),
     each("grant.delete", &["remove_grants"]),
     action("install_authority.create", &[]),
     action("job.backfill", &["backfill_job"]),
-    action("job.create", &["create_job"]),
+    changing("job.create", &["create_job"], NEW_JOB),
     action("job.delete", &["delete_job"]),
     AuditAction {
         audited_read: true,
@@ -562,7 +592,8 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
         "notebook_session.switch_compute",
         &["switch_notebook_compute"],
     ),
-    action("object.create", &[]),
+    action("notice.dismiss", &["dismiss_my_notice"]),
+    action("object.create", &["create_volume"]),
     action("object.drop", &["drop_object"]),
     action("object.purge", &["purge_object"]),
     action("object.register", &[]),
@@ -601,13 +632,25 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
         "pipeline.deploy",
         &["deploy_pipeline", "resume_pipeline_deploy"],
     ),
+    action("pipeline.pause", &["pause_pipeline"]),
+    action("pipeline.resume", &["resume_pipeline"]),
     action("pipeline.run", &["run_pipeline"]),
     action("pipeline.stop", &["stop_pipeline"]),
     action("pipeline.undelete", &["undelete_pipeline"]),
-    changing("pipeline.update", &["update_pipeline"], PIPELINE),
+    changing(
+        "pipeline.update",
+        &["set_pipeline_triggers", "update_pipeline"],
+        PIPELINE,
+    ),
     action("pipeline.validate", &["validate_pipeline"]),
     action("policy.create", &["create_tag_policy"]),
     action("policy.delete", &["delete_tag_policy"]),
+    action("program_secret.remove", &[]),
+    action("program_secret.set", &[]),
+    // Written by the apply loop, which no request starts.
+    action("project_deployment.apply_resource", &[]),
+    action("project_deployment.cancel", &["cancel_project_deployment"]),
+    action("project_deployment.create", &["create_project_deployment"]),
     AuditAction {
         audited_read: true,
         ..action(
@@ -615,6 +658,9 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
             &["get_project_deployment_bundle"],
         )
     },
+    action("project_deployment.end", &[]),
+    // Written beside the record of an upload, a plan or a deploy that took the files, so no operation makes it.
+    action("project_deployment.lose_files", &[]),
     action("project_target.create", &["plan_project_deployment"]),
     action("project_target_name.create", &[]),
     action("proposal.accept", &["accept_proposal"]),
@@ -624,7 +670,15 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("proposal.withdraw", &["withdraw_proposal"]),
     action("purge.release", &[]),
     action("query.cancel", &["cancel_statement"]),
+    changing("quota.set", &["set_workspace_quota"], WORKSPACE_QUOTA),
     action("records.partition_drop", &[]),
+    action("result_share.create", &["create_result_share"]),
+    action("result_share.end", &["end_result_share"]),
+    AuditAction {
+        audited_read: true,
+        ..action("result_share.read", &["read_result_share"])
+    },
+    action("result_share.update", &["change_result_share"]),
     action("retention.apply", &[]),
     changing("retention.delete", &[], RETENTION_DAYS),
     changing("retention.update", &[], RETENTION_DAYS),
@@ -719,6 +773,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("token.device_approve", &["approve_device_request"]),
     action("token.device_deny", &["deny_device_request"]),
     action("token.exchange", &[]),
+    action("token.gateway", &["create_gateway_token"]),
     action("token.issue", &["issue_cli_token"]),
     action("token.statement", &["create_statement_token"]),
     action("trust_rule.create", &["create_trust_rule"]),

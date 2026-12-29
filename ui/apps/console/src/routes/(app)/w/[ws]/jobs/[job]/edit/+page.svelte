@@ -16,6 +16,7 @@
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
   import * as ep from "#lib/i18n/gen/jobs-edit-page.ts";
@@ -99,7 +100,7 @@
   const title = $derived(ep.editTitle({ name: shown }));
 </script>
 
-<svelte:head><title>{title} · {ws} · {frame.productName()}</title></svelte:head>
+<svelte:head><title>{title} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 <div class="k-page">
   <PageHead
     title={missing ? em.notFoundTitle() : title}

@@ -156,6 +156,27 @@ code {
 }
 
 /* ---------- Frame: top bar, menu, page ---------- */
+/* Widths: a line of text, a column of fields, and the column beside the thing itself, which grows with the screen. */
+:root {
+  --w-text: 72ch;
+  --w-form: 45rem;
+  --w-side: 300px;
+}
+@media (min-width: 1600px) {
+  :root {
+    --w-side: 380px;
+  }
+}
+@media (min-width: 2560px) {
+  :root {
+    --w-side: 480px;
+  }
+}
+@media (min-width: 3440px) {
+  :root {
+    --w-side: 560px;
+  }
+}
 .k-app {
   display: grid;
   min-height: 100vh;
@@ -174,6 +195,45 @@ code {
   padding: 0 var(--space-4) 0 var(--space-3);
   background: var(--bg);
   border-bottom: 1px solid var(--border);
+}
+/* What stands before and after the search. */
+.k-top-side {
+  display: contents;
+}
+/* From 1024 px the search is in the middle of the window, whatever stands beside it, and grows with the window: 560 px
+   from 1280, 720 px once each side also has the 448 px that the compute, New, help and account need. */
+@media (min-width: 1024px) {
+  .k-top:has(> .k-search) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) min(45rem, max(100vw - 59.5rem, min(35rem, 100vw - 45rem))) minmax(0, 1fr);
+    padding: 0 var(--space-4);
+  }
+  .k-top:has(> .k-search) > .spacer {
+    display: none;
+  }
+  .k-top:has(> .k-search) > .k-top-side {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    min-width: 0;
+  }
+  .k-top:has(> .k-search) > .k-top-side:last-child {
+    justify-content: flex-end;
+  }
+  /* A long compute name is cut; the other buttons keep their size. */
+  .k-top-side:last-child > * {
+    flex: none;
+  }
+  .k-top-side:last-child > .k-dd:has(> .k-compute) {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+}
+/* Below 1520 px the bar has room for the compute's name and state dot; its menu has the size and state in words. */
+@media (max-width: 1519px) {
+  .k-top .k-compute .meta {
+    display: none;
+  }
 }
 .k-brand {
   display: flex;
@@ -251,7 +311,6 @@ code {
   align-items: center;
   gap: 8px;
   height: var(--ctl-h);
-  width: min(420px, 34vw);
   padding: 0 8px 0 10px;
   background: var(--bg-subtle);
   border: 1px solid var(--border);
@@ -284,6 +343,17 @@ code {
   color: var(--text);
   cursor: pointer;
   white-space: nowrap;
+  max-width: 100%;
+}
+.k-compute .name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.k-compute .meta,
+.k-compute .k-dot,
+.k-compute .i {
+  flex: none;
 }
 .k-compute:hover {
   background: var(--surface-2);
@@ -421,42 +491,44 @@ code {
   grid-area: main;
   min-width: 0;
 }
-/* On a wide screen the page stays in the middle of the main area. */
+/* The one width rule: the page fills the main area at every width, and a page has no cap of its own. What must stay
+   narrow takes one of the measures below and stands at the start of the page, never in the middle of empty space. */
 .k-page {
   padding: var(--space-6);
-  max-width: 1320px;
-  margin-inline: auto;
+}
+.k-page--full {
+  padding: 0;
 }
 /* Text lines stay readable however wide the page is; a callout is a box, as wide as its neighbours. */
 .k-main p:where(:not(.k-callout)) {
-  max-width: 72ch;
+  max-width: var(--w-text);
 }
-/* Where the main area is wider than a page, a page with one form is as wide as the form, so the form and its title
-   are in the middle too. */
+/* One form, or one panel of fields. */
+.k-measure {
+  max-width: var(--w-form);
+}
+/* A form with its summary or help beside it. */
+.k-measure--side {
+  max-width: calc(var(--w-form) + var(--space-4) + var(--w-side));
+}
+/* Panels of fields, as many beside each other as the page has room for; anything else in it takes the whole line. */
+.k-flow {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 34rem), 1fr));
+  gap: var(--space-4);
+  align-items: start;
+}
+.k-flow > section {
+  margin-block: 0;
+}
+.k-flow > :not(section) {
+  grid-column: 1 / -1;
+}
+/* A panel with a table takes two places where two fit. */
 @media (min-width: 1600px) {
-  .k-page:has(.s-form) {
-    max-width: calc(44rem + 2 * var(--space-6));
+  .k-flow > .k-flow-wide {
+    grid-column: span 2;
   }
-  .k-page:has(.jb-form):not(:has(.k-page-tabs)) {
-    max-width: calc(720px + var(--space-4) + 380px + 2 * var(--space-6));
-  }
-  .k-page:has(.si-page) {
-    max-width: calc(56rem + 2 * var(--space-6));
-  }
-  .k-page:has(.k-formpage) {
-    max-width: calc(720px + 2 * var(--space-6));
-  }
-  .k-page:has(.k-formpage--aside) {
-    max-width: calc(1040px + 2 * var(--space-6));
-  }
-}
-/* A list or an object page: as wide as the window, for more columns. Its text and a form in it stay narrow (above). */
-.k-page--wide {
-  max-width: none;
-}
-.k-page--full {
-  max-width: none;
-  padding: 0;
 }
 /* The thing itself, and beside it what it is connected to; one column where two do not fit. */
 .k-cols {
@@ -467,12 +539,7 @@ code {
 }
 @media (min-width: 1280px) {
   .k-cols {
-    grid-template-columns: minmax(0, 1fr) 300px;
-  }
-}
-@media (min-width: 1600px) {
-  .k-cols {
-    grid-template-columns: minmax(0, 1fr) 380px;
+    grid-template-columns: minmax(0, 1fr) var(--w-side);
   }
 }
 .k-crumbs {
@@ -644,17 +711,11 @@ code {
   .k-nav li a[aria-current="page"]::before {
     left: -8px;
   }
-  .k-search {
-    width: 200px;
-  }
   .k-compute .meta {
     display: none;
   }
 }
 @media (max-width: 1023px) {
-  .k-search {
-    width: auto;
-  }
   .k-search .ph,
   .k-search kbd {
     display: none;
@@ -933,10 +994,6 @@ code {
 .k-formpage {
   display: grid;
   gap: var(--space-4);
-  max-width: 720px;
-}
-.k-formpage--aside {
-  max-width: 1040px;
 }
 .k-formpage-cols {
   display: grid;
@@ -946,7 +1003,7 @@ code {
 }
 @media (min-width: 1280px) {
   .k-formpage--aside > .k-formpage-cols {
-    grid-template-columns: minmax(0, 1fr) 300px;
+    grid-template-columns: minmax(0, 1fr) var(--w-side);
   }
 }
 .k-formpage fieldset {
@@ -1460,6 +1517,10 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
 .k-panel--flush .k-panel-body {
   padding: 0;
 }
+/* A line of text, a loading or an error state in place of the panel's table. */
+.k-panel--flush .k-panel-body--text {
+  padding: 16px;
+}
 .k-callout {
   display: grid;
   grid-template-columns: auto 1fr;
@@ -1571,6 +1632,11 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
 .k-grid td.num,
 .k-grid th.num {
   text-align: right;
+}
+/* The digits are monospace, their header is not. */
+.k-grid th.data,
+.k-grid th.num {
+  font-family: inherit;
 }
 .k-grid td.data,
 .k-grid td.num {
@@ -1754,6 +1820,10 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
     align-items: center;
     width: auto;
   }
+  /* The row's action is a button with a word on it, not the menu's three dots. */
+  .k-grid--btn tbody tr {
+    padding-right: 104px;
+  }
 }
 .k-grid-foot {
   display: flex;
@@ -1875,10 +1945,6 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   .k-table-bar .phone {
     display: block;
     margin-left: auto;
-  }
-  /* Not drawn, so not reached with the keyboard: the "Sort" menu takes its place. */
-  .k-grid--rows thead button {
-    visibility: hidden;
   }
   .k-grid--rows tbody tr:not(:has(> td.acts)) {
     padding-right: 14px;
@@ -2111,7 +2177,7 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   border: 1px solid var(--err);
   border-radius: var(--radius-md);
   background: var(--err-bg);
-  max-width: 72ch;
+  max-width: var(--w-text);
 }
 .k-error :is(h2, h3) {
   font: var(--t-section);
@@ -2276,6 +2342,9 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
 }
 .k-dialog--wide {
   width: min(720px, 100%);
+}
+.k-dialog--share {
+  width: min(640px, 100%);
 }
 .k-dialog .notice {
   padding: 0 20px 12px;
@@ -2783,4 +2852,44 @@ progress.k-heat::-webkit-progress-value {
     height: 40px;
     margin-left: 0;
   }
+}
+
+/* Sharing (`lib/share`). Its parts are loaded one by one, and a stylesheet for each costs more than these rules here. */
+.sh-choices {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+  max-height: 14rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.sh-columns,
+.sh-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  overflow-wrap: anywhere;
+}
+.sh-columns {
+  column-gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  max-height: 7rem;
+  overflow: auto;
+  list-style: none;
+}
+.sh-results {
+  margin-block-start: var(--space-6);
+}
+.sh-results h2 {
+  margin-block-end: var(--space-3);
+}
+.sh-results td.wraps {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.sh-rows {
+  margin-block: var(--space-4);
 }

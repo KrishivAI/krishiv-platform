@@ -15,10 +15,11 @@
   import { conditionText } from "#lib/alerts/text.ts";
   import { badgeClass } from "#lib/computes/model.ts";
   import AreaHead from "#lib/frame/AreaHead.svelte";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/alerts.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
-  import { startedText } from "#lib/queries/model.ts";
+  import { startedText } from "#lib/queries/live.ts";
   import { capabilitiesQuery, meQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
   import LazyTable from "#lib/ui/LazyTable.svelte";
@@ -71,7 +72,7 @@
   <span class={badgeClass(state.tone)}>{state.word}</span>
 {/snippet}
 
-<svelte:head><title>{m.title()} · {ws} · {frame.productName()}</title></svelte:head>
+<svelte:head><title>{m.title()} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 <div class="k-page">
   {#snippet create()}
     <a class="k-btn k-btn--primary" href={resolve("/(app)/w/[ws]/alerts/new", { ws })}>
@@ -83,7 +84,7 @@
     entry="activity"
     current="alerts"
     title={m.title()}
-    lead={m.intro({ ws })}
+    lead={m.intro()}
     help={m.rules()}
     actions={canCreate ? create : undefined}
   />

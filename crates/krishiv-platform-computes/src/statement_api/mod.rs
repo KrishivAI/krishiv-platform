@@ -79,9 +79,9 @@ use uuid::Uuid;
 
 pub use connect::{ConnectEngine, KEEP_EVERY, PAGE_RESPONSE_BUDGET, PAGE_WAIT, POLL, TlsSource};
 pub use engine::{
-    ActAs, CANCEL_CALL, CONSOLE_PAGE, CancelAnswer, Column, EngineFailure, NoAnswer, PAGE_CALL,
-    Page, PageLimits, PageRead, Progress, RELEASE_CALL, SUBMIT_CALL, StatementEngine,
-    StatementSigner, Submission, Submitted, Target,
+    ActAs, AgentQuery, CANCEL_CALL, CONSOLE_PAGE, CancelAnswer, Column, EngineFailure, NoAnswer,
+    PAGE_CALL, Page, PageLimits, PageRead, Progress, Queried, RELEASE_CALL, SUBMIT_CALL,
+    StatementEngine, StatementSigner, Submission, Submitted, Target,
 };
 pub use housekeeping::EngineReattach;
 pub use load::{
@@ -89,7 +89,9 @@ pub use load::{
 };
 pub use mcp::{McpRefused, McpRows, McpStatement, ReadFor, run_read_only};
 pub use one_query::is_one_query;
-pub use read::{CANCELLED, NOT_FINISHED, PAGE_GONE, TYPE_NOT_SHOWN, load_page};
+pub use read::{
+    CANCELLED, NOT_FINISHED, PAGE_GONE, TYPE_NOT_SHOWN, load_page, share_page, share_source,
+};
 #[cfg(feature = "bench")]
 #[doc(hidden)]
 pub use rows::convert_all;

@@ -9,8 +9,8 @@
 //! `KRISHIV_PLATFORM_TEST_DATABASE_URL`.
 
 use std::error::Error;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Router;
@@ -20,6 +20,7 @@ use jiff::Timestamp;
 use krishiv_platform_api::access::{AccessCheck, CheckFuture};
 use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::idempotency::{IDEMPOTENCY_KEY, IDEMPOTENCY_REPLAYED, Idempotency};
+use krishiv_platform_api::member_step::{Joined, MemberStep};
 use krishiv_platform_api::workspace_admin::{MayManage, WorkspaceAdmin};
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
 use krishiv_platform_identity::authn::authenticate;
@@ -92,7 +93,29 @@ impl WorkspaceAdmin for Decides {
     }
 }
 
+/// Keeps who the member step ran for.
+#[derive(Debug, Default)]
+struct Steps(Mutex<Vec<(Uuid, Uuid)>>);
+
+impl MemberStep for Steps {
+    fn joined<'a>(
+        &'a self,
+        _tx: &'a mut TenantTx,
+        _org: Uuid,
+        workspace: Uuid,
+        principal: Uuid,
+    ) -> Joined<'a> {
+        Box::pin(async move {
+            if let Ok(mut steps) = self.0.lock() {
+                steps.push((workspace, principal));
+            }
+            Ok(())
+        })
+    }
+}
+
 struct World {
+    steps: Arc<Steps>,
     db: TestDb,
     still_admin: Arc<AtomicBool>,
     app: Router,
@@ -134,7 +157,9 @@ impl World {
         made.tx.commit().await?;
 
         let still_admin = Arc::new(AtomicBool::new(true));
+        let steps = Arc::new(Steps::default());
         let api = AuthApi::new(db.store.clone(), "krishiv.example.com", "0.1.0")
+            .with_member_step(Arc::<Steps>::clone(&steps))
             .with_workspace_admin(Arc::new(Decides(Arc::clone(&still_admin))))
             .with_picker_limits(PickerLimits::new(searches));
         let table = RouteTable::new(workspace_member_routes::entries())
@@ -156,6 +181,7 @@ impl World {
             },
         )?;
         Ok(Self {
+            steps,
             db,
             still_admin,
             app,
@@ -436,6 +462,9 @@ async fn an_admin_adds_lists_and_filters_members_of_every_kind() -> TestResult {
         assert_eq!(made.body["email"].is_string(), kind == "person");
     }
     assert_eq!(w.version(ws).await?, before + 4);
+    let stepped = w.steps.0.lock().map_err(|e| e.to_string())?.clone();
+    assert_eq!(stepped.len(), 4, "once for each add");
+    assert!(stepped.iter().all(|(at, _)| *at == ws));
     let again = w.add(&token, ws, &data).await?;
     assert_eq!(again.status, StatusCode::CONFLICT);
     assert_eq!(class(&again.body), Some(WORKSPACE_MEMBER_EXISTS));
@@ -634,6 +663,89 @@ async fn bad_requests_are_refused_and_a_replayed_add_answers_the_same() -> TestR
     assert_eq!(made.body, again.body);
     let records = w.records(ws, "workspace.member_add").await?;
     assert_eq!(with(&records, "allowed").count(), 1, "{records:?}");
+    Ok(())
+}
+
+/// A deactivation holds the principal and then raises the workspace's permission version. An add waits for it
+/// before it holds anything the deactivation needs.
+#[tokio::test]
+async fn an_add_waits_for_a_deactivation_before_it_raises_the_version() -> TestResult {
+    let w = World::new().await?;
+    let token = w.token(TokenScope::Write).await?;
+    let ws = w.workspace("Data").await?;
+    let ravi = w.principal("person", "Ravi").await?;
+    let mut tx = w.db.store.workspace(w.org, ws).await?;
+    sqlx::query("SELECT 1 FROM principals WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE")
+        .bind(w.org)
+        .bind(ravi)
+        .execute(&mut *tx)
+        .await?;
+    let id = PersonId::from_uuid(ravi).to_string();
+    let adding = w.add(&token, ws, &id);
+    tokio::pin!(adding);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), &mut adding)
+            .await
+            .is_err(),
+        "the add did not wait for the deactivation"
+    );
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        sqlx::query(
+            "INSERT INTO workspace_permission_versions (org_id, workspace_id, version) VALUES ($1, $2, 1) \
+             ON CONFLICT (org_id, workspace_id) \
+             DO UPDATE SET version = workspace_permission_versions.version + 1",
+        )
+        .bind(w.org)
+        .bind(ws)
+        .execute(&mut *tx),
+    )
+    .await??;
+    tx.commit().await?;
+    assert_eq!(adding.await?.status, StatusCode::CREATED);
+    Ok(())
+}
+
+/// A deactivation raises the workspaces' permission versions and then suspends the agents of the one who left. An
+/// add of such an agent that waits for a version must not hold the agent against that change.
+#[tokio::test]
+async fn an_add_of_an_agent_lets_a_deactivation_suspend_it() -> TestResult {
+    let w = World::new().await?;
+    let token = w.token(TokenScope::Write).await?;
+    let ws = w.workspace("Data").await?;
+    let agent = w.principal("agent", "Loader").await?;
+    let mut tx = w.db.store.workspace(w.org, ws).await?;
+    sqlx::query(
+        "INSERT INTO workspace_permission_versions (org_id, workspace_id, version) VALUES ($1, $2, 1) \
+         ON CONFLICT (org_id, workspace_id) \
+         DO UPDATE SET version = workspace_permission_versions.version + 1",
+    )
+    .bind(w.org)
+    .bind(ws)
+    .execute(&mut *tx)
+    .await?;
+    let id = ServicePrincipalId::from_uuid(agent).to_string();
+    let adding = w.add(&token, ws, &id);
+    tokio::pin!(adding);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), &mut adding)
+            .await
+            .is_err(),
+        "the add did not wait for the version"
+    );
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        sqlx::query(
+            "UPDATE principals SET state = 'deactivated', version = version + 1 \
+             WHERE org_id = $1 AND id = $2",
+        )
+        .bind(w.org)
+        .bind(agent)
+        .execute(&mut *tx),
+    )
+    .await??;
+    tx.commit().await?;
+    assert_eq!(adding.await?.status, StatusCode::CREATED);
     Ok(())
 }
 
@@ -950,5 +1062,124 @@ async fn searches_have_a_limit_of_their_own_per_principal() -> TestResult {
         .call(&other, "GET", &principals(sales, "q=a"), None)
         .await?;
     assert_eq!(found.status, StatusCode::OK, "another principal");
+    Ok(())
+}
+
+/// A result `sharer` shares with `people` in the workspace `ws`.
+async fn share(w: &World, ws: Uuid, sharer: Uuid, people: &[Uuid]) -> Result<Uuid, Box<dyn Error>> {
+    let id = Uuid::new_v4();
+    w.exec(
+        Some(ws),
+        "INSERT INTO result_shares (org_id, workspace_id, id, sharer, statement_id, title, ends_at) \
+         VALUES ($1, $2, $3, $4, gen_random_uuid(), 't', now() + interval '1 day')",
+        &[w.org, ws, id, sharer],
+    )
+    .await?;
+    for person in people {
+        w.exec(
+            Some(ws),
+            "INSERT INTO result_share_people (org_id, workspace_id, share_id, principal) \
+             VALUES ($1, $2, $3, $4)",
+            &[w.org, ws, id, *person],
+        )
+        .await?;
+    }
+    Ok(id)
+}
+
+/// Why the shared result `id` ended (`None`: it is live), and how many people are on its list.
+async fn shared(w: &World, ws: Uuid, id: Uuid) -> Result<(Option<String>, i64), Box<dyn Error>> {
+    let mut tx = w.db.store.workspace(w.org, ws).await?;
+    let found = sqlx::query_as(
+        "SELECT s.end_reason, (SELECT count(*) FROM result_share_people r WHERE r.share_id = s.id) \
+         FROM result_shares s WHERE s.id = $1 AND (s.state = 'ended') = (s.end_reason IS NOT NULL)",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    Ok(found)
+}
+
+/// A removal ends what the member shared, takes them off the lists of the others' shares and ends a share with nobody
+/// left. Adding the member again brings nothing back, and another workspace is not touched.
+#[tokio::test]
+async fn a_removal_settles_the_shared_results_for_good() -> TestResult {
+    let w = World::new().await?;
+    let token = w.token(TokenScope::Write).await?;
+    let (sales, hr) = (w.workspace("sales").await?, w.workspace("hr").await?);
+    let ravi = w.principal("person", "Ravi").await?;
+    let mira = w.principal("person", "Mira").await?;
+    let noor = w.principal("person", "Noor").await?;
+    let mut shares = Vec::new();
+    for ws in [sales, hr] {
+        for id in [ravi, mira, noor] {
+            let added = w
+                .add(&token, ws, &PersonId::from_uuid(id).to_string())
+                .await?;
+            assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+        }
+        shares.push([
+            share(&w, ws, ravi, &[mira]).await?,
+            share(&w, ws, mira, &[ravi, noor]).await?,
+            share(&w, ws, mira, &[ravi]).await?,
+        ]);
+    }
+
+    let id = PersonId::from_uuid(ravi).to_string();
+    let uri = format!("{}/{id}", members(sales));
+    let gone = w.call(&token, "DELETE", &uri, None).await?;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.body);
+    for again in [false, true] {
+        if again {
+            let added = w.add(&token, sales, &id).await?;
+            assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+        }
+        let [own, kept, last] = shares[0];
+        assert_eq!(
+            shared(&w, sales, own).await?,
+            (Some("sharer_gone".into()), 1)
+        );
+        assert_eq!(shared(&w, sales, kept).await?, (None, 1));
+        assert_eq!(
+            shared(&w, sales, last).await?,
+            (Some("nobody_left".into()), 0)
+        );
+        let [own, kept, last] = shares[1];
+        assert_eq!(shared(&w, hr, own).await?, (None, 1));
+        assert_eq!(shared(&w, hr, kept).await?, (None, 2));
+        assert_eq!(shared(&w, hr, last).await?, (None, 1));
+    }
+    Ok(())
+}
+
+/// Taking a team out of the workspace settles the shares of the people it brought in, not of those who are members
+/// themselves too.
+#[tokio::test]
+async fn a_teams_removal_settles_the_shared_results_of_its_people() -> TestResult {
+    let w = World::new().await?;
+    let token = w.token(TokenScope::Write).await?;
+    let sales = w.workspace("sales").await?;
+    let team = w.principal("team", "Data").await?;
+    let ravi = w.principal("person", "Ravi").await?;
+    let mira = w.principal("person", "Mira").await?;
+    for person in [ravi, mira] {
+        w.exec(None, PUT_IN_TEAM, &[w.org, team, person]).await?;
+    }
+    let team = TeamId::from_uuid(team).to_string();
+    for id in [&team, &PersonId::from_uuid(mira).to_string()] {
+        let added = w.add(&token, sales, id).await?;
+        assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    }
+    let own = share(&w, sales, ravi, &[mira]).await?;
+    let kept = share(&w, sales, mira, &[ravi, mira]).await?;
+    let uri = format!("{}/{team}", members(sales));
+    let gone = w.call(&token, "DELETE", &uri, None).await?;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.body);
+    assert_eq!(
+        shared(&w, sales, own).await?,
+        (Some("sharer_gone".into()), 1)
+    );
+    assert_eq!(shared(&w, sales, kept).await?, (None, 1));
     Ok(())
 }

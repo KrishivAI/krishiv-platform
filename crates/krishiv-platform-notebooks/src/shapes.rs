@@ -47,12 +47,14 @@ impl TicketRight {
     }
 }
 
-/// Asks for a ticket.
+/// Asks for a ticket, for a notebook or for a Git copy: exactly one of `file_id` and `git_copy_id`.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NotebookTicketRequest {
     /// The notebook's catalog file id: a rename or move keeps it.
-    pub file_id: String,
+    pub file_id: Option<String>,
+    /// The caller's own Git copy while it merges, to read the sides of its conflicts: with `read` only.
+    pub git_copy_id: Option<String>,
     /// What the ticket is to allow.
     pub right: TicketRight,
     /// With `run`: the kernel the socket is for (the caller's own).
@@ -247,4 +249,54 @@ pub struct NotebookPresence {
     /// Since when they are editing. Absent when nobody is.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub since: Option<String>,
+}
+
+/// What the relay asks to do with a notebook's bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum NotebookFileVerb {
+    /// Read the notebook as it is saved.
+    Read,
+}
+
+/// `POST /internal/v1/notebook-files:authorize`.
+#[derive(Clone, Deserialize, ToSchema)]
+pub struct AuthorizeNotebookFile {
+    /// The notebook's file.
+    pub file_id: String,
+    /// What is asked for.
+    pub verb: NotebookFileVerb,
+    /// The person's ticket for the notebook, as the relay was given it.
+    pub ticket: String,
+}
+
+/// The ticket is a credential, so it is never printed.
+impl std::fmt::Debug for AuthorizeNotebookFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AuthorizeNotebookFile")
+            .field("file_id", &self.file_id)
+            .field("verb", &self.verb)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Where the notebook's bytes are read.
+#[derive(Clone, Serialize, ToSchema)]
+pub struct NotebookFileRead {
+    /// `GET` it with no credentials. It reads this one file for at most 5 minutes; anyone who has it can use it.
+    pub url: String,
+}
+
+/// The URL is a credential, so it is never printed.
+impl std::fmt::Debug for NotebookFileRead {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NotebookFileRead").finish_non_exhaustive()
+    }
+}
+
+/// The keys notebook tickets verify against (RFC 7517).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct NotebookTicketKeys {
+    /// Each a P-256 public key: `kid`, `kty`, `crv`, `x`, `y`, `alg` `ES256`, `use` `sig`.
+    pub keys: Vec<std::collections::BTreeMap<String, String>>,
 }

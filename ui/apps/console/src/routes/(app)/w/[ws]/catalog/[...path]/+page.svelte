@@ -15,6 +15,7 @@
   import { certifiesQuery } from "#lib/catalog/certifies.ts";
   import { addressName, addressParts } from "#lib/catalog/address.ts";
   import { droppedSearch, lookupQuery } from "#lib/catalog/objects.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/catalog.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
   import Lazy from "#lib/states/Lazy.svelte";
@@ -106,7 +107,9 @@
 
 <svelte:head>
   <title
-    >{branches ? m.tabBranches() : deleted ? m.deletedTitle() : newTable ? m.newTableTitle() : segments.at(-1)} · {ws} · {f.productName()}</title
+    >{branches ? m.tabBranches() : deleted ? m.deletedTitle() : newTable ? m.newTableTitle() : segments.at(-1)} · {inWorkspace(
+      ws,
+    )}{f.productName()}</title
   >
 </svelte:head>
 {#if branches}

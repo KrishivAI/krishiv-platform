@@ -352,6 +352,14 @@ impl World {
         Ok(())
     }
 
+    /// Every notice written: its kind and subject.
+    async fn notices(&self) -> Result<Vec<(String, String)>, Box<dyn Error>> {
+        let mut conn = self.db.connect_admin().await?;
+        Ok(sqlx::query_as("SELECT kind, subject_id FROM notices")
+            .fetch_all(&mut conn)
+            .await?)
+    }
+
     async fn apps(&self) -> Result<i64, Box<dyn Error>> {
         let mut conn = self.db.connect_admin().await?;
         Ok(
@@ -386,6 +394,12 @@ async fn an_app_is_enrolled_by_its_code_and_only_once() -> TestResult {
     );
     let session = done.cookie(session::COOKIE).ok_or("no session cookie")?;
     assert_eq!(w.apps().await?, 1);
+    // The person is told of it, once: the wrong code wrote nothing.
+    let credential = done.body["credential"]["id"].as_str().ok_or("an id")?;
+    assert_eq!(
+        w.notices().await?,
+        [("credential.enrolled".to_owned(), credential.to_owned())]
+    );
 
     let full = format!("{}={session}", session::COOKIE);
     let again = w.post(BEGIN, Some(&full), None).await?;

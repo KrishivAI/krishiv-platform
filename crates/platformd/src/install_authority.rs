@@ -37,7 +37,7 @@ use std::time::{Duration, SystemTime};
 
 use krishiv_platform_identity::authority::{
     Authority, AuthorityError, CREATE_ACTION, ISSUER_RENEW_LEFT, ManagerCertificate,
-    StatementsCertificate,
+    McpCertificate, StatementsCertificate,
 };
 use krishiv_platform_store::Store;
 use krishiv_platform_store::records::audit::{
@@ -73,37 +73,41 @@ pub struct InstallAuthority {
     root_file: Option<PathBuf>,
 }
 
-/// `platformd`'s two program certificates, both under one authority.
+/// `platformd`'s program certificates, all under one authority.
 #[derive(Debug, Clone)]
 pub struct ProgramCertificates {
     /// Runs statements for users.
     pub statements: Arc<StatementsCertificate>,
     /// Manages members on their admin service.
     pub manager: Arc<ManagerCertificate>,
+    /// Runs the MCP data tools: the data plane's certificate, which the member takes for them.
+    pub mcp: Arc<McpCertificate>,
 }
 
 impl ProgramCertificates {
-    /// Both, issued by `authority`.
+    /// All of them, issued by `authority`.
     ///
     /// # Errors
     /// [`AuthorityError`] when one cannot be issued.
     pub fn new(authority: Arc<Authority>, now: SystemTime) -> Result<Self, AuthorityError> {
         Ok(Self {
             statements: Arc::new(StatementsCertificate::new(Arc::clone(&authority), now)?),
-            manager: Arc::new(ManagerCertificate::new(authority, now)?),
+            manager: Arc::new(ManagerCertificate::new(Arc::clone(&authority), now)?),
+            mcp: Arc::new(McpCertificate::new(authority, now)?),
         })
     }
 
-    /// The authority both are under. While `adopt` is half done it is the old one.
+    /// The authority they are under. While `adopt` is half done it is the old one.
     #[must_use]
     pub fn authority(&self) -> Arc<Authority> {
         self.statements.authority()
     }
 
-    /// Moves both to `authority`. The statements certificate goes last: when either fails, [`Self::authority`] is
-    /// still the old one and the next renewal run adopts into both again.
+    /// Moves all to `authority`. The statements certificate goes last: when one fails, [`Self::authority`] is still
+    /// the old one and the next renewal run adopts into all again.
     fn adopt(&self, authority: &Arc<Authority>, now: SystemTime) -> Result<(), AuthorityError> {
         self.manager.adopt(Arc::clone(authority), now)?;
+        self.mcp.adopt(Arc::clone(authority), now)?;
         self.statements.adopt(Arc::clone(authority), now)
     }
 }
@@ -227,6 +231,14 @@ impl InstallAuthority {
     /// As [`Self::certificates`].
     pub async fn manager_certificate(&self) -> Result<Option<Arc<ManagerCertificate>>, ServeError> {
         Ok(self.certificates().await?.map(|held| held.manager))
+    }
+
+    /// The certificate that runs the MCP data tools, as [`Self::certificates`].
+    ///
+    /// # Errors
+    /// As [`Self::certificates`].
+    pub async fn mcp_certificate(&self) -> Result<Option<Arc<McpCertificate>>, ServeError> {
+        Ok(self.certificates().await?.map(|held| held.mcp))
     }
 
     /// `platformd`'s program certificates: read (or made, see the module doc) at the first call after `init`,

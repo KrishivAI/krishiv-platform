@@ -14,6 +14,7 @@
   import { canManage, manifestQuery, type Manifest, type Values } from "#lib/catalog/connectors.ts";
   import { connectionQuery, type Connection } from "#lib/catalog/external.ts";
   import { catalogKeys as keys } from "#lib/catalog/keys.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/connectors.ts";
   import * as c from "#lib/i18n/gen/explorer.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
@@ -95,7 +96,7 @@
   const title = $derived(missing ? m.missing() : name ? m.editTitle({ name }) : m.edit());
 </script>
 
-<svelte:head><title>{title} · {ws} · {f.productName()}</title></svelte:head>
+<svelte:head><title>{title} · {inWorkspace(ws)}{f.productName()}</title></svelte:head>
 <div class="k-page">
   <PageHead
     {title}

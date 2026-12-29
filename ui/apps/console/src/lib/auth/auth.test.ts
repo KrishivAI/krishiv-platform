@@ -7,7 +7,7 @@ import { ApiError } from "#lib/api/client.ts";
 import { begin, httpsUrl, otpauthUri, SessionEnded, UnsafeAddress } from "./ceremony";
 import { normalizeUserCode } from "./device-code";
 import { signInError, supportIdOf, waitMinutes } from "./errors";
-import { stageOf } from "./flow";
+import { offered, stageOf } from "./flow";
 import { tooLong, tooShort } from "./password";
 import { innerOptions, PasskeyCancelled, passkeysAvailable } from "./webauthn";
 
@@ -20,6 +20,17 @@ describe("stageOf", () => {
     expect(stageOf({ state: "second_step" })).toEqual({ kind: "second_step" });
     expect(stageOf({ state: "enrol" })).toEqual({ kind: "enrol" });
     expect(stageOf({ state: "captcha" })).toEqual({ kind: "unknown" });
+  });
+  it("carries the steps the person may use, and none when the answer names none", () => {
+    expect(stageOf({ state: "second_step", second_steps: ["totp"] })).toEqual({ kind: "second_step", steps: ["totp"] });
+    expect(stageOf({ state: "second_step", second_steps: [] })).toEqual({ kind: "second_step" });
+  });
+  it("offers the steps named, and both when it is told none it knows", () => {
+    expect(offered(["totp"])).toEqual({ app: true, passkey: false });
+    expect(offered(["passkey"])).toEqual({ app: false, passkey: true });
+    expect(offered(["passkey", "totp"])).toEqual({ app: true, passkey: true });
+    expect(offered(undefined)).toEqual({ app: true, passkey: true });
+    expect(offered(["sms" as never])).toEqual({ app: true, passkey: true });
   });
 });
 

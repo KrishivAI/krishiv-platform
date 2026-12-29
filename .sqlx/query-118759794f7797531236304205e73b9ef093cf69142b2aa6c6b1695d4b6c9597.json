@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT position AS \"position!\", id, type AS kind, (extract(epoch FROM created_at) * 1000000)::bigint AS \"time_us!\", org_id, workspace_id, subject_type, subject_id, seq, actor::text AS \"actor!\", data::text AS \"data!\", schema FROM outbox WHERE org_id = nullif(current_setting('krishiv.org_id', true), '')::uuid AND workspace_id IS NULL AND position > $1 ORDER BY position LIMIT $2",
+  "query": "SELECT position AS \"position!\", id, type AS kind, (extract(epoch FROM created_at) * 1000000)::bigint AS \"time_us!\", org_id, workspace_id, subject_type, subject_id, seq, actor::text AS \"actor!\", data::text AS \"data!\", schema FROM outbox WHERE org_id = nullif(current_setting('krishiv.org_id', true), '')::uuid AND workspace_id IS NULL AND position > $1 AND subject_type <> 'notice' ORDER BY position LIMIT $2",
   "describe": {
     "columns": [
       {
@@ -142,5 +142,5 @@
       false
     ]
   },
-  "hash": "edef5e612566fe6fdb37e9d257d5717dd37d883a655f0e06930e579904df19bc"
+  "hash": "118759794f7797531236304205e73b9ef093cf69142b2aa6c6b1695d4b6c9597"
 }

@@ -8,6 +8,7 @@
   import { ApiError } from "#lib/api/client.ts";
   import type { components } from "#lib/api/schema.gen.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
+  import { severalWorkspaces } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/trustrules.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { workspacesQuery } from "#lib/session.ts";
@@ -31,6 +32,8 @@
   import TrustRuleUse from "#lib/trustrules/TrustRuleUse.svelte";
   import HelpTip from "#lib/ui/HelpTip.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+
+  const several = $derived(severalWorkspaces() === true);
 
   let { servicePrincipal }: { servicePrincipal: components["schemas"]["ServicePrincipal"] } = $props();
 
@@ -189,7 +192,7 @@
                 </ul>
               </td>
               <td class="t-wrap" data-label={m.colGives()}>
-                {canText(rule, names)}, {m.minutesCount({ count: rule.token_minutes })}
+                {canText(rule, names, several)}, {m.minutesCount({ count: rule.token_minutes })}
               </td>
               <td class="t-wrap" data-label={m.colLastUsed()}>
                 {rule.last_used_at ? dateTime.format(new Date(rule.last_used_at)) : m.never()}

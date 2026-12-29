@@ -44,6 +44,10 @@ pub enum AccessMode {
     PurgedCheck,
     /// Create-only puts under one load attempt's staging folder; no get, no list, no delete (a sandbox's key).
     Stage,
+    /// Create-only puts under one result share's folder; no get, no list, no delete.
+    ShareWrite,
+    /// Gets under one result share's folder; no list, no write.
+    ShareRead,
 }
 
 /// Who asks for a key (isolation test 11: each internal mode is bound to one `platformd` path).
@@ -68,11 +72,14 @@ pub enum Caller {
     /// `platformd`'s ingestion path: a load attempt's staging folder, for the sandbox that writes it and the
     /// compute that reads it afterwards.
     Ingest,
+    /// `platformd`'s result shares: the copy that writes a share's pages and the route that reads them. Its keys stay
+    /// in `platformd`; no compute and no person gets one.
+    ResultShare,
 }
 
 impl Caller {
     /// Every caller.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Client,
         Self::CommitPath,
         Self::Housekeeping,
@@ -82,12 +89,13 @@ impl Caller {
         Self::CopyWorker,
         Self::GitModule,
         Self::Ingest,
+        Self::ResultShare,
     ];
 }
 
 impl AccessMode {
     /// Every mode.1's order.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 16] = [
         Self::Read,
         Self::Write,
         Self::WriteFiles,
@@ -102,6 +110,8 @@ impl AccessMode {
         Self::NetRestore,
         Self::PurgedCheck,
         Self::Stage,
+        Self::ShareWrite,
+        Self::ShareRead,
     ];
 
     /// The mode's name, as requests and the key's record (`vended_keys.mode`) write it.
@@ -122,6 +132,8 @@ impl AccessMode {
             Self::NetRestore => "net_restore",
             Self::PurgedCheck => "purged_check",
             Self::Stage => "stage",
+            Self::ShareWrite => "share_write",
+            Self::ShareRead => "share_read",
         }
     }
 
@@ -154,6 +166,7 @@ impl AccessMode {
             Self::NetRestore => caller == Caller::StaffAction,
             Self::PurgedCheck => caller == Caller::MeterMapping,
             Self::Stage => caller == Caller::Ingest,
+            Self::ShareWrite | Self::ShareRead => caller == Caller::ResultShare,
         }
     }
 }
@@ -162,7 +175,7 @@ impl AccessMode {
 mod tests {
     use super::{AccessMode, Caller};
 
-    const CALLERS: [Caller; 9] = [
+    const CALLERS: [Caller; 10] = [
         Caller::Client,
         Caller::CommitPath,
         Caller::Housekeeping,
@@ -172,6 +185,7 @@ mod tests {
         Caller::CopyWorker,
         Caller::GitModule,
         Caller::Ingest,
+        Caller::ResultShare,
     ];
 
     #[test]
@@ -232,6 +246,8 @@ mod tests {
             (AccessMode::FileCopy, Caller::CopyWorker),
             (AccessMode::GitSides, Caller::GitModule),
             (AccessMode::Stage, Caller::Ingest),
+            (AccessMode::ShareWrite, Caller::ResultShare),
+            (AccessMode::ShareRead, Caller::ResultShare),
         ];
         for (mode, only) in bound {
             for caller in CALLERS {

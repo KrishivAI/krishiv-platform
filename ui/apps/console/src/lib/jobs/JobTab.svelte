@@ -80,11 +80,13 @@
                   ? m.kindPython()
                   : t.kind === "condition"
                     ? m.kindCondition()
-                    : t.kind === "run_job"
-                      ? m.kindRunJob()
-                      : t.kind === "for_each"
-                        ? m.kindForEach()
-                        : t.kind}
+                    : t.kind === "ingest"
+                      ? m.kindIngest()
+                      : t.kind === "run_job"
+                        ? m.kindRunJob()
+                        : t.kind === "for_each"
+                          ? m.kindForEach()
+                          : t.kind}
             </td>
             <td data-label={m.colAfter()}>
               {t.after?.length

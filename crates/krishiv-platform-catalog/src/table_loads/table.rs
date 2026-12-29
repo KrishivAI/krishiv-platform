@@ -483,7 +483,7 @@ pub(crate) fn api_error(error: IcebergError) -> ApiError {
 }
 
 /// A failure whose cause is only for the log.
-pub(super) fn internal(cause: Cause) -> ApiError {
+pub(crate) fn internal(cause: Cause) -> ApiError {
     ApiError::new(ErrorCode::Internal, "The server failed to answer.").with_cause(cause)
 }
 

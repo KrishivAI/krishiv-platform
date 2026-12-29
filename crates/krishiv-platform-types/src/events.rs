@@ -166,6 +166,7 @@ const CONSOLE_ROUTES: &[&str] = &[
     "/w/{ws}/dashboards/{dashboard}",
     "/w/{ws}/dashboards/{dashboard}/edit",
     "/w/{ws}/files/access-requests",
+    "/w/{ws}/files/results/{share}",
     "/w/{ws}/files/shared-by-me",
     "/w/{ws}/files/shared-with-me",
     "/w/{ws}/files/{...volume}",

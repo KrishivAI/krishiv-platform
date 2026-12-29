@@ -95,6 +95,15 @@ test("the top bar names the workspace, with no menu of workspaces and no theme b
   await expect(header.getByRole("button", { name: "Theme" })).toHaveCount(0);
 });
 
+test("help is in the pages and in the user menu's Docs link: the top bar has no button for it", async ({ page }) => {
+  const stubs = await stubApi(page);
+  await page.goto("/w/acme");
+  await stubs.settled();
+  await expect(page.getByRole("banner").getByRole("button", { name: "Help" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Signed in as Asha Rao. Profile and sign out" }).click();
+  await expect(page.getByRole("menuitem", { name: "Docs" })).toHaveAttribute("href", "https://krishiv.ai/docs");
+});
+
 test("a refused theme save keeps the server's theme", async ({ page }) => {
   const stubs = await stubApi(page);
   await page.route("**/api/v1/me", async (route) => {

@@ -16,10 +16,11 @@
   import { dashboardQuery, dashboardsKey, runQuery } from "#lib/dashboards/queries.ts";
   import { isMe, noCompute, refreshText } from "#lib/dashboards/text.ts";
   import Tile from "#lib/dashboards/Tile.svelte";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/dashboards.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
-  import { startedText } from "#lib/queries/model.ts";
+  import { startedText } from "#lib/queries/live.ts";
   import { meQuery } from "#lib/session.ts";
   import { may } from "#lib/rights.ts";
   import Empty from "#lib/states/Empty.svelte";
@@ -93,7 +94,7 @@
 
 {#snippet toList()}<a class="k-btn" href={resolve("/(app)/w/[ws]/dashboards", { ws })}>{m.backToList()}</a>{/snippet}
 
-<svelte:head><title>{d ? title : m.title()} · {ws} · {frame.productName()}</title></svelte:head>
+<svelte:head><title>{d ? title : m.title()} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 <div class="k-page k-page--full db-page">
   {#if object.isPending}
     <Loading lines={5} />

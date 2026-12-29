@@ -1,0 +1,1 @@
+- Added: with an object store that keeps versions, `platformd` copies the old versions of a versioned volume's files to its `.versions/` folder once a day, and records writes made to the store directly as versions of the file.
