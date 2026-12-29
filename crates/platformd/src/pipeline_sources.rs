@@ -5,9 +5,12 @@
 //! pipeline nor a catalog table (a view, a path), and a connection.
 //! `serve` gives it to the pipelines together with their `Engine` and `Tables`.
 
-#![expect(
-    dead_code,
-    reason = "PL-DEPLOY: serve wires it once the pipelines have their Engine"
+#![cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "PL-DEPLOY: serve wires it once the pipelines have their Engine"
+    )
 )]
 
 use std::collections::BTreeSet;

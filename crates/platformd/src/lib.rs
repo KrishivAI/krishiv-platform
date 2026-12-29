@@ -52,6 +52,8 @@ pub mod migrate;
 mod mounts;
 mod notebooks_mount;
 pub mod object_store;
+#[cfg(test)]
+mod pipeline_catalog_tests;
 mod pipeline_runs;
 mod pipeline_sources;
 mod pipeline_tables;
