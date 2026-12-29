@@ -11,6 +11,7 @@ pub mod api;
 mod checks;
 mod deploy;
 mod events;
+mod feed;
 mod graph;
 mod left;
 mod pause;
@@ -53,3 +54,5 @@ pub const OWNED_KINDS: &[OwnedKind] = &[OwnedKind {
     touch: "version = version + 1, updated_at = now()",
     live: "deleted_at IS NULL",
 }];
+
+pub use feed::PipelineFeedHold;

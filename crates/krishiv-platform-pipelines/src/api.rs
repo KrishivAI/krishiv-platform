@@ -202,6 +202,39 @@ pub struct ChangedDataset {
     pub name: String,
 }
 
+/// How a job run ended, for a trigger that waits for one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum JobEnd {
+    /// Every task succeeded.
+    Succeeded,
+    /// A task failed.
+    Failed,
+    /// It was cancelled.
+    Cancelled,
+    /// It ran longer than it may.
+    TimedOut,
+}
+
+/// How many of a trigger's tables must have been updated.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TablesUpdated {
+    /// One of them is enough.
+    #[default]
+    AnyOf,
+    /// Each of them since the last run that the trigger started.
+    AllOf,
+}
+
+fn succeeded() -> Vec<JobEnd> {
+    vec![JobEnd::Succeeded]
+}
+
+fn least_interval() -> i64 {
+    60
+}
+
 /// What starts a run of a pipeline besides a person, as a request sets it and the platform stores it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -218,6 +251,37 @@ pub enum PipelineTrigger {
         /// The most that the tables may be behind, in seconds: from 60 to 2,678,400.
         seconds: i64,
     },
+    /// Runs when a run of a job of this workspace ends.
+    JobFinished {
+        /// The job's id or name.
+        job: String,
+        /// The ends that start the pipeline.
+        #[serde(default = "succeeded")]
+        states: Vec<JobEnd>,
+    },
+    /// Runs when tables of the catalog are updated by a commit through it. A table that is registered by its location
+    /// is not seen.
+    TableUpdated {
+        /// From 1 to 100 tables, each as `catalog.schema.table`.
+        tables: Vec<String>,
+        /// Whether one of them is enough.
+        #[serde(default)]
+        of: TablesUpdated,
+        /// The least time between two runs that this trigger starts, in seconds: from 60.
+        #[serde(default = "least_interval")]
+        min_interval_seconds: i64,
+    },
+    /// Runs when a file arrives in a volume.
+    FileArrived {
+        /// A volume, or a folder in one: `/Volumes/…` or `vol://…`.
+        path: String,
+        /// What the path of a file under `path` must match: `?`, `*`, `**`. Every file when absent.
+        #[serde(default)]
+        glob: Option<String>,
+        /// The least time between two runs that this trigger starts, in seconds: from 60.
+        #[serde(default = "least_interval")]
+        min_interval_seconds: i64,
+    },
 }
 
 impl PipelineTrigger {
@@ -226,6 +290,9 @@ impl PipelineTrigger {
         match self {
             Self::Cron { .. } => "cron",
             Self::TargetLag { .. } => "target_lag",
+            Self::JobFinished { .. } => "job_finished",
+            Self::TableUpdated { .. } => "table_updated",
+            Self::FileArrived { .. } => "file_arrived",
         }
     }
 }
@@ -248,6 +315,37 @@ pub enum CurrentPipelineTrigger {
         /// The most that the tables may be behind, in seconds: from 60 to 2,678,400.
         seconds: i64,
     },
+    /// Runs when a run of a job of this workspace ends.
+    JobFinished {
+        /// The job's id or name.
+        job: String,
+        /// The ends that start the pipeline.
+        #[serde(default = "succeeded")]
+        states: Vec<JobEnd>,
+    },
+    /// Runs when tables of the catalog are updated by a commit through it. A table that is registered by its location
+    /// is not seen.
+    TableUpdated {
+        /// From 1 to 100 tables, each as `catalog.schema.table`.
+        tables: Vec<String>,
+        /// Whether one of them is enough.
+        #[serde(default)]
+        of: TablesUpdated,
+        /// The least time between two runs that this trigger starts, in seconds: from 60.
+        #[serde(default = "least_interval")]
+        min_interval_seconds: i64,
+    },
+    /// Runs when a file arrives in a volume.
+    FileArrived {
+        /// A volume, or a folder in one: `/Volumes/…` or `vol://…`.
+        path: String,
+        /// What the path of a file under `path` must match: `?`, `*`, `**`. Every file when absent.
+        #[serde(default)]
+        glob: Option<String>,
+        /// The least time between two runs that this trigger starts, in seconds: from 60.
+        #[serde(default = "least_interval")]
+        min_interval_seconds: i64,
+    },
 }
 
 impl From<PipelineTrigger> for CurrentPipelineTrigger {
@@ -261,6 +359,25 @@ impl From<PipelineTrigger> for CurrentPipelineTrigger {
                 time_zone,
             },
             PipelineTrigger::TargetLag { seconds } => Self::TargetLag { seconds },
+            PipelineTrigger::JobFinished { job, states } => Self::JobFinished { job, states },
+            PipelineTrigger::TableUpdated {
+                tables,
+                of,
+                min_interval_seconds,
+            } => Self::TableUpdated {
+                tables,
+                of,
+                min_interval_seconds,
+            },
+            PipelineTrigger::FileArrived {
+                path,
+                glob,
+                min_interval_seconds,
+            } => Self::FileArrived {
+                path,
+                glob,
+                min_interval_seconds,
+            },
         }
     }
 }
