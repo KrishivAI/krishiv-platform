@@ -109,6 +109,22 @@ test.describe("a run", () => {
     await expect(page.getByRole("button", { name: "Run again" })).toBeVisible();
   });
 
+  test("one the engine has not confirmed says what it waits for, at every size", async ({ page }) => {
+    const waiting = {
+      ...RUNNING,
+      state: "waiting",
+      wait_reason: "start_unconfirmed",
+      started_at: undefined,
+      refreshes: undefined,
+    } as const;
+    await open(page, `${PAGE}/runs/run_4`, { [`GET ${ONE}/updates/run_4`]: { json: waiting } });
+    await expect(
+      page.getByRole("status").getByText("Waits to learn whether the engine started the run."),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeEnabled();
+    await fitsEverywhere(page, page.getByRole("main"));
+  });
+
   test("one that ended before Stop reached it says so", async ({ page }) => {
     await open(page, `${PAGE}/runs/run_4`, {
       [`POST ${ONE}:stop`]: { json: {} },
