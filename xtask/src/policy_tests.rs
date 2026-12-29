@@ -1066,9 +1066,11 @@ fn the_queue_and_nightly_need_the_heavy_jobs() {
     let jobs = r#"jobs="rust openapi generated private-terms machete""#;
     let base_relative =
         r#"[ "$EVENT" = merge_group ] && jobs="$jobs migrations-queue pr-policy-result""#;
-    let expected = format!("{jobs}\n            {base_relative}");
+    let console = r#"[ "$EVENT" = merge_group ] && jobs="$jobs console-on-engine""#;
+    let expected = format!("{jobs}\n            {base_relative}\n            {console}");
     assert!(queue.trim_end().ends_with(&expected), "{queue}");
     // The queue's migration rules run against the queue's base, and the gate waits for them.
+    assert!(gates.contains("migrations-queue, console-on-engine,"));
     let job = job_of(CI, "migrations-queue");
     for line in [
         "if: github.event_name == 'merge_group'",
@@ -1200,7 +1202,9 @@ fn a_failed_run_on_main_is_reported() {
         // Quoted: the text holds ": ", and GitHub refuses the whole file when it is a plain scalar.
         assert!(report.contains("run: '.github/scripts/report-failure.sh \""));
     }
-    assert!(job_of(nightly, "report").contains("    needs: [ci, real-engine, mcp-clients]\n"));
+    assert!(job_of(nightly, "report").contains(
+        "    needs: [ci, sandbox-docker, real-engine, catalog-conformance, mcp-clients]\n"
+    ));
     assert!(job_of(codspeed, "benchmarks").contains("    if: needs.scope.outputs.run == 'true'\n"));
 }
 

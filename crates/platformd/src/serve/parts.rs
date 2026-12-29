@@ -24,23 +24,26 @@ use krishiv_platform_catalog::iceberg::routes::{
 };
 use krishiv_platform_catalog::samples::route::Samples;
 use krishiv_platform_catalog::trash::FolderPurge;
-use krishiv_platform_computes::compute_api::ComputeApi;
+use krishiv_platform_computes::admission::Admission;
+use krishiv_platform_computes::compute_api::{ComputeApi, ComputeRules};
 use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::compute_token::SignerSlot as TokenSignerSlot;
 use krishiv_platform_identity::credential::passkey::Party;
 use krishiv_platform_identity::exchange_keys::OutboundExchangeKeys;
 use krishiv_platform_identity::oidc_client::OutboundOidcClient;
 use krishiv_platform_identity::routes::AuthApi;
+use krishiv_platform_records::serve::{IngestCounters, IngestService};
 use krishiv_platform_store::Store;
 use krishiv_platform_store::queue::housekeeping::Work;
 use krishiv_platform_types::clock::Clock;
 
-use super::features::{access, catalog, computes, health, identity, webhooks};
+use super::features::{access, catalog, computes, health, identity, records, webhooks};
 use super::listeners::browser_origin;
 use super::routes::frame_routes;
 use super::storage::StorageHealth;
 use super::{CONSOLE_FILES, ServeConfig, ServeError, log, rp_id, sign_in_host};
-use crate::computes_mount::SetupComputes;
+use crate::compute_loop::Computes;
+use crate::computes_mount::{self, SetupComputes};
 use crate::ext::Extensions;
 use crate::folder_purge::{FolderPurges, TemporaryFiles};
 use crate::install_authority::InstallAuthority;
@@ -142,6 +145,30 @@ pub(super) fn api_routes(
     let router = access::mount(router, store, Arc::clone(&access), ext)?;
     let router = computes::mount(router)?;
     Ok((router, access))
+}
+
+/// The computes' rules under the configured engines and admission limits. Out of line, like [`records_ingest`]: what
+/// it holds would otherwise widen the start future's stack frame.
+#[inline(never)]
+pub(super) fn compute_rules(
+    backend: &str,
+    computes: Option<&Computes>,
+    admission: Admission,
+) -> Result<ComputeRules, ServeError> {
+    let engines = computes.map(Computes::engines).transpose()?;
+    computes_mount::install_rules(backend, engines, admission)
+        .map_err(|e| ServeError::Config(format!("the computes' idle maximum: {e}")))
+}
+
+/// The records ingest and its report route on `router`.
+#[inline(never)]
+pub(super) fn records_ingest(
+    router: ApiRouter<PublicState>,
+    store: &Store,
+    records: Arc<IngestCounters>,
+) -> Result<(ApiRouter<PublicState>, IngestService), ServeError> {
+    let ingest = IngestService::new(store.clone(), records);
+    Ok((records::mount_ingest(router, &ingest)?, ingest))
 }
 
 /// What [`folder_purges`] prepares: the removal of purged folders and of the storage root's temporary files.

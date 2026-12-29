@@ -125,7 +125,7 @@ const DENIED_A_MINUTE: usize = 100;
 fn operations() -> BTreeMap<&'static str, &'static RouteEntry> {
     public_entries()
         .into_iter()
-        .filter(|e| !matches!(e.audit, Audit::ReadNotRecorded))
+        .filter(|e| !matches!(e.makes(), Audit::ReadNotRecorded))
         .filter(|e| !matches!(e.credential, Credential::Public))
         .filter_map(|e| Some((e.doc?.operation_id, e)))
         .collect()
@@ -511,7 +511,7 @@ impl World {
 
 /// The action of `entry`.
 fn action(entry: &RouteEntry) -> &'static str {
-    match entry.audit {
+    match entry.makes() {
         Audit::ReadNotRecorded => "",
         Audit::Action(action) | Audit::AuditedRead(action) => action,
     }
@@ -535,9 +535,12 @@ async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> Tes
         if operation == "read_file" {
             continue;
         }
-        let path = w.path(entry, "any");
+        let mut path = w.path(entry, "any");
+        if let Some(asked) = entry.audited_query {
+            path = format!("{path}?{}={}", asked.name, asked.values[0]);
+        }
         // A workspace's trail is hidden from him with its workspace; the organization's is only refused.
-        let (who, refused) = match entry.audit {
+        let (who, refused) = match entry.makes() {
             Audit::AuditedRead(_) if entry.path.contains("{ws}") => (&his, 404),
             Audit::AuditedRead(_) => (&his, 403),
             _ if ["run_statement", "cancel_statement"].contains(&operation) => (&his, 404),

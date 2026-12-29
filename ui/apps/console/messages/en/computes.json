@@ -119,5 +119,7 @@
   "unreachableNote": "The platform's health check cannot reach this server: {reason}. Clients may still reach it; its administrator can tell.",
   "endpointsNotRegistered": "Its administrator registered no Flight SQL address, so only Spark Connect is shown.",
   "viewNotRunning": "Shown while it runs; it is {state} now.",
-  "viewRegistered": "The platform does not read a registered server's {view}; its administrator's tools show them."
+  "viewRegistered": "The platform does not read a registered server's {view}; its administrator's tools show them.",
+  "viewRegistered": "The platform does not read a registered server's {view}; its administrator's tools show them.",
+  "roundedUp": "{value} or more"
 }

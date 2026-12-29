@@ -259,7 +259,9 @@ pub fn document(table: &RouteTable, surface: Surface) -> Result<Value, Vec<DocPr
         }
         let mut statuses = BTreeSet::new();
         for answer in doc.answers {
-            if !(100..=599).contains(&answer.status) || !statuses.insert(answer.status) {
+            // One status may have a JSON body and a file: two media types of one answer.
+            let kind = (answer.status, answer.bytes);
+            if !(100..=599).contains(&answer.status) || !statuses.insert(kind) {
                 problem(format!(
                     "answer status {} is invalid or repeated",
                     answer.status
@@ -460,7 +462,13 @@ fn operation(entry: &RouteEntry, doc: &Doc, error: &Value, schemas: &mut Schemas
         if let Some(media_type) = answer.bytes {
             response["content"] = bytes_content(media_type);
         }
-        responses.insert(answer.status.to_string(), response);
+        match responses.get_mut(&answer.status.to_string()) {
+            // Another media type of a status already there: its text and its content join the first one's.
+            Some(first) => join_answer(first, answer.description, &response),
+            None => {
+                responses.insert(answer.status.to_string(), response);
+            }
+        }
     }
     let (says, error) = match entry.errors {
         Some(own) => (
@@ -527,6 +535,18 @@ fn operation(entry: &RouteEntry, doc: &Doc, error: &Value, schemas: &mut Schemas
         });
     }
     operation
+}
+
+/// Adds `other`, an answer of the same status in another media type, to the answer `first`.
+fn join_answer(first: &mut Value, description: &str, other: &Value) {
+    if let Some(text) = first.get("description").and_then(Value::as_str) {
+        first["description"] = json!(format!("{text} {description}"));
+    }
+    if let Some(more) = other.get("content").and_then(Value::as_object) {
+        for (media_type, content) in more {
+            first["content"][media_type] = content.clone();
+        }
+    }
 }
 
 /// The `content` of a body of bytes.
@@ -753,8 +773,25 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{
-        Method, OPEN_MARK, SchemaFn, Schemas, changes_one, mark_open, request_schema, schema,
+        Method, OPEN_MARK, SchemaFn, Schemas, bytes_content, changes_one, join_answer, mark_open,
+        request_schema, schema,
     };
+
+    #[test]
+    fn two_answers_of_one_status_are_one_with_both_media_types() {
+        let mut first =
+            json!({"description": "A page.", "content": {"application/json": {"schema": {}}}});
+        let file = json!({"description": "A file.", "content": bytes_content("text/csv")});
+        join_answer(&mut first, "A file.", &file);
+        let file = json!({"type": "string", "format": "binary"});
+        assert_eq!(
+            first,
+            json!({"description": "A page. A file.", "content": {
+                "application/json": {"schema": {}},
+                "text/csv": {"schema": file},
+            }})
+        );
+    }
 
     #[test]
     fn a_restore_takes_if_match_and_a_create_does_not() {
