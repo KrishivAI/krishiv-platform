@@ -16,6 +16,7 @@ pub mod keys;
 pub mod load;
 pub mod metric_views;
 pub mod metrics;
+pub mod named;
 pub mod register;
 pub mod routes;
 pub mod store;
