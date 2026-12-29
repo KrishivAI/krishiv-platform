@@ -10,6 +10,7 @@ pub mod budgets;
 pub mod evaluate;
 pub mod forecast;
 mod record;
+mod stop;
 pub mod tags;
 pub mod watch;
 

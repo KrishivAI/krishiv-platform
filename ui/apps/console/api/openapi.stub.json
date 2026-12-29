@@ -21501,7 +21501,7 @@
             }
           }
         },
-        "summary": "Creates a budget for a calendar month. It alerts and stops nothing.",
+        "summary": "Creates a budget for a calendar month. It alerts, and stops queries only if asked to.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "manage"
@@ -32892,6 +32892,10 @@
           "credits": {
             "type": "number",
             "description": "Proposed: the run's metered cost in credits once finished (UI8), cloud only; absent in the open edition."
+          },
+          "stopped_by_budget": {
+            "$ref": "#/components/schemas/StoppedByBudget",
+            "description": "The budget that stopped a cancelled statement; absent for every other end."
           }
         }
       },
@@ -37015,7 +37019,7 @@
         "description": "A budget.",
         "properties": {
           "amount": {
-            "description": "The amount for a calendar month in UTC. An alert level, not a limit: nothing is stopped.",
+            "description": "The amount for a calendar month in UTC. Not a hard limit: see `on_exceeded`.",
             "format": "int64",
             "type": "integer"
           },
@@ -37076,6 +37080,14 @@
             "description": "Raised by every change; the `ETag`.",
             "format": "int64",
             "type": "integer"
+          },
+          "on_exceeded": {
+            "$ref": "#/components/schemas/OnExceeded",
+            "description": "What it does when it is used up."
+          },
+          "include_jobs": {
+            "description": "Whether it stops job runs too.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -37090,7 +37102,9 @@
           "anomaly",
           "destination_ids",
           "created_at",
-          "version"
+          "version",
+          "on_exceeded",
+          "include_jobs"
         ],
         "type": "object"
       },
@@ -37144,6 +37158,14 @@
             "enum": ["core_hours", "cost"],
             "type": "string",
             "x-krishiv-open": true
+          },
+          "on_exceeded": {
+            "$ref": "#/components/schemas/OnExceeded",
+            "description": "What it does when it is used up. A budget of a tag or a team can only alert."
+          },
+          "include_jobs": {
+            "description": "Whether it stops job runs too. Must be `false`: job runs cannot be stopped by a budget yet.",
+            "type": "boolean"
           }
         },
         "required": ["name", "scope", "unit", "amount"],
@@ -37207,6 +37229,14 @@
             "maxItems": 5,
             "minItems": 1,
             "type": "array"
+          },
+          "on_exceeded": {
+            "$ref": "#/components/schemas/OnExceeded",
+            "description": "What it does when it is used up. A budget of a tag or a team can only alert."
+          },
+          "include_jobs": {
+            "description": "Whether it stops job runs too. Must be `false`: job runs cannot be stopped by a budget yet.",
+            "type": "boolean"
           }
         },
         "type": "object"
@@ -37389,9 +37419,58 @@
           "state": {
             "$ref": "#/components/schemas/BudgetState",
             "description": "Whether it can be worked out."
+          },
+          "stopping_since": {
+            "description": "Since when it stops running queries. `null` while it does not.",
+            "format": "date-time",
+            "type": ["string", "null"]
+          },
+          "cancelled": {
+            "description": "The queries that it stopped, now or when it last did this month.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "failed": {
+            "description": "The cancels that got no answer. They are tried again.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "not_cancellable": {
+            "description": "The queries that it left alone at its last check because they load data.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "last_cancel_at": {
+            "description": "Its last cancel. `null` when there was none.",
+            "format": "date-time",
+            "type": ["string", "null"]
+          },
+          "without_statement": {
+            "description": "The running queries of its scope that it cannot stop, since the platform did not submit them. 0 for a budget that only alerts.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "no_progress": {
+            "description": "The computes of its scope with running queries that do not say what they have used: those are counted only when they end. Empty for a budget that only alerts.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
-        "required": ["budget_id", "month", "state", "cores_missing_sizes", "cost_missing_sizes", "alerts"],
+        "required": [
+          "budget_id",
+          "month",
+          "state",
+          "cores_missing_sizes",
+          "cost_missing_sizes",
+          "alerts",
+          "cancelled",
+          "failed",
+          "not_cancellable",
+          "without_statement",
+          "no_progress"
+        ],
         "type": "object"
       },
       "BudgetUnit": {
@@ -39439,6 +39518,27 @@
         ],
         "description": "The state of an access request.",
         "x-krishiv-open": true
+      },
+      "OnExceeded": {
+        "description": "What a budget does when it is used up.",
+        "enum": ["alert", "cancel_queries"],
+        "type": "string",
+        "x-krishiv-open": true
+      },
+      "StoppedByBudget": {
+        "description": "The budget that stopped a statement. The person may have no right to read budgets, so this is all they learn.",
+        "properties": {
+          "month": {
+            "description": "The month that it is used up for (`YYYY-MM`, UTC).",
+            "type": "string"
+          },
+          "name": {
+            "description": "The budget's name when it stopped the statement.",
+            "type": "string"
+          }
+        },
+        "required": ["name", "month"],
+        "type": "object"
       },
       "Certification": {
         "description": "The certification of one object.",

@@ -12,7 +12,7 @@ use krishiv_platform_api::serve::{serve_tcp, serve_unix};
 use krishiv_platform_catalog::branches::expiry::BranchExpiry;
 use krishiv_platform_catalog::trash::{HARD_KINDS, ROWS_ONLY_KINDS};
 use krishiv_platform_computes::sizes::SizeList;
-use krishiv_platform_computes::statement_api::EngineReattach;
+use krishiv_platform_computes::statement_api::{BudgetStops, EngineReattach};
 use krishiv_platform_computes::statements::statements_work;
 use krishiv_platform_computes::{router_stream::ChangesRemoval, wake_route};
 use krishiv_platform_cost::watch::{BudgetWatch, Sizes};
@@ -159,7 +159,11 @@ impl Started {
                 self.store.clone(),
             ))
             // The statements' housekeeping asks the members with the statement routes' engine (HQ1-2b).
-            .chain(statements_work(Arc::new(EngineReattach::new(self.engine))))
+            .chain(statements_work(Arc::new(EngineReattach::new(
+                self.engine.clone(),
+            ))))
+            // The queries that a used-up budget stops, with the same engine.
+            .chain([Arc::new(BudgetStops::new(self.store.clone(), self.engine)) as _])
             .chain([
                 Arc::new(crate::trash::trash_purge(self.purge_files, |held| {
                     log("trash_purge_held", held)

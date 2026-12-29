@@ -94,6 +94,10 @@ pub const RULES: &[TableRule] = &[
     table("query_diagnoses_due", Rule::Delete).restore(&[
         "DELETE FROM query_diagnoses_due",
     ]),
+    // Its times are the backup's. After the release two evaluations must find the budget over before it stops queries.
+    table("budget_stops", Rule::Delete).restore(&[
+        "DELETE FROM budget_stops",
+    ]),
     // Ended, so that every place that reads one refuses it as it does an expired one. The rows still name what to make
     // again. At the time of the backup, which is past by any clock.
     table("api_tokens", Rule::Suspend).restore(&[

@@ -40,6 +40,12 @@ use crate::start::{AskError, Asked, AskedStart, Gate, Outside, ask_start, gate_u
 use crate::start_queue::{self, EndedAs};
 use crate::statement_history::{Ends, record_ends};
 
+mod held;
+
+use held::HeldRow;
+pub use held::{HeldOperation, NoReattach, Reattach, Reattached};
+pub(crate) use held::{appends_in_scope, open_in_scope};
+
 /// How long after the row's commit a repeat may submit again with the same ids (well inside the engine's 30
 /// min memory of an operation id).
 pub const RESUBMIT_WINDOW: SignedDuration = SignedDuration::from_mins(5);
@@ -277,6 +283,9 @@ pub struct Statement {
     /// `error`: SQLSTATE and position (`{"sqlstate", "start", "stop"}`), or one of the platform's fixed messages
     /// (`{"message"}`); never the engine's message ([`ErrorDetail`]).
     pub error: Option<Value>,
+    /// `cancel_detail`: the budget that stopped a cancelled statement, as `{"id", "name", "month"}`; null for every
+    /// other end.
+    pub cancel_detail: Option<Value>,
     /// `created_at`.
     pub created_at: Timestamp,
     /// `submitted_at`.
@@ -378,8 +387,10 @@ impl ErrorDetail {
 pub enum End {
     /// With a result.
     Succeeded,
-    /// Cancelled.
+    /// Cancelled by a person, an agent or a timeout: a budget's mark on the row goes.
     Cancelled,
+    /// Cancelled as the engine says when asked, or by a budget: a budget's mark on the row stays.
+    EngineCancelled,
     /// With an error class and its object.
     Failed {
         /// The engine's class, or a `KRISHIV_STATEMENT_*` one.
@@ -395,10 +406,15 @@ impl End {
     const fn state(&self) -> StatementState {
         match self {
             Self::Succeeded => StatementState::Succeeded,
-            Self::Cancelled => StatementState::Cancelled,
+            Self::Cancelled | Self::EngineCancelled => StatementState::Cancelled,
             Self::Failed { .. } => StatementState::Failed,
             Self::NotStarted => StatementState::NotStarted,
         }
+    }
+
+    /// Someone else than a budget ended the statement, so the row must not name one.
+    const fn clears_mark(&self) -> bool {
+        matches!(self, Self::Cancelled)
     }
 
     fn class(&self) -> Option<&str> {
@@ -458,6 +474,7 @@ struct Raw {
     state: String,
     error_class: Option<String>,
     error: Option<Value>,
+    cancel_detail: Option<Value>,
     created_us: i64,
     submitted_us: Option<i64>,
     finished_us: Option<i64>,
@@ -486,6 +503,7 @@ impl Raw {
                 .map_err(|e| StoreError::Refused(format!("console_statements: {e}")))?,
             error_class: self.error_class,
             error: self.error,
+            cancel_detail: self.cancel_detail,
             created_at: time(self.created_us, "created_at")?,
             submitted_at: opt_time(self.submitted_us, "submitted_at")?,
             finished_at: opt_time(self.finished_us, "finished_at")?,
@@ -602,6 +620,7 @@ pub async fn insert(
         Raw,
         "SELECT org_id, workspace_id, id, owner_principal, origin, jti, compute_id, member_id, session_id, \
                 operation_id, writes, engine_handle, page_cursor, result_types, request_hash, state, error_class, error, \
+                cancel_detail, \
                 (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_us!\", \
                 (extract(epoch FROM submitted_at) * 1000000)::bigint AS submitted_us, \
                 (extract(epoch FROM finished_at) * 1000000)::bigint AS finished_us, \
@@ -638,6 +657,7 @@ pub async fn get(store: &Store, owner: &Owner, id: Uuid) -> Result<Option<Statem
         Raw,
         "SELECT org_id, workspace_id, id, owner_principal, origin, jti, compute_id, member_id, session_id, \
                 operation_id, writes, engine_handle, page_cursor, result_types, request_hash, state, error_class, error, \
+                cancel_detail, \
                 (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_us!\", \
                 (extract(epoch FROM submitted_at) * 1000000)::bigint AS submitted_us, \
                 (extract(epoch FROM finished_at) * 1000000)::bigint AS finished_us, \
@@ -832,7 +852,10 @@ pub(crate) async fn finish_in(
     let done = sqlx::query!(
         "UPDATE console_statements SET state = $5, error_class = $6, error = $7, \
              finished_at = to_timestamp($8::bigint / 1000000.0), updated_at = to_timestamp($8::bigint / 1000000.0), \
-             expires_at = greatest(expires_at, to_timestamp($9::bigint / 1000000.0)) \
+             expires_at = greatest(expires_at, to_timestamp($9::bigint / 1000000.0)), \
+             cancel_reason = CASE WHEN $10::boolean THEN NULL ELSE cancel_reason END, \
+             cancel_detail = CASE WHEN $10::boolean THEN NULL ELSE cancel_detail END, \
+             cancel_marked_at = CASE WHEN $10::boolean THEN NULL ELSE cancel_marked_at END \
          WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND owner_principal = $4 \
            AND state IN ('pending', 'running')",
         owner.org_id,
@@ -844,6 +867,7 @@ pub(crate) async fn finish_in(
         end.error(),
         at.as_microsecond(),
         expires.as_microsecond(),
+        end.clears_mark(),
     )
     .execute(&mut **tx)
     .await?;
@@ -1093,7 +1117,10 @@ pub(crate) async fn end_pending_in(
     let done = sqlx::query!(
         "UPDATE console_statements SET state = $5, error_class = $6, error = $7, \
              finished_at = to_timestamp($8::bigint / 1000000.0), updated_at = to_timestamp($8::bigint / 1000000.0), \
-             expires_at = greatest(expires_at, to_timestamp($9::bigint / 1000000.0)) \
+             expires_at = greatest(expires_at, to_timestamp($9::bigint / 1000000.0)), \
+             cancel_reason = CASE WHEN $11::boolean THEN NULL ELSE cancel_reason END, \
+             cancel_detail = CASE WHEN $11::boolean THEN NULL ELSE cancel_detail END, \
+             cancel_marked_at = CASE WHEN $11::boolean THEN NULL ELSE cancel_marked_at END \
          WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND owner_principal = $4 \
            AND state = 'pending' AND (NOT $10::boolean OR member_id IS NULL)",
         owner.org_id,
@@ -1106,6 +1133,7 @@ pub(crate) async fn end_pending_in(
         at.as_microsecond(),
         expires.as_microsecond(),
         which == Unsubmitted::Only,
+        end.clears_mark(),
     )
     .execute(&mut **tx)
     .await?;
@@ -1391,151 +1419,6 @@ async fn ended_turn(
     .await?
     .flatten();
     start_queue::ended_as(stored.as_deref())
-}
-
-/// What a [`Reattach`] learned of a `pending` row past the resubmit window.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Reattached {
-    /// The engine has the operation and runs it: the row becomes `running` on that member.
-    Running {
-        /// The member that runs it.
-        member_id: Uuid,
-        /// The engine's handle.
-        engine_handle: Option<String>,
-    },
-    /// The engine has the operation and it ended.
-    Ended(End),
-    /// The engine does not have it, or released it (abandoned), or no member could be asked: the row ends
-    /// `failed` [`OUTCOME_UNKNOWN`], or [`NOT_RUN`] when it names no member (never submitted).
-    Unknown,
-}
-
-/// A statement's operation as the housekeeping reads it: the ids a [`Reattach`] looks it up by, whose session it
-/// is in and where, and nothing of the request (the loop's role reads only these columns of the table).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HeldOperation {
-    /// `org_id`.
-    pub org_id: Uuid,
-    /// `workspace_id`.
-    pub workspace_id: Uuid,
-    /// `id`.
-    pub id: Uuid,
-    /// The row is a call that one process runs from its submit to its rows (`origin` `mcp` or `lineage`): nothing
-    /// reattaches it, and only such a row may end [`End::NotStarted`].
-    pub one_call: bool,
-    /// `compute_id`.
-    pub compute_id: Uuid,
-    /// `member_id`, if the route recorded one.
-    pub member_id: Option<Uuid>,
-    /// That member's in-cell address, while it is not stopped or failed.
-    pub address: Option<String>,
-    /// That member's catalog calls take a statement's signed assertion (`act_as_path = 'statement'`, C-6).
-    pub act_as_statement: bool,
-    /// `created_at`: the time the statement's assertion is signed at.
-    pub created_at: Timestamp,
-    /// `owner_principal`: the session's user.
-    pub owner_principal: Uuid,
-    /// `session_id`.
-    pub session_id: Uuid,
-    /// `operation_id`.
-    pub operation_id: Uuid,
-    /// `writes`: what its session may do.
-    pub mode: SessionMode,
-    /// `engine_handle`.
-    pub engine_handle: Option<String>,
-}
-
-/// Reattaches to a `pending` statement's operation by its stored ids. It **never submits**: a statement is
-/// executed at most once whichever call a restart cuts.
-///
-/// The housekeeping calls it inside its fenced transaction, before the step's first write, one row after
-/// another: each call is cut at [`REATTACH_CALL`] (and answers [`Reattached::Unknown`] then), and a step makes
-/// at most [`PENDING_BATCH`] calls within [`REATTACH_BUDGET`]. An [`End::NotStarted`] answer for a console row
-/// (which the table refuses) is taken as [`Reattached::Unknown`].
-pub trait Reattach: Send + Sync {
-    /// Looks the statement's operation up on the row's one member (`member_id`; a row with none is never handed
-    /// to it). A [`Reattached::Running`] on another member is taken as [`Reattached::Unknown`].
-    fn reattach<'a>(&'a self, statement: &'a HeldOperation) -> BoxFuture<'a, Reattached>;
-
-    /// How a `running` row's operation ended (of a `succeeded` row only the keeping counts, its answer is not read): `None` while it runs, and when its member gave no answer (the row
-    /// stays; the next turn asks again). A running operation asked about is kept from then on by this process.
-    /// [`End::NotStarted`] is taken as `None`: a running row was started.
-    fn follow<'a>(&'a self, statement: &'a HeldOperation) -> BoxFuture<'a, Option<End>>;
-
-    /// Frees what the members hold for removed rows. Returns at once and is best effort: an engine frees an idle
-    /// session by itself later.
-    fn release(&self, removed: Vec<HeldOperation>);
-
-    /// Cancels the operations of rows the step ended [`TIME_LIMIT`] (those that name a reachable member; never a
-    /// `run_query` row, which [`MCP_LIFE`] ends first). Their sessions stay until the rows expire. Returns
-    /// at once and is best effort, after the rows' final write: the engine's own limit stops what this misses. By
-    /// default nothing, for a process with no engine.
-    fn cancel(&self, timed_out: Vec<HeldOperation>) {
-        let _ = timed_out;
-    }
-
-    /// Cancels `run_query` statements the housekeeping ended ([`MCP_LIFE`]) and frees their sessions. Returns at
-    /// once and is best effort, as [`Self::release`].
-    fn stop(&self, _ended: Vec<HeldOperation>) {}
-}
-
-/// A [`Reattach`] that finds nothing: every `pending` row past the window ends [`OUTCOME_UNKNOWN`]. For a process
-/// with no engine client yet.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct NoReattach;
-
-impl Reattach for NoReattach {
-    fn reattach<'a>(&'a self, _statement: &'a HeldOperation) -> BoxFuture<'a, Reattached> {
-        Box::pin(async { Reattached::Unknown })
-    }
-
-    fn follow<'a>(&'a self, _statement: &'a HeldOperation) -> BoxFuture<'a, Option<End>> {
-        Box::pin(async { None })
-    }
-
-    fn release(&self, _removed: Vec<HeldOperation>) {}
-}
-
-/// A [`HeldOperation`] as its queries read it.
-#[derive(sqlx::FromRow)]
-struct HeldRow {
-    org_id: Uuid,
-    workspace_id: Uuid,
-    id: Uuid,
-    one_call: bool,
-    load: bool,
-    compute_id: Uuid,
-    member_id: Option<Uuid>,
-    address: Option<String>,
-    act_as_statement: bool,
-    created_us: i64,
-    owner_principal: Uuid,
-    session_id: Uuid,
-    operation_id: Uuid,
-    writes: bool,
-    engine_handle: Option<String>,
-}
-
-impl From<HeldRow> for HeldOperation {
-    fn from(r: HeldRow) -> Self {
-        Self {
-            org_id: r.org_id,
-            workspace_id: r.workspace_id,
-            id: r.id,
-            one_call: r.one_call,
-            compute_id: r.compute_id,
-            member_id: r.member_id,
-            address: r.address,
-            act_as_statement: r.act_as_statement,
-            // A time out of jiff's range (none Postgres writes for `now()`) signs an assertion already expired.
-            created_at: Timestamp::from_microsecond(r.created_us).unwrap_or(Timestamp::UNIX_EPOCH),
-            owner_principal: r.owner_principal,
-            session_id: r.session_id,
-            operation_id: r.operation_id,
-            mode: mode(r.load, r.writes),
-            engine_handle: r.engine_handle,
-        }
-    }
 }
 
 /// The statements' housekeeping, registered in the install's housekeeping loop: every [`HOUSEKEEPING_PERIOD`],
@@ -1827,7 +1710,8 @@ impl StatementHousekeeping {
             "UPDATE console_statements s SET \
                  state = CASE WHEN s.state = 'pending' AND s.member_id IS NULL THEN 'not_started' ELSE 'cancelled' END, \
                  finished_at = to_timestamp($4::bigint / 1000000.0), updated_at = to_timestamp($4::bigint / 1000000.0), \
-                 expires_at = greatest(s.expires_at, to_timestamp($5::bigint / 1000000.0)) \
+                 expires_at = greatest(s.expires_at, to_timestamp($5::bigint / 1000000.0)), \
+                 cancel_reason = NULL, cancel_detail = NULL, cancel_marked_at = NULL \
              WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.origin IN ('mcp', 'lineage') AND s.state IN ('pending', 'running') \
                AND s.created_at <= to_timestamp($3::bigint / 1000000.0) \
              RETURNING s.org_id, s.workspace_id, s.id, s.origin IN ('mcp', 'lineage') AS one_call, s.origin = 'load' AS load, s.compute_id, s.member_id, \

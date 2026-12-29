@@ -2528,7 +2528,7 @@
         "description": "A budget.",
         "properties": {
           "amount": {
-            "description": "The amount for a calendar month in UTC. An alert level, not a limit: nothing is stopped.",
+            "description": "The amount for a calendar month in UTC. Not a hard limit: see `on_exceeded`.",
             "format": "int64",
             "type": "integer"
           },
@@ -2556,9 +2556,17 @@
             "description": "Its id (`bud_...`).",
             "type": "string"
           },
+          "include_jobs": {
+            "description": "Whether it stops job runs too.",
+            "type": "boolean"
+          },
           "name": {
             "description": "Its name.",
             "type": "string"
+          },
+          "on_exceeded": {
+            "$ref": "#/components/schemas/OnExceeded",
+            "description": "What it does when it is used up."
           },
           "scope": {
             "$ref": "#/components/schemas/BudgetScope",
@@ -2604,6 +2612,8 @@
           "thresholds",
           "forecast",
           "anomaly",
+          "on_exceeded",
+          "include_jobs",
           "destination_ids",
           "created_at",
           "version"
@@ -2636,9 +2646,22 @@
             "description": "Whether it alerts when the month is on its way past the amount; `true` when absent.",
             "type": "boolean"
           },
+          "include_jobs": {
+            "description": "Whether it stops job runs too. Must be `false`: job runs cannot be stopped by a budget yet.",
+            "type": "boolean"
+          },
           "name": {
             "description": "Its name, 1 to 128 characters, once in the workspace.",
             "type": "string"
+          },
+          "on_exceeded": {
+            "description": "What it does when it is used up. A budget of a tag or a team can only alert.",
+            "enum": [
+              "alert",
+              "cancel_queries"
+            ],
+            "type": "string",
+            "x-krishiv-open": true
           },
           "scope": {
             "$ref": "#/components/schemas/BudgetScopeCreate",
@@ -2722,9 +2745,22 @@
             "description": "Whether it alerts on its forecast.",
             "type": "boolean"
           },
+          "include_jobs": {
+            "description": "Whether it stops job runs too. Must be `false`: job runs cannot be stopped by a budget yet.",
+            "type": "boolean"
+          },
           "name": {
             "description": "Its name.",
             "type": "string"
+          },
+          "on_exceeded": {
+            "description": "What it does when it is used up. A budget of a tag or a team can only alert.",
+            "enum": [
+              "alert",
+              "cancel_queries"
+            ],
+            "type": "string",
+            "x-krishiv-open": true
           },
           "thresholds": {
             "description": "All percentages that alert.",
@@ -2969,6 +3005,11 @@
             "description": "The budget's id.",
             "type": "string"
           },
+          "cancelled": {
+            "description": "The queries that it stopped, now or when it last did this month.",
+            "format": "int64",
+            "type": "integer"
+          },
           "cores_missing_sizes": {
             "description": "The sizes that ran and have no core count.",
             "items": {
@@ -2982,6 +3023,11 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "failed": {
+            "description": "The cancels that got no answer. They are tried again.",
+            "format": "int64",
+            "type": "integer"
           },
           "forecast": {
             "description": "The spending at the month's end at the pace of the last days; null before day 4 and with too few days.",
@@ -2999,9 +3045,29 @@
               "null"
             ]
           },
+          "last_cancel_at": {
+            "description": "Its last cancel. `null` when there was none.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "month": {
             "description": "The month, `2026-12`.",
             "type": "string"
+          },
+          "no_progress": {
+            "description": "The computes of its scope with running queries that do not say what they have used: those are counted only when\nthey end. Empty for a budget that only alerts.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "not_cancellable": {
+            "description": "The queries that it left alone at its last check because they load data.",
+            "format": "int64",
+            "type": "integer"
           },
           "spent": {
             "description": "Used so far, in the budget's unit, rounded down; null when it cannot be worked out.",
@@ -3024,6 +3090,19 @@
           "state": {
             "$ref": "#/components/schemas/BudgetState",
             "description": "Whether it can be worked out."
+          },
+          "stopping_since": {
+            "description": "Since when it stops running queries. `null` while it does not.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "without_statement": {
+            "description": "The running queries of its scope that it cannot stop, since the platform did not submit them. 0 for a budget\nthat only alerts.",
+            "format": "int64",
+            "type": "integer"
           }
         },
         "required": [
@@ -3032,7 +3111,12 @@
           "state",
           "cores_missing_sizes",
           "cost_missing_sizes",
-          "alerts"
+          "alerts",
+          "cancelled",
+          "failed",
+          "not_cancellable",
+          "without_statement",
+          "no_progress"
         ],
         "type": "object"
       },
@@ -12737,6 +12821,22 @@
         },
         "type": "object"
       },
+      "OnExceeded": {
+        "anyOf": [
+          {
+            "enum": [
+              "alert",
+              "cancel_queries"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "What a budget does when it is used up.",
+        "x-krishiv-open": true
+      },
       "OnNoData": {
         "description": "The state of an evaluation that had nothing to compare.",
         "enum": [
@@ -18293,6 +18393,10 @@
             "$ref": "#/components/schemas/WireState",
             "description": "Its state."
           },
+          "stopped_by_budget": {
+            "$ref": "#/components/schemas/StoppedByBudget",
+            "description": "The budget that stopped a cancelled statement; absent for every other end."
+          },
           "submitted_at": {
             "description": "When `platformd` took the request (RFC 3339).",
             "format": "date-time",
@@ -18560,6 +18664,24 @@
           "committed_at",
           "snapshot_id",
           "inconsistent"
+        ],
+        "type": "object"
+      },
+      "StoppedByBudget": {
+        "description": "The budget that stopped a statement. The person may have no right to read budgets, so this is all they learn.",
+        "properties": {
+          "month": {
+            "description": "The month that it is used up for (`YYYY-MM`, UTC).",
+            "type": "string"
+          },
+          "name": {
+            "description": "The budget's name when it stopped the statement.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "month"
         ],
         "type": "object"
       },
@@ -34890,7 +35012,7 @@
             }
           }
         },
-        "summary": "Creates a budget for a calendar month. It alerts and stops nothing.",
+        "summary": "Creates a budget for a calendar month. It alerts, and stops queries only if asked to.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "manage"

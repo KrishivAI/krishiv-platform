@@ -157,6 +157,8 @@ const BUDGET: &[AuditField] = &[
     plain("forecast"),
     plain("anomaly"),
     plain("destination_ids"),
+    plain("on_exceeded"),
+    plain("include_jobs"),
 ];
 
 /// The change of a name.

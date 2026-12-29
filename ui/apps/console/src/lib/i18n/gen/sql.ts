@@ -66,6 +66,7 @@ export const goneTitle = (): string => msg("sql", "goneTitle", "The compute no l
 export const goneBody = (): string => msg("sql", "goneBody", "Run the statement again to see its result.");
 export const pageFailed = (): string => msg("sql", "pageFailed", "The next rows could not be read.");
 export const cancelledBody = (): string => msg("sql", "cancelledBody", "The statement was cancelled before it finished.");
+export const stoppedByBudget = (values: { name: string | number; month: string | number }): string => msg("sql", "stoppedByBudget", "Stopped: the budget \"{name}\" is used up for {month}.", values);
 export const runAgain = (): string => msg("sql", "runAgain", "Run again");
 export const retry = (): string => msg("sql", "retry", "Try again");
 export const elapsed = (values: { time: string | number }): string => msg("sql", "elapsed", "{time} so far", values);

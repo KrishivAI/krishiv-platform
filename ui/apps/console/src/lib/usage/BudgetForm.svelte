@@ -12,14 +12,17 @@
   import { teamsQuery } from "#lib/teams/query.ts";
   import Icon from "#lib/ui/Icon.svelte";
   import {
+    amountOf,
     type Budget,
     budgetsQuery,
+    budgetStatusQuery,
     changeBudget,
     createBudget,
     createOf,
     type Draft,
     draftOf,
     type Field,
+    mayStop,
     patchOf,
     problems,
     refusal,
@@ -56,6 +59,15 @@
     queryFn: async () => body(await api.GET("/api/v1/org/cost-tags")),
     enabled: !budget && d.kind === "tag",
   }));
+  const stoppable = $derived(mayStop(base ? base.scope.kind : d.kind));
+  const status = createQuery(() => ({
+    ...budgetStatusQuery(ws, base?.id ?? ""),
+    enabled: !!base && stoppable && d.stops,
+  }));
+  // Ticked on a budget that is used up already, it stops queries from now on: said before it is saved.
+  const usedUp = $derived(
+    !!base && stoppable && d.stops && (status.data?.spent ?? -1) >= (amountOf(d.amount) ?? Infinity),
+  );
   const metered = $derived((computes.data?.items ?? []).filter((c) => c.backend !== "registered" && c.kind !== "job"));
   const tagKeys = $derived([...(tags.data?.keys.map((k) => k.key) ?? []), ...(tags.data?.built_in ?? [])]);
   const reason = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
@@ -65,7 +77,7 @@
 
   const save = createMutation(() => ({
     mutationFn: (sent: Draft) =>
-      base ? changeBudget(ws, base.id, base.version, patchOf(sent)) : createBudget(ws, createOf(sent)),
+      base ? changeBudget(ws, base.id, base.version, patchOf(sent, base.scope.kind)) : createBudget(ws, createOf(sent)),
     onSuccess: async () => {
       await client.invalidateQueries({ queryKey: usageKeys.budgets(ws) });
       onclose();
@@ -269,6 +281,19 @@
   </div>
   <label class="k-check"><input type="checkbox" bind:checked={d.forecast} /> {m.forecast()}</label>
   <label class="k-check"><input type="checkbox" bind:checked={d.anomaly} /> {m.anomaly()}</label>
+  {#if stoppable}
+    <label class="k-check">
+      <input type="checkbox" bind:checked={d.stops} aria-describedby="{id}-stops-h" />
+      {m.stops()}
+    </label>
+    <p class="help" id="{id}-stops-h">{m.stopsHelp()}</p>
+    {#if usedUp}
+      <div class="k-callout k-callout--warn" role="alert">
+        <Icon name="warn" />
+        <div><p>{m.stopsNow()}</p></div>
+      </div>
+    {/if}
+  {/if}
 
   <div class="bu-acts">
     <button class="k-btn k-btn--primary" disabled={save.isPending}>
