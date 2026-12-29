@@ -5,6 +5,8 @@
 import { expect, test } from "@playwright/test";
 
 const PASSWORD = "a long enough passphrase 1";
+// The home page greets by the time of day.
+const GREETING = /^Good (morning|afternoon|evening), Asha$/;
 
 test("the first person sets up, signs in again and runs a query", async ({ page, context }) => {
   // The browser's own test authenticator: it makes real keys and signs platformd's real challenges.
@@ -28,7 +30,9 @@ test("the first person sets up, signs in again and runs a query", async ({ page,
   await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button", { name: "Continue" }).click();
   await page.getByRole("button", { name: "Add passkey" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
+  await expect(page.getByRole("list", { name: "Your recovery codes" }).getByRole("listitem")).toHaveCount(10);
+  await page.getByRole("button", { name: "I have saved them, continue" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(GREETING);
   const home = new URL(page.url()).pathname;
   expect(home).toMatch(/^\/w\/[^/]+$/);
 
@@ -36,7 +40,7 @@ test("the first person sets up, signs in again and runs a query", async ({ page,
   await context.clearCookies();
   await page.goto("/login");
   await page.getByRole("button", { name: "Sign in with a passkey" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(GREETING);
 
   await page.goto(`${home}/sql`);
   await expect(
