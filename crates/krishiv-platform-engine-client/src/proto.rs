@@ -956,24 +956,50 @@ message! {
 }
 
 message! {
-    /// `krishiv.admin.v1.ListQueriesRequest` (only the page size: the states default to running and queued).
+    /// `krishiv.admin.v1.ListQueriesRequest` (the states default to running and queued).
     ListQueriesRequest {
         /// The most queries in the answer.
         page_size: i32 = 1 scalar int32,
+        /// Empty for the first page.
+        page_token: String = 2 scalar string,
     }
 }
 
 message! {
-    /// `krishiv.admin.v1.Query`, read only to be counted: its fields are skipped.
-    AdminQuery {}
+    /// `krishiv.admin.v1.Query`: whose it is, and the id a cancel names it by.
+    AdminQuery {
+        /// Its id.
+        query_id: String = 1 scalar string,
+        /// Its session.
+        session_id: String = 2 scalar string,
+        /// Whose it is, as [`AdminSession::principal`].
+        principal: String = 3 scalar string,
+    }
 }
 
 message! {
-    /// `krishiv.admin.v1.ListQueriesResponse` (only `queries`).
+    /// `krishiv.admin.v1.ListQueriesResponse`.
     ListQueriesResponse {
         /// The queries that run or wait.
         queries: Vec<AdminQuery> = 1 repeated message,
+        /// Empty after the last page.
+        next_page_token: String = 2 scalar string,
     }
+}
+
+message! {
+    /// `krishiv.admin.v1.CancelQueryRequest`.
+    CancelQueryRequest {
+        /// The query to cancel.
+        query_id: String = 1 scalar string,
+        /// Names the call in the engine's records.
+        request_id: String = 2 scalar string,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.CancelQueryResponse`.
+    CancelQueryResponse {}
 }
 
 message! {

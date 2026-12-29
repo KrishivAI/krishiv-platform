@@ -56,6 +56,7 @@ mod events;
 mod job;
 mod network;
 mod policies;
+mod queries;
 mod read;
 mod report_tokens;
 mod sessions;
@@ -545,6 +546,25 @@ pub static CLOSE_SESSION: RouteEntry = RouteEntry::new(
     )],
 });
 
+/// Cancels one query running or queued on a compute ([`queries`]).
+pub static CANCEL_QUERY: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/computes/{compute}/sessions/{session}/queries/{query}:cancel",
+    WORKSPACE_USE,
+    Audit::Action("compute.query_cancel"),
+)
+.phase(1)
+.doc(Doc {
+    operation_id: "cancel_compute_query",
+    summary: "Cancels a query running or queued on a compute (RUN: the caller's own; MANAGE: anybody's).",
+    request: None,
+    answers: &[Answer::json(
+        202,
+        "The cancel's operation.",
+        schema::<Operation>,
+    )],
+});
+
 /// `GET /api/v1/w/{ws}/computes/{compute}/workload`.
 pub static WORKLOAD: RouteEntry = RouteEntry::new(
     Method::Get,
@@ -810,6 +830,7 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &CAPABILITIES,
         &SESSIONS,
         &CLOSE_SESSION,
+        &CANCEL_QUERY,
         &WORKLOAD,
         &TRUST_ROOTS,
         &POLICY_LIST,
@@ -852,6 +873,7 @@ where
         .mount(&CAPABILITIES, capabilities::get)?
         .mount(&SESSIONS, sessions::list)?
         .mount(&CLOSE_SESSION, sessions::close)?
+        .mount(&CANCEL_QUERY, queries::cancel)?
         .mount(&WORKLOAD, workload::get)?
         .mount(&TRUST_ROOTS, trust_roots::get)?
         .mount(&POLICY_LIST, policies::list)?

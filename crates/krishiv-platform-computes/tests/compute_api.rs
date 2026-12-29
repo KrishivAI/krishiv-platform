@@ -3949,6 +3949,60 @@ mod engine_views {
         Ok(())
     }
 
+    /// A query of `session`, running, as the fake engine lists it.
+    fn query(state: &mut fake::State, id: &str, session: &str, by: Uuid) {
+        state.owners.insert(session.to_owned(), by.to_string());
+        state.ops.insert(
+            id.to_owned(),
+            fake::Op {
+                text: "select 1".to_owned(),
+                responses: Vec::new(),
+                state: proto::OPERATION_STATE_RUNNING,
+                released: false,
+                error: None,
+                session: session.to_owned(),
+                detached: std::time::Instant::now(),
+                retry_buffer: None,
+                first: 0,
+                open: true,
+            },
+        );
+    }
+
+    #[tokio::test]
+    async fn a_cancel_stops_the_query_and_answers_its_operation() -> TestResult {
+        let w = World::new().await?;
+        let (id, fake) = running(&w).await?;
+        query(&mut fake.lock(), "mine", "s1", w.principal);
+        query(&mut fake.lock(), "theirs", "s2", AGENT);
+        let state = |of: &str| fake.lock().ops.get(of).map(|o| o.state);
+        let cancel = |session: &str, of: &str| {
+            format!("{}/etl/sessions/{session}/queries/{of}:cancel", w.base())
+        };
+        let running = Some(proto::OPERATION_STATE_RUNNING);
+        let cancelled = Some(proto::OPERATION_STATE_CANCELLED);
+
+        // With `RUN` alone another's query is one that is not there, and runs on.
+        w.access.set(id, vec![Privilege::Run, Privilege::Use]);
+        let (status, ..) = w.post(&cancel("s2", "theirs")).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(state("theirs"), running);
+        // Nor is a query of another session than the one named.
+        let (status, ..) = w.post(&cancel("s2", "mine")).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (status, _, body) = w.post(&cancel("s1", "mine")).await?;
+        assert!(status.is_success(), "{status}: {body}");
+        assert_eq!(w.operation_state(&op_id(&body)?).await?, "succeeded");
+        assert_eq!(state("mine"), cancelled);
+
+        w.access
+            .set(id, vec![Privilege::Manage, Privilege::Run, Privilege::Use]);
+        let (status, _, body) = w.post(&cancel("s2", "theirs")).await?;
+        assert!(status.is_success(), "{status}: {body}");
+        assert_eq!(state("theirs"), cancelled);
+        Ok(())
+    }
+
     /// The reason and the actor of each session's end that was said.
     async fn closes(w: &World) -> Result<Vec<(String, Value)>, Box<dyn Error>> {
         let mut admin = w.db.connect_admin().await?;

@@ -13,7 +13,7 @@
 //!
 //! The admin service's `GetVersion`, `GetReadiness`, `ListQueries`, `GetResourceGroupConfig` and
 //! `ReplaceResourceGroupConfig` (the compute manager's calls) answer [`State::admin`], with `ListQueries` counting
-//! the running operations. `ListSessions` and `KillSession` read and change [`State::admin_sessions`], two sessions
+//! the running operations. `CancelQuery` cancels a running operation; `ListSessions` and `KillSession` read and change [`State::admin_sessions`], two sessions
 //! a page. `ListResourceGroups` answers [`State::resource_groups`], two a page too, and refuses a page token it did
 //! not give.
 
@@ -31,19 +31,19 @@ use std::time::{Duration, Instant};
 use crate::client::{ACT_AS_GROUPS, ACT_AS_TOKEN, ACT_AS_USER, APPLIED, NO_PATHS, READ_ONLY};
 use crate::codec::ProstCodec;
 use crate::proto::{
-    AdminQuery, AdminSession, Any, ArrowBatch, ConfigRequest, ConfigResponse, ERROR_INFO_TYPE_URL,
-    ErrorDetails, ErrorInfo, ExecutePlanRequest, ExecutePlanResponse, FetchErrorDetailsRequest,
-    FetchErrorDetailsResponse, GetReadinessRequest, GetReadinessResponse,
-    GetResourceGroupConfigRequest, GetResourceGroupConfigResponse, GetStatusRequest,
-    GetStatusResponse, GetVersionRequest, GetVersionResponse, InterruptRequest, InterruptResponse,
-    KillSessionRequest, KillSessionResponse, ListQueriesRequest, ListQueriesResponse,
-    ListResourceGroupsRequest, ListResourceGroupsResponse, ListSessionsRequest,
-    ListSessionsResponse, OPERATION_STATE_CANCELLED, OPERATION_STATE_FAILED,
-    OPERATION_STATE_RUNNING, OPERATION_STATE_SUCCEEDED, OperationStatus, Plan, QueryContext,
-    ReattachExecuteRequest, Relation, ReleaseExecuteRequest, ReleaseExecuteResponse,
-    ReleaseSessionRequest, ReleaseSessionResponse, ReplaceResourceGroupConfigRequest,
-    ReplaceResourceGroupConfigResponse, ResourceGroup, ResultComplete, RpcStatus, SparkThrowable,
-    SqlCommandResult,
+    AdminQuery, AdminSession, Any, ArrowBatch, CancelQueryRequest, CancelQueryResponse,
+    ConfigRequest, ConfigResponse, ERROR_INFO_TYPE_URL, ErrorDetails, ErrorInfo,
+    ExecutePlanRequest, ExecutePlanResponse, FetchErrorDetailsRequest, FetchErrorDetailsResponse,
+    GetReadinessRequest, GetReadinessResponse, GetResourceGroupConfigRequest,
+    GetResourceGroupConfigResponse, GetStatusRequest, GetStatusResponse, GetVersionRequest,
+    GetVersionResponse, InterruptRequest, InterruptResponse, KillSessionRequest,
+    KillSessionResponse, ListQueriesRequest, ListQueriesResponse, ListResourceGroupsRequest,
+    ListResourceGroupsResponse, ListSessionsRequest, ListSessionsResponse,
+    OPERATION_STATE_CANCELLED, OPERATION_STATE_FAILED, OPERATION_STATE_RUNNING,
+    OPERATION_STATE_SUCCEEDED, OperationStatus, Plan, QueryContext, ReattachExecuteRequest,
+    Relation, ReleaseExecuteRequest, ReleaseExecuteResponse, ReleaseSessionRequest,
+    ReleaseSessionResponse, ReplaceResourceGroupConfigRequest, ReplaceResourceGroupConfigResponse,
+    ResourceGroup, ResultComplete, RpcStatus, SparkThrowable, SqlCommandResult,
 };
 use prost::Message as _;
 use tonic::body::Body;
@@ -953,13 +953,31 @@ impl UnaryService<ListQueriesRequest> for QueriesSvc {
         let page = usize::try_from(request.get_ref().page_size).unwrap_or(0);
         let mut state = self.0.lock();
         state.maintain();
-        let running = state
+        let mut running: Vec<AdminQuery> = state
             .ops
-            .values()
-            .filter(|o| o.state == OPERATION_STATE_RUNNING)
-            .count();
-        let queries = vec![AdminQuery {}; running.min(page)];
-        Box::pin(async move { Ok(Response::new(ListQueriesResponse { queries })) })
+            .iter()
+            .filter(|(_, o)| o.state == OPERATION_STATE_RUNNING)
+            .map(|(id, o)| AdminQuery {
+                query_id: id.clone(),
+                session_id: o.session.clone(),
+                principal: state.owners.get(&o.session).cloned().unwrap_or_default(),
+            })
+            .collect();
+        running.sort_by(|a, b| a.query_id.cmp(&b.query_id));
+        let from: usize = request.get_ref().page_token.parse().unwrap_or(0);
+        let next = from.saturating_add(page);
+        let next_page_token = if next < running.len() {
+            next.to_string()
+        } else {
+            String::new()
+        };
+        let queries = running.into_iter().skip(from).take(page).collect();
+        Box::pin(async move {
+            Ok(Response::new(ListQueriesResponse {
+                queries,
+                next_page_token,
+            }))
+        })
     }
 }
 
@@ -1057,6 +1075,28 @@ impl UnaryService<GetResourceGroupConfigRequest> for GroupsSvc {
                 file_etag,
             }))
         })
+    }
+}
+
+struct CancelSvc(Fake);
+impl UnaryService<CancelQueryRequest> for CancelSvc {
+    type Response = CancelQueryResponse;
+    type Future = BoxFuture<Result<Response<CancelQueryResponse>, Status>>;
+    fn call(&mut self, request: Request<CancelQueryRequest>) -> Self::Future {
+        let id = &request.get_ref().query_id;
+        let mut state = self.0.lock();
+        let answer = match state.ops.get_mut(id) {
+            Some(op) if op.state == OPERATION_STATE_RUNNING => {
+                op.state = OPERATION_STATE_CANCELLED;
+                Ok(Response::new(CancelQueryResponse {}))
+            }
+            _ => Err(engine_error(
+                "INVALID_HANDLE.OPERATION_NOT_FOUND",
+                "HY000",
+                "The handle is invalid. Operation not found.",
+            )),
+        };
+        Box::pin(async move { answer })
     }
 }
 
@@ -1235,6 +1275,11 @@ impl tower_service::Service<http::Request<Body>> for Fake {
                 "ListQueries" => {
                     Grpc::new(ProstCodec::default())
                         .unary(QueriesSvc(fake), req)
+                        .await
+                }
+                "CancelQuery" => {
+                    Grpc::new(ProstCodec::default())
+                        .unary(CancelSvc(fake), req)
                         .await
                 }
                 "ListSessions" => {

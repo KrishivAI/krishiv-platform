@@ -24,7 +24,7 @@ use krishiv_platform_api::audited::{Attempt, Recorder};
 use krishiv_platform_api::idempotency::{IdempotentRequest, Reservation, StoredAnswer};
 use krishiv_platform_api::operation::{self, Outcome, ResourceRef, Scope};
 use krishiv_platform_api::operation_routes::no_fields;
-use krishiv_platform_api::{ApiJson, ApiQuery, Caller, HttpError, page};
+use krishiv_platform_api::{ApiJson, ApiQuery, Caller, HttpError, RouteEntry, page};
 use krishiv_platform_engine_client::proto;
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_store::session_grants::{self, Ended};
@@ -285,7 +285,9 @@ pub(super) async fn close(
     let (compute_id, member) = match holder(&api, &caller, workspace_id, &name, &session).await {
         Ok(found) => found,
         Err(error) => {
-            return Err(unmade(&api, &caller, (workspace_id, &name), &recorder, error).await);
+            let at = (workspace_id, name.as_str());
+            let route = &super::CLOSE_SESSION;
+            return Err(unmade(&api, &caller, at, &recorder, route, error).await);
         }
     };
     let key = ComputeKey {
@@ -321,13 +323,14 @@ async fn holder(
     Ok((compute.compute_id, member))
 }
 
-/// The answer to a close that ended before its transaction: `error`, with the `failed` record of a compute that does
+/// The answer to a close or a cancel that ended before its transaction: `error`, with the `failed` record of a compute that does
 /// not run or does not answer. A `403` and a `404` have theirs, if any, from the access check.
-async fn unmade(
+pub(super) async fn unmade(
     api: &ComputeApi,
     caller: &Caller,
     (workspace_id, name): (Uuid, &str),
     recorder: &Recorder,
+    route: &'static RouteEntry,
     error: HttpError,
 ) -> HttpError {
     if matches!(error.0.status(), 403 | 404) {
@@ -348,9 +351,7 @@ async fn unmade(
     match begun.await {
         Ok((id, attempt)) => {
             let on = attempted(Some(&id), None);
-            attempt
-                .failed(recorder, &super::CLOSE_SESSION, &on, error)
-                .await
+            attempt.failed(recorder, route, &on, error).await
         }
         // As in `Attempt::failed`: no refusal goes out without its record, and an error of ours is answered as it is.
         Err(unrecorded) if error.0.status() < 500 => unrecorded,

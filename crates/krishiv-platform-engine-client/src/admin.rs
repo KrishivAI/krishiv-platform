@@ -18,19 +18,23 @@ use krishiv_platform_types::log::Cause;
 use crate::client::{CallError, EngineError, MAX_RESPONSE, TlsMaterial, endpoint, no_value};
 use crate::codec::ProstCodec;
 use crate::proto::{
-    AdminSession, GetPipelineRequest, GetPipelineResponse, GetPipelineRunRequest,
-    GetPipelineRunResponse, GetReadinessRequest, GetReadinessResponse,
-    GetResourceGroupConfigRequest, GetResourceGroupConfigResponse, GetVersionRequest,
-    GetVersionResponse, KillSessionRequest, KillSessionResponse, ListPipelineRunsRequest,
-    ListPipelineRunsResponse, ListQueriesRequest, ListQueriesResponse, ListResourceGroupsRequest,
-    ListResourceGroupsResponse, ListSessionsRequest, ListSessionsResponse, MEMBER_ID_REVISION,
-    PIPELINES_REVISION, Pipeline, PipelineRun, PipelineStateRequest, PipelineStateResponse,
-    ReplaceResourceGroupConfigRequest, ReplaceResourceGroupConfigResponse, RunPipelineRequest,
-    RunPipelineResponse,
+    AdminQuery, AdminSession, CancelQueryRequest, CancelQueryResponse, GetPipelineRequest,
+    GetPipelineResponse, GetPipelineRunRequest, GetPipelineRunResponse, GetReadinessRequest,
+    GetReadinessResponse, GetResourceGroupConfigRequest, GetResourceGroupConfigResponse,
+    GetVersionRequest, GetVersionResponse, KillSessionRequest, KillSessionResponse,
+    ListPipelineRunsRequest, ListPipelineRunsResponse, ListQueriesRequest, ListQueriesResponse,
+    ListResourceGroupsRequest, ListResourceGroupsResponse, ListSessionsRequest,
+    ListSessionsResponse, MEMBER_ID_REVISION, PIPELINES_REVISION, Pipeline, PipelineRun,
+    PipelineStateRequest, PipelineStateResponse, ReplaceResourceGroupConfigRequest,
+    ReplaceResourceGroupConfigResponse, RunPipelineRequest, RunPipelineResponse,
 };
 
 const SERVICE: &str = "/krishiv.admin.v1.AdminService/";
 
+/// The class of a `CancelQuery` of a query that is not there (any more).
+const NO_QUERY: &str = "INVALID_HANDLE.OPERATION_NOT_FOUND";
+/// The page size of [`AdminClient::queries`].
+const QUERIES_PAGE: i32 = 1_000;
 /// The page size of `ListQueries`: one query is enough to say the member is busy.
 const BUSY_PAGE: i32 = 1;
 
@@ -207,10 +211,63 @@ impl AdminClient {
                 "ListQueries",
                 ListQueriesRequest {
                     page_size: BUSY_PAGE,
+                    page_token: String::new(),
                 },
             )
             .await?;
         Ok(!answer.queries.is_empty())
+    }
+
+    /// `ListQueries`, every page: the running and queued queries of everybody the engine serves.
+    ///
+    /// # Errors
+    /// As [`Self::open_sessions`].
+    pub async fn queries(&self) -> Result<Vec<AdminQuery>, CallError> {
+        let mut queries = Vec::new();
+        let mut page_token = String::new();
+        loop {
+            let page: ListQueriesResponse = self
+                .unary(
+                    "ListQueries",
+                    ListQueriesRequest {
+                        page_size: QUERIES_PAGE,
+                        page_token: page_token.clone(),
+                    },
+                )
+                .await?;
+            if !page.next_page_token.is_empty() && page.next_page_token == page_token {
+                return Err(CallError::NoAnswer(Cause::new(
+                    "ListQueries repeated its page token",
+                )));
+            }
+            queries.extend(page.queries);
+            if page.next_page_token.is_empty() {
+                return Ok(queries);
+            }
+            page_token = page.next_page_token;
+        }
+    }
+
+    /// `CancelQuery`: cancels one running or queued query. Whether it was there to cancel; `request_id` names the
+    /// call in the engine's records.
+    ///
+    /// # Errors
+    /// The engine's refusal of the call, or no answer.
+    pub async fn cancel_query(&self, query_id: &str, request_id: &str) -> Result<bool, CallError> {
+        let answer: Result<CancelQueryResponse, CallError> = self
+            .unary(
+                "CancelQuery",
+                CancelQueryRequest {
+                    query_id: query_id.to_owned(),
+                    request_id: request_id.to_owned(),
+                },
+            )
+            .await;
+        match answer {
+            Ok(_) => Ok(true),
+            Err(CallError::Engine(e)) if e.is(NO_QUERY) => Ok(false),
+            Err(e) => Err(e),
+        }
     }
 
     /// `ListSessions`, every page: the open sessions of everybody the engine serves.

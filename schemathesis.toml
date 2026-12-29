@@ -316,6 +316,7 @@ include-name = [
   "POST /api/v1/w/{ws}/computes",
   "POST /api/v1/w/{ws}/computes/{compute}/report-tokens",
   "POST /api/v1/w/{ws}/computes/{compute}/sessions/{session}:close",
+  "POST /api/v1/w/{ws}/computes/{compute}/sessions/{session}/queries/{query}:cancel",
   "POST /api/v1/w/{ws}/computes/{compute}/statement-tokens",
   "POST /api/v1/w/{ws}/computes/{compute}/tokens",
   "POST /api/v1/w/{ws}/computes/{compute}:resize",
