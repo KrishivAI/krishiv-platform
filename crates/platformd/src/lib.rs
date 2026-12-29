@@ -58,6 +58,7 @@ pub mod program_engine;
 pub mod program_secret;
 pub mod programs_tls;
 pub mod purge_release;
+mod result_shares;
 pub mod root_key;
 pub mod run_as;
 pub mod s3_transport;
@@ -122,6 +123,7 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.extend(krishiv_platform_computes::statement_api::entries());
     entries.extend(krishiv_platform_computes::statement_api::load_entries());
     entries.extend(krishiv_platform_catalog::table_loads::route::entries());
+    entries.extend(krishiv_platform_catalog::result_shares::route::entries());
     entries.extend(krishiv_platform_computes::compute_api::entries());
     entries.extend(krishiv_platform_sandboxes::sandbox_api::entries());
     entries.extend(krishiv_platform_catalog::samples::route::entries());

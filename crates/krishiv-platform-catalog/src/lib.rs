@@ -21,6 +21,7 @@ pub mod personal;
 pub mod proposals;
 pub mod quality;
 pub mod quota;
+pub mod result_shares;
 pub mod samples;
 pub mod slots;
 pub mod storage;

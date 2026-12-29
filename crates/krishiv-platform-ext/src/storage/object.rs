@@ -29,6 +29,16 @@ impl<T: S3Transport> S3Store<T> {
     /// [`StorageError::TooLargeToRead`]; [`StorageError::WrongShape`] for a folder; [`StorageError::Refused`],
     /// [`StorageError::BadResponse`] or [`StorageError::Io`].
     pub async fn read(&self, key: &Prefix, max: u64) -> Result<Vec<u8>, StorageError> {
+        self.read_as(self.key(), key, max).await
+    }
+
+    /// [`read`](Self::read), with the `GetObject` signed with `vended`.
+    pub(super) async fn read_as(
+        &self,
+        vended: &VendedKey,
+        key: &Prefix,
+        max: u64,
+    ) -> Result<Vec<u8>, StorageError> {
         const OP: &str = "GetObject";
         exact(key)?;
         let full = self.in_bucket(key)?;
@@ -42,7 +52,8 @@ impl<T: S3Transport> S3Store<T> {
             key: key.to_string(),
             max,
         };
-        let response = self.send(http, key.as_str()).await.map_err(|e| match e {
+        let sent = self.send_as(vended, http, key.as_str()).await;
+        let response = sent.map_err(|e| match e {
             StorageError::Io { source, .. } if source.kind() == ErrorKind::FileTooLarge => {
                 too_large()
             }

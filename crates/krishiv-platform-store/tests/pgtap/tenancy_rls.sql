@@ -66,6 +66,7 @@ CREATE FUNCTION tap_tests.id(name text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $
         -- The branches' rows (C2): `br_<w>` a branch holding `tb_<w>`, and
         -- `brs_<w>` a branch with no table yet (the own insert's).
         -- The pipelines module: `pl_<w>` a pipeline, `plv_<w>` its version, `upd_<w>` its run.
+        -- The result shares: `rs_<w>` a share.
         ELSE (SELECT format('00000000-0000-4000-8000-%s', lpad(k.n || w.n, 12, '0'))
               FROM (VALUES ('ca', '1'), ('sc', '2'), ('tb', '3'), ('tbs', '4'), ('vw', '5'), ('vws', '6'), ('vwl', '99'),
                            ('fn', '7'), ('fns', '8'), ('cm', '9'), ('mb', 'a'),
@@ -73,7 +74,7 @@ CREATE FUNCTION tap_tests.id(name text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $
                            ('pt', '10'), ('pd', '11'),
                            ('job', '12'), ('jobv', '13'), ('run', '14'), ('se', '15'), ('ses', '16'),
                            ('br', '17'), ('brs', '18'), ('mv', '19'), ('mvs', '1a'),
-                           ('pl', '1b'), ('plv', '1c'), ('upd', '1d')) AS k (p, n),
+                           ('pl', '1b'), ('plv', '1c'), ('upd', '1d'), ('rs', '1e')) AS k (p, n),
                    (VALUES ('wa', 'a1'), ('wa2', 'a2'), ('wb', 'b1')) AS w (p, n)
               WHERE name = k.p || '_' || w.p)
     END::uuid
@@ -421,6 +422,16 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'gen_random_uuid(), ''console'', id, gen_random_uuid(), gen_random_uuid(), ''k'', '
          'decode(repeat(''00'', 32), ''hex''), now() FROM c',
          'page_cursor = ''renamed''', false, NULL, false, NULL),
+        ('result_shares', 'org_id', 'workspace',
+         'INSERT INTO result_shares (org_id, workspace_id, id, sharer, statement_id, title, ends_at) VALUES ({org}, '
+         '{ws}, gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), ''t'', now() + interval ''1 day'')',
+         'title = ''renamed''', false, NULL, false, NULL),
+        ('result_share_people', 'org_id', 'workspace',
+         'WITH s AS (INSERT INTO result_shares (org_id, workspace_id, id, sharer, statement_id, title, ends_at) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), ''t'', '
+         'now() + interval ''1 day'') RETURNING id) INSERT INTO result_share_people (org_id, workspace_id, share_id, '
+         'principal) SELECT {org}, {ws}, id, gen_random_uuid() FROM s',
+         'added_at = now()', false, NULL, false, NULL),
         -- The router table (router.md section 4.2): a row names a compute of `wa`.
         ('router_rows', 'org_id', 'workspace',
          'INSERT INTO router_rows (org_id, workspace_id, compute_id, name, content, version) VALUES ({org}, {ws}, '
@@ -1054,6 +1065,13 @@ BEGIN
                                     operation_id, idempotency_key, request_hash, expires_at)
     SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), gen_random_uuid(), 'console', tap_tests.id('cm_' || w),
            gen_random_uuid(), gen_random_uuid(), w, decode(repeat('00', 32), 'hex'), now()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO result_shares (org_id, workspace_id, id, sharer, statement_id, title, ends_at)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('rs_' || w), gen_random_uuid(), gen_random_uuid(), w,
+           now() + interval '1 day'
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO result_share_people (org_id, workspace_id, share_id, principal)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('rs_' || w), gen_random_uuid()
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO router_rows (org_id, workspace_id, compute_id, name, content, version)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('cm_' || w), w, '{}', 1

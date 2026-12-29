@@ -164,6 +164,11 @@ pub const RULES: &[TableRule] = &[
          NULL, finished_at = greatest(created_at, e.restored_to), updated_at = e.restored_at FROM \
          restore_epoch e WHERE e.released_at IS NULL AND state IN ('pending', 'running')",
     ]),
+    table("result_shares", Rule::End).restore(&[
+        "UPDATE result_shares SET state = 'ended', end_reason = 'restored', ended_at = \
+         greatest(created_at, e.restored_to) FROM restore_epoch e WHERE e.released_at IS NULL AND state IN \
+         ('copying', 'ready')",
+    ]),
     table("query_live", Rule::End).restore(&[
         "UPDATE query_live SET state = 'ended', ended_at = e.restored_to, ended_by = 'platform', \
          state_seq = state_seq + 1, updated_at = e.restored_at FROM restore_epoch e WHERE \
@@ -362,6 +367,7 @@ pub const RULES: &[TableRule] = &[
     table("_sqlx_migrations", Rule::Keep),
     table("access_requests", Rule::Keep),
     table("agent_activity", Rule::Keep),
+    table("result_share_people", Rule::Keep),
     table("agent_suspensions", Rule::Keep),
     table("agent_workspace_limits", Rule::Keep),
     table("agents", Rule::Keep),

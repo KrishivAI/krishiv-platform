@@ -331,6 +331,8 @@ ids! {
     WebhookId => "whk", "webhook";
     /// A statement of the temporary statement routes (the prefix is ours, HQ1-1).
     StatementId => "stmt", "statement";
+    /// A shared query result (the prefix is ours).
+    ResultShareId => "rsh", "result share";
     /// A compute (the prefix is ours, CM-T11).
     ComputeId => "cmp", "compute";
     /// A budget of a workspace (CO-1; the prefix is ours).

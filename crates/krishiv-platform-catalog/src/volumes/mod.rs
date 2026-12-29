@@ -24,6 +24,7 @@ mod records;
 pub mod restore;
 pub mod restore_route;
 pub mod route;
+pub mod share_sweep;
 pub mod staging;
 pub mod staging_sweep;
 mod sweep_lease;

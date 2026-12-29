@@ -3651,6 +3651,26 @@
         "description": "What a change did.",
         "x-krishiv-open": true
       },
+      "ChangeResultShare": {
+        "additionalProperties": false,
+        "description": "What to change; a field left out stays as it is.",
+        "properties": {
+          "ends_at": {
+            "description": "At most 30 days after the share was made.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "people": {
+            "description": "The ids of everyone who can read the share from now on. An empty list ends the share.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
       "ChangedDataset": {
         "description": "A dataset that changed.",
         "properties": {
@@ -6143,6 +6163,42 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "CreateResultShare": {
+        "additionalProperties": false,
+        "description": "A result to share.",
+        "properties": {
+          "ends_at": {
+            "description": "When it ends. Between 1 hour and 30 days from now. Left out: 7 days from now.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "people": {
+            "description": "The ids of the people it is for: active members of the workspace.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "type": "array"
+          },
+          "statement_id": {
+            "description": "The statement whose result is shared: one of the caller's own, run in the console.",
+            "type": "string"
+          },
+          "title": {
+            "description": "What the people see as its name.",
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "statement_id",
+          "title",
+          "people"
+        ],
         "type": "object"
       },
       "CreateSavedQuery": {
@@ -15919,6 +15975,7 @@
                   "file write handle",
                   "webhook",
                   "statement",
+                  "result share",
                   "compute",
                   "budget",
                   "saved query",
@@ -16084,6 +16141,134 @@
           "limits"
         ],
         "type": "object"
+      },
+      "ResultShare": {
+        "description": "A shared result.",
+        "properties": {
+          "bytes": {
+            "description": "The bytes it stores, once it is ready.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "columns": {
+            "description": "Its columns. Only the sharer and the people it is for see them.",
+            "items": {
+              "$ref": "#/components/schemas/ResultColumn"
+            },
+            "type": "array"
+          },
+          "created_at": {
+            "description": "When it was shared.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "end_reason": {
+            "description": "Why the share ended, once it has.",
+            "type": "string"
+          },
+          "ended_at": {
+            "description": "When it ended.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "ends_at": {
+            "description": "When it ends.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "description": "Its id.",
+            "type": "string"
+          },
+          "people": {
+            "description": "Who it is for. Only the sharer and administrators see them.",
+            "items": {
+              "$ref": "#/components/schemas/PrincipalRef"
+            },
+            "type": "array"
+          },
+          "ran_at": {
+            "description": "When the statement finished: the rows are of that time.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "row_count": {
+            "description": "Its rows, once it is ready.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "shared_by": {
+            "$ref": "#/components/schemas/PrincipalRef",
+            "description": "Who shared it."
+          },
+          "state": {
+            "$ref": "#/components/schemas/ResultShareState",
+            "description": "Where it is."
+          },
+          "statement_id": {
+            "description": "The statement it was made from. Only the sharer sees it.",
+            "type": "string"
+          },
+          "title": {
+            "description": "Its name.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "state",
+          "shared_by",
+          "ran_at",
+          "created_at",
+          "ends_at"
+        ],
+        "type": "object"
+      },
+      "ResultSharePage": {
+        "description": "One page of result shares.",
+        "properties": {
+          "items": {
+            "description": "Newest first.",
+            "items": {
+              "$ref": "#/components/schemas/ResultShare"
+            },
+            "type": "array"
+          },
+          "next_page_token": {
+            "$ref": "#/components/schemas/PageToken",
+            "description": "The next page's token; absent on the last page."
+          },
+          "sharing_enabled": {
+            "description": "False when an admin of the workspace has switched result sharing off.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "sharing_enabled"
+        ],
+        "type": "object"
+      },
+      "ResultShareState": {
+        "anyOf": [
+          {
+            "enum": [
+              "copying",
+              "ready",
+              "failed",
+              "ended"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "Where a share is.",
+        "x-krishiv-open": true
       },
       "Role": {
         "anyOf": [
@@ -50248,6 +50433,583 @@
           "resource_kind": "workspace",
           "verb": "manage"
         }
+      }
+    },
+    "/api/v1/w/{ws}/result-shares": {
+      "get": {
+        "operationId": "list_result_shares",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order created_at, newest first, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`with_me`: results shared with the caller; `by_me`: results the caller shared; `all`: every share of the workspace, for its admins, without rows.",
+            "in": "query",
+            "name": "direction",
+            "required": true,
+            "schema": {
+              "enum": [
+                "with_me",
+                "by_me",
+                "all"
+              ],
+              "type": "string",
+              "x-krishiv-open": true
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResultSharePage"
+                }
+              }
+            },
+            "description": "One page of shares.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Results shared with the caller, or by it",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "read"
+        },
+        "x-krishiv-stability": "preview"
+      },
+      "post": {
+        "operationId": "create_result_share",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateResultShare"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResultShare"
+                }
+              }
+            },
+            "description": "The share, `copying`: its rows are copied in the background. Read it again until its `state` is `ready` or `failed`.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The statement has not succeeded, or sharing is switched off.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "The result has expired.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Too many results are being copied. Try again shortly.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Shares a statement's result with people of the workspace, as the caller sees its rows.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "read"
+        },
+        "x-krishiv-stability": "preview"
+      }
+    },
+    "/api/v1/w/{ws}/result-shares/{share}": {
+      "delete": {
+        "operationId": "end_result_share",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "share",
+            "required": true,
+            "schema": {
+              "pattern": "^rsh_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Ended: nobody can read its rows any more.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`KRISHIV_RESULT_SHARE_ENDED`: the share has ended.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "End a share now",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "read"
+        },
+        "x-krishiv-stability": "preview"
+      },
+      "get": {
+        "operationId": "get_result_share",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "share",
+            "required": true,
+            "schema": {
+              "pattern": "^rsh_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResultShare"
+                }
+              }
+            },
+            "description": "The share.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One share, without its rows",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "read"
+        },
+        "x-krishiv-stability": "preview"
+      },
+      "patch": {
+        "operationId": "change_result_share",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "share",
+            "required": true,
+            "schema": {
+              "pattern": "^rsh_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeResultShare"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResultShare"
+                }
+              }
+            },
+            "description": "The share as it is now.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`KRISHIV_RESULT_SHARE_ENDED`: the share has ended.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Change who can read a share, or when it ends",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "read"
+        },
+        "x-krishiv-stability": "preview"
+      }
+    },
+    "/api/v1/w/{ws}/result-shares/{share}/rows": {
+      "get": {
+        "operationId": "read_result_share",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "share",
+            "required": true,
+            "schema": {
+              "pattern": "^rsh_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The page of rows, from 1.",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResultPage"
+                }
+              }
+            },
+            "description": "One page of rows. Each read is recorded.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`KRISHIV_RESULT_SHARE_ENDED`: the share has ended.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One page of a share's rows",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "read"
+        },
+        "x-krishiv-stability": "preview"
       }
     },
     "/api/v1/w/{ws}/role-bindings": {

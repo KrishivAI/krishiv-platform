@@ -38,11 +38,14 @@
   } from "#lib/settings/model.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Field from "#lib/ui/Field.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import SaveBar from "#lib/ui/SaveBar.svelte";
   import "#lib/settings/settings.css";
+
+  const sharingPanel = () => import("#lib/settings/SharingPanel.svelte");
 
   const ws = $derived(page.params.ws ?? "");
   const caps = createQuery(() => capabilitiesQuery(ws));
@@ -328,6 +331,9 @@
           />
         {/if}
       </form>
+      <Lazy load={sharingPanel}>
+        {#snippet children(SharingPanel)}<SharingPanel {ws} />{/snippet}
+      </Lazy>
       <MaintenancePanel {ws} />
     {/if}
   {/if}

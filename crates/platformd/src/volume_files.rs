@@ -28,7 +28,8 @@
 //! one that keeps the old versions of versioned volumes ([`VersionKeeper`]) and the one that removes those past the
 //! volume's retention ([`VersionTrim`]); a folder takes no uploads and keeps no versions. With a managed storage root
 //! in a folder it runs the one that clears the table loads' files ([`LoadSweep`]) over either store: loads bring
-//! their source to that root.
+//! their source to that root. Over either store it runs the one that ends the shared results past their time and
+//! deletes their files ([`ShareSweep`]).
 
 use crate::notebooks_mount::notebook_contents;
 use krishiv_platform_notebooks::seams::Contents;
@@ -39,6 +40,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use krishiv_platform_api::{ApiRouter, RouteEntry};
+use krishiv_platform_catalog::result_shares::files::BackendFiles;
+use krishiv_platform_catalog::result_shares::source::ShareSource;
+use krishiv_platform_catalog::result_shares::{ResultShares, route as share_route};
 use krishiv_platform_catalog::table_loads::runner::{LocalFiles, SourceFiles};
 use krishiv_platform_catalog::vended_keys::KeyRecords;
 use krishiv_platform_catalog::volumes::copy_loop::{CopyLoop, CopyPass, Failure};
@@ -52,6 +56,9 @@ use krishiv_platform_catalog::volumes::keeper::{
 use krishiv_platform_catalog::volumes::load_copy::LoadCopyError;
 use krishiv_platform_catalog::volumes::load_sweep::{self, LoadPass, LoadSweep, UnsweptLoads};
 use krishiv_platform_catalog::volumes::route::{self, Files, mount_files};
+use krishiv_platform_catalog::volumes::share_sweep::{
+    self, SharePass, ShareSweep, ShareSweepError, UnsweptShares,
+};
 use krishiv_platform_catalog::volumes::staging::StagingError;
 use krishiv_platform_catalog::volumes::staging_sweep::{
     self, StagingPass, StagingSweep, UnsweptVolume,
@@ -124,9 +131,10 @@ impl fmt::Display for VolumeStore {
     }
 }
 
-/// Takes the files routes out of `entries`, for an install with no [`VolumeStore`].
+/// Takes the files routes and the shared results' out of `entries`, for an install with no [`VolumeStore`].
 pub fn leave_out(entries: &mut Vec<&'static RouteEntry>) {
-    let files = route::entries();
+    let mut files = route::entries();
+    files.extend(share_route::entries());
     entries.retain(|entry| !files.iter().any(|file| std::ptr::eq(*file, *entry)));
 }
 
@@ -181,6 +189,7 @@ impl VolumeStore {
         self,
         router: ApiRouter<S>,
         store: &Store,
+        shares: Arc<dyn ShareSource>,
     ) -> Result<Mounted<S>, ServeError> {
         let key = step("the volumes' copy key", async {
             let mut tx = store.cross_organization().await?;
@@ -202,8 +211,10 @@ impl VolumeStore {
                 let backend = Arc::new(StaticBackend::new(*files));
                 let sources = scratch.clone().map(|s| source_files(&backend, s));
                 let contents = notebook_contents(store, &backend);
+                let files = Arc::clone(&backend);
                 let (router, work) =
                     BucketWork::over(backend, to_make, scratch, keys, router, store, None)?;
+                let router = mount_shares(router, store, shares, &files)?;
                 let copies = VolumeCopies::Bucket(Box::new(work));
                 Mounted {
                     router,
@@ -239,9 +250,11 @@ impl VolumeStore {
                 let backend = Arc::new(backend);
                 let unprobed = Some(Arc::clone(&backend));
                 let sources = scratch.clone().map(|s| source_files(&backend, s));
+                let files = Arc::clone(&backend);
                 let contents = notebook_contents(store, &backend);
                 let (router, work) =
                     BucketWork::over(backend, to_make, scratch, keys, router, store, Some(client))?;
+                let router = mount_shares(router, store, shares, &files)?;
                 let work = Box::new(work);
                 Mounted {
                     router,
@@ -254,11 +267,14 @@ impl VolumeStore {
                 let backend = Arc::new(backend);
                 let sources = source_files(&backend, scratch.clone());
                 let loads = Box::new(load_sweep(&backend, scratch, store));
+                let ended = Box::new(share_sweep(&backend, store));
+                let router = mount_shares(router, store, shares, &backend)?;
                 let contents = notebook_contents(store, &backend);
                 let (router, copies) = over(backend, keys, router, store, None)?;
                 let copies = VolumeCopies::Folder {
                     copies: Box::new(copies),
                     loads,
+                    shares: ended,
                 };
                 Mounted {
                     router,
@@ -347,6 +363,31 @@ fn source_files<B: StorageBackend + 'static>(
     Arc::new(LocalFiles::new(Arc::clone(backend), scratch))
 }
 
+/// Mounts the routes of shared results, whose files `backend` keeps and whose rows `source` reads.
+fn mount_shares<S, B>(
+    router: ApiRouter<S>,
+    store: &Store,
+    source: Arc<dyn ShareSource>,
+    backend: &Arc<B>,
+) -> Result<ApiRouter<S>, ServeError>
+where
+    S: Clone + Send + Sync + 'static,
+    B: StorageBackend + 'static,
+{
+    let files = Arc::new(BackendFiles::new(Arc::clone(backend)));
+    let shares = ResultShares::new(store.clone(), Arc::new(SystemClock), source, files);
+    Ok(share_route::mount_result_shares(router, &shares)?)
+}
+
+fn share_sweep<B: StorageBackend>(backend: &Arc<B>, store: &Store) -> ShareSweep<B> {
+    ShareSweep::new(
+        store.clone(),
+        Arc::new(SystemClock),
+        Arc::clone(backend),
+        Uuid::new_v4(),
+    )
+}
+
 fn load_sweep<B: StorageBackend>(
     backend: &Arc<B>,
     scratch: ScratchFolders,
@@ -373,6 +414,8 @@ pub struct BucketWork<B> {
     versions: VersionKeeper<B>,
     /// The trim of versions past their retention.
     trim: VersionTrim<B>,
+    /// The sweep of the shared results.
+    shares: Box<ShareSweep<B>>,
     /// The sweep of the table loads' files; `None` without a managed storage root.
     loads: Option<Box<LoadSweep<B>>>,
     /// The store whose bucket is still to be made; `None` when the bucket is the administrator's.
@@ -416,6 +459,7 @@ impl<B: StorageBackend + 'static> BucketWork<B> {
             Arc::clone(&backend),
             Uuid::new_v4(),
         );
+        let shares = Box::new(share_sweep(&backend, store));
         let loads = scratch.map(|s| Box::new(load_sweep(&backend, s, store)));
         let (router, copies) = over(backend, keys, router, store, client)?;
         let work = Self {
@@ -424,6 +468,7 @@ impl<B: StorageBackend + 'static> BucketWork<B> {
             staging,
             versions,
             trim,
+            shares,
             loads,
             to_make,
         };
@@ -436,6 +481,7 @@ impl<B: StorageBackend + 'static> BucketWork<B> {
         self.staging.start().await?;
         self.versions.start().await?;
         self.trim.start().await?;
+        self.shares.start().await?;
         match &self.loads {
             Some(loads) => loads.start().await,
             None => Ok(()),
@@ -465,6 +511,7 @@ impl<B: StorageBackend + 'static> BucketWork<B> {
             () = Box::pin(self.staging.run(report_staging)) => {}
             () = Box::pin(self.versions.run(report_keeper)) => {}
             () = Box::pin(self.trim.run(report_trim)) => {}
+            () = Box::pin(self.shares.run(report_shares)) => {}
             () = loading => {}
             () = making => {}
         }
@@ -492,6 +539,8 @@ pub enum VolumeCopies {
         copies: Box<CopyLoop<FolderBackend>>,
         /// The sweep of the table loads' files.
         loads: Box<LoadSweep<FolderBackend>>,
+        /// The sweep of the shared results.
+        shares: Box<ShareSweep<FolderBackend>>,
     },
 }
 
@@ -504,9 +553,14 @@ impl VolumeCopies {
         match self {
             Self::Bucket(work) => work.start().await,
             Self::StsBucket { work, .. } => work.start().await,
-            Self::Folder { copies, loads } => {
+            Self::Folder {
+                copies,
+                loads,
+                shares,
+            } => {
                 copies.start().await?;
-                loads.start().await
+                loads.start().await?;
+                shares.start().await
             }
         }
     }
@@ -516,7 +570,7 @@ impl VolumeCopies {
     /// kept and the install's own bucket is made.
     pub async fn run(&mut self, shutdown: impl Future<Output = ()>) {
         match self {
-            Self::Bucket(work) => work.run(shutdown).await,
+            Self::Bucket(work) => Box::pin(work.run(shutdown)).await,
             Self::StsBucket { work, unprobed } => {
                 let cutter = unprobed.take();
                 let probing = async {
@@ -526,14 +580,19 @@ impl VolumeCopies {
                     std::future::pending::<()>().await;
                 };
                 tokio::select! {
-                    () = work.run(shutdown) => {}
+                    () = Box::pin(work.run(shutdown)) => {}
                     () = probing => {}
                 }
             }
-            Self::Folder { copies, loads } => {
+            Self::Folder {
+                copies,
+                loads,
+                shares,
+            } => {
                 tokio::select! {
                     () = copies.run(shutdown, report) => {}
                     () = loads.run(report_loads) => {}
+                    () = Box::pin(shares.run(report_shares)) => {}
                 }
             }
         }
@@ -733,6 +792,42 @@ fn not_trimmed<'a>(
             ),
             None,
         ),
+    }
+}
+
+/// Logs what went wrong in a pass of the shared results' sweep: one line for all its workspaces.
+fn report_shares(pass: Result<SharePass, StoreError>) {
+    const EVENT: &str = "result_share_files_not_cleared";
+    let pass = match pass {
+        Err(e) => return log_error("result_share_sweep_failed", None, &e),
+        Ok(pass) => pass,
+    };
+    let Some(first) = pass.unswept.first() else {
+        return;
+    };
+    let (text, driver) = shares_left(&pass.unswept, first);
+    match driver {
+        Some(driver) => log_error(EVENT, Some(&text), driver),
+        None => log(EVENT, &text),
+    }
+}
+
+/// What to say of the workspaces left, and the database's error if that stopped the first one.
+fn shares_left<'a>(
+    all: &[UnsweptShares],
+    first: &'a UnsweptShares,
+) -> (String, Option<&'a (dyn Error + 'static)>) {
+    let context = format!(
+        "workspaces left: {}, the first is {}, files not removed there: {}, next try in {} min",
+        all.len(),
+        first.workspace_id,
+        first.failed,
+        share_sweep::PERIOD.as_mins()
+    );
+    match &first.error {
+        Some(ShareSweepError::Store(e)) => (context, Some(e)),
+        Some(ShareSweepError::Storage(e)) => (format!("{context}: {}", storage_cause(e)), None),
+        None => (context, None),
     }
 }
 

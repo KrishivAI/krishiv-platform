@@ -328,14 +328,4 @@
   .sh-levels dd {
     margin: 0;
   }
-  .sh-panel :global(.sh-choices) {
-    display: grid;
-    margin: 0;
-    padding: 0;
-    border: 0;
-    min-width: 0;
-    max-height: 14rem;
-    overflow: auto;
-    overflow-wrap: anywhere;
-  }
 </style>

@@ -656,6 +656,13 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("query.cancel", &["cancel_statement"]),
     changing("quota.set", &["set_workspace_quota"], WORKSPACE_QUOTA),
     action("records.partition_drop", &[]),
+    action("result_share.create", &["create_result_share"]),
+    action("result_share.end", &["end_result_share"]),
+    AuditAction {
+        audited_read: true,
+        ..action("result_share.read", &["read_result_share"])
+    },
+    action("result_share.update", &["change_result_share"]),
     action("retention.apply", &[]),
     changing("retention.delete", &[], RETENTION_DAYS),
     changing("retention.update", &[], RETENTION_DAYS),

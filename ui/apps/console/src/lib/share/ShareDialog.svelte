@@ -15,7 +15,7 @@
 
 <dialog
   bind:this={dialog}
-  class="k-dialog sh-dialog"
+  class="k-dialog k-dialog--share"
   aria-labelledby="{id}-h"
   onclose={() => {
     if (!dialog?.open) onclose();
@@ -27,9 +27,3 @@
   </div>
   <footer><button type="button" class="k-btn" onclick={() => dialog?.close()}>{m.done()}</button></footer>
 </dialog>
-
-<style>
-  .sh-dialog {
-    width: min(640px, 100%);
-  }
-</style>
