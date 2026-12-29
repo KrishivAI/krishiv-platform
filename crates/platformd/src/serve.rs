@@ -44,7 +44,7 @@
 //! ([`krishiv_platform_identity::authn::authenticate`]: a session cookie or a bearer token gives the
 //! [`Caller`](krishiv_platform_api::Caller); none leaves the request without one, so a `Credential::Needs` route answers `401`) and decides
 //! with [`PublicCheck`](crate::volume_access::PublicCheck): the access module's decision for a volume (roles, grants, teams, ownership) and its minimal
-//! checker for every other kind ([`RoleCheck`], ID1-6a: organization admin and workspace roles). The
+//! checker for every other kind ([`RoleCheck`](krishiv_platform_access::decide::RoleCheck), ID1-6a: organization admin and workspace roles). The
 //! sign-in routes ([`krishiv_platform_identity::routes`]: setup link, setup, password, methods, OIDC) and the
 //! caller's own profile, sessions and tokens ([`krishiv_platform_identity::own`]) are mounted, and so are the access
 //! module's grant, `access:explain`, shared-with and role-binding routes, workspace and organization
@@ -74,58 +74,48 @@
 //! ([`crate::mcp_statements`]), fail closed past the token and compute checks. It drains with the public listener.
 
 use std::future::Future;
+use std::io;
 use std::net::SocketAddr;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
-use std::{fmt, io};
 
 use axum::Router;
 use axum::http::HeaderValue;
-use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_api::operation::CancelRule;
 use krishiv_platform_api::operation_routes::Operations;
-use krishiv_platform_api::product_events::EventQueue;
 use krishiv_platform_api::{FrameConfig, Metrics, RouteTable};
 use krishiv_platform_catalog::samples::route::Samples;
-use krishiv_platform_catalog::trash::FolderPurge;
-use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::compute_api::{ComputeApi, MemberAdmin};
 use krishiv_platform_computes::local;
 use krishiv_platform_computes::router_stream::Relay as RouterRelay;
 use krishiv_platform_computes::statement_api::StatementEngine;
 use krishiv_platform_computes::wake_route::WakeApi;
-use krishiv_platform_ext::EventSink;
 use krishiv_platform_identity::agent_sweep::SuspendedSessions;
 use krishiv_platform_identity::compute_token::SignerSlot as TokenSignerSlot;
 use krishiv_platform_identity::verifier::PlatformKeys;
 use krishiv_platform_jobs::logs::RunLogs;
-use krishiv_platform_mcp::spool::Spool;
-use krishiv_platform_outbound::Rules;
-use krishiv_platform_outbound::resolve::SystemResolver;
 use krishiv_platform_records::queries::Queries;
-use krishiv_platform_records::report_route::mount_report;
 use krishiv_platform_records::serve::{IngestCounters, IngestService};
 use krishiv_platform_store::migrate::Release;
 use krishiv_platform_store::queue::housekeeping::Work;
 use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_types::clock::{Clock, SystemClock};
-use tokio::net::{TcpListener, UnixListener};
+use tokio::net::TcpListener;
 use uuid::Uuid;
 
 use crate::access_check::SessionAccess;
 use crate::agent_sessions::MemberSessions;
+use crate::compute_internal;
 use crate::compute_loop::Computes;
 use crate::computes_mount::{self, RoleComputes};
 use crate::config::CONSOLE_URL;
 use crate::ext::Extensions;
 use crate::install_authority::InstallAuthority;
+use crate::job_container::SandboxSlot;
 use crate::job_loops::JobLoops;
-use crate::mcp_reads::StoreReads;
 use crate::member_admin::InstallMembers;
 use crate::mounts::{self, PublicState};
 use crate::program_engine::{Assertions, ProgramEngine};
-use crate::programs_tls::ProgramsTls;
 use crate::result_shares::StatementShares;
 use crate::root_key::RootKeys;
 use crate::sandbox_loop::SandboxSettings;
@@ -134,18 +124,15 @@ use crate::table_loads;
 use crate::task_logs::VolumeLogs;
 use crate::task_logs::retention::LogRetention;
 use crate::view_lineage::ViewLineage;
-use crate::volume_files::{self, VolumeCopies, VolumeStore};
-use crate::{compute_internal, mcp_mount, webhook_routes};
+use crate::volume_files::{self, VolumeStore};
 
 use events::product_events;
+use features::mcp::{McpParts, McpRoutes};
 use open::{
     files_routes, open_authority, open_compute_internal, open_programs_socket, open_programs_tls,
-    open_spool, open_store, ops_routes,
+    open_store, ops_routes,
 };
-use parts::{
-    api_routes, auth_api, catalog_routes, connection_routes, finished_api, folder_purges,
-    job_routes, proposal_routes, with_console,
-};
+use parts::{api_routes, auth_api, catalog_routes, finished_api, folder_purges, with_console};
 use sign_in::{rp_id, sign_in_host};
 use storage::ManagedStorage;
 use workspace::workspace_routes;
@@ -155,6 +142,7 @@ mod config;
 mod console;
 mod error;
 mod events;
+mod features;
 mod jobs;
 mod listeners;
 mod open;
@@ -166,10 +154,10 @@ mod routes;
 mod run;
 mod sign_in;
 mod sizes;
+mod started;
 mod storage;
 mod workspace;
 
-use crate::job_container::SandboxSlot;
 use catalog::{branch_work, end_stopped_installs};
 pub use config::{
     APP_URL_FILE, AUTHORITY_DIR, CONSOLE_DIR, CONTAINER_PUBLISHED_ON_LOOPBACK,
@@ -188,6 +176,7 @@ use probe::Ready;
 use programs::RouterRoutes;
 pub use routes::{public_entries, public_entries_with};
 pub use sign_in::oidc_client;
+pub use started::Started;
 
 /// Connections of the application pool.
 const APP_CONNECTIONS: u32 = 16;
@@ -226,92 +215,6 @@ pub(crate) async fn step<T>(
         .await
         .map_err(|_| ServeError::Timeout(name))?
         .map_err(ServeError::Store)
-}
-
-/// A process past its checks, with both addresses bound.
-pub struct Started {
-    ingest: IngestService,
-    pub(crate) store: Store,
-    ops: TcpListener,
-    public: TcpListener,
-    programs: Option<(UnixListener, Router, PathBuf)>,
-    /// The listener, its router and the key set its verifier reads (loaded while the listener serves).
-    compute_internal: Option<(TcpListener, Router)>,
-    /// The platform's keys, which the compute-internal verifier and the MCP token check read: loaded while the
-    /// process serves.
-    keys: PlatformKeys,
-    /// The program TLS listener, its router (the socket's routes, callers proven by certificate) and its state.
-    programs_tls: Option<(TcpListener, Router, Arc<ProgramsTls>)>,
-    ops_router: Router,
-    pub(crate) public_router: Router,
-    ready: Arc<Ready>,
-    extra_work: Vec<Arc<dyn Work>>,
-    /// The worker that copies and clears the volumes' files; `None` without a store for them.
-    copies: Option<VolumeCopies>,
-    authority: Option<Arc<InstallAuthority>>,
-    root_keys: Option<Arc<RootKeys>>,
-    /// The product events' queue and where `run` writes it; `None` without a place to write.
-    events: Option<(Arc<EventQueue>, Arc<dyn EventSink>)>,
-    engine: Arc<dyn StatementEngine>,
-    /// The compute loop's settings; `run` starts it only with an authority (checked by [`ServeConfig::from_vars`]).
-    computes: Option<Computes>,
-    /// The managed storage root's folder, for the members' catalogs ([`crate::compute_loop::catalog_wiring`]).
-    storage_folder: Option<PathBuf>,
-    /// The MCP's spooled tool calls and the router their delivery goes through.
-    activity: Option<(Arc<Spool>, Router)>,
-    /// Deletes the files of purged tables and volumes; `None` without a store for either.
-    purge_files: Option<Arc<dyn FolderPurge>>,
-    /// Where the compute loop puts the signer for the public listener's compute token route, the MCP clients' token
-    /// route and the notebook tickets.
-    signer: TokenSignerSlot,
-    /// The sandbox manager's settings and clock; `run` starts it only with an authority.
-    sandbox_manager: Option<(SandboxSettings, Arc<dyn Clock>)>,
-    /// Where the started sandbox manager is put, for the job loops.
-    sandbox_slot: SandboxSlot,
-    /// The compute loop's part of `[admission]`.
-    admission: Admission,
-    /// The job scheduler's loops; `None` without the compute loop's settings and an authority.
-    job_loops: Option<JobLoops>,
-    /// The loop that finds out what the views read.
-    view_lineage: ViewLineage,
-    /// The pipelines whose deploys the sweep finishes.
-    pipelines: krishiv_platform_pipelines::Pipelines,
-    /// The task logs' route, whose open streams end when the copy stops.
-    run_logs: RunLogs,
-    /// The router table's streams, which end when the copy stops.
-    router_relay: Option<Arc<RouterRelay>>,
-}
-
-impl fmt::Debug for Started {
-    // Only the bound addresses are shown: nothing else in it says more, and a field added later with connection
-    // options would print their password.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Started")
-            .field("ops", &self.ops.local_addr().ok())
-            .field("public", &self.public.local_addr().ok())
-            .field(
-                "programs",
-                &self
-                    .programs
-                    .as_ref()
-                    .and_then(|(l, _, _)| l.local_addr().ok()),
-            )
-            .field(
-                "compute_internal",
-                &self
-                    .compute_internal
-                    .as_ref()
-                    .and_then(|(l, _)| l.local_addr().ok()),
-            )
-            .field(
-                "programs_tls",
-                &self
-                    .programs_tls
-                    .as_ref()
-                    .and_then(|(l, _, _)| l.local_addr().ok()),
-            )
-            .finish_non_exhaustive()
-    }
 }
 
 /// Builds the OIDC client, checks the store, ensures the records partitions, builds both routers and binds both
@@ -367,8 +270,6 @@ struct Routed {
     view_lineage: ViewLineage,
     log_retention: Option<LogRetention>,
     job_loops: Option<JobLoops>,
-    /// The job loops' sandbox runner slot, filled when the sandbox manager starts.
-    sandbox_slot: SandboxSlot,
     run_logs: RunLogs,
     pipelines: krishiv_platform_pipelines::pipelines::Pipelines,
     bundle: Arc<dyn krishiv_platform_catalog::samples::install::SampleData>,
@@ -377,6 +278,8 @@ struct Routed {
     iceberg_state: krishiv_platform_catalog::iceberg::routes::IcebergState,
     branch_work: Vec<Arc<dyn Work>>,
     ingest: IngestService,
+    /// The job loops' sandbox runner slot, filled when the sandbox manager starts.
+    sandbox_slot: SandboxSlot,
 }
 
 /// Builds the start in three stages. Each has its own stack frame: as one function, the locals held while the routes
@@ -557,22 +460,13 @@ fn routes(
         recorder,
         ext,
     )?;
-    // The sandbox routes: one's own sandboxes, and every one of a workspace for its admin (see `sandboxes_mount`).
-    let router = krishiv_platform_sandboxes::sandbox_api::mount(router)?;
+    let router = features::computes::mount_sandboxes(router)?;
     // The query history (J6-D, AU-T3): a caller's own queries, and every query of a workspace for its admin.
     let queries = Queries::new(
         store.clone(),
         Arc::new(mounts::AdminManaged::new(store.clone())),
     );
-    let webhooks = webhook_routes::Webhooks::new(
-        store.clone(),
-        Rules {
-            egress: config.egress.clone(),
-            allow_http: false,
-        },
-        Arc::new(SystemResolver),
-        Arc::new(webhook_routes::NoSecrets),
-    );
+    let webhooks = features::webhooks::state(config, store);
     let public_state = PublicState::new(
         store.clone(),
         auth,
@@ -586,17 +480,17 @@ fn routes(
     // One records ingest for the members that post over HTTP, the collectors this process runs and the engines of
     // registered computes.
     let ingest = IngestService::new(store.clone(), Arc::clone(records));
-    let router = mount_report(router, &ingest)?;
+    let router = features::records::mount_ingest(router, &ingest)?;
     // The views' lineage asks the engine for plans the same way ([`view_lineage`]).
     let view_lineage = ViewLineage::over(store, &statements, clock);
     let router = workspace_routes(router, store, &queries, signer, statements)?;
     let task_logs = VolumeLogs::open(store, volumes.as_ref());
     let log_retention = LogRetention::new(store, volumes.as_ref(), config.jobs.log_retention_days);
-    let sandbox_slot = SandboxSlot::default();
     // Runs need the job loops, so an installation without the compute loop has none.
     let engine_calls = config.computes.as_ref().and(computes.engine.as_ref());
     let pipelines =
         crate::pipelines_mount::pipelines(store, config.storage_root.as_ref(), engine_calls);
+    let sandbox_slot = SandboxSlot::default();
     let job_loops = job_loops(
         store,
         config.computes.as_ref().and(authority.as_ref()),
@@ -610,8 +504,8 @@ fn routes(
         },
         &pipelines,
     );
-    let (router, run_logs) = job_routes(router, store, metrics, task_logs)?;
-    let router = krishiv_platform_pipelines::mount(router, &pipelines)?;
+    let (router, run_logs) = features::jobs::mount(router, store, metrics, task_logs)?;
+    let router = features::jobs::mount_pipelines(router, &pipelines)?;
     let ManagedStorage {
         commits,
         bundle,
@@ -628,7 +522,6 @@ fn routes(
         view_lineage,
         log_retention,
         job_loops,
-        sandbox_slot,
         run_logs,
         pipelines,
         bundle,
@@ -637,6 +530,7 @@ fn routes(
         iceberg_state,
         branch_work,
         ingest,
+        sandbox_slot,
     }))
 }
 
@@ -677,7 +571,6 @@ async fn finish(
         view_lineage,
         log_retention,
         job_loops,
-        sandbox_slot,
         run_logs,
         pipelines,
         bundle,
@@ -686,6 +579,7 @@ async fn finish(
         iceberg_state,
         branch_work,
         ingest,
+        sandbox_slot,
     } = *routed;
     end_stopped_installs(&store).await?;
     let samples = Samples::new(iceberg_state.clone(), bundle);
@@ -704,16 +598,16 @@ async fn finish(
     let shares = Arc::new(StatementShares::new(public_state.statements()));
     let (router, copies, contents) =
         Box::pin(files_routes(router, &store, volumes, shares, loads)).await?;
-    let (router, context) = proposal_routes(router, &store, &iceberg_state)?;
-    let router = connection_routes(router, config, &store)?;
-    let mcp_reads = Arc::new(StoreReads::new(
+    let (router, context) = features::proposals::mount(router, &store, &iceberg_state)?;
+    let router = features::connections::mount(router, config, &store)?;
+    let mcp_reads = features::mcp::reads(
+        &store,
         computes,
         queries,
         context,
         pipelines.clone(),
-        Arc::new(RoleCheck::new(store.clone())),
         browse.clone(),
-    ));
+    );
     let public_router = finished_api(
         router,
         &operations,
@@ -745,19 +639,20 @@ async fn finish(
         router_routes.as_ref(),
         &relay_notebooks,
     )?;
-    let spool = open_spool(config)?;
-    let public_router = match mcp_mount::router(
-        &config.console_url,
-        keys.clone(),
-        store.clone(),
-        clock,
-        program_routes.clone(),
-        frame,
-        spool.clone(),
-    ) {
-        Some(mcp) => public_router.merge(mcp),
-        None => public_router,
-    };
+    let McpRoutes {
+        public_router,
+        spool,
+    } = features::mcp::routes(
+        public_router,
+        McpParts {
+            config,
+            store: &store,
+            program_routes: program_routes.clone(),
+            keys: keys.clone(),
+            clock,
+            frame,
+        },
+    )?;
     let public_router = with_console(config, public_router)?;
 
     let ops = bind(config.ops).await?;
@@ -789,6 +684,7 @@ async fn finish(
     extra_work.extend(temporary_files);
     extra_work.extend(log_retention.map(|work| Arc::new(work) as Arc<dyn Work>));
     extra_work.extend(ext.tenancy.work(&store));
+    extra_work.push(Arc::new(features::jobs::project_apply(&store)));
     Ok(Started {
         store,
         ops,
@@ -803,7 +699,6 @@ async fn finish(
         extra_work,
         copies,
         authority,
-        root_keys,
         events: events.map(|(_, queue, sink)| (queue, sink)),
         engine,
         computes: config.computes.clone(),
@@ -815,7 +710,6 @@ async fn finish(
         purge_files,
         signer,
         sandbox_manager,
-        sandbox_slot,
         ingest,
         admission: config.admission,
         job_loops,
@@ -823,6 +717,8 @@ async fn finish(
         pipelines,
         run_logs,
         router_relay: router_routes.map(|r| r.relay),
+        root_keys,
+        sandbox_slot,
     })
 }
 

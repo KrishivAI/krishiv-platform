@@ -2,6 +2,8 @@
 // Copyright 2026 Krishiv AI
 //! Unit tests of `serve.rs` and the modules of `serve/`.
 
+use std::path::PathBuf;
+
 use krishiv_platform_api::console::Console;
 use krishiv_platform_api::forwarded::Forwarded;
 use krishiv_platform_outbound::Egress;
