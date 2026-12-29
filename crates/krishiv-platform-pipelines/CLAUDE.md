@@ -41,6 +41,7 @@ its form only; what the SQL and Python files mean is the engine's to say when th
 - `tests/pipelines.rs`: the API over a real Postgres; `tests/common/mod.rs` is its set-up.
 - `tests/deploy.rs`: deploys and the sweeper, with a fake engine and catalog.
 - `tests/runs.rs`: runs over a real Postgres, with a scripted engine, job queue and lineage.
+- `tests/stream_engine.rs`: the fake engine of continuous runs (`tests/common/stream_engine.rs`): lost answers, late starts, refusals, writer tokens, and whether two runs could have committed.
 - `tests/dataset_pages.rs`: the dataset routes, their rights and the daily count.
 
 ## Rules

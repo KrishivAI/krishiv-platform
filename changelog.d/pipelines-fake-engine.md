@@ -1,0 +1,1 @@
+- Internal: the pipelines tests have a fake streaming engine that loses answers, delays starts, refuses and checks writer tokens.
