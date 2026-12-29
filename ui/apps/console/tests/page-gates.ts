@@ -3,7 +3,7 @@
 // U6's page gates on every page, against the built files under the production header: at 4 widths x 2 themes, no
 // sideways scroll, nothing off-screen, clipped or overlapping, axe WCAG 2.0-2.2 A and AA, no CSP violation or
 // console error, touch targets at 390; long text (the en-XA pseudo-locale) at 390 and 1440 with the same layout
-// checks; every other supported screen size, phone to 32:9, with the page in the middle (`SCREENS`); keyboard focus
+// checks; every other supported screen size, phone to 32:9, with the page filling its area (`SCREENS`); keyboard focus
 // that reaches every control in order, visibly, and leaves the page after the last; no animation under reduced motion.
 // An installation with one workspace never says its name on any page.
 // A new page is added to its area's own `u6-<area>.spec.ts` with the number of controls it has (a radio group counts
@@ -141,7 +141,8 @@ async function layoutProblems(page: Page): Promise<string[]> {
   });
 }
 
-/** On any screen: the page in the middle of its area (or as wide as it), tabs in one row, lines that can be read. */
+/** On any screen: the page as wide as its area (a sign-in page in the middle of it), the top bar's search in the middle
+ *  of the window, tabs in one row, lines that can be read. */
 async function screenProblems(page: Page): Promise<string[]> {
   return page.evaluate(() => {
     const out: string[] = [];
@@ -154,7 +155,16 @@ async function screenProblems(page: Page): Promise<string[]> {
       if (!area) continue;
       const left = r.left - area.left;
       const right = area.right - r.right;
-      if (Math.abs(left - right) > 8) out.push(`off-centre: ${el.className} ${left} left, ${right} right`);
+      if (el.matches(".k-page") && Math.max(left, right) > 8)
+        out.push(`leaves room: ${el.className} ${left} left, ${right} right`);
+      else if (Math.abs(left - right) > 8) out.push(`off-centre: ${el.className} ${left} left, ${right} right`);
+    }
+    // Below 1024 px the search is an icon among the bar's other buttons.
+    const search = document.querySelector<HTMLElement>(".k-top > .k-search");
+    if (search && visible(search) && window.innerWidth >= 1024) {
+      const r = search.getBoundingClientRect();
+      const off = (r.left + r.right) / 2 - document.documentElement.clientWidth / 2;
+      if (Math.abs(off) > 1) out.push(`search ${off} px from the middle of the window`);
     }
     for (const row of document.querySelectorAll<HTMLElement>("[role=tablist], .k-tabs")) {
       // Known: a compute's tabs do not fit one row of a phone and wrap there (computes.css), until they are redrawn.
@@ -209,7 +219,7 @@ export function pageGates(pages: GatedPage[]): void {
         const [first = PHONE] = sizes;
         test.describe(`${path} ${theme} screens from ${first[0]}`, () => {
           test.use({ viewport: { width: first[0], height: first[1] }, colorScheme: theme });
-          test("nothing off-screen, clipped or overlapping; the page in the middle", async ({ page }) => {
+          test("nothing off-screen, clipped or overlapping; the page fills its area", async ({ page }) => {
             const problems = await open(page, path, ready, overrides, part);
             for (const [width, height] of sizes) {
               await page.setViewportSize({ width, height });

@@ -95,6 +95,47 @@ A query goes on when you leave the page. When you come back, the results area of
 hours: **Show its result** while the result is kept, or **Open its text**, which opens it as a new file. The text has
 its values masked, so put the values back before you run it.
 
+## Share a result
+
+**Share results** gives named people of the workspace a copy of the rows you see, without giving them the table. It is
+there when a query has succeeded.
+
+1. Choose **Share results**, and give the share a title.
+2. Choose up to 20 people. They must be members of the workspace; teams and service principals cannot be chosen.
+3. Choose when the share ends: one hour to 30 days from now. It is seven days if you change nothing.
+4. The rows are copied, which goes on if you close the dialog. Then copy the link and send it: nobody is notified.
+
+Before you share, know what the people get:
+
+- **They see your rows.** The copy holds what your own filters and masks let you see, also for a person who would see
+  more or less of the table.
+- **They can keep what they see.** Ending the share closes the page. It takes nothing back that was read or copied.
+- **The copy does not follow the table.** Later changes to the data, and to your own rights on it, do not change or end
+  the share. End it yourself when it should not be read any more.
+- They do not see the text of the query.
+
+| Limit | Value |
+|---|---|
+| Rows | 100,000, or the workspace's `results.download_max_rows` if that is lower |
+| Size of the copy | 64 MiB |
+| Shares of one person at a time | 50 |
+| Size of all shares of a workspace | 5 GiB |
+
+A result over a limit is refused, never cut short: add a filter or a `LIMIT`, and run the query again.
+
+A result is read from its start to its end once. If you scrolled past its first pages, sharing it may fail with
+`KRISHIV_RESULT_SHARE_START_GONE`, and once it is shared, the grid may no longer load further rows
+(`KRISHIV_STATEMENT_PAGE_GONE`). Run the query again in both cases.
+
+The people find the rows in **Files**, **Shared with me**. Yours are in **Shared by me**, where **End now** ends one. A
+share also ends when its time is over, when you leave the workspace, when nobody it is shared with is left, when the
+workspace is closed or restored from a backup, and when an admin ends it or switches result sharing off. An admin can
+see that a share exists, with its title and people, but not its rows. A share that ended stays ended, also when you
+come back to the workspace or the workspace is restored.
+
+Workspace admins switch result sharing off in the workspace's **Settings**. That ends every share there is, and
+switching it on again brings none back.
+
 ## Queries
 
 **Queries** lists what is running or queued, then the finished queries, from the SQL editor, notebooks, job runs, BI

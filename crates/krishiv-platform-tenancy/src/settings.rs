@@ -20,6 +20,7 @@
 //! | `compute.default` | a compute id, or `null` | `null` (console section 2.13) |
 //! | `schema.personal_quota_bytes` | bytes `>= 0`, or `null` for no limit | 100 GB |
 //! | `results.download_max_rows` | rows `>= 1` | 1,000,000 (*mine*) |
+//! | `results.sharing_enabled` | `true` or `false`: people may share a result's rows with others here | `true` |
 //! | `owner_team.default` | a team's id, or `null` | `null` (`krishiv_platform_store::owner_team`) |
 //! | `owner_team.required` | boolean | `false` (the same) |
 //! | `package_hosts` | a list of `{name, port}`, at most 100 | `[]` (`sandboxes.md`) |
@@ -61,6 +62,7 @@ use krishiv_platform_identity::{Setting, SettingValue};
 use krishiv_platform_sandbox_backend::AllowedHost;
 use krishiv_platform_store::outbox::{self, NewEvent};
 use krishiv_platform_store::records::audit::{Object, RecordTable};
+use krishiv_platform_store::result_shares::{self, EndReason};
 use krishiv_platform_store::settings::{
     DEFAULT_DOWNLOAD_MAX_ROWS, DEFAULT_PERSONAL_QUOTA_BYTES, DOWNLOAD_MAX_ROWS_KEY,
     OWNER_TEAM_DEFAULT_KEY, OWNER_TEAM_REQUIRED_KEY, PERSONAL_QUOTA_KEY,
@@ -145,6 +147,7 @@ pub const KEYS: &[(&str, Shape, Initial)] = &[
         Shape::Count,
         Initial::Int(DEFAULT_DOWNLOAD_MAX_ROWS),
     ),
+    ("results.sharing_enabled", Shape::Bool, Initial::Bool(true)),
     (OWNER_TEAM_DEFAULT_KEY, Shape::TeamOrNull, Initial::Null),
     (OWNER_TEAM_REQUIRED_KEY, Shape::Bool, Initial::Bool(false)),
     ("package_hosts", Shape::Hosts, Initial::EmptyList),
@@ -433,6 +436,14 @@ async fn put_in(
     if_match: &IfMatch,
     recorder: &Recorder,
 ) -> Result<Written, HttpError> {
+    // Turning sharing off ends the shares there are, under the workspace's row, which comes before the setting's
+    // (`krishiv_platform_store::result_shares`). Turning it on again brings none back.
+    let ends_shares = key == result_shares::SHARING_KEY && parse(value)? == Value::Bool(false);
+    if ends_shares {
+        result_shares::hold_workspace(tx, caller.org_id, workspace)
+            .await
+            .map_err(sql_error)?;
+    }
     if key == OWNER_TEAM_DEFAULT_KEY
         && let Some(team) = team_of(&parse(value)?)
         && !owner_team::lock_team(tx, caller.org_id, team)
@@ -480,6 +491,11 @@ async fn put_in(
             return Err(HttpError(ApiError::stale_version()));
         }
     };
+    if ends_shares {
+        result_shares::end_live(tx, (caller.org_id, workspace), None, EndReason::SwitchedOff)
+            .await
+            .map_err(sql_error)?;
+    }
     outbox::append(
         tx,
         &NewEvent {

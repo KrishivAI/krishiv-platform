@@ -100,3 +100,8 @@ export const listNoneSoFarBody = (): string => msg("share", "listNoneSoFarBody",
 export const requests = (): string => msg("share", "requests", "Access requests");
 export const levelNone = (): string => msg("share", "levelNone", "No level");
 export const verbs = (values: { verbs: string | number }): string => msg("share", "verbs", "holds: {verbs}", values);
+export const resultsNone = (): string => msg("share", "resultsNone", "No shared results");
+export const resultsNoneWithMe = (): string => msg("share", "resultsNoneWithMe", "Results that people share with you are listed here until they end.");
+export const resultsNoneByMe = (): string => msg("share", "resultsNoneByMe", "To share the rows of a query, run it in SQL and choose Share results.");
+export const resultsFailed = (): string => msg("share", "resultsFailed", "The shared results could not be loaded");
+export const resultsMore = (): string => msg("share", "resultsMore", "Show more results");

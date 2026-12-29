@@ -394,9 +394,11 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-catalog/src/personal.rs",
         ".cross_organization()",
     ),
-    // The volumes' two sweeps claim their queue rows here. In the claim's transaction the upload sweep (catalog.md
+    // The volumes' three sweeps claim their queue rows here. In the claim's transaction the upload sweep (catalog.md
     // section 5.4.3) lists the workspaces with an upload open past its handle, two ids a row, and the staging sweep
-    // the live volumes, three ids a row: no content; each is then swept in its own transactions.
+    // the live volumes, three ids a row: no content; each is then swept in its own transactions. The sweep of shared
+    // results closes those whose copy stopped or whose time is over, deletes rows long ended, and lists the volumes
+    // that hold shares, three ids a row: no title, no column.
     (
         "crates/krishiv-platform-catalog/src/volumes/sweep_lease.rs",
         ".cross_organization()",

@@ -22,7 +22,7 @@ pub(crate) const AREA: Area = Area {
     operations: &OPERATIONS,
     without_allowed: &[],
     without_failed: &WITHOUT_FAILED,
-    elsewhere: &[&FILES, &CATALOG],
+    elsewhere: &[&FILES, &CATALOG, &RESULT_SHARES],
 };
 
 #[test]
@@ -36,14 +36,16 @@ fn each_operation_leaves_its_records() -> TestResult {
 }
 
 /// The served operations of the area that record and need a caller, by name.
-const OPERATIONS: [&str; 46] = [
+const OPERATIONS: [&str; 50] = [
     "abort_file_upload",
+    "change_result_share",
     "complete_file_upload",
     "create_branch",
     "create_catalog",
     "create_connection",
     "create_context_item",
     "create_external_location",
+    "create_result_share",
     "create_schema",
     "create_storage_credential",
     "create_volume",
@@ -56,6 +58,7 @@ const OPERATIONS: [&str; 46] = [
     "drop_catalog",
     "drop_object",
     "drop_schema",
+    "end_result_share",
     "get_volume_credentials",
     "install_samples",
     "load_table",
@@ -68,6 +71,7 @@ const OPERATIONS: [&str; 46] = [
     "purge_object",
     "purge_schema",
     "read_file",
+    "read_result_share",
     "rename_object",
     "restore_file",
     "set_table_maintenance",
@@ -113,6 +117,16 @@ const CATALOG: [&str; 15] = [
     "set_table_maintenance",
     "set_workspace_maintenance",
     "unmute_table_stats",
+];
+
+/// The shared results, which have no call here: a share is made from a finished statement of a running compute, and
+/// this server has no compute. The catalog crate's `result_shares` tests hold the records of their allowed calls and of
+/// a refused read.
+const RESULT_SHARES: [&str; 4] = [
+    "change_result_share",
+    "create_result_share",
+    "end_result_share",
+    "read_result_share",
 ];
 
 /// The operations on a volume's files and the load of one into a table, which have no call here: a folder install takes

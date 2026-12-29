@@ -39,8 +39,9 @@
 
 {#if current}
   <Dropdown label={m.pickerLabel({ name: current.name, meta: meta(current) })} buttonClass="k-compute">
-    {#snippet button()}<span class={dot(stateView(current.state).tone)} aria-hidden="true"
-      ></span>{current.name}&#32;<span class="meta">
+    {#snippet button()}<span class={dot(stateView(current.state).tone)} aria-hidden="true"></span><span class="name">
+        {current.name}
+      </span>&#32;<span class="meta">
         {buttonMeta(current)}
       </span><Icon name="cd" small />{/snippet}
     {#snippet items(close)}

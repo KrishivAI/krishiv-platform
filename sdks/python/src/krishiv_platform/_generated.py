@@ -764,6 +764,13 @@ class ChangeAgent(TypedDict):
     software: NotRequired[str]
 
 
+class ChangeResultShare(TypedDict):
+    """What to change; a field left out stays as it is."""
+
+    ends_at: NotRequired[str]
+    people: NotRequired[list[str]]
+
+
 class ChangedDataset(TypedDict):
     """A dataset that changed."""
 
@@ -1348,6 +1355,15 @@ class CreateReportToken(TypedDict):
     """The body of a create."""
 
     expires_at: NotRequired[Union[str, None]]
+
+
+class CreateResultShare(TypedDict):
+    """A result to share."""
+
+    ends_at: NotRequired[str]
+    people: Required[list[str]]
+    statement_id: Required[str]
+    title: Required[str]
 
 
 class CreateSavedQuery(TypedDict):
@@ -3649,7 +3665,7 @@ class ReportToken(TypedDict):
 
 
 class ReportTokens(TypedDict):
-    """The tokens of a compute that were not revoked, the newest first, and what it reported."""
+    """The tokens of a compute that were not revoked, the live ones first, and what it reported."""
 
     items: Required[list["ReportToken"]]
     reports: Required["ReportsSeen"]
@@ -3724,7 +3740,7 @@ class ResourceRef(TypedDict):
     """A resource: its kind and its id."""
 
     id: Required[str]
-    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "connection", "replication slot", "storage credential", "external location", "oidc provider", "grant", "job", "job trigger", "run", "pipeline", "pipeline version", "pipeline run", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "backup", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch", "trust rule", "tag", "tag assignment", "compute policy", "report token", "backfill", "tag policy", "git copy", "git operation", "access request", "notice"], str]]
+    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "connection", "replication slot", "storage credential", "external location", "oidc provider", "grant", "job", "job trigger", "run", "pipeline", "pipeline version", "pipeline run", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "result share", "compute", "budget", "saved query", "dashboard", "alert", "backup", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch", "trust rule", "tag", "tag assignment", "compute policy", "report token", "backfill", "tag policy", "git copy", "git operation", "access request", "notice"], str]]
 
 
 class RestoreRequest(TypedDict):
@@ -3766,6 +3782,33 @@ class ResultPage(TypedDict):
     next_page_token: NotRequired[str]
     oversized_row: NotRequired[bool]
     rows: Required[list[list[Any]]]
+
+
+class ResultShare(TypedDict):
+    """A shared result."""
+
+    bytes: NotRequired[int]
+    columns: NotRequired[list["ResultColumn"]]
+    created_at: Required[str]
+    end_reason: NotRequired[str]
+    ended_at: NotRequired[str]
+    ends_at: Required[str]
+    id: Required[str]
+    people: NotRequired[list["PrincipalRef"]]
+    ran_at: Required[str]
+    row_count: NotRequired[int]
+    shared_by: Required["PrincipalRef"]
+    state: Required["ResultShareState"]
+    statement_id: NotRequired[str]
+    title: Required[str]
+
+
+class ResultSharePage(TypedDict):
+    """One page of result shares."""
+
+    items: Required[list["ResultShare"]]
+    next_page_token: NotRequired["PageToken"]
+    sharing_enabled: Required[bool]
 
 
 class RoleBinding(TypedDict):
@@ -5012,6 +5055,8 @@ Refresh: TypeAlias = Literal["off", "one_minute", "five_minutes", "fifteen_minut
 
 RepairVersion: TypeAlias = Literal["current", "original"]
 
+ResultShareState: TypeAlias = Union[Literal["copying", "ready", "failed", "ended"], str]
+
 Role: TypeAlias = Union[Literal["viewer", "operator", "admin", "org_admin"], str]
 
 ScopeState: TypeAlias = Union[Literal["active", "deleted", "not_declared"], str]
@@ -5177,6 +5222,7 @@ __all__ = [
     "Change",
     "ChangeAgent",
     "ChangeKind",
+    "ChangeResultShare",
     "ChangedDataset",
     "CheckDefinition",
     "CheckoutGitBranch",
@@ -5245,6 +5291,7 @@ __all__ = [
     "CreateNotebookSession",
     "CreatePipeline",
     "CreateReportToken",
+    "CreateResultShare",
     "CreateSavedQuery",
     "CreateStorageCredential",
     "CreatedReportToken",
@@ -5580,6 +5627,9 @@ __all__ = [
     "ResultColumn",
     "ResultLimits",
     "ResultPage",
+    "ResultShare",
+    "ResultSharePage",
+    "ResultShareState",
     "Role",
     "RoleBinding",
     "Roles",
@@ -5757,6 +5807,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "cancel_statement": ("POST", "/api/v1/w/{ws}/statements/{statement}:cancel"),
     "cdc_setup_script": ("POST", "/api/v1/w/{ws}/connections/{con}:cdc-script"),
     "change_my_password": ("POST", "/api/v1/me/credentials/password:change"),
+    "change_result_share": ("PATCH", "/api/v1/w/{ws}/result-shares/{share}"),
     "check_job_definition": ("POST", "/api/v1/w/{ws}/job-definitions/check"),
     "checkout_git_branch": ("POST", "/api/v1/w/{ws}/git-copies/{copy}:checkout"),
     "close_compute_session": ("POST", "/api/v1/w/{ws}/computes/{compute}/sessions/{session}:close"),
@@ -5787,6 +5838,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "create_oidc_provider": ("POST", "/api/v1/org/oidc-providers"),
     "create_pipeline": ("POST", "/api/v1/w/{ws}/pipelines"),
     "create_project_deployment": ("POST", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments"),
+    "create_result_share": ("POST", "/api/v1/w/{ws}/result-shares"),
     "create_saved_query": ("POST", "/api/v1/w/{ws}/saved-queries"),
     "create_schema": ("POST", "/api/v1/w/{ws}/catalogs/{cat}/schemas"),
     "create_service_principal": ("POST", "/api/v1/org/service-principals"),
@@ -5849,6 +5901,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "drop_catalog": ("DELETE", "/api/v1/w/{ws}/catalogs/{cat}"),
     "drop_object": ("DELETE", "/api/v1/w/{ws}/objects/{id}"),
     "drop_schema": ("DELETE", "/api/v1/w/{ws}/schemas/{sch}"),
+    "end_result_share": ("DELETE", "/api/v1/w/{ws}/result-shares/{share}"),
     "evaluate_alert": ("POST", "/api/v1/w/{ws}/alerts/{alert}:evaluate"),
     "explain_access": ("POST", "/api/v1/w/{ws}/access:explain"),
     "export_alert": ("GET", "/api/v1/w/{ws}/alerts/{alert}/export"),
@@ -5922,6 +5975,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_project_target": ("GET", "/api/v1/w/{ws}/projects/{project}/targets/{target}"),
     "get_proposal": ("GET", "/api/v1/w/{ws}/proposals/{proposal}"),
     "get_query": ("GET", "/api/v1/w/{ws}/queries/{query_id}"),
+    "get_result_share": ("GET", "/api/v1/w/{ws}/result-shares/{share}"),
     "get_run": ("GET", "/api/v1/w/{ws}/runs/{run}"),
     "get_run_logs": ("GET", "/api/v1/w/{ws}/runs/{run}/logs"),
     "get_sandbox": ("GET", "/api/v1/w/{ws}/sandboxes/{sandbox}"),
@@ -6014,6 +6068,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_project_targets": ("GET", "/api/v1/w/{ws}/projects"),
     "list_proposals": ("GET", "/api/v1/w/{ws}/proposals"),
     "list_queries": ("GET", "/api/v1/w/{ws}/queries"),
+    "list_result_shares": ("GET", "/api/v1/w/{ws}/result-shares"),
     "list_role_bindings": ("GET", "/api/v1/w/{ws}/role-bindings"),
     "list_run_events": ("GET", "/api/v1/w/{ws}/runs/{run}/events"),
     "list_run_tasks": ("GET", "/api/v1/w/{ws}/runs/{run}/tasks"),
@@ -6062,6 +6117,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "reactivate_service_principal": ("POST", "/api/v1/org/service-principals/{service_principal}:reactivate"),
     "read_file": ("GET", "/api/v1/w/{ws}/volumes/{vol}/files/{path}"),
     "read_git_status": ("POST", "/api/v1/w/{ws}/git-copies/{copy}:status"),
+    "read_result_share": ("GET", "/api/v1/w/{ws}/result-shares/{share}/rows"),
     "regenerate_my_recovery_codes": ("POST", "/api/v1/me/credentials/recovery:regenerate"),
     "register_mcp_client": ("POST", "/api/v1/auth/clients"),
     "reinvite_person": ("POST", "/api/v1/org/people/{person}:reinvite"),

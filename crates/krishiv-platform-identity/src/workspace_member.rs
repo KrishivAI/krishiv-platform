@@ -5,10 +5,11 @@
 //! Every function works in a transaction of the workspace. A change first locks the principal's row
 //! (`lock_principal`), then takes the caller's decision, then writes, so two changes of one member and a delete
 //! of the principal wait for each other in one order. Ending a membership deletes the row; its grants, role
-//! bindings and preferences in the workspace go in the same transaction.
+//! bindings and preferences in the workspace go in the same transaction, and shared results are settled
+//! (`krishiv_platform_store::result_shares::end_left`).
 
 use krishiv_platform_store::outbox::{self, NewEvent};
-use krishiv_platform_store::{StoreError, TenantTx};
+use krishiv_platform_store::{StoreError, TenantTx, result_shares};
 use krishiv_platform_types::{
     PersonId, PlatformId as _, PrincipalKind, PrincipalRef, ServicePrincipalId, TeamId, names,
 };
@@ -264,7 +265,8 @@ pub(crate) async fn add(
 }
 
 /// Ends the membership of `principal`: its row and preferences, its grants and its role bindings in the workspace
-/// go, the permission version rises and [`MEMBERSHIP_ENDED`] is announced, all in `tx`.
+/// go, the results it shared or was the last to read end, the permission version rises and [`MEMBERSHIP_ENDED`] is
+/// announced, all in `tx`.
 pub(crate) async fn remove(
     tx: &mut TenantTx,
     (org, workspace): (Uuid, Uuid),
@@ -296,7 +298,10 @@ pub(crate) async fn remove(
     .bind(principal)
     .execute(&mut **tx)
     .await?;
+    // Not sooner: the removal of a team too takes the grants' version rows first, then the workspace's row.
+    result_shares::hold_workspace(tx, org, workspace).await?;
     let version = raise_version(tx, org, workspace).await?;
+    result_shares::end_left(tx, (org, workspace), None).await?;
     outbox::append(
         tx,
         &NewEvent {

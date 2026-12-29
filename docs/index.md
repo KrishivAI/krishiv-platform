@@ -39,6 +39,7 @@ in review, or the design; its note says which, and values that are only design a
 - [Projects as code](developers/projects.md): krishiv.yaml, targets, plans and deployments, and exporting from the console.
 - [OpenTofu and Terraform](developers/terraform.md): provider set-up, first resources and import.
 - [Webhooks](developers/webhooks.md): receive a workspace's events over HTTPS and check their signature.
+- [Extending the platformd binary](developers/extensions.md): build a binary with a workspace lifecycle of your own.
 - [Operations](operations/index.md): checking, stopping and starting an install, and the pages for each task.
 - [Deployment](operations/deployment.md): the Compose form, its ports and data, and whether it fits your use.
 - [Upgrading from 0.1](operations/upgrade.md): before, the steps, the check and going back, for a one-machine install.

@@ -91,7 +91,9 @@ pub use load::{
 };
 pub use mcp::{McpRefused, McpRows, McpStatement, ReadFor, run_read_only};
 pub use one_query::is_one_query;
-pub use read::{CANCELLED, NOT_FINISHED, PAGE_GONE, TYPE_NOT_SHOWN, load_page};
+pub use read::{
+    CANCELLED, NOT_FINISHED, PAGE_GONE, TYPE_NOT_SHOWN, load_page, share_page, share_source,
+};
 #[cfg(feature = "bench")]
 #[doc(hidden)]
 pub use rows::convert_all;

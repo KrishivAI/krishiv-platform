@@ -173,7 +173,10 @@ const OPENERS: &[(&str, To)] = &[
         "crates/platformd/src/s3_transport.rs",
         To::Row("Object store"),
     ),
-    ("crates/platformd/src/serve.rs", To::Row("Webhooks")),
+    (
+        "crates/platformd/src/serve/features/webhooks.rs",
+        To::Row("Webhooks"),
+    ),
     (
         "crates/platformd/src/webhook_sender.rs",
         To::Row("Webhooks"),

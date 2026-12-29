@@ -110,6 +110,7 @@ export const SETTINGS: Record<string, { key: string; value: unknown; version: nu
     [
       { key: "compute.default", value: "cmp-2", version: 2 },
       { key: "schema.personal_quota_bytes", value: 100_000_000_000, version: 0 },
+      { key: "results.sharing_enabled", value: true, version: 0 },
     ].map((s) => [s.key, { ...s, set_at: WORKSPACE.created_at }]),
   );
 
@@ -2991,6 +2992,8 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
   if (path === "/api/v1/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a" && method === "PATCH")
     return { ...WORKSPACE, ...request.postDataJSON(), version: WORKSPACE.version + 1 };
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/shared") return { items: [] };
+  if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/result-shares")
+    return { items: [], sharing_enabled: true };
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access-requests") return { items: [] };
   // By name for the one table the Access page asks about, and by id for any page of the catalog (its owner's name).
   if (path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants")

@@ -37,12 +37,15 @@
   } from "#lib/settings/model.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Field from "#lib/ui/Field.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
   import SaveBar from "#lib/ui/SaveBar.svelte";
   import "#lib/settings/settings.css";
+
+  const sharingPanel = () => import("#lib/settings/SharingPanel.svelte");
 
   const ws = $derived(page.params.ws ?? "");
   const caps = createQuery(() => capabilitiesQuery(ws));
@@ -276,7 +279,7 @@
     {:else}
       <form class="stack s-form" aria-label={m.formLabel()} novalidate onsubmit={submit}>
         {#if general}<div class="k-callout k-callout--err" role="alert"><Icon name="warn" />{general}</div>{/if}
-        <fieldset class="stack" disabled={save.isPending}>
+        <fieldset class="k-flow" disabled={save.isPending}>
           <section class="k-panel" aria-labelledby="{id}-g">
             <div class="k-panel-head"><h2 id="{id}-g">{m.general()}</h2></div>
             <div class="k-panel-body stack">
@@ -328,6 +331,9 @@
           />
         {/if}
       </form>
+      <Lazy load={sharingPanel}>
+        {#snippet children(SharingPanel)}<SharingPanel {ws} />{/snippet}
+      </Lazy>
       <MaintenancePanel {ws} />
     {/if}
   {/if}

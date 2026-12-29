@@ -16,7 +16,7 @@
 </script>
 
 <form
-  class="k-panel k-panel-body stack jb-form"
+  class="k-panel k-panel-body stack jb-form k-measure"
   aria-label={m.runParamsForm()}
   onsubmit={(e) => {
     e.preventDefault();

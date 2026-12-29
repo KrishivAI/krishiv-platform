@@ -48,6 +48,7 @@ use krishiv_platform_identity::tenancy::{
 };
 use krishiv_platform_store::outbox::{self, NewEvent};
 use krishiv_platform_store::records::audit::{Change, Object, RecordTable};
+use krishiv_platform_store::result_shares::{self, EndReason};
 use krishiv_platform_store::{Store, TenantTx};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{
@@ -924,7 +925,7 @@ async fn delete(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// The delete, in its transaction.
+/// The delete, in its transaction. It ends the workspace's shared results; a restore brings none back.
 async fn delete_in(
     tx: &mut TenantTx,
     caller: Caller,
@@ -947,6 +948,7 @@ async fn delete_in(
     .fetch_one(&mut **tx)
     .await
     .map_err(sql_error)?;
+    end_shares(tx, caller.org_id, id).await?;
     let purge_at = row.purge_after.map(time_text).transpose()?;
     event(
         tx,
@@ -966,6 +968,26 @@ async fn delete_in(
         &[("purge_at", purge)],
     )
     .await?;
+    Ok(())
+}
+
+/// Ends every shared result of the workspace, whose row the caller holds. The table is the workspace's, so the
+/// organization's transaction enters the workspace for it and leaves it again.
+async fn end_shares(tx: &mut TenantTx, org: Uuid, workspace: Uuid) -> Result<(), HttpError> {
+    const ENTER: &str = "SELECT set_config('krishiv.workspace_id', $1, true)";
+    sqlx::query(ENTER)
+        .bind(workspace.to_string())
+        .execute(&mut **tx)
+        .await
+        .map_err(sql_error)?;
+    result_shares::end_live(tx, (org, workspace), None, EndReason::WorkspaceClosed)
+        .await
+        .map_err(sql_error)?;
+    sqlx::query(ENTER)
+        .bind("")
+        .execute(&mut **tx)
+        .await
+        .map_err(sql_error)?;
     Ok(())
 }
 

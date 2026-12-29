@@ -35,7 +35,8 @@ use crate::claims::ComputeKey;
 
 /// How many tokens of a compute may be live at a time.
 const MAX_LIVE: i64 = 3;
-/// How many tokens a list answers, the newest first. Only expired ones that nobody revoked can pass it.
+/// How many tokens a list answers: the live ones first, then the newest. Only expired ones that nobody revoked can
+/// pass it.
 const MAX_LISTED: i64 = 100;
 
 /// The body of a create.
@@ -78,7 +79,7 @@ pub struct ReportsSeen {
     pub lost_bytes: i64,
 }
 
-/// The tokens of a compute that were not revoked, the newest first, and what it reported.
+/// The tokens of a compute that were not revoked, the live ones first, and what it reported.
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct ReportTokens {
     /// The tokens; an expired one stays here until it is revoked.
@@ -238,7 +239,7 @@ pub(super) async fn list(
                 (extract(epoch FROM date_trunc('minute', last_used_at)) * 1000000)::bigint AS last_used_us \
          FROM compute_report_tokens \
          WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND revoked_at IS NULL \
-         ORDER BY created_at DESC, id DESC LIMIT $4",
+         ORDER BY (expires_at IS NULL OR expires_at > now()) DESC, created_at DESC, id DESC LIMIT $4",
         key.org_id,
         key.workspace_id,
         key.compute_id,

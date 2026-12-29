@@ -133,6 +133,7 @@
   "hideCatalog": "Hide",
   "errorClass": "Error class {class}",
   "errorClassSqlstate": "Error class {class}, SQLSTATE {sqlstate}",
+  "shareResults": "Share results",
   "closeCatalog": "Close the catalog",
   "shareQuery": "Share the query",
   "schedule": "Schedule",

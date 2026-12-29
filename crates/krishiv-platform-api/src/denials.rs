@@ -38,9 +38,9 @@ use krishiv_platform_types::{
     AccessRequestId, AlertId, ApiError, AuditRecordId, CdcSlotId, ComputeId, ConnectionId,
     CredentialId, DashboardId, ErrorCode, ExternalLocationId, GitCopyId, HiddenObject, JobId,
     KernelId, NotebookSessionId, NoticeId, OidcProviderId, OperationId, OrgId, PersonId,
-    PipelineId, PipelineUpdateId, PlatformId, ProjectDeploymentId, ProposalId, RunId, SandboxId,
-    SavedQueryId, ServicePrincipalId, SessionId, StatementId, StorageCredentialId, TagId, TeamId,
-    TokenId, VolumeId, WorkspaceId,
+    PipelineId, PipelineUpdateId, PlatformId, ProjectDeploymentId, ProposalId, ResultShareId,
+    RunId, SandboxId, SavedQueryId, ServicePrincipalId, SessionId, StatementId,
+    StorageCredentialId, TagId, TeamId, TokenId, VolumeId, WorkspaceId,
 };
 use uuid::Uuid;
 
@@ -75,6 +75,7 @@ pub const OBJECT_PARAMS: &[&[(&str, &str)]] = &[
         ("item", "context_item"),
         ("sch", "schema"),
         ("scr", "storage_credential"),
+        ("share", "result_share"),
         ("slot", "cdc_slot"),
         ("vol", "volume"),
         ("xlc", "external_location"),
@@ -457,6 +458,7 @@ fn canonical(param: &str, text: &str) -> Option<String> {
         "record" => text.parse::<AuditRecordId>().ok().map(|id| id.to_string()),
         "agent" | "service_principal" => id::<ServicePrincipalId>(text),
         "session" => id::<SessionId>(text),
+        "share" => id::<ResultShareId>(text),
         "statement" => id::<StatementId>(text),
         "tag" => id::<TagId>(text),
         "team" => id::<TeamId>(text),

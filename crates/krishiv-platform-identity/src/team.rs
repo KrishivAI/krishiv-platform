@@ -58,8 +58,8 @@ use uuid::Uuid;
 use crate::org::{Member, Named, Team};
 use crate::people::{live_workspaces, memberships};
 use crate::principal_state::{
-    self, Change, GRANTS_DELETE, org_event, raise_versions, set_workspace, workspace_setting,
-    workspaces, workspaces_by_state,
+    self, Change, GRANTS_DELETE, org_event, raise_versions, raise_versions_left, set_workspace,
+    workspace_setting, workspaces, workspaces_by_state,
 };
 
 /// The unique index of a team's name fold.
@@ -731,7 +731,7 @@ pub async fn remove_member(
     };
     bump(tx, org_id, id).await?;
     let suspended = crate::agent::teams_left(tx, org_id, &[id.as_uuid()], actor).await?;
-    raise_versions(tx, org_id).await?;
+    raise_versions_left(tx, org_id).await?;
     member_removed(tx, org_id, id.as_uuid(), member_id, actor).await?;
     Ok(Ok((member(removed)?.1, suspended)))
 }

@@ -582,7 +582,12 @@ const COMPUTE_WORKSPACE_ROWS: &str = "\
     VALUES ({org}, {ws}, 'r', 1, date_trunc('minute', now()), decode(repeat('00', 32), 'hex')); \
     INSERT INTO router_bytes (org_id, workspace_id, id, period_start, copy_id, incarnation, compute_id, path, \
                               bytes_in, bytes_out, connections) \
-    VALUES ({org}, {ws}, repeat('0', 32), to_timestamp(0), 'r', 1, gen_random_uuid(), 'public', 1, 1, 1)";
+    VALUES ({org}, {ws}, repeat('0', 32), to_timestamp(0), 'r', 1, gen_random_uuid(), 'public', 1, 1, 1); \
+    INSERT INTO result_shares (org_id, workspace_id, id, sharer, statement_id, title, ends_at) \
+    VALUES ({org}, {ws}, gen_random_uuid(), {p}, gen_random_uuid(), 't', now() + interval '1 day'); \
+    INSERT INTO result_share_people (org_id, workspace_id, share_id, principal) \
+    SELECT org_id, workspace_id, id, gen_random_uuid() FROM result_shares \
+    WHERE org_id = {org} AND workspace_id = {ws}";
 
 /// One row of every workspace table of the jobs module: a job with a version and a trigger, and
 /// a run with an attempt, a task value and an event, owned by `{p}`.
@@ -771,6 +776,8 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("compute_intervals", "org_id", "billable = false"),
     ("compute_events", "org_id", "message = 'renamed'"),
     ("console_statements", "org_id", "page_cursor = 'renamed'"),
+    ("result_shares", "org_id", "title = 'renamed'"),
+    ("result_share_people", "org_id", "added_at = now()"),
     ("compute_wakes", "org_id", "at = now()"),
     ("compute_report_tokens", "org_id", "revoked_at = now()"),
     ("compute_report_positions", "org_id", "gaps = 1"),

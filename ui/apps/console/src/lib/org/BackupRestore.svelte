@@ -26,7 +26,7 @@
   const commands = $derived(restoreCommands(newest?.id));
 </script>
 
-<section class="k-panel s-form" aria-labelledby="{id}-r">
+<section class="k-panel k-measure" aria-labelledby="{id}-r">
   <div class="k-panel-head">
     <h2 id="{id}-r">{m.restore()}</h2>
     <HelpTip topic={m.restore()} help={m.restoreHelp()} />

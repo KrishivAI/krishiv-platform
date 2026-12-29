@@ -1227,3 +1227,96 @@ async fn a_create_and_a_member_add_repeated_under_one_key_are_replayed() -> Test
     assert_eq!(w.records("team.member_add").await?.len(), 1);
     Ok(())
 }
+
+/// A result `sharer` shares with `people` in the workspace `ws`.
+async fn share(w: &World, ws: Uuid, sharer: Uuid, people: &[Uuid]) -> Result<Uuid, Box<dyn Error>> {
+    let id = Uuid::new_v4();
+    w.exec(
+        Some(ws),
+        "INSERT INTO result_shares (org_id, workspace_id, id, sharer, statement_id, title, ends_at) \
+         VALUES ($1, $2, $3, $4, gen_random_uuid(), 't', now() + interval '1 day')",
+        &[w.org, ws, id, sharer],
+    )
+    .await?;
+    for person in people {
+        w.exec(
+            Some(ws),
+            "INSERT INTO result_share_people (org_id, workspace_id, share_id, principal) \
+             VALUES ($1, $2, $3, $4)",
+            &[w.org, ws, id, *person],
+        )
+        .await?;
+    }
+    Ok(id)
+}
+
+/// Why the shared result `id` ended (`None`: it is live), and how many people are on its list.
+async fn shared(w: &World, ws: Uuid, id: Uuid) -> Result<(Option<String>, i64), Box<dyn Error>> {
+    let mut tx = w.db.store.workspace(w.org, ws).await?;
+    let found = sqlx::query_as(
+        "SELECT s.end_reason, (SELECT count(*) FROM result_share_people r WHERE r.share_id = s.id) \
+         FROM result_shares s WHERE s.id = $1 AND (s.state = 'ended') = (s.end_reason IS NOT NULL)",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    Ok(found)
+}
+
+/// Leaving a team, and the team's deletion, end the shared results of people who were members through it only.
+/// Joining again brings none back.
+#[tokio::test]
+async fn leaving_a_team_or_its_deletion_settles_the_shared_results() -> TestResult {
+    const JOIN: &str = "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) \
+         VALUES ($1, $2, $3, $4)";
+    let w = World::new().await?;
+    let t = w.token(TokenScope::Write).await?;
+    let ws = w.workspace("a").await?;
+    let (team, team_id) = w.team(&t, "Data").await?;
+    let members = format!("{BASE}/{team}/members");
+    let (zoe, yan, kim) = (
+        w.person("Zoe").await?,
+        w.person("Yan").await?,
+        w.person("Kim").await?,
+    );
+    for id in [team_id, kim] {
+        w.exec(Some(ws), JOIN, &[w.org, ws, id, w.asha]).await?;
+    }
+    for person in [zoe, yan, kim] {
+        let body = json!({"principal": person_wire(person)});
+        let added = w.call(&t, "POST", &members, None, Some(body)).await?;
+        assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    }
+    let zoes = share(&w, ws, zoe, &[kim]).await?;
+    let yans = share(&w, ws, yan, &[zoe, kim]).await?;
+    let kims = share(&w, ws, kim, &[yan]).await?;
+    let both = share(&w, ws, kim, &[yan, kim]).await?;
+
+    let uri = format!("{members}/{}", person_wire(zoe));
+    let left = w.call(&t, "DELETE", &uri, None, None).await?;
+    assert_eq!(left.status, StatusCode::NO_CONTENT, "{}", left.body);
+    let body = json!({"principal": person_wire(zoe)});
+    let back = w.call(&t, "POST", &members, None, Some(body)).await?;
+    assert_eq!(back.status, StatusCode::CREATED, "{}", back.body);
+    let gone = || Some("sharer_gone".to_owned());
+    assert_eq!(shared(&w, ws, zoes).await?, (gone(), 1));
+    assert_eq!(shared(&w, ws, yans).await?, (None, 1));
+    assert_eq!(shared(&w, ws, kims).await?, (None, 1));
+
+    let read = w
+        .call(&t, "GET", &format!("{BASE}/{team}"), None, None)
+        .await?;
+    let tag = read.etag.as_deref();
+    let deleted = w
+        .call(&t, "DELETE", &format!("{BASE}/{team}"), tag, None)
+        .await?;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+    assert_eq!(shared(&w, ws, yans).await?, (gone(), 1));
+    assert_eq!(
+        shared(&w, ws, kims).await?,
+        (Some("nobody_left".to_owned()), 0)
+    );
+    assert_eq!(shared(&w, ws, both).await?, (None, 1));
+    Ok(())
+}
