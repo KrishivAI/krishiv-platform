@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 -- Copyright 2026 Krishiv AI
 --
--- records_query_errors (OT-3): the engine's message and SQLSTATE of a failed statement the platform submitted, under
+-- records_query_errors: the engine's message and SQLSTATE of a failed statement the platform submitted, under
 -- the query's key. The route that settles the failure writes it; the query record answers it only to the principal
 -- who ran the query. A table of its own and not columns of `query_history`: the engine's events may make the history
 -- row before the platform learns of the failure, and no role updates a record. Partitioned by day and listed in

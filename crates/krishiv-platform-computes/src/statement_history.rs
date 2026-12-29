@@ -73,7 +73,7 @@ async fn insert_error(
              $5, $6 \
          FROM console_statements \
          WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND owner_principal = $4 \
-           AND state IN ('pending', 'running') AND member_id IS NOT NULL AND origin <> 'lineage'",
+           AND state IN ('pending', 'running') AND member_id IS NOT NULL AND origin NOT IN ('lineage', 'check')",
     )
     .bind(owner.org_id)
     .bind(owner.workspace_id)
