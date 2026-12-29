@@ -385,6 +385,41 @@ pub struct PipelineRun {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub refreshes: Option<Vec<DatasetRefresh>>,
+    /// What the checks of the datasets that the run committed found. Only where one run is read, and only of datasets
+    /// that the caller may see.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub checks: Option<Vec<PipelineCheck>>,
+}
+
+/// What a check of a dataset found after a run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct PipelineCheck {
+    /// The dataset it is a check of.
+    pub dataset: String,
+    /// Its name in the files.
+    pub name: String,
+    /// What a failing row does: `warn`. More words may come.
+    pub action: String,
+    /// `passed`, `failed`, `not_measured` or `pending`. Only `passed` says that every row holds it.
+    pub state: String,
+    /// The rows in the table that pass. Only where it was measured.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub passed_rows: Option<i64>,
+    /// The rows in the table that fail. Only where it was measured.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub failed_rows: Option<i64>,
+    /// Why it was not measured: `cancelled`, `compute_stopped`, `timeout`, `error`, `masked`, `superseded`,
+    /// `unavailable` or `interrupted`. More words may come.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub reason: Option<String>,
+    /// When it was measured.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub measured_at: Option<String>,
 }
 
 /// What a run did with one dataset.

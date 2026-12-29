@@ -168,6 +168,7 @@ pub(crate) fn member(name: &str, class: DatasetClass) -> Member {
         reads: vec!["main.raw.orders".to_owned()],
         user_code: false,
         check_actions: Vec::new(),
+        checks: Vec::new(),
         auto_cdc: false,
         connections: Vec::new(),
     }

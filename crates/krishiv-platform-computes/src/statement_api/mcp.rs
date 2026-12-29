@@ -78,6 +78,8 @@ pub enum ReadFor {
         /// The view's schema, the session's current one.
         schema: String,
     },
+    /// The counting query of a pipeline's checks. It never starts a compute.
+    Check,
 }
 
 /// One statement, already decided.
@@ -301,7 +303,7 @@ impl Work {
             }
         }
         let (catalog, schema) = match &self.statement.read_for {
-            ReadFor::Tool { .. } => (None, None),
+            ReadFor::Tool { .. } | ReadFor::Check => (None, None),
             ReadFor::Lineage { catalog, schema } => (Some(catalog.clone()), Some(schema.clone())),
         };
         let submission = Submission {
@@ -474,6 +476,7 @@ impl Work {
             origin: match &self.statement.read_for {
                 ReadFor::Tool { jti, .. } => Origin::Mcp { jti: jti.clone() },
                 ReadFor::Lineage { .. } => Origin::Lineage,
+                ReadFor::Check => Origin::Check,
             },
             compute_id: self.statement.compute_id,
             session_id: self.session_id,
@@ -499,7 +502,7 @@ impl Work {
                 self.ask_start().await?;
                 self.member(answer).await?
             }
-            ReadFor::Lineage { .. } => self.member_now().await?,
+            ReadFor::Lineage { .. } | ReadFor::Check => self.member_now().await?,
         };
         // From here the row names its member: a row that ended meanwhile is never submitted.
         match statements::submitting(

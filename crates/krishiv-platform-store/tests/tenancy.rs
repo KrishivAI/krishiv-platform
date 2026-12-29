@@ -632,6 +632,10 @@ const PIPELINES_WORKSPACE_ROWS: &str = "\
                SELECT {org}, {ws}, pipeline, pipeline, gen_random_uuid(), 'manual', {p}, gen_random_uuid() FROM n), \
          t AS (INSERT INTO table_refreshes (org_id, workspace_id, update_id, dataset_name, state) \
                SELECT {org}, {ws}, pipeline, 'd', 'queued' FROM n), \
+         o AS (INSERT INTO pipeline_tables (org_id, workspace_id, pipeline_id, dataset_name, table_id) \
+               SELECT {org}, {ws}, pipeline, 'd', gen_random_uuid() FROM n), \
+         k AS (INSERT INTO check_results (org_id, workspace_id, update_id, dataset_name, check_name, action, scope) \
+               SELECT {org}, {ws}, pipeline, 'd', 'c', 'warn', 'table' FROM n), \
          g AS (INSERT INTO pipeline_triggers (org_id, workspace_id, id, pipeline_id, kind, spec, created_by) \
                SELECT {org}, {ws}, gen_random_uuid(), pipeline, 'target_lag', '{}', {p} FROM n), \
          e AS (INSERT INTO pipeline_events (org_id, workspace_id, update_id, seq, kind, source) \
@@ -791,6 +795,8 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("updates", "org_id", "reason = 'renamed'"),
     ("table_refreshes", "org_id", "reason = 'renamed'"),
     ("pipeline_events", "org_id", "kind = 'renamed'"),
+    ("pipeline_tables", "org_id", "table_id = gen_random_uuid()"),
+    ("check_results", "org_id", "reason = 'renamed'"),
     ("pipeline_triggers", "org_id", "last_error = 'renamed'"),
     ("pipeline_storage_claims", "org_id", "claimed_at = now()"),
     ("backfills", "org_id", "max_concurrency = 1"),

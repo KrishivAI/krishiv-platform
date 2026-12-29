@@ -33,6 +33,7 @@ use crate::{
     api::{DatasetRefresh, PipelineRun, RunPipeline, StoppedRuns},
     checks::{after_of, bad_field, internal, object_body, principal, sql_error},
     deploy::{MAX_REASON, refused, subject_of},
+    measure,
     pause::may_start,
     pipelines::{PageQuery, Pipelines, Row, Target, Which, denied},
     plan::Planned,
@@ -563,6 +564,9 @@ impl Pipelines {
         .fetch_all(&mut *tx)
         .await
         .map_err(sql_error)?;
+        let mut checks = measure::shown(&mut tx, id).await?;
+        checks.retain(|c| sight.sees(&c.dataset));
+        run.checks = Some(checks);
         tx.rollback().await.map_err(store_error)?;
         let mut seen = Vec::with_capacity(refreshes.len());
         for r in refreshes {
@@ -845,6 +849,7 @@ fn shown(row: &PgRow, sight: &Sight) -> Result<PipelineRun, ApiError> {
         started_at: time(row, "started_us")?,
         ended_at: time(row, "ended_us")?,
         refreshes: None,
+        checks: None,
     })
 }
 

@@ -346,6 +346,14 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO pipeline_events (org_id, workspace_id, update_id, seq, kind, source) '
          'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-000000001da1'', 2, ''run.state'', ''platform'')',
          'kind = ''renamed''', false, NULL, false, NULL),
+        ('pipeline_tables', 'org_id', 'workspace',
+         'INSERT INTO pipeline_tables (org_id, workspace_id, pipeline_id, dataset_name, table_id) '
+         'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-000000001ba1'', ''own'', gen_random_uuid())',
+         'table_id = gen_random_uuid()', false, NULL, false, NULL),
+        ('check_results', 'org_id', 'workspace',
+         'INSERT INTO check_results (org_id, workspace_id, update_id, dataset_name, check_name, action, scope) '
+         'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-000000001da1'', ''own'', ''c'', ''warn'', ''table'')',
+         'reason = ''renamed''', false, NULL, false, NULL),
         ('pipeline_triggers', 'org_id', 'workspace',
          'INSERT INTO pipeline_triggers (org_id, workspace_id, id, pipeline_id, kind, spec, created_by) '
          'VALUES ({org}, {ws}, gen_random_uuid(), ''00000000-0000-4000-8000-000000001ba1'', ''cron'', ''{}'', '
@@ -1150,6 +1158,12 @@ BEGIN
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO pipeline_events (org_id, workspace_id, update_id, seq, kind, source)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('upd_' || w), 1, 'run.state', 'platform'
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO pipeline_tables (org_id, workspace_id, pipeline_id, dataset_name, table_id)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('pl_' || w), 'd', gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO check_results (org_id, workspace_id, update_id, dataset_name, check_name, action, scope)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('upd_' || w), 'd', 'c', 'warn', 'table'
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO pipeline_triggers (org_id, workspace_id, id, pipeline_id, kind, spec, created_by)
     SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), tap_tests.id('pl_' || w), 'cron', '{}',

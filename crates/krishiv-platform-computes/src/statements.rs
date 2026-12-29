@@ -172,6 +172,9 @@ pub enum Origin {
     /// The analysis of a view for its lineage, which `platformd` runs itself as the view's owner. It only reads, and
     /// one that its process lost is ended as `run_query`'s are.
     Lineage,
+    /// The counting query of a pipeline's checks, which `platformd` runs itself as the pipeline's owner. It only
+    /// reads and ends as a lineage analysis does.
+    Check,
 }
 
 impl Origin {
@@ -181,12 +184,13 @@ impl Origin {
             Self::Mcp { .. } => "mcp",
             Self::Load => "load",
             Self::Lineage => "lineage",
+            Self::Check => "check",
         }
     }
 
     fn jti(&self) -> Option<&str> {
         match self {
-            Self::Console | Self::Load | Self::Lineage => None,
+            Self::Console | Self::Load | Self::Lineage | Self::Check => None,
             Self::Mcp { jti } => Some(jti),
         }
     }
@@ -873,7 +877,7 @@ pub(crate) async fn take_sessions_beyond(
          WHERE org_id = $1 AND workspace_id = $2 AND id IN ( \
              SELECT id FROM console_statements \
              WHERE org_id = $1 AND workspace_id = $2 AND owner_principal = $3 AND member_id = $4 \
-               AND state IN ('succeeded', 'failed') AND origin NOT IN ('mcp', 'lineage') \
+               AND state IN ('succeeded', 'failed') AND origin NOT IN ('mcp', 'lineage', 'check') \
              ORDER BY expires_at DESC, id DESC OFFSET $5) \
            AND member_id = $4 \
          RETURNING id, session_id, operation_id, writes, engine_handle, \
@@ -1646,7 +1650,7 @@ impl StatementHousekeeping {
               WHERE finished_at IS NOT NULL AND expires_at <= to_timestamp($1::bigint / 1000000.0) LIMIT 1) \
              UNION ALL \
              (SELECT org_id, workspace_id FROM console_statements \
-              WHERE state = 'pending' AND origin NOT IN ('mcp', 'lineage') AND created_at <= to_timestamp($2::bigint / 1000000.0) LIMIT 1) \
+              WHERE state = 'pending' AND origin NOT IN ('mcp', 'lineage', 'check') AND created_at <= to_timestamp($2::bigint / 1000000.0) LIMIT 1) \
              UNION ALL \
              (SELECT s.org_id, s.workspace_id FROM console_statements s \
               WHERE s.state = 'running' AND NOT EXISTS ( \
@@ -1656,16 +1660,16 @@ impl StatementHousekeeping {
               LIMIT 1) \
              UNION ALL \
              (SELECT org_id, workspace_id FROM console_statements \
-              WHERE state IN ('pending', 'running') AND origin NOT IN ('mcp', 'lineage') \
+              WHERE state IN ('pending', 'running') AND origin NOT IN ('mcp', 'lineage', 'check') \
                 AND coalesce(submitted_at, created_at) <= to_timestamp($5::bigint / 1000000.0) LIMIT 1) \
              UNION ALL \
              (SELECT org_id, workspace_id FROM console_statements \
               WHERE (state = 'running' OR state = 'succeeded' AND expires_at > to_timestamp($1::bigint / 1000000.0)) \
-                AND origin NOT IN ('mcp', 'lineage') AND updated_at <= to_timestamp($3::bigint / 1000000.0) \
+                AND origin NOT IN ('mcp', 'lineage', 'check') AND updated_at <= to_timestamp($3::bigint / 1000000.0) \
               ORDER BY updated_at LIMIT 1) \
              UNION ALL \
              (SELECT org_id, workspace_id FROM console_statements \
-              WHERE state IN ('pending', 'running') AND origin IN ('mcp', 'lineage') \
+              WHERE state IN ('pending', 'running') AND origin IN ('mcp', 'lineage', 'check') \
                 AND created_at <= to_timestamp($4::bigint / 1000000.0) LIMIT 1) \
              LIMIT 1",
             now.as_microsecond(),
@@ -1688,14 +1692,14 @@ impl StatementHousekeeping {
         .await?;
         let pending: Vec<HeldOperation> = sqlx::query_as!(
             HeldRow,
-            "SELECT s.org_id, s.workspace_id, s.id, s.origin IN ('mcp', 'lineage') AS \"one_call!\", s.origin = 'load' AS \"load!\", s.compute_id, s.member_id, \
+            "SELECT s.org_id, s.workspace_id, s.id, s.origin IN ('mcp', 'lineage', 'check') AS \"one_call!\", s.origin = 'load' AS \"load!\", s.compute_id, s.member_id, \
                     m.address AS \"address?\", coalesce(m.act_as_path = 'statement', false) AS \"act_as_statement!\", \
                     (extract(epoch FROM s.created_at) * 1000000)::bigint AS \"created_us!\", s.owner_principal, s.session_id, s.operation_id, s.writes, s.engine_handle \
              FROM console_statements s \
              LEFT JOIN compute_members m ON m.org_id = s.org_id AND m.workspace_id = s.workspace_id \
                   AND m.compute_id = s.compute_id AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed') \
              WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.state = 'pending' \
-               AND s.origin NOT IN ('mcp', 'lineage') AND s.created_at <= to_timestamp($3::bigint / 1000000.0) \
+               AND s.origin NOT IN ('mcp', 'lineage', 'check') AND s.created_at <= to_timestamp($3::bigint / 1000000.0) \
              ORDER BY s.created_at, s.id LIMIT $4",
             holder.org_id,
             holder.workspace_id,
@@ -1709,14 +1713,14 @@ impl StatementHousekeeping {
         .collect();
         let due: Vec<HeldOperation> = sqlx::query_as!(
             HeldRow,
-            "SELECT s.org_id, s.workspace_id, s.id, s.origin IN ('mcp', 'lineage') AS \"one_call!\", s.origin = 'load' AS \"load!\", s.compute_id, s.member_id, \
+            "SELECT s.org_id, s.workspace_id, s.id, s.origin IN ('mcp', 'lineage', 'check') AS \"one_call!\", s.origin = 'load' AS \"load!\", s.compute_id, s.member_id, \
                     m.address AS \"address?\", coalesce(m.act_as_path = 'statement', false) AS \"act_as_statement!\", \
                     (extract(epoch FROM s.created_at) * 1000000)::bigint AS \"created_us!\", s.owner_principal, s.session_id, s.operation_id, s.writes, s.engine_handle \
              FROM console_statements s \
              LEFT JOIN compute_members m ON m.org_id = s.org_id AND m.workspace_id = s.workspace_id \
                   AND m.compute_id = s.compute_id AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed') \
              WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.updated_at <= to_timestamp($3::bigint / 1000000.0) \
-               AND s.origin NOT IN ('mcp', 'lineage') AND (s.state = 'running' OR s.state = 'succeeded' AND s.expires_at > to_timestamp($5::bigint / 1000000.0)) \
+               AND s.origin NOT IN ('mcp', 'lineage', 'check') AND (s.state = 'running' OR s.state = 'succeeded' AND s.expires_at > to_timestamp($5::bigint / 1000000.0)) \
              ORDER BY s.updated_at, s.id LIMIT $4",
             holder.org_id,
             holder.workspace_id,
@@ -1744,7 +1748,7 @@ impl StatementHousekeeping {
                  WHERE org_id = $1 AND workspace_id = $2 AND finished_at IS NOT NULL \
                    AND expires_at <= to_timestamp($3::bigint / 1000000.0) \
                  LIMIT $4) \
-             RETURNING s.org_id, s.workspace_id, s.id, s.origin IN ('mcp', 'lineage') AS \"one_call!\", s.origin = 'load' AS \"load!\", s.compute_id, s.member_id, \
+             RETURNING s.org_id, s.workspace_id, s.id, s.origin IN ('mcp', 'lineage', 'check') AS \"one_call!\", s.origin = 'load' AS \"load!\", s.compute_id, s.member_id, \
                  (SELECT m.address FROM compute_members m \
                   WHERE m.org_id = s.org_id AND m.workspace_id = s.workspace_id AND m.compute_id = s.compute_id \
                     AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed')) AS \"address?\", \
@@ -1769,9 +1773,9 @@ impl StatementHousekeeping {
             "UPDATE console_statements s SET state = 'failed', error_class = $3, error = $4, \
                  finished_at = to_timestamp($5::bigint / 1000000.0), updated_at = to_timestamp($5::bigint / 1000000.0), \
                  expires_at = greatest(s.expires_at, to_timestamp($6::bigint / 1000000.0)) \
-             WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.state IN ('pending', 'running') AND s.origin NOT IN ('mcp', 'lineage') \
+             WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.state IN ('pending', 'running') AND s.origin NOT IN ('mcp', 'lineage', 'check') \
                AND coalesce(s.submitted_at, s.created_at) <= to_timestamp($7::bigint / 1000000.0) \
-             RETURNING s.org_id, s.workspace_id, s.id, s.origin IN ('mcp', 'lineage') AS \"one_call!\", s.origin = 'load' AS \"load!\", s.compute_id, s.member_id, \
+             RETURNING s.org_id, s.workspace_id, s.id, s.origin IN ('mcp', 'lineage', 'check') AS \"one_call!\", s.origin = 'load' AS \"load!\", s.compute_id, s.member_id, \
                  (SELECT m.address FROM compute_members m \
                   WHERE m.org_id = s.org_id AND m.workspace_id = s.workspace_id AND m.compute_id = s.compute_id \
                     AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed')) AS \"address?\", \
@@ -1828,9 +1832,9 @@ impl StatementHousekeeping {
                  state = CASE WHEN s.state = 'pending' AND s.member_id IS NULL THEN 'not_started' ELSE 'cancelled' END, \
                  finished_at = to_timestamp($4::bigint / 1000000.0), updated_at = to_timestamp($4::bigint / 1000000.0), \
                  expires_at = greatest(s.expires_at, to_timestamp($5::bigint / 1000000.0)) \
-             WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.origin IN ('mcp', 'lineage') AND s.state IN ('pending', 'running') \
+             WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.origin IN ('mcp', 'lineage', 'check') AND s.state IN ('pending', 'running') \
                AND s.created_at <= to_timestamp($3::bigint / 1000000.0) \
-             RETURNING s.org_id, s.workspace_id, s.id, s.origin IN ('mcp', 'lineage') AS one_call, s.origin = 'load' AS load, s.compute_id, s.member_id, \
+             RETURNING s.org_id, s.workspace_id, s.id, s.origin IN ('mcp', 'lineage', 'check') AS one_call, s.origin = 'load' AS load, s.compute_id, s.member_id, \
                  (SELECT m.address FROM compute_members m \
                   WHERE m.org_id = s.org_id AND m.workspace_id = s.workspace_id AND m.compute_id = s.compute_id \
                     AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed')) AS address, \

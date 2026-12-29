@@ -634,6 +634,19 @@ impl Pipelines {
             .execute(&mut *tx)
             .await
             .map_err(sql_error)?;
+            sqlx::query(
+                "INSERT INTO pipeline_tables (org_id, workspace_id, pipeline_id, dataset_name, table_id) \
+                 VALUES ($1, $2, $3, $4, $5) ON CONFLICT (org_id, workspace_id, pipeline_id, dataset_name) \
+                 DO UPDATE SET table_id = excluded.table_id",
+            )
+            .bind(subject.org_id)
+            .bind(subject.workspace_id)
+            .bind(subject.pipeline_id)
+            .bind(&member.name)
+            .bind(table)
+            .execute(&mut *tx)
+            .await
+            .map_err(sql_error)?;
             tx.commit().await.map_err(store_error)?;
         }
         Ok(())

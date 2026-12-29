@@ -3200,6 +3200,19 @@ class PipelineChanges(TypedDict):
     version: Required[int]
 
 
+class PipelineCheck(TypedDict):
+    """What a check of a dataset found after a run."""
+
+    action: Required[str]
+    dataset: Required[str]
+    failed_rows: NotRequired[int]
+    measured_at: NotRequired[str]
+    name: Required[str]
+    passed_rows: NotRequired[int]
+    reason: NotRequired[str]
+    state: Required[str]
+
+
 class PipelineEvent(TypedDict):
     """Something that happened in a run."""
 
@@ -3250,6 +3263,7 @@ class PipelineRun(TypedDict):
 
     all_datasets: Required[bool]
     cancel_requested: Required[bool]
+    checks: NotRequired[list["PipelineCheck"]]
     datasets: Required[list[str]]
     ended_at: NotRequired[str]
     error_class: NotRequired[str]
@@ -5512,6 +5526,7 @@ __all__ = [
     "PinnedField",
     "Pipeline",
     "PipelineChanges",
+    "PipelineCheck",
     "PipelineEvent",
     "PipelineFile",
     "PipelineGraph",
