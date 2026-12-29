@@ -16115,6 +16115,20 @@
               "null"
             ]
           },
+          "error_message": {
+            "description": "The engine's message of a failed query. Only in the single-query read, only to the principal who ran the\nquery, and only for a query the platform's statement routes sent.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error_sqlstate": {
+            "description": "The SQLSTATE that came with `error_message`, shown to the same principal.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
             "description": "The query key (`compute_id`, `session_id`, `query_id`) as one text, each part with `%` and `/`\npercent-encoded, joined by `/`: what the console de-duplicates by across the two phases.",
             "type": "string"

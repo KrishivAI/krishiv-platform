@@ -872,6 +872,11 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'history_order, cause, rule, rules_version, facts) VALUES ({org}, {ws}, ''cmp-1'', ''ses-1'', '
          'gen_random_uuid()::text, now(), 1, ''unknown'', ''none'', 1, ''{}'')',
          'rule = ''renamed''', false, NULL, false, NULL),
+        -- A failed statement's message.
+        ('query_errors', 'org_id', 'workspace',
+         'INSERT INTO query_errors (org_id, workspace_id, compute_id, session_id, query_id, owner_principal, '
+         'error_message) VALUES ({org}, {ws}, ''cmp-1'', ''ses-1'', gen_random_uuid()::text, gen_random_uuid(), ''m'')',
+         'error_message = ''renamed''', false, NULL, false, NULL),
         ('query_diagnoses_due', 'org_id', 'workspace',
          'INSERT INTO query_diagnoses_due (org_id, workspace_id, compute_id, session_id, query_id, ended_at, due_at) '
          'VALUES ({org}, {ws}, ''cmp-1'', ''ses-1'', gen_random_uuid()::text, now(), now())',
@@ -1573,6 +1578,9 @@ SELECT org_id, workspace_id, gen_random_uuid(), id, 'mask', 'NULL', owner_id FRO
     INSERT INTO query_history (org_id, workspace_id, compute_id, session_id, query_id, ended_at, member_id, state,
                                seq, ended_by)
     SELECT tap_tests.id(o), tap_tests.id(w), 'cmp-1', 'ses-1', 'q-1', now(), 'mem-1', 'finished', 3, 'engine'
+    FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO query_errors (org_id, workspace_id, compute_id, session_id, query_id, owner_principal, error_message)
+    SELECT tap_tests.id(o), tap_tests.id(w), 'cmp-1', 'ses-1', 'q-1', gen_random_uuid(), 'refused'
     FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
     INSERT INTO query_live (org_id, workspace_id, compute_id, session_id, query_id, member_id, state, seq)
     SELECT tap_tests.id(o), tap_tests.id(w), 'cmp-1', 'ses-1', 'q-2', 'mem-1', 'running', 2

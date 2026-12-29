@@ -3648,6 +3648,8 @@ class QueryRecord(TypedDict):
     ended_at: NotRequired[Union[str, None]]
     ended_by: NotRequired[Union[str, None]]
     error_class: NotRequired[Union[str, None]]
+    error_message: NotRequired[Union[str, None]]
+    error_sqlstate: NotRequired[Union[str, None]]
     id: Required[str]
     job_id: NotRequired[Union[str, None]]
     job_run_id: NotRequired[Union[str, None]]

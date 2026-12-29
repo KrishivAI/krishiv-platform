@@ -16,12 +16,15 @@ use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_computes::claims::ComputeKey;
 use krishiv_platform_computes::start::Outside;
 use krishiv_platform_computes::statement_api::{
-    AgentQuery, CancelAnswer, Column, ENGINE_NOT_READ_ONLY, EngineFailure, McpRefused, McpRows,
-    McpStatement, NoAnswer, Page, PageLimits, PageRead, Progress, Queried, READ_ONLY, ReadFor,
-    ResultTypes, RunDecision, StatementAccess, StatementApi, StatementEngine, Submission,
-    Submitted, Target, run_read_only,
+    AgentQuery, CancelAnswer, Column, ENGINE_NOT_READ_ONLY, EngineFailure, EngineReattach,
+    McpRefused, McpRows, McpStatement, NoAnswer, Page, PageLimits, PageRead, Progress, Queried,
+    READ_ONLY, ReadFor, ResultTypes, RunDecision, StatementAccess, StatementApi, StatementEngine,
+    Submission, Submitted, Target, run_read_only,
 };
-use krishiv_platform_computes::statements::{self, OUTCOME_UNKNOWN, Owner, Sqlstate};
+use krishiv_platform_computes::statements::{
+    self, HeldOperation, NewStatement, OUTCOME_UNKNOWN, Origin, Owner, Reattach, Sqlstate,
+};
+use krishiv_platform_engine_client::SessionMode;
 use krishiv_platform_engine_client::flight::Named;
 use krishiv_platform_engine_client::load::LoadPlan;
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
@@ -257,7 +260,8 @@ impl World {
         Ok(w)
     }
 
-    async fn member(&self) -> TestResult {
+    async fn member(&self) -> Result<Uuid, Box<dyn Error>> {
+        let id = Uuid::now_v7();
         let mut tx = self
             .db
             .store
@@ -270,12 +274,12 @@ impl World {
         )
         .bind(self.key.org_id)
         .bind(self.key.workspace_id)
-        .bind(Uuid::now_v7())
+        .bind(id)
         .bind(self.key.compute_id)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
-        Ok(())
+        Ok(id)
     }
 
     fn statement(&self, max_rows: u32, max_bytes: u64, time: Duration) -> McpStatement {
@@ -714,6 +718,11 @@ async fn a_failed_check_keeps_the_class_and_nothing_else_the_engine_said() -> Te
                 .await?;
         assert_eq!(stored_class.as_deref(), Some(class), "{label}");
         assert_eq!(error.is_none(), check, "{label}: {error:?}");
+        // Nor does the query record take a check's message.
+        let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM query_errors")
+            .fetch_one(&mut *tx)
+            .await?;
+        assert_eq!(kept == 0, check, "{label}: {kept}");
         let (id, principal): (Uuid, Uuid) =
             sqlx::query_as("SELECT id, owner_principal FROM console_statements")
                 .fetch_one(&mut *tx)
@@ -1189,6 +1198,68 @@ async fn each_end_of_a_flight_sql_read_closes_its_row() -> TestResult {
         }
         let (state, class, _) = w.closed().await?;
         assert_eq!((state.as_str(), class.as_deref()), ended, "{label}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failure_the_housekeeping_reads_first_keeps_the_engines_message() -> TestResult {
+    let w = World::new("mcp9h").await?;
+    let member = w.member().await?;
+    w.engine.script().progress = Some(Progress::Failed(failure("DIVIDE_BY_ZERO")));
+    let owner = Owner {
+        org_id: w.key.org_id,
+        workspace_id: w.key.workspace_id,
+        principal: Uuid::new_v4(),
+    };
+    let follower = EngineReattach::new(w.engine.clone(), w.db.store.clone());
+    let now = Timestamp::from_microsecond(Timestamp::now().as_microsecond())?;
+    for (key, reattaches) in [("followed", false), ("reattached", true)] {
+        let new = NewStatement {
+            id: Uuid::now_v7(),
+            origin: Origin::Console,
+            compute_id: w.key.compute_id,
+            session_id: Uuid::new_v4(),
+            operation_id: Uuid::new_v4(),
+            idempotency_key: key.to_owned(),
+            request_hash: [1; 32],
+            query_tag: None,
+            may_write: false,
+            created_at: now,
+        };
+        statements::insert(&w.db.store, &owner, &new).await?;
+        statements::submitting(&w.db.store, &owner, new.id, member, SessionMode::Read, now).await?;
+        let held = HeldOperation {
+            org_id: owner.org_id,
+            workspace_id: owner.workspace_id,
+            id: new.id,
+            one_call: false,
+            compute_id: new.compute_id,
+            member_id: Some(member),
+            address: Some("127.0.0.1:15003".to_owned()),
+            act_as_statement: false,
+            created_at: now,
+            owner_principal: owner.principal,
+            session_id: new.session_id,
+            operation_id: new.operation_id,
+            mode: SessionMode::Read,
+            engine_handle: None,
+        };
+        if reattaches {
+            follower.reattach(&held).await;
+        } else {
+            follower.follow(&held).await;
+        }
+        let mut tx =
+            w.db.store
+                .workspace(owner.org_id, owner.workspace_id)
+                .await?;
+        let message: String =
+            sqlx::query_scalar("SELECT error_message FROM query_errors WHERE query_id = $1")
+                .bind(new.operation_id.to_string())
+                .fetch_one(&mut *tx)
+                .await?;
+        assert_eq!(message, "refused", "{key}");
     }
     Ok(())
 }
