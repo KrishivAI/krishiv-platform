@@ -409,6 +409,15 @@ async fn a_run_goes_to_its_end_and_its_commit_is_in_the_lineage_once() -> Fallib
     assert_eq!(it.step(job_run).await?, Progress::Running);
     assert_eq!(it.last("state").await?, "running");
     assert_eq!(it.last("engine").await?, "run-1");
+    assert_eq!(
+        it.case
+            .place
+            .texts(&it.case.db, "SELECT dataset_id::text FROM dataset_holds")
+            .await?
+            .len(),
+        1,
+        "a started run holds its dataset"
+    );
 
     it.work.says(0, "RUNNING", vec![dataset("RUNNING")])?;
     assert_eq!(it.step(job_run).await?, Progress::Running);
@@ -423,6 +432,14 @@ async fn a_run_goes_to_its_end_and_its_commit_is_in_the_lineage_once() -> Fallib
     assert_eq!(it.step(job_run).await?, COMPLETED, "asked again");
     assert_eq!(it.last("state").await?, "completed");
     assert_eq!(it.last("settled").await?, "true");
+    assert!(
+        it.case
+            .place
+            .texts(&it.case.db, "SELECT dataset_id::text FROM dataset_holds")
+            .await?
+            .is_empty(),
+        "a run that is over holds nothing"
+    );
     assert_eq!(it.datasets().await?, ["orders completed"]);
 
     let recorded = it.work.shop().recorded.clone();
@@ -521,6 +538,33 @@ async fn a_run_waits_until_the_one_before_is_known_to_be_over() -> Fallible {
         .texts("SELECT (settled_at IS NOT NULL)::text FROM updates ORDER BY queued_at LIMIT 1")
         .await?;
     assert_eq!(settled, ["true"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_run_waits_while_another_run_holds_one_of_its_datasets() -> Fallible<()> {
+    let it = Running::new().await?;
+    let job_run = it.queued().await?;
+    it.case
+        .change(
+            "INSERT INTO updates (org_id, workspace_id, id, pipeline_id, job_run_id, trigger_kind, requested_by,
+                                  request_id, state, queued_at, ended_at, settled_at)
+             SELECT org_id, workspace_id, gen_random_uuid(), id, gen_random_uuid(), 'manual', gen_random_uuid(),
+                    gen_random_uuid(), 'completed', now() - interval '1 hour', now(), now()
+             FROM pipelines",
+        )
+        .await?;
+    it.case
+        .change(
+            "INSERT INTO dataset_holds (org_id, workspace_id, dataset_id, update_id)
+             SELECT d.org_id, d.workspace_id, d.id, u.id
+             FROM pipeline_datasets d JOIN updates u ON u.workspace_id = d.workspace_id AND u.state = 'completed'",
+        )
+        .await?;
+    assert_eq!(it.step(job_run).await?, Progress::Waiting("dataset_held"));
+
+    it.case.change("DELETE FROM dataset_holds").await?;
+    assert_ne!(it.step(job_run).await?, Progress::Waiting("dataset_held"));
     Ok(())
 }
 

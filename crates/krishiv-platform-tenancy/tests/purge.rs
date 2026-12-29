@@ -314,7 +314,12 @@ async fn fill(f: &Fixture, ws: Uuid, table: bool) -> TestResult {
         "WITH u AS (INSERT INTO updates (org_id, workspace_id, id, pipeline_id, job_run_id, trigger_kind, requested_by, \
          request_id) VALUES ($1, $2, $3, $3, gen_random_uuid(), 'manual', $4, gen_random_uuid())), \
          t AS (INSERT INTO table_refreshes (org_id, workspace_id, update_id, dataset_name, state) \
-         VALUES ($1, $2, $3, 'd', 'queued')) \
+         VALUES ($1, $2, $3, 'd', 'queued')), \
+         d AS (INSERT INTO pipeline_datasets (org_id, workspace_id, id, pipeline_id, name, kind) \
+         VALUES ($1, $2, $3, $3, 'd', 'materialized_view')), \
+         h AS (INSERT INTO dataset_holds (org_id, workspace_id, dataset_id, update_id) VALUES ($1, $2, $3, $3)), \
+         y AS (INSERT INTO dataset_usage_daily (org_id, workspace_id, dataset_id, day) \
+         VALUES ($1, $2, $3, current_date)) \
          INSERT INTO pipeline_events (org_id, workspace_id, update_id, seq, kind, source) \
          VALUES ($1, $2, $3, 1, 'update.state', 'platform')",
     )
@@ -404,6 +409,9 @@ async fn a_due_workspace_loses_its_rows_and_one_in_grace_does_not() -> TestResul
         "updates",
         "table_refreshes",
         "pipeline_events",
+        "pipeline_datasets",
+        "dataset_holds",
+        "dataset_usage_daily",
     ] {
         assert_eq!(f.count(due, table).await?, 0, "{table}");
         assert!(f.count(young, table).await? > 0, "{table}");

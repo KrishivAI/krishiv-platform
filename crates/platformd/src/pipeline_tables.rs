@@ -17,10 +17,11 @@ use krishiv_platform_catalog::iceberg::empty_table::{
     Column, Member as TableMember, Place, create_empty_table, is_member_table,
 };
 use krishiv_platform_catalog::iceberg::error::IcebergError;
+use krishiv_platform_catalog::iceberg::gate::{Object, Verb};
 use krishiv_platform_catalog::iceberg::named::{Named, Occupant, named, refusal, sight};
 use krishiv_platform_catalog::iceberg::routes::IcebergState;
 use krishiv_platform_pipelines::rewrite::TableName;
-use krishiv_platform_pipelines::seams::{Member, SeamFuture, Subject, Tables};
+use krishiv_platform_pipelines::seams::{Member, SeamFuture, Subject, TableRights, Tables};
 use krishiv_platform_store::{Store, TenantTx};
 use krishiv_platform_types::{ApiError, ErrorCode};
 use uuid::Uuid;
@@ -64,6 +65,41 @@ impl CatalogTables {
             .await
             .map_err(refusal)?;
         Ok(!ours)
+    }
+
+    async fn rights_on(
+        &self,
+        tx: &mut TenantTx,
+        caller: &Caller,
+        full_name: &str,
+    ) -> Result<Option<TableRights>, ApiError> {
+        // A name of another form is no table's.
+        let Some(name) = TableName::parse(full_name) else {
+            return Ok(None);
+        };
+        let Some(found) = find(tx, &name).await? else {
+            return Ok(None);
+        };
+        let workspace_id = workspace(tx).await?;
+        let view = sight(&self.state, caller, workspace_id)
+            .await
+            .map_err(refusal)?;
+        let Some(view) = view else {
+            return Ok(None);
+        };
+        Ok(found.seen_table(view.as_ref()).map(|table| {
+            let object = Object::Table {
+                catalog: &found.catalog,
+                schema: &found.schema,
+                table,
+            };
+            TableRights {
+                table_id: table.id,
+                browse: true,
+                select: view.may(Verb::Read, object),
+                manage: view.may(Verb::Manage, object),
+            }
+        }))
     }
 
     async fn made(
@@ -140,13 +176,33 @@ fn full(dataset: &str) -> Result<TableName, ApiError> {
 }
 
 async fn look(tx: &mut TenantTx, dataset: &str) -> Result<Option<Named>, ApiError> {
-    let name = full(dataset)?;
+    find(tx, &full(dataset)?).await
+}
+
+async fn find(tx: &mut TenantTx, name: &TableName) -> Result<Option<Named>, ApiError> {
     named(&mut *tx, [&name.catalog, &name.schema, &name.table])
         .await
         .map_err(|e| refusal(IcebergError::Store(e)))
 }
 
+/// The workspace that `tx` is bound to.
+async fn workspace(tx: &mut TenantTx) -> Result<Uuid, ApiError> {
+    sqlx::query_scalar("SELECT current_setting('krishiv.workspace_id')::uuid")
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(|e| refusal(IcebergError::Store(e)))
+}
+
 impl Tables for CatalogTables {
+    fn rights<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        caller: &'a Caller,
+        full_name: &'a str,
+    ) -> SeamFuture<'a, Option<TableRights>> {
+        Box::pin(self.rights_on(tx, caller, full_name))
+    }
+
     fn taken<'a>(
         &'a self,
         tx: &'a mut TenantTx,

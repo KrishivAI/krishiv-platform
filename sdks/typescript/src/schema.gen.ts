@@ -2947,6 +2947,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/datasets/{full_name}/refreshes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the refreshes of a materialized view or a streaming table of the last 30 days */
+        get: operations["list_dataset_refreshes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/datasets/{full_name}/refreshes/{refresh}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get one refresh of a materialized view or a streaming table */
+        get: operations["get_dataset_refresh"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/datasets/{full_name}/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get how a materialized view or a streaming table stands */
+        get: operations["get_dataset_state"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/datasets/{full_name}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get the daily use of a materialized view or a streaming table */
+        get: operations["get_dataset_usage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/dropped": {
         parameters: {
             query?: never;
@@ -8538,6 +8606,13 @@ export interface components {
         DatasetClass: ("unchanged" | "options_changed" | "format_changed" | "added" | "removed" | "definition_changed" | "key_changed") | string;
         /** @description What a dataset is. */
         DatasetKind: ("materialized_view" | "streaming_table" | "sink" | "temporary_view") | string;
+        /** @description A pipeline as a dataset names it. */
+        DatasetPipeline: {
+            /** @description `pl_…`. */
+            id: string;
+            /** @description Its name. */
+            name: string;
+        };
         /** @description What a run did with one dataset. */
         DatasetRefresh: {
             /** @description When its new content was committed. A stopped run keeps what it committed. */
@@ -8552,6 +8627,78 @@ export interface components {
             reason?: string;
             /** @description `queued`, `running`, `completed`, `failed`, `skipped`, `cancelled` or `not_selected`. More words may come. */
             state: string;
+        };
+        /** @description What one run did with the dataset. */
+        DatasetRefreshEntry: {
+            /** @description When its new content was committed. */
+            committed_at?: string;
+            /** @description When it was over. */
+            ended_at?: string;
+            /** @description Why it failed. */
+            error_class?: string;
+            /** @description The run's id, `plu_…`. */
+            id: string;
+            /** @description How the engine refreshed it, in the engine's words. */
+            method?: string;
+            /** @description When the run was asked for. */
+            queued_at: string;
+            /** @description Why it was refreshed that way, as the engine's code. */
+            reason?: string;
+            /** @description When the refresh began. */
+            started_at?: string;
+            /** @description `queued`, `running`, `completed`, `failed`, `skipped`, `cancelled` or `not_selected`. More words may come. */
+            state: string;
+        };
+        /** @description How a materialized view or a streaming table stands, as the platform last saw it. */
+        DatasetState: {
+            /** @description Whether a refresh has filled it. */
+            filled: boolean;
+            /** @description `catalog.schema.name`, as it was asked for. */
+            full_name: string;
+            /** @description `materialized_view` or `streaming_table`. More words may come. */
+            kind: string;
+            /** @description How that refresh was done, in the engine's words. */
+            last_method?: string;
+            /** @description When its content was last committed. */
+            last_refresh_at?: string;
+            /** @description The pipeline that fills it, for a caller who may read that pipeline. */
+            pipeline?: components["schemas"]["DatasetPipeline"];
+            /** @description Whether a run refreshes it now or is about to. */
+            refreshing: boolean;
+            /** @description When a run last told the platform about it. */
+            seen_at?: string;
+            /**
+             * @description `fresh`, `stale`, `refreshing`, `failed`, `paused`, `not_filled`, `blocked_by_policy`, `loaded` (it reads a
+             *     source whose changes the platform does not see) or `unknown`. More words may come.
+             */
+            state: string;
+        };
+        /** @description The use of a dataset over the last days. */
+        DatasetUsage: {
+            /**
+             * Format: int32
+             * @description How many days were asked for, today included.
+             */
+            days: number;
+            /** @description The days that are known, oldest first. */
+            usage: components["schemas"]["DatasetUsageDay"][];
+        };
+        /** @description One day of use. A day without an entry is one the platform knows nothing of. */
+        DatasetUsageDay: {
+            /** @description The day in UTC, `YYYY-MM-DD`. */
+            day: string;
+            /** @description When it was last read that day. */
+            last_read_at?: string;
+            /**
+             * Format: int64
+             * @description How many queries read it, its own refreshes left out. Absent when it is not known, which is not zero.
+             */
+            reads?: number;
+            /**
+             * Format: int64
+             * @description The processor time of its refreshes, in milliseconds. Absent when it is not known.
+             */
+            refresh_compute_ms?: number;
         };
         /**
          * @description `POST /api/v1/org/people/{person}:deactivate`; the body is optional (no `Content-Type` and no content: no
@@ -11452,8 +11599,8 @@ export interface components {
              */
             version?: number;
             /**
-             * @description What a run that waits is waiting for: `previous_run`, `compute_unreachable` or `deploying`. More words may
-             *     come.
+             * @description What a run that waits is waiting for: `previous_run`, `compute_unreachable`, `deploying` or
+             *     `dataset_held`. More words may come.
              */
             wait_reason?: string;
         };
@@ -24525,6 +24672,173 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DashboardRun"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_dataset_refreshes: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order queued_at, newest first, id. */
+                page_token?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                full_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of refreshes. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The items, in the list's stated total order. */
+                        items: components["schemas"]["DatasetRefreshEntry"][];
+                        /** @description The token for the next page; absent on the last. */
+                        next_page_token?: components["schemas"]["PageToken"];
+                    };
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_dataset_refresh: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                full_name: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                refresh: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The refresh. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatasetRefreshEntry"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_dataset_state: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                full_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description How it stands. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatasetState"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_dataset_usage: {
+        parameters: {
+            query?: {
+                /** @description integer */
+                days?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                full_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The days that are known. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatasetUsage"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */

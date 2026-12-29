@@ -20,7 +20,8 @@ use krishiv_platform_catalog::iceberg::gate::{
 use krishiv_platform_catalog::iceberg::routes::IcebergState;
 use krishiv_platform_catalog::iceberg::store::{self, TableRow};
 use krishiv_platform_pipelines::seams::{
-    DatasetClass, DatasetColumn, DatasetKind, DryRun, Member, Source, Sources, Subject, Tables,
+    DatasetClass, DatasetColumn, DatasetKind, DryRun, Member, Source, Sources, Subject,
+    TableRights, Tables,
 };
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_testkit::TestDb;
@@ -44,6 +45,7 @@ struct Rights {
     read: bool,
     write: bool,
     create: bool,
+    manage: bool,
 }
 
 const ALL: Rights = Rights {
@@ -51,6 +53,7 @@ const ALL: Rights = Rights {
     read: true,
     write: true,
     create: true,
+    manage: true,
 };
 
 impl View for Rights {
@@ -62,6 +65,7 @@ impl View for Rights {
             Verb::Read => self.read,
             Verb::Write => self.write,
             Verb::Create(Kind::Table) => self.create,
+            Verb::Manage => self.manage,
             _ => true,
         }
     }
@@ -367,6 +371,17 @@ impl World {
     }
 }
 
+impl World {
+    async fn rights(
+        &self,
+        caller: &Caller,
+        name: &str,
+    ) -> Result<Option<TableRights>, Box<dyn Error>> {
+        let mut tx = self.tx().await?;
+        Ok(self.tables.rights(&mut tx, caller, name).await?)
+    }
+}
+
 fn dataset(name: &str, reads: &[&str]) -> Member {
     Member {
         name: name.to_owned(),
@@ -663,6 +678,64 @@ async fn only_tables_that_the_caller_sees_are_visible() -> TestResult {
         principal_id: Uuid::new_v4(),
     };
     assert!(world.visible(&stranger, &names).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_rights_on_a_table_are_the_callers_own() -> TestResult {
+    let world = World::new().await?;
+    let table_id = world.table("main.sales.out", Uuid::new_v4()).await?;
+    let me = world.caller.principal_id;
+    let cases = [(true, true), (true, false), (false, true), (false, false)];
+    for (read, manage) in cases {
+        world.rules.set(
+            me,
+            Rights {
+                read,
+                manage,
+                ..ALL
+            },
+        )?;
+        assert_eq!(
+            world.rights(&world.caller, "main.sales.out").await?,
+            Some(TableRights {
+                table_id,
+                browse: true,
+                select: read,
+                manage,
+            })
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_hidden_table_answers_as_a_missing_one() -> TestResult {
+    let world = World::new().await?;
+    let id = world.table("main.sales.out", Uuid::new_v4()).await?;
+    world.view("v").await?;
+    let missing = [
+        "main.sales.free",
+        "main.none.out",
+        "none.sales.out",
+        "main.sales.v",
+        "out",
+        "",
+    ];
+    for name in missing {
+        assert_eq!(world.rights(&world.caller, name).await?, None, "{name}");
+    }
+    let stranger = Caller {
+        org_id: world.subject.org_id,
+        principal_id: Uuid::new_v4(),
+    };
+    assert_eq!(world.rights(&stranger, "main.sales.out").await?, None);
+    let me = world.caller.principal_id;
+    world.rules.set(me, Rights { sees: false, ..ALL })?;
+    assert_eq!(world.rights(&world.caller, "main.sales.out").await?, None);
+    world.rules.set(me, ALL)?;
+    world.drop_table(id).await?;
+    assert_eq!(world.rights(&world.caller, "main.sales.out").await?, None);
     Ok(())
 }
 
