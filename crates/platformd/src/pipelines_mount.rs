@@ -117,7 +117,7 @@ pub(crate) async fn sweep_deploys(pipelines: Pipelines, stop: impl Future<Output
 }
 
 /// What the event triggers may follow. It reads jobs as the job routes do; it counts and runs nothing.
-fn followed(store: &Store) -> Followed {
+pub(crate) fn followed(store: &Store) -> Followed {
     let jobs = Jobs::new(
         store.clone(),
         Arc::new(RoleCheck::new(store.clone())),
