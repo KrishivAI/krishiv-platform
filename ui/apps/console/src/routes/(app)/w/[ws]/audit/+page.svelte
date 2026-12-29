@@ -8,11 +8,11 @@
   import { membersQuery } from "#lib/access/members.ts";
   import { workspacePage, workspaceRecord } from "#lib/audit/queries.ts";
   import Trail from "#lib/audit/Trail.svelte";
+  import PairHead from "#lib/frame/PairHead.svelte";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/audit.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import { capabilitiesQuery, meQuery } from "#lib/session.ts";
-  import PageHead from "#lib/ui/PageHead.svelte";
 
   const ws = $derived(page.params.ws ?? "");
   const me = createQuery(() => meQuery());
@@ -35,7 +35,7 @@
 <svelte:head><title>{m.title()} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 
 <div class="k-page">
-  <PageHead title={m.title()} lead={m.intro()} help={m.help()} />
+  <PairHead page="audit" side="workspace" title={m.title()} lead={m.intro()} help={m.help()} />
   {#key ws}
     <Trail
       scope={ws}

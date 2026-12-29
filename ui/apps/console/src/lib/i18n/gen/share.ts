@@ -98,10 +98,15 @@ export const listNoneOfKindBody = (): string => msg("share", "listNoneOfKindBody
 export const listNoneSoFar = (): string => msg("share", "listNoneSoFar", "Nothing found so far");
 export const listNoneSoFarBody = (): string => msg("share", "listNoneSoFarBody", "There is more to look through.");
 export const requests = (): string => msg("share", "requests", "Access requests");
-export const levelNone = (): string => msg("share", "levelNone", "No level");
+export const levelNone = (): string => msg("share", "levelNone", "Custom");
 export const verbs = (values: { verbs: string | number }): string => msg("share", "verbs", "holds: {verbs}", values);
 export const resultsNone = (): string => msg("share", "resultsNone", "No shared results");
 export const resultsNoneWithMe = (): string => msg("share", "resultsNoneWithMe", "Results that people share with you are listed here until they end.");
 export const resultsNoneByMe = (): string => msg("share", "resultsNoneByMe", "To share the rows of a query, run it in SQL and choose Share results.");
 export const resultsFailed = (): string => msg("share", "resultsFailed", "The shared results could not be loaded");
 export const resultsMore = (): string => msg("share", "resultsMore", "Show more results");
+export const accessTitle = (): string => msg("share", "accessTitle", "Access");
+export const accessOf = (values: { name: string | number }): string => msg("share", "accessOf", "Access to {name}", values);
+export const manageFailed = (): string => msg("share", "manageFailed", "Whether you can change the access is not known: the check failed. The access is shown read-only.");
+export const manageRetry = (): string => msg("share", "manageRetry", "Check again");
+export const single = (): string => msg("share", "single", "Permissions one by one");

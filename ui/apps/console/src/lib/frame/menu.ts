@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The menus of the frame: the workspace menu in its groups' order, each entry shown only when the capability report
-// names it (hidden means absent, X8), paths under `/w/{ws}`; the Admin area's menu, shown whole, as only an organization
-// administrator gets that area (`routes/(app)/org/+layout.svelte`), paths under `/org` (its entries are in `admin.ts`).
+// names it (hidden means absent, X8), paths under `/w/{ws}`; its "Admin" entry leads to the Admin area, whose menu is in
+// `admin-area.ts`. The pages of the organization, paths under `/org`, have their entries in `admin.ts`.
 import { TABLE_LOADS_SERVED } from "#lib/catalog/served.ts";
 import { frameKeys as keys } from "#lib/frame-query.ts";
 import { ACCESS_REQUESTS_SERVED } from "#lib/requests/served.ts";
@@ -12,18 +12,19 @@ import type { IconName } from "#lib/ui/icons.ts";
 export type Command = { id: string; label: string; /** Said beside the label. */ kind?: string; run: () => void };
 
 /** Where a frame is: one workspace, the Admin area of the organization (`/org`) or the person's own pages (`/me`). */
-export type Area =
-  | { kind: "workspace"; ws: string }
-  | { kind: "org"; menu: readonly MenuEntry[]; label: (id: string) => string }
-  | { kind: "me" };
+export type Area = { kind: "workspace"; ws: string } | { kind: "org" } | { kind: "me" };
 
 /** The menu's groups; `home`, `work` and `admin` have no heading. */
-export type Group = "home" | "explore" | "build" | "operate" | "manage" | "work" | "admin";
+export type Group = "home" | "explore" | "build" | "operate" | "manage" | "people" | "work" | "admin";
 
-/** A page of an entry that has several (its tabs); `id` is the capability report's. */
-export type MenuPage = { id: string; path: string };
+/** A page of an entry that has several (its tabs); `id` is the capability report's. `icon`: its own in the palette. */
+export type MenuPage = { id: string; path: string; icon?: IconName };
 
-/** `pages`: the tabs of an entry that has several; `under`: other addresses the entry stands for. */
+/**
+ * `pages`: the tabs of an entry that has several; `under`: other addresses the entry stands for. `root`: what `path` is
+ * under when that is not the area's own (the Admin area holds pages of the workspace and of the organization); `also`:
+ * other pages the entry stands for, each with its whole path.
+ */
 export type MenuEntry = {
   id: string;
   icon: IconName;
@@ -31,6 +32,8 @@ export type MenuEntry = {
   group: Group;
   pages?: readonly MenuPage[];
   under?: readonly string[];
+  root?: string;
+  also?: readonly string[];
 };
 
 export const WORKSPACE_MENU: readonly MenuEntry[] = [
@@ -53,19 +56,29 @@ export const WORKSPACE_MENU: readonly MenuEntry[] = [
     ],
   },
   { id: "computes", icon: "cpu", path: "/computes", group: "operate" },
+  // Before Admin, whose pages share the address `/access`: what waits for a person's answer is not an Admin page.
   {
-    id: "access",
+    id: "requests",
+    icon: "bell",
+    path: "/access?tab=requests",
+    group: "manage",
+    pages: [
+      { id: "requests", path: "/access?tab=requests" },
+      { id: "approvals", path: "/approvals" },
+    ],
+  },
+  {
+    id: "admin",
     icon: "shield",
     path: "/access",
     group: "manage",
     pages: [
-      { id: "access", path: "/access" },
-      { id: "approvals", path: "/approvals" },
+      { id: "access", path: "/access", icon: "shield" },
+      { id: "usage", path: "/usage", icon: "usage" },
+      { id: "audit", path: "/audit", icon: "audit" },
+      { id: "settings", path: "/settings", icon: "sliders" },
     ],
   },
-  { id: "usage", icon: "usage", path: "/usage", group: "manage" },
-  { id: "audit", icon: "audit", path: "/audit", group: "manage" },
-  { id: "settings", icon: "sliders", path: "/settings", group: "manage" },
 ];
 
 /**
@@ -116,30 +129,34 @@ export function newKinds(create: readonly string[] | undefined): string[] {
 }
 
 /**
- * The access requests, for a person who may not open the rest of Access: whoever manages one object answers its
- * requests, and whoever asked reads the answer there.
+ * The entries of a workspace's menu for the pages the capability report names; without a report every entry, and with
+ * one that names nothing (not read yet) none. Everybody gets the access requests: whoever manages one object answers
+ * its requests, and whoever asked reads the answer there. `org`: the person administers the organization, whose pages
+ * are in this workspace's Admin area; the entry then leads there also without a workspace page of that area.
  */
-const REQUESTS_PAGE: MenuPage = { id: "requests", path: "/access?tab=requests" };
-
-/**
- * The workspace menu for a capability report's pages; `undefined` is a server without the report: every page of this
- * build. An entry with several pages shows while one of them does, and opens the first.
- */
-export function shownMenu(ids: readonly string[] | undefined, requests: boolean = ACCESS_REQUESTS_SERVED): MenuEntry[] {
-  const may = (id: string) => WORKSPACE_PAGES.has(id) && (ids?.includes(id) ?? true);
-  // A report without any page is one that is not read yet.
-  const requestsOnly = requests && ids !== undefined && ids.length > 0 && !may("access");
+export function shownMenu(
+  ids: readonly string[] | undefined,
+  requests: boolean = ACCESS_REQUESTS_SERVED,
+  org = false,
+): MenuEntry[] {
+  if (ids?.length === 0) return [];
+  const may = (id: string) => (id === "requests" ? requests : WORKSPACE_PAGES.has(id) && (ids?.includes(id) ?? true));
   return WORKSPACE_MENU.flatMap((e) => {
     if (!e.pages) return may(e.id) ? [e] : [];
     const pages = e.pages.filter((p) => may(p.id));
-    if (e.id === "access" && requestsOnly) pages.unshift(REQUESTS_PAGE);
-    return pages[0] ? [{ ...e, path: pages[0].path, pages }] : [];
+    if (pages[0]) return [{ ...e, path: pages[0].path, pages }];
+    return e.id === "admin" && org ? [{ id: e.id, icon: e.icon, path: "/people", group: e.group, root: "/org" }] : [];
   });
 }
 
-/** Every page as an entry of its own, for the palette: a person looks for "Alerts", not for the entry it is under. */
+/**
+ * Every page as an entry of its own, for the palette: a person looks for "Alerts", not for the entry it is under. An
+ * entry with a root of its own is left out, as the palette opens the pages of one workspace.
+ */
 export function flatPages(entries: readonly MenuEntry[]): MenuEntry[] {
-  return entries.flatMap((e) => e.pages?.map((p) => ({ id: p.id, icon: e.icon, path: p.path, group: e.group })) ?? [e]);
+  return entries
+    .filter((e) => e.root === undefined)
+    .flatMap((e) => e.pages?.map((p) => ({ id: p.id, icon: p.icon ?? e.icon, path: p.path, group: e.group })) ?? [e]);
 }
 
 /** The `/me` menu: what a person has of their own. */
@@ -161,14 +178,25 @@ export function workspaceBase(ws: string): string {
 
 /**
  * The entry of `entries` a path is under (`/w/acme/sql/x` under `/w/acme` -> sql), for `aria-current`; the base
- * itself is the entry whose path is empty, if there is one.
+ * itself is the entry whose path is empty, if there is one. Two entries can stand on one page, apart by the query
+ * (`/access?tab=requests`, then `/access`): the one with a query comes first in the menu and is current where `search`
+ * has it, or where no other entry has the page. Admin's entries: `adminCurrent` (`admin-area.ts`).
  */
-export function currentEntry(pathname: string, base: string, entries: readonly MenuEntry[]): string | undefined {
-  if (pathname !== base && !pathname.startsWith(`${base}/`)) return undefined;
+export function currentEntry(
+  pathname: string,
+  base: string,
+  entries: readonly MenuEntry[],
+  search = "",
+): string | undefined {
+  if (!pathname.startsWith(base)) return undefined;
   const rest = pathname.slice(base.length);
   if (rest === "" || rest === "/") return entries.find((e) => e.path === "")?.id;
-  const at = (p: string) => p !== "" && (rest === p || rest.startsWith(`${p}/`));
-  return entries.find((e) =>
-    [e.path, ...(e.pages ?? []).map((p) => p.path), ...(e.under ?? [])].some((p) => at(p.split("?", 1)[0] ?? p)),
-  )?.id;
+  const hit = (asked: boolean) =>
+    entries.find((e) =>
+      [e.path, ...(e.pages ?? []).map((p) => p.path), ...(e.under ?? [])].some((p) => {
+        const [at, query] = p.split("?");
+        return at && (rest === at || rest.startsWith(`${at}/`)) && (!asked || !query || search.includes(query));
+      }),
+    )?.id;
+  return hit(true) ?? hit(false);
 }

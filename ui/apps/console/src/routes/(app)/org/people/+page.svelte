@@ -445,7 +445,9 @@
                           {m.youAfterName()}
                         </span>{/if}
                     </span>
-                    <span class="p-email">{p.email}</span>
+                    <span class="p-email">
+                      {#each p.email.split(/(?=@)/) as part, i (i)}<wbr />{part}{/each}
+                    </span>
                   </span>
                 </td>
                 <td class="state">

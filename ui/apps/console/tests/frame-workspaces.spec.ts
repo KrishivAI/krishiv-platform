@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The frame: the menu, the workspace / opens, and a workspace that cannot be opened.
+import { ACCESS_REQUESTS_SERVED } from "../src/lib/requests/served.ts";
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { ME, nextPoll, type Overrides, PEOPLE, runningClock, stubApi, TEAMS, WORKSPACE, WORKSPACES } from "./stubs";
 import { fitsEverywhere } from "./widths";
@@ -18,8 +19,8 @@ test("the menu shows only what the capability report names and this build has a 
     "Files",
     "Activity",
     "Computes",
-    "Access",
-    "Settings",
+    ...(ACCESS_REQUESTS_SERVED ? ["Requests"] : []),
+    "Admin",
   ]);
   await expect(nav.getByRole("link", { name: "Home" })).toHaveAttribute("aria-current", "page");
   // The top bar cuts a long name; its title holds the whole one.

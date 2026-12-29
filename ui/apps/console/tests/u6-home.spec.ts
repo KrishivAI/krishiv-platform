@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The page gates of a workspace's home and first-run pages: see `page-gates.ts`.
+import { ACCESS_REQUESTS_SERVED } from "../src/lib/requests/served.ts";
 import { ONBOARDING_SERVED } from "../src/lib/onboarding-served";
 import { CAPABILITIES, onboarding } from "./stubs";
 import { pageGates } from "./page-gates";
 
 pageGates([
-  { path: "/w/acme", ready: "Good afternoon, Asha", controls: 20 },
+  { path: "/w/acme", ready: "Good afternoon, Asha", controls: ACCESS_REQUESTS_SERVED ? 20 : 19 },
   // First run: three steps left, each with its name as a button, the first one open with the MCP commands; help and a menu in the head.
   ...(ONBOARDING_SERVED
     ? [

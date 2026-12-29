@@ -2422,8 +2422,9 @@ export const COMPARE_PAGE = {
   },
 } satisfies Overrides;
 
-const FRAME_READS = ["/api/v1/me", "/api/v1/org/workspaces", "/api/v1/version"];
-/** The Admin area's frame also reads the organization, for its name. */
+const FRAME_READS = ["/api/v1/me", "/api/v1/org/workspaces"];
+/** The Admin area's frame also reads the organization, for its name. With one workspace the header names none, so
+ * it may never ask. */
 const ADMIN_READ = "/api/v1/org";
 /** A workspace page's frame also reads the capabilities and the compute picker's list (`?usable=1`). */
 const WORKSPACE_READS = [
@@ -2451,6 +2452,9 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
   let open = 0;
   let quietSince = Date.now();
   const answered = new Set<string>();
+  const listed = overrides["GET /api/v1/org/workspaces"] ?? overrides["/api/v1/org/workspaces"];
+  const listedJson = (Array.isArray(listed) ? listed[0] : listed)?.json as { items?: unknown[] } | undefined;
+  const oneWorkspace = listedJson?.items?.length === 1;
   const waiters: (() => void)[] = [];
   const decisions: Decisions = new Map();
   /** How many calls each override has answered. Set before the routes: a page already open can call at once. */
@@ -2460,7 +2464,7 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
   const ready = () =>
     FRAME_READS.every((p) => answered.has(p)) &&
     (!onWorkspacePage() || WORKSPACE_READS.every((p) => answered.has(p))) &&
-    (!onAdminPage() || answered.has(ADMIN_READ));
+    (!onAdminPage() || oneWorkspace || answered.has(ADMIN_READ));
   const answer = (url: URL) => {
     answered.add(url.pathname);
     if (url.searchParams.get("usable") === "1") answered.add(PICKER_READ);

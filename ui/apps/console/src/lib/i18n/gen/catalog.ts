@@ -16,9 +16,7 @@ export const tabDetails = (): string => msg("catalog", "tabDetails", "Details");
 export const tabHistory = (): string => msg("catalog", "tabHistory", "History");
 export const tabLineage = (): string => msg("catalog", "tabLineage", "Lineage");
 export const tabBranches = (): string => msg("catalog", "tabBranches", "Branches");
-export const tabGrants = (): string => msg("catalog", "tabGrants", "Permissions");
-export const grantsManageFailed = (): string => msg("catalog", "grantsManageFailed", "Whether you can change these grants is not known: the check failed. The grants are shown read-only.");
-export const grantsManageRetry = (): string => msg("catalog", "grantsManageRetry", "Check again");
+export const tabGrants = (): string => msg("catalog", "tabGrants", "Access");
 export const deletedTitle = (): string => msg("catalog", "deletedTitle", "Recently deleted");
 export const newTableTitle = (): string => msg("catalog", "newTableTitle", "Load data");
 export const deletedIntro = (values: { days: string | number }): string => msg("catalog", "deletedIntro", "Dropped objects stay here for {days} days.", values);
@@ -175,3 +173,5 @@ export const connectedSchema = (): string => msg("catalog", "connectedSchema", "
 export const connectedChange = (): string => msg("catalog", "connectedChange", "Last change");
 export const connectedAccess = (): string => msg("catalog", "connectedAccess", "Who has access");
 export const sampleFirst = (values: { count: number }): string => msg("catalog", "sampleFirst", "First {count} rows", values);
+export const openTags = (): string => msg("catalog", "openTags", "Tags");
+export const openSecrets = (): string => msg("catalog", "openSecrets", "Secrets");

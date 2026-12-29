@@ -87,7 +87,7 @@
 
 <svelte:head><title>{m.title()} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 <div class="k-page">
-  <AreaHead {ws} entry="access" current="approvals" title={m.title()} lead={m.intro()} help={m.rules()} />
+  <AreaHead {ws} entry="requests" current="approvals" title={m.title()} lead={m.intro()} help={m.rules()} />
 
   <div class="p-filters">
     <div class="p-chips" role="group" aria-label={m.filterLabel()}>

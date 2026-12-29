@@ -30,7 +30,7 @@ test("the list shows each person's state as a word, their teams, workspaces and 
 }) => {
   await open(page);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("People");
-  await expect(page.getByText("4 people in the organization.")).toBeVisible();
+  await expect(page.getByText("4 people.")).toBeVisible();
   const rows = page.getByRole("region", { name: "People" }).getByRole("row");
   await expect(rows).toHaveCount(5);
   await expect(rows.nth(1).getByRole("cell")).toHaveText([
