@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
-import { catalogPath, graphOf, membersOf } from "./graph.ts";
+import { catalogPath, deployedMembers, graphOf, memberNamed, membersOf } from "./graph.ts";
 import type { PipelinePlan, PlannedDataset } from "./model.ts";
 
 const dataset = (name: string, reads: string[] = [], over: Partial<PlannedDataset> = {}): PlannedDataset => ({
@@ -45,7 +45,9 @@ describe("what reads what", () => {
   });
 
   it("draws a line from what is read to its reader", () => {
-    const { nodes, edges } = graphOf(membersOf(plan(dataset("a.b.c", ["a.b.d"]))), (x) => (x.dataset ? "in" : "out"));
+    const { nodes, edges } = graphOf(membersOf(plan(dataset("a.b.c", ["a.b.d"]))), (x) => ({
+      under: x.dataset ? "in" : "out",
+    }));
     expect(nodes).toEqual([
       { id: "a.b.c", title: "c", under: "in" },
       { id: "a.b.d", title: "d", under: "out" },
@@ -56,7 +58,7 @@ describe("what reads what", () => {
 
 describe("the catalog address", () => {
   const path = (name: string, over?: Partial<PlannedDataset>) =>
-    catalogPath({ name, title: name, reads: [], readBy: [], dataset: over && dataset(name, [], over) });
+    catalogPath({ name, dataset: over && dataset(name, [], over) });
 
   it("is there for a table that exists", () => {
     expect(path("main.sales.`a/b`")).toBe("main/sales/a%2Fb");
@@ -69,5 +71,28 @@ describe("the catalog address", () => {
     expect(path("main.sales.orders", { kind: "sink" })).toBeUndefined();
     expect(path("orders", { kind: "temporary_view" })).toBeUndefined();
     expect(path("sales.orders")).toBeUndefined();
+  });
+});
+
+describe("the deployed graph", () => {
+  const members = deployedMembers({
+    version: 7,
+    hidden: false,
+    datasets: [
+      { name: "main.s.by_day", kind: "materialized_view", reads: [{ name: "main.s.raw", dataset: true }] },
+      { name: "main.s.raw", kind: "streaming_table", reads: [{ name: "main.in.orders", dataset: false }] },
+    ],
+  });
+  it("links what the server serves, tables from outside included", () => {
+    expect(memberNamed(members, "main.s.raw")).toMatchObject({
+      reads: ["main.in.orders"],
+      readBy: ["main.s.by_day"],
+      dataset: { kind: "streaming_table" },
+    });
+    expect(memberNamed(members, "main.in.orders")?.dataset).toBeUndefined();
+  });
+  it("finds a dataset whatever the case of its name", () => {
+    expect(memberNamed(members, "MAIN.S.Raw")?.name).toBe("main.s.raw");
+    expect(memberNamed(members, "main.s.gone")).toBeUndefined();
   });
 });

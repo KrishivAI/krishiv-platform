@@ -7,7 +7,7 @@ import { msg, plural, register } from "../runtime.svelte";
 register("quotas", { "en-XA": () => import("./quotas.en-XA.json") });
 
 export const title = (): string => msg("quotas", "title", "Quotas");
-export const lead = (): string => msg("quotas", "lead", "Limits over every workspace of the organization.");
+export const lead = (): string => msg("quotas", "lead", "Limits on total use.");
 export const help = (): string => msg("quotas", "help", "Only an organization admin can change them. Where your plan sets the quotas, they cannot be changed here.");
 export const formLabel = (): string => msg("quotas", "formLabel", "Organization quotas");
 export const compute = (): string => msg("quotas", "compute", "Compute");

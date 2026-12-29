@@ -2,6 +2,8 @@
 // Copyright 2026 Krishiv AI
 // The pipeline reads and writes. Keys start with `["w", ws, "pipelines"]`, so a write reloads what it changed.
 import type { components } from "#lib/api/schema.gen.ts";
+import { LIVE_POLL_MS } from "#lib/queries/live.ts";
+import { going } from "./runs.ts";
 import { api, body, ifMatch } from "#lib/api/client.ts";
 import type { Pipeline, PipelineFile, PipelinePlan, PipelineVersion } from "./model.ts";
 
@@ -157,3 +159,110 @@ export const resumeDeploy = async (
       headers,
     }),
   );
+
+export const runsQuery = (ws: string, pipeline: string) => ({
+  queryKey: [...pipelinesKey(ws), pipeline, "runs"] as const,
+  queryFn: async ({ pageParam }: { pageParam: string | undefined }) =>
+    body(
+      await api.GET("/api/v1/w/{ws}/pipelines/{pipeline}/updates", {
+        params: {
+          path: { ws, pipeline },
+          query: { page_size: 50, ...(pageParam ? { page_token: pageParam } : {}) },
+        },
+      }),
+    ),
+  initialPageParam: undefined as string | undefined,
+  getNextPageParam: (last: { next_page_token?: string | null }) => last.next_page_token ?? undefined,
+});
+
+/** The runs, read again while one that is shown is under way. Each reader of them polls alike. */
+export const liveRunsQuery = (ws: string, pipeline: string) => ({
+  ...runsQuery(ws, pipeline),
+  refetchInterval: (q: { state: { data?: { pages: { items: Schemas["PipelineRun"][] }[] } } }) =>
+    q.state.data?.pages.some((p) => p.items.some(going)) ? LIVE_POLL_MS : (false as const),
+});
+
+export const runQuery = (ws: string, pipeline: string, update: string) => ({
+  queryKey: [...pipelinesKey(ws), pipeline, "run", update] as const,
+  queryFn: async (): Promise<Schemas["PipelineRun"]> =>
+    body(
+      await api.GET("/api/v1/w/{ws}/pipelines/{pipeline}/updates/{update}", {
+        params: { path: { ws, pipeline, update } },
+      }),
+    ),
+});
+
+/** Asks for a run. One asked for while another waits joins the waiting one, and the answer is that one. */
+export const runPipeline = async (
+  ws: string,
+  pipeline: string,
+  request: Schemas["RunPipeline"],
+  headers: Record<string, string>,
+): Promise<Schemas["PipelineRun"]> =>
+  body(
+    await api.POST("/api/v1/w/{ws}/pipelines/{pipeline}:run", {
+      params: { path: { ws, pipeline } },
+      body: request,
+      headers,
+    }),
+  );
+
+/** Cancels the run that waits and asks the one at work to stop after the dataset it is at. */
+export const stopPipeline = async (
+  ws: string,
+  pipeline: string,
+  headers: Record<string, string>,
+): Promise<Schemas["StoppedRuns"]> =>
+  body(await api.POST("/api/v1/w/{ws}/pipelines/{pipeline}:stop", { params: { path: { ws, pipeline } }, headers }));
+
+/** The datasets of the version that is deployed. A pipeline that was never deployed has none, and the answer is 409. */
+export const graphQuery = (ws: string, pipeline: string) => ({
+  queryKey: [...pipelinesKey(ws), pipeline, "graph"] as const,
+  queryFn: async (): Promise<Schemas["PipelineGraph"]> =>
+    body(await api.GET("/api/v1/w/{ws}/pipelines/{pipeline}/graph", { params: { path: { ws, pipeline } } })),
+});
+
+/** What happened in the runs of the last 30 days, newest first, a page at a time. */
+export const eventsQuery = (ws: string, pipeline: string) => ({
+  queryKey: [...pipelinesKey(ws), pipeline, "events"] as const,
+  queryFn: async ({ pageParam }: { pageParam: string | undefined }) =>
+    body(
+      await api.GET("/api/v1/w/{ws}/pipelines/{pipeline}/events", {
+        params: { path: { ws, pipeline }, query: { page_size: 200, ...(pageParam ? { page_token: pageParam } : {}) } },
+      }),
+    ),
+  initialPageParam: undefined as string | undefined,
+  getNextPageParam: (last: { next_page_token?: string | null }) => last.next_page_token ?? undefined,
+});
+
+/** What starts the pipeline besides a person. */
+export const triggersQuery = (ws: string, pipeline: string) => ({
+  queryKey: [...pipelinesKey(ws), pipeline, "triggers"] as const,
+  queryFn: async (): Promise<Schemas["PipelineTriggers"]> =>
+    body(await api.GET("/api/v1/w/{ws}/pipelines/{pipeline}/triggers", { params: { path: { ws, pipeline } } })),
+});
+
+/** Replaces every trigger of the pipeline. */
+export const setTriggers = async (
+  ws: string,
+  pipeline: string,
+  triggers: Schemas["PipelineTrigger"][],
+): Promise<Schemas["PipelineTriggers"]> =>
+  body(
+    await api.PUT("/api/v1/w/{ws}/pipelines/{pipeline}/triggers", {
+      params: { path: { ws, pipeline } },
+      body: { triggers },
+    }),
+  );
+
+/** Starts no run until it is resumed. The run that waits is cancelled, the one at work goes on to its end. */
+export const pausePipeline = async (ws: string, pipeline: string, headers: Record<string, string>): Promise<Pipeline> =>
+  body(await api.POST("/api/v1/w/{ws}/pipelines/{pipeline}:pause", { params: { path: { ws, pipeline } }, headers }));
+
+/** Lets triggers and people start runs again. It starts none itself. */
+export const resumePipeline = async (
+  ws: string,
+  pipeline: string,
+  headers: Record<string, string>,
+): Promise<Pipeline> =>
+  body(await api.POST("/api/v1/w/{ws}/pipelines/{pipeline}:resume", { params: { path: { ws, pipeline } }, headers }));

@@ -34,7 +34,7 @@ async function choose(page: Page, team: string, item: string) {
 test("the list shows each team's members, workspace roles and when it was made, by name", async ({ page }) => {
   await open(page, "/org/teams");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Teams");
-  await expect(page.getByText("4 teams in the organization.")).toBeVisible();
+  await expect(page.getByText("4 teams.")).toBeVisible();
   const rows = page.getByRole("region", { name: "Teams" }).getByRole("row");
   await expect(rows).toHaveCount(5);
   await expect(rows.nth(1).getByRole("cell")).toHaveText(["analytics", "2", "acme: Viewer", "Oct 1, 2026"]);

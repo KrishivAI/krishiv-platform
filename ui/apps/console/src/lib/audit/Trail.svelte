@@ -110,8 +110,7 @@
     enabled: wanted !== "" && settled && !listed,
   }));
   const opened = $derived(wanted ? (listed ?? one.data) : undefined);
-
-  // The record's dialog loads when one is first opened, and stays: it closes itself when the address drops the record.
+  /** The record's dialog is loaded with the first record opened, and stays for its closing. */
   const recordDetail = () => import("./Record.svelte");
   let openedOne = $state(false);
   $effect(() => {
