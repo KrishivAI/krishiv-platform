@@ -216,6 +216,8 @@ struct Running {
     work: Work,
     owner: Router,
     pipelines: Pipelines,
+    /// The outbox's relay, once an event needed one.
+    relay: tokio::sync::Mutex<Option<krishiv_platform_store::outbox::relay::Relay>>,
 }
 
 impl Running {
@@ -234,6 +236,7 @@ impl Running {
             work,
             owner,
             pipelines,
+            relay: tokio::sync::Mutex::new(None),
         })
     }
 
@@ -395,6 +398,9 @@ const CANCELLED: Progress = Progress::Over {
     end: RunEnd::Cancelled,
     class: None,
 };
+
+#[path = "runs/events.rs"]
+mod events;
 
 #[tokio::test]
 async fn a_run_goes_to_its_end_and_its_commit_is_in_the_lineage_once() -> Fallible {

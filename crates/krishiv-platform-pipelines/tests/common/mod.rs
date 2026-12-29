@@ -12,9 +12,10 @@ use krishiv_platform_api::access::{AccessCheck, CheckFuture, HoldsCheck, HoldsFu
 use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::lineage::LineageSink;
+use krishiv_platform_api::volumes::VolumeReader;
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
 use krishiv_platform_pipelines::seams::{
-    Calendar, Engine, Queue, Runs, SeamFuture, Sources, Storage, Tables,
+    Calendar, Engine, Queue, Runs, SeamFuture, Sources, Storage, Tables, Watch,
 };
 use krishiv_platform_pipelines::storage::StorageUri;
 use krishiv_platform_pipelines::{Pipelines, entries, mount};
@@ -196,6 +197,7 @@ pub(crate) struct Setup {
     pub(crate) deploys: Option<Deploys>,
     pub(crate) runs: Option<Working>,
     pub(crate) calendar: Option<Arc<dyn Calendar>>,
+    pub(crate) events: Option<(Arc<dyn Watch>, Arc<dyn VolumeReader>)>,
 }
 
 impl Default for Setup {
@@ -208,6 +210,7 @@ impl Default for Setup {
             deploys: None,
             runs: None,
             calendar: None,
+            events: None,
         }
     }
 }
@@ -232,6 +235,9 @@ pub(crate) fn pipelines(db: &TestDb, setup: &Setup) -> Pipelines {
     }
     if let Some(calendar) = &setup.calendar {
         pipelines = pipelines.with_calendar(calendar.clone());
+    }
+    if let Some((watch, volumes)) = &setup.events {
+        pipelines = pipelines.with_events(watch.clone(), volumes.clone());
     }
     pipelines
 }
