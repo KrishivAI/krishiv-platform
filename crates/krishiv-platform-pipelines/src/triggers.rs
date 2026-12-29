@@ -16,15 +16,18 @@ use krishiv_platform_api::audited::{Attempt, Changed, record_for};
 use krishiv_platform_api::idempotency::{self, StoredAnswer};
 use krishiv_platform_api::{Caller, HttpError, store_error, time_text};
 use krishiv_platform_store::TenantTx;
+use krishiv_platform_store::outbox::start_position;
 use krishiv_platform_store::records::audit::{Object, RecordTable};
 use krishiv_platform_store::restore;
 use krishiv_platform_types::{ApiError, ErrorCode, PipelineId, PipelineUpdateId, PlatformId as _};
 use sqlx::{Row as _, types::Json};
 use uuid::Uuid;
 
+use crate::feed::volume_ref;
 use crate::{
     api::{PipelineTrigger, PipelineTriggerState, PipelineTriggers, SetPipelineTriggers},
     checks::{bad_field, internal, object_body, principal, sql_error},
+    feed::{Watched, answered, due_condition, hear},
     pause::may_start,
     pipelines::{Pipelines, Row, Target, Which, denied, find, not_by_project},
     record::By,
@@ -35,6 +38,16 @@ use crate::{
 };
 
 /// The most triggers that one pipeline has.
+/// A stored event trigger: its id, spec and what it watches.
+type EventRow = (
+    Uuid,
+    Json<PipelineTrigger>,
+    Option<Uuid>,
+    Option<Vec<Uuid>>,
+    Option<String>,
+    Option<String>,
+);
+
 const MOST: usize = 10;
 /// The shortest and the longest target lag, in seconds: a minute and 31 days.
 const LAG: std::ops::RangeInclusive<i64> = 60..=31 * 24 * 60 * 60;
@@ -64,6 +77,15 @@ struct Lag {
     p90: Option<i64>,
     /// When the newest run ended, if it did not complete.
     left_at: Option<i64>,
+}
+
+/// What one trigger came to.
+enum Done {
+    Nothing,
+    /// A run was started.
+    Started,
+    /// No run was started, and this is newly why.
+    Told(String),
 }
 
 impl Lag {
@@ -135,6 +157,16 @@ impl Pipelines {
         body: &[u8],
         reservation: Option<idempotency::Reservation>,
     ) -> Result<Response, ApiError> {
+        // Before the transaction: each reader takes a connection of its own. A refusal is told after the checks of
+        // the pipeline.
+        let mut watched = Vec::new();
+        if let Ok(asked) = object_body::<SetPipelineTriggers>(body, "a pipeline's triggers")
+            && asked.triggers.len() <= MOST
+        {
+            for (at, trigger) in asked.triggers.iter().enumerate() {
+                watched.push(self.watched(&by.caller, ws, at, trigger).await);
+            }
+        }
         let mut tx = self
             .store
             .workspace(by.caller.org_id, ws)
@@ -143,7 +175,14 @@ impl Pipelines {
         let target = Target::read(&mut tx, pipeline).await?;
         let mut attempt = Attempt::begin(tx).await.map_err(|HttpError(e)| e)?;
         let made = self
-            .set_triggers_in(attempt.tx(), &by, ws, pipeline, body, reservation.as_ref())
+            .set_triggers_in(
+                attempt.tx(),
+                &by,
+                ws,
+                pipeline,
+                (body, watched),
+                reservation.as_ref(),
+            )
             .await;
         let answer = by
             .end(attempt, &SET_TRIGGERS, target.object(), made)
@@ -157,7 +196,7 @@ impl Pipelines {
         by: &By,
         ws: Uuid,
         pipeline: &str,
-        body: &[u8],
+        (body, watched): (&[u8], Vec<Result<Watched, ApiError>>),
         reservation: Option<&idempotency::Reservation>,
     ) -> Result<StoredAnswer, ApiError> {
         let row = self
@@ -208,21 +247,73 @@ impl Pipelines {
                     }
                     None
                 }
+                PipelineTrigger::JobFinished { .. }
+                | PipelineTrigger::TableUpdated { .. }
+                | PipelineTrigger::FileArrived { .. } => None,
             });
         }
         if lags > 1 {
             return Err(bad_field("triggers", "has more than one target lag"));
         }
-        sqlx::query("DELETE FROM pipeline_triggers WHERE pipeline_id = $1")
+        let watched = watched.into_iter().collect::<Result<Vec<_>, _>>()?;
+        let own: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT target_table_id FROM dataset_sources WHERE pipeline_id = $1 AND target_table_id IS NOT NULL",
+        )
+        .bind(row.id)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(sql_error)?;
+        for (at, one) in watched.iter().enumerate() {
+            if one
+                .tables()
+                .is_some_and(|t| t.iter().any(|t| own.contains(t)))
+            {
+                return Err(bad_field(
+                    &format!("triggers[{at}].tables"),
+                    "names a table that this pipeline writes",
+                ));
+            }
+        }
+        // An event trigger that stays as it is keeps its row, and with it what it has heard.
+        let mut old: Vec<EventRow> = sqlx::query_as(
+            "SELECT id, spec, upstream_job_id, watched_tables, volume_ref, volume_prefix \
+             FROM pipeline_triggers WHERE pipeline_id = $1 \
+             AND kind IN ('job_finished', 'table_updated', 'file_arrived')",
+        )
+        .bind(row.id)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(sql_error)?;
+        let mut kept = Vec::new();
+        let mut added = Vec::new();
+        for ((trigger, next), watched) in asked.triggers.iter().zip(next).zip(watched) {
+            let same = old
+                .iter()
+                .position(|(_, Json(spec), job, tables, volume, prefix)| {
+                    spec == trigger
+                        && *job == watched.job()
+                        && tables.as_deref() == watched.tables()
+                        && *volume == watched.volume().map(volume_ref)
+                        && prefix.as_deref() == watched.volume().map(|v| v.prefix.as_str())
+                });
+            match same {
+                Some(at) => kept.push(old.swap_remove(at).0),
+                None => added.push((trigger, next, watched)),
+            }
+        }
+        sqlx::query("DELETE FROM pipeline_triggers WHERE pipeline_id = $1 AND NOT id = ANY ($2)")
             .bind(row.id)
+            .bind(&kept)
             .execute(&mut **tx)
             .await
             .map_err(sql_error)?;
-        for (trigger, next) in asked.triggers.iter().zip(next) {
+        let position = start_position(tx).await.map_err(store_error)?;
+        for (trigger, next, watched) in added {
             sqlx::query(
                 "INSERT INTO pipeline_triggers (org_id, workspace_id, id, pipeline_id, kind, spec, next_fire_at, \
-                 created_by) VALUES ($1, $2, $3, $4, $5, $6, \
-                 timestamptz 'epoch' + $7 * interval '1 microsecond', $8)",
+                 created_by, upstream_job_id, watched_tables, volume_ref, volume_prefix, feed_position) \
+                 VALUES ($1, $2, $3, $4, $5, $6, \
+                 timestamptz 'epoch' + $7 * interval '1 microsecond', $8, $9, $10, $11, $12, $13)",
             )
             .bind(by.caller.org_id)
             .bind(ws)
@@ -232,6 +323,11 @@ impl Pipelines {
             .bind(Json(trigger))
             .bind(next.map(Timestamp::as_microsecond))
             .bind(by.caller.principal_id)
+            .bind(watched.job())
+            .bind(watched.tables())
+            .bind(watched.volume().map(volume_ref))
+            .bind(watched.volume().map(|v| v.prefix.clone()))
+            .bind((watched != Watched::Nothing).then_some(position))
             .execute(&mut **tx)
             .await
             .map_err(sql_error)?;
@@ -270,40 +366,41 @@ impl Pipelines {
             tx.rollback().await.map_err(store_error)?;
             return Ok(fired);
         }
-        let found: Vec<(Uuid, Uuid, Uuid, Uuid)> = sqlx::query_as(
+        let events = due_condition();
+        let found: Vec<(Uuid, Uuid, Uuid, Uuid)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT t.org_id, t.workspace_id, t.pipeline_id, t.id FROM pipeline_triggers t \
              JOIN pipelines p ON p.org_id = t.org_id AND p.workspace_id = t.workspace_id AND p.id = t.pipeline_id \
              WHERE p.deleted_at IS NULL AND (t.next_fire_at <= now() \
-             OR (t.kind = 'target_lag' AND p.engine_state = 'active')) \
-             ORDER BY t.next_fire_at NULLS LAST, t.org_id, t.workspace_id, t.id",
-        )
+             OR (t.kind = 'target_lag' AND p.engine_state = 'active') OR ({events})) \
+             ORDER BY t.next_fire_at NULLS LAST, t.org_id, t.workspace_id, t.id"
+        )))
         .fetch_all(&mut *tx)
         .await
         .map_err(sql_error)?;
         tx.commit().await.map_err(store_error)?;
         for (org, ws, pipeline, id) in found {
-            match self.fire(org, ws, pipeline, id, None).await {
-                Ok(true) => fired.started += 1,
-                Ok(false) => {}
+            let done = match self.fire(org, ws, pipeline, id, None).await {
                 Err(e) => {
                     let why = e.message().to_owned();
                     // Its transaction is gone, and with it the move to the next time.
-                    match self.fire(org, ws, pipeline, id, Some(&why)).await {
-                        Ok(true) => fired.skipped.push((pipeline, why)),
-                        Ok(false) => {}
-                        Err(e) => fired.skipped.push((
-                            pipeline,
-                            format!("{why} (which could not be noted: {})", e.message()),
-                        )),
-                    }
+                    self.fire(org, ws, pipeline, id, Some(&why))
+                        .await
+                        .map_err(|e| format!("{why} (which could not be noted: {})", e.message()))
                 }
+                Ok(done) => Ok(done),
+            };
+            match done {
+                Ok(Done::Started) => fired.started += 1,
+                Ok(Done::Told(why)) => fired.skipped.push((pipeline, why)),
+                Ok(Done::Nothing) => {}
+                Err(why) => fired.skipped.push((pipeline, why)),
             }
         }
         Ok(fired)
     }
 
-    /// Starts the run of one trigger if it is still due, and says whether it did. With `failed`, why that could not be
-    /// done, it starts nothing, notes it, and says whether that is news.
+    /// Starts the run of one trigger if it is still due. With `failed`, why that could not be done, it starts nothing
+    /// and notes it.
     async fn fire(
         &self,
         org: Uuid,
@@ -311,12 +408,15 @@ impl Pipelines {
         pipeline: Uuid,
         id: Uuid,
         failed: Option<&str>,
-    ) -> Result<bool, ApiError> {
+    ) -> Result<Done, ApiError> {
+        if failed.is_none() {
+            self.owner_still_reads(org, ws, id).await?;
+        }
         let mut tx = self.store.workspace(org, ws).await.map_err(store_error)?;
         // The pipeline first, as every request does.
         let text = PipelineId::from_uuid(pipeline).to_string();
         let Some(row) = find(&mut tx, &text, Which::LiveLocked).await? else {
-            return Ok(false);
+            return Ok(Done::Nothing);
         };
         let found: Option<(Json<PipelineTrigger>, Option<i64>)> = sqlx::query_as(
             "SELECT spec, (extract(epoch FROM next_fire_at) * 1000000)::bigint FROM pipeline_triggers \
@@ -327,20 +427,22 @@ impl Pipelines {
         .await
         .map_err(sql_error)?;
         let Some((Json(trigger), at)) = found else {
-            return Ok(false);
+            return Ok(Done::Nothing);
         };
         let now = database_now(&mut tx).await?;
         // Nothing is said of a pipeline that is not to run: its page shows that it is paused.
         let runs = row.engine_state.is_some()
             && may_start(&row).is_ok()
             && !is_continuous(&mut tx, row.id).await?;
+        let mut lost = None;
+        let mut heard = false;
         let due = match &trigger {
             PipelineTrigger::Cron {
                 expression,
                 time_zone,
             } => {
                 let Some(at) = at.filter(|at| *at <= now.as_microsecond()) else {
-                    return Ok(false);
+                    return Ok(Done::Nothing);
                 };
                 let next = match self.calendar() {
                     Ok(calendar) => match calendar.next(expression, time_zone, now) {
@@ -374,18 +476,30 @@ impl Pipelines {
                 !has_open_run(&mut tx, row.id).await?
                     && lag(&mut tx, row.id, *seconds).await?.is_due()
             }
+            PipelineTrigger::JobFinished { .. }
+            | PipelineTrigger::TableUpdated { .. }
+            | PipelineTrigger::FileArrived { .. } => {
+                heard = true;
+                let said = hear(&mut tx, id, &trigger, now).await?;
+                lost = said.lost;
+                said.due && !has_open_run(&mut tx, row.id).await?
+            }
         };
         let starts = due && runs && failed.is_none();
         if starts {
             self.start_for(&mut tx, ws, org, &row, &trigger).await?;
         }
+        if heard && (starts || failed.is_some()) {
+            answered(&mut tx, id, starts).await?;
+        }
+        let failed = failed.or(lost).map(str::to_owned);
         let mut news = false;
         if starts || failed.is_some() {
             news = sqlx::query(
                 "UPDATE pipeline_triggers SET last_error = $2 WHERE id = $1 AND last_error IS DISTINCT FROM $2",
             )
             .bind(id)
-            .bind(failed)
+            .bind(failed.as_deref())
             .execute(&mut *tx)
             .await
             .map_err(sql_error)?
@@ -393,7 +507,11 @@ impl Pipelines {
                 > 0;
         }
         tx.commit().await.map_err(store_error)?;
-        Ok(starts || (failed.is_some() && news))
+        Ok(match failed {
+            _ if starts => Done::Started,
+            Some(why) if news => Done::Told(why),
+            _ => Done::Nothing,
+        })
     }
 
     async fn start_for(
@@ -528,7 +646,10 @@ async fn triggers_of(tx: &mut TenantTx, pipeline: Uuid) -> Result<PipelineTrigge
             PipelineTrigger::TargetLag { seconds } => {
                 lag(tx, pipeline, *seconds).await?.is_attainable()
             }
-            PipelineTrigger::Cron { .. } => None,
+            PipelineTrigger::Cron { .. }
+            | PipelineTrigger::JobFinished { .. }
+            | PipelineTrigger::TableUpdated { .. }
+            | PipelineTrigger::FileArrived { .. } => None,
         };
         triggers.push(PipelineTriggerState {
             trigger: trigger.into(),

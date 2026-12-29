@@ -6714,6 +6714,121 @@
               "kind"
             ],
             "type": "object"
+          },
+          {
+            "description": "Runs when a run of a job of this workspace ends.",
+            "properties": {
+              "job": {
+                "description": "The job's id or name.",
+                "type": "string"
+              },
+              "kind": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "job_finished"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "x-krishiv-open": true
+              },
+              "states": {
+                "description": "The ends that start the pipeline.",
+                "items": {
+                  "$ref": "#/components/schemas/JobEnd"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "job",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Runs when tables of the catalog are updated by a commit through it. A table that is registered by its location\nis not seen.",
+            "properties": {
+              "kind": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "table_updated"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "x-krishiv-open": true
+              },
+              "min_interval_seconds": {
+                "description": "The least time between two runs that this trigger starts, in seconds: from 60.",
+                "format": "int64",
+                "type": "integer"
+              },
+              "of": {
+                "$ref": "#/components/schemas/TablesUpdated",
+                "description": "Whether one of them is enough."
+              },
+              "tables": {
+                "description": "From 1 to 100 tables, each as `catalog.schema.table`.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "tables",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Runs when a file arrives in a volume.",
+            "properties": {
+              "glob": {
+                "description": "What the path of a file under `path` must match: `?`, `*`, `**`. Every file when absent.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "file_arrived"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "x-krishiv-open": true
+              },
+              "min_interval_seconds": {
+                "description": "The least time between two runs that this trigger starts, in seconds: from 60.",
+                "format": "int64",
+                "type": "integer"
+              },
+              "path": {
+                "description": "A volume, or a folder in one: `/Volumes/…` or `vol://…`.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "kind"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -9704,6 +9819,24 @@
           "task_kinds"
         ],
         "type": "object"
+      },
+      "JobEnd": {
+        "anyOf": [
+          {
+            "enum": [
+              "succeeded",
+              "failed",
+              "cancelled",
+              "timed_out"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "How a job run ended, for a trigger that waits for one.",
+        "x-krishiv-open": true
       },
       "JobFire": {
         "allOf": [
@@ -14540,6 +14673,52 @@
         ],
         "type": "object"
       },
+      "PipelineCheck": {
+        "description": "What a check of a dataset found after a run.",
+        "properties": {
+          "action": {
+            "description": "What a failing row does: `warn`. More words may come.",
+            "type": "string"
+          },
+          "dataset": {
+            "description": "The dataset it is a check of.",
+            "type": "string"
+          },
+          "failed_rows": {
+            "description": "The rows in the table that fail. Only where it was measured.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "measured_at": {
+            "description": "When it was measured.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name in the files.",
+            "type": "string"
+          },
+          "passed_rows": {
+            "description": "The rows in the table that pass. Only where it was measured.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "reason": {
+            "description": "Why it was not measured: `cancelled`, `compute_stopped`, `timeout`, `error`, `masked`, `superseded`,\n`unavailable` or `interrupted`. More words may come.",
+            "type": "string"
+          },
+          "state": {
+            "description": "`passed`, `failed`, `not_measured` or `pending`. Only `passed` says that every row holds it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dataset",
+          "name",
+          "action",
+          "state"
+        ],
+        "type": "object"
+      },
       "PipelineEvent": {
         "description": "Something that happened in a run.",
         "properties": {
@@ -14706,6 +14885,13 @@
             "description": "Whether someone asked to stop it.",
             "type": "boolean"
           },
+          "checks": {
+            "description": "What the checks of the datasets that the run committed found. Only where one run is read, and only of datasets\nthat the caller may see.",
+            "items": {
+              "$ref": "#/components/schemas/PipelineCheck"
+            },
+            "type": "array"
+          },
           "datasets": {
             "description": "The datasets it runs: the ones asked for until it starts, every one it runs after. Only those the caller may\nsee. Empty when it runs all.",
             "items": {
@@ -14854,6 +15040,116 @@
             },
             "required": [
               "seconds",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Runs when a run of a job of this workspace ends.",
+            "properties": {
+              "job": {
+                "description": "The job's id or name.",
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "job_finished"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
+              },
+              "states": {
+                "description": "The ends that start the pipeline.",
+                "items": {
+                  "description": "How a job run ended, for a trigger that waits for one.",
+                  "enum": [
+                    "succeeded",
+                    "failed",
+                    "cancelled",
+                    "timed_out"
+                  ],
+                  "type": "string",
+                  "x-krishiv-open": true
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "job",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Runs when tables of the catalog are updated by a commit through it. A table that is registered by its location\nis not seen.",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "table_updated"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
+              },
+              "min_interval_seconds": {
+                "description": "The least time between two runs that this trigger starts, in seconds: from 60.",
+                "format": "int64",
+                "type": "integer"
+              },
+              "of": {
+                "description": "Whether one of them is enough.",
+                "enum": [
+                  "any_of",
+                  "all_of"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
+              },
+              "tables": {
+                "description": "From 1 to 100 tables, each as `catalog.schema.table`.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "tables",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Runs when a file arrives in a volume.",
+            "properties": {
+              "glob": {
+                "description": "What the path of a file under `path` must match: `?`, `*`, `**`. Every file when absent.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "enum": [
+                  "file_arrived"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
+              },
+              "min_interval_seconds": {
+                "description": "The least time between two runs that this trigger starts, in seconds: from 60.",
+                "format": "int64",
+                "type": "integer"
+              },
+              "path": {
+                "description": "A volume, or a folder in one: `/Volumes/…` or `vol://…`.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
               "kind"
             ],
             "type": "object"
@@ -19366,6 +19662,22 @@
           "items"
         ],
         "type": "object"
+      },
+      "TablesUpdated": {
+        "anyOf": [
+          {
+            "enum": [
+              "any_of",
+              "all_of"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "How many of a trigger's tables must have been updated.",
+        "x-krishiv-open": true
       },
       "Tag": {
         "description": "A governed tag.",

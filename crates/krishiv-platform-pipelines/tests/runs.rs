@@ -24,18 +24,19 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use axum::Router;
 use axum::http::StatusCode;
-use common::{ALL, Answer, Fallible, Setup, Workspace, app, pipelines, send};
+use common::{ALL, Answer, Fallible, Setup, Workspace, app, pipelines, send, send_with};
 use deployed::{Case, FILTERED, member};
 use krishiv_platform_api::Caller;
 use krishiv_platform_api::lineage::{
     LineageObject, LineageRecord, LineageRecorded, LineageRun, LineageSink, RecordedFuture,
 };
 use krishiv_platform_pipelines::pipelines::MANAGED_BY_PROJECT;
+use krishiv_platform_pipelines::project::PROJECT_FILE;
 use krishiv_platform_pipelines::run_state::RunEnd;
 use krishiv_platform_pipelines::seams::{
-    Answer as EngineAnswer, AttemptLease, Calendar, DatasetClass, DatasetRun, EngineRun, Found,
-    Generation, Guard, JobEnd, Member, Place, Queue, RunAsk, Runs, SeamFuture, SentAsk, Subject,
-    UsedName,
+    Answer as EngineAnswer, AttemptLease, Calendar, CheckQuery, Checker, DatasetClass, DatasetRun,
+    EngineRun, Found, Generation, Guard, JobEnd, Member, Place, Queue, RunAsk, Runs, SeamFuture,
+    SentAsk, Subject, Unmeasured, UsedName,
 };
 use krishiv_platform_pipelines::{
     AWAITING_OWNER, COMPUTE_LOST, Left, MAY_LOSE_DATA, NOT_DEPLOYED, PAUSED, Pipelines, Progress,
@@ -325,6 +326,8 @@ struct Running {
     work: Work,
     owner: Router,
     pipelines: Pipelines,
+    /// The outbox's relay, once an event needed one.
+    relay: tokio::sync::Mutex<Option<krishiv_platform_store::outbox::relay::Relay>>,
 }
 
 impl Running {
@@ -343,6 +346,7 @@ impl Running {
             work,
             owner,
             pipelines,
+            relay: tokio::sync::Mutex::new(None),
         })
     }
 
@@ -527,6 +531,9 @@ const CANCELLED: Progress = Progress::Over {
     end: RunEnd::Cancelled,
     class: None,
 };
+
+#[path = "runs/events.rs"]
+mod events;
 
 #[tokio::test]
 async fn a_run_goes_to_its_end_and_its_commit_is_in_the_lineage_once() -> Fallible {
@@ -1964,5 +1971,199 @@ async fn a_stop_on_a_compute_that_does_not_answer_says_what_it_waits_for() -> Fa
     it.work.shop().unreachable = false;
     assert_eq!(it.step(job_run).await?, Progress::Running);
     assert_eq!(it.last("wait").await?, "", "it answers again");
+    Ok(())
+}
+
+/// Answers each query of checks with the next scripted answer, and keeps what it was asked.
+#[derive(Clone, Default)]
+struct Reader(Arc<Mutex<Script>>);
+
+#[derive(Default)]
+struct Script {
+    answers: Vec<Result<Vec<i64>, Unmeasured>>,
+    asked: Vec<String>,
+}
+
+impl Reader {
+    fn script(&self) -> MutexGuard<'_, Script> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn answering(answers: &[Result<Vec<i64>, Unmeasured>]) -> Self {
+        let reader = Self::default();
+        reader.script().answers = answers.to_vec();
+        reader
+    }
+}
+
+impl Checker for Reader {
+    fn read<'a>(
+        &'a self,
+        _subject: &'a Subject,
+        query: &'a CheckQuery,
+        _within: std::time::Duration,
+    ) -> SeamFuture<'a, Result<Vec<i64>, Unmeasured>> {
+        Box::pin(async move {
+            let mut script = self.script();
+            script.asked.push(query.select.clone());
+            if script.answers.is_empty() {
+                return Ok(Err(Unmeasured::Error));
+            }
+            Ok(script.answers.remove(0))
+        })
+    }
+}
+
+const CHECKS: &str = "dataset: orders
+checks:
+  - name: positive
+    expr: id > 0
+    action: warn
+  - name: known
+    expr: id IS NOT NULL
+    action: warn
+";
+
+/// A deployed pipeline whose `orders` has two checks, with `reader` to count.
+async fn checked(reader: &Reader) -> Fallible<Running> {
+    let case = Case::new().await?;
+    let files = json!([
+        {
+            "path": PROJECT_FILE,
+            "content": "name: Orders\nlibraries:\n  - glob:\n      include: transformations/**\n",
+        },
+        { "path": "transformations/orders.sql", "content": "SELECT 1" },
+        { "path": "checks/orders.yml", "content": CHECKS },
+    ]);
+    let changed = send_with(
+        &case.owner,
+        "PATCH",
+        &case.at(""),
+        Some(&json!({ "files": files })),
+        &[("if-match", "\"1\"")],
+    )
+    .await?;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
+    case.deployed().await?;
+    let mut it = Running::over(case)?;
+    it.pipelines = pipelines(&it.case.db, &setup(&it.case, &it.work, &[]))
+        .with_checker(Arc::new(reader.clone()));
+    Ok(it)
+}
+
+/// Runs `orders` to its commit and to the end of its checks, and gives the run's checks as the API shows them.
+async fn run_checked(it: &Running) -> Fallible<Vec<String>> {
+    let job_run = it.started().await?;
+    it.work.says(0, "SUCCEEDED", vec![committed()])?;
+    for _ in 0..3 {
+        it.step(job_run).await?;
+    }
+    assert_eq!(
+        it.last("state").await?,
+        "completed",
+        "a check never fails a run"
+    );
+    let runs = send(&it.owner, "GET", &it.case.at("/updates"), None).await?;
+    let run = runs.body["items"][0]["id"].as_str().ok_or("no run")?;
+    let got = send(
+        &it.owner,
+        "GET",
+        &it.case.at(&format!("/updates/{run}")),
+        None,
+    )
+    .await?;
+    assert_eq!(got.status, StatusCode::OK, "{}", got.body);
+    let checks = got.body["checks"].as_array().ok_or("no checks")?;
+    Ok(checks
+        .iter()
+        .map(|c| {
+            format!(
+                "{} {} {} {} {}",
+                c["name"], c["state"], c["passed_rows"], c["failed_rows"], c["reason"]
+            )
+            .replace('"', "")
+        })
+        .collect())
+}
+
+#[tokio::test]
+async fn the_rows_that_fail_a_check_are_counted_and_the_run_completes() -> Fallible {
+    let reader = Reader::answering(&[Ok(vec![5, 2, 0])]);
+    let it = checked(&reader).await?;
+    assert_eq!(
+        run_checked(&it).await?,
+        ["known passed 5 0 null", "positive failed 3 2 null"]
+    );
+    assert_eq!(
+        reader.script().asked.len(),
+        1,
+        "one query for the dataset, once"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_check_that_cannot_be_counted_is_not_measured_and_the_others_are() -> Fallible {
+    let reader = Reader::answering(&[Err(Unmeasured::Error), Ok(vec![5, 1])]);
+    let it = checked(&reader).await?;
+    assert_eq!(
+        run_checked(&it).await?,
+        [
+            "known not_measured null null error",
+            "positive failed 4 1 null"
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_table_under_a_mask_is_never_shown_as_passed() -> Fallible {
+    let reader = Reader::answering(&[Err(Unmeasured::Masked)]);
+    let it = checked(&reader).await?;
+    assert_eq!(
+        run_checked(&it).await?,
+        [
+            "known not_measured null null masked",
+            "positive not_measured null null masked"
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_checks_of_a_run_are_measured_once() -> Fallible {
+    let reader = Reader::answering(&[Ok(vec![5, 0, 0])]);
+    let it = checked(&reader).await?;
+    let job_run = it.started().await?;
+    it.work.says(0, "SUCCEEDED", vec![committed()])?;
+    for _ in 0..5 {
+        it.step(job_run).await?;
+    }
+    assert_eq!(reader.script().asked.len(), 1);
+    assert_eq!(
+        it.texts("SELECT count(*)::text FROM check_results").await?,
+        ["2"]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_cancelled_run_does_not_measure_its_checks() -> Fallible {
+    let reader = Reader::answering(&[Ok(vec![5, 0, 0])]);
+    let it = checked(&reader).await?;
+    let job_run = it.started().await?;
+    it.work.says(0, "RUNNING", vec![committed()])?;
+    assert_eq!(it.stop().await?.status, StatusCode::OK);
+    assert_eq!(it.step(job_run).await?, Progress::Running);
+    it.work.says(0, "CANCELLED", vec![committed()])?;
+    assert_eq!(it.step(job_run).await?, CANCELLED);
+    assert!(reader.script().asked.is_empty());
+    assert_eq!(
+        it.texts(
+            "SELECT concat_ws(' ', check_name, reason, passed::text) FROM check_results ORDER BY 1"
+        )
+        .await?,
+        ["known cancelled", "positive cancelled"]
+    );
     Ok(())
 }

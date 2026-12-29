@@ -388,6 +388,7 @@ pub const RULES: &[TableRule] = &[
     table("_sqlx_migrations", Rule::Keep),
     table("access_requests", Rule::Keep),
     table("agent_activity", Rule::Keep),
+    table("check_results", Rule::Keep),
     table("result_share_people", Rule::Keep),
     table("agent_suspensions", Rule::Keep),
     table("agent_workspace_limits", Rule::Keep),

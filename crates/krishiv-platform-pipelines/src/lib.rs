@@ -16,9 +16,12 @@ mod dataset_use;
 mod datasets;
 mod deploy;
 mod events;
+mod expectations;
+mod feed;
 mod graph;
 mod lease;
 mod left;
+mod measure;
 mod pause;
 pub mod pipelines;
 mod plan;
@@ -43,6 +46,7 @@ pub use advance::{
 pub use checks::NOT_FOUND;
 pub use dataset_use::Rolled;
 pub use deploy::{DEPLOY_RUNNING, DEPLOY_UNAVAILABLE, NO_OPEN_DEPLOY, VERSION_DIVERGED};
+pub use expectations::Check;
 pub use left::Left;
 pub use pause::{AWAITING_OWNER, PAUSED};
 pub use pipelines::Pipelines;
@@ -64,3 +68,5 @@ pub const OWNED_KINDS: &[OwnedKind] = &[OwnedKind {
     touch: "version = version + 1, updated_at = now()",
     live: "deleted_at IS NULL",
 }];
+
+pub use feed::PipelineFeedHold;

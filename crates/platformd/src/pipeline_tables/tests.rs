@@ -400,6 +400,7 @@ fn dataset(name: &str, reads: &[&str]) -> Member {
         check_actions: Vec::new(),
         auto_cdc: false,
         connections: Vec::new(),
+        checks: Vec::new(),
     }
 }
 

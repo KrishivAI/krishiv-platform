@@ -45,6 +45,7 @@ its form only; what the SQL and Python files mean is the engine's to say when th
 - `tests/deploy.rs`: deploys and the sweeper, with a fake engine and catalog.
 - `tests/runs.rs`: runs over a real Postgres, with a scripted engine, job queue and lineage.
   `tests/runs/asks.rs`: the stored starts; `tests/runs/supervisor.rs`: continuous pipelines.
+- `tests/stream_engine.rs`: the fake engine of continuous runs (`tests/common/stream_engine.rs`): lost answers, late starts, refusals, writer tokens, and whether two runs could have committed.
 - `tests/dataset_pages.rs`: the dataset routes, their rights and the daily count.
 
 ## Rules

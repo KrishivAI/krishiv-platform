@@ -115,6 +115,7 @@ mod tests {
             reads: reads.iter().map(|read| (*read).to_owned()).collect(),
             user_code: false,
             check_actions: Vec::new(),
+            checks: Vec::new(),
             auto_cdc: false,
             connections: Vec::new(),
         }

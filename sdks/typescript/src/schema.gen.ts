@@ -8558,6 +8558,34 @@ export interface components {
              * @description The most that the tables may be behind, in seconds: from 60 to 2,678,400.
              */
             seconds: number;
+        } | {
+            /** @description The job's id or name. */
+            job: string;
+            kind: "job_finished" | string;
+            /** @description The ends that start the pipeline. */
+            states?: components["schemas"]["JobEnd"][];
+        } | {
+            kind: "table_updated" | string;
+            /**
+             * Format: int64
+             * @description The least time between two runs that this trigger starts, in seconds: from 60.
+             */
+            min_interval_seconds?: number;
+            /** @description Whether one of them is enough. */
+            of?: components["schemas"]["TablesUpdated"];
+            /** @description From 1 to 100 tables, each as `catalog.schema.table`. */
+            tables: string[];
+        } | {
+            /** @description What the path of a file under `path` must match: `?`, `*`, `**`. Every file when absent. */
+            glob?: string | null;
+            kind: "file_arrived" | string;
+            /**
+             * Format: int64
+             * @description The least time between two runs that this trigger starts, in seconds: from 60.
+             */
+            min_interval_seconds?: number;
+            /** @description A volume, or a folder in one: `/Volumes/…` or `vol://…`. */
+            path: string;
         };
         /** @description A dashboard definition. */
         Dashboard: {
@@ -9772,6 +9800,8 @@ export interface components {
             /** @description The kinds of task whose queries carry their job. The time of every other kind counts under no job. */
             task_kinds: string[];
         };
+        /** @description How a job run ended, for a trigger that waits for one. */
+        JobEnd: ("succeeded" | "failed" | "cancelled" | "timed_out") | string;
         /** @description One coming fire of a job's trigger. */
         JobFire: components["schemas"]["FireTime"] & {
             /** @description `job_…`. */
@@ -11569,6 +11599,34 @@ export interface components {
              */
             version: number;
         };
+        /** @description What a check of a dataset found after a run. */
+        PipelineCheck: {
+            /** @description What a failing row does: `warn`. More words may come. */
+            action: string;
+            /** @description The dataset it is a check of. */
+            dataset: string;
+            /**
+             * Format: int64
+             * @description The rows in the table that fail. Only where it was measured.
+             */
+            failed_rows?: number;
+            /** @description When it was measured. */
+            measured_at?: string;
+            /** @description Its name in the files. */
+            name: string;
+            /**
+             * Format: int64
+             * @description The rows in the table that pass. Only where it was measured.
+             */
+            passed_rows?: number;
+            /**
+             * @description Why it was not measured: `cancelled`, `compute_stopped`, `timeout`, `error`, `masked`, `superseded`,
+             *     `unavailable` or `interrupted`. More words may come.
+             */
+            reason?: string;
+            /** @description `passed`, `failed`, `not_measured` or `pending`. Only `passed` says that every row holds it. */
+            state: string;
+        };
         /** @description Something that happened in a run. */
         PipelineEvent: {
             /** @description When it happened. */
@@ -11648,6 +11706,11 @@ export interface components {
             /** @description Whether someone asked to stop it. */
             cancel_requested: boolean;
             /**
+             * @description What the checks of the datasets that the run committed found. Only where one run is read, and only of datasets
+             *     that the caller may see.
+             */
+            checks?: components["schemas"]["PipelineCheck"][];
+            /**
              * @description The datasets it runs: the ones asked for until it starts, every one it runs after. Only those the caller may
              *     see. Empty when it runs all.
              */
@@ -11713,6 +11776,40 @@ export interface components {
              * @description The most that the tables may be behind, in seconds: from 60 to 2,678,400.
              */
             seconds: number;
+        } | {
+            /** @description The job's id or name. */
+            job: string;
+            /** @enum {string} */
+            kind: "job_finished";
+            /** @description The ends that start the pipeline. */
+            states?: ("succeeded" | "failed" | "cancelled" | "timed_out")[];
+        } | {
+            /** @enum {string} */
+            kind: "table_updated";
+            /**
+             * Format: int64
+             * @description The least time between two runs that this trigger starts, in seconds: from 60.
+             */
+            min_interval_seconds?: number;
+            /**
+             * @description Whether one of them is enough.
+             * @enum {string}
+             */
+            of?: "any_of" | "all_of";
+            /** @description From 1 to 100 tables, each as `catalog.schema.table`. */
+            tables: string[];
+        } | {
+            /** @description What the path of a file under `path` must match: `?`, `*`, `**`. Every file when absent. */
+            glob?: string | null;
+            /** @enum {string} */
+            kind: "file_arrived";
+            /**
+             * Format: int64
+             * @description The least time between two runs that this trigger starts, in seconds: from 60.
+             */
+            min_interval_seconds?: number;
+            /** @description A volume, or a folder in one: `/Volumes/…` or `vol://…`. */
+            path: string;
         };
         /** @description A trigger and how it does. */
         PipelineTriggerState: {
@@ -13572,6 +13669,8 @@ export interface components {
             muted_at?: string | null;
             next_page_token?: components["schemas"]["PageToken"] | null;
         };
+        /** @description How many of a trigger's tables must have been updated. */
+        TablesUpdated: ("any_of" | "all_of") | string;
         /** @description A governed tag. */
         Tag: {
             /** @description The values an assignment may name; empty when the tag takes no value. */

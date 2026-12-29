@@ -3303,6 +3303,19 @@ class PipelineChanges(TypedDict):
     version: Required[int]
 
 
+class PipelineCheck(TypedDict):
+    """What a check of a dataset found after a run."""
+
+    action: Required[str]
+    dataset: Required[str]
+    failed_rows: NotRequired[int]
+    measured_at: NotRequired[str]
+    name: Required[str]
+    passed_rows: NotRequired[int]
+    reason: NotRequired[str]
+    state: Required[str]
+
+
 class PipelineEvent(TypedDict):
     """Something that happened in a run."""
 
@@ -3353,6 +3366,7 @@ class PipelineRun(TypedDict):
 
     all_datasets: Required[bool]
     cancel_requested: Required[bool]
+    checks: NotRequired[list["PipelineCheck"]]
     datasets: Required[list[str]]
     ended_at: NotRequired[str]
     error_class: NotRequired[str]
@@ -5037,6 +5051,8 @@ IdleBasis: TypeAlias = Union[Literal["inferred"], str]
 
 InvitationPurpose: TypeAlias = Union[Literal["invite", "reset"], str]
 
+JobEnd: TypeAlias = Union[Literal["succeeded", "failed", "cancelled", "timed_out"], str]
+
 KernelStage: TypeAlias = Union[Literal["queued", "sandbox", "environment", "kernel", "session"], str]
 
 KernelState: TypeAlias = Union[Literal["starting", "ready", "restarting", "stopped"], str]
@@ -5164,6 +5180,8 @@ StorageCredentialId: TypeAlias = str
 SupportId: TypeAlias = str
 
 TableId: TypeAlias = str
+
+TablesUpdated: TypeAlias = Union[Literal["any_of", "all_of"], str]
 
 TagAssignmentId: TypeAlias = str
 
@@ -5484,6 +5502,7 @@ __all__ = [
     "IssuedToken",
     "Job",
     "JobAttribution",
+    "JobEnd",
     "JobFire",
     "JobPrincipal",
     "JobTeam",
@@ -5643,6 +5662,7 @@ __all__ = [
     "PinnedField",
     "Pipeline",
     "PipelineChanges",
+    "PipelineCheck",
     "PipelineEvent",
     "PipelineFile",
     "PipelineGraph",
@@ -5781,6 +5801,7 @@ __all__ = [
     "TableId",
     "TableLoadRequest",
     "TableStats",
+    "TablesUpdated",
     "Tag",
     "TagAssignment",
     "TagAssignmentBody",

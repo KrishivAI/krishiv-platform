@@ -665,6 +665,8 @@ const PIPELINES_WORKSPACE_ROWS: &str = "\
                SELECT {org}, {ws}, pipeline, pipeline FROM n), \
          y AS (INSERT INTO dataset_usage_daily (org_id, workspace_id, dataset_id, day) \
                SELECT {org}, {ws}, pipeline, current_date FROM n), \
+         k AS (INSERT INTO check_results (org_id, workspace_id, update_id, dataset_name, check_name, action, scope) \
+               SELECT {org}, {ws}, pipeline, 'd', 'c', 'warn', 'table' FROM n), \
          g AS (INSERT INTO pipeline_triggers (org_id, workspace_id, id, pipeline_id, kind, spec, created_by) \
                SELECT {org}, {ws}, gen_random_uuid(), pipeline, 'target_lag', '{}', {p} FROM n), \
          e AS (INSERT INTO pipeline_events (org_id, workspace_id, update_id, seq, kind, source) \
@@ -829,6 +831,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("pipeline_datasets", "org_id", "kind = 'renamed'"),
     ("dataset_holds", "org_id", "held_at = now()"),
     ("dataset_usage_daily", "org_id", "reads = 2"),
+    ("check_results", "org_id", "reason = 'renamed'"),
     ("pipeline_triggers", "org_id", "last_error = 'renamed'"),
     ("pipeline_storage_claims", "org_id", "claimed_at = now()"),
     ("backfills", "org_id", "max_concurrency = 1"),

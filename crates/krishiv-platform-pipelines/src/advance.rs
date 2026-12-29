@@ -27,7 +27,7 @@ use crate::{
     checks::{internal, principal, sql_error},
     datasets::{Seen, emptied, held_by_another, release_holds, saw, take_holds, write_datasets},
     deploy::{refused, subject_of, write_sources},
-    lease,
+    lease, measure,
     pipelines::{Pipelines, Row, by_id},
     run_state::{
         Asked, RunEnd, asked_whole, dataset_at_end, dataset_is_over, dataset_state, every, runs,
@@ -114,6 +114,8 @@ struct Run {
     stale: bool,
     error_class: Option<String>,
     error_message: Option<String>,
+    /// Whether it is over and its checks are still to be measured.
+    checks_pending: bool,
 }
 
 const RUN_COLUMNS: &str = concat!(
@@ -124,7 +126,8 @@ const RUN_COLUMNS: &str = concat!(
      u.engine_run_id, u.compute_id, u.compute_generation, u.sources, \
      u.cancel_requested_at IS NOT NULL AS cancel, u.stale_since IS NOT NULL AS stale, u.error_class, u.error_message, \
      (extract(epoch FROM u.asked_at) * 1000000)::bigint AS asked_us, \
-     (extract(epoch FROM u.asked_last_at) * 1000000)::bigint AS asked_last_us, ",
+     (extract(epoch FROM u.asked_last_at) * 1000000)::bigint AS asked_last_us, \
+     u.checks_state IS NOT DISTINCT FROM 'pending' AS checks_pending, ",
     asked_whole!("u"),
     " AS whole FROM updates u"
 );
@@ -163,6 +166,7 @@ impl Run {
             stale: row.try_get("stale").map_err(sql_error)?,
             error_class: row.try_get("error_class").map_err(sql_error)?,
             error_message: row.try_get("error_message").map_err(sql_error)?,
+            checks_pending: row.try_get("checks_pending").map_err(sql_error)?,
         })
     }
 
@@ -204,7 +208,10 @@ impl Run {
 
     /// Where it is, without a step: what a step answers when another process took it first.
     fn progress(&self) -> Progress {
-        self.over().unwrap_or(Progress::Running)
+        match self.over() {
+            Some(over) if !self.checks_pending => over,
+            _ => Progress::Running,
+        }
     }
 }
 
@@ -294,11 +301,16 @@ impl Pipelines {
         };
         let mut run = Run::of(&row)?;
         run.guard = Some(guard.clone());
-        if let Some(over) = run.over() {
-            return Ok(over);
+        let over = run.over();
+        if let Some(over) = over.as_ref().filter(|_| !run.checks_pending) {
+            return Ok(over.clone());
         }
         let pipeline = by_id(&mut tx, run.pipeline).await?;
         tx.rollback().await.map_err(store_error)?;
+        if let Some(over) = over {
+            let subject = subject_of(org, ws, &pipeline);
+            return self.measure(&subject, run.id, over).await;
+        }
         self.step(run, &pipeline).await
     }
 
@@ -1314,9 +1326,13 @@ async fn waits(mut tx: TenantTx, run: &Run, reason: &'static str) -> Result<Prog
 
 /// Ends `run`, and with it each of its datasets that was not over.
 async fn over(mut tx: TenantTx, run: &Run, ending: &Ending<'_>) -> Result<Progress, ApiError> {
-    close(&mut tx, run, ending).await?;
+    let pending = close(&mut tx, run, ending).await?;
     tx.commit().await.map_err(store_error)?;
-    Ok(ending.progress())
+    Ok(if pending {
+        Progress::Running
+    } else {
+        ending.progress()
+    })
 }
 
 /// Ends the run `id`, which has not started, in `tx`, which holds the lock of its pipeline.
@@ -1332,21 +1348,28 @@ pub(crate) async fn end_unstarted(
     .fetch_one(&mut **tx)
     .await
     .map_err(sql_error)?;
-    close(tx, &Run::of(&row)?, ending).await
+    close(tx, &Run::of(&row)?, ending).await?;
+    Ok(())
 }
 
-/// Writes down in `tx` that `run` is over, and with it each of its datasets that was not.
-async fn close(tx: &mut TenantTx, run: &Run, ending: &Ending<'_>) -> Result<(), ApiError> {
+/// Writes down in `tx` that `run` is over, and with it each of its datasets that was not. Returns whether checks are
+/// still to be measured.
+async fn close(tx: &mut TenantTx, run: &Run, ending: &Ending<'_>) -> Result<bool, ApiError> {
     let settled = ending.settled && asks::unclosed(tx, run.id).await?.is_empty();
     let open = sqlx::query("SELECT dataset_name, state FROM table_refreshes WHERE update_id = $1")
         .bind(run.id)
         .fetch_all(&mut **tx)
         .await
         .map_err(sql_error)?;
+    let mut ended: Vec<(String, &str)> = Vec::new();
     for row in open {
         let name: String = row.try_get("dataset_name").map_err(sql_error)?;
         let state: String = row.try_get("state").map_err(sql_error)?;
         let last = dataset_at_end(&state, ending.end);
+        ended.push((
+            name.clone(),
+            if last == "completed" { "completed" } else { "" },
+        ));
         if last == state {
             continue;
         }
@@ -1392,7 +1415,7 @@ async fn close(tx: &mut TenantTx, run: &Run, ending: &Ending<'_>) -> Result<(), 
     }
     let detail = json!({"state": ending.end.as_str(), "error_class": ending.class});
     event(tx, run.key(), "ended", None, &detail).await?;
-    Ok(())
+    measure::at_end(tx, run.key(), ending.end, ending.class, &ended).await
 }
 
 /// Has `run`, whose engine run is over, begin again from what is deployed and defined now. It stays the run under way.
