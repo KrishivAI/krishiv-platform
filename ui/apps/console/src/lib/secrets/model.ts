@@ -5,6 +5,7 @@
 import { ApiError } from "#lib/api/client.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 import * as m from "#lib/i18n/gen/secrets.ts";
+import { GIT_SERVED } from "#lib/notebooks/served.ts";
 
 export type Secret = components["schemas"]["SecretItem"];
 export type SecretCreate = components["schemas"]["SecretCreate"];
@@ -12,6 +13,10 @@ export type SecretRotate = components["schemas"]["SecretRotate"];
 export type Kind = "generic" | "git_credential";
 
 export const KINDS: readonly Kind[] = ["generic", "git_credential"];
+/** The kinds the form offers. Without Git nothing can use a Git sign-in: only a secret that is one already keeps it. */
+export function choices(secret?: Secret): readonly Kind[] {
+  return KINDS.filter((k) => k !== "git_credential" || GIT_SERVED || secret?.kind === k);
+}
 /** Bytes of UTF-8, as the server counts them. */
 export const VALUE_MAX = 65_536;
 export const COMMENT_MAX = 4_000;

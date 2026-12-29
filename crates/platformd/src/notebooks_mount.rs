@@ -33,13 +33,14 @@ use krishiv_platform_kernel_relay::{KeyList, Subject, TicketKeys};
 use krishiv_platform_notebooks::Notebooks;
 use krishiv_platform_notebooks::seams::{
     ComputeFacts, ComputePick, Computes, Contents, FileFacts, Files, Presented, SeamFuture,
-    TicketClaims, TicketMint,
+    TicketClaims, TicketMint, TicketSubject,
 };
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{ApiError, ErrorCode, PlatformId as _, WorkspaceId};
 use uuid::Uuid;
 
+use crate::git_mount::OwnCopies;
 use crate::volume_access::PublicCheck;
 
 /// The notebook routes' state over this process's modules.
@@ -53,6 +54,7 @@ pub(crate) fn notebooks(store: &Store, signer: SignerSlot) -> Notebooks {
             store: store.clone(),
             check,
         }),
+        Arc::new(OwnCopies),
         Arc::new(SignerMint(signer)),
         Arc::new(SystemClock),
     )
@@ -370,12 +372,17 @@ fn unsigned(cause: &'static str) -> ApiError {
 
 impl TicketMint for SignerMint {
     fn mint(&self, claims: &TicketClaims) -> Result<String, ApiError> {
+        let (file_id, git_copy_id) = match claims.subject {
+            TicketSubject::File(file) => (Some(file), None),
+            TicketSubject::GitCopy(copy) => (None, Some(copy)),
+        };
         self.signer()?
             .notebook_ticket(&NotebookTicket {
                 person_id: claims.person,
                 org_id: claims.org,
                 workspace_id: claims.workspace,
-                file_id: claims.file,
+                file_id,
+                git_copy_id,
                 right: claims.right.as_str(),
                 kernel_id: claims.kernel,
                 generation: claims.generation,
@@ -440,10 +447,11 @@ mod tests {
         let (mint, other) = (keys("ours")?, keys("other")?);
         let now = Timestamp::now();
         let issued_at = now.as_second();
+        let file = Uuid::new_v4();
         let claims = TicketClaims {
             org: Uuid::new_v4(),
             workspace: Uuid::new_v4(),
-            file: Uuid::new_v4(),
+            subject: TicketSubject::File(file),
             person: Uuid::new_v4(),
             right: TicketRight::Read,
             kernel: None,
@@ -459,7 +467,7 @@ mod tests {
             Presented {
                 org: claims.org,
                 workspace: claims.workspace,
-                file: claims.file,
+                file,
                 person: claims.person,
             }
         );
@@ -474,11 +482,7 @@ mod tests {
             kernel: Some(Uuid::new_v4()),
             ..claims
         })?;
-        assert_eq!(
-            mint.verify(&kernel, now)?.file,
-            claims.file,
-            "every right reads"
-        );
+        assert_eq!(mint.verify(&kernel, now)?.file, file, "every right reads");
         Ok(())
     }
 

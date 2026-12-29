@@ -53,6 +53,7 @@ mod catalog;
 mod computes;
 mod cost;
 mod dashboards;
+mod git;
 mod identity;
 mod jobs;
 mod notebooks;
@@ -96,6 +97,7 @@ const AREAS: &[Area] = &[
     projects::AREA,
     records::AREA,
     sandboxes::AREA,
+    git::AREA,
 ];
 
 /// One record: its action, outcome, support id and the operation its details name.

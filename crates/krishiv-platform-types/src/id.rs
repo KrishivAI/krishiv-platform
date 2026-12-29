@@ -373,6 +373,10 @@ ids! {
     BackfillId => "bf", "backfill";
     /// A mask or row filter of a governed tag (ID2-4; the prefix is ours).
     TagPolicyId => "tgp", "tag policy";
+    /// A person's copy of a Git repository.
+    GitCopyId => "gcp", "git copy";
+    /// One operation on a Git copy.
+    GitOperationId => "gop", "git operation";
     /// A person's request for verbs on an object. The prefix is ours.
     AccessRequestId => "arq", "access request";
     /// A notice to a person. The prefix is ours.

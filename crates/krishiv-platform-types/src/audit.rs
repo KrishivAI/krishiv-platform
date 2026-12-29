@@ -554,6 +554,15 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     changing("flag.update", &["update_flag"], FLAG),
     changing("flag_rule.delete", &["delete_flag_rule"], FLAG),
     changing("flag_rule.set", &["set_flag_rule"], FLAG),
+    action("git.abort_merge", &["abort_git_merge"]),
+    action("git.checkout", &["checkout_git_branch"]),
+    action("git.clone", &["create_git_copy"]),
+    action("git.commit", &["commit_git_copy"]),
+    action("git.delete", &["delete_git_copy"]),
+    action("git.discard", &["discard_git_changes"]),
+    action("git.pull", &["pull_git_copy"]),
+    action("git.push", &["push_git_copy"]),
+    action("git.resolve", &["resolve_git_conflict"]),
     each("grant.create", &["add_grants"]),
     each("grant.delete", &["remove_grants"]),
     action("install_authority.create", &[]),
@@ -638,6 +647,10 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("policy.delete", &["delete_tag_policy"]),
     action("program_secret.remove", &[]),
     action("program_secret.set", &[]),
+    // Written by the apply loop, which no request starts.
+    action("project_deployment.apply_resource", &[]),
+    action("project_deployment.cancel", &["cancel_project_deployment"]),
+    action("project_deployment.create", &["create_project_deployment"]),
     AuditAction {
         audited_read: true,
         ..action(
@@ -645,6 +658,9 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
             &["get_project_deployment_bundle"],
         )
     },
+    action("project_deployment.end", &[]),
+    // Written beside the record of an upload, a plan or a deploy that took the files, so no operation makes it.
+    action("project_deployment.lose_files", &[]),
     action("project_target.create", &["plan_project_deployment"]),
     action("project_target_name.create", &[]),
     action("proposal.accept", &["accept_proposal"]),

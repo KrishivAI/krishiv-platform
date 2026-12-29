@@ -18,6 +18,8 @@ const SERVED: &str = "openapi.json";
 const DRAFT: &str = "ui/apps/console/api/openapi.stub.json";
 const FILE: &str = "ui/apps/console/src/lib/api/idempotent.gen.ts";
 const HEADER_NAME: &str = "Idempotency-Key";
+/// Where every operation of the API is.
+const PREFIX: &str = "/api/v1/";
 pub(crate) const METHODS: &[&str] = &["delete", "get", "patch", "post", "put"];
 
 /// Writes the list, or with `--check` fails when the committed file differs.
@@ -36,7 +38,9 @@ pub(crate) fn command(root: &Path, args: &[String]) -> Result<(), Vec<String>> {
         let source = std::fs::read_to_string(root.join(file)).map_err(|e| failed(file, &e))?;
         serde_json::from_str(&source).map_err(|e| failed(file, &e))
     };
-    let text = typescript(&keyed(&read(SERVED)?, &read(DRAFT)?).map_err(|e| vec![e])?);
+    let text = keyed(&read(SERVED)?, &read(DRAFT)?)
+        .and_then(|operations| typescript(&operations))
+        .map_err(|e| vec![e])?;
     let path = root.join(FILE);
     if check {
         if std::fs::read_to_string(&path).map_err(|e| failed(FILE, &e))? != text {
@@ -185,20 +189,36 @@ fn reaches_password<'a>(
     Ok(false)
 }
 
-/// The TypeScript module, laid out as Prettier would.
-fn typescript(operations: &BTreeSet<String>) -> String {
+/// The TypeScript module, laid out as Prettier would. Every page loads it, so it holds what the operations share once:
+/// the paths are listed under their method, without the prefix they all have.
+fn typescript(operations: &BTreeSet<String>) -> Result<String, String> {
+    let mut methods: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for operation in operations {
+        let (method, path) = operation
+            .split_once(' ')
+            .and_then(|(method, path)| Some((method, path.strip_prefix(PREFIX)?)))
+            .ok_or_else(|| format!("`{operation}` is not a method and a path under {PREFIX}"))?;
+        methods.entry(method).or_default().push(path);
+    }
     let mut out = String::from(
         "// SPDX-License-Identifier: AGPL-3.0-only\n\
          // Copyright 2026 Krishiv AI\n\
          // Written by `cargo xtask idempotency` from openapi.json and api/openapi.stub.json. Do not edit.\n\n\
-         /** The operations that take an `Idempotency-Key`, less those whose request body holds a secret. */\n\
-         export const IDEMPOTENT_OPERATIONS: ReadonlySet<string> = new Set([\n",
+         // By method, the paths after `/api/v1/`, one on a line.\n\
+         const PATHS = {\n",
     );
-    for operation in operations {
-        let _ = writeln!(out, "  \"{operation}\",");
+    for (method, paths) in methods {
+        let _ = writeln!(out, "  {method}: `\n{}\n`,", paths.join("\n"));
     }
-    out.push_str("]);\n");
-    out
+    out.push_str(
+        "};\n\n\
+         /** The operations that take an `Idempotency-Key`, less those whose request body holds a secret. */\n\
+         export const IDEMPOTENT_OPERATIONS: ReadonlySet<string> = new Set(\n  \
+         Object.entries(PATHS).flatMap(([method, paths]) =>\n    \
+         paths\n      .trim()\n      .split(\"\\n\")\n      .map((path) => `${method} /api/v1/${path}`),\n  \
+         ),\n);\n",
+    );
+    Ok(out)
 }
 
 #[cfg(test)]
