@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The page gates of the jobs and run pages: see `page-gates.ts`.
-import { COMPARE_PAGE } from "./stubs";
+import { CAPABILITIES_CREATE_JOB, COMPARE_PAGE } from "./stubs";
 import { pageGates } from "./page-gates";
 
+const CAN_CREATE = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_JOB },
+};
+
 pageGates([
-  { path: "/w/acme/jobs", ready: "Jobs", controls: 25 },
+  { path: "/w/acme/jobs", ready: "Jobs", controls: 25, overrides: CAN_CREATE },
   { path: "/w/acme/pipelines", ready: "Pipelines", controls: 24 },
   { path: "/w/acme/pipelines/pl_orders", ready: "orders_daily", longReady: "orders_daily", controls: 30 },
   { path: "/w/acme/pipelines/pl_orders/runs/run_3", ready: /^Run of/, longReady: /./, controls: 23 },

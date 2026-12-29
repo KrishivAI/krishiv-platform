@@ -195,7 +195,15 @@ pub(super) fn engine_setting(rules: &ComputeRules, text: &str) -> Result<String,
             refused_field(
                 e.error_class(),
                 "engine_setting",
-                format!("The engine setting is not allowed: {e}."),
+                format!(
+                    "The engine setting is not allowed: {e}. Allowed here: {}.",
+                    engines
+                        .allowed()
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
             )
         })?;
     }

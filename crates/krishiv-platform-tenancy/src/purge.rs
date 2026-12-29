@@ -96,7 +96,7 @@ const TREE: &[&[(&str, &str)]] = &[
 ];
 
 /// The workspace tables the purge leaves: records kept for their retention period, and the cursors of those.
-pub const KEPT: [&str; 10] = [
+pub const KEPT: [&str; 11] = [
     "audit_records",
     "audit_denial_counts",
     "agent_activity",
@@ -104,6 +104,7 @@ pub const KEPT: [&str; 10] = [
     "usage_hour_state",
     "usage_hours",
     "usage_late_records",
+    "router_bytes",
     "cost_tag_values",
     "retention_settings",
     "system_exports",

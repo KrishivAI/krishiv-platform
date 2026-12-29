@@ -293,6 +293,16 @@ impl EngineCatalog {
         Ok(Self { allowed, channels })
     }
 
+    /// The catalog of an install that has one engine and no list: `installed` alone, which `stable` points at. `lts`
+    /// and `preview` point nowhere, so they are refused.
+    #[must_use]
+    pub fn installed(installed: Version) -> Self {
+        Self {
+            allowed: BTreeSet::from([installed.clone()]),
+            channels: BTreeMap::from([(Channel::Stable, installed)]),
+        }
+    }
+
     /// The allowed versions, oldest first (`krishiv platform engine list`).
     #[must_use]
     pub const fn allowed(&self) -> &BTreeSet<Version> {
@@ -490,6 +500,24 @@ mod tests {
             err.error_class(),
             KRISHIV_COMPUTE_ENGINE_VERSION_NOT_ALLOWED
         );
+        Ok(())
+    }
+
+    #[test]
+    fn an_installed_engine_is_what_stable_its_line_and_its_version_resolve_to() -> TestResult {
+        let c = EngineCatalog::installed(v("0.3.1")?);
+        for named in ["stable", "0.3", "0.3.1"] {
+            assert_eq!(
+                c.resolve(&EngineSetting::parse(named)?, None),
+                Ok(v("0.3.1")?)
+            );
+        }
+        for other in ["lts", "preview", "0.4", "0.3.0"] {
+            assert!(
+                c.resolve(&EngineSetting::parse(other)?, None).is_err(),
+                "{other}"
+            );
+        }
         Ok(())
     }
 
