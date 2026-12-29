@@ -346,6 +346,23 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO pipeline_events (org_id, workspace_id, update_id, seq, kind, source) '
          'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-000000001da1'', 2, ''run.state'', ''platform'')',
          'kind = ''renamed''', false, NULL, false, NULL),
+        -- A dataset of `pl_wa`; its hold and its day of use are made with a dataset of their own.
+        ('pipeline_datasets', 'org_id', 'workspace',
+         'INSERT INTO pipeline_datasets (org_id, workspace_id, id, pipeline_id, name, kind) VALUES ({org}, {ws}, '
+         'gen_random_uuid(), ''00000000-0000-4000-8000-000000001ba1'', ''own'', ''materialized_view'')',
+         'last_method = ''renamed''', false, NULL, false, NULL),
+        ('dataset_holds', 'org_id', 'workspace',
+         'WITH d AS (INSERT INTO pipeline_datasets (org_id, workspace_id, id, pipeline_id, name, kind) VALUES ({org}, '
+         '{ws}, gen_random_uuid(), ''00000000-0000-4000-8000-000000001ba1'', ''held'', ''materialized_view'') '
+         'RETURNING id) INSERT INTO dataset_holds (org_id, workspace_id, dataset_id, update_id) SELECT {org}, {ws}, '
+         'id, ''00000000-0000-4000-8000-000000001da1'' FROM d',
+         'held_at = now()', false, NULL, false, NULL),
+        ('dataset_usage_daily', 'org_id', 'workspace',
+         'WITH d AS (INSERT INTO pipeline_datasets (org_id, workspace_id, id, pipeline_id, name, kind) VALUES ({org}, '
+         '{ws}, gen_random_uuid(), ''00000000-0000-4000-8000-000000001ba1'', ''used'', ''materialized_view'') '
+         'RETURNING id) INSERT INTO dataset_usage_daily (org_id, workspace_id, dataset_id, day, reads) SELECT {org}, '
+         '{ws}, id, current_date, 1 FROM d',
+         'reads = 2', false, NULL, false, NULL),
         ('pipeline_triggers', 'org_id', 'workspace',
          'INSERT INTO pipeline_triggers (org_id, workspace_id, id, pipeline_id, kind, spec, created_by) '
          'VALUES ({org}, {ws}, gen_random_uuid(), ''00000000-0000-4000-8000-000000001ba1'', ''cron'', ''{}'', '
@@ -840,6 +857,11 @@ LANGUAGE sql IMMUTABLE AS $fn$
          '(SELECT id FROM budgets WHERE org_id = {org} LIMIT 1), ''2026-12-01'', ''anomaly'', '
          'gen_random_uuid()::text)',
          'created_at = now()', false, NULL, false, NULL),
+        ('budget_stops', 'org_id', 'workspace',
+         'INSERT INTO budget_stops (org_id, workspace_id, budget_id, month, spent, amount, include_jobs, dimension, '
+         'value) VALUES ({org}, {ws}, (SELECT id FROM budgets WHERE org_id = {org} AND name = ''spare''), '
+         '''2026-12-01'', 1, 100, false, ''workspace'', '''')',
+         'spent = 2', false, NULL, false, NULL),
         -- A query's stored diagnosis, its queue and the workspace's first pass (OP-1 piece 6): not positioned.
         ('query_diagnoses', 'org_id', 'workspace',
          'INSERT INTO query_diagnoses (org_id, workspace_id, compute_id, session_id, query_id, ended_at, '
@@ -1178,6 +1200,15 @@ BEGIN
     INSERT INTO pipeline_events (org_id, workspace_id, update_id, seq, kind, source)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('upd_' || w), 1, 'run.state', 'platform'
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    -- Per pipeline a dataset, held by the pipeline's run, with a day of use.
+    INSERT INTO pipeline_datasets (org_id, workspace_id, id, pipeline_id, name, kind)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), tap_tests.id('pl_' || w), 'd', 'materialized_view'
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO dataset_holds (org_id, workspace_id, dataset_id, update_id)
+    SELECT d.org_id, d.workspace_id, d.id, tap_tests.id('upd_' || w)
+    FROM (VALUES ('wa'), ('wa2'), ('wb')) AS f (w) JOIN pipeline_datasets d ON d.workspace_id = tap_tests.id(w);
+    INSERT INTO dataset_usage_daily (org_id, workspace_id, dataset_id, day, reads)
+    SELECT org_id, workspace_id, id, current_date, 1 FROM pipeline_datasets;
     INSERT INTO pipeline_triggers (org_id, workspace_id, id, pipeline_id, kind, spec, created_by)
     SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), tap_tests.id('pl_' || w), 'cron', '{}',
            gen_random_uuid()
@@ -1562,11 +1593,14 @@ SELECT org_id, workspace_id, gen_random_uuid(), id, 'mask', 'NULL', owner_id FRO
     FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
     INSERT INTO budgets (org_id, workspace_id, id, name, dimension, value, unit, amount, thresholds, forecast,
                          anomaly, created_by)
-    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 'all', 'workspace', '', 'core_hours', 100, '{80}',
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), name, 'workspace', '', 'core_hours', 100, '{80}',
            true, true, gen_random_uuid()
-    FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
+    FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w), (VALUES ('all'), ('spare')) AS n (name);
     INSERT INTO budget_alerts (org_id, workspace_id, budget_id, month, kind, level)
     SELECT org_id, workspace_id, id, '2026-12-01', 'threshold', '80' FROM budgets;
+    INSERT INTO budget_stops (org_id, workspace_id, budget_id, month, spent, amount, include_jobs, dimension, value)
+    SELECT org_id, workspace_id, id, '2026-12-01', 1, amount, include_jobs, dimension, value
+    FROM budgets WHERE name = 'all';
     INSERT INTO query_diagnoses (org_id, workspace_id, compute_id, session_id, query_id, ended_at, history_order,
                                  cause, rule, rules_version, facts)
     SELECT tap_tests.id(o), tap_tests.id(w), 'cmp-1', 'ses-1', 'q-1', now(), 1, 'unknown', 'none', 1, '{}'

@@ -8,5 +8,6 @@
   "pageGone": "The compute no longer holds the next rows. Run the statement again to read them.",
   "pageFailed": "The next rows could not be read.",
   "stateCancelled": "Cancelled",
-  "cancelledBody": "The statement was cancelled before it finished."
+  "cancelledBody": "The statement was cancelled before it finished.",
+  "stoppedByBudget": "Stopped: the budget \"{name}\" is used up for {month}."
 }

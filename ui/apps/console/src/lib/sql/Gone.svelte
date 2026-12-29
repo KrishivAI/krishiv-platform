@@ -10,15 +10,30 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import * as m from "#lib/i18n/gen/sql_gone.ts";
+  import { locale } from "#lib/i18n/runtime.svelte.ts";
+  import { monthText } from "#lib/month.ts";
   import Empty from "#lib/states/Empty.svelte";
 
-  let { what, actions }: { what: "file" | "expired" | "rows" | "next" | "unread" | "cancelled"; actions?: Snippet } =
-    $props();
+  let {
+    what,
+    actions,
+    stoppedByBudget,
+  }: {
+    what: "file" | "expired" | "rows" | "next" | "unread" | "cancelled";
+    actions?: Snippet;
+    /** The budget that cancelled the statement, if one did. */
+    stoppedByBudget?: { name: string; month: string } | null;
+  } = $props();
 </script>
 
 {#if what === "cancelled"}
   <p class="sqlx-ok" role="status">
-    <span class="k-badge">{m.stateCancelled()}</span><span>{m.cancelledBody()}</span>
+    <span class="k-badge">{m.stateCancelled()}</span>
+    <span>
+      {stoppedByBudget
+        ? m.stoppedByBudget({ name: stoppedByBudget.name, month: monthText(stoppedByBudget.month, locale()) })
+        : m.cancelledBody()}
+    </span>
   </p>
 {:else if what === "next" || what === "unread"}
   <p class="sqlx-note" role="alert">

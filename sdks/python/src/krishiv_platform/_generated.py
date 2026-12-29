@@ -537,7 +537,9 @@ class BudgetBody(TypedDict):
     destination_ids: Required[list[str]]
     forecast: Required[bool]
     id: Required[str]
+    include_jobs: Required[bool]
     name: Required[str]
+    on_exceeded: Required["OnExceeded"]
     scope: Required["BudgetScope"]
     scope_name: NotRequired[Union[str, None]]
     scope_state: Required["ScopeState"]
@@ -553,7 +555,9 @@ class BudgetCreate(TypedDict):
     anomaly: NotRequired[bool]
     destination_ids: NotRequired[list[str]]
     forecast: NotRequired[bool]
+    include_jobs: NotRequired[bool]
     name: Required[str]
+    on_exceeded: NotRequired[Literal["alert", "cancel_queries"]]
     scope: Required["BudgetScopeCreate"]
     thresholds: NotRequired[list[int]]
     unit: Required[Literal["core_hours", "cost"]]
@@ -573,7 +577,9 @@ class BudgetPatch(TypedDict):
     anomaly: NotRequired[bool]
     destination_ids: NotRequired[list[str]]
     forecast: NotRequired[bool]
+    include_jobs: NotRequired[bool]
     name: NotRequired[str]
+    on_exceeded: NotRequired[Literal["alert", "cancel_queries"]]
     thresholds: NotRequired[list[int]]
 
 
@@ -592,14 +598,21 @@ class BudgetStatus(TypedDict):
 
     alerts: Required[list["BudgetAlert"]]
     budget_id: Required[str]
+    cancelled: Required[int]
     cores_missing_sizes: Required[list[str]]
     cost_missing_sizes: Required[list[str]]
+    failed: Required[int]
     forecast: NotRequired[Union[int, None]]
     forecast_date: NotRequired[Union[str, None]]
+    last_cancel_at: NotRequired[Union[str, None]]
     month: Required[str]
+    no_progress: Required[list[str]]
+    not_cancellable: Required[int]
     spent: NotRequired[Union[int, None]]
     spent_final: NotRequired[Union[int, None]]
     state: Required["BudgetState"]
+    stopping_since: NotRequired[Union[str, None]]
+    without_statement: Required[int]
 
 
 class CancelBackfill(TypedDict):
@@ -1505,6 +1518,13 @@ class DashboardVersion(TypedDict):
     saved_at: Required[str]
 
 
+class DatasetPipeline(TypedDict):
+    """A pipeline as a dataset names it."""
+
+    id: Required[str]
+    name: Required[str]
+
+
 class DatasetRefresh(TypedDict):
     """What a run did with one dataset."""
 
@@ -1514,6 +1534,50 @@ class DatasetRefresh(TypedDict):
     name: Required[str]
     reason: NotRequired[str]
     state: Required[str]
+
+
+class DatasetRefreshEntry(TypedDict):
+    """What one run did with the dataset."""
+
+    committed_at: NotRequired[str]
+    ended_at: NotRequired[str]
+    error_class: NotRequired[str]
+    id: Required[str]
+    method: NotRequired[str]
+    queued_at: Required[str]
+    reason: NotRequired[str]
+    started_at: NotRequired[str]
+    state: Required[str]
+
+
+class DatasetState(TypedDict):
+    """How a materialized view or a streaming table stands, as the platform last saw it."""
+
+    filled: Required[bool]
+    full_name: Required[str]
+    kind: Required[str]
+    last_method: NotRequired[str]
+    last_refresh_at: NotRequired[str]
+    pipeline: NotRequired["DatasetPipeline"]
+    refreshing: Required[bool]
+    seen_at: NotRequired[str]
+    state: Required[str]
+
+
+class DatasetUsage(TypedDict):
+    """The use of a dataset over the last days."""
+
+    days: Required[int]
+    usage: Required[list["DatasetUsageDay"]]
+
+
+class DatasetUsageDay(TypedDict):
+    """One day of use. A day without an entry is one the platform knows nothing of."""
+
+    day: Required[str]
+    last_read_at: NotRequired[str]
+    reads: NotRequired[int]
+    refresh_compute_ms: NotRequired[int]
 
 
 class Deactivate(TypedDict):
@@ -4176,6 +4240,7 @@ class StatementBody(TypedDict):
     row_count: NotRequired[int]
     started_at: NotRequired[str]
     state: Required["WireState"]
+    stopped_by_budget: NotRequired["StoppedByBudget"]
     submitted_at: Required[str]
 
 
@@ -4232,6 +4297,13 @@ class StatsItem(TypedDict):
     total_equality_deletes: NotRequired[Union[int, None]]
     total_position_deletes: NotRequired[Union[int, None]]
     total_records: NotRequired[Union[int, None]]
+
+
+class StoppedByBudget(TypedDict):
+    """The budget that stopped a statement. The person may have no right to read budgets, so this is all they learn."""
+
+    month: Required[str]
+    name: Required[str]
 
 
 class StoppedRuns(TypedDict):
@@ -4999,6 +5071,8 @@ ObjectPrivilege: TypeAlias = Union[Literal["READ", "WRITE", "MANAGE"], str]
 
 OidcProviderId: TypeAlias = str
 
+OnExceeded: TypeAlias = Union[Literal["alert", "cancel_queries"], str]
+
 OnNoData: TypeAlias = Literal["no_data", "ok", "triggered"]
 
 OnboardingSampleState: TypeAlias = Union[Literal["absent", "installing", "installed", "failed"], str]
@@ -5313,7 +5387,12 @@ __all__ = [
     "DashboardVersion",
     "DatasetClass",
     "DatasetKind",
+    "DatasetPipeline",
     "DatasetRefresh",
+    "DatasetRefreshEntry",
+    "DatasetState",
+    "DatasetUsage",
+    "DatasetUsageDay",
     "Deactivate",
     "Decision",
     "DefinitionProblems",
@@ -5508,6 +5587,7 @@ __all__ = [
     "OidcProvider",
     "OidcProviderId",
     "OidcProviderPatch",
+    "OnExceeded",
     "OnNoData",
     "Onboarding",
     "OnboardingSample",
@@ -5685,6 +5765,7 @@ __all__ = [
     "StatementsCapability",
     "StatementsUnavailable",
     "StatsItem",
+    "StoppedByBudget",
     "StoppedRuns",
     "StorageCredential",
     "StorageCredentialId",
@@ -5930,6 +6011,9 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_cost_tags": ("GET", "/api/v1/org/cost-tags"),
     "get_dashboard": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}"),
     "get_dashboard_version": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/versions/{number}"),
+    "get_dataset_refresh": ("GET", "/api/v1/w/{ws}/datasets/{full_name}/refreshes/{refresh}"),
+    "get_dataset_state": ("GET", "/api/v1/w/{ws}/datasets/{full_name}/state"),
+    "get_dataset_usage": ("GET", "/api/v1/w/{ws}/datasets/{full_name}/usage"),
     "get_device_request": ("GET", "/api/v1/me/device-requests/{user_code}"),
     "get_external_location": ("GET", "/api/v1/w/{ws}/external-locations/{xlc}"),
     "get_failure_causes": ("GET", "/api/v1/w/{ws}/failure-causes"),
@@ -6038,6 +6122,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_context_items": ("GET", "/api/v1/w/{ws}/context"),
     "list_dashboard_versions": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/versions"),
     "list_dashboards": ("GET", "/api/v1/w/{ws}/dashboards"),
+    "list_dataset_refreshes": ("GET", "/api/v1/w/{ws}/datasets/{full_name}/refreshes"),
     "list_dropped": ("GET", "/api/v1/w/{ws}/dropped"),
     "list_external_locations": ("GET", "/api/v1/w/{ws}/external-locations"),
     "list_file_versions": ("GET", "/api/v1/w/{ws}/volumes/{vol}/files/{path}/versions"),

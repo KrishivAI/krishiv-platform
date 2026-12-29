@@ -47,7 +47,7 @@ mod result;
 
 pub(super) use cancel::begin;
 pub(super) use cancel::cancel;
-pub(super) use cancel::{Cancels, cancel_one};
+pub(super) use cancel::{Cancels, Stop, cancel_one, stop_on_engine};
 use follow::{Message, engine_message, follow_keeping, place, settle};
 pub(super) use follow::{Sent, follow, reattach, refusal_text, release};
 pub use result::{load_page, share_page, share_source};

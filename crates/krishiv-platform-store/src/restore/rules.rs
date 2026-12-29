@@ -94,6 +94,10 @@ pub const RULES: &[TableRule] = &[
     table("query_diagnoses_due", Rule::Delete).restore(&[
         "DELETE FROM query_diagnoses_due",
     ]),
+    // Its times are the backup's. After the release two evaluations must find the budget over before it stops queries.
+    table("budget_stops", Rule::Delete).restore(&[
+        "DELETE FROM budget_stops",
+    ]),
     // Ended, so that every place that reads one refuses it as it does an expired one. The rows still name what to make
     // again. At the time of the backup, which is past by any clock.
     table("api_tokens", Rule::Suspend).restore(&[
@@ -404,7 +408,9 @@ pub const RULES: &[TableRule] = &[
     table("cost_tag_values", Rule::Keep),
     table("credentials", Rule::Keep),
     table("dashboards", Rule::Keep),
+    table("dataset_holds", Rule::Keep),
     table("dataset_sources", Rule::Keep),
+    table("dataset_usage_daily", Rule::Keep),
     table("endpoint_labels", Rule::Keep),
     table("external_locations", Rule::Keep),
     table("flag_rules", Rule::Keep),
@@ -451,6 +457,7 @@ pub const RULES: &[TableRule] = &[
     table("org_retention_settings", Rule::Keep),
     table("org_role_bindings", Rule::Keep),
     table("org_settings", Rule::Keep),
+    table("pipeline_datasets", Rule::Keep),
     table("pipeline_events", Rule::Keep),
     table("pipeline_files", Rule::Keep),
     table("pipeline_storage_claims", Rule::Keep),

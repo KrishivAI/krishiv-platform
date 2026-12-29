@@ -49,6 +49,15 @@ test("with text selected, Run sends only the selection", async ({ page }) => {
   expect(calls.find((c) => c.method === "POST")?.body?.text).toBe("SELECT 2");
 });
 
+test("a statement that a budget stopped names the budget and its month", async ({ page }) => {
+  await open(page, {
+    state: () => statement("cancelled", { stopped_by_budget: { name: "Whole workspace", month: "2026-12" } }),
+  });
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.getByText('Stopped: the budget "Whole workspace" is used up for December 2026.')).toBeVisible();
+  await expect(page.getByText("The statement was cancelled before it finished.")).toHaveCount(0);
+});
+
 test("Cancel reaches the API within 1 s and the run ends cancelled", async ({ page }) => {
   let state = statement("running", { stage: "Reading samples.fleet.readings" });
   const calls = await open(page, {

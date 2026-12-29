@@ -1034,6 +1034,8 @@ const budget = (id: string, name: string, scope: object, more: object = {}) => (
   thresholds: [50, 80, 100],
   forecast: true,
   anomaly: true,
+  on_exceeded: "alert",
+  include_jobs: false,
   destination_ids: [],
   created_at: "2026-11-02T09:00:00Z",
   version: 1,
@@ -1070,6 +1072,13 @@ const budgetStatus = (budget_id: string, more: object) => ({
   cores_missing_sizes: [] as string[],
   cost_missing_sizes: [] as string[],
   alerts: [] as object[],
+  stopping_since: null as string | null,
+  cancelled: 0,
+  failed: 0,
+  not_cancellable: 0,
+  last_cancel_at: null as string | null,
+  without_statement: 0,
+  no_progress: [] as string[],
   ...more,
 });
 const budgetAlert = (kind: string, at: string, more: object = {}) => ({

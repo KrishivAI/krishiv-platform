@@ -16,3 +16,4 @@ export const pageGone = (): string => msg("sql_gone", "pageGone", "The compute n
 export const pageFailed = (): string => msg("sql_gone", "pageFailed", "The next rows could not be read.");
 export const stateCancelled = (): string => msg("sql_gone", "stateCancelled", "Cancelled");
 export const cancelledBody = (): string => msg("sql_gone", "cancelledBody", "The statement was cancelled before it finished.");
+export const stoppedByBudget = (values: { name: string | number; month: string | number }): string => msg("sql_gone", "stoppedByBudget", "Stopped: the budget \"{name}\" is used up for {month}.", values);

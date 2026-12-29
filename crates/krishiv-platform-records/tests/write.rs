@@ -332,6 +332,24 @@ async fn an_ended_row_takes_only_a_later_end() -> TestResult {
 }
 
 #[tokio::test]
+async fn an_engine_cannot_say_that_a_budget_stopped_a_query() -> TestResult {
+    let f = fixture().await?;
+    let t = f.now_ms;
+    let end = cancelled(3, t).replace(r#""reason":"user""#, r#""reason":"budget""#);
+    assert!(end.contains("budget"), "{end}");
+    post(&f, 1, &[submitted(1, t - 3000), started(2, t - 2000), end]).await?;
+    let mut admin = f.db.connect_admin().await?;
+    let rows = history(&mut admin).await?;
+    let [h] = rows.as_slice() else {
+        return Err(format!("one row, not {}", rows.len()).into());
+    };
+    assert_eq!(h.try_get::<String, _>("state")?, "cancelled");
+    assert_eq!(h.try_get::<Option<String>, _>("cancel_reason")?, None);
+    admin.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_engine_end_replaces_the_platforms_end() -> TestResult {
     let f = fixture().await?;
     let t = f.now_ms;

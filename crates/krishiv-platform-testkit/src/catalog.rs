@@ -795,6 +795,17 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
         "budget_alerts",
         &["org_id", "workspace_id", "budget_id", "month"],
     ),
+    // `statements.budget_stop` finds the budgets that stop queries now (CO-1).
+    (
+        "budget_stops",
+        &[
+            "org_id",
+            "workspace_id",
+            "budget_id",
+            "confirmed_at",
+            "valid_until",
+        ],
+    ),
     // The retention delete ages a tool call's row by `event_time`; the relay stamps its position (AM-T8).
     (
         "agent_activity",
@@ -940,6 +951,9 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
             "owner_principal",
             "updated_at",
             "writes",
+            "cancel_marked_at",
+            "cancel_recorded_at",
+            "cancel_copied_at",
             "query_tag",
         ],
     ),

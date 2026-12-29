@@ -168,6 +168,19 @@ pub struct StatementBody {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub error: Option<StatementFailure>,
+    /// The budget that stopped a cancelled statement; absent for every other end.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub stopped_by_budget: Option<StoppedByBudget>,
+}
+
+/// The budget that stopped a statement. The person may have no right to read budgets, so this is all they learn.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct StoppedByBudget {
+    /// The budget's name when it stopped the statement.
+    pub name: String,
+    /// The month that it is used up for (`YYYY-MM`, UTC).
+    pub month: String,
 }
 
 /// One result column.

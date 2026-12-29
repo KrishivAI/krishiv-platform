@@ -906,6 +906,6 @@ async fn the_housekeeping_cancels_a_statement_past_its_time_limit() -> TestResul
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    assert_eq!(follower.follow(&row).await, Some(End::Cancelled));
+    assert_eq!(follower.follow(&row).await, Some(End::EngineCancelled));
     Ok(())
 }

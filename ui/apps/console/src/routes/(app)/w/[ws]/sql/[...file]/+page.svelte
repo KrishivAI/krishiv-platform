@@ -1169,7 +1169,7 @@
 {#snippet goneState(what: "file" | "expired" | "rows" | "next" | "unread" | "cancelled", actions?: Snippet)}
   <Lazy load={() => import("#lib/sql/Gone.svelte")}>
     {#snippet children(Gone)}
-      <Gone {what} {actions} />
+      <Gone {what} {actions} stoppedByBudget={s?.stopped_by_budget} />
     {/snippet}
   </Lazy>
 {/snippet}

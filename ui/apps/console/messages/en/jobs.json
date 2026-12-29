@@ -170,6 +170,7 @@
   "waitUpstream": "an upstream task",
   "waitApproval": "an approval",
   "waitComputeUnreachable": "the compute, which does not answer",
+  "waitDatasetHeld": "another run that refreshes the same view or table",
   "newJob": "New job",
   "editJob": "Edit",
   "backfill": "Backfill",

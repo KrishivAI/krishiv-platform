@@ -8,5 +8,6 @@
   "pageGone": "[Thé çömpüté ñö löñgér höldš thé ñéxt röwš. Rüñ thé štátéméñt ágáîñ tö réád thém. ······························]",
   "pageFailed": "[Thé ñéxt röwš çöüld ñöt bé réád. ···········]",
   "stateCancelled": "[Çáñçélléd ··]",
-  "cancelledBody": "[Thé štátéméñt wáš çáñçélléd béföré ît fîñîšhéd. ·················]"
+  "cancelledBody": "[Thé štátéméñt wáš çáñçélléd béföré ît fîñîšhéd. ·················]",
+  "stoppedByBudget": "[Štöppéd: thé büdgét \"{name}\" îš üšéd üp för {month}. ···················]"
 }
