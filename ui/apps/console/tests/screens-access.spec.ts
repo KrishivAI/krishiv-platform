@@ -24,7 +24,7 @@ pagePictures([
         {
           name: "access-requests",
           path: "/w/acme/access?tab=requests",
-          ready: "Access",
+          ready: "Access requests",
           at: NOW,
           overrides: ACCESS_REQUESTS_PAGE,
         },

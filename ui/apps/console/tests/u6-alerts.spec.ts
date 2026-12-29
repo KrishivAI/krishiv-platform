@@ -1,26 +1,37 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The page gates of the Activity and alerts pages: see `page-gates.ts`.
+import { ACCESS_REQUESTS_SERVED } from "../src/lib/requests/served.ts";
 import { alertPages, LATE_PAGE } from "./alerts-stubs";
 import { MONITORING_OVERRIDES } from "./stubs";
 import { pageGates } from "./page-gates";
 
 pageGates([
-  { path: "/w/acme/monitoring", ready: "Activity", controls: 19, overrides: MONITORING_OVERRIDES },
-  { path: "/w/acme/alerts", ready: "Activity", controls: 26, overrides: alertPages() },
-  { path: "/w/acme/alerts/new", ready: "New alert", controls: 24, overrides: alertPages() },
+  {
+    path: "/w/acme/monitoring",
+    ready: "Activity",
+    controls: ACCESS_REQUESTS_SERVED ? 20 : 19,
+    overrides: MONITORING_OVERRIDES,
+  },
+  { path: "/w/acme/alerts", ready: "Activity", controls: ACCESS_REQUESTS_SERVED ? 27 : 26, overrides: alertPages() },
+  {
+    path: "/w/acme/alerts/new",
+    ready: "New alert",
+    controls: ACCESS_REQUESTS_SERVED ? 25 : 24,
+    overrides: alertPages(),
+  },
   {
     path: LATE_PAGE,
     ready: "Late orders",
     longReady: /Late orders/,
-    controls: 33,
+    controls: ACCESS_REQUESTS_SERVED ? 34 : 33,
     overrides: alertPages({ query_changed: true }, 3),
   },
   {
     path: `${LATE_PAGE}/edit`,
     ready: "Edit Late orders",
     longReady: /Late orders/,
-    controls: 27,
+    controls: ACCESS_REQUESTS_SERVED ? 28 : 27,
     overrides: alertPages(),
   },
 ]);
