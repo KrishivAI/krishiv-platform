@@ -12,16 +12,18 @@ use krishiv_platform_api::serve::{serve_tcp, serve_unix};
 use krishiv_platform_catalog::branches::expiry::BranchExpiry;
 use krishiv_platform_catalog::trash::{HARD_KINDS, ROWS_ONLY_KINDS};
 use krishiv_platform_computes::sizes::SizeList;
-use krishiv_platform_computes::statement_api::EngineReattach;
+use krishiv_platform_computes::statement_api::{BudgetStops, EngineReattach};
 use krishiv_platform_computes::statements::statements_work;
 use krishiv_platform_computes::{router_stream::ChangesRemoval, wake_route};
 use krishiv_platform_cost::watch::{BudgetWatch, Sizes};
 use krishiv_platform_identity::agent_sweep::{Held, removal_work};
 use krishiv_platform_identity::authority::StatementsCertificate;
 use krishiv_platform_records::diagnoses::Diagnoses;
+use krishiv_platform_records::digests::AuditDigests;
 use krishiv_platform_records::expire::UsageExpire;
 use krishiv_platform_records::hours::UsageSplit;
 use krishiv_platform_records::late::UsageLate;
+use krishiv_platform_records::report_expire::ReportExpire;
 use krishiv_platform_store::outbox::relay::{Pass, Relay};
 use krishiv_platform_store::queue::housekeeping::{Housekeeping, Work, store_work_holding};
 use krishiv_platform_store::records::counters::RecordsCounters;
@@ -134,6 +136,8 @@ impl Started {
                 Arc::new(UsageSplit::new(self.store.clone(), size_cores())) as _,
                 Arc::new(UsageLate::new(self.store.clone(), counters.clone())) as _,
                 Arc::new(UsageExpire::default()) as _,
+                Arc::new(ReportExpire::default()) as _,
+                Arc::new(AuditDigests::new(self.store.clone())) as _,
                 Arc::new(BudgetWatch::new(
                     self.store.clone(),
                     Sizes {
@@ -151,8 +155,15 @@ impl Started {
                 &self.store,
             ))
             .chain(krishiv_platform_catalog::maintenance::planner::maintenance_work(&self.store))
+            .chain(krishiv_platform_git::housekeeping::git_work(
+                self.store.clone(),
+            ))
             // The statements' housekeeping asks the members with the statement routes' engine (HQ1-2b).
-            .chain(statements_work(Arc::new(EngineReattach::new(self.engine))))
+            .chain(statements_work(Arc::new(EngineReattach::new(
+                self.engine.clone(),
+            ))))
+            // The queries that a used-up budget stops, with the same engine.
+            .chain([Arc::new(BudgetStops::new(self.store.clone(), self.engine)) as _])
             .chain([
                 Arc::new(crate::trash::trash_purge(self.purge_files, |held| {
                     log("trash_purge_held", held)
@@ -287,10 +298,13 @@ impl Started {
             let stop = at(staged.clone(), 1);
             let stop_copies = at(staged.clone(), 1);
             let stop_relay = at(staged.clone(), 1);
+            let backfills =
+                crate::catalog_wiring::backfills(self.store.clone(), at(staged.clone(), 1));
             async move {
                 let copying = async {
                     if let Some(copies) = &mut copies {
-                        copies.run(stop_copies).await;
+                        // On the heap: it holds every sweep of the volumes, and a test thread's stack is small.
+                        Box::pin(copies.run(stop_copies)).await;
                     }
                 };
                 let passes = loop_.run(stop, |pass| match pass {
@@ -306,7 +320,7 @@ impl Started {
                     Ok(Pass::Lost { .. }) => log("outbox_relay_lease_lost", table.name()),
                     Ok(Pass::Standby | Pass::Stamped { .. }) => {}
                 });
-                tokio::join!(passes, copying, relaying);
+                tokio::join!(passes, copying, relaying, backfills);
             }
         });
         // The install authority's renewals, asked for by the housekeeping work, stop with it.

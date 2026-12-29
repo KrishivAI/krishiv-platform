@@ -5,10 +5,11 @@
 //! Every function works in a transaction of the workspace. A change first locks the principal's row
 //! (`lock_principal`), then takes the caller's decision, then writes, so two changes of one member and a delete
 //! of the principal wait for each other in one order. Ending a membership deletes the row; its grants, role
-//! bindings and preferences in the workspace go in the same transaction.
+//! bindings and preferences in the workspace go in the same transaction, and shared results are settled
+//! (`krishiv_platform_store::result_shares::end_left`).
 
 use krishiv_platform_store::outbox::{self, NewEvent};
-use krishiv_platform_store::{StoreError, TenantTx};
+use krishiv_platform_store::{StoreError, TenantTx, result_shares};
 use krishiv_platform_types::{
     PersonId, PlatformId as _, PrincipalKind, PrincipalRef, ServicePrincipalId, TeamId, names,
 };
@@ -200,19 +201,26 @@ pub async fn page(
 }
 
 /// Locks the row of `principal` against a delete until `tx` ends; `false` when the organization has no principal
-/// of that id and one of `kinds`.
+/// of that id and one of `kinds`. It is taken before any version raise. A person's row is also held against a change
+/// of state, which the member step reads: a deactivation locks the person before it raises permission versions, so a
+/// lock strengthened after the raise would deadlock with it. Other kinds take the weaker lock: a deactivation
+/// suspends agents after it has raised those versions, and must not wait for an add that waits for them.
 pub(crate) async fn lock_principal(
     tx: &mut TenantTx,
     org: Uuid,
     principal: Uuid,
     kinds: &[&str],
 ) -> Result<bool, StoreError> {
-    let found: Option<(String,)> =
-        sqlx::query_as("SELECT kind FROM principals WHERE org_id = $1 AND id = $2 FOR KEY SHARE")
-            .bind(org)
-            .bind(principal)
-            .fetch_optional(&mut **tx)
-            .await?;
+    let query = if kinds == kinds_of("person") {
+        "SELECT kind FROM principals WHERE org_id = $1 AND id = $2 FOR SHARE"
+    } else {
+        "SELECT kind FROM principals WHERE org_id = $1 AND id = $2 FOR KEY SHARE"
+    };
+    let found: Option<(String,)> = sqlx::query_as(query)
+        .bind(org)
+        .bind(principal)
+        .fetch_optional(&mut **tx)
+        .await?;
     Ok(found.is_some_and(|(kind,)| kinds.contains(&kind.as_str())))
 }
 
@@ -257,7 +265,8 @@ pub(crate) async fn add(
 }
 
 /// Ends the membership of `principal`: its row and preferences, its grants and its role bindings in the workspace
-/// go, the permission version rises and [`MEMBERSHIP_ENDED`] is announced, all in `tx`.
+/// go, the results it shared or was the last to read end, the permission version rises and [`MEMBERSHIP_ENDED`] is
+/// announced, all in `tx`.
 pub(crate) async fn remove(
     tx: &mut TenantTx,
     (org, workspace): (Uuid, Uuid),
@@ -289,7 +298,10 @@ pub(crate) async fn remove(
     .bind(principal)
     .execute(&mut **tx)
     .await?;
+    // Not sooner: the removal of a team too takes the grants' version rows first, then the workspace's row.
+    result_shares::hold_workspace(tx, org, workspace).await?;
     let version = raise_version(tx, org, workspace).await?;
+    result_shares::end_left(tx, (org, workspace), None).await?;
     outbox::append(
         tx,
         &NewEvent {

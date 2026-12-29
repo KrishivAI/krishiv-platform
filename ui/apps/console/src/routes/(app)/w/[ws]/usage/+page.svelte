@@ -13,6 +13,7 @@
   import { createQuery } from "@tanstack/svelte-query";
   import { api, body } from "#lib/api/client.ts";
   import { dataBytes } from "#lib/format.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/usage.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
@@ -28,6 +29,7 @@
   import Icon from "#lib/ui/Icon.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
   import { parseSort, sortRows, type Sort, type TableColumn } from "#lib/ui/table.ts";
+  import { forecastQuery } from "#lib/usage/forecast.ts";
   import {
     daysOf,
     figureOf,
@@ -61,6 +63,8 @@
   const PAGE = 50;
   // With these two in its own code the page would weigh too much. They load beside it, together with its reads.
   const loadOverview = () => import("#lib/usage/Overview.svelte");
+  // Read apart from the page: it brings the rules of the budgets, and the line shows only while one stops queries.
+  const loadStops = () => import("#lib/usage/BudgetStops.svelte");
   const loadChart = () => import("#lib/usage/DayChart.svelte");
 
   const ws = $derived(page.params.ws ?? "");
@@ -101,6 +105,8 @@
   });
   // The chart's figures. Grouped by day this is the same read, and it is sent once.
   const perDay = createQuery(() => read({ period: view.period, by: "day" }));
+  // The month's expected cost, which only an admin may read. The page works without it, so a failure says nothing.
+  const forecast = createQuery(() => ({ ...forecastQuery(ws), enabled: usage.data?.scope === "workspace" }));
   const caps = createQuery(() => capabilitiesQuery(ws));
   const mayOpenAccess = $derived(caps.data?.menu.includes("access") ?? false);
   // The tags to group by. Without them the page still works, so a failure here says nothing.
@@ -263,7 +269,7 @@
   />
 {/snippet}
 
-<svelte:head><title>{m.title()} · {ws} · {frame.productName()}</title></svelte:head>
+<svelte:head><title>{m.title()} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 <div class="k-page">
   <PageHead title={m.title()} help={m.help()}>
     {#snippet actions()}
@@ -279,6 +285,9 @@
       </button>
     {/snippet}
   </PageHead>
+  <Lazy load={loadStops}>
+    {#snippet children(BudgetStops)}<BudgetStops {ws} />{/snippet}
+  </Lazy>
   <Lazy load={loadOverview} loading={Loading}>
     {#snippet children(Overview)}<Overview {ws} by={view.by} {hrefOf} />{/snippet}
   </Lazy>
@@ -328,8 +337,18 @@
     <p class="us-line">
       {rangeText(u.from, u.to, loc)}. {u.scope === "workspace" ? m.scopeWorkspace() : m.scopeOwn()}
     </p>
+    {@const f = u.scope === "workspace" ? forecast.data : undefined}
+    {#snippet expected()}
+      {#if f?.expected != null}
+        <p class="us-expected">{m.expected({ amount: nf.format(f.expected) })}</p>
+        <p class="us-line">{m.expectedHow({ days: nf.format(f.pace_days ?? 7) })}</p>
+      {:else if f?.reason === "no_rate"}
+        <p class="us-line">{m.expectedNoRate({ sizes: list.format(f.cost_missing_sizes) })}</p>
+      {/if}
+    {/snippet}
     {#if u.totals.queries === 0 && !has.compute}
       <Empty title={m.emptyTitle()} body={m.emptyBody()} icon="usage" />
+      {@render expected()}
     {:else}
       <dl class="k-stats us-totals" aria-label={m.totalsLabel()}>
         <div>
@@ -382,6 +401,15 @@
           {#if u.not_metered_computes.length > 0}
             <li>{m.notMeteredLine({ names: list.format(u.not_metered_computes.map((c) => c.name)) })}</li>
           {/if}
+          {#if u.reported_by_computes.length > 0}
+            <li>
+              {m.reportedLine({
+                names: list.format(
+                  u.reported_by_computes.map((c) => m.reportedOne({ name: c.name, count: c.queries })),
+                ),
+              })}
+            </li>
+          {/if}
           {#if view.by === "job"}
             <li>
               {u.job_attribution.task_kinds.length > 0
@@ -391,6 +419,7 @@
           {/if}
         </ul>
       {/if}
+      {@render expected()}
       <div class="us-days">
         <Lazy load={loadChart} loading={Loading}>
           {#snippet children(DayChart)}

@@ -332,15 +332,18 @@
   .name {
     font-weight: 600;
   }
+  /* The steps that are left, beside each other where they fit. */
   .steps {
-    display: flex;
-    flex-direction: column;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
     gap: var(--space-4);
+    align-items: start;
   }
   .step {
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
+    min-width: 0;
   }
   .step > :global(*) {
     margin: 0;

@@ -200,7 +200,7 @@
   const healthView = () => import("./HealthView.svelte");
   const branchesView = () => import("./BranchesView.svelte");
   const certificationNote = () => import("./CertificationNote.svelte");
-  const grantsView = () => import("./GrantsView.svelte");
+  const accessTab = () => import("#lib/share/AccessTab.svelte");
   const lineageView = () => import("#lib/lineage/LineageView.svelte");
   const droppedView = () => import("#lib/lineage/Dropped.svelte");
   const objectActions = () => import("#lib/lineage/ObjectActions.svelte");
@@ -396,9 +396,9 @@
         {/snippet}
       </Lazy>
     {:else}
-      <Lazy load={grantsView} loading={Loading}>
-        {#snippet children(GrantsView)}
-          <GrantsView {ws} object="{o.kind}/{o.id}" />
+      <Lazy load={accessTab} loading={Loading}>
+        {#snippet children(AccessTab)}
+          <AccessTab {ws} object="{o.kind}/{o.id}" name={o.full_name} />
         {/snippet}
       </Lazy>
     {/if}
@@ -422,6 +422,11 @@
       grid-template-columns: minmax(0, 1fr) 280px;
     }
   }
+  @container (min-width: 1100px) {
+    .o-cols {
+      grid-template-columns: minmax(0, 1fr) var(--w-side);
+    }
+  }
   .o-end {
     margin-left: auto;
   }
@@ -443,7 +448,7 @@
   .o-comment {
     display: grid;
     gap: var(--space-2);
-    max-width: 40rem;
+    max-width: var(--w-form);
   }
   .o-actions {
     display: flex;

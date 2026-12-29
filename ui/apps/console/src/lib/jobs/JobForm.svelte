@@ -29,6 +29,7 @@
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
+  import Loading from "#lib/states/Loading.svelte";
   import ComputeSelect from "./ComputeSelect.svelte";
   import MoreOptions from "./MoreOptions.svelte";
   import JobSummary from "./JobSummary.svelte";
@@ -164,7 +165,7 @@
   }
 </script>
 
-<form class="stack jb-form" novalidate onsubmit={submit} bind:this={form}>
+<form class="stack jb-form k-measure--side" novalidate onsubmit={submit} bind:this={form}>
   {#if general}<ErrorState {error} />{/if}
   {#if tried && Object.keys(problems).length > 0}
     <div class="k-callout k-callout--warn" role="alert">
@@ -379,7 +380,7 @@
                 </button>
               </div>
               <!-- Loaded with the first schedule: a new job has none (U6's page budget). -->
-              <Lazy load={scheduleFields}>
+              <Lazy load={scheduleFields} loading={Loading}>
                 {#snippet children(ScheduleFields)}
                   <ScheduleFields
                     {ws}

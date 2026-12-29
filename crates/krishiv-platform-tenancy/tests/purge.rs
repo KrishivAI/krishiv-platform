@@ -34,8 +34,8 @@ async fn every_workspace_table_is_purged_or_kept_in_an_order_the_keys_allow() ->
         .iter()
         .chain(&KEPT)
         .chain(&WITH_FILES)
-        // The organization's consents for one workspace.
-        .filter(|t| **t != "oauth_consents")
+        // The organization's consents and notices for one workspace.
+        .filter(|t| !matches!(**t, "oauth_consents" | "notices"))
         .map(|t| (*t).to_owned())
         .collect();
     assert_eq!(
@@ -157,8 +157,8 @@ impl Fixture {
     }
 }
 
-/// A catalog and a schema of `ws` with a view, two saved queries, a tag on the catalog with a policy, a
-/// certification, the workspace's cleanup settings, and a table when `table` is true.
+/// A catalog and a schema of `ws` with a view, two saved queries, a tag with a policy and an open access request on the
+/// catalog, a certification, a notice to the person, the workspace's cleanup settings, and a table when `table` is true.
 async fn fill(f: &Fixture, ws: Uuid, table: bool) -> TestResult {
     let mut tx = f.db.store.workspace(f.org, ws).await?;
     let catalog: Uuid = sqlx::query_scalar(
@@ -249,6 +249,26 @@ async fn fill(f: &Fixture, ws: Uuid, table: bool) -> TestResult {
     .bind(f.person)
     .execute(&mut *tx)
     .await?;
+    sqlx::query(
+        "INSERT INTO access_requests (org_id, workspace_id, id, requester_id, object_type, object_id, verbs) \
+         VALUES ($1, $2, gen_random_uuid(), $3, 'catalog', $4, ARRAY['SELECT'])",
+    )
+    .bind(f.org)
+    .bind(ws)
+    .bind(f.person)
+    .bind(catalog.to_string())
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO notices (org_id, workspace_id, id, principal_id, kind, subject_kind, subject_id) \
+         VALUES ($1, $2, gen_random_uuid(), $3, 'share.received', 'catalog', $4)",
+    )
+    .bind(f.org)
+    .bind(ws)
+    .bind(f.person)
+    .bind(catalog.to_string())
+    .execute(&mut *tx)
+    .await?;
     let (pipeline, version) = (Uuid::now_v7(), Uuid::now_v7());
     sqlx::query(
         "INSERT INTO pipelines (org_id, workspace_id, id, name, name_key, owner_principal, storage_uri, \
@@ -296,7 +316,12 @@ async fn fill(f: &Fixture, ws: Uuid, table: bool) -> TestResult {
          t AS (INSERT INTO table_refreshes (org_id, workspace_id, update_id, dataset_name, state) \
          VALUES ($1, $2, $3, 'd', 'queued')), \
          c AS (INSERT INTO pipeline_checks (org_id, workspace_id, id, member_id, principal, expires_at) \
-         VALUES ($1, $2, gen_random_uuid(), gen_random_uuid(), $4, now())) \
+         VALUES ($1, $2, gen_random_uuid(), gen_random_uuid(), $4, now())), \
+         d AS (INSERT INTO pipeline_datasets (org_id, workspace_id, id, pipeline_id, name, kind) \
+         VALUES ($1, $2, $3, $3, 'd', 'materialized_view')), \
+         h AS (INSERT INTO dataset_holds (org_id, workspace_id, dataset_id, update_id) VALUES ($1, $2, $3, $3)), \
+         y AS (INSERT INTO dataset_usage_daily (org_id, workspace_id, dataset_id, day) \
+         VALUES ($1, $2, $3, current_date)) \
          INSERT INTO pipeline_events (org_id, workspace_id, update_id, seq, kind, source) \
          VALUES ($1, $2, $3, 1, 'update.state', 'platform')",
     )
@@ -355,9 +380,21 @@ async fn a_due_workspace_loses_its_rows_and_one_in_grace_does_not() -> TestResul
     let young = f.workspace("young", "1 day").await?;
     fill(&f, due, false).await?;
     fill(&f, young, false).await?;
+    let mut tx = f.db.store.organization(f.org).await?;
+    sqlx::query(
+        "INSERT INTO notices (org_id, id, principal_id, kind, subject_kind, subject_id) \
+         VALUES ($1, gen_random_uuid(), $2, 'credential.enrolled', 'credential', $3)",
+    )
+    .bind(f.org)
+    .bind(f.person)
+    .bind(f.person.to_string())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
     let (job, held) = job();
     f.run(&job).await?;
     for table in [
+        "access_requests",
         "saved_queries",
         "maintenance_policies",
         "certifications",
@@ -375,10 +412,21 @@ async fn a_due_workspace_loses_its_rows_and_one_in_grace_does_not() -> TestResul
         "updates",
         "table_refreshes",
         "pipeline_events",
+        "pipeline_datasets",
+        "dataset_holds",
+        "dataset_usage_daily",
     ] {
         assert_eq!(f.count(due, table).await?, 0, "{table}");
         assert!(f.count(young, table).await? > 0, "{table}");
     }
+    // Notices are read per organization: the ones about the young workspace and the person's account stay.
+    let mut tx = f.db.store.organization(f.org).await?;
+    let left: Vec<Option<Uuid>> =
+        sqlx::query_scalar("SELECT workspace_id FROM notices ORDER BY workspace_id NULLS LAST")
+            .fetch_all(&mut *tx)
+            .await?;
+    drop(tx);
+    assert_eq!(left, [Some(young), None]);
     // Of the organization's two claims, the purged workspace's is gone.
     assert_eq!(f.count(young, "pipeline_storage_claims").await?, 1);
     // The registry is read per organization: both entries stay.

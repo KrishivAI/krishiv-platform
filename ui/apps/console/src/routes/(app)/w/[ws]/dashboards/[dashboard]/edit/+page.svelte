@@ -13,6 +13,7 @@
   import Editor from "#lib/dashboards/Editor.svelte";
   import { readDashboard } from "#lib/dashboards/document.ts";
   import { dashboardQuery } from "#lib/dashboards/queries.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as e from "#lib/i18n/gen/dashboards-edit.ts";
   import * as m from "#lib/i18n/gen/dashboards.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
@@ -46,7 +47,7 @@
 {/snippet}
 
 <svelte:head>
-  <title>{title ? e.editTitle({ title }) : m.title()} · {ws} · {frame.productName()}</title>
+  <title>{title ? e.editTitle({ title }) : m.title()} · {inWorkspace(ws)}{frame.productName()}</title>
 </svelte:head>
 <div class="k-page k-page--full db-page">
   {#if object.isPending}

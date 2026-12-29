@@ -1401,6 +1401,58 @@ message! {
     }
 }
 
+message! {
+    /// `arrow.flight.protocol.FlightDescriptor` of a command.
+    FlightDescriptor {
+        /// `DescriptorType`: 2 is `CMD`.
+        r#type: i32 = 1 scalar int32,
+        /// The command: an `Any`.
+        cmd: Vec<u8> = 2 scalar bytes,
+    }
+}
+
+message! {
+    /// `arrow.flight.protocol.sql.CommandStatementQuery`.
+    CommandStatementQuery {
+        /// The statement.
+        query: String = 1 scalar string,
+    }
+}
+
+message! {
+    /// `arrow.flight.protocol.Ticket`.
+    Ticket {
+        /// Opaque to the client.
+        ticket: Vec<u8> = 1 scalar bytes,
+    }
+}
+
+message! {
+    /// `arrow.flight.protocol.FlightEndpoint`; its locations are not read (the engine names none).
+    FlightEndpoint {
+        /// What `DoGet` takes.
+        ticket: Option<Ticket> = 1 optional message,
+    }
+}
+
+message! {
+    /// `arrow.flight.protocol.FlightInfo`.
+    FlightInfo {
+        /// Where the result is read.
+        endpoint: Vec<FlightEndpoint> = 3 repeated message,
+    }
+}
+
+message! {
+    /// `arrow.flight.protocol.FlightData`: one Arrow IPC message.
+    FlightData {
+        /// The message's header (the IPC `Message` flatbuffer).
+        data_header: Vec<u8> = 2 scalar bytes,
+        /// Its body.
+        data_body: Vec<u8> = 1000 scalar bytes,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use prost::Message as _;

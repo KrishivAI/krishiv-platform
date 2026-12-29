@@ -61,7 +61,7 @@
   }
 </script>
 
-<div class="ps">
+<div class="ps k-measure">
   <form
     aria-label={m.settingsForm()}
     onsubmit={(event) => {
@@ -127,9 +127,6 @@
 </div>
 
 <style>
-  .ps {
-    max-width: 720px;
-  }
   .ps form {
     display: grid;
     gap: var(--space-4);

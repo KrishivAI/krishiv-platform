@@ -113,7 +113,12 @@
   });
 </script>
 
-<form class="k-formpage" class:k-formpage--aside={aside} novalidate onsubmit={submit} bind:this={form}>
+<form
+  class="k-formpage {aside ? 'k-formpage--aside k-measure--side' : 'k-measure'}"
+  novalidate
+  onsubmit={submit}
+  bind:this={form}
+>
   {@render notice?.()}
   {#if general}<ErrorState {error} />{/if}
   <div class="k-formpage-cols">

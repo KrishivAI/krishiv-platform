@@ -48,10 +48,18 @@
   "rowNotAttributedNote": "[Çömpüté tîmé whöšé qüérîéš áré ñöt kñöwñ ··············]",
   "notMetered": "[Ñöt météréd ···]",
   "notMeteredLine": "[Ñöt météréd, šö îñ ñö höürš áñd ñö çöšt héré: {names}. ····················]",
+  "reportedLine": "[Répörtéd bý çömpütéš thé plátförm döéš ñöt rüñ, šö ñöt çhéçkéd áñd îñ ñö tötál héré: {names}. ····································]",
+  "reportedOne": {
+    "one": "[{name} ({count} qüérý) ·······]",
+    "other": "[{name} ({count} qüérîéš) ········]"
+  },
   "costLine": "[Çöšt îš át tödáý'š rátéš, îñ thé šmálléšt üñît öf ýöür öpérátör'š çürréñçý. ····························]",
   "notFinal": "[Thé lášt höürš öf thîš pérîöd çáñ štîll çháñgé. ·················]",
   "coresMissing": "[Šömé çöré höürš áré mîššîñg, béçáüšé thé çöréš öf théšé šîzéš áré ñöt kñöwñ: {sizes}. ································]",
   "costMissing": "[Šömé çöšt îš mîššîñg, béçáüšé théšé šîzéš hávé ñö ráté: {sizes}. ························]",
+  "expected": "[Éxpéçtéd çöšt thîš möñth: áböüt {amount} ··············]",
+  "expectedHow": "[Fröm thé médîáñ dáîlý çöšt öf thé lášt {days} dáýš, tîméš thé dáýš léft, át thé rátéš šét ñöw. Dáýš wîthöüt üšágé çöüñt áš 0. Tödáý'š rémáîñîñg höürš áré ñöt çöüñtéd. ·································································]",
+  "expectedNoRate": "[Thé éxpéçtéd çöšt öf thîš möñth îš ñöt kñöwñ, béçáüšé théšé šîzéš hávé ñö ráté: {sizes}. ··································]",
   "jobHours": "[Çömpüté tîmé îš kñöwñ bý jöb för théšé kîñdš öf tášk öñlý: {kinds}. Åll öthér tîmé îš üñdér ñö jöb. ······································]",
   "jobNoHours": "[Çömpüté tîmé îš ñöt méášüréd bý jöb ýét: áll öf ît îš üñdér ñö jöb. ·························]",
   "tooOldTitle": "[Thîš pérîöd îš töö öld tö gröüp bý {group} ···············]",

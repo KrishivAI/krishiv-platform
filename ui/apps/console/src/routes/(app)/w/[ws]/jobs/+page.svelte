@@ -12,6 +12,7 @@
   import { untrack } from "svelte";
   import { createInfiniteQuery, createQuery } from "@tanstack/svelte-query";
   import { badgeClass } from "#lib/computes/badge.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
@@ -119,7 +120,7 @@
   <a class={look} href={resolve("/(app)/w/[ws]/jobs/new", { ws })}>{m.newJob()}</a>
 {/snippet}
 
-<svelte:head><title>{m.title()} · {ws} · {frame.productName()}</title></svelte:head>
+<svelte:head><title>{m.title()} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 <div class="k-page">
   <PageHead title={m.title()} help={m.emptyBody()}>
     {#snippet actions()}

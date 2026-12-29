@@ -53,7 +53,7 @@ pub(super) async fn settle(
                 class: failure.class,
             }
         }
-        Progress::Cancelled => End::Cancelled,
+        Progress::Cancelled => End::EngineCancelled,
         Progress::Unknown => End::Failed {
             class: OUTCOME_UNKNOWN.to_owned(),
             error: Some(ErrorDetail::Platform(OUTCOME_UNKNOWN_MESSAGE)),

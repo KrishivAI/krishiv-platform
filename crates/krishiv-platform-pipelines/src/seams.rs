@@ -340,8 +340,30 @@ pub struct UsedName {
     pub view_version: i64,
 }
 
+/// What someone may do with a table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TableRights {
+    /// The table.
+    pub table_id: Uuid,
+    /// They may see that it exists.
+    pub browse: bool,
+    /// They may read its rows.
+    pub select: bool,
+    /// They own it or may manage it.
+    pub manage: bool,
+}
+
 /// The tables of the catalog that datasets fill.
 pub trait Tables: Send + Sync + 'static {
+    /// What `caller` may do with the table called `full_name` (`catalog.schema.table`). Nothing when there is no such
+    /// table, or when they may not see it: an answer must not tell the two apart.
+    fn rights<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        caller: &'a Caller,
+        full_name: &'a str,
+    ) -> SeamFuture<'a, Option<TableRights>>;
+
     /// The datasets among `names` whose table name is taken by a table that is not this pipeline's.
     fn taken<'a>(
         &'a self,
@@ -459,6 +481,20 @@ pub trait Runs: Send + Sync + 'static {
         subject: &'a Subject,
         generation: Generation,
     ) -> SeamFuture<'a, bool>;
+}
+
+/// Reads cron schedules, with the rules that jobs have.
+pub trait Calendar: Send + Sync + 'static {
+    /// The first time after `after` that `expression` names in `time_zone`; `None` when there is none.
+    ///
+    /// # Errors
+    /// What is wrong with the expression or the zone, for the person who wrote it.
+    fn next(
+        &self,
+        expression: &str,
+        time_zone: &str,
+        after: jiff::Timestamp,
+    ) -> Result<Option<jiff::Timestamp>, String>;
 }
 
 /// The job runs that pipelines run in.

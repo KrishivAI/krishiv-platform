@@ -97,8 +97,8 @@ started with. A new name alone makes no new version.
 - If somebody saved the job while you were editing, nothing is overwritten. Your changes stay in the form: check them
   against the new version, then save again.
 
-The job's page has a tab for each part: **Runs**, **Tasks**, **Triggers**, **Versions** (who saved which, and when) and
-**Code**, the definition as JSON to copy or download.
+The job's page has a tab for each part: **Runs**, **Tasks**, **Triggers**, **Versions** (who saved which, and when),
+**Code**, the definition as JSON to copy or download, and **Access**, see [Who may do what](#who-may-do-what).
 
 ## Follow a run
 
@@ -155,6 +155,20 @@ page then shows the new attempts as the next repair pass.
 For programs, `GET /api/v1/w/{ws}/runs/tasks?runs=<id>,<id>` answers the latest attempt of each task of up to 25 runs in
 one call, in the order asked. Runs you may not read are left out.
 
+## What a run cost
+
+> **Draft.** An install cannot set rates for its compute sizes yet, so `cost` is always `null`. The console does not
+> show it.
+
+`GET /api/v1/w/{ws}/runs` and `GET /api/v1/w/{ws}/runs/{run}` answer `cost` for each run: the whole running time of the
+run's own job compute, and the run's queries' share of other computes, at the operator's rates of today. It is in the
+smallest unit of the operator's currency. Whoever may read the run sees it, including the part from a shared compute.
+
+`cost` grows until the usage hours are final. It is `null` when a size that ran has no rate, when nothing is charged to
+the run yet, from 35 days after the run was queued, and in the answer to a change such as a cancel.
+
+The queries of SQL tasks on a shared compute are not metered yet.
+
 ## Who may do what
 
 | To | You need, on the job |
@@ -171,13 +185,14 @@ a job without a grant.
 itself: without `READ` the job does not exist for you, even if you hold `RUN` or `WRITE` on it. The job's owner needs no
 grant.
 
-To share one job, somebody with `MANAGE` on it sends `POST /api/v1/w/{ws}/grants`:
+To share one job, somebody with `MANAGE` on it opens its **Access** tab, or selects **Share**, and chooses a person or
+team and a level. The API does the same with `POST /api/v1/w/{ws}/grants`:
 
 ```json
 {"object": "job/<job id>", "grantee": "<principal or team id>", "verbs": ["READ", "RUN"]}
 ```
 
-The console's **Access** page does not make grants on a job yet. Deleting a job removes its grants.
+Deleting a job removes its grants.
 
 Deleting a job has no button yet. The API does it with `DELETE /api/v1/w/{ws}/jobs/{job}`, which refuses while a run is
 active unless you add `cancel_runs=true`. The runs stay as history.

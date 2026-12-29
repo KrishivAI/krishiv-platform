@@ -46,128 +46,53 @@ macro_rules! tables {
     };
 }
 
+// The tables are in one file per feature, under `purge/`. A new feature adds its own file and lists it below, at
+// the place its tables have in the delete order.
+mod alerts;
+mod branches;
+mod catalog;
+mod clients;
+mod compute;
+mod connections;
+mod files;
+mod git;
+mod governance;
+mod jobs;
+mod lineage;
+mod maintenance;
+mod members;
+mod notebooks;
+mod pipelines;
+mod projects;
+mod queries;
+mod webhooks;
+
 /// The tables that locate no file, each before the tables it refers to. A pipeline takes its versions and its claim
 /// on its folder with it, so it goes before them. A managed folder lies under the workspace's own prefix, where a
 /// folder purge finds it without these rows; a folder the project file named elsewhere is the customer's and stays.
-const ROWS: [(&str, &str); 90] = tables![
-    "notebook_presence",
-    "notebook_kernels" whole,
-    "notebook_sessions" whole,
-    "sandbox_intervals",
-    "sandboxes",
-    "compute_auto_decisions",
-    "compute_claims",
-    "compute_events",
-    "compute_intervals",
-    "session_grants" whole,
-    "compute_members",
-    "compute_policies",
-    "compute_wakes",
-    "agent_workspace_limits",
-    "workspace_agent_settings",
-    "computes",
-    "alert_evaluations" whole,
-    "alert_states" whole,
-    "alert_events" whole,
-    "alert_rule_state" whole,
-    "alerts" whole,
-    "alert_rules" whole,
-    "budget_alerts" whole,
-    "budgets" whole,
-    "webhook_deliveries",
-    "webhook_endpoints",
-    "backfills",
-    "job_run_events",
-    "task_attempts",
-    "task_values",
-    "runs",
-    "job_triggers",
-    "ingest_loads",
-    "jobs",
-    "job_versions",
-    "project_deployment_resources",
-    "project_bundles",
-    "project_plans",
-    "managed_objects",
-    "project_targets",
-    "project_deployments",
-    "project_target_names",
-    "project_suffixes",
-    "project_storage",
-    "project_blobs",
-    "projects",
-    "pipelines",
-    "pipeline_versions",
-    "pipeline_checks",
-    "pipeline_files",
-    "dataset_sources",
-    "updates",
-    "table_refreshes",
-    "pipeline_events",
-    "query_diagnoses" whole,
-    "query_diagnoses_due" whole,
-    "query_diagnoses_first_pass" whole,
-    "query_live" whole,
-    "query_history" whole,
-    "console_statements" whole,
-    "context_items" whole,
-    "saved_queries",
-    "dashboards",
-    "proposals" whole,
-    "operations",
-    "sample_installs",
-    "lineage_edges" whole,
-    "lineage_view_edges" whole,
-    "lineage_views" whole,
-    "lineage_events" whole,
-    "router_changes",
-    "router_rows",
-    "mcp_token_ids",
-    "oauth_consents" whole,
-    "member_preferences",
-    "grants",
-    "grant_versions",
-    "certifications",
-    "tag_assignments",
-    "tag_policies",
-    "tags",
-    "external_locations",
-    "storage_credentials",
-    "cdc_slots",
-    "connections",
-    "role_bindings",
-    "workspace_members",
-    "maintenance_policies",
-    "workspace_settings",
-    "workspace_permission_versions",
+const ROWS: &[&[(&str, &str)]] = &[
+    notebooks::ROWS,
+    compute::ROWS,
+    git::ROWS,
+    alerts::ROWS,
+    webhooks::ROWS,
+    jobs::ROWS,
+    projects::ROWS,
+    pipelines::ROWS,
+    queries::ROWS,
+    lineage::ROWS,
+    clients::ROWS,
+    governance::ROWS,
+    connections::ROWS,
+    members::ROWS,
 ];
 
 /// The catalog tree and what hangs on it, each before the tables it refers to: emptied when no object has files.
-const TREE: [(&str, &str); 24] = tables![
-    "branch_tables",
-    "branches",
-    "commit_log",
-    "refused_commits",
-    "table_commit_stats",
-    "table_scan_stats",
-    "table_quality_state",
-    "maintenance_runs",
-    "table_loads" whole,
-    "schema_byte_deltas",
-    "object_versions",
-    "file_write_handles",
-    "file_versions",
-    "volume_files",
-    "volumes",
-    "tables",
-    "views",
-    "metric_views",
-    "functions",
-    "secret_versions" whole,
-    "secrets",
-    "objects",
-    "schemas",
-    "catalogs",
+const TREE: &[&[(&str, &str)]] = &[
+    branches::TREE,
+    maintenance::TREE,
+    files::TREE,
+    catalog::TREE,
 ];
 
 /// The workspace tables the purge leaves: records kept for their retention period, and the cursors of those.
@@ -189,7 +114,7 @@ pub const WITH_FILES: [&str; 1] = ["notebook_snapshots"];
 
 /// Each table the purge deletes from with its statement, in the order it does.
 pub fn statements() -> impl Iterator<Item = (&'static str, &'static str)> {
-    ROWS.iter().chain(&TREE).copied()
+    ROWS.iter().chain(TREE).copied().flatten().copied()
 }
 
 /// An object of workspace `$2` that has files: not rows only, not deleted outright, not an external table.
@@ -343,7 +268,7 @@ impl WorkspacePurge {
         .bind(self.kinds.hard)
         .fetch_one(&mut **tx)
         .await?;
-        if self.delete(tx, &ROWS, org, workspace).await? {
+        if self.delete(tx, ROWS, org, workspace).await? {
             return Ok(true);
         }
         let snapshots: bool = sqlx::query_scalar(
@@ -359,7 +284,7 @@ impl WorkspacePurge {
             ));
         }
         if !files {
-            return self.delete(tx, &TREE, org, workspace).await;
+            return self.delete(tx, TREE, org, workspace).await;
         }
         // Views, functions, secrets and external tables go; their schemas and catalogs stay for the rest.
         sqlx::query(concat!(
@@ -408,19 +333,21 @@ impl WorkspacePurge {
     async fn delete(
         &self,
         tx: &mut CrossOrgTx,
-        tables: &[(&'static str, &'static str)],
+        tables: &[&[(&'static str, &'static str)]],
         org: Uuid,
         workspace: Uuid,
     ) -> Result<bool, StoreError> {
-        for (_, sql) in tables {
-            let done = sqlx::query(*sql)
-                .bind(org)
-                .bind(workspace)
-                .bind(self.batch)
-                .execute(&mut **tx)
-                .await?;
-            if done.rows_affected() >= self.batch.unsigned_abs() {
-                return Ok(true);
+        for part in tables {
+            for (_, sql) in *part {
+                let done = sqlx::query(*sql)
+                    .bind(org)
+                    .bind(workspace)
+                    .bind(self.batch)
+                    .execute(&mut **tx)
+                    .await?;
+                if done.rows_affected() >= self.batch.unsigned_abs() {
+                    return Ok(true);
+                }
             }
         }
         Ok(false)

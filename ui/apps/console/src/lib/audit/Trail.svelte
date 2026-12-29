@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- An audit trail (a workspace's, or the organization's): the search form, the records newest first, and one record.
+<!-- An audit trail (a workspace's, the organization's, or the installation's): the search form, the records newest first, and one record.
      It reads when a person opens it, searches, reads again or asks for more, and at no other time. -->
 <script lang="ts">
   import "./audit.css";
@@ -9,16 +9,17 @@
   import { createInfiniteQuery, createQuery, keepPreviousData } from "@tanstack/svelte-query";
   import { MediaQuery } from "svelte/reactivity";
   import { ApiError } from "#lib/api/client.ts";
+  import { namesWorkspace } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/audit.ts";
   import * as t from "#lib/i18n/gen/table.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { shownUrl } from "#lib/shown-url.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import LazyTable from "#lib/ui/LazyTable.svelte";
   import type { TableColumn } from "#lib/ui/table.ts";
   import Filters from "./Filters.svelte";
-  import RecordDetail from "./Record.svelte";
   import {
     addressOf,
     filtersOf,
@@ -44,12 +45,12 @@
     path,
     keep = {},
     principal,
-    people = [],
+    people,
     teams = [],
     me,
     personHref,
   }: {
-    /** The workspace, or "/org": what the cached pages belong to. */
+    /** The workspace, "/org" or "/install": what the cached pages belong to. */
     scope: string;
     read: ReadPage;
     /** Reads a record that is in the address and not in the rows. */
@@ -60,7 +61,8 @@
     keep?: Record<string, string>;
     /** On one person's page: whose records these are, whatever the address says; the form does not ask for a person. */
     principal?: string;
-    people?: { id: string; name: string }[];
+    /** Absent: the records name no person, so the search offers none. */
+    people?: { id: string; name: string }[] | undefined;
     /** Named where a record is about one; the Person field does not offer them. */
     teams?: { id: string; name: string }[];
     me?: { id: string; name: string } | undefined;
@@ -68,7 +70,7 @@
     personHref?: ((id: string) => string | undefined) | undefined;
   } = $props();
 
-  const known = $derived(new Map([...people, ...teams, ...(me ? [me] : [])].map((p) => [p.id, p.name])));
+  const known = $derived(new Map([...(people ?? []), ...teams, ...(me ? [me] : [])].map((p) => [p.id, p.name])));
   // A second link of a finger's height would make a phone's rows half as tall again; the opened record has it.
   const phone = new MediaQuery("(max-width: 767px)");
   const params = $derived(shownUrl().searchParams);
@@ -108,6 +110,12 @@
     enabled: wanted !== "" && settled && !listed,
   }));
   const opened = $derived(wanted ? (listed ?? one.data) : undefined);
+  /** The record's dialog is loaded with the first record opened, and stays for its closing. */
+  const recordDetail = () => import("./Record.svelte");
+  let openedOne = $state(false);
+  $effect(() => {
+    if (opened) openedOne = true;
+  });
 
   const readAgain = () => (reads += 1);
   const recordHref = (id: string) => addressOf(path, own, keep, id);
@@ -180,7 +188,8 @@
   {#if e.object}
     <span class="au-wrap">
       <span class="au-quiet">{e.object.kind}</span>
-      {objectName(e, known) || e.object.id || ""}
+      <!-- The one workspace is not named; the opened record still holds what was written. -->
+      {e.object.kind === "workspace" && !namesWorkspace(e.object) ? "" : objectName(e, known) || e.object.id || ""}
     </span>
   {:else}
     <span class="nul">{t.noValue()}</span>
@@ -249,4 +258,10 @@
   {/if}
 {/if}
 
-<RecordDetail entry={opened} names={known} onclose={closeRecord} onsearch={go} {personHref} />
+{#if openedOne}
+  <Lazy load={recordDetail}>
+    {#snippet children(RecordDetail)}
+      <RecordDetail entry={opened} names={known} onclose={closeRecord} onsearch={go} {personHref} />
+    {/snippet}
+  </Lazy>
+{/if}

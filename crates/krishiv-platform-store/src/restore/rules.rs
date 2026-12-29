@@ -97,6 +97,10 @@ pub const RULES: &[TableRule] = &[
     table("query_diagnoses_due", Rule::Delete).restore(&[
         "DELETE FROM query_diagnoses_due",
     ]),
+    // Its times are the backup's. After the release two evaluations must find the budget over before it stops queries.
+    table("budget_stops", Rule::Delete).restore(&[
+        "DELETE FROM budget_stops",
+    ]),
     // Ended, so that every place that reads one refuses it as it does an expired one. The rows still name what to make
     // again. At the time of the backup, which is past by any clock.
     table("api_tokens", Rule::Suspend).restore(&[
@@ -106,6 +110,11 @@ pub const RULES: &[TableRule] = &[
     table("agent_credentials", Rule::Suspend).restore(&[
         "UPDATE agent_credentials SET expires_at = least(expires_at, e.restored_to) \
          FROM restore_epoch e WHERE e.released_at IS NULL",
+    ]),
+    // Never before it was made, which the table refuses.
+    table("compute_report_tokens", Rule::Suspend).restore(&[
+        "UPDATE compute_report_tokens SET expires_at = greatest(created_at + interval '1 microsecond', \
+         least(expires_at, e.restored_to)) FROM restore_epoch e WHERE e.released_at IS NULL",
     ]),
     // Its refresh tokens go with it, and the token ids it gave.
     table("oauth_consents", Rule::Suspend).restore(&[
@@ -162,6 +171,11 @@ pub const RULES: &[TableRule] = &[
          NULL, finished_at = greatest(created_at, e.restored_to), updated_at = e.restored_at FROM \
          restore_epoch e WHERE e.released_at IS NULL AND state IN ('pending', 'running')",
     ]),
+    table("result_shares", Rule::End).restore(&[
+        "UPDATE result_shares SET state = 'ended', end_reason = 'restored', ended_at = \
+         greatest(created_at, e.restored_to) FROM restore_epoch e WHERE e.released_at IS NULL AND state IN \
+         ('copying', 'ready')",
+    ]),
     table("query_live", Rule::End).restore(&[
         "UPDATE query_live SET state = 'ended', ended_at = e.restored_to, ended_by = 'platform', \
          state_seq = state_seq + 1, updated_at = e.restored_at FROM restore_epoch e WHERE \
@@ -201,6 +215,14 @@ pub const RULES: &[TableRule] = &[
         "UPDATE sample_installs SET state = 'failed', error_class = 'KRISHIV_RESTORED', finished_at = \
          e.restored_to, updated_at = e.restored_at FROM restore_epoch e WHERE e.released_at IS NULL \
          AND state = 'installing'",
+    ]),
+    // A running one may have written files before the backup: they wait to be put back.
+    table("git_operations", Rule::End).restore(&[
+        "UPDATE git_operations SET state = 'failed', put_back_pending = state = 'running', error = \
+         jsonb_build_object('code', 'KRISHIV_RESTORED', 'message', 'The install was restored from a \
+         backup taken while this operation was open.'), ended_at = greatest(started_at, \
+         e.restored_to) FROM restore_epoch e WHERE e.released_at IS NULL AND state IN ('queued', \
+         'running')",
     ]),
     table("file_write_handles", Rule::End).restore(&[
         "UPDATE file_write_handles SET state = 'void', ended_at = e.restored_to, version = version + \
@@ -287,6 +309,8 @@ pub const RULES: &[TableRule] = &[
     table("budget_alerts", Rule::Drop),
     // The trigger loop records times up to the release as missed and runs none of them.
     table("job_triggers", Rule::Next),
+    // A schedule that came due more than the catch-up time before the release is left out; its next time is after it.
+    table("pipeline_triggers", Rule::Next),
     // An evaluation that was open is made again; one that is due after the release runs once.
     table("alert_states", Rule::Next).restore(&[
         "UPDATE alert_states SET statement_id = NULL, started_at = NULL, alert_version = NULL WHERE \
@@ -356,7 +380,9 @@ pub const RULES: &[TableRule] = &[
     table("file_versions", Rule::Check),
     table("commit_log", Rule::Check),
     table("_sqlx_migrations", Rule::Keep),
+    table("access_requests", Rule::Keep),
     table("agent_activity", Rule::Keep),
+    table("result_share_people", Rule::Keep),
     table("agent_suspensions", Rule::Keep),
     table("agent_workspace_limits", Rule::Keep),
     table("agents", Rule::Keep),
@@ -365,6 +391,7 @@ pub const RULES: &[TableRule] = &[
     table("alert_rules", Rule::Keep),
     table("alerts", Rule::Keep),
     table("audit_denial_counts", Rule::Keep),
+    table("audit_digests", Rule::Keep),
     table("audit_records", Rule::Keep),
     table("branch_tables", Rule::Keep),
     table("budgets", Rule::Keep),
@@ -374,6 +401,9 @@ pub const RULES: &[TableRule] = &[
     table("compute_auto_decisions", Rule::Keep),
     table("compute_events", Rule::Keep),
     table("compute_policies", Rule::Keep),
+    // What was read after the backup is gone: the next report shows it as a gap.
+    table("compute_report_positions", Rule::Keep),
+    table("compute_report_state", Rule::Keep),
     table("compute_size_vcpus", Rule::Keep),
     table("compute_wakes", Rule::Keep),
     table("connections", Rule::Keep),
@@ -381,12 +411,17 @@ pub const RULES: &[TableRule] = &[
     table("cost_tag_values", Rule::Keep),
     table("credentials", Rule::Keep),
     table("dashboards", Rule::Keep),
+    table("dataset_holds", Rule::Keep),
     table("dataset_sources", Rule::Keep),
+    table("dataset_usage_daily", Rule::Keep),
     table("endpoint_labels", Rule::Keep),
     table("external_locations", Rule::Keep),
     table("flag_rules", Rule::Keep),
     table("flags", Rule::Keep),
     table("functions", Rule::Keep),
+    table("git_conflicts", Rule::Keep),
+    table("git_copies", Rule::Keep),
+    table("git_operation_paths", Rule::Keep),
     table("grant_versions", Rule::Keep),
     table("grants", Rule::Keep),
     table("ingest_gaps", Rule::Keep),
@@ -409,6 +444,7 @@ pub const RULES: &[TableRule] = &[
     table("member_preferences", Rule::Keep),
     table("metric_views", Rule::Keep),
     table("notebook_snapshots", Rule::Keep),
+    table("notices", Rule::Keep),
     table("oauth_clients", Rule::Keep),
     table("object_versions", Rule::Keep),
     table("oidc_providers", Rule::Keep),
@@ -422,6 +458,7 @@ pub const RULES: &[TableRule] = &[
     table("org_retention_settings", Rule::Keep),
     table("org_role_bindings", Rule::Keep),
     table("org_settings", Rule::Keep),
+    table("pipeline_datasets", Rule::Keep),
     table("pipeline_events", Rule::Keep),
     table("pipeline_files", Rule::Keep),
     table("pipeline_storage_claims", Rule::Keep),
@@ -439,6 +476,8 @@ pub const RULES: &[TableRule] = &[
     table("query_diagnoses", Rule::Keep),
     table("query_diagnoses_first_pass", Rule::Keep),
     table("query_history", Rule::Keep),
+    table("quota_usage", Rule::Keep),
+    table("quotas", Rule::Keep),
     table("records_partitioned_tables", Rule::Keep),
     table("records_retention_defaults", Rule::Keep),
     table("refused_commits", Rule::Keep),

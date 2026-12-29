@@ -52,6 +52,7 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
         "/api/v1/org/service-principals/{service_principal}/trust-rules",
         Class::Principal,
     ),
+    ("/api/v1/org/overview", Class::Org),
     ("/api/v1/org/oidc-providers", Class::Org),
     ("/api/v1/org/oidc-providers/{provider}", Class::Provider),
     (
@@ -63,6 +64,10 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     (
         "/api/v1/w/{ws}/settings/{key}",
         Class::NotServed("workspace settings, TN1-1 part c"),
+    ),
+    (
+        "/api/v1/w/{ws}/quotas",
+        Class::NotServed("workspace quotas, the tenancy module"),
     ),
 ];
 

@@ -16,8 +16,10 @@ use krishiv_platform_api::openapi::{Surface, document};
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
 use krishiv_platform_records::queries::{FixedManaged, Queries, mount_queries, query_entries};
 use krishiv_platform_testkit::TestDb;
-use krishiv_platform_types::{PersonId, PlatformId, ServicePrincipalId, StatementId, WorkspaceId};
-use serde_json::Value;
+use krishiv_platform_types::{
+    ComputeId, PersonId, PlatformId, ServicePrincipalId, StatementId, WorkspaceId,
+};
+use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -499,6 +501,58 @@ async fn a_caller_sees_their_own_queries_and_a_managed_computes_and_no_other() -
 }
 
 #[tokio::test]
+async fn a_reported_statement_is_shown_to_those_who_manage_its_compute() -> TestResult {
+    let f = fixture().await?;
+    let me = f.me();
+    seed(
+        &f,
+        &[
+            Row::new("cmp_a", "q_ours", "running", &me).ago(Some(1)),
+            Row::new("cmp_b", "q_told", "running", &me).ago(Some(2)),
+            Row::new("cmp_b", "q_told_ended", "finished", &me).ago(Some(3)),
+        ],
+    )
+    .await?;
+    let mut admin = f.db.connect_admin().await?;
+    for table in ["query_live", "query_history"] {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE {table} SET reported_by = 'compute' WHERE compute_id = 'cmp_b'"
+        )))
+        .execute(&mut admin)
+        .await?;
+    }
+    let list = format!("/api/v1/w/{}/queries", f.ws());
+    for (managed, hidden) in [(&[][..], true), (&["cmp_b"][..], false)] {
+        let app = app(&f, Some(f.caller), managed)?;
+        let (_, page) = get(&app, &list).await?;
+        assert_eq!(ids(&page), ["q_ours", "q_told", "q_told_ended"]);
+        let items = page["items"].as_array().ok_or("items")?;
+        for item in items {
+            let told = item["compute_id"] == "cmp_b";
+            assert_eq!(
+                item["reported_by"],
+                if told { "compute" } else { "platform" }
+            );
+            assert_eq!(item["statement_hidden"], told && hidden, "{item}");
+            assert_eq!(item["statement_text"].is_null(), told && hidden, "{item}");
+        }
+        for query in ["q_told", "q_told_ended"] {
+            let (status, record) = get(&app, &format!("{list}/{query}")).await?;
+            assert_eq!(status, StatusCode::OK, "{record}");
+            assert_eq!(record["statement_hidden"], hidden, "{record}");
+            assert_eq!(record["statement_text"].is_null(), hidden, "{record}");
+        }
+        let (_, page) = get(&app, &format!("{list}?reported_by=compute")).await?;
+        assert_eq!(ids(&page), ["q_told", "q_told_ended"]);
+        let (_, page) = get(&app, &format!("{list}?reported_by=platform")).await?;
+        assert_eq!(ids(&page), ["q_ours"]);
+        let (status, _) = get(&app, &format!("{list}?reported_by=engine")).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn the_detail_is_the_live_row_else_the_newest_ended_one() -> TestResult {
     let f = fixture().await?;
     let me = f.me();
@@ -742,6 +796,23 @@ async fn a_query_names_the_statement_that_ran_it() -> TestResult {
     .await?;
     assert_eq!(status, StatusCode::OK, "{one}");
     assert_eq!(one["statement_id"], want.as_str());
+    // The id the computes list gives names the same compute as the UUID its records hold.
+    let public = ComputeId::from_uuid(compute);
+    let (status, same) = get(
+        &app,
+        &format!("/api/v1/w/{ws}/queries/{operation}?compute={public}&session={session}"),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{same}");
+    assert_eq!(same["statement_id"], want.as_str());
+    let mut listed = Vec::new();
+    for id in [compute.to_string(), public.to_string()] {
+        let (status, page) = get(&app, &format!("/api/v1/w/{ws}/queries?compute={id}")).await?;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        assert_ne!(page["items"], json!([]), "{id}: {page}");
+        listed.push(page["items"].clone());
+    }
+    assert_eq!(listed[0], listed[1]);
     Ok(())
 }
 
@@ -830,6 +901,7 @@ fn the_entries_make_a_public_document_with_their_filters() -> Result<(), String>
             "status",
             "compute",
             "source",
+            "reported_by",
             "from",
             "to"
         ]

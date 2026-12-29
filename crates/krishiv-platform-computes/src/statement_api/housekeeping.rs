@@ -41,7 +41,7 @@ impl EngineReattach {
     }
 }
 
-fn target(s: &HeldOperation) -> Option<Target> {
+pub(super) fn target(s: &HeldOperation) -> Option<Target> {
     Some(Target {
         member_id: s.member_id?,
         address: s.address.clone()?,
@@ -55,7 +55,7 @@ fn target(s: &HeldOperation) -> Option<Target> {
 }
 
 /// The end an answer says, `None` while running. The engine's message is never stored.
-fn end(progress: Progress) -> Option<End> {
+pub(super) fn end(progress: Progress) -> Option<End> {
     Some(match progress {
         Progress::Running => return None,
         Progress::Succeeded { .. } => End::Succeeded,
@@ -63,7 +63,7 @@ fn end(progress: Progress) -> Option<End> {
             error: Some(failure.detail()),
             class: failure.class,
         },
-        Progress::Cancelled => End::Cancelled,
+        Progress::Cancelled => End::EngineCancelled,
         Progress::Unknown => End::Failed {
             class: OUTCOME_UNKNOWN.to_owned(),
             error: Some(ErrorDetail::Platform(OUTCOME_UNKNOWN_MESSAGE)),

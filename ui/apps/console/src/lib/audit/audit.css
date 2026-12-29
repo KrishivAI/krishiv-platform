@@ -9,7 +9,6 @@
   grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
   gap: 12px 16px;
   align-items: start;
-  max-width: 1280px;
 }
 .au-more {
   margin-top: 12px;
@@ -46,6 +45,10 @@
 }
 .au-wrap {
   overflow-wrap: anywhere;
+}
+/* The person's link stands in a line of text ("through ..."), so colour alone must not mark it. */
+.k-grid .au-wrap a {
+  text-decoration: underline;
 }
 .au-quiet {
   color: var(--muted);

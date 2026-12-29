@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use krishiv_platform_access::access_request_routes::mount_access_requests;
 use krishiv_platform_access::capabilities::{Capabilities, mount_capabilities};
 use krishiv_platform_access::certification_routes::{CertificationRoutes, mount_certifications};
 use krishiv_platform_access::decision::Kind;
@@ -19,7 +20,7 @@ use krishiv_platform_api::ApiRouter;
 use krishiv_platform_api::access::AccessCheck;
 use krishiv_platform_store::Store;
 
-use crate::capability_lists::{CREATES, PAGES};
+use crate::capability_lists::{ADMIN, CREATES, PAGES};
 use crate::catalog_objects::with_catalog_objects;
 use crate::compute_grants::ComputeObject;
 use crate::connection_access::with_connections;
@@ -47,6 +48,7 @@ pub(crate) fn access_routes(
         mount_explain(mount_grants(router, &grants)?, &grants)?,
         &grants,
     )?;
+    let router = mount_access_requests(router, &grants)?;
     let router = mount_roles(router, &RoleRoutes::new(store.clone()))?;
     let router = mount_tags(router, &TagRoutes::new(store.clone()))?;
     // Tag assignments resolve their objects with the grants' resolvers.
@@ -59,7 +61,10 @@ pub(crate) fn access_routes(
         router,
         &CertificationRoutes::new(TagRoutes::new(store.clone()), grants.clone()),
     )?;
-    let router = mount_capabilities(router, &Capabilities::new(access, PAGES, CREATES))?;
+    let router = mount_capabilities(
+        router,
+        &Capabilities::new(access, PAGES, CREATES).also_needs(ADMIN),
+    )?;
     let router = mount_org_grants(router, &OrgGrantRoutes::new(store.clone()))?;
     Ok(router)
 }

@@ -331,7 +331,7 @@ fn a_member_that_takes_both_gives_admin_to_the_statements_and_the_manager_certif
                 "krishiv.auth.impersonation.roles.admin",
                 "krishiv-platform-writes"
             ),
-            ("krishiv.flightSql.enabled", "false"),
+            ("krishiv.flightSql.enabled", "true"),
         ])
     );
     Ok(())
@@ -375,7 +375,7 @@ fn a_member_with_the_impersonation_role_gives_admin_to_the_manager_only() -> Res
                 "krishiv.auth.impersonation.roles.admin",
                 "krishiv-platform-writes"
             ),
-            ("krishiv.flightSql.enabled", "false"),
+            ("krishiv.flightSql.enabled", "true"),
         ])
     );
     Ok(())

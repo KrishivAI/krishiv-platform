@@ -1,8 +1,8 @@
 {
   "title": "[Péöplé ·]",
   "intro": {
-    "one": "[{count} péršöñ îñ thé örgáñîzátîöñ. ············]",
-    "other": "[{count} péöplé îñ thé örgáñîzátîöñ. ············]"
+    "one": "[{count} péršöñ. ····]",
+    "other": "[{count} péöplé. ····]"
   },
   "help": "[Ñöbödý jöîñš öñ théîr öwñ: áñ ádmîñ îñvîtéš thém. ··················]",
   "invite": "[Îñvîté ·]",
@@ -82,6 +82,7 @@
   "addTeamsNone": "[Thé örgáñîzátîöñ háš ñö téámš ýét. ············]",
   "addWorkspace": "[Wörkšpáçé ··]",
   "addWorkspaceNone": "[Ñö wörkšpáçé ···]",
+  "addWorkspaceOnly": "[Thé wörkšpáçé ····]",
   "addRole": "[Rölé théré ··]",
   "joinFailed": {
     "one": "[{count} péršöñ wáš áddéd büt dîd ñöt jöîñ évérýthîñg çhöšéñ: ······················]",
@@ -90,6 +91,8 @@
   "joinFailedLine": "[{name} <{email}>: {what}: {reason} ············]",
   "joinTeam": "[téám {team} ···]",
   "joinWorkspace": "[wörkšpáçé {workspace} ·······]",
+  "joinOnlyWorkspace": "[thé wörkšpáçé ····]",
+  "joinOnlyRole": "[rölé {role} ···]",
   "joinRole": "[rölé {role} îñ {workspace} ·········]",
   "kindJob": "[Jöb ·]",
   "kindCompute": "[Çömpüté ·]",
@@ -114,6 +117,10 @@
   "workspacesLabel": "[Wörkšpáçéš öf {name} ······]",
   "noWorkspaces": "[Ñöt á mémbér öf áñý wörkšpáçé îñ théîr öwñ rîght. ··················]",
   "workspacesNote": "[Röléš gîvéñ héré dîréçtlý; á rölé thröügh á téám šhöwš öñ thé téám. ·························]",
+  "role": "[Rölé ·]",
+  "viewsOnly": "[Rölé, téámš áñd öwñéd thîñgš ··········]",
+  "roleLabel": "[Rölé öf {name} ····]",
+  "noRole": "[Ñö rölé îñ théîr öwñ rîght. ·········]",
   "owned": "[Öwñéd ·]",
   "ownedLabel": "[Öwñéd bý {name} ····]",
   "ownedCount": {
@@ -127,6 +134,11 @@
   "signOutAllTitle": "[Šîgñ {name} öüt évérýwhéré? ·········]",
   "signOutAllBody": "[Évérý šéššîöñ öf {name} éñdš, áñd théîr ÇLÎ tökéñš štöp wörkîñg. Théý çáñ šîgñ îñ ágáîñ. ··································]",
   "signedOutAll": "[{name} îš šîgñéd öüt évérýwhéré. ···········]",
+  "resetSecondStep": "[Réšét šéçöñd štép ·····]",
+  "resetSecondTitle": "[Réšét thé šéçöñd štép för {name}? ············]",
+  "resetSecondBody": "[Théîr pášškéýš, áüthéñtîçátör ápp áñd réçövérý çödéš áré délétéd áñd évérý šéššîöñ öf théîrš éñdš. Théîr páššwörd štáýš, áñd théîr ÅPÎ tökéñš kéép wörkîñg: tö çüt thöšé öff töö, üšé Réšét šîgñ-îñ. Yöü gét á lîñk, šhöwñ öñçé, thát théý öpéñ wîth théîr páššwörd tö šét üp á ñéw šéçöñd štép. ··················································································································]",
+  "resetSecondDone": "[Šéçöñd štép réšét för {name}. Çöpý théîr lîñk ñöw. Ît îš šhöwñ öñlý öñçé. ····························]",
+  "resetNoPassword": "[{name} háš ñö páššwörd tö kéép, šö thé šéçöñd štép çáññöt bé réšét álöñé. Üšé Réšét šîgñ-îñ îñštéád. ······································]",
   "resetSignIn": "[Réšét šîgñ-îñ ····]",
   "resetTitle": "[Réšét šîgñ-îñ för {name}? ········]",
   "resetBody": "[Théîr páššwörd, pášškéýš, áüthéñtîçátör ápp áñd réçövérý çödéš áré délétéd, évérý šéššîöñ áñd tökéñ öf théîrš éñdš, áñd ýöü gét á lîñk, šhöwñ öñçé, för thém tö šét üp á ñéw šîgñ-îñ. ·······································································]",

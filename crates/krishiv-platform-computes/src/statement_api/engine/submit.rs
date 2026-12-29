@@ -32,6 +32,8 @@ pub struct Submission {
     pub schema: Option<String>,
     /// The statement's parameters, checked (their `Debug` shows names and types, never values).
     pub parameters: Parameters,
+    /// The trace of the request that started it, which the engine's continues. `None` when no request did.
+    pub trace: Option<TraceContext>,
 }
 
 impl std::fmt::Debug for Submission {

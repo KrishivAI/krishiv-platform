@@ -303,6 +303,29 @@
         ],
         "type": "object"
       },
+      "AuthorizeNotebookFile": {
+        "description": "`POST /internal/v1/notebook-files:authorize`.",
+        "properties": {
+          "file_id": {
+            "description": "The notebook's file.",
+            "type": "string"
+          },
+          "ticket": {
+            "description": "The person's ticket for the notebook, as the relay was given it.",
+            "type": "string"
+          },
+          "verb": {
+            "$ref": "#/components/schemas/NotebookFileVerb",
+            "description": "What is asked for."
+          }
+        },
+        "required": [
+          "file_id",
+          "verb",
+          "ticket"
+        ],
+        "type": "object"
+      },
       "CloseRequest": {
         "additionalProperties": false,
         "description": "One session's end.",
@@ -412,7 +435,7 @@
           },
           {
             "additionalProperties": {},
-            "description": "For `quota_exceeded`, `rate_limited`, `conflict` and a `422 invalid_request`.",
+            "description": "For `quota_exceeded`, `rate_limited`, `conflict`, `permission_denied` and a `422 invalid_request`.",
             "propertyNames": {
               "type": "string"
             },
@@ -451,6 +474,62 @@
         ],
         "type": "object"
       },
+      "GatewayTokenAnswer": {
+        "description": "The token.",
+        "properties": {
+          "expires_in_seconds": {
+            "description": "How long it lives from this answer.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "token": {
+            "$ref": "#/components/schemas/Secret",
+            "description": "The bearer token for the AI gateway."
+          }
+        },
+        "required": [
+          "token",
+          "expires_in_seconds"
+        ],
+        "type": "object"
+      },
+      "GatewayTokenRequest": {
+        "additionalProperties": false,
+        "description": "The session, its grant and the query the token is for.",
+        "properties": {
+          "compute_id": {
+            "description": "The calling member's compute, `<workspace id>/<compute id>`.",
+            "type": "string"
+          },
+          "grant_id": {
+            "$ref": "#/components/schemas/Secret",
+            "description": "The grant's id."
+          },
+          "lifetime_seconds": {
+            "description": "How long the token is wanted for, at least 1; the token may live shorter.",
+            "format": "int32",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "query_id": {
+            "description": "The query that calls the gateway, for the record: 1 to 128 visible ASCII characters.",
+            "type": "string"
+          },
+          "session_id": {
+            "description": "The session the grant was opened for.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "compute_id",
+          "session_id",
+          "grant_id",
+          "query_id",
+          "lifetime_seconds"
+        ],
+        "type": "object"
+      },
       "GrantSubject": {
         "additionalProperties": false,
         "description": "The principal a session runs as.",
@@ -464,6 +543,27 @@
           "name"
         ],
         "type": "object"
+      },
+      "NotebookFileRead": {
+        "description": "Where the notebook's bytes are read.",
+        "properties": {
+          "url": {
+            "description": "`GET` it with no credentials. It reads this one file for at most 5 minutes; anyone who has it can use it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "type": "object"
+      },
+      "NotebookFileVerb": {
+        "description": "What the relay asks to do with a notebook's bytes.",
+        "enum": [
+          "read"
+        ],
+        "type": "string",
+        "x-krishiv-open": true
       },
       "NotebookTicketKeys": {
         "description": "The keys notebook tickets verify against (RFC 7517).",
@@ -1020,6 +1120,16 @@
         ],
         "type": "object"
       },
+      "StatementForm": {
+        "description": "What a statement's answer is for.",
+        "enum": [
+          "explain",
+          "explain_analyze",
+          "sample"
+        ],
+        "type": "string",
+        "x-krishiv-open": true
+      },
       "StatementRequest": {
         "additionalProperties": false,
         "description": "One statement for the internal route (its body). Its `Debug` leaves the statement out: content\nstays out of logs.",
@@ -1037,6 +1147,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "form": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StatementForm",
+                "description": "What the answer is for, when it is not `run_query`'s text. A `platformd` that does not know the field\nrefuses the request, so nothing runs as something else."
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "jti": {
@@ -1099,6 +1220,9 @@
       "StatementText": {
         "description": "The route's answer: rows rendered as text by `platformd` (not part of the contract), cuts\nsaid in words. The role puts the data-framing sentence first. An answer, so unknown fields are ignored: a\nnewer `platformd` may add one (structured content, say) without breaking a role of the previous image.",
         "properties": {
+          "result": {
+            "description": "The same rows in the engine's result shape, for a request with a [`StatementForm`]."
+          },
           "text": {
             "description": "The rendering.",
             "type": "string"
@@ -1180,6 +1304,68 @@
           }
         },
         "summary": "Whether a principal may open a session on the calling compute.",
+        "x-krishiv-callers": {
+          "kinds": [
+            "compute"
+          ],
+          "object": "itself"
+        }
+      }
+    },
+    "/internal/compute/v1/identity/gateway-token": {
+      "post": {
+        "operationId": "create_gateway_token",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GatewayTokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayTokenAnswer"
+                }
+              }
+            },
+            "description": "The token, and how long it lives. A 403 is final and names its reason in `details.reason`; a 409 asks for a renewal of the grant.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Exchange the grant of a session open on the calling compute for a token of the AI gateway.",
         "x-krishiv-callers": {
           "kinds": [
             "compute"
@@ -1554,6 +1740,69 @@
             "program:platformd:platform-mcp"
           ],
           "object": "checked by the handler: the principal, client and jti the platform MCP verified hold a live mcp_token_ids row of the workspace"
+        }
+      }
+    },
+    "/internal/v1/notebook-files:authorize": {
+      "post": {
+        "operationId": "authorize_notebook_file",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthorizeNotebookFile"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotebookFileRead"
+                }
+              }
+            },
+            "description": "Where to read the notebook, for 5 minutes.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "A short-lived URL of one notebook's bytes, for the person whose ticket the relay holds.",
+        "x-krishiv-callers": {
+          "kinds": [
+            "program:krishiv-dataplane:relay",
+            "program:platformd:platform-mcp"
+          ],
+          "object": "checked by the handler: the notebook of the ticket, for the ticket's person"
         }
       }
     },
