@@ -11,7 +11,7 @@ use krishiv_platform_api::Caller;
 use krishiv_platform_api::volumes::{VolumeFuture, VolumeReader, WatchedVolume};
 use krishiv_platform_pipelines::Pipelines;
 use krishiv_platform_pipelines::seams::{EventSource, SeamFuture, Watch};
-use krishiv_platform_store::outbox::relay::Relay;
+use krishiv_platform_store::outbox::relay::{Pass, Relay};
 use krishiv_platform_store::outbox::{NewEvent, append};
 use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{PlatformId as _, VolumeId};
@@ -154,6 +154,33 @@ impl Running {
             .await
     }
 
+    /// `count` commits, `ORDERS` and `ITEMS` in turn, put on the outbox together and all relayed.
+    async fn commits(&self, count: i64) -> Fallible {
+        let place = self.case.place;
+        let mut tx = self.case.db.store.workspace(place.org, place.ws).await?;
+        for n in 0..count {
+            let event = NewEvent {
+                id: Uuid::now_v7(),
+                kind: "table.committed".to_owned(),
+                workspace_id: Some(place.ws),
+                subject_type: "table".to_owned(),
+                subject_id: if n % 2 == 0 { ORDERS } else { ITEMS },
+                seq: n + 1,
+                actor: "{}".to_owned(),
+                data: "{}".to_owned(),
+                schema: 1,
+            };
+            append(&mut tx, &event).await?;
+        }
+        tx.commit().await?;
+        let store = self.case.db.store.clone();
+        let mut relay = self.relay.lock().await;
+        let relay =
+            relay.get_or_insert_with(|| Relay::new(store, Arc::new(SystemClock), Uuid::now_v7()));
+        while matches!(relay.pass().await?, Pass::Stamped { more: true, .. }) {}
+        Ok(())
+    }
+
     async fn commit(&self, table: Uuid, seq: i64) -> Fallible {
         self.says_event("table.committed", ("table", table), seq, json!({}))
             .await
@@ -252,6 +279,18 @@ async fn all_of_the_tables_have_to_be_updated() -> Fallible {
     assert_eq!(it.fire().await?, 0, "the same table again");
     it.commit(ITEMS, 1).await?;
     assert_eq!(it.fire().await?, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_backlog_longer_than_one_read_starts_one_run() -> Fallible {
+    let (it, _) = heard(json!([updated("all_of")])).await?;
+    // Both tables are in the first read of 1000 and in what follows it.
+    it.commits(1_004).await?;
+    assert_eq!(it.fire().await?, 1);
+    it.ran().await?;
+    it.later().await?;
+    assert_eq!(it.fire().await?, 0, "the run covered the whole backlog");
     Ok(())
 }
 

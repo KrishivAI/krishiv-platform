@@ -5035,6 +5035,8 @@ IdleBasis: TypeAlias = Union[Literal["inferred"], str]
 
 InvitationPurpose: TypeAlias = Union[Literal["invite", "reset"], str]
 
+JobEnd: TypeAlias = Union[Literal["succeeded", "failed", "cancelled", "timed_out"], str]
+
 KernelStage: TypeAlias = Union[Literal["queued", "sandbox", "environment", "kernel", "session"], str]
 
 KernelState: TypeAlias = Union[Literal["starting", "ready", "restarting", "stopped"], str]
@@ -5162,6 +5164,8 @@ StorageCredentialId: TypeAlias = str
 SupportId: TypeAlias = str
 
 TableId: TypeAlias = str
+
+TablesUpdated: TypeAlias = Union[Literal["any_of", "all_of"], str]
 
 TagAssignmentId: TypeAlias = str
 
@@ -5482,6 +5486,7 @@ __all__ = [
     "IssuedToken",
     "Job",
     "JobAttribution",
+    "JobEnd",
     "JobFire",
     "JobPrincipal",
     "JobTeam",
@@ -5779,6 +5784,7 @@ __all__ = [
     "TableId",
     "TableLoadRequest",
     "TableStats",
+    "TablesUpdated",
     "Tag",
     "TagAssignment",
     "TagAssignmentBody",

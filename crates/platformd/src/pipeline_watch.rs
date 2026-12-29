@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
 
 //! What a pipeline's event triggers may follow: a job or a table the caller may read.
 

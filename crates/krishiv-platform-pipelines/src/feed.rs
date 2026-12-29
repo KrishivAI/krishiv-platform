@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+
 //! The triggers that wait for events: a job run ended, a table was updated, a file arrived.
 //!
 //! A trigger reads the outbox from its own position, which it moves in the transaction that starts the run. Events that
@@ -270,41 +273,48 @@ pub(crate) async fn hear(
     let prefix: Option<String> = state.try_get("volume_prefix").map_err(sql_error)?;
     let watched: Option<Vec<Uuid>> = state.try_get("watched_tables").map_err(sql_error)?;
     let fired: Option<i64> = state.try_get("fired_us").map_err(sql_error)?;
-    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+    let unread = format!(
         "SELECT e.position, e.subject_id, e.path FROM pipeline_triggers t CROSS JOIN LATERAL \
          (SELECT o.position, o.subject_id, o.data->>'path' AS path {MATCHING} \
           AND o.position > $2 AND o.position <= $3 ORDER BY o.position LIMIT {BATCH}) e \
          WHERE t.id = $1 ORDER BY e.position"
-    )))
-    .bind(id)
-    .bind(from)
-    .bind(newest)
-    .fetch_all(&mut **tx)
-    .await
-    .map_err(sql_error)?;
-    let mut read_to = newest.max(from);
-    for row in &rows {
-        let matches = match trigger {
-            PipelineTrigger::FileArrived { glob, .. } => {
-                let path: Option<String> = row.try_get("path").map_err(sql_error)?;
-                path.is_some_and(|path| wants(prefix.as_deref(), glob.as_deref(), &path))
-            }
-            PipelineTrigger::TableUpdated { .. } => {
-                let table: Uuid = row.try_get("subject_id").map_err(sql_error)?;
-                if !seen.contains(&table) {
-                    seen.push(table);
+    );
+    // Every batch up to `newest` is read before a run can start. An event left for a later sweep would count as new
+    // after the run that already covered it.
+    let mut after = from;
+    loop {
+        let rows = sqlx::query(sqlx::AssertSqlSafe(unread.as_str()))
+            .bind(id)
+            .bind(after)
+            .bind(newest)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(sql_error)?;
+        for row in &rows {
+            let matches = match trigger {
+                PipelineTrigger::FileArrived { glob, .. } => {
+                    let path: Option<String> = row.try_get("path").map_err(sql_error)?;
+                    path.is_some_and(|path| wants(prefix.as_deref(), glob.as_deref(), &path))
                 }
-                true
+                PipelineTrigger::TableUpdated { .. } => {
+                    let table: Uuid = row.try_get("subject_id").map_err(sql_error)?;
+                    if !seen.contains(&table) {
+                        seen.push(table);
+                    }
+                    true
+                }
+                _ => true,
+            };
+            due |= matches;
+        }
+        match rows.last() {
+            Some(last) if rows.len() == BATCH => {
+                after = last.try_get("position").map_err(sql_error)?;
             }
-            _ => true,
-        };
-        due |= matches;
+            _ => break,
+        }
     }
-    if rows.len() == BATCH
-        && let Some(last) = rows.last()
-    {
-        read_to = last.try_get("position").map_err(sql_error)?;
-    }
+    let read_to = newest.max(from);
     sqlx::query(
         "UPDATE pipeline_triggers SET feed_position = $2, feed_due = $3, feed_seen = $4, feed_lost = false \
          WHERE id = $1",
