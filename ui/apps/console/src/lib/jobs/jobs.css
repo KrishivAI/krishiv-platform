@@ -112,7 +112,7 @@
 }
 @media (min-width: 1600px) {
   .jb-run {
-    grid-template-columns: minmax(0, 1fr) 400px;
+    grid-template-columns: minmax(0, 1fr) var(--w-side);
   }
 }
 /* What broke the run. */
@@ -379,26 +379,15 @@
 }
 
 /* ---------- Job editor (JobForm.svelte) ---------- */
-.jb-form {
-  max-width: 720px;
-}
 /* What the form holds so far, in view beside it from 1280 px; below that the form itself is all there is room for. */
 .jb-summary {
   display: none;
 }
 @media (min-width: 1280px) {
-  .jb-form {
-    max-width: calc(720px + var(--space-4) + 300px);
-  }
   .jb-summary {
     display: block;
     position: sticky;
     top: var(--space-4);
-  }
-}
-@media (min-width: 1600px) {
-  .jb-form {
-    max-width: calc(720px + var(--space-4) + 380px);
   }
 }
 .jb-summary dl {

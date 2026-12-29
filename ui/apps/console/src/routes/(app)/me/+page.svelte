@@ -351,146 +351,242 @@
   {/if}
   {#if failure}<ErrorState error={failure.error} title={failure.title} />{/if}
 
-  <section class="k-card p-section" aria-labelledby="{id}-you">
-    <h2 id="{id}-you">{m.identity()}</h2>
-    {#if me.isPending}
-      <Loading lines={2} />
-    {:else if me.isError}
-      <ErrorState read error={me.error} onRetry={() => me.refetch()} />
-    {:else}
-      <dl class="p-facts">
-        <dt>{m.name()}</dt>
-        <dd class="p-row">
-          <span>{me.data.name}</span>
-          {#if isPerson}
-            <button class="k-btn k-btn--sm" onclick={openName}>{m.editName()}</button>
-          {/if}
-        </dd>
-        {#if isPerson}
-          <dt class="p-term">{m.email()}<HelpTip topic={m.email()} help={m.identityNote()} /></dt>
-          <dd>{me.data.email}</dd>
-        {/if}
-      </dl>
-      {#if !isPerson}<p class="sub">{m.identityNoteAdmin()}</p>{/if}
-    {/if}
-  </section>
-
-  <section class="k-card p-section" aria-labelledby="{id}-in">
-    <h2 id="{id}-in">{m.signIn()}</h2>
-    {#if credentials.isPending}
-      <Loading lines={3} />
-    {:else if credentials.isError}
-      <ErrorState read error={credentials.error} onRetry={() => credentials.refetch()} />
-    {:else}
-      <dl class="p-facts">
-        <dt>{m.password()}</dt>
-        <dd class="p-row">
-          {#if sorted.password}
-            <span>{m.passwordSet({ date: day(sorted.password.created_at) })}</span>
-            <button class="k-btn k-btn--sm" onclick={openPassword}>
-              {m.changePassword()}
-            </button>
-          {:else}
-            {m.passwordNone()}
-          {/if}
-        </dd>
-        {#if AUTHENTICATOR_APP_SERVED}
-          <dt>{m.secondStep()}</dt>
+  <div class="k-flow">
+    <section class="k-card p-section" aria-labelledby="{id}-you">
+      <h2 id="{id}-you">{m.identity()}</h2>
+      {#if me.isPending}
+        <Loading lines={2} />
+      {:else if me.isError}
+        <ErrorState read error={me.error} onRetry={() => me.refetch()} />
+      {:else}
+        <dl class="p-facts">
+          <dt>{m.name()}</dt>
           <dd class="p-row">
-            {#if sorted.totp}
-              {@const app = sorted.totp}
-              <span>{m.totpOn({ date: day(app.created_at) })}</span>
-              <button
-                class="k-btn k-btn--sm"
-                aria-label={m.removeTotpName()}
-                disabled={remove.isPending}
-                onclick={() => askRemove(app, m.totpName())}
-              >
-                {m.remove()}
-              </button>
-            {:else}
-              <span>{m.totpOff()}</span>
-              <button class="k-btn k-btn--sm" disabled={beginTotp.isPending} onclick={() => beginTotp.mutate()}>
-                {m.addTotp()}
-              </button>
+            <span>{me.data.name}</span>
+            {#if isPerson}
+              <button class="k-btn k-btn--sm" onclick={openName}>{m.editName()}</button>
             {/if}
           </dd>
-        {/if}
-        {#if RECOVERY_CODES_SERVED}
-          <dt>{m.recovery()}</dt>
-          <dd>
-            {sorted.recovery ? m.recoveryLeft({ count: sorted.recovery.remaining ?? 0 }) : m.recoveryNone()}
-            {#if sorted.recovery}<p class="help">{m.recoveryHelp()}</p>{/if}
-          </dd>
-        {/if}
-      </dl>
-    {/if}
-  </section>
+          {#if isPerson}
+            <dt class="p-term">{m.email()}<HelpTip topic={m.email()} help={m.identityNote()} /></dt>
+            <dd>{me.data.email}</dd>
+          {/if}
+        </dl>
+        {#if !isPerson}<p class="sub">{m.identityNoteAdmin()}</p>{/if}
+      {/if}
+    </section>
 
-  <section class="k-card p-section" aria-labelledby="{id}-pk">
-    <div class="p-head">
-      <div class="p-term">
-        <h2 id="{id}-pk">{m.passkeys()}</h2>
-        {#snippet help()}
-          <p>{m.passkeysIntro()}</p>
-          {#if !RECOVERY_CODES_SERVED}<p>{auth.recoverHow()}</p>{/if}
-        {/snippet}
-        <HelpTip topic={m.passkeys()} {help} />
+    <section class="k-card p-section" aria-labelledby="{id}-in">
+      <h2 id="{id}-in">{m.signIn()}</h2>
+      {#if credentials.isPending}
+        <Loading lines={3} />
+      {:else if credentials.isError}
+        <ErrorState read error={credentials.error} onRetry={() => credentials.refetch()} />
+      {:else}
+        <dl class="p-facts">
+          <dt>{m.password()}</dt>
+          <dd class="p-row">
+            {#if sorted.password}
+              <span>{m.passwordSet({ date: day(sorted.password.created_at) })}</span>
+              <button class="k-btn k-btn--sm" onclick={openPassword}>
+                {m.changePassword()}
+              </button>
+            {:else}
+              {m.passwordNone()}
+            {/if}
+          </dd>
+          {#if AUTHENTICATOR_APP_SERVED}
+            <dt>{m.secondStep()}</dt>
+            <dd class="p-row">
+              {#if sorted.totp}
+                {@const app = sorted.totp}
+                <span>{m.totpOn({ date: day(app.created_at) })}</span>
+                <button
+                  class="k-btn k-btn--sm"
+                  aria-label={m.removeTotpName()}
+                  disabled={remove.isPending}
+                  onclick={() => askRemove(app, m.totpName())}
+                >
+                  {m.remove()}
+                </button>
+              {:else}
+                <span>{m.totpOff()}</span>
+                <button class="k-btn k-btn--sm" disabled={beginTotp.isPending} onclick={() => beginTotp.mutate()}>
+                  {m.addTotp()}
+                </button>
+              {/if}
+            </dd>
+          {/if}
+          {#if RECOVERY_CODES_SERVED}
+            <dt>{m.recovery()}</dt>
+            <dd>
+              {sorted.recovery ? m.recoveryLeft({ count: sorted.recovery.remaining ?? 0 }) : m.recoveryNone()}
+              {#if sorted.recovery}<p class="help">{m.recoveryHelp()}</p>{/if}
+            </dd>
+          {/if}
+        </dl>
+      {/if}
+    </section>
+
+    <section class="k-card p-section" aria-labelledby="{id}-pk">
+      <div class="p-head">
+        <div class="p-term">
+          <h2 id="{id}-pk">{m.passkeys()}</h2>
+          {#snippet help()}
+            <p>{m.passkeysIntro()}</p>
+            {#if !RECOVERY_CODES_SERVED}<p>{auth.recoverHow()}</p>{/if}
+          {/snippet}
+          <HelpTip topic={m.passkeys()} {help} />
+        </div>
+        <button
+          class="k-btn"
+          disabled={addPasskey.isPending || !credentials.isSuccess}
+          onclick={() => addPasskey.mutate()}
+        >
+          <Icon name="lock" />{addPasskey.isPending ? m.adding() : m.addPasskey()}
+        </button>
       </div>
-      <button
-        class="k-btn"
-        disabled={addPasskey.isPending || !credentials.isSuccess}
-        onclick={() => addPasskey.mutate()}
-      >
-        <Icon name="lock" />{addPasskey.isPending ? m.adding() : m.addPasskey()}
-      </button>
-    </div>
-    {#if credentials.isSuccess}
-      {#if sorted.passkeys.length === 0}
-        <p>{m.passkeysEmpty()}</p>
+      {#if credentials.isSuccess}
+        {#if sorted.passkeys.length === 0}
+          <p>{m.passkeysEmpty()}</p>
+        {:else}
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+          <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.passkeysLabel()}>
+            <table class="k-grid k-grid--rows">
+              <thead>
+                <tr>
+                  <th>{m.colPasskey()}</th>
+                  <th>{m.colAdded()}</th>
+                  <th>{m.colLastUsed()}</th>
+                  <th class="acts"><span class="sr-only">{m.colActions()}</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {#each sorted.passkeys as c (c.id)}
+                  <tr>
+                    <td class="lead">{passkeyName(c)}</td>
+                    <td data-label={m.colAdded()}>{day(c.created_at)}</td>
+                    <td data-label={m.colLastUsed()}>{when(c.last_used_at)}</td>
+                    <td class="acts">
+                      <MoreMenu name={passkeyName(c)}>
+                        {#snippet items(close)}
+                          <button
+                            role="menuitem"
+                            onclick={() => {
+                              close();
+                              askPasskeyName(c);
+                            }}
+                          >
+                            {m.rename()}
+                          </button>
+                          <button
+                            role="menuitem"
+                            class="danger"
+                            disabled={remove.isPending}
+                            onclick={() => {
+                              close();
+                              askRemove(c, passkeyName(c));
+                            }}
+                          >
+                            {m.remove()}
+                          </button>
+                        {/snippet}
+                      </MoreMenu>
+                    </td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
+        {/if}
+      {/if}
+    </section>
+
+    <section class="k-card p-section" aria-labelledby="{id}-pref">
+      <h2 id="{id}-pref">{m.preferences()}</h2>
+      <fieldset class="p-themes" disabled={!me.data || saveTheme.isPending}>
+        <legend class="k-label">{m.theme()}</legend>
+        {#each THEMES as t (t)}
+          <label class="k-check">
+            <input type="radio" name="{id}-theme" value={t} bind:group={picked} onchange={() => pickTheme(t)} />
+            {themeLabel(t)}
+          </label>
+        {/each}
+      </fieldset>
+      {#if isPerson}
+        <div class="p-zone">
+          <Field label={m.timeZone()} help={m.timeZoneHelp()}>
+            {#snippet control(at)}
+              <span class="k-select-wrap">
+                <select
+                  class="k-select"
+                  {...at}
+                  bind:value={zone}
+                  onchange={pickZone}
+                  disabled={!me.data || saveZone.isPending}
+                >
+                  <option value="">{m.timeZoneBrowser({ zone: browserZone })}</option>
+                  {#each zones as z (z)}<option value={z}>{z}</option>{/each}
+                </select>
+                <Icon name="cd" small />
+              </span>
+            {/snippet}
+          </Field>
+        </div>
+      {/if}
+    </section>
+
+    <section class="k-card p-section k-flow-wide" aria-labelledby="{id}-ses">
+      <div class="p-head">
+        <h2 id="{id}-ses">{m.sessions()}</h2>
+        <button class="k-btn k-btn--danger" disabled={everywhere.isPending} onclick={() => (everywhereOpen = true)}>
+          {m.signOutEverywhere()}
+        </button>
+      </div>
+      {#if sessions.isPending}
+        <Loading lines={3} />
+      {:else if sessions.isError}
+        <ErrorState read error={sessions.error} onRetry={() => sessions.refetch()} />
       {:else}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-        <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.passkeysLabel()}>
+        <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.sessionsLabel()}>
           <table class="k-grid k-grid--rows">
             <thead>
               <tr>
-                <th>{m.colPasskey()}</th>
-                <th>{m.colAdded()}</th>
-                <th>{m.colLastUsed()}</th>
+                <th>{m.colClient()}</th>
+                <th>{m.colAddress()}</th>
+                <th class="p-opened wide">{m.colOpened()}</th>
+                <th>{m.colLastSeen()}</th>
                 <th class="acts"><span class="sr-only">{m.colActions()}</span></th>
               </tr>
             </thead>
             <tbody>
-              {#each sorted.passkeys as c (c.id)}
+              {#each sessionRows as s (s.id)}
                 <tr>
-                  <td class="lead">{passkeyName(c)}</td>
-                  <td data-label={m.colAdded()}>{day(c.created_at)}</td>
-                  <td data-label={m.colLastUsed()}>{when(c.last_used_at)}</td>
+                  <td class="lead">
+                    {s.client}
+                    {#if s.current}<span class="k-badge k-badge--ok">{m.thisBrowser()}</span>{/if}
+                  </td>
+                  <td class="mono">{s.address}</td>
+                  <td class="p-opened wide">{when(s.created_at)}</td>
+                  <td data-label={m.colLastSeen()}>{when(s.last_seen_at)}</td>
                   <td class="acts">
-                    <MoreMenu name={passkeyName(c)}>
-                      {#snippet items(close)}
-                        <button
-                          role="menuitem"
-                          onclick={() => {
-                            close();
-                            askPasskeyName(c);
-                          }}
-                        >
-                          {m.rename()}
-                        </button>
-                        <button
-                          role="menuitem"
-                          class="danger"
-                          disabled={remove.isPending}
-                          onclick={() => {
-                            close();
-                            askRemove(c, passkeyName(c));
-                          }}
-                        >
-                          {m.remove()}
-                        </button>
-                      {/snippet}
-                    </MoreMenu>
+                    {#if !s.current}
+                      <MoreMenu name={m.sessionName({ client: s.client, address: s.address })}>
+                        {#snippet items(close)}
+                          <button
+                            role="menuitem"
+                            disabled={signOutOne.isPending}
+                            onclick={() => {
+                              close();
+                              signOutOne.mutate(s);
+                            }}
+                          >
+                            {m.signOut()}
+                          </button>
+                        {/snippet}
+                      </MoreMenu>
+                    {/if}
                   </td>
                 </tr>
               {/each}
@@ -498,102 +594,8 @@
           </table>
         </div>
       {/if}
-    {/if}
-  </section>
-
-  <section class="k-card p-section" aria-labelledby="{id}-pref">
-    <h2 id="{id}-pref">{m.preferences()}</h2>
-    <fieldset class="p-themes" disabled={!me.data || saveTheme.isPending}>
-      <legend class="k-label">{m.theme()}</legend>
-      {#each THEMES as t (t)}
-        <label class="k-check">
-          <input type="radio" name="{id}-theme" value={t} bind:group={picked} onchange={() => pickTheme(t)} />
-          {themeLabel(t)}
-        </label>
-      {/each}
-    </fieldset>
-    {#if isPerson}
-      <div class="p-zone">
-        <Field label={m.timeZone()} help={m.timeZoneHelp()}>
-          {#snippet control(at)}
-            <span class="k-select-wrap">
-              <select
-                class="k-select"
-                {...at}
-                bind:value={zone}
-                onchange={pickZone}
-                disabled={!me.data || saveZone.isPending}
-              >
-                <option value="">{m.timeZoneBrowser({ zone: browserZone })}</option>
-                {#each zones as z (z)}<option value={z}>{z}</option>{/each}
-              </select>
-              <Icon name="cd" small />
-            </span>
-          {/snippet}
-        </Field>
-      </div>
-    {/if}
-  </section>
-
-  <section class="k-card p-section" aria-labelledby="{id}-ses">
-    <div class="p-head">
-      <h2 id="{id}-ses">{m.sessions()}</h2>
-      <button class="k-btn k-btn--danger" disabled={everywhere.isPending} onclick={() => (everywhereOpen = true)}>
-        {m.signOutEverywhere()}
-      </button>
-    </div>
-    {#if sessions.isPending}
-      <Loading lines={3} />
-    {:else if sessions.isError}
-      <ErrorState read error={sessions.error} onRetry={() => sessions.refetch()} />
-    {:else}
-      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-      <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.sessionsLabel()}>
-        <table class="k-grid k-grid--rows">
-          <thead>
-            <tr>
-              <th>{m.colClient()}</th>
-              <th>{m.colAddress()}</th>
-              <th class="p-opened wide">{m.colOpened()}</th>
-              <th>{m.colLastSeen()}</th>
-              <th class="acts"><span class="sr-only">{m.colActions()}</span></th>
-            </tr>
-          </thead>
-          <tbody>
-            {#each sessionRows as s (s.id)}
-              <tr>
-                <td class="lead">
-                  {s.client}
-                  {#if s.current}<span class="k-badge k-badge--ok">{m.thisBrowser()}</span>{/if}
-                </td>
-                <td class="mono">{s.address}</td>
-                <td class="p-opened wide">{when(s.created_at)}</td>
-                <td data-label={m.colLastSeen()}>{when(s.last_seen_at)}</td>
-                <td class="acts">
-                  {#if !s.current}
-                    <MoreMenu name={m.sessionName({ client: s.client, address: s.address })}>
-                      {#snippet items(close)}
-                        <button
-                          role="menuitem"
-                          disabled={signOutOne.isPending}
-                          onclick={() => {
-                            close();
-                            signOutOne.mutate(s);
-                          }}
-                        >
-                          {m.signOut()}
-                        </button>
-                      {/snippet}
-                    </MoreMenu>
-                  {/if}
-                </td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-      </div>
-    {/if}
-  </section>
+    </section>
+  </div>
 </div>
 
 {#if removing}

@@ -145,7 +145,7 @@
   }
 </script>
 
-<form class="stack s-form" aria-label={m.scheduleForm()} novalidate onsubmit={submit} bind:this={form}>
+<form class="stack s-form k-measure" aria-label={m.scheduleForm()} novalidate onsubmit={submit} bind:this={form}>
   {#if general}<BackupRefusal text={general.text} hint={general.hint} />{/if}
   <fieldset class="stack" disabled={busy}>
     <section class="k-panel" aria-labelledby="{id}-s">

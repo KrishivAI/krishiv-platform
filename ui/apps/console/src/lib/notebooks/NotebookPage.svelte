@@ -796,7 +796,7 @@
 <svelte:head>
   <title>{title} · {inWorkspace(ws)}{frame.productName()}</title>
 </svelte:head>
-<div class="k-page k-page--wide">
+<div class="k-page">
   {#if loading && !nb}
     <h1 class="sr-only">{m.loading()}</h1>
     <Loading lines={6} />

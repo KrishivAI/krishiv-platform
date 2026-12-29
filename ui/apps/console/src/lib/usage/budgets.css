@@ -104,7 +104,6 @@
 }
 .bu-form {
   gap: var(--space-4);
-  max-width: 40rem;
   margin: 0 0 var(--space-4);
 }
 .bu-form h2,

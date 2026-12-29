@@ -147,7 +147,7 @@
           </div>
         </div>
       {/if}
-      <fieldset class="stack" disabled={busy}>
+      <fieldset class="k-flow" disabled={busy}>
         <section class="k-panel" aria-labelledby="{id}-g">
           <div class="k-panel-head"><h2 id="{id}-g">{m.general()}</h2></div>
           <div class="k-panel-body stack">
