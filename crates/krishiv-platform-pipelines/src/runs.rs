@@ -313,8 +313,12 @@ impl Pipelines {
         .map_err(sql_error)?;
         // One whose job run is over will never start: joining it would lose this request.
         if let Some(left) = &waiting {
-            let job_run: Uuid = left.try_get("job_run_id").map_err(sql_error)?;
-            if let Some(end) = working.queue.ended(tx, job_run).await? {
+            let job_run: Option<Uuid> = left.try_get("job_run_id").map_err(sql_error)?;
+            let end = match job_run {
+                Some(job_run) => working.queue.ended(tx, job_run).await?,
+                None => None,
+            };
+            if let Some(end) = end {
                 let left: Uuid = left.try_get("id").map_err(sql_error)?;
                 end_unstarted(tx, left, &Ending::of_job(&end)).await?;
                 waiting = None;
@@ -440,7 +444,7 @@ impl Pipelines {
         for run in open {
             let id: Uuid = run.try_get("id").map_err(sql_error)?;
             let state: String = run.try_get("state").map_err(sql_error)?;
-            let job_run: Uuid = run.try_get("job_run_id").map_err(sql_error)?;
+            let job_run: Option<Uuid> = run.try_get("job_run_id").map_err(sql_error)?;
             let text = PipelineUpdateId::from_uuid(id).to_string();
             if matches!(state.as_str(), "queued" | "waiting") {
                 cancel_waiting(tx, (by.caller.org_id, ws, id)).await?;
@@ -455,10 +459,12 @@ impl Pipelines {
                 .map_err(sql_error)?;
                 stopped.stopping = Some(text);
             }
-            working
-                .queue
-                .cancel(tx, &by.caller, &subject, job_run)
-                .await?;
+            if let Some(job_run) = job_run {
+                working
+                    .queue
+                    .cancel(tx, &by.caller, &subject, job_run)
+                    .await?;
+            }
         }
         let details: Vec<(&str, &str)> = [
             ("cancelled", stopped.cancelled.as_deref()),

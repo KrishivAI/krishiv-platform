@@ -136,7 +136,9 @@ test.describe("a run", () => {
     } as const;
     await open(page, `${PAGE}/runs/run_4`, {
       [`GET ${ONE}/updates/run_4`]: { json: lasting },
-      ["GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/cmp-2"]: { json: COMPUTES.items.find((c) => c.id === "cmp-2") },
+      ["GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/cmp-2"]: {
+        json: COMPUTES.items.find((c) => c.id === "cmp-2"),
+      },
     });
     await expect(page.getByRole("main").getByText("Running since")).toBeVisible();
     await expect(page.getByRole("main").getByText("Restarts in the last hour")).toBeVisible();
@@ -145,6 +147,32 @@ test.describe("a run", () => {
     await fitsEverywhere(page, page.getByRole("main"));
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   });
+
+  for (const [reason, text] of [
+    ["engine_not_ready", "Waits for the engine to be ready. It is asked again soon."],
+    [
+      "start_refused",
+      "The engine refused to start the run 10 times in a row. Check the compute, then cancel this run and start another.",
+    ],
+    [
+      "start_unanswered",
+      "The engine did not answer 5 starts of this run. Check the compute, then cancel this run and start another.",
+    ],
+  ] as const) {
+    test(`one that waits with ${reason} says why, at every size`, async ({ page }) => {
+      const waiting = {
+        ...RUNNING,
+        state: "waiting",
+        wait_reason: reason,
+        started_at: undefined,
+        refreshes: undefined,
+      } as const;
+      await open(page, `${PAGE}/runs/run_4`, { [`GET ${ONE}/updates/run_4`]: { json: waiting } });
+      await expect(page.getByRole("status").getByText(text)).toBeVisible();
+      await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeEnabled();
+      await fitsEverywhere(page, page.getByRole("main"));
+    });
+  }
 
   test("one that ended before Stop reached it says so", async ({ page }) => {
     await open(page, `${PAGE}/runs/run_4`, {
