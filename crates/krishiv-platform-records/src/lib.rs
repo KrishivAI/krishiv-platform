@@ -23,7 +23,8 @@
 //! OP-1 piece 4 so far: [`figures`], the figures of a window's ended queries, and [`health`], the `queries` part of
 //! the workspace's health over them.
 //!
-//! OP-1 piece 5 so far: [`alerts`], the alert rules a workspace admin writes.
+//! OP-1 piece 5 so far: [`alerts`], the alert rules a workspace admin writes, and [`alert_eval`], the housekeeping
+//! task that checks them.
 //!
 //! FD-2: [`rule_coverage`], how many failures a week the diagnosis rules explained.
 //!
@@ -34,6 +35,7 @@
 //! LI-1d: [`system_lineage`], the stored events as rows of `system.lineage.tables`.
 //! LI-1e: [`view_lineage`], what the views read, and whether that is known.
 
+pub mod alert_eval;
 pub mod alert_routes;
 pub mod alerts;
 pub mod audit;

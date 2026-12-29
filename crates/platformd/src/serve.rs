@@ -107,7 +107,7 @@ use crate::access_check::SessionAccess;
 use crate::agent_sessions::MemberSessions;
 use crate::compute_internal;
 use crate::compute_loop::Computes;
-use crate::computes_mount::{self, RoleComputes};
+use crate::computes_mount::RoleComputes;
 use crate::config::CONSOLE_URL;
 use crate::ext::Extensions;
 use crate::install_authority::InstallAuthority;
@@ -362,8 +362,7 @@ async fn prepare(
         )
         .listen()
         .await;
-    let rules = computes_mount::install_rules(backend, config.admission)
-        .map_err(|e| ServeError::Config(format!("the computes' idle maximum: {e}")))?;
+    let rules = parts::compute_rules(backend, config.computes.as_ref(), config.admission)?;
     // Auto's loop (RT2-a1): a step a minute per compute in mode `auto`, under the install's idle maximum, with the pass
     // policy's start timeout as the cold-start allowance.
     let auto_work = krishiv_platform_computes::auto_loop::auto_work(
@@ -479,8 +478,7 @@ fn routes(
     let statements = Arc::new(public_state.statements());
     // One records ingest for the members that post over HTTP, the collectors this process runs and the engines of
     // registered computes.
-    let ingest = IngestService::new(store.clone(), Arc::clone(records));
-    let router = features::records::mount_ingest(router, &ingest)?;
+    let (router, ingest) = parts::records_ingest(router, store, Arc::clone(records))?;
     // The views' lineage asks the engine for plans the same way ([`view_lineage`]).
     let view_lineage = ViewLineage::over(store, &statements, clock);
     let router = workspace_routes(router, store, &queries, signer, statements)?;
@@ -569,6 +567,7 @@ async fn finish(
         events,
         auto_work,
         root_keys,
+        ..
     } = *prepared;
     let Routed {
         router,

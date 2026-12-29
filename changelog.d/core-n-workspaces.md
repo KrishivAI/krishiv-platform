@@ -13,10 +13,8 @@
   workspace, `default`, stays `creating` until `:retry`, which waits (`409 not_ready`) while a create is open.
 - Added: `GET` and `PATCH /api/v1/org` (the caller's organization; a rename is an organization admin's, 1 to 100
   characters with no control or format characters, `If-Match` checked, `organization.renamed`; the same name
-  writes nothing), and a workspace's settings, `GET` and `PUT /api/v1/w/{ws}/settings/{key}` for `run_code`,
-  `kernel_secrets` (both default false), `kernel_internet` (default true), `compute.default` (a compute id or
-  null, default null), `schema.personal_quota_bytes` (bytes or null, default 100 GB),
-  `results.download_max_rows` (at least 1, default 1,000,000) and `statement.read_threshold_bytes` (bytes,
-  default 10 GB). An unset key reads as its default at version 0; a `PUT` is an organization admin's or the
+  writes nothing), and a workspace's settings, `GET` and `PUT /api/v1/w/{ws}/settings/{key}` for
+  `compute.default` (a compute id or null, default null), `schema.personal_quota_bytes` (bytes or null,
+  default 100 GB) and `results.download_max_rows` (rows, at least 1, default 1,000,000). An unset key reads as its default at version 0; a `PUT` is an organization admin's or the
   workspace admin's (`403` for another member), checks the value's shape (`400`, field `value`) and `If-Match`
   (`412`), and writes `workspace_setting.set` with the setting's own id as subject. Any other key is `404`.

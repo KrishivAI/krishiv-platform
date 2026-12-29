@@ -442,6 +442,33 @@ async fn a_source_is_the_catalogs_table_and_the_pipelines_own_datasets_are_none(
 }
 
 #[tokio::test]
+async fn a_read_of_a_removed_dataset_or_a_sink_is_checked_as_a_catalog_table() -> TestResult {
+    let world = World::new().await?;
+    let table_id = world.table("main.sales.old", Uuid::new_v4()).await?;
+    let old = |kind, class| Member {
+        kind,
+        class,
+        ..dataset("main.sales.old", &["main.sales.gone"])
+    };
+    let removed = old(DatasetKind::MaterializedView, DatasetClass::Removed);
+    let sink = Member {
+        reads: Vec::new(),
+        ..old(DatasetKind::Sink, DatasetClass::Added)
+    };
+    let reader = dataset("main.sales.out", &["main.sales.old"]);
+    for other in [removed.clone(), sink] {
+        let sources = world.resolve(vec![other, reader.clone()]).await?;
+        let ids: Vec<_> = sources.iter().map(|s| s.table_id).collect();
+        assert_eq!(ids, [Some(table_id)]);
+    }
+    let me = world.caller.principal_id;
+    world.rules.set(me, Rights { read: false, ..ALL })?;
+    let error = world.refused_run(vec![removed, reader]).await?;
+    assert_eq!(error.code(), ErrorCode::PermissionDenied);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_read_that_is_no_catalog_table_is_refused() -> TestResult {
     let world = World::new().await?;
     world.view("v").await?;
@@ -665,7 +692,13 @@ async fn only_tables_that_the_caller_sees_are_visible() -> TestResult {
     let world = World::new().await?;
     world.table("main.sales.out", Uuid::new_v4()).await?;
     world.view("v").await?;
-    let names = ["main.sales.out", "main.sales.v", "main.sales.free"];
+    // `cleaned` is the name of a temporary view.
+    let names = [
+        "cleaned",
+        "main.sales.out",
+        "main.sales.v",
+        "main.sales.free",
+    ];
     assert_eq!(
         world.visible(&world.caller, &names).await?,
         ["main.sales.out"]

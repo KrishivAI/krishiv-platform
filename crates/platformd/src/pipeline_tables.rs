@@ -229,7 +229,11 @@ impl Tables for CatalogTables {
             };
             let mut visible = Vec::new();
             for name in names {
-                let found = look(tx, name).await?;
+                // A temporary view has a short name and no table.
+                let Some(full) = TableName::parse(name) else {
+                    continue;
+                };
+                let found = find(tx, &full).await?;
                 if found.is_some_and(|n| n.seen_table(view.as_ref()).is_some()) {
                     visible.push(name.clone());
                 }
