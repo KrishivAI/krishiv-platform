@@ -50,6 +50,10 @@ use crate::claims::ComputeKey;
 use crate::member::{MemberState, StateReason};
 use crate::statements::serving_member;
 
+mod graph;
+
+pub use graph::{GraphAnswer, GraphText};
+
 /// The class of a query whose compute ended while it ran.
 pub const TASK_COMPUTE_GONE: &str = "KRISHIV_JOB_COMPUTE_GONE";
 

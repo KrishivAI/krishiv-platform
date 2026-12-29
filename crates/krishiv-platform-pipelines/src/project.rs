@@ -128,26 +128,7 @@ fn path_problem(path: &str) -> Option<&'static str> {
 /// `KRISHIV_PIPELINE_DEFINITION_INVALID` for a missing file, a file that is not YAML, or a wrong key or value;
 /// `KRISHIV_PIPELINE_CONF_NOT_SETTABLE` for a setting the platform decides on.
 pub fn checked_project(files: &Files) -> Result<Option<StorageUri>, ApiError> {
-    let text = files.get(PROJECT_FILE).ok_or_else(|| {
-        wrong(
-            PROJECT_FILE,
-            "is missing: the project file is at the root of the files",
-        )
-    })?;
-    // The parser's own budget stays on: it bounds the depth, the nodes and what aliases expand to.
-    let options = serde_saphyr::options! { with_snippet: false };
-    let project: BTreeMap<String, Value> = serde_saphyr::from_str_with_options(text, options)
-        .map_err(|e| {
-            let problem = match e.location() {
-                Some(at) => format!(
-                    "is not a YAML mapping of keys that are there once (line {})",
-                    at.line()
-                ),
-                None => "is not a YAML mapping of keys that are there once".to_owned(),
-            };
-            wrong(PROJECT_FILE, &problem)
-        })?;
-
+    let (text, project) = parsed(files)?;
     let mut problems = Vec::new();
     let mut say = |key: &str, problem: &str| {
         problems.push(FieldProblem {
@@ -208,6 +189,116 @@ pub fn checked_project(files: &Files) -> Result<Option<StorageUri>, ApiError> {
         return Err(not_settable(text, key));
     }
     Ok(storage)
+}
+
+/// The project file's text and its keys.
+fn parsed(files: &Files) -> Result<(&str, BTreeMap<String, Value>), ApiError> {
+    let text = files.get(PROJECT_FILE).ok_or_else(|| {
+        wrong(
+            PROJECT_FILE,
+            "is missing: the project file is at the root of the files",
+        )
+    })?;
+    // The parser's own budget stays on: it bounds the depth, the nodes and what aliases expand to.
+    let options = serde_saphyr::options! { with_snippet: false };
+    let project = serde_saphyr::from_str_with_options(text, options).map_err(|e| {
+        let problem = match e.location() {
+            Some(at) => format!(
+                "is not a YAML mapping of keys that are there once (line {})",
+                at.line()
+            ),
+            None => "is not a YAML mapping of keys that are there once".to_owned(),
+        };
+        wrong(PROJECT_FILE, &problem)
+    })?;
+    Ok((text, project))
+}
+
+/// What a project gives the engine to plan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Definition {
+    /// The catalog of a name without one, where the project names it.
+    pub catalog: Option<String>,
+    /// The schema of a name without one, where the project names it.
+    pub schema: Option<String>,
+    /// The settings its flows run with.
+    pub settings: BTreeMap<String, String>,
+    /// The SQL files `libraries` names, by path.
+    pub files: Files,
+}
+
+/// The definition in `files`, chosen by `libraries` as Spark's own tool does: an `include` that ends in `/**` is every
+/// file under that folder, any other is the one file with that path, and one that matches nothing is no problem.
+///
+/// A file named twice is defined once.
+///
+/// # Errors
+/// As [`checked_project`]; and `KRISHIV_PIPELINE_DEFINITION_INVALID` for a chosen file that is not SQL.
+pub fn definition(files: &Files) -> Result<Definition, ApiError> {
+    checked_project(files)?;
+    let (_, project) = parsed(files)?;
+    let text = |key: &str| project.get(key).and_then(Value::as_str).map(str::to_owned);
+    let settings = project
+        .get("configuration")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .map(|(key, value)| {
+            let value = value
+                .as_str()
+                .map_or_else(|| value.to_string(), str::to_owned);
+            (key.clone(), value)
+        })
+        .collect();
+    let includes: Vec<&str> = project
+        .get("libraries")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.pointer("/glob/include").and_then(Value::as_str))
+        .collect();
+    let chosen: Files = files
+        .iter()
+        .filter(|(path, _)| includes.iter().any(|include| includes_path(include, path)))
+        .map(|(path, content)| (path.clone(), content.clone()))
+        .collect();
+    let problems: Vec<FieldProblem> = chosen
+        .keys()
+        .filter(|path| !path.ends_with(".sql"))
+        .map(|path| FieldProblem {
+            field: path.clone(),
+            problem: if path.ends_with(".py") {
+                "is a Python file: a pipeline takes only SQL files yet"
+            } else {
+                "is not a SQL file, and `libraries` names it"
+            }
+            .to_owned(),
+        })
+        .collect();
+    if !problems.is_empty() {
+        return Err(invalid(
+            "The pipeline's definition files must be SQL files.",
+            problems,
+        ));
+    }
+    Ok(Definition {
+        catalog: text("catalog"),
+        schema: text("database").or_else(|| text("schema")),
+        settings,
+        files: chosen,
+    })
+}
+
+fn includes_path(include: &str, path: &str) -> bool {
+    if path.split('/').any(|part| part == "__pycache__") {
+        return false;
+    }
+    match include.strip_suffix("/**") {
+        Some(folder) => path
+            .strip_prefix(folder)
+            .is_some_and(|rest| rest.starts_with('/')),
+        None => include == path,
+    }
 }
 
 fn are_globs(libraries: &Value) -> bool {
@@ -353,6 +444,50 @@ mod tests {
             assert!(checked_project(&project(text)).is_err(), "{text:?}");
         }
         assert!(checked_project(&Files::new()).is_err());
+    }
+
+    #[test]
+    fn a_definition_is_what_libraries_names() {
+        let mut files = project(
+            "name: a\ncatalog: main\nschema: sales\nconfiguration: {a: true, b: 3, c: x}\nlibraries:\n  \
+             - glob: {include: t/**}\n  - glob: {include: one.sql}\n  - glob: {include: t/a.sql}\n  \
+             - glob: {include: none.sql}\n",
+        );
+        for path in ["t/a.sql", "t/u/b.sql", "one.sql", "two.sql", "tt/c.sql"] {
+            files.insert(path.to_owned(), path.to_owned());
+        }
+        let of = definition(&files).unwrap();
+        assert_eq!(of.catalog.as_deref(), Some("main"));
+        assert_eq!(of.schema.as_deref(), Some("sales"));
+        let settings = [("a", "true"), ("b", "3"), ("c", "x")];
+        assert_eq!(
+            of.settings,
+            settings.map(|(k, v)| (k.to_owned(), v.to_owned())).into()
+        );
+        assert_eq!(
+            Vec::from_iter(of.files.keys()),
+            ["one.sql", "t/a.sql", "t/u/b.sql"]
+        );
+    }
+
+    #[test]
+    fn a_definition_without_the_optional_keys_leaves_them_open() {
+        let of = definition(&project("name: a")).unwrap();
+        assert_eq!((of.catalog, of.schema), (None, None));
+        assert!(of.settings.is_empty() && of.files.is_empty());
+    }
+
+    #[test]
+    fn a_chosen_file_that_is_not_sql_is_refused_by_its_path() {
+        for path in ["t/a.py", "t/a.yml"] {
+            let mut files = project("name: a\nlibraries: [{glob: {include: t/**}}]");
+            files.insert(path.to_owned(), String::new());
+            let error = definition(&files).unwrap_err();
+            assert!(format!("{error:?}").contains(path), "{path}");
+            files = project("name: a\nlibraries: [{glob: {include: other/**}}]");
+            files.insert(path.to_owned(), String::new());
+            assert!(definition(&files).is_ok(), "{path}");
+        }
     }
 
     #[test]

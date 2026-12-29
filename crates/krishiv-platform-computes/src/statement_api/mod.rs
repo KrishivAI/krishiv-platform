@@ -100,7 +100,9 @@ pub use session_mode::{
     STATEMENT_GROUPS, WRITE_GROUPS, groups,
 };
 pub use starts::KRISHIV_COMPUTE_NOT_FOUND;
-pub use task_sessions::{ConnectSessions, RUN_AS_NOT_ALLOWED, TASK_COMPUTE_GONE};
+pub use task_sessions::{
+    ConnectSessions, GraphAnswer, GraphText, RUN_AS_NOT_ALLOWED, TASK_COMPUTE_GONE,
+};
 pub use wire::{
     ResultColumn, ResultLimits, ResultPage, ResultQuery, RunRequest, StateQuery, StatementBody,
     StatementFailure, StatementPosition, WireState,

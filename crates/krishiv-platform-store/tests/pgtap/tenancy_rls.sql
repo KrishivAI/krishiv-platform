@@ -316,6 +316,10 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO table_refreshes (org_id, workspace_id, update_id, dataset_name, state) '
          'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-000000001da1'', ''own'', ''queued'')',
          'reason = ''renamed''', false, NULL, false, NULL),
+        ('pipeline_checks', 'org_id', 'workspace',
+         'INSERT INTO pipeline_checks (org_id, workspace_id, id, member_id, principal, expires_at) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), now())',
+         'expires_at = now()', false, NULL, false, NULL),
         ('pipeline_events', 'org_id', 'workspace',
          'INSERT INTO pipeline_events (org_id, workspace_id, update_id, seq, kind, source) '
          'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-000000001da1'', 2, ''run.state'', ''platform'')',
@@ -1054,6 +1058,9 @@ BEGIN
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO table_refreshes (org_id, workspace_id, update_id, dataset_name, state)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('upd_' || w), 'd', 'completed'
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO pipeline_checks (org_id, workspace_id, id, member_id, principal, expires_at)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), now()
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO pipeline_events (org_id, workspace_id, update_id, seq, kind, source)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('upd_' || w), 1, 'run.state', 'platform'
