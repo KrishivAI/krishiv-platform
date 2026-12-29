@@ -91,11 +91,16 @@
   "listNoneSoFar": "Nothing found so far",
   "listNoneSoFarBody": "There is more to look through.",
   "requests": "Access requests",
-  "levelNone": "No level",
+  "levelNone": "Custom",
   "verbs": "holds: {verbs}",
   "resultsNone": "No shared results",
   "resultsNoneWithMe": "Results that people share with you are listed here until they end.",
   "resultsNoneByMe": "To share the rows of a query, run it in SQL and choose Share results.",
   "resultsFailed": "The shared results could not be loaded",
-  "resultsMore": "Show more results"
+  "resultsMore": "Show more results",
+  "accessTitle": "Access",
+  "accessOf": "Access to {name}",
+  "manageFailed": "Whether you can change the access is not known: the check failed. The access is shown read-only.",
+  "manageRetry": "Check again",
+  "single": "Permissions one by one"
 }

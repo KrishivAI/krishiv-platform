@@ -17,7 +17,7 @@ pageGates([
   {
     path: "/w/acme/files/main/raw/landing",
     ready: "Files",
-    controls: 30,
+    controls: ACCESS_REQUESTS_SERVED ? 32 : 31,
     part: ".fp-files input[type=file]",
     overrides: MY_FILES_PAGE,
   },

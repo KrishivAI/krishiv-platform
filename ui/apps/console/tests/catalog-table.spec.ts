@@ -189,7 +189,7 @@ test.describe("Catalog explorer and object pages", () => {
     expect(stubs.sent.filter((s) => s.path.endsWith("/statements"))).toHaveLength(0);
     await connected.getByRole("link", { name: "Who has access" }).click();
     await expect(page).toHaveURL(/\?tab=grants$/);
-    await expect(tab(page, "Permissions")).toHaveAttribute("aria-current", "page");
+    await expect(tab(page, "Access")).toHaveAttribute("aria-current", "page");
   });
 
   test.fixme("Details: snapshots and the time-travel period once the catalog API names their fields", () => {});

@@ -1,8 +1,8 @@
 {
   "title": "[Ågéñtš ·]",
   "intro": {
-    "one": "[För ÅÎ ágéñtš thát wörk wîth ýöür dátá. {count} ágéñt îñ thé örgáñîzátîöñ. ····························]",
-    "other": "[För ÅÎ ágéñtš thát wörk wîth ýöür dátá. {count} ágéñtš îñ thé örgáñîzátîöñ. ····························]"
+    "one": "[För ÅÎ ágéñtš thát wörk wîth ýöür dátá. {count} ágéñt. ····················]",
+    "other": "[För ÅÎ ágéñtš thát wörk wîth ýöür dátá. {count} ágéñtš. ····················]"
   },
   "newOne": "[Ñéw ágéñt ··]",
   "nameLabel": "[Ñámé ·]",

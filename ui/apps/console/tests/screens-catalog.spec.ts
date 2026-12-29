@@ -11,6 +11,7 @@ import {
   CAPABILITIES,
   DROPPED_PAGE,
   EXTERNAL,
+  GRANTS,
   lookedUp,
   SCHEMA_PAGE,
   NOW,
@@ -28,6 +29,11 @@ const MAY_CONNECT = {
     json: { ...CAPABILITIES, verbs: { ...CAPABILITIES.verbs, connection: ["CREATE"] } },
   },
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/connections": { json: { items: [] } },
+};
+
+const GRANTED = { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants": { json: GRANTS } };
+const MANAGED = {
+  "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access:explain": { json: { allowed: true, chain: [] } },
 };
 
 pagePictures([
@@ -62,6 +68,23 @@ pagePictures([
     at: NOW,
     part: "table[aria-labelledby=h-reasons]",
     overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...TABLE_HEALTH },
+  },
+  // The Access tab: for a reader, and for whoever manages the object.
+  {
+    name: "catalog-table-access",
+    path: "/w/acme/catalog/main/sales/order?tab=grants",
+    ready: "order",
+    at: NOW,
+    part: ".al-people[aria-labelledby$='-p']",
+    overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...GRANTED },
+  },
+  {
+    name: "catalog-table-access-manage",
+    path: "/w/acme/catalog/main/sales/order?tab=grants",
+    ready: "order",
+    at: NOW,
+    part: ".sh-people:not([aria-labelledby])",
+    overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...GRANTED, ...MANAGED },
   },
   {
     name: "catalog-metric-view",

@@ -23,7 +23,7 @@ test.describe("Catalog explorer and object pages", () => {
       "Health",
       "Branches",
       "Lineage",
-      "Permissions",
+      "Access",
       "Details",
     ]);
   });
@@ -295,7 +295,7 @@ test.describe("Catalog explorer and object pages", () => {
     const lookup = lookupOf("cat_main", "catalog", "main");
     await open(page, "/w/acme/catalog/main?tab=grants", { ...lookup, [grants]: refusal(403, "permission_denied") });
     await expect(facts(page)).toContainText("usr_asha");
-    // The refusal is told once, by the Permissions tab, which reads the same answer.
+    // The refusal is told once, by the Access tab, which reads the same answer.
     const alert = page.getByRole("alert");
     await expect(alert).toContainText("permission_denied");
     await expect(alert).toHaveCount(1);

@@ -35,7 +35,7 @@
   const file = $derived(files?.find((f) => f.path === chosen) ?? files?.[0]);
   const changes = $derived(files && before.data?.files ? fileChanges(before.data.files, files) : undefined);
 
-  const back = $derived(resolve("/(app)/w/[ws]/pipelines/[pipeline]", { ws, pipeline }));
+  const back = $derived(`${resolve("/(app)/w/[ws]/pipelines/[pipeline]", { ws, pipeline })}?tab=versions`);
   const kindText = (kind: FileChange["kind"]) =>
     kind === "added" ? m.fileAdded() : kind === "removed" ? m.fileRemoved() : m.fileChanged();
   const word = (kind: string) => (kind === "add" ? m.diffAdded() : kind === "del" ? m.diffRemoved() : "");

@@ -14,7 +14,8 @@
   import Icon from "#lib/ui/Icon.svelte";
 
   import { loadPart } from "#lib/nav.ts";
-  import { type Theme, THEMES } from "#lib/theme.ts";
+  import { THEMES } from "#lib/theme.ts";
+  import { setTheme, signOut, themeLabel } from "./account.ts";
   import type { Command, MenuEntry } from "./menu";
   import { newEntries, newLabel, newPath, originOf, takenBy } from "./new";
   import type { Entry, Found } from "./palette";
@@ -24,9 +25,7 @@
     menu,
     kinds,
     label,
-    themeLabel,
-    setTheme,
-    signOut,
+    signOutFailed,
     base,
     ws,
     me,
@@ -38,9 +37,8 @@
     menu: readonly MenuEntry[];
     kinds: readonly string[];
     label: (id: string) => string;
-    themeLabel: (theme: Theme) => string;
-    setTheme: (theme: Theme) => unknown;
-    signOut: (everywhere: boolean) => unknown;
+    /** Told the error when signing out failed. */
+    signOutFailed: (error: Error | undefined) => void;
     base: string;
     /** The workspace, when the frame is one's. */
     ws?: string | undefined;
@@ -90,10 +88,10 @@
     ...THEMES.map((t) => ({
       id: `theme:${t}`,
       label: m.paletteTheme({ theme: themeLabel(t) }),
-      run: () => setTheme(t),
+      run: () => setTheme(client, t),
     })),
     { id: "keys", label: m.paletteKeys(), run: showKeys },
-    { id: "sign-out", label: signOutLabel(), run: () => signOut(false) },
+    { id: "sign-out", label: signOutLabel(), run: () => signOut(client, false, signOutFailed) },
   ]);
 
   // Loaded by itself, so its files are not named in the code every page loads. Until it is here, or when it does not

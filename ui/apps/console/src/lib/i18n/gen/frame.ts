@@ -31,6 +31,7 @@ export const groupExplore = (): string => msg("frame", "groupExplore", "Explore"
 export const groupBuild = (): string => msg("frame", "groupBuild", "Build");
 export const groupOperate = (): string => msg("frame", "groupOperate", "Operate");
 export const groupManage = (): string => msg("frame", "groupManage", "Manage");
+export const groupPeople = (): string => msg("frame", "groupPeople", "People and access");
 export const groupData = (): string => msg("frame", "groupData", "Data");
 export const groupRun = (): string => msg("frame", "groupRun", "Run");
 export const workspaceChoose = (values: { ws: string | number }): string => msg("frame", "workspaceChoose", "{ws}. Change workspace", values);
@@ -63,6 +64,7 @@ export const menuQueries = (): string => msg("frame", "menuQueries", "Queries");
 export const menuMonitoring = (): string => msg("frame", "menuMonitoring", "Health");
 export const menuActivity = (): string => msg("frame", "menuActivity", "Activity");
 export const menuAccess = (): string => msg("frame", "menuAccess", "Access");
+export const menuRequests = (): string => msg("frame", "menuRequests", "Requests");
 export const menuApprovals = (): string => msg("frame", "menuApprovals", "Requests");
 export const menuAudit = (): string => msg("frame", "menuAudit", "Audit");
 export const menuUsage = (): string => msg("frame", "menuUsage", "Usage");

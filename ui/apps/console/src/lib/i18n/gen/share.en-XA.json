@@ -91,11 +91,16 @@
   "listNoneSoFar": "[Ñöthîñg föüñd šö fár ······]",
   "listNoneSoFarBody": "[Théré îš möré tö löök thröügh. ··········]",
   "requests": "[Åççéšš réqüéštš ····]",
-  "levelNone": "[Ñö lévél ··]",
+  "levelNone": "[Çüštöm ·]",
   "verbs": "[höldš: {verbs} ····]",
   "resultsNone": "[Ñö šháréd réšültš ·····]",
   "resultsNoneWithMe": "[Réšültš thát péöplé šháré wîth ýöü áré lîštéd héré üñtîl théý éñd. ·························]",
   "resultsNoneByMe": "[Tö šháré thé röwš öf á qüérý, rüñ ît îñ ŠQL áñd çhööšé Šháré réšültš. ··························]",
   "resultsFailed": "[Thé šháréd réšültš çöüld ñöt bé löádéd ··············]",
-  "resultsMore": "[Šhöw möré réšültš ·····]"
+  "resultsMore": "[Šhöw möré réšültš ·····]",
+  "accessTitle": "[Åççéšš ·]",
+  "accessOf": "[Åççéšš tö {name} ·····]",
+  "manageFailed": "[Whéthér ýöü çáñ çháñgé thé áççéšš îš ñöt kñöwñ: thé çhéçk fáîléd. Thé áççéšš îš šhöwñ réád-öñlý. ·····································]",
+  "manageRetry": "[Çhéçk ágáîñ ···]",
+  "single": "[Pérmîššîöñš öñé bý öñé ·······]"
 }

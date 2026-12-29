@@ -13,7 +13,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::middleware::Next;
 use axum::response::Response;
 use krishiv_platform_access::capabilities::{
-    CAPABILITIES, Capabilities, Create, Page, mount_capabilities,
+    AlsoNeeds, CAPABILITIES, Capabilities, Create, Page, mount_capabilities,
 };
 use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_api::access::AccessCheck;
@@ -47,6 +47,15 @@ static MANAGE: RouteEntry = RouteEntry::new(
     },
     Audit::ReadNotRecorded,
 );
+static TRAIL: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/trail",
+    Credential::Needs {
+        verb: "use",
+        resource_kind: "audit",
+    },
+    Audit::ReadNotRecorded,
+);
 static MAKE: RouteEntry = RouteEntry::new(
     Method::Put,
     "/api/v1/w/{ws}/computes",
@@ -61,7 +70,10 @@ const PAGES: &[Page] = &[
     ("look", Some(&LOOK)),
     ("later", None),
     ("manage", Some(&MANAGE)),
+    ("trail", Some(&TRAIL)),
 ];
+/// `trail` stands on a route that admits every member, and is the admins' page all the same.
+const ALSO: &[AlsoNeeds] = &[("trail", &MANAGE)];
 const CREATES: &[Create] = &[("compute", &MAKE)];
 
 struct World {
@@ -201,7 +213,7 @@ async fn world() -> Result<World, Box<dyn Error>> {
     }
     tx.commit().await?;
 
-    let table = RouteTable::new(vec![&CAPABILITIES, &LOOK, &MANAGE, &MAKE])
+    let table = RouteTable::new(vec![&CAPABILITIES, &LOOK, &MANAGE, &TRAIL, &MAKE])
         .map_err(|p| format!("{p:?}"))?;
     let check: Arc<dyn AccessCheck> = Arc::new(RoleCheck::new(db.store.clone()));
     let router = ApiRouter::<()>::new(table, Listener::Public)
@@ -209,9 +221,13 @@ async fn world() -> Result<World, Box<dyn Error>> {
         .authenticate(axum::middleware::from_fn(authenticate))
         .mount(&LOOK, ok)?
         .mount(&MANAGE, ok)?
+        .mount(&TRAIL, ok)?
         .mount(&MAKE, ok)?;
-    let app = mount_capabilities(router, &Capabilities::new(check, PAGES, CREATES))?
-        .finish((), FrameConfig::default())?;
+    let app = mount_capabilities(
+        router,
+        &Capabilities::new(check, PAGES, CREATES).also_needs(ALSO),
+    )?
+    .finish((), FrameConfig::default())?;
     Ok(World {
         app,
         org,
@@ -258,14 +274,17 @@ impl World {
         ))
     }
 
-    /// The report, after checking that each page and kind in it agrees with the gate on the route it stands on.
+    /// The report, after checking that each page and kind in it agrees with the gate on the routes it needs.
     async fn report(&self, who: Uuid, token: &[(&str, &str)]) -> Result<Value, Box<dyn Error>> {
         let ws = WorkspaceId::from_uuid(self.ws).to_string();
         let (status, report) = self.call(&CAPABILITIES, &ws, Some(who), token).await?;
         assert_eq!(status, StatusCode::OK, "{report}");
         for (page, entry) in PAGES {
             let Some(entry) = entry else { continue };
-            let admitted = self.call(entry, &ws, Some(who), token).await?.0 == StatusCode::OK;
+            let mut admitted = self.call(entry, &ws, Some(who), token).await?.0 == StatusCode::OK;
+            for (_, also) in ALSO.iter().filter(|(needing, _)| needing == page) {
+                admitted &= self.call(also, &ws, Some(who), token).await?.0 == StatusCode::OK;
+            }
             let open = report["pages"]
                 .as_array()
                 .is_some_and(|open| open.contains(&json!(page)));
@@ -293,6 +312,7 @@ fn expected(verbs: &Value, look: bool, manage: bool) -> Value {
         ("look", look, "role"),
         ("later", false, "phase"),
         ("manage", manage, "role"),
+        ("trail", manage, "role"),
     ] {
         if open {
             pages.push(json!(page));
@@ -324,6 +344,25 @@ async fn each_role_gets_the_pages_and_kinds_its_routes_admit() -> TestResult {
     let plain = principal(&w.db, w.org, "active").await?;
     member(&w.db, w.org, w.ws, plain).await?;
     assert_eq!(w.report(plain, &[]).await?, expected(&nothing, true, false));
+    Ok(())
+}
+
+/// The second route closes the page, not the route the page stands on: a member still gets the route's own answer.
+#[tokio::test]
+async fn a_page_closed_by_its_second_route_leaves_its_own_route_open() -> TestResult {
+    let w = world().await?;
+    let ws = WorkspaceId::from_uuid(w.ws).to_string();
+    let plain = principal(&w.db, w.org, "active").await?;
+    member(&w.db, w.org, w.ws, plain).await?;
+    let report = w.report(plain, &[]).await?;
+    assert!(
+        report["closed"]
+            .as_array()
+            .is_some_and(|c| c.contains(&json!({"page": "trail", "reason": "role"}))),
+        "{report}"
+    );
+    let (status, body) = w.call(&TRAIL, &ws, Some(plain), &[]).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
     Ok(())
 }
 

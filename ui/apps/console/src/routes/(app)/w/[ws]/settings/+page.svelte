@@ -8,6 +8,7 @@
      in phase 1 and is not shown. -->
 <script lang="ts">
   import { COMPUTE_POLICIES_SERVED } from "#lib/compute-policies/served.ts";
+  import PairHead from "#lib/frame/PairHead.svelte";
   import { SECRETS_SERVED } from "#lib/secrets/served.ts";
   import { WEBHOOKS_SERVED } from "#lib/webhooks/served.ts";
   import { goto } from "$app/navigation";
@@ -41,7 +42,6 @@
   import Loading from "#lib/states/Loading.svelte";
   import Field from "#lib/ui/Field.svelte";
   import Icon from "#lib/ui/Icon.svelte";
-  import PageHead from "#lib/ui/PageHead.svelte";
   import SaveBar from "#lib/ui/SaveBar.svelte";
   import "#lib/settings/settings.css";
 
@@ -246,7 +246,7 @@
       {#snippet actions()}<a class="k-btn" href={resolve("/(app)/w/[ws]", { ws })}>{frame.home()}</a>{/snippet}
     </Empty>
   {:else}
-    <PageHead title={m.title()} lead={m.lead()} help={m.help()}>
+    <PairHead page="settings" side="workspace" title={m.title()} lead={m.lead()} help={m.help()}>
       {#snippet actions()}
         <a class="k-btn" href={resolve("/(app)/w/[ws]/settings/tags", { ws })}>
           <Icon name="layers" />{m.openTags()}
@@ -267,7 +267,7 @@
           </a>
         {/if}
       {/snippet}
-    </PageHead>
+    </PairHead>
     {#if settings.isPending || workspace.isPending}
       <Loading lines={5} />
     {:else if settings.isError || workspace.isError}
