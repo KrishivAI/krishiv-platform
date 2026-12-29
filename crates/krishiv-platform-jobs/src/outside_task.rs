@@ -35,7 +35,7 @@ use crate::model::TaskKind;
 use crate::outcome::{End, Failure};
 use crate::reaper::Work;
 use crate::sandbox_task::TASK_FAILED;
-use crate::scheduler::{AttemptKey, Holder, stored};
+use crate::scheduler::{AttemptKey, AttemptLease, Holder, stored};
 use crate::sql_task::{Left, Timing};
 
 /// The wait between two looks at the work.
@@ -74,11 +74,14 @@ pub trait Outside: Send + Sync + 'static {
     /// The kind of the tasks.
     fn kind(&self) -> TaskKind;
 
-    /// Takes the work of the job run `run` one step further, and says how far it is.
+    /// Takes the work of the job run `run` one step further, and says how far it is. The caller holds `lease`, or
+    /// follows work whose job run is over. A caller whose lease was taken over changes nothing and gets an error that
+    /// is no refusal.
     fn look<'a>(
         &'a self,
         holder: &'a Holder,
         run: Uuid,
+        lease: Option<&'a AttemptLease>,
     ) -> RunnerFuture<'a, Result<Look, ApiError>>;
 
     /// Asks the work of `run` to stop, with the reason when its task failed or ran out of time. [`Self::look`] says
@@ -87,6 +90,7 @@ pub trait Outside: Send + Sync + 'static {
         &'a self,
         holder: &'a Holder,
         run: Uuid,
+        lease: Option<&'a AttemptLease>,
         why: Option<&'a Failure>,
     ) -> RunnerFuture<'a, Result<(), ApiError>>;
 }
@@ -133,9 +137,15 @@ impl OutsideRunner {
     }
 
     /// Asks the work of `run` to stop; `true` once it is over, or the module refuses to say.
-    async fn stopped(&self, holder: &Holder, run: Uuid, why: Option<&Failure>) -> bool {
-        self.outside.cancel(holder, run, why).await.is_ok()
-            && match self.outside.look(holder, run).await {
+    async fn stopped(
+        &self,
+        holder: &Holder,
+        run: Uuid,
+        lease: Option<&AttemptLease>,
+        why: Option<&Failure>,
+    ) -> bool {
+        self.outside.cancel(holder, run, lease, why).await.is_ok()
+            && match self.outside.look(holder, run, lease).await {
                 Ok(look) => look != Look::Going,
                 Err(e) => refused(&e),
             }
@@ -173,7 +183,7 @@ impl OutsideRunner {
             // The Reaper asks again.
             let _ = self
                 .outside
-                .cancel(&claim.holder, claim.attempt.run_id, None)
+                .cancel(&claim.holder, claim.attempt.run_id, None, None)
                 .await;
         }
     }
@@ -199,6 +209,10 @@ impl TaskRunner for OutsideRunner {
             let mut attempt = Attempt {
                 runner: self,
                 claim,
+                lease: AttemptLease {
+                    attempt: claim.attempt.clone(),
+                    epoch: claim.lease_epoch,
+                },
                 held: Held::new(self.executor(), claim, self.timing),
                 over: false,
             };
@@ -225,9 +239,12 @@ impl TaskRunner for OutsideRunner {
         budget: Duration,
     ) -> RunnerFuture<'a, bool> {
         Box::pin(async move {
-            timeout(budget, self.stopped(holder, work.attempt.run_id, None))
-                .await
-                .unwrap_or(false)
+            timeout(
+                budget,
+                self.stopped(holder, work.attempt.run_id, work.lease.as_ref(), None),
+            )
+            .await
+            .unwrap_or(false)
         })
     }
 }
@@ -236,6 +253,7 @@ impl TaskRunner for OutsideRunner {
 struct Attempt<'a> {
     runner: &'a OutsideRunner,
     claim: &'a Claim,
+    lease: AttemptLease,
     held: Held<'a>,
     /// The module said that the work is over.
     over: bool,
@@ -255,7 +273,9 @@ impl Attempt<'_> {
             .timeout
             .map(|limit| started.asked + limit.saturating_sub(started.running_for));
         loop {
-            let look = runner.outside.look(&claim.holder, claim.attempt.run_id);
+            let look = runner
+                .outside
+                .look(&claim.holder, claim.attempt.run_id, Some(&self.lease));
             let end = match self.held.renewing(look).await? {
                 Err(e) if refused(&e) => {
                     return Err(End::Failed(Failure {
@@ -284,7 +304,8 @@ impl Attempt<'_> {
         let (runner, claim) = (self.runner, self.claim);
         self.held.deadline = None;
         loop {
-            let stopped = runner.stopped(&claim.holder, claim.attempt.run_id, why);
+            let stopped =
+                runner.stopped(&claim.holder, claim.attempt.run_id, Some(&self.lease), why);
             if self.held.renewing_through_cancel(stopped).await? {
                 return Ok(());
             }

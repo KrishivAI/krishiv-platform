@@ -43,6 +43,16 @@ pub struct AttemptKey {
     pub attempt: u32,
 }
 
+/// The lease that a copy of the control plane holds on an attempt. Work of another module checks it with every write,
+/// so a copy that was replaced changes nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttemptLease {
+    /// The attempt.
+    pub attempt: AttemptKey,
+    /// The epoch, which every takeover raises.
+    pub epoch: i64,
+}
+
 /// The attempt key of a row that has its four columns.
 pub(crate) fn attempt_key(row: &sqlx::postgres::PgRow) -> Result<AttemptKey, sqlx::Error> {
     let number = |column: &str| -> Result<u32, sqlx::Error> {

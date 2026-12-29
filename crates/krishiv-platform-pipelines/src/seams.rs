@@ -398,8 +398,12 @@ pub trait Tables: Send + Sync + 'static {
 /// What a run asks of the engine.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunAsk {
-    /// Makes the ask safe to send again: the engine starts one run for it, and answers with that run each time.
+    /// Names this ask and no other. The engine does not start one run for it: an ask is sent once and never again.
     pub request_id: Uuid,
+    /// Its place among the asks of the pipeline: a later one has a higher token.
+    pub token: i64,
+    /// Where to run it. No other generation may get it.
+    pub generation: Generation,
     /// The engine's version to run. The engine refuses another live version.
     pub version: u64,
     /// The datasets to refresh; empty for all.
@@ -438,19 +442,43 @@ pub struct DatasetRun {
     pub committed_us: Option<i64>,
 }
 
-/// When the engine was asked to start a run, in microseconds since 1970.
+/// Where a run of a pipeline goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AskedAt {
-    /// The first time: a run that began before it is another one.
-    pub first_us: i64,
-    /// The last time: only what ran by then can have got the request.
-    pub last_us: i64,
+pub struct Place {
+    /// The compute.
+    pub compute_id: Uuid,
+    /// Its generation that takes runs now; nothing while none does.
+    pub number: Option<i64>,
+}
+
+/// An ask that was stored, and perhaps sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SentAsk {
+    /// Its [`RunAsk::request_id`].
+    pub request_id: Uuid,
+    /// Its [`RunAsk::token`].
+    pub token: i64,
+    /// Its [`RunAsk::generation`].
+    pub generation: Generation,
+    /// When it was made, in microseconds since 1970: a run that began before it is another one.
+    pub asked_us: i64,
+}
+
+/// What the engine said to an ask.
+#[derive(Debug, Clone)]
+pub enum Answer {
+    /// It started this run.
+    Run(Box<EngineRun>),
+    /// It started nothing and never will for this ask, nor for one like it.
+    Refused(ApiError),
+    /// It started nothing and never will for this ask, but may for a later one: the compute is starting, for example.
+    NotYet(ApiError),
 }
 
 /// What became of a start that nobody answered.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Found {
-    /// It started this run.
+    /// It started this run, which may be over.
     Run(Box<EngineRun>),
     /// It has no run: everything that may have got the request is stopped.
     Never,
@@ -479,18 +507,17 @@ pub struct EngineRun {
 
 /// The runs of the engine.
 ///
-/// An error below 500 is a refusal: nothing was started or stopped. Any other error leaves open what happened.
+/// An error below 500 is a refusal, and any other leaves open what happened. [`Self::start`] says itself what is known.
 pub trait Runs: Send + Sync + 'static {
-    /// Starts a run, or answers with the one that `ask.request_id` started before.
-    fn start<'a>(&'a self, subject: &'a Subject, ask: &'a RunAsk) -> SeamFuture<'a, EngineRun>;
+    /// Where the run `update` of `subject` goes.
+    fn place<'a>(&'a self, subject: &'a Subject, update: Uuid) -> SeamFuture<'a, Place>;
+
+    /// Starts a run, on the generation that `ask` names and no other. An error is no answer: the run may have begun, or
+    /// may still begin.
+    fn start<'a>(&'a self, subject: &'a Subject, ask: &'a RunAsk) -> SeamFuture<'a, Answer>;
 
     /// Looks for the run that a start without an answer may have left. It starts nothing.
-    fn find<'a>(
-        &'a self,
-        subject: &'a Subject,
-        ask: &'a RunAsk,
-        asked: AskedAt,
-    ) -> SeamFuture<'a, Found>;
+    fn find<'a>(&'a self, subject: &'a Subject, ask: &'a SentAsk) -> SeamFuture<'a, Found>;
 
     /// The run `run_id`, or `None` where the engine has no record of it.
     fn read<'a>(
@@ -547,6 +574,37 @@ pub trait Queue: Send + Sync + 'static {
     /// How the job run `job_run` ended, read in `tx`; `None` while it is not over. One that is not there any more
     /// ended as cancelled.
     fn ended<'a>(&'a self, tx: &'a mut TenantTx, job_run: Uuid) -> SeamFuture<'a, Option<JobEnd>>;
+
+    /// Whether `attempt` of the job run `job_run` still holds its lease, read in `tx`. Nobody else gets the lease until
+    /// `tx` ends.
+    fn holds<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        job_run: Uuid,
+        attempt: &'a AttemptLease,
+    ) -> SeamFuture<'a, bool>;
+}
+
+/// The lease under which an attempt of a job run's task works.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttemptLease {
+    /// The task.
+    pub task_key: String,
+    /// The repair of the job run it belongs to.
+    pub repair_pass: u32,
+    /// Its number among the attempts.
+    pub attempt: u32,
+    /// The epoch of the lease. Whoever takes the lease over raises it.
+    pub epoch: i64,
+}
+
+/// Who carries a run on. Every write of a step checks it, so a driver that was replaced changes nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Guard {
+    /// An attempt of the job run, while it holds its lease.
+    Attempt(AttemptLease),
+    /// Whoever finds a run whose job run is over.
+    JobOver,
 }
 
 /// How a job run ended.

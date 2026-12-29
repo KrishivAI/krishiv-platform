@@ -15,7 +15,7 @@ use crate::{
     advance::{Ending, Progress},
     checks::sql_error,
     pipelines::Pipelines,
-    seams::Queue,
+    seams::{Guard, Queue},
 };
 
 /// What [`Pipelines::end_left_runs`] did.
@@ -47,7 +47,8 @@ impl Pipelines {
             return Ok(left);
         }
         let open: Vec<(Uuid, Uuid, Uuid)> = sqlx::query_as(
-            "SELECT org_id, workspace_id, job_run_id FROM updates WHERE ended_at IS NULL \
+            "SELECT org_id, workspace_id, job_run_id FROM updates \
+             WHERE ended_at IS NULL AND job_run_id IS NOT NULL \
              ORDER BY org_id, workspace_id, queued_at",
         )
         .fetch_all(&mut *tx)
@@ -79,12 +80,18 @@ impl Pipelines {
             return Ok(false);
         };
         if self
-            .give_up(org, ws, job_run, &Ending::of_job(&end))
+            .give_up(
+                org,
+                ws,
+                job_run,
+                Some(&Guard::JobOver),
+                &Ending::of_job(&end),
+            )
             .await?
         {
             return Ok(true);
         }
-        let progress = self.advance(org, ws, job_run).await?;
+        let progress = self.advance(org, ws, job_run, &Guard::JobOver).await?;
         Ok(matches!(progress, Progress::Over { .. }))
     }
 }

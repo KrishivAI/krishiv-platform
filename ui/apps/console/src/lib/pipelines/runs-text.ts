@@ -26,6 +26,9 @@ const WAITS: Readonly<Record<string, () => string>> = {
   previous_run: m.waitPrevious,
   compute_unreachable: m.waitCompute,
   start_unconfirmed: m.waitUnconfirmed,
+  engine_not_ready: m.waitEngineNotReady,
+  start_refused: m.waitStartRefused,
+  start_unanswered: m.waitStartUnanswered,
   deploying: m.waitDeploying,
   dataset_held: m.waitDatasetHeld,
 };
