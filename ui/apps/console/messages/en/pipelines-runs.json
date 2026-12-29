@@ -51,6 +51,7 @@
   "waitCompute": "Waits for the compute, which cannot be reached.",
   "waitUnconfirmed": "Waits to learn whether the engine started the run.",
   "waitDeploying": "Waits for a deployment to end.",
+  "waitDatasetHeld": "Waits for another run that refreshes the same view or table.",
   "stateQueued": "Queued",
   "stateWaiting": "Waiting",
   "stateInitializing": "Starting",

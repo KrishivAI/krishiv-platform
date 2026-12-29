@@ -58,6 +58,7 @@ export const waitPrevious = (): string => msg("pipelines-runs", "waitPrevious", 
 export const waitCompute = (): string => msg("pipelines-runs", "waitCompute", "Waits for the compute, which cannot be reached.");
 export const waitUnconfirmed = (): string => msg("pipelines-runs", "waitUnconfirmed", "Waits to learn whether the engine started the run.");
 export const waitDeploying = (): string => msg("pipelines-runs", "waitDeploying", "Waits for a deployment to end.");
+export const waitDatasetHeld = (): string => msg("pipelines-runs", "waitDatasetHeld", "Waits for another run that refreshes the same view or table.");
 export const stateQueued = (): string => msg("pipelines-runs", "stateQueued", "Queued");
 export const stateWaiting = (): string => msg("pipelines-runs", "stateWaiting", "Waiting");
 export const stateInitializing = (): string => msg("pipelines-runs", "stateInitializing", "Starting");

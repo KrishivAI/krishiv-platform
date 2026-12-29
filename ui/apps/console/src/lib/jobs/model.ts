@@ -209,6 +209,7 @@ export function waitReasonText(reason: string): string {
     upstream: m.waitUpstream,
     approval: m.waitApproval,
     compute_unreachable: m.waitComputeUnreachable,
+    dataset_held: m.waitDatasetHeld,
   };
   return words[reason]?.() ?? reason;
 }

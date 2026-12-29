@@ -6933,6 +6933,24 @@
         "description": "What a dataset is.",
         "x-krishiv-open": true
       },
+      "DatasetPipeline": {
+        "description": "A pipeline as a dataset names it.",
+        "properties": {
+          "id": {
+            "description": "`pl_…`.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
       "DatasetRefresh": {
         "description": "What a run did with one dataset.",
         "properties": {
@@ -6964,6 +6982,152 @@
         "required": [
           "name",
           "state"
+        ],
+        "type": "object"
+      },
+      "DatasetRefreshEntry": {
+        "description": "What one run did with the dataset.",
+        "properties": {
+          "committed_at": {
+            "description": "When its new content was committed.",
+            "type": "string"
+          },
+          "ended_at": {
+            "description": "When it was over.",
+            "type": "string"
+          },
+          "error_class": {
+            "description": "Why it failed.",
+            "type": "string"
+          },
+          "id": {
+            "description": "The run's id, `plu_…`.",
+            "type": "string"
+          },
+          "method": {
+            "description": "How the engine refreshed it, in the engine's words.",
+            "type": "string"
+          },
+          "queued_at": {
+            "description": "When the run was asked for.",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why it was refreshed that way, as the engine's code.",
+            "type": "string"
+          },
+          "started_at": {
+            "description": "When the refresh began.",
+            "type": "string"
+          },
+          "state": {
+            "description": "`queued`, `running`, `completed`, `failed`, `skipped`, `cancelled` or `not_selected`. More words may come.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "queued_at"
+        ],
+        "type": "object"
+      },
+      "DatasetState": {
+        "description": "How a materialized view or a streaming table stands, as the platform last saw it.",
+        "properties": {
+          "filled": {
+            "description": "Whether a refresh has filled it.",
+            "type": "boolean"
+          },
+          "full_name": {
+            "description": "`catalog.schema.name`, as it was asked for.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`materialized_view` or `streaming_table`. More words may come.",
+            "type": "string"
+          },
+          "last_method": {
+            "description": "How that refresh was done, in the engine's words.",
+            "type": "string"
+          },
+          "last_refresh_at": {
+            "description": "When its content was last committed.",
+            "type": "string"
+          },
+          "pipeline": {
+            "$ref": "#/components/schemas/DatasetPipeline",
+            "description": "The pipeline that fills it, for a caller who may read that pipeline."
+          },
+          "refreshing": {
+            "description": "Whether a run refreshes it now or is about to.",
+            "type": "boolean"
+          },
+          "seen_at": {
+            "description": "When a run last told the platform about it.",
+            "type": "string"
+          },
+          "state": {
+            "description": "`fresh`, `stale`, `refreshing`, `failed`, `paused`, `not_filled`, `blocked_by_policy`, `loaded` (it reads a\nsource whose changes the platform does not see) or `unknown`. More words may come.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "full_name",
+          "kind",
+          "state",
+          "refreshing",
+          "filled"
+        ],
+        "type": "object"
+      },
+      "DatasetUsage": {
+        "description": "The use of a dataset over the last days.",
+        "properties": {
+          "days": {
+            "description": "How many days were asked for, today included.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "usage": {
+            "description": "The days that are known, oldest first.",
+            "items": {
+              "$ref": "#/components/schemas/DatasetUsageDay"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "days",
+          "usage"
+        ],
+        "type": "object"
+      },
+      "DatasetUsageDay": {
+        "description": "One day of use. A day without an entry is one the platform knows nothing of.",
+        "properties": {
+          "day": {
+            "description": "The day in UTC, `YYYY-MM-DD`.",
+            "type": "string"
+          },
+          "last_read_at": {
+            "description": "When it was last read that day.",
+            "type": "string"
+          },
+          "reads": {
+            "description": "How many queries read it, its own refreshes left out. Absent when it is not known, which is not zero.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "refresh_compute_ms": {
+            "description": "The processor time of its refreshes, in milliseconds. Absent when it is not known.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "day"
         ],
         "type": "object"
       },
@@ -14478,7 +14642,7 @@
             "type": "integer"
           },
           "wait_reason": {
-            "description": "What a run that waits is waiting for: `previous_run`, `compute_unreachable`, `start_unconfirmed`\nor `deploying`. More words may come.",
+            "description": "What a run that waits is waiting for: `previous_run`, `compute_unreachable`, `start_unconfirmed`,\n`deploying` or `dataset_held`. More words may come.",
             "type": "string"
           }
         },
@@ -41415,6 +41579,341 @@
           }
         },
         "summary": "Starts one statement a panel as the caller, on the dashboard's compute (RUN on it is needed). The state and the rows are read by each statement's id.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/datasets/{full_name}/refreshes": {
+      "get": {
+        "operationId": "list_dataset_refreshes",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "full_name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order queued_at, newest first, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/DatasetRefreshEntry"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "A page of refreshes.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "List the refreshes of a materialized view or a streaming table of the last 30 days",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/datasets/{full_name}/refreshes/{refresh}": {
+      "get": {
+        "operationId": "get_dataset_refresh",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "full_name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "refresh",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetRefreshEntry"
+                }
+              }
+            },
+            "description": "The refresh.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Get one refresh of a materialized view or a streaming table",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/datasets/{full_name}/state": {
+      "get": {
+        "operationId": "get_dataset_state",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "full_name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetState"
+                }
+              }
+            },
+            "description": "How it stands.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Get how a materialized view or a streaming table stands",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/datasets/{full_name}/usage": {
+      "get": {
+        "operationId": "get_dataset_usage",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "full_name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "integer",
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetUsage"
+                }
+              }
+            },
+            "description": "The days that are known.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Get the daily use of a materialized view or a streaming table",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
