@@ -17,7 +17,7 @@ use krishiv_platform_api::{
     store_error,
 };
 use krishiv_platform_store::TenantTx;
-use krishiv_platform_types::{ApiError, ErrorCode};
+use krishiv_platform_types::{ApiError, ErrorCode, PlatformId as _};
 use serde_json::json;
 use sqlx::{Row as _, postgres::PgRow};
 use uuid::Uuid;
@@ -27,6 +27,7 @@ use crate::{
     checks::{internal, principal, sql_error},
     datasets::{Seen, emptied, held_by_another, release_holds, saw, take_holds, write_datasets},
     deploy::{refused, subject_of, write_sources},
+    lease, measure,
     pipelines::{Pipelines, Row, by_id},
     run_state::{
         Asked, RunEnd, asked_whole, dataset_at_end, dataset_is_over, dataset_state, every, runs,
@@ -34,8 +35,8 @@ use crate::{
     },
     runs::{event, live_plan},
     seams::{
-        Answer, DatasetRun, EngineRun, Found, Generation, Guard, JobEnd, RunAsk, SentAsk, Source,
-        Subject,
+        Answer, DatasetRun, EngineRun, Found, Generation, Guard, JobEnd, PipelineLease, RunAsk,
+        Source, Subject,
     },
 };
 
@@ -47,6 +48,8 @@ const COMPUTE_UNREACHABLE: &str = "compute_unreachable";
 const ENGINE_NOT_READY: &str = "engine_not_ready";
 /// What a run waits for whose start was refused too often: a person has to look.
 const START_REFUSED: &str = "start_refused";
+/// What a run waits for while a restored database may not know of every run that can still write.
+const WRITER_UNPROVEN: &str = "writer_unproven";
 /// What a run waits for whose starts were lost too often: a person has to look.
 const START_UNANSWERED: &str = "start_unanswered";
 /// What a run says that was stopped because its job run failed without a message.
@@ -60,6 +63,8 @@ pub const COMPUTE_LOST: &str = "KRISHIV_PIPELINE_COMPUTE_LOST";
 pub const RUN_LOST: &str = "KRISHIV_PIPELINE_RUN_LOST";
 /// The class of a refused commit of a run that read through a view that changed since.
 pub const RUN_STALE: &str = "KRISHIV_PIPELINE_RUN_STALE";
+/// The class of a continuous run that the engine ended without being asked to.
+pub const RUN_ENDED: &str = "KRISHIV_PIPELINE_RUN_ENDED";
 
 /// The class of a step by a driver that no longer carries the run on.
 pub const DRIVER_REPLACED: &str = "KRISHIV_PIPELINE_DRIVER_REPLACED";
@@ -109,6 +114,8 @@ struct Run {
     stale: bool,
     error_class: Option<String>,
     error_message: Option<String>,
+    /// Whether it is over and its checks are still to be measured.
+    checks_pending: bool,
 }
 
 const RUN_COLUMNS: &str = concat!(
@@ -119,7 +126,8 @@ const RUN_COLUMNS: &str = concat!(
      u.engine_run_id, u.compute_id, u.compute_generation, u.sources, \
      u.cancel_requested_at IS NOT NULL AS cancel, u.stale_since IS NOT NULL AS stale, u.error_class, u.error_message, \
      (extract(epoch FROM u.asked_at) * 1000000)::bigint AS asked_us, \
-     (extract(epoch FROM u.asked_last_at) * 1000000)::bigint AS asked_last_us, ",
+     (extract(epoch FROM u.asked_last_at) * 1000000)::bigint AS asked_last_us, \
+     u.checks_state IS NOT DISTINCT FROM 'pending' AS checks_pending, ",
     asked_whole!("u"),
     " AS whole FROM updates u"
 );
@@ -158,6 +166,7 @@ impl Run {
             stale: row.try_get("stale").map_err(sql_error)?,
             error_class: row.try_get("error_class").map_err(sql_error)?,
             error_message: row.try_get("error_message").map_err(sql_error)?,
+            checks_pending: row.try_get("checks_pending").map_err(sql_error)?,
         })
     }
 
@@ -199,7 +208,10 @@ impl Run {
 
     /// Where it is, without a step: what a step answers when another process took it first.
     fn progress(&self) -> Progress {
-        self.over().unwrap_or(Progress::Running)
+        match self.over() {
+            Some(over) if !self.checks_pending => over,
+            _ => Progress::Running,
+        }
     }
 }
 
@@ -289,6 +301,39 @@ impl Pipelines {
         };
         let mut run = Run::of(&row)?;
         run.guard = Some(guard.clone());
+        let over = run.over();
+        if let Some(over) = over.as_ref().filter(|_| !run.checks_pending) {
+            return Ok(over.clone());
+        }
+        let pipeline = by_id(&mut tx, run.pipeline).await?;
+        tx.rollback().await.map_err(store_error)?;
+        if let Some(over) = over {
+            let subject = subject_of(org, ws, &pipeline);
+            return self.measure(&subject, run.id, over).await;
+        }
+        self.step(run, &pipeline).await
+    }
+
+    /// Does the next step of the continuous run `id` for the holder of `lease`.
+    pub(crate) async fn step_led(
+        &self,
+        lease: &PipelineLease,
+        id: Uuid,
+    ) -> Result<Progress, ApiError> {
+        let mut tx = self
+            .store
+            .workspace(lease.org.as_uuid(), lease.ws.as_uuid())
+            .await
+            .map_err(store_error)?;
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "{RUN_COLUMNS} WHERE u.id = $1"
+        )))
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(sql_error)?;
+        let mut run = Run::of(&row)?;
+        run.guard = Some(Guard::Lease(lease.clone()));
         if let Some(over) = run.over() {
             return Ok(over);
         }
@@ -467,7 +512,8 @@ impl Pipelines {
             (Some(Guard::JobOver), Some(job)) => {
                 self.working()?.queue.ended(tx, job).await?.is_some()
             }
-            (Some(_), None) => false,
+            (Some(Guard::Lease(held)), None) => lease::held(tx, held).await?,
+            (Some(Guard::Lease(_)), Some(_)) | (Some(_), None) => false,
         };
         if !holds {
             return Err(replaced());
@@ -493,6 +539,9 @@ impl Pipelines {
         }
         if run.cancel || pipeline.deleted_us.is_some() {
             return over(tx, &run, &run.stopped()).await;
+        }
+        if asks::unproven(&mut tx, run.pipeline).await? {
+            return waits(tx, &run, WRITER_UNPROVEN).await;
         }
         let busy: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM updates WHERE pipeline_id = $1 AND id <> $2 \
@@ -561,6 +610,7 @@ impl Pipelines {
         .fetch_all(&mut *tx)
         .await
         .map_err(sql_error)?;
+        let marked = asks::unproven(&mut tx, run.pipeline).await?;
         let mut past = Vec::new();
         for row in &rows {
             let earlier = Run::of(row)?;
@@ -573,10 +623,10 @@ impl Pipelines {
         for (earlier, asked, open) in &past {
             let mut found = Vec::new();
             for ask in open {
-                found.push((ask.sent.token, self.what_became(subject, ask).await));
+                found.push((ask.sent.token, self.what_became(subject, ask, marked).await));
             }
             // One without asks was started by an older process, which stored none.
-            let known = *asked || self.known_over(earlier, subject).await;
+            let known = *asked || self.known_over(earlier, subject, marked).await;
             let (mut tx, _, _) = self.relock(run).await?;
             for (token, became) in &found {
                 match became {
@@ -610,7 +660,7 @@ impl Pipelines {
     }
 
     /// What became of an ask of a run that is over here. A run of the engine that is still at work is asked to stop.
-    async fn what_became(&self, subject: &Subject, ask: &Ask) -> Became {
+    async fn what_became(&self, subject: &Subject, ask: &Ask, marked: bool) -> Became {
         let Ok(working) = self.working() else {
             return Became::Unknown;
         };
@@ -622,14 +672,16 @@ impl Pipelines {
                     }
                     Became::Began(engine)
                 }
-                Ok(Found::Never) => Became::Over(Closed::Stopped),
-                Ok(Found::Open) | Err(_) => Became::Unknown,
+                Ok(Found::Never) if ask.stop_counts(marked) => Became::Over(Closed::Stopped),
+                Ok(Found::Never | Found::Open) | Err(_) => Became::Unknown,
             };
         };
-        if matches!(
-            working.runs.is_stopped(subject, ask.sent.generation).await,
-            Ok(true)
-        ) {
+        if ask.stop_counts(marked)
+            && matches!(
+                working.runs.is_stopped(subject, ask.sent.generation).await,
+                Ok(true)
+            )
+        {
             return Became::Over(Closed::Stopped);
         }
         match working.runs.read(subject, id).await {
@@ -645,11 +697,12 @@ impl Pipelines {
     }
 
     /// Whether the engine's run of `run` is known to be over. No answer is not a yes.
-    async fn known_over(&self, run: &Run, subject: &Subject) -> bool {
+    async fn known_over(&self, run: &Run, subject: &Subject, marked: bool) -> bool {
         let (Ok(working), Some(id)) = (self.working(), run.engine_run.as_deref()) else {
             return false;
         };
-        if let Some(generation) = run.generation
+        if !marked
+            && let Some(generation) = run.generation
             && matches!(working.runs.is_stopped(subject, generation).await, Ok(true))
         {
             return true;
@@ -790,7 +843,7 @@ impl Pipelines {
         }
         if let Some(ask) = asks::unclosed(&mut tx, now.id).await?.pop() {
             drop(tx);
-            return self.look_for(&run, subject, &ask.sent).await;
+            return self.look_for(&run, subject, &ask).await;
         }
         if let Some(last_us) = now.asked_last_us
             && !asks::any(&mut tx, now.id).await?
@@ -800,6 +853,9 @@ impl Pipelines {
         }
         if now.cancel || pipeline.deleted_us.is_some() {
             return over(tx, &now, &now.stopped()).await;
+        }
+        if asks::unproven(&mut tx, now.pipeline).await? {
+            return waits(tx, &now, WRITER_UNPROVEN).await;
         }
         let tries = asks::tries(&mut tx, now.id).await?;
         if tries.unanswered >= asks::MOST_UNANSWERED {
@@ -827,6 +883,7 @@ impl Pipelines {
             || now.request != run.request
             || now.cancel
             || pipeline.deleted_us.is_some()
+            || asks::unproven(&mut tx, now.pipeline).await?
             || asks::blocked(&mut tx, now.pipeline, now.id).await?
         {
             return Ok(now.progress());
@@ -951,8 +1008,9 @@ impl Pipelines {
         &self,
         run: &Run,
         subject: &Subject,
-        sent: &SentAsk,
+        ask: &Ask,
     ) -> Result<Progress, ApiError> {
+        let sent = &ask.sent;
         let found = match self.working()?.runs.find(subject, sent).await {
             Err(e) if e.code() == ErrorCode::Internal => return Err(e),
             other => other,
@@ -967,6 +1025,9 @@ impl Pipelines {
                 under_way(tx, &now, &engine).await
             }
             Ok(Found::Never) => {
+                if !ask.stop_counts(asks::unproven(&mut tx, now.pipeline).await?) {
+                    return waits(tx, &now, START_UNCONFIRMED).await;
+                }
                 asks::close(&mut tx, now.pipeline, sent.token, Closed::Stopped).await?;
                 if now.cancel || pipeline.deleted_us.is_some() {
                     return over(tx, &now, &now.stopped()).await;
@@ -979,6 +1040,22 @@ impl Pipelines {
         }
     }
 
+    /// Whether "its generation is stopped" says anything about the engine's run `id` of `run`.
+    async fn stop_counts(&self, run: &Run, id: &str) -> Result<bool, ApiError> {
+        let mut tx = self
+            .store
+            .workspace(run.org, run.ws)
+            .await
+            .map_err(store_error)?;
+        let marked = asks::unproven(&mut tx, run.pipeline).await?;
+        let open = asks::unclosed(&mut tx, run.id).await?;
+        tx.rollback().await.map_err(store_error)?;
+        Ok(open
+            .iter()
+            .find(|ask| ask.engine_run.as_deref() == Some(id))
+            .map_or(!marked, |ask| ask.stop_counts(marked)))
+    }
+
     /// Reads what the engine's run did since, and ends the run when that one is over.
     async fn follow(&self, run: Run, subject: &Subject, stop: bool) -> Result<Progress, ApiError> {
         let working = self.working()?;
@@ -988,7 +1065,10 @@ impl Pipelines {
             .ok_or_else(|| internal("a run under way has no run of the engine"))?;
         // A compute that stopped answers nothing, and what its record last said is not what happened.
         let lost = match run.generation {
-            Some(generation) => working.runs.is_stopped(subject, generation).await?,
+            Some(generation) => {
+                self.stop_counts(&run, id).await?
+                    && working.runs.is_stopped(subject, generation).await?
+            }
             None => false,
         };
         let read = if lost {
@@ -1054,7 +1134,19 @@ impl Pipelines {
         if end == RunEnd::Failed && now.stale && !stop && !now.cancel {
             return again(tx, &now).await;
         }
-        let ending = if end == RunEnd::Cancelled {
+        let ending = if stop || now.cancel || now.job_run.is_some() || end == RunEnd::Failed {
+            None
+        } else {
+            // A continuous run ends only when it is asked to, so its supervisor starts another.
+            Some(Ending::failed(
+                RUN_ENDED,
+                "The continuous run ended by itself.",
+                true,
+            ))
+        };
+        let ending = if let Some(ending) = ending {
+            ending
+        } else if end == RunEnd::Cancelled {
             now.stopped()
         } else {
             ending_of(end, &engine)
@@ -1178,7 +1270,7 @@ fn ending_of(end: RunEnd, engine: &EngineRun) -> Ending<'_> {
 }
 
 /// What a driver hears that no longer carries the run on. It is no refusal: the run goes on with another driver.
-fn replaced() -> ApiError {
+pub(crate) fn replaced() -> ApiError {
     ApiError::new(
         ErrorCode::Unavailable,
         "Another worker carries this run on.",
@@ -1234,9 +1326,13 @@ async fn waits(mut tx: TenantTx, run: &Run, reason: &'static str) -> Result<Prog
 
 /// Ends `run`, and with it each of its datasets that was not over.
 async fn over(mut tx: TenantTx, run: &Run, ending: &Ending<'_>) -> Result<Progress, ApiError> {
-    close(&mut tx, run, ending).await?;
+    let pending = close(&mut tx, run, ending).await?;
     tx.commit().await.map_err(store_error)?;
-    Ok(ending.progress())
+    Ok(if pending {
+        Progress::Running
+    } else {
+        ending.progress()
+    })
 }
 
 /// Ends the run `id`, which has not started, in `tx`, which holds the lock of its pipeline.
@@ -1252,21 +1348,28 @@ pub(crate) async fn end_unstarted(
     .fetch_one(&mut **tx)
     .await
     .map_err(sql_error)?;
-    close(tx, &Run::of(&row)?, ending).await
+    close(tx, &Run::of(&row)?, ending).await?;
+    Ok(())
 }
 
-/// Writes down in `tx` that `run` is over, and with it each of its datasets that was not.
-async fn close(tx: &mut TenantTx, run: &Run, ending: &Ending<'_>) -> Result<(), ApiError> {
+/// Writes down in `tx` that `run` is over, and with it each of its datasets that was not. Returns whether checks are
+/// still to be measured.
+async fn close(tx: &mut TenantTx, run: &Run, ending: &Ending<'_>) -> Result<bool, ApiError> {
     let settled = ending.settled && asks::unclosed(tx, run.id).await?.is_empty();
     let open = sqlx::query("SELECT dataset_name, state FROM table_refreshes WHERE update_id = $1")
         .bind(run.id)
         .fetch_all(&mut **tx)
         .await
         .map_err(sql_error)?;
+    let mut ended: Vec<(String, &str)> = Vec::new();
     for row in open {
         let name: String = row.try_get("dataset_name").map_err(sql_error)?;
         let state: String = row.try_get("state").map_err(sql_error)?;
         let last = dataset_at_end(&state, ending.end);
+        ended.push((
+            name.clone(),
+            if last == "completed" { "completed" } else { "" },
+        ));
         if last == state {
             continue;
         }
@@ -1312,7 +1415,7 @@ async fn close(tx: &mut TenantTx, run: &Run, ending: &Ending<'_>) -> Result<(), 
     }
     let detail = json!({"state": ending.end.as_str(), "error_class": ending.class});
     event(tx, run.key(), "ended", None, &detail).await?;
-    Ok(())
+    measure::at_end(tx, run.key(), ending.end, ending.class, &ended).await
 }
 
 /// Has `run`, whose engine run is over, begin again from what is deployed and defined now. It stays the run under way.

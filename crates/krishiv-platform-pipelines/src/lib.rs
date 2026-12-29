@@ -16,9 +16,12 @@ mod dataset_use;
 mod datasets;
 mod deploy;
 mod events;
+mod expectations;
 mod feed;
 mod graph;
+mod lease;
 mod left;
+mod measure;
 mod pause;
 pub mod pipelines;
 mod plan;
@@ -31,15 +34,19 @@ mod runs;
 pub mod seams;
 mod settle;
 pub mod storage;
+mod supervisor;
 mod sweeper;
 mod triggers;
 
 use krishiv_platform_store::owned::OwnedKind;
 
-pub use advance::{COMPUTE_LOST, DRIVER_REPLACED, Progress, RUN_FAILED, RUN_LOST, RUN_STALE};
+pub use advance::{
+    COMPUTE_LOST, DRIVER_REPLACED, Progress, RUN_ENDED, RUN_FAILED, RUN_LOST, RUN_STALE,
+};
 pub use checks::NOT_FOUND;
 pub use dataset_use::Rolled;
 pub use deploy::{DEPLOY_RUNNING, DEPLOY_UNAVAILABLE, NO_OPEN_DEPLOY, VERSION_DIVERGED};
+pub use expectations::Check;
 pub use left::Left;
 pub use pause::{AWAITING_OWNER, PAUSED};
 pub use pipelines::Pipelines;
@@ -48,8 +55,9 @@ pub use plan::{
     USER_CODE_REQUIRES_OWNER,
 };
 pub use routes::{entries, mount};
-pub use runs::{MAY_LOSE_DATA, NOT_DEPLOYED, RUN_ACTIVE, RUN_UNAVAILABLE};
+pub use runs::{CONTINUOUS, MAY_LOSE_DATA, NOT_DEPLOYED, RUN_ACTIVE, RUN_UNAVAILABLE};
 pub use settle::DEPLOY_NOT_SENT;
+pub use supervisor::{Carried, GAVE_UP, Supervisor};
 pub use sweeper::Swept;
 
 /// The rows whose owner this crate keeps.

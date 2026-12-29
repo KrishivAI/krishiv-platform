@@ -14678,6 +14678,52 @@
         ],
         "type": "object"
       },
+      "PipelineCheck": {
+        "description": "What a check of a dataset found after a run.",
+        "properties": {
+          "action": {
+            "description": "What a failing row does: `warn`. More words may come.",
+            "type": "string"
+          },
+          "dataset": {
+            "description": "The dataset it is a check of.",
+            "type": "string"
+          },
+          "failed_rows": {
+            "description": "The rows in the table that fail. Only where it was measured.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "measured_at": {
+            "description": "When it was measured.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name in the files.",
+            "type": "string"
+          },
+          "passed_rows": {
+            "description": "The rows in the table that pass. Only where it was measured.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "reason": {
+            "description": "Why it was not measured: `cancelled`, `compute_stopped`, `timeout`, `error`, `masked`, `superseded`,\n`unavailable` or `interrupted`. More words may come.",
+            "type": "string"
+          },
+          "state": {
+            "description": "`passed`, `failed`, `not_measured` or `pending`. Only `passed` says that every row holds it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dataset",
+          "name",
+          "action",
+          "state"
+        ],
+        "type": "object"
+      },
       "PipelineEvent": {
         "description": "Something that happened in a run.",
         "properties": {
@@ -14843,6 +14889,13 @@
           "cancel_requested": {
             "description": "Whether someone asked to stop it.",
             "type": "boolean"
+          },
+          "checks": {
+            "description": "What the checks of the datasets that the run committed found. Only where one run is read, and only of datasets\nthat the caller may see.",
+            "items": {
+              "$ref": "#/components/schemas/PipelineCheck"
+            },
+            "type": "array"
           },
           "compute_id": {
             "description": "The compute it was last asked to run on, `cmp_...`. Only for a continuous run that has not ended.",
