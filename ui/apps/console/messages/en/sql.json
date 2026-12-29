@@ -62,6 +62,7 @@
   "goneBody": "Run the statement again to see its result.",
   "pageFailed": "The next rows could not be read.",
   "cancelledBody": "The statement was cancelled before it finished.",
+  "stoppedByBudget": "Stopped: the budget \"{name}\" is used up for {month}.",
   "runAgain": "Run again",
   "retry": "Try again",
   "elapsed": "{time} so far",

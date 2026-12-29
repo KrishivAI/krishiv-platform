@@ -43,12 +43,10 @@ test("the menu holds its groups, and says how many requests wait", async ({ page
     "Files",
     "Activity",
     "Computes",
-    "Access 2",
-    "Usage",
-    "Audit",
-    "Settings",
+    "Requests 2",
+    "Admin",
   ]);
-  await expect(menu(page).getByRole("link", { name: "Access, 2 requests waiting" })).toBeVisible();
+  await expect(menu(page).getByRole("link", { name: "Requests, 2 requests waiting" })).toBeVisible();
 });
 
 test("Activity opens its first page, and the entry stays marked on each of its tabs", async ({ page }) => {

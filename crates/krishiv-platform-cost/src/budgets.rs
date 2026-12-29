@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! A workspace's budgets: `GET` and `POST /api/v1/w/{ws}/budgets`, `GET`, `PATCH` and
-//! `DELETE .../{budget}`, and `GET .../{budget}/status`. A budget only alerts; it stops nothing.
+//! `DELETE .../{budget}`, and `GET .../{budget}/status`. A budget alerts. One with
+//! `on_exceeded: cancel_queries` also stops the running queries of its scope that the platform submitted, while it is
+//! over its amount; it is no hard limit, since what a query uses is known some minutes later.
 //!
 //! **Who:** an admin of the workspace (`manage` on it) reads and changes all of them. A member reads those of the teams
 //! they are in; any other is absent for them.
@@ -10,7 +12,7 @@
 //! stay silent. A `PATCH` is a merge patch of the other fields; `null` is refused, since none of them can be absent.
 //!
 //! **Refused until it can work:** a job as scope (no job's time is metered yet) and `destination_ids` (there are no
-//! notification destinations yet).
+//! notification destinations yet). `cancel_queries` is refused for a tag and a team: neither has queries to stop.
 
 use std::sync::Arc;
 
@@ -44,6 +46,7 @@ use sqlx::Row as _;
 use uuid::Uuid;
 
 use crate::record::{failed, signed_in};
+use crate::stop::{self, Ended};
 use crate::watch::{self, HOUR, Key, Sizes};
 
 /// The largest amount; the table has the same limit.
@@ -211,6 +214,27 @@ impl BudgetUnit {
     }
 }
 
+/// What a budget does when it is used up.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum OnExceeded {
+    /// It alerts and stops nothing.
+    #[default]
+    Alert,
+    /// It also stops the running console and agent queries of its scope, for as long as it is over its amount. Queries
+    /// of notebooks and other clients are not stopped.
+    CancelQueries,
+}
+
+impl OnExceeded {
+    const fn word(self) -> &'static str {
+        match self {
+            Self::Alert => "alert",
+            Self::CancelQueries => "cancel_queries",
+        }
+    }
+}
+
 /// Whether what the budget counts is still there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -246,6 +270,12 @@ pub struct BudgetCreate {
     /// Whether it alerts on a day that used more than twice what its weekday usually does; `true` when absent.
     #[serde(default = "yes")]
     pub anomaly: bool,
+    /// What it does when it is used up. A budget of a tag or a team can only alert.
+    #[serde(default)]
+    pub on_exceeded: OnExceeded,
+    /// Whether it stops job runs too. Must be `false`: job runs cannot be stopped by a budget yet.
+    #[serde(default)]
+    pub include_jobs: bool,
     /// Where its alerts go. Must be empty: there are no notification destinations yet.
     #[serde(default)]
     pub destination_ids: Vec<String>,
@@ -275,6 +305,14 @@ pub struct BudgetPatch {
     #[serde(default, deserialize_with = "given")]
     #[schema(nullable = false)]
     pub anomaly: Option<bool>,
+    /// What it does when it is used up. A budget of a tag or a team can only alert.
+    #[serde(default, deserialize_with = "given")]
+    #[schema(nullable = false)]
+    pub on_exceeded: Option<OnExceeded>,
+    /// Whether it stops job runs too. Must be `false`: job runs cannot be stopped by a budget yet.
+    #[serde(default, deserialize_with = "given")]
+    #[schema(nullable = false)]
+    pub include_jobs: Option<bool>,
     /// Where its alerts go. Must be empty: there are no notification destinations yet.
     #[serde(default, deserialize_with = "given")]
     #[schema(nullable = false)]
@@ -296,7 +334,7 @@ pub struct BudgetBody {
     pub scope_state: ScopeState,
     /// The unit of its amount.
     pub unit: BudgetUnit,
-    /// The amount for a calendar month in UTC. An alert level, not a limit: nothing is stopped.
+    /// The amount for a calendar month in UTC. Not a hard limit: see `on_exceeded`.
     pub amount: i64,
     /// The percentages that alert, in order.
     pub thresholds: Vec<u16>,
@@ -304,6 +342,10 @@ pub struct BudgetBody {
     pub forecast: bool,
     /// Whether it alerts on an unusual day.
     pub anomaly: bool,
+    /// What it does when it is used up.
+    pub on_exceeded: OnExceeded,
+    /// Whether it stops job runs too.
+    pub include_jobs: bool,
     /// Where its alerts go.
     pub destination_ids: Vec<String>,
     /// When it was created.
@@ -370,6 +412,15 @@ fn rfc3339<S: Serializer>(at: &Timestamp, s: S) -> Result<S::Ok, S::Error> {
     s.collect_str(at)
 }
 
+// Serde hands a field over by reference.
+#[expect(clippy::ref_option, reason = "the signature that serialize_with calls")]
+fn rfc3339_or_null<S: Serializer>(at: &Option<Timestamp>, s: S) -> Result<S::Ok, S::Error> {
+    match at {
+        Some(at) => s.serialize_some(&at.to_string()),
+        None => s.serialize_none(),
+    }
+}
+
 /// Where a budget stands in the present month.
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct BudgetStatus {
@@ -393,6 +444,26 @@ pub struct BudgetStatus {
     pub cost_missing_sizes: Vec<String>,
     /// The alerts of this month and the one before, the newest first.
     pub alerts: Vec<BudgetAlert>,
+    /// Since when it stops running queries. `null` while it does not.
+    #[serde(serialize_with = "rfc3339_or_null")]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub stopping_since: Option<Timestamp>,
+    /// The queries that it stopped, now or when it last did this month.
+    pub cancelled: i64,
+    /// The cancels that got no answer. They are tried again.
+    pub failed: i64,
+    /// The queries that it left alone at its last check because they load data.
+    pub not_cancellable: i64,
+    /// Its last cancel. `null` when there was none.
+    #[serde(serialize_with = "rfc3339_or_null")]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub last_cancel_at: Option<Timestamp>,
+    /// The running queries of its scope that it cannot stop, since the platform did not submit them. 0 for a budget
+    /// that only alerts.
+    pub without_statement: i64,
+    /// The computes of its scope with running queries that do not say what they have used: those are counted only when
+    /// they end. Empty for a budget that only alerts.
+    pub no_progress: Vec<String>,
 }
 
 /// `GET /api/v1/w/{ws}/budgets`.
@@ -425,7 +496,7 @@ pub static CREATE: RouteEntry = RouteEntry::new(
 .phase(2)
 .doc(Doc {
     operation_id: "create_budget",
-    summary: "Creates a budget for a calendar month. It alerts and stops nothing.",
+    summary: "Creates a budget for a calendar month. It alerts, and stops queries only if asked to.",
     request: Some(schema::<BudgetCreate>),
     answers: &[Answer::json(201, "The budget.", schema::<BudgetBody>)],
 });
@@ -620,6 +691,8 @@ struct Settings {
     thresholds: Vec<u16>,
     forecast: bool,
     anomaly: bool,
+    on_exceeded: OnExceeded,
+    include_jobs: bool,
 }
 
 impl Settings {
@@ -659,6 +732,12 @@ impl Settings {
                 "must be empty: there are no notification destinations yet".to_owned(),
             ));
         }
+        if self.include_jobs {
+            problems.push((
+                "include_jobs",
+                "must be false: job runs cannot be stopped by a budget yet".to_owned(),
+            ));
+        }
         if problems.is_empty() {
             Ok(self)
         } else {
@@ -693,7 +772,7 @@ macro_rules! read_sql {
     ($rest:literal) => {
         concat!(
             "SELECT b.id, b.name, b.dimension, b.value, b.unit, b.amount, b.thresholds, b.forecast, b.anomaly, \
-                    b.version, (extract(epoch FROM b.created_at) * 1000000)::bigint AS created_us, \
+                    b.on_exceeded, b.include_jobs, b.version, (extract(epoch FROM b.created_at) * 1000000)::bigint AS created_us, \
                     CASE b.dimension \
                         WHEN 'team' THEN (SELECT p.name FROM principals p WHERE p.org_id = b.org_id \
                                           AND p.kind = 'team' AND p.id = b.value::uuid) \
@@ -735,6 +814,11 @@ impl Budget {
                     .collect::<Result<_, _>>()?,
                 forecast: row.try_get("forecast")?,
                 anomaly: row.try_get("anomaly")?,
+                on_exceeded: match row.try_get::<&str, _>("on_exceeded")? {
+                    "cancel_queries" => OnExceeded::CancelQueries,
+                    _ => OnExceeded::Alert,
+                },
+                include_jobs: row.try_get("include_jobs")?,
             },
             scope_name: row.try_get("scope_name")?,
             created_at: Timestamp::from_microsecond(row.try_get("created_us")?).map_err(decode)?,
@@ -766,6 +850,8 @@ impl Budget {
             thresholds: self.settings.thresholds,
             forecast: self.settings.forecast,
             anomaly: self.settings.anomaly,
+            on_exceeded: self.settings.on_exceeded,
+            include_jobs: self.settings.include_jobs,
             destination_ids: Vec::new(),
             created_at: self.created_at,
             version: self.version,
@@ -784,6 +870,8 @@ impl Budget {
             ("thresholds", json!(settings.thresholds).to_string()),
             ("forecast", settings.forecast.to_string()),
             ("anomaly", settings.anomaly.to_string()),
+            ("on_exceeded", settings.on_exceeded.word().to_owned()),
+            ("include_jobs", settings.include_jobs.to_string()),
         ])
     }
 }
@@ -1135,6 +1223,8 @@ impl Budgets {
                 .unwrap_or_else(|| DEFAULT_THRESHOLDS.to_vec()),
             forecast: body.forecast,
             anomaly: body.anomaly,
+            on_exceeded: body.on_exceeded,
+            include_jobs: body.include_jobs,
         }
         .checked(&body.destination_ids);
         let (settings, scope) = match (settings, body.scope.named()) {
@@ -1144,6 +1234,11 @@ impl Budgets {
                 return Err(invalid(problems.flatten().collect()));
             }
         };
+        if settings.on_exceeded == OnExceeded::CancelQueries
+            && matches!(scope, BudgetScope::Tag { .. } | BudgetScope::Team { .. })
+        {
+            return Err(stops_nothing());
+        }
         if body.unit == BudgetUnit::Cost {
             let without: Vec<&str> = self
                 .sizes
@@ -1189,7 +1284,8 @@ impl Budgets {
         let id = Uuid::now_v7();
         sqlx::query(
             "INSERT INTO budgets (org_id, workspace_id, id, name, dimension, value, unit, amount, thresholds, \
-             forecast, anomaly, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+             forecast, anomaly, created_by, on_exceeded, include_jobs) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
         )
         .bind(asked.caller.org_id)
         .bind(asked.workspace)
@@ -1203,6 +1299,8 @@ impl Budgets {
         .bind(settings.forecast)
         .bind(settings.anomaly)
         .bind(asked.caller.principal_id)
+        .bind(settings.on_exceeded.word())
+        .bind(settings.include_jobs)
         .execute(&mut **tx)
         .await
         .map_err(name_taken)?;
@@ -1272,6 +1370,9 @@ impl Budgets {
             .await
             .map_err(failed)?;
         let alerts = alerts(&mut tx, key, month).await.map_err(failed)?;
+        let standing = stop::standing(&mut tx, key, &held, month)
+            .await
+            .map_err(failed)?;
         tx.rollback().await.map_err(failed)?;
         let spending = look.found.spending;
         let forecast = spending.and_then(|s| s.forecast);
@@ -1295,6 +1396,13 @@ impl Budgets {
             cores_missing_sizes,
             cost_missing_sizes,
             alerts,
+            stopping_since: standing.since,
+            cancelled: standing.cancelled,
+            failed: standing.failed,
+            not_cancellable: standing.not_cancellable,
+            last_cancel_at: standing.last_cancel_at,
+            without_statement: standing.without_statement,
+            no_progress: standing.no_progress,
         })
         .into_response())
     }
@@ -1317,14 +1425,32 @@ async fn patch_in(
         thresholds: body.thresholds.unwrap_or(old.thresholds),
         forecast: body.forecast.unwrap_or(old.forecast),
         anomaly: body.anomaly.unwrap_or(old.anomaly),
+        on_exceeded: body.on_exceeded.unwrap_or(old.on_exceeded),
+        include_jobs: body.include_jobs.unwrap_or(old.include_jobs),
     }
     .checked(body.destination_ids.as_deref().unwrap_or_default())
     .map_err(invalid)?;
+    if settings.on_exceeded == OnExceeded::CancelQueries
+        && (before.dimension == "team" || before.dimension.starts_with("tag:"))
+    {
+        return Err(stops_nothing());
+    }
     if settings == before.settings {
         return answer(tx, asked, StatusCode::OK, before).await;
     }
+    // What was decided was decided with the old values. The next evaluation decides anew.
+    if (settings.amount, settings.on_exceeded, settings.include_jobs)
+        != (
+            before.settings.amount,
+            before.settings.on_exceeded,
+            before.settings.include_jobs,
+        )
+    {
+        end_stop(tx, asked, id, Ended::Changed).await?;
+    }
     sqlx::query(
         "UPDATE budgets SET name = $4, amount = $5, thresholds = $6, forecast = $7, anomaly = $8, \
+         on_exceeded = $9, include_jobs = $10, \
          updated_at = now(), version = version + 1 WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
     )
     .bind(asked.caller.org_id)
@@ -1335,12 +1461,41 @@ async fn patch_in(
     .bind(settings.stored_thresholds())
     .bind(settings.forecast)
     .bind(settings.anomaly)
+    .bind(settings.on_exceeded.word())
+    .bind(settings.include_jobs)
     .execute(&mut **tx)
     .await
     .map_err(name_taken)?;
     let after = one(tx, asked, id).await?;
     record(tx, recorder, &PATCH, Some(&before), Some(&after)).await?;
     answer(tx, asked, StatusCode::OK, after).await
+}
+
+/// Ends the stop of a budget that a person changes or deletes. The budget is locked.
+async fn end_stop(tx: &mut TenantTx, asked: Asked, id: Uuid, why: Ended) -> Result<(), HttpError> {
+    let key = Key {
+        org: asked.caller.org_id,
+        workspace: asked.workspace,
+        id,
+    };
+    let mut held = watch::held(tx, key, false)
+        .await
+        .map_err(failed)?
+        .ok_or_else(|| HttpError(ApiError::not_found()))?;
+    let actor = serde_json::json!({ "principal": asked.caller.principal_id.to_string() });
+    stop::end(tx, key, &mut held, &actor, why)
+        .await
+        .map_err(failed)?;
+    Ok(())
+}
+
+/// The refusal of `cancel_queries` for a budget of a tag or a team: a tag is known only when a query's hours are
+/// summed, and no compute belongs to a team yet.
+fn stops_nothing() -> HttpError {
+    invalid(vec![(
+        "on_exceeded",
+        "must be alert: a budget of a tag or a team cannot stop queries".to_owned(),
+    )])
 }
 
 /// The delete, in its transaction.
@@ -1352,6 +1507,7 @@ async fn delete_in(
 ) -> Result<Response, HttpError> {
     let before = one_for_change(tx, asked, id).await?;
     if_match.check(before.version.unsigned_abs())?;
+    end_stop(tx, asked, id, Ended::Deleted).await?;
     sqlx::query("DELETE FROM budgets WHERE org_id = $1 AND workspace_id = $2 AND id = $3")
         .bind(asked.caller.org_id)
         .bind(asked.workspace)

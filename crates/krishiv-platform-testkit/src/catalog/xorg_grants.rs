@@ -425,6 +425,26 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
     },
     XorgGrant {
         table: "console_statements",
+        privilege: "UPDATE (cancel_copied_at)",
+        why: "the copy of a budget's cancel into the query's record (CO-1)",
+    },
+    XorgGrant {
+        table: "console_statements",
+        privilege: "UPDATE (cancel_detail)",
+        why: "a statement that ends without its budget's cancel, by the loop: the trigger empties the mark (CO-1)",
+    },
+    XorgGrant {
+        table: "console_statements",
+        privilege: "UPDATE (cancel_marked_at)",
+        why: "a statement that ends without its budget's cancel, by the loop: the trigger empties the mark (CO-1)",
+    },
+    XorgGrant {
+        table: "console_statements",
+        privilege: "UPDATE (cancel_reason)",
+        why: "a statement that ends without its budget's cancel, by the loop: the trigger empties the mark (CO-1)",
+    },
+    XorgGrant {
+        table: "console_statements",
         privilege: "UPDATE (error)",
         why: "the statement housekeeping loop: a pending row past the resubmit window, a running one whose member is gone (computes.md section 10, HQ1-1)",
     },

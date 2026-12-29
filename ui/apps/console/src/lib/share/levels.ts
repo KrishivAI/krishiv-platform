@@ -65,6 +65,9 @@ export function verbsOf(kind: string, level: Level): readonly string[] {
   }
 }
 
+const sameVerbs = (a: readonly string[], b: readonly string[]): boolean =>
+  a.every((v) => b.includes(v)) && b.every((v) => a.includes(v));
+
 /** The levels `kind` has, weakest first; none for a kind the console does not know. */
 export const levelsOf = (kind: string): Level[] => LEVELS.filter((l) => verbsOf(kind, l).length > 0);
 
@@ -72,11 +75,15 @@ export const levelsOf = (kind: string): Level[] => LEVELS.filter((l) => verbsOf(
 export const agentLevels = (kind: string): Level[] =>
   kind === "secret" ? [] : levelsOf(kind).filter((l) => l !== "edit" && l !== "manage");
 
-/** The strongest level whose verbs are all held; `MANAGE` covers the others. `undefined` when they make no level. */
+/**
+ * The level that is exactly the verbs held; `MANAGE` covers the others. `undefined` when they make no level, so that no
+ * level hides a verb. A verb the kind does not take does nothing on it (the `USE` a table has from its catalog).
+ */
 export function levelOf(kind: string, verbs: readonly string[]): Level | undefined {
   const levels = levelsOf(kind);
   if (verbs.includes("MANAGE")) return levels.includes("manage") ? "manage" : undefined;
-  return levels.findLast((l) => verbsOf(kind, l).every((v) => verbs.includes(v)));
+  const held = verbs.filter((v) => VERBS_OF[kind]?.includes(v));
+  return levels.find((l) => sameVerbs(verbsOf(kind, l), held));
 }
 
 /**
@@ -92,10 +99,7 @@ export function requestLevels(object: string): Level[] {
 
 /** The level whose verbs are exactly those asked for. `undefined` when none is, so that no other level stands for them. */
 export const askedLevel = (object: string, verbs: readonly string[]): Level | undefined =>
-  levelsOf(kindOf(object)).find((l) => {
-    const holds = verbsOf(kindOf(object), l);
-    return holds.every((v) => verbs.includes(v)) && verbs.every((v) => holds.includes(v));
-  });
+  levelsOf(kindOf(object)).find((l) => sameVerbs(verbsOf(kindOf(object), l), verbs));
 
 /**
  * What to grant and what to remove so that somebody who holds `held` holds `level`. The grant goes first, so a call

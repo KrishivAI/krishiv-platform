@@ -537,7 +537,9 @@ class BudgetBody(TypedDict):
     destination_ids: Required[list[str]]
     forecast: Required[bool]
     id: Required[str]
+    include_jobs: Required[bool]
     name: Required[str]
+    on_exceeded: Required["OnExceeded"]
     scope: Required["BudgetScope"]
     scope_name: NotRequired[Union[str, None]]
     scope_state: Required["ScopeState"]
@@ -553,7 +555,9 @@ class BudgetCreate(TypedDict):
     anomaly: NotRequired[bool]
     destination_ids: NotRequired[list[str]]
     forecast: NotRequired[bool]
+    include_jobs: NotRequired[bool]
     name: Required[str]
+    on_exceeded: NotRequired[Literal["alert", "cancel_queries"]]
     scope: Required["BudgetScopeCreate"]
     thresholds: NotRequired[list[int]]
     unit: Required[Literal["core_hours", "cost"]]
@@ -573,7 +577,9 @@ class BudgetPatch(TypedDict):
     anomaly: NotRequired[bool]
     destination_ids: NotRequired[list[str]]
     forecast: NotRequired[bool]
+    include_jobs: NotRequired[bool]
     name: NotRequired[str]
+    on_exceeded: NotRequired[Literal["alert", "cancel_queries"]]
     thresholds: NotRequired[list[int]]
 
 
@@ -592,14 +598,21 @@ class BudgetStatus(TypedDict):
 
     alerts: Required[list["BudgetAlert"]]
     budget_id: Required[str]
+    cancelled: Required[int]
     cores_missing_sizes: Required[list[str]]
     cost_missing_sizes: Required[list[str]]
+    failed: Required[int]
     forecast: NotRequired[Union[int, None]]
     forecast_date: NotRequired[Union[str, None]]
+    last_cancel_at: NotRequired[Union[str, None]]
     month: Required[str]
+    no_progress: Required[list[str]]
+    not_cancellable: Required[int]
     spent: NotRequired[Union[int, None]]
     spent_final: NotRequired[Union[int, None]]
     state: Required["BudgetState"]
+    stopping_since: NotRequired[Union[str, None]]
+    without_statement: Required[int]
 
 
 class CancelBackfill(TypedDict):
@@ -4149,6 +4162,7 @@ class StatementBody(TypedDict):
     row_count: NotRequired[int]
     started_at: NotRequired[str]
     state: Required["WireState"]
+    stopped_by_budget: NotRequired["StoppedByBudget"]
     submitted_at: Required[str]
 
 
@@ -4205,6 +4219,13 @@ class StatsItem(TypedDict):
     total_equality_deletes: NotRequired[Union[int, None]]
     total_position_deletes: NotRequired[Union[int, None]]
     total_records: NotRequired[Union[int, None]]
+
+
+class StoppedByBudget(TypedDict):
+    """The budget that stopped a statement. The person may have no right to read budgets, so this is all they learn."""
+
+    month: Required[str]
+    name: Required[str]
 
 
 class StoppedRuns(TypedDict):
@@ -4970,6 +4991,8 @@ ObjectPrivilege: TypeAlias = Union[Literal["READ", "WRITE", "MANAGE"], str]
 
 OidcProviderId: TypeAlias = str
 
+OnExceeded: TypeAlias = Union[Literal["alert", "cancel_queries"], str]
+
 OnNoData: TypeAlias = Literal["no_data", "ok", "triggered"]
 
 OnboardingSampleState: TypeAlias = Union[Literal["absent", "installing", "installed", "failed"], str]
@@ -5473,6 +5496,7 @@ __all__ = [
     "OidcProvider",
     "OidcProviderId",
     "OidcProviderPatch",
+    "OnExceeded",
     "OnNoData",
     "Onboarding",
     "OnboardingSample",
@@ -5651,6 +5675,7 @@ __all__ = [
     "StatementsCapability",
     "StatementsUnavailable",
     "StatsItem",
+    "StoppedByBudget",
     "StoppedRuns",
     "StorageCredential",
     "StorageCredentialId",

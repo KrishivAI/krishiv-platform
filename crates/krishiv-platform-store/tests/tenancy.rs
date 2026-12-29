@@ -244,6 +244,9 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
             "INSERT INTO budget_alerts (org_id, workspace_id, budget_id, month, kind, level) \
              SELECT org_id, workspace_id, id, '2026-12-01', 'threshold', '50' FROM budgets \
              WHERE org_id = $1 AND workspace_id = $2",
+            "INSERT INTO budget_stops (org_id, workspace_id, budget_id, month, spent, amount, include_jobs, dimension, \
+             value) SELECT org_id, workspace_id, id, '2026-12-01', 1, amount, include_jobs, dimension, value \
+             FROM budgets WHERE org_id = $1 AND workspace_id = $2",
             "INSERT INTO audit_records (org_id, workspace_id, at, id, source, action, outcome) \
              VALUES ($1, $2, now(), gen_random_uuid(), 'platform', 'job.create', 'allowed')",
             "INSERT INTO agent_activity (org_id, workspace_id, event_time, call_id, principal_id, principal_kind, \
@@ -905,6 +908,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("usage_late_records", "org_id", "session_id = 'renamed'"),
     ("budgets", "org_id", "amount = 2"),
     ("budget_alerts", "org_id", "created_at = now()"),
+    ("budget_stops", "org_id", "spent = 2"),
     ("query_diagnoses", "org_id", "rule = 'renamed'"),
     ("query_diagnoses_due", "org_id", "tries = 1"),
     ("query_diagnoses_first_pass", "org_id", "began_at = now()"),

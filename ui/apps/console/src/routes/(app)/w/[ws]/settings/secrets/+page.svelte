@@ -14,6 +14,7 @@
   import Confirm from "#lib/computes/Confirm.svelte";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/secrets.ts";
+  import * as share from "#lib/i18n/gen/share-tab.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import CommentForm from "#lib/secrets/CommentForm.svelte";
   import { matching, notDeleted, type Secret, useText } from "#lib/secrets/model.ts";
@@ -21,6 +22,7 @@
   import SecretForm from "#lib/secrets/SecretForm.svelte";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
   import Icon from "#lib/ui/Icon.svelte";
@@ -28,6 +30,7 @@
   import PageHead from "#lib/ui/PageHead.svelte";
 
   const ws = $derived(page.params.ws ?? "");
+  const accessDialog = () => import("#lib/share/AccessDialog.svelte");
   const client = useQueryClient();
   const id = $props.id();
   $effect(() => getLive()?.watch(["secret.create", "secret.rotate", "secret.update"]));
@@ -38,7 +41,7 @@
   const shown = $derived(matching(secrets, search));
   const date = $derived(new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium" }));
 
-  type Open = { form: "create" } | { form: "replace" | "comment"; secret: Secret };
+  type Open = { form: "create" } | { form: "replace" | "comment" | "access"; secret: Secret };
   let open = $state.raw<Open | undefined>();
   let said = $state("");
   let opener: HTMLElement | undefined;
@@ -136,6 +139,14 @@
         onclose={() => closing(which)}
         onsaved={(text) => saved(text, which)}
       />
+    {:else if open?.form === "access"}
+      {@const which = open}
+      {@const secret = open.secret}
+      <Lazy load={accessDialog}>
+        {#snippet children(AccessDialog)}
+          <AccessDialog {ws} object="secret/{secret.id}" name={secret.full_name} onclose={() => closing(which)} />
+        {/snippet}
+      </Lazy>
     {:else if open}
       {@const which = open}
       <SecretForm
@@ -214,6 +225,16 @@
                         }}
                       >
                         {m.editComment()}
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onclick={() => {
+                          close();
+                          show({ form: "access", secret: s });
+                        }}
+                      >
+                        {share.access()}
                       </button>
                       <button
                         type="button"

@@ -3,8 +3,10 @@
 //! `GET /api/v1/w/{ws}/me/capabilities`: which console pages are open to the caller in a workspace, which are closed and
 //! why, and which kinds the caller may create there.
 //!
-//! **No rule of its own.** A page stands on a route ([`Page`]); it is open when the gate would admit the caller to that
-//! route. The report asks the gate's own check ([`AccessCheck`]) and the gate's own token rule ([`capped`]) about the route's
+//! **Rights come from routes.** A page stands on a route ([`Page`]); it is open when the gate would admit the caller to that
+//! route. A page of the workspace's Admin area whose own route admits every member names a second route
+//! ([`AlsoNeeds`]) and is open when the gate admits the caller to both. That closes the page in the menu, not its route:
+//! what the route answers a member stays the route's to decide. The report asks the gate's own check ([`AccessCheck`]) and the gate's own token rule ([`capped`]) about the route's
 //! declared verb, so the menu and the routes cannot disagree. Nothing is cached.
 //!
 //! **Who gets a report.** Whoever sees the workspace: a member, a role holder, or an organization admin (who, without
@@ -85,6 +87,9 @@ pub fn entries() -> Vec<&'static RouteEntry> {
 /// A console page's id and the route it stands on; `None` when this release does not have the page.
 pub type Page = (&'static str, Option<&'static RouteEntry>);
 
+/// A page that is open only to a caller the gate also admits to this second route.
+pub type AlsoNeeds = (&'static str, &'static RouteEntry);
+
 /// An object kind and the route that creates one in a workspace.
 pub type Create = (&'static str, &'static RouteEntry);
 
@@ -93,6 +98,7 @@ pub type Create = (&'static str, &'static RouteEntry);
 pub struct Capabilities {
     check: Arc<dyn AccessCheck>,
     pages: &'static [Page],
+    also: &'static [AlsoNeeds],
     creates: &'static [Create],
 }
 
@@ -100,6 +106,7 @@ impl fmt::Debug for Capabilities {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Capabilities")
             .field("pages", &self.pages.len())
+            .field("also", &self.also.len())
             .field("creates", &self.creates.len())
             .finish_non_exhaustive()
     }
@@ -116,8 +123,16 @@ impl Capabilities {
         Self {
             check,
             pages,
+            also: &[],
             creates,
         }
+    }
+
+    /// Closes each page that `also` names to a caller the gate does not admit to the route beside it.
+    #[must_use]
+    pub fn also_needs(mut self, also: &'static [AlsoNeeds]) -> Self {
+        self.also = also;
+        self
     }
 
     async fn report(
@@ -158,7 +173,9 @@ impl Capabilities {
         for (page, entry) in self.pages {
             let reason = match entry {
                 None => ClosedReason::Phase,
-                Some(entry) if asked.admits(entry).await? => {
+                Some(entry)
+                    if asked.admits(entry).await? && self.also_open(&mut asked, page).await? =>
+                {
                     report.pages.push((*page).to_owned());
                     continue;
                 }
@@ -178,6 +195,16 @@ impl Capabilities {
             report.verbs.insert((*kind).to_owned(), held);
         }
         Ok(report)
+    }
+
+    /// Whether the gate admits the caller to every further route that `page` needs.
+    async fn also_open(&self, asked: &mut Asked<'_>, page: &str) -> Result<bool, ApiError> {
+        for (_, entry) in self.also.iter().filter(|(needing, _)| *needing == page) {
+            if !asked.admits(entry).await? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 }
 
