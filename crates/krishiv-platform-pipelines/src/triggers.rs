@@ -23,6 +23,7 @@ use krishiv_platform_types::{ApiError, ErrorCode, PipelineId, PipelineUpdateId, 
 use sqlx::{Row as _, types::Json};
 use uuid::Uuid;
 
+use crate::feed::volume_ref;
 use crate::{
     api::{PipelineTrigger, PipelineTriggerState, PipelineTriggers, SetPipelineTriggers},
     checks::{bad_field, internal, object_body, principal, sql_error},
@@ -76,6 +77,15 @@ struct Lag {
     p90: Option<i64>,
     /// When the newest run ended, if it did not complete.
     left_at: Option<i64>,
+}
+
+/// What one trigger came to.
+enum Done {
+    Nothing,
+    /// A run was started.
+    Started,
+    /// No run was started, and this is newly why.
+    Told(String),
 }
 
 impl Lag {
@@ -283,7 +293,7 @@ impl Pipelines {
                     spec == trigger
                         && *job == watched.job()
                         && tables.as_deref() == watched.tables()
-                        && *volume == watched.volume().map(|v| v.volume_id.to_string())
+                        && *volume == watched.volume().map(volume_ref)
                         && prefix.as_deref() == watched.volume().map(|v| v.prefix.as_str())
                 });
             match same {
@@ -315,7 +325,7 @@ impl Pipelines {
             .bind(by.caller.principal_id)
             .bind(watched.job())
             .bind(watched.tables())
-            .bind(watched.volume().map(|v| v.volume_id.to_string()))
+            .bind(watched.volume().map(volume_ref))
             .bind(watched.volume().map(|v| v.prefix.clone()))
             .bind((watched != Watched::Nothing).then_some(position))
             .execute(&mut **tx)
@@ -369,28 +379,28 @@ impl Pipelines {
         .map_err(sql_error)?;
         tx.commit().await.map_err(store_error)?;
         for (org, ws, pipeline, id) in found {
-            match self.fire(org, ws, pipeline, id, None).await {
-                Ok(true) => fired.started += 1,
-                Ok(false) => {}
+            let done = match self.fire(org, ws, pipeline, id, None).await {
                 Err(e) => {
                     let why = e.message().to_owned();
                     // Its transaction is gone, and with it the move to the next time.
-                    match self.fire(org, ws, pipeline, id, Some(&why)).await {
-                        Ok(true) => fired.skipped.push((pipeline, why)),
-                        Ok(false) => {}
-                        Err(e) => fired.skipped.push((
-                            pipeline,
-                            format!("{why} (which could not be noted: {})", e.message()),
-                        )),
-                    }
+                    self.fire(org, ws, pipeline, id, Some(&why))
+                        .await
+                        .map_err(|e| format!("{why} (which could not be noted: {})", e.message()))
                 }
+                Ok(done) => Ok(done),
+            };
+            match done {
+                Ok(Done::Started) => fired.started += 1,
+                Ok(Done::Told(why)) => fired.skipped.push((pipeline, why)),
+                Ok(Done::Nothing) => {}
+                Err(why) => fired.skipped.push((pipeline, why)),
             }
         }
         Ok(fired)
     }
 
-    /// Starts the run of one trigger if it is still due, and says whether it did. With `failed`, why that could not be
-    /// done, it starts nothing, notes it, and says whether that is news.
+    /// Starts the run of one trigger if it is still due. With `failed`, why that could not be done, it starts nothing
+    /// and notes it.
     async fn fire(
         &self,
         org: Uuid,
@@ -398,7 +408,7 @@ impl Pipelines {
         pipeline: Uuid,
         id: Uuid,
         failed: Option<&str>,
-    ) -> Result<bool, ApiError> {
+    ) -> Result<Done, ApiError> {
         if failed.is_none() {
             self.owner_still_reads(org, ws, id).await?;
         }
@@ -406,7 +416,7 @@ impl Pipelines {
         // The pipeline first, as every request does.
         let text = PipelineId::from_uuid(pipeline).to_string();
         let Some(row) = find(&mut tx, &text, Which::LiveLocked).await? else {
-            return Ok(false);
+            return Ok(Done::Nothing);
         };
         let found: Option<(Json<PipelineTrigger>, Option<i64>)> = sqlx::query_as(
             "SELECT spec, (extract(epoch FROM next_fire_at) * 1000000)::bigint FROM pipeline_triggers \
@@ -417,7 +427,7 @@ impl Pipelines {
         .await
         .map_err(sql_error)?;
         let Some((Json(trigger), at)) = found else {
-            return Ok(false);
+            return Ok(Done::Nothing);
         };
         let now = database_now(&mut tx).await?;
         // Nothing is said of a pipeline that is not to run: its page shows that it is paused.
@@ -430,7 +440,7 @@ impl Pipelines {
                 time_zone,
             } => {
                 let Some(at) = at.filter(|at| *at <= now.as_microsecond()) else {
-                    return Ok(false);
+                    return Ok(Done::Nothing);
                 };
                 let next = match self.calendar() {
                     Ok(calendar) => match calendar.next(expression, time_zone, now) {
@@ -480,14 +490,14 @@ impl Pipelines {
         if heard && (starts || failed.is_some()) {
             answered(&mut tx, id, starts).await?;
         }
-        let failed = failed.or(lost);
+        let failed = failed.or(lost).map(str::to_owned);
         let mut news = false;
         if starts || failed.is_some() {
             news = sqlx::query(
                 "UPDATE pipeline_triggers SET last_error = $2 WHERE id = $1 AND last_error IS DISTINCT FROM $2",
             )
             .bind(id)
-            .bind(failed)
+            .bind(failed.as_deref())
             .execute(&mut *tx)
             .await
             .map_err(sql_error)?
@@ -495,7 +505,11 @@ impl Pipelines {
                 > 0;
         }
         tx.commit().await.map_err(store_error)?;
-        Ok(starts || (failed.is_some() && news))
+        Ok(match failed {
+            _ if starts => Done::Started,
+            Some(why) if news => Done::Told(why),
+            _ => Done::Nothing,
+        })
     }
 
     async fn start_for(

@@ -3,6 +3,7 @@
 //! A trigger reads the outbox from its own position, which it moves in the transaction that starts the run. Events that
 //! arrive while a run is open, or sooner than the trigger's least interval, are kept as one run that is due.
 
+use std::str::FromStr as _;
 use std::sync::Arc;
 
 use jiff::Timestamp;
@@ -11,7 +12,7 @@ use krishiv_platform_api::volumes::{VolumeReader, WatchedVolume};
 use krishiv_platform_store::outbox::{Hold, KEEP_AT_MOST, start_position};
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_store::{CrossOrgTx, StoreError, TenantTx};
-use krishiv_platform_types::{ApiError, ErrorCode};
+use krishiv_platform_types::{ApiError, ErrorCode, PlatformId as _, VolumeId};
 use sqlx::Row as _;
 use uuid::Uuid;
 
@@ -41,6 +42,11 @@ const MATCHING: &str = "FROM outbox o LEFT JOIN runs r ON r.org_id = o.org_id \
 pub(crate) struct Events {
     watch: Arc<dyn Watch>,
     volumes: Arc<dyn VolumeReader>,
+}
+
+/// The volume as `file.written` names it, which is what `volume_ref` holds.
+pub(crate) fn volume_ref(volume: &WatchedVolume) -> String {
+    VolumeId::from_uuid(volume.volume_id).to_string()
 }
 
 /// What a trigger watches, as ids.
@@ -173,7 +179,7 @@ impl Pipelines {
             .await
             .map_err(krishiv_platform_api::store_error)?;
         let found = sqlx::query(
-            "SELECT p.owner_principal_id AS owner, t.upstream_job_id, t.watched_tables, t.volume_ref \
+            "SELECT p.owner_principal AS owner, t.upstream_job_id, t.watched_tables, t.volume_ref \
              FROM pipeline_triggers t JOIN pipelines p ON p.org_id = t.org_id \
              AND p.workspace_id = t.workspace_id AND p.id = t.pipeline_id \
              WHERE t.id = $1 AND p.engine_state = 'active' \
@@ -206,8 +212,9 @@ impl Pipelines {
             reads = reads && events.watch.may_read(&caller, ws, source).await?;
         }
         if let Some(volume) = volume {
-            let volume =
-                Uuid::parse_str(&volume).map_err(|_| internal("a volume id does not parse"))?;
+            let volume = VolumeId::from_str(&volume)
+                .map_err(|_| internal("a volume id does not parse"))?
+                .as_uuid();
             reads = reads && events.volumes.may_read(&caller, ws, volume).await?;
         }
         if reads {
