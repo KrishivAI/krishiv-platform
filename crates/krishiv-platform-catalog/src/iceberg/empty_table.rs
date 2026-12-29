@@ -194,22 +194,7 @@ async fn existing(
 ) -> Result<EmptyTable, IcebergError> {
     let taken = || IcebergError::TableExists(format!("{}.{}", at.schema, at.name));
     let member = member_of.ok_or_else(taken)?;
-    if table.owner_id != owner.principal_id {
-        return Err(taken());
-    }
-    let place = (owner.org_id, at.workspace_id);
-    let (_, metadata) = read_for_work(state, place, NAME, table.id, None, FILE_WITHIN)
-        .await?
-        .ok_or_else(taken)?;
-    let metadata = metadata.map_err(IcebergError::ObjectStore)?;
-    let properties = metadata.as_map().get("properties");
-    let tagged = member.tags().iter().all(|(key, value)| {
-        properties
-            .and_then(|p| p.get(key))
-            .and_then(Value::as_str)
-            .is_some_and(|stored| stored == value)
-    });
-    if !tagged {
+    if !is_member_table(state, owner, at.workspace_id, &table, member).await? {
         return Err(taken());
     }
     Ok(EmptyTable {
@@ -217,6 +202,36 @@ async fn existing(
         location: table.location,
         made: false,
     })
+}
+
+/// Whether `table` is the member's: `owner`'s, with both tags.
+///
+/// # Errors
+/// The table's metadata could not be read.
+pub async fn is_member_table(
+    state: &IcebergState,
+    owner: &Caller,
+    workspace_id: Uuid,
+    table: &TableRow,
+    member: &Member,
+) -> Result<bool, IcebergError> {
+    if table.owner_id != owner.principal_id {
+        return Ok(false);
+    }
+    let place = (owner.org_id, workspace_id);
+    let Some((_, metadata)) =
+        read_for_work(state, place, NAME, table.id, None, FILE_WITHIN).await?
+    else {
+        return Ok(false);
+    };
+    let metadata = metadata.map_err(IcebergError::ObjectStore)?;
+    let properties = metadata.as_map().get("properties");
+    Ok(member.tags().iter().all(|(key, value)| {
+        properties
+            .and_then(|p| p.get(key))
+            .and_then(Value::as_str)
+            .is_some_and(|stored| stored == value)
+    }))
 }
 
 /// The Iceberg schema of the columns; the commit gives the fields their ids.
