@@ -25,6 +25,7 @@ export const runStateTone = (state: string): Tone => known(state)?.tone ?? "plai
 const WAITS: Readonly<Record<string, () => string>> = {
   previous_run: m.waitPrevious,
   compute_unreachable: m.waitCompute,
+  start_unconfirmed: m.waitUnconfirmed,
   deploying: m.waitDeploying,
 };
 

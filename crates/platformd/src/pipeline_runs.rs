@@ -24,7 +24,8 @@ use krishiv_platform_jobs::outside_task::{Look, Outside};
 use krishiv_platform_jobs::scheduler::Holder;
 use krishiv_platform_pipelines::run_state::RunEnd;
 use krishiv_platform_pipelines::seams::{
-    DatasetRun, EngineRun, Generation, JobEnd, Queue, RunAsk, Runs, SeamFuture, Subject,
+    AskedAt, DatasetRun, EngineRun, Found, Generation, JobEnd, Queue, RunAsk, Runs, SeamFuture,
+    Subject,
 };
 use krishiv_platform_pipelines::{NOT_DEPLOYED, Pipelines, Progress, RUN_FAILED, RUN_UNAVAILABLE};
 use krishiv_platform_store::{Store, TenantTx};
@@ -288,6 +289,45 @@ impl EngineRuns {
         Err(no_engine())
     }
 
+    /// The run that the unanswered start of `ask` left. It never started only when every member that was there at the
+    /// last ask is stopped: a member that answers without the run may still be about to begin it.
+    async fn left(
+        &self,
+        subject: &Subject,
+        ask: &RunAsk,
+        asked: AskedAt,
+    ) -> Result<Found, ApiError> {
+        let compute = self.compute_of(subject, ask).await?;
+        let asked_last = Generation {
+            compute_id: compute,
+            number: asked.last_us,
+        };
+        if self.is_stopped(subject, asked_last).await? {
+            return Ok(Found::Never);
+        }
+        let id = self.engine_id(subject).await?;
+        let Reached { client, generation } = self.reach(self.live(subject, compute).await?).await?;
+        let newest = client
+            .newest_pipeline_runs(&id, NEWEST)
+            .await
+            .map_err(call_error)?;
+        let ids: Vec<&str> = newest.iter().map(|run| run.run_id.as_str()).collect();
+        let mut tx = self.tx(subject).await?;
+        let known: Vec<String> = sqlx::query_scalar(
+            "SELECT engine_run_id FROM updates WHERE pipeline_id = $1 AND engine_run_id = ANY($2)",
+        )
+        .bind(subject.pipeline_id)
+        .bind(ids)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(sql_error)?;
+        drop(tx);
+        Ok(match left_behind(newest, &known, asked.first_us) {
+            Some(run) => Found::Run(Box::new(engine_run(run, Some(generation), now_us()))),
+            None => Found::Open,
+        })
+    }
+
     /// Starts what `ask` says, or finds the run an unanswered start left.
     async fn begin(&self, subject: &Subject, ask: &RunAsk) -> Result<EngineRun, ApiError> {
         let id = self.engine_id(subject).await?;
@@ -363,6 +403,26 @@ impl EngineRuns {
     }
 }
 
+/// The run that a start without an answer left, of the engine's `newest` runs. `known` are the runs that a row of the
+/// pipeline already names, and `first_us` is when the engine was first asked. A run at work comes before one that is
+/// over.
+fn left_behind(newest: Vec<PipelineRun>, known: &[String], first_us: i64) -> Option<PipelineRun> {
+    let mut ours: Vec<PipelineRun> = newest
+        .into_iter()
+        .filter(|run| run.trigger == BY_PLATFORM && !known.contains(&run.run_id))
+        .filter(|run| {
+            RunEnd::of_engine(&run.status).is_none()
+                || run
+                    .started
+                    .as_ref()
+                    .is_some_and(|at| micros(at) >= first_us)
+        })
+        .collect();
+    // The sort keeps the engine's order among equals.
+    ours.sort_by_key(|run| RunEnd::of_engine(&run.status).is_some());
+    ours.into_iter().next()
+}
+
 /// An engine that can be asked.
 struct Reached {
     client: AdminClient,
@@ -372,6 +432,15 @@ struct Reached {
 impl Runs for EngineRuns {
     fn start<'a>(&'a self, subject: &'a Subject, ask: &'a RunAsk) -> SeamFuture<'a, EngineRun> {
         Box::pin(self.begin(subject, ask))
+    }
+
+    fn find<'a>(
+        &'a self,
+        subject: &'a Subject,
+        ask: &'a RunAsk,
+        asked: AskedAt,
+    ) -> SeamFuture<'a, Found> {
+        Box::pin(self.left(subject, ask, asked))
     }
 
     fn read<'a>(
@@ -565,6 +634,35 @@ mod tests {
             nanos: 5_000,
         };
         assert_eq!(times(run(Some(ended))), [Some(2_000_005), None, None]);
+    }
+
+    #[test]
+    fn a_start_without_an_answer_left_the_run_that_no_row_names() {
+        let run = |id: &str, trigger: &str, status: &str, second| PipelineRun {
+            run_id: id.to_owned(),
+            trigger: trigger.to_owned(),
+            status: status.to_owned(),
+            started: Some(Timestamp {
+                seconds: second,
+                nanos: 0,
+            }),
+            ..PipelineRun::default()
+        };
+        let left = |runs, known: &[&str]| {
+            let known: Vec<String> = known.iter().map(|id| (*id).to_owned()).collect();
+            left_behind(runs, &known, 5_000_000).map(|run| run.run_id)
+        };
+        // Its own end counts, as long as it began after the ask.
+        let ended = || run("new", BY_PLATFORM, "succeeded", 6);
+        assert_eq!(left(vec![ended()], &[]).as_deref(), Some("new"));
+        assert_eq!(left(vec![run("old", BY_PLATFORM, "failed", 4)], &[]), None);
+        // A run of another row or of somebody else is not it.
+        assert_eq!(left(vec![ended()], &["new"]), None);
+        assert_eq!(left(vec![run("x", "manual", "running", 6)], &[]), None);
+        // The one at work is it, also when the engine's clock is behind.
+        let going = run("going", BY_PLATFORM, "running", 4);
+        assert_eq!(left(vec![ended(), going], &[]).as_deref(), Some("going"));
+        assert_eq!(left(Vec::new(), &[]), None);
     }
 
     #[test]

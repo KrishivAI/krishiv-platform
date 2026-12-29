@@ -49,6 +49,7 @@
   "fullRefresh": "[Füll réfréšh öf {names} ········]",
   "waitPrevious": "[Wáîtš för thé rüñ béföré ît tö éñd. ············]",
   "waitCompute": "[Wáîtš för thé çömpüté, whîçh çáññöt bé réáçhéd. ·················]",
+  "waitUnconfirmed": "[Wáîtš tö léárñ whéthér thé éñgîñé štártéd thé rüñ. ··················]",
   "waitDeploying": "[Wáîtš för á déplöýméñt tö éñd. ··········]",
   "stateQueued": "[Qüéüéd ·]",
   "stateWaiting": "[Wáîtîñg ·]",

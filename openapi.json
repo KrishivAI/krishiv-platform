@@ -14478,7 +14478,7 @@
             "type": "integer"
           },
           "wait_reason": {
-            "description": "What a run that waits is waiting for: `previous_run`, `compute_unreachable` or `deploying`. More words may\ncome.",
+            "description": "What a run that waits is waiting for: `previous_run`, `compute_unreachable`, `start_unconfirmed`\nor `deploying`. More words may come.",
             "type": "string"
           }
         },

@@ -329,8 +329,8 @@ pub struct PipelineRun {
     /// `queued`, `waiting`, `initializing`, `resolving`, `running`, `completed`, `failed` or `cancelled`. More words
     /// may come.
     pub state: String,
-    /// What a run that waits is waiting for: `previous_run`, `compute_unreachable` or `deploying`. More words may
-    /// come.
+    /// What a run that waits is waiting for: `previous_run`, `compute_unreachable`, `start_unconfirmed`
+    /// or `deploying`. More words may come.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub wait_reason: Option<String>,

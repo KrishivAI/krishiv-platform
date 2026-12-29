@@ -56,6 +56,7 @@ export const reasonLabel = (values: { reason: string | number }): string => msg(
 export const fullRefresh = (values: { names: string | number }): string => msg("pipelines-runs", "fullRefresh", "Full refresh of {names}", values);
 export const waitPrevious = (): string => msg("pipelines-runs", "waitPrevious", "Waits for the run before it to end.");
 export const waitCompute = (): string => msg("pipelines-runs", "waitCompute", "Waits for the compute, which cannot be reached.");
+export const waitUnconfirmed = (): string => msg("pipelines-runs", "waitUnconfirmed", "Waits to learn whether the engine started the run.");
 export const waitDeploying = (): string => msg("pipelines-runs", "waitDeploying", "Waits for a deployment to end.");
 export const stateQueued = (): string => msg("pipelines-runs", "stateQueued", "Queued");
 export const stateWaiting = (): string => msg("pipelines-runs", "stateWaiting", "Waiting");
