@@ -1,0 +1,1 @@
+- Internal: the platform side of a pipeline deploy that finds its sources and makes its tables in the platform catalog. No server uses it yet.

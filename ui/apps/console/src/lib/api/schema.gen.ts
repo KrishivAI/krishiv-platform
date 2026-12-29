@@ -7575,6 +7575,13 @@ export interface components {
       /** @description The error class of a failed query. */
       error_class?: string | null;
       /**
+       * @description The engine's message of a failed query. Only in the single-query read, only to the principal who ran the
+       *     query, and only for a query the platform's statement routes sent.
+       */
+      error_message?: string | null;
+      /** @description The SQLSTATE that came with `error_message`, shown to the same principal. */
+      error_sqlstate?: string | null;
+      /**
        * @description The query key (`compute_id`, `session_id`, `query_id`) as one text, each part with `%` and `/`
        *     percent-encoded, joined by `/`: what the console de-duplicates by across the two phases.
        */
