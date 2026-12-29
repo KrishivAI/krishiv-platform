@@ -7,32 +7,40 @@
 //!   decides with that principal's grants. No session here is without the engine's limit on paths.
 //! - **It adds nothing to what the engine says.** A plan that leaves out a fact a deploy depends on is refused with
 //!   that fact's name, and a version is never counted here.
+//! - **It starts without a certificate.** The engines are reached with the program certificate, which exists after
+//!   `platformd admin init`. Until it is found, every call is answered as a compute that does not answer.
 //! - **It does not deploy yet.** A real `StartRun` deploys and then runs, which is not what [`Engine::deploy`] promises.
-#![expect(
-    dead_code,
-    reason = "the server does not give the pipelines an engine yet"
-)]
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
 
 use krishiv_platform_api::task_session::{
     Capture, Captured, EngineAnswer, OpenAnswer, TaskSession, TaskSessions as _, TaskStatement,
 };
 use krishiv_platform_api::{Caller, store_error};
-use krishiv_platform_computes::statement_api::{ConnectSessions, GraphAnswer, GraphText};
+use krishiv_platform_computes::statement_api::{
+    ConnectEngine, ConnectSessions, GraphAnswer, GraphText, KEEP_EVERY,
+};
 use krishiv_platform_pipelines::DEPLOY_UNAVAILABLE;
 use krishiv_platform_pipelines::project::{self, Files};
 use krishiv_platform_pipelines::seams::{
     DeployAsk, Deployed, DryRun, Engine, GraphProblem, SeamFuture, Subject, graph_refused,
 };
 use krishiv_platform_store::Store;
+use krishiv_platform_types::clock::Clock;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ErrorCode, PipelineId, PlatformId as _};
 use serde_json::Value;
+use tokio::sync::OnceCell;
 use uuid::Uuid;
 
+use crate::install_authority::InstallAuthority;
+use crate::log_text::log_error;
 use crate::pipeline_plan::{NoMember, planned};
 use crate::pipeline_runs::{no_engine, sql_error, unavailable};
+use crate::program_engine::{RETRY_AFTER, tls_source};
+use crate::statement_access::DecisionStatements;
 
 /// The engine's record of the pipeline whose state is in one folder.
 const LIVE: &str = "SELECT CAST(pipeline_id AS STRING), CAST(deployment_version AS STRING), graph_fingerprint \
@@ -48,16 +56,70 @@ const LIVE_ROWS: Capture = Capture {
 const NO_TABLE: &str = "TABLE_OR_VIEW_NOT_FOUND";
 
 /// The engines that the computes run.
-#[derive(Clone)]
 pub(crate) struct PipelineEngine {
     store: Store,
-    sessions: ConnectSessions,
+    clock: Arc<dyn Clock>,
+    authority: Arc<InstallAuthority>,
+    /// Set once the program certificate is found.
+    sessions: OnceCell<ConnectSessions>,
+    /// No read of the certificate before this.
+    not_before: Mutex<Option<Instant>>,
 }
 
 impl PipelineEngine {
-    /// Over the engines that `sessions` reaches.
-    pub(crate) fn new(store: Store, sessions: ConnectSessions) -> Self {
-        Self { store, sessions }
+    /// Over the engines that the program certificate of `authority` reaches.
+    pub(crate) fn new(
+        store: Store,
+        clock: Arc<dyn Clock>,
+        authority: Arc<InstallAuthority>,
+    ) -> Self {
+        Self {
+            store,
+            clock,
+            authority,
+            sessions: OnceCell::new(),
+            not_before: Mutex::new(None),
+        }
+    }
+
+    /// The sessions, made at the first call that finds the program certificate. A read that found none, or failed, is
+    /// not repeated for [`RETRY_AFTER`].
+    async fn sessions(&self) -> Result<&ConnectSessions, ApiError> {
+        if let Some(sessions) = self.sessions.get() {
+            return Ok(sessions);
+        }
+        if !self.may_read() {
+            return Err(no_engine());
+        }
+        let certificate = match self.authority.statements_certificate().await {
+            Ok(Some(certificate)) => certificate,
+            Ok(None) => return Err(no_engine()),
+            Err(e) => {
+                log_error("pipeline_engine", Some("program certificate"), &e);
+                return Err(no_engine());
+            }
+        };
+        Ok(self
+            .sessions
+            .get_or_init(|| async {
+                let engine = ConnectEngine::new(tls_source(certificate), KEEP_EVERY);
+                let access = DecisionStatements::new(self.store.clone(), Arc::clone(&self.clock));
+                ConnectSessions::new(self.store.clone(), engine, Arc::new(access))
+            })
+            .await)
+    }
+
+    fn may_read(&self) -> bool {
+        let now = Instant::now();
+        let mut not_before = self
+            .not_before
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if not_before.is_some_and(|t| now < t) {
+            return false;
+        }
+        *not_before = now.checked_add(RETRY_AFTER);
+        true
     }
 
     /// A session on the pipeline's compute that acts as `run_as`. It is not open yet.
@@ -95,7 +157,8 @@ impl PipelineEngine {
 
     async fn live_inner(&self, subject: &Subject) -> Result<Option<Deployed>, ApiError> {
         let mut session = self.session(subject, subject.owner).await?;
-        let answer = match self.sessions.open(&session).await {
+        let sessions = self.sessions().await?;
+        let answer = match sessions.open(&session).await {
             OpenAnswer::Open(engine) => {
                 session.engine = Some(engine);
                 let query_id = Uuid::now_v7().to_string();
@@ -106,13 +169,13 @@ impl PipelineEngine {
                     follow: false,
                     capture: Some(LIVE_ROWS),
                 };
-                live_of(self.sessions.run(&session, statement).await)
+                live_of(sessions.run(&session, statement).await)
             }
             OpenAnswer::Failed { class, message } => Err(refused(class, message)),
             OpenAnswer::Gone | OpenAnswer::NoAnswer => Err(no_engine()),
         };
         // An open whose answer was lost may have left a session too.
-        self.sessions.close(&session).await;
+        sessions.close(&session).await;
         answer
     }
 
@@ -131,7 +194,8 @@ impl PipelineEngine {
             storage: &subject.storage,
             files: &definition.files,
         };
-        Err(refusal_of(self.sessions.check_graph(&session, graph).await))
+        let sessions = self.sessions().await?;
+        Err(refusal_of(sessions.check_graph(&session, graph).await))
     }
 }
 

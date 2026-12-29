@@ -5,13 +5,6 @@
 //! A dry `StartRun` answers one event for each dataset, whose message is `Plan: ` and a JSON object. An engine may
 //! leave out facts that a deploy depends on. Those stay unknown here: [`DatasetPlan::member`] names them and makes no
 //! member, because a guess would let a deploy pass a check that nothing has answered.
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the engine that asks for a dry run is not joined yet"
-    )
-)]
 
 use krishiv_platform_pipelines::seams::{
     DatasetClass, DatasetColumn, DatasetKind, Decision, Member,

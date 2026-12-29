@@ -10,6 +10,7 @@ use jiff::Timestamp;
 use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_api::Caller;
 use krishiv_platform_api::lineage::NoCopies;
+use krishiv_platform_catalog::iceberg::routes::IcebergState;
 use krishiv_platform_computes::compute_api::MemberAdmin;
 use krishiv_platform_jobs::cron::Schedule;
 use krishiv_platform_pipelines::Pipelines;
@@ -17,13 +18,18 @@ use krishiv_platform_pipelines::seams::{Calendar, SeamFuture, Storage};
 use krishiv_platform_pipelines::storage::StorageUri;
 use krishiv_platform_records::lineage::Lineage;
 use krishiv_platform_store::{Store, TenantTx};
+use krishiv_platform_types::clock::Clock;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ErrorCode};
 use uuid::Uuid;
 
+use crate::install_authority::InstallAuthority;
 use crate::log_text::log_error;
 use crate::managed::StorageRoot;
+use crate::pipeline_engine::PipelineEngine;
 use crate::pipeline_runs::{EngineRuns, JobQueue};
+use crate::pipeline_sources::CatalogSources;
+use crate::pipeline_tables::CatalogTables;
 use crate::serve::log;
 
 /// How long the sweep waits between two looks.
@@ -148,6 +154,26 @@ pub(crate) fn pipelines(
         None => pipelines,
     }
     .with_calendar(Arc::new(JobCalendar))
+}
+
+/// `pipelines` with the engines of the computes to check and deploy with, and the catalog of `state` for their sources
+/// and tables.
+pub(crate) fn with_engine(
+    pipelines: Pipelines,
+    store: &Store,
+    clock: &Arc<dyn Clock>,
+    authority: &Arc<InstallAuthority>,
+    state: &IcebergState,
+) -> Pipelines {
+    pipelines.with_deploy(
+        Arc::new(PipelineEngine::new(
+            store.clone(),
+            Arc::clone(clock),
+            Arc::clone(authority),
+        )),
+        Arc::new(CatalogSources::new(state.clone())),
+        Arc::new(CatalogTables::new(store.clone(), state.clone())),
+    )
 }
 
 /// The schedules of pipelines, read as those of jobs are.
