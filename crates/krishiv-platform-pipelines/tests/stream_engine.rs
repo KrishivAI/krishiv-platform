@@ -213,7 +213,7 @@ fn sealed_roots_missing_tokens_and_state_upgrades_are_refused() -> Fallible {
 }
 
 #[test]
-fn a_version_without_sinks_is_not_enforced_and_a_forgotten_run_is_gone() -> Fallible {
+fn a_version_without_sinks_is_not_enforced_and_a_forgotten_run_is_not_shown() -> Fallible {
     let engine = StreamEngine::default();
     let mut none = ask(1, FIRST);
     none.sinks.clear();
@@ -222,5 +222,74 @@ fn a_version_without_sinks_is_not_enforced_and_a_forgotten_run_is_gone() -> Fall
     engine.forget(&run.id);
     assert_eq!(engine.runs(FIRST), Some(Vec::new()));
     assert!(!engine.stop(&run.id));
+    Ok(())
+}
+
+#[test]
+fn a_forgotten_run_still_writes_until_its_generation_stops() -> Fallible {
+    let engine = StreamEngine::default();
+    engine.does_not_enforce("orders_clean");
+    let old = started(engine.start(ask(1, FIRST)))?;
+    engine.forget(&old.id);
+    assert!(engine.commit(&old.id));
+    let new = started(engine.start(ask(2, SECOND)))?;
+    assert_ne!(old.id, new.id);
+    assert!(engine.check().is_err());
+    engine.stop_generation(FIRST);
+    assert!(!engine.commit(&old.id));
+    Ok(())
+}
+
+#[test]
+fn a_start_that_does_not_enforce_a_flow_fences_nobody_on_it() -> Fallible {
+    let engine = StreamEngine::default();
+    let old = started(engine.start(ask(1, FIRST)))?;
+    engine.does_not_enforce("orders");
+    started(engine.start(ask(2, SECOND)))?;
+    assert!(engine.commit(&old.id));
+    assert!(engine.check().is_err());
+    Ok(())
+}
+
+#[test]
+fn an_unreached_generation_refuses_nothing_and_records_nothing() -> Fallible {
+    let engine = StreamEngine::default();
+    engine.cut_off(FIRST);
+    engine.stop_generation(SECOND);
+    for (token, generation) in [(1, FIRST), (3, SECOND)] {
+        engine.will([
+            Reply::Refuses("COMPUTE_IS_STARTING"),
+            Reply::FailsAfterLogEntry("INTERNAL"),
+        ]);
+        assert_eq!(engine.start(ask(token, generation)), Answer::Silence);
+        assert_eq!(engine.start(ask(token + 1, generation)), Answer::Silence);
+    }
+    assert_eq!(engine.root(PIPELINE, "orders"), None);
+    Ok(())
+}
+
+#[test]
+fn a_sealed_root_takes_no_commit_from_the_run_at_work() -> Fallible {
+    let engine = StreamEngine::default();
+    let run = started(engine.start(ask(1, FIRST)))?;
+    engine.seal(PIPELINE, "orders");
+    assert!(!engine.commit(&run.id));
+    let runs = engine.runs(FIRST).ok_or("not reached")?;
+    let status = runs.first().map(|run| run.status.clone());
+    assert_eq!(status, Some(Status::Failed(format!("{FENCED}.SEALED"))));
+    Ok(())
+}
+
+#[test]
+fn a_start_without_a_token_does_not_use_up_the_state_upgrade() -> Fallible {
+    let engine = StreamEngine::default();
+    engine.needs_state_upgrade();
+    let mut bare = ask(1, FIRST);
+    bare.token = None;
+    started(engine.start(bare))?;
+    assert_eq!(
+        engine.start(ask(2, FIRST)),
+        refused("KRISHIV_STREAM_STATE_UPGRADE_REQUIRED", true)
+    );
     Ok(())
 }

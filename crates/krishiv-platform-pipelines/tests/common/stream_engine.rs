@@ -117,6 +117,8 @@ struct State {
     /// Every start that was sent, whether it arrived or not.
     sent: Vec<StartAsk>,
     runs: Vec<Run>,
+    /// Runs that the engine no longer knows. Their processes are still here.
+    forgotten: BTreeSet<String>,
     roots: BTreeMap<(Uuid, String), Root>,
     stopped: BTreeSet<Generation>,
     cut_off: BTreeSet<Generation>,
@@ -163,9 +165,13 @@ impl State {
         })
     }
 
-    /// The log entry: the token is used, and the run that held each root no longer does.
+    /// The log entry: the token is used, and the run that held each root no longer does. A start without a token,
+    /// and a flow that does not enforce one, fence nobody.
     fn record(&mut self, ask: &StartAsk, holder: Option<&str>) {
-        for flow in &ask.flows {
+        if ask.token.is_none() {
+            return;
+        }
+        for flow in ask.flows.iter().filter(|f| !self.unenforced.contains(*f)) {
             let root = self.roots.entry((ask.scope, flow.clone())).or_default();
             root.max_token = root.max_token.max(ask.token);
             root.holder = holder.map(str::to_owned);
@@ -191,7 +197,9 @@ impl State {
             sinks: ask.sinks.iter().map(held).collect(),
         };
         self.record(ask, Some(&run.id));
-        self.needs_state_upgrade = false;
+        if ask.token.is_some() {
+            self.needs_state_upgrade = false;
+        }
         self.runs.push(run.clone());
         Answer::Started(run)
     }
@@ -202,7 +210,9 @@ impl State {
                 || run.flows.iter().any(|(flow, _)| {
                     self.roots
                         .get(&(run.scope, flow.clone()))
-                        .is_some_and(|root| root.holder.as_deref() == Some(run.id.as_str()))
+                        .is_some_and(|root| {
+                            !root.sealed && root.holder.as_deref() == Some(run.id.as_str())
+                        })
                 }))
     }
 
@@ -225,6 +235,13 @@ impl State {
             .iter_mut()
             .find(|run| run.id == run_id && run.status == Status::AtWork);
         run.map(|run| run.status = status).is_some()
+    }
+
+    fn is_sealed(&self, run: &Run) -> bool {
+        run.flows.iter().any(|(flow, _)| {
+            let root = self.roots.get(&(run.scope, flow.clone()));
+            root.is_some_and(|root| root.sealed)
+        })
     }
 
     fn reaches(&self, generation: Generation) -> bool {
@@ -257,6 +274,9 @@ impl StreamEngine {
             }
             Reply::Delays => {
                 state.delayed.push(ask);
+                Answer::Silence
+            }
+            Reply::Refuses(_) | Reply::FailsAfterLogEntry(_) if !state.reaches(ask.generation) => {
                 Answer::Silence
             }
             Reply::Refuses(class) => Answer::Refused {
@@ -299,7 +319,7 @@ impl StreamEngine {
             state
                 .runs
                 .iter()
-                .filter(|run| run.generation == generation)
+                .filter(|run| run.generation == generation && !state.forgotten.contains(&run.id))
                 .cloned()
                 .collect()
         })
@@ -309,10 +329,11 @@ impl StreamEngine {
     pub(crate) fn stop(&self, run_id: &str) -> bool {
         let mut state = self.state();
         state.stops.push(run_id.to_owned());
-        let reached = state
-            .runs
-            .iter()
-            .any(|run| run.id == run_id && state.reaches(run.generation));
+        let reached = !state.forgotten.contains(run_id)
+            && state
+                .runs
+                .iter()
+                .any(|run| run.id == run_id && state.reaches(run.generation));
         if reached {
             state.end(run_id, Status::Stopped);
         }
@@ -323,7 +344,8 @@ impl StreamEngine {
         self.state().stops.clone()
     }
 
-    /// The run commits what it has. A run whose token is no longer the highest fails as fenced instead.
+    /// The run commits what it has. A run whose root is sealed, or whose token is no longer the highest, fails as
+    /// fenced instead.
     pub(crate) fn commit(&self, run_id: &str) -> bool {
         let mut state = self.state();
         let Some(run) = state.runs.iter().find(|run| run.id == run_id) else {
@@ -332,7 +354,12 @@ impl StreamEngine {
         if state.could_commit(run) {
             return true;
         }
-        let class = format!("{FENCED}.LOWER_TOKEN");
+        let subclass = if state.is_sealed(run) {
+            "SEALED"
+        } else {
+            "LOWER_TOKEN"
+        };
+        let class = format!("{FENCED}.{subclass}");
         state.end(run_id, Status::Failed(class));
         false
     }
@@ -345,7 +372,7 @@ impl StreamEngine {
 
     /// The engine no longer knows the run, though its process may still be at work.
     pub(crate) fn forget(&self, run_id: &str) {
-        self.state().runs.retain(|run| run.id != run_id);
+        self.state().forgotten.insert(run_id.to_owned());
     }
 
     /// The generation is confirmed as stopped: nothing of it runs any more.
