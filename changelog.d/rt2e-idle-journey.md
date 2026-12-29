@@ -1,0 +1,1 @@
+- Internal: a journey step checks that health checks and browsing do not keep a compute running.

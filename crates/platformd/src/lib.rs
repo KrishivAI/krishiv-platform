@@ -56,6 +56,7 @@ mod pipeline_checks;
 mod pipeline_runs;
 mod pipeline_sources;
 mod pipeline_tables;
+mod pipeline_watch;
 mod pipelines_mount;
 pub mod probe;
 pub mod program_engine;

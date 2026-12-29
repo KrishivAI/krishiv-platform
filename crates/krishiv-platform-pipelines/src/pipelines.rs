@@ -227,6 +227,7 @@ pub struct Pipelines {
     pub(crate) calendar: Option<Arc<dyn Calendar>>,
     /// Absent where checks cannot be measured: each is then stored as not measured.
     pub(crate) checker: Option<Arc<dyn Checker>>,
+    pub(crate) events: Option<crate::feed::Events>,
 }
 
 impl fmt::Debug for Pipelines {
@@ -248,6 +249,7 @@ impl Pipelines {
             runs: None,
             calendar: None,
             checker: None,
+            events: None,
         }
     }
 
