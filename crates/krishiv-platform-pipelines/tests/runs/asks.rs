@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
 //! The start of a run whose answer is lost, late or refused: at most one run can ever commit.
 
 use krishiv_platform_pipelines::DRIVER_REPLACED;
