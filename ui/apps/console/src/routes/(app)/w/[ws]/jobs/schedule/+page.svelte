@@ -13,6 +13,7 @@
   import { page } from "$app/state";
   import { createInfiniteQuery } from "@tanstack/svelte-query";
   import { badgeClass } from "#lib/computes/badge.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
   import * as sm from "#lib/i18n/gen/jobs-schedule.ts";
@@ -58,7 +59,7 @@
   const hours = $derived(weekHours(days, hourOf));
 
   // The job list adds each job's last state and the triggers that are no schedule; the week shows without it.
-  const jobs = createInfiniteQuery(() => jobsQuery(ws, false));
+  const jobs = createInfiniteQuery(() => jobsQuery(ws));
   const jobList = $derived(jobs.data?.pages.flatMap((p) => p.items) ?? []);
   const lastStates = $derived(new Map(jobList.map((j) => [j.id, lastRun(j)?.state])));
   const others = $derived(otherTriggers(jobList));
@@ -124,7 +125,7 @@
   </li>
 {/snippet}
 
-<svelte:head><title>{sm.title()} · {m.title()} · {ws} · {frame.productName()}</title></svelte:head>
+<svelte:head><title>{sm.title()} · {m.title()} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 <div class="k-page">
   <PageHead
     title={sm.title()}

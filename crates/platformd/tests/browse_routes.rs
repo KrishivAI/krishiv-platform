@@ -711,6 +711,22 @@ async fn a_metric_views_definition_takes_read_and_names_only_the_sources_the_cal
     );
     assert!(!read.to_string().contains(&hidden.to_string()), "{read}");
 
+    // A rename keeps the id and the definition.
+    let path = format!("objects/{metric}:rename");
+    let (status, _, body) = w
+        .write(
+            w.boss,
+            "POST",
+            &path,
+            None,
+            Some(&json!({"name": "revenue"})),
+        )
+        .await?;
+    assert_eq!(status, 200, "{body}");
+    let renamed = w.ok(w.boss, &format!("objects/{metric}")).await?;
+    assert_eq!(renamed["full_name"], "main.sales.revenue");
+    assert_eq!(renamed["details"], full["details"]);
+
     // The object's deletion takes the row with it.
     w.run(
         "DELETE FROM objects WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
@@ -1991,6 +2007,65 @@ async fn a_schema_is_created_with_the_create_right_and_a_taken_name_is_a_conflic
             "schema.create allowed",
             "schema.create denied",
             "schema.created 1"
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_volume_is_created_with_the_create_right_and_a_taken_name_is_a_conflict() -> TestResult {
+    let w = world().await?;
+    w.enter().await?;
+    let path = format!("schemas/{}/volumes", w.schema);
+    let body = json!({"name": "Raw", "comment": "landing", "versions": true});
+    assert_eq!(
+        w.write(w.reader, "POST", &path, None, Some(&body)).await?.0,
+        403
+    );
+    w.grant_create(w.reader, "volume", "schema", w.schema)
+        .await?;
+    let (status, _, made) = w.write(w.reader, "POST", &path, None, Some(&body)).await?;
+    assert_eq!(status, 201, "{made}");
+    assert_eq!(
+        (&made["kind"], &made["full_name"], &made["comment"]),
+        (
+            &json!("volume"),
+            &json!("main.sales.Raw"),
+            &json!("landing")
+        )
+    );
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let (kind, location, versions): (String, String, bool) =
+        sqlx::query_as("SELECT kind, location, versions FROM volumes")
+            .fetch_one(&mut *tx)
+            .await?;
+    tx.rollback().await?;
+    assert_eq!((kind.as_str(), versions), ("managed", true));
+    let prefix = format!("o/{}/w/{}/c/{}/v/", w.org, w.ws, w.catalog);
+    assert!(
+        location.starts_with(&prefix) && location.ends_with('/'),
+        "{location}"
+    );
+    let again = w
+        .write(w.reader, "POST", &path, None, Some(&json!({"name": "raw"})))
+        .await?;
+    assert_eq!(again.0, 409, "{}", again.2);
+    let bad = w
+        .write(
+            w.boss,
+            "POST",
+            &path,
+            None,
+            Some(&json!({"name": "x".repeat(300)})),
+        )
+        .await?;
+    assert_eq!(bad.0, 400, "{}", bad.2);
+    assert_eq!(
+        w.traces().await?,
+        [
+            "object.create allowed",
+            "object.create denied",
+            "object.created 1"
         ]
     );
     Ok(())

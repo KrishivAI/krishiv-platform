@@ -3,15 +3,20 @@
 // The Jobs pages' reads: the job list a page at a time.
 import { api, body, ifMatch } from "#lib/api/client.ts";
 import { jobKeys } from "#lib/jobs/keys.ts";
-import type { Attempt, Job, JobFire, JobVersion, Run } from "./model.ts";
+import type { LogOf } from "./log.ts";
+import type { Attempt, Job, JobFilters, JobFire, JobVersion, Run } from "./model.ts";
 
 const PAGE_SIZE = 50;
 
 export type JobPage = { items: Job[]; next_page_token?: string | null };
 
-/** The job list, or only the failing jobs (`failing=`: the last run failed or timed out), a page at a time. */
-export const jobsQuery = (ws: string, failing: boolean) => ({
-  queryKey: [...jobKeys.jobs(ws), { failing }] as const,
+/** The job list, a page at a time: names that start with `q`, only the failing jobs (the last run failed or timed out),
+ *  or only the jobs set to run on exactly `compute`. */
+export const jobsQuery = (
+  ws: string,
+  { q, failing, compute }: JobFilters = { q: "", failing: false, compute: "" },
+) => ({
+  queryKey: [...jobKeys.jobs(ws), { q, failing, compute }] as const,
   queryFn: async ({ pageParam }: { pageParam: string | undefined }): Promise<JobPage> =>
     body(
       await api.GET("/api/v1/w/{ws}/jobs", {
@@ -19,7 +24,9 @@ export const jobsQuery = (ws: string, failing: boolean) => ({
           path: { ws },
           query: {
             page_size: PAGE_SIZE,
+            ...(q ? { q } : {}),
             ...(failing ? { failing: true } : {}),
+            ...(compute ? { compute } : {}),
             ...(pageParam ? { page_token: pageParam } : {}),
           },
         },
@@ -94,6 +101,24 @@ export const runTasksQuery = (ws: string, run: string) => ({
   },
 });
 
+/** What an attempt of a SQL task kept of its last result. The columns and rows come only with `rows`, and only to the
+ *  principal the attempt ran as. Each such read is audited, and the answer for an ended attempt does not change, so it
+ *  is read once. */
+export const taskOutputQuery = (of: LogOf, rows: boolean) => ({
+  queryKey: jobKeys.taskOutput(of.ws, of.run, { task: of.task, pass: of.pass, attempt: of.attempt, rows }),
+  queryFn: async () =>
+    body(
+      await api.GET("/api/v1/w/{ws}/runs/{run}/tasks/{task_key}/output", {
+        params: {
+          path: { ws: of.ws, run: of.run, task_key: of.task },
+          query: { pass: String(of.pass), attempt: String(of.attempt), ...(rows ? {} : { rows: "false" }) },
+        },
+      }),
+    ),
+  retry: false,
+  staleTime: Infinity,
+});
+
 /** The farthest the server lists fires ahead (`KRISHIV_JOB_FIRES_RANGE_INVALID` past it). */
 export const FIRES_DAYS = 31;
 
@@ -120,20 +145,6 @@ export const jobFiresQuery = (ws: string, job?: string) => ({
     );
     return { fires: page.items, complete: !page.next_page_token };
   },
-  staleTime: 60_000,
-});
-
-/** The next five fires of a schedule not saved yet, from the server's own cron evaluator. */
-export const firePreviewQuery = (ws: string, expression: string, zone: string) => ({
-  queryKey: jobKeys.firePreview(ws, expression, zone),
-  queryFn: async () =>
-    body(
-      await api.GET("/api/v1/w/{ws}/jobs/fires/preview", {
-        params: { path: { ws }, query: { expression, time_zone: zone, count: 5 } },
-      }),
-    ),
-  enabled: expression.trim() !== "",
-  retry: false,
   staleTime: 60_000,
 });
 

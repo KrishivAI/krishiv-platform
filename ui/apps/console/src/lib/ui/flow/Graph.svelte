@@ -70,12 +70,14 @@
 {/snippet}
 
 {#snippet card(node: GraphNode)}
-  {#if node.state}<StateMark state={node.state} />{/if}
   <span class="fl-words">
-    <span class="fl-title" title={node.title}>{node.title}</span>
-    {#if node.state || node.under}
-      <span class="fl-under">{[node.state?.word, node.under].filter(Boolean).join(" · ")}</span>
-    {/if}
+    <span class="fl-top">
+      {#if node.state}<StateMark state={node.state} />{/if}
+      <span class="fl-title" title={node.title}>{node.title}</span>
+    </span>
+    <!-- A line each: the two words together are wider than a card. -->
+    {#if node.state}<span class="fl-under">{node.state.word}</span>{/if}
+    {#if node.under}<span class="fl-under">{node.under}</span>{/if}
   </span>
 {/snippet}
 
@@ -230,20 +232,26 @@
   }
   .fl-words {
     display: grid;
+    width: 100%;
     min-width: 0;
   }
-  .fl-title,
-  .fl-under {
+  .fl-top {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+  .fl-title {
     overflow: hidden;
+    font-weight: 600;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .fl-title {
-    font-weight: 600;
-  }
+  /* A card has room for the title and two of these lines. */
   .fl-under {
     color: var(--text-2);
     font-size: 13px;
+    line-height: 16px;
   }
   .fl-table {
     display: none;

@@ -230,6 +230,7 @@ impl Fixture {
             final_batch: false,
             read_through: None,
             lost: None,
+            buffer_full: false,
         };
         let member = Member {
             org_id: self.org,
@@ -1436,6 +1437,13 @@ async fn without_an_open_hour_a_record_waits_for_one() -> TestResult {
     .await?;
     let expected = (other.to_string(), "ad hoc".to_owned(), "S".to_owned());
     assert_eq!(place, [expected]);
+    // The pair also names the compute of the hour it corrects.
+    let corrected: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT corrects_compute_id FROM usage_hours WHERE corrects_hour_start IS NOT NULL",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    assert_eq!(corrected, [f.due(old).compute.to_string()]);
     Ok(())
 }
 

@@ -148,6 +148,7 @@ fn batch(first: u64, lines: &[String], final_batch: bool) -> IngestBatch {
         final_batch,
         read_through: None,
         lost: None,
+        buffer_full: false,
     }
 }
 
@@ -326,6 +327,24 @@ async fn an_ended_row_takes_only_a_later_end() -> TestResult {
     let row = live(&mut admin).await?.ok_or("no live row")?;
     assert_eq!(row.try_get::<Option<String>, _>("ended_at")?, Some(want));
     assert_eq!(row.try_get::<i64, _>("seq")?, 6);
+    admin.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_engine_cannot_say_that_a_budget_stopped_a_query() -> TestResult {
+    let f = fixture().await?;
+    let t = f.now_ms;
+    let end = cancelled(3, t).replace(r#""reason":"user""#, r#""reason":"budget""#);
+    assert!(end.contains("budget"), "{end}");
+    post(&f, 1, &[submitted(1, t - 3000), started(2, t - 2000), end]).await?;
+    let mut admin = f.db.connect_admin().await?;
+    let rows = history(&mut admin).await?;
+    let [h] = rows.as_slice() else {
+        return Err(format!("one row, not {}", rows.len()).into());
+    };
+    assert_eq!(h.try_get::<String, _>("state")?, "cancelled");
+    assert_eq!(h.try_get::<Option<String>, _>("cancel_reason")?, None);
     admin.close().await?;
     Ok(())
 }
@@ -1398,6 +1417,7 @@ fn empty(generation: u64, line: u64, read_through: Option<i64>, lost: Option<u64
             generation,
             segments: 1,
         }),
+        buffer_full: false,
     }
 }
 
@@ -2138,5 +2158,53 @@ async fn a_worker_id_that_is_too_long_is_not_kept() -> TestResult {
     let mut admin = f.db.connect_admin().await?;
     assert_eq!(samples(&mut admin).await?.len(), 1);
     assert!(partial(&mut admin).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_full_collector_buffer_is_kept_on_the_member_until_it_drains() -> TestResult {
+    let mut f = fixture().await?;
+    let (compute, member) = (Uuid::new_v4(), Uuid::new_v4());
+    let mut admin = f.db.connect_admin().await?;
+    sqlx::query(
+        "INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, \
+         backend, spark_version, owner_principal, created_by) \
+         VALUES ($1, $2, $3, 'etl', 'etl', 'abcdefghijklmnopqrstuvwxyz', 'shared', 'small', 'sql', 'local', '4.1', \
+         $4, $4)",
+    )
+    .bind(f.member.org_id)
+    .bind(f.member.workspace_id)
+    .bind(compute)
+    .bind(Uuid::new_v4())
+    .execute(&mut admin)
+    .await?;
+    sqlx::query(
+        "INSERT INTO compute_members (org_id, workspace_id, id, compute_id, size, state, start_cause, accepts_new) \
+         VALUES ($1, $2, $3, $4, 'small', 'running', 'start', true)",
+    )
+    .bind(f.member.org_id)
+    .bind(f.member.workspace_id)
+    .bind(member)
+    .bind(compute)
+    .execute(&mut admin)
+    .await?;
+    f.member.compute_id = compute.to_string();
+    f.member.member_id = member.to_string();
+
+    for (first, full) in [(1, true), (2, false)] {
+        let line = submitted(first, f.now_ms).replace(
+            r#""compute_id":"c1""#,
+            &format!(r#""compute_id":"{compute}""#),
+        );
+        let mut b = batch(first, &[line], false);
+        b.buffer_full = full;
+        ingest(&f.db.store, &f.member, b, f.window).await?;
+        let kept: bool =
+            sqlx::query_scalar("SELECT records_buffer_full FROM compute_members WHERE id = $1")
+                .bind(member)
+                .fetch_one(&mut admin)
+                .await?;
+        assert_eq!(kept, full);
+    }
     Ok(())
 }

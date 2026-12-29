@@ -22,6 +22,7 @@ mod id;
 pub mod log;
 mod money;
 pub mod names;
+pub mod opaque;
 mod page;
 mod parameter;
 mod principal;
@@ -39,14 +40,16 @@ pub use error::{
     ApiError, ErrorBody, ErrorCode, ErrorDetails, ErrorEnvelope, FieldProblem, Hidden, HiddenObject,
 };
 pub use id::{
-    AgentCredentialId, AlertId, BackfillId, BackupId, BranchId, BudgetId, CatalogId, ComputeId,
-    ComputePolicyId, ConnectionId, ContextItemId, CredentialId, DashboardId, ExternalLocationId,
-    FileId, FileWriteHandleId, GrantId, ID_ALPHABET, ID_BODY_CLASS, ID_BODY_LEN, ID_KINDS, IdError,
-    IdKind, JobId, KernelId, McpClientId, NotebookSessionId, OidcProviderId, OperationId, OrgId,
-    PersonId, PipelineId, PipelineUpdateId, PipelineVersionId, PlatformId, ProjectDeploymentId,
-    ProjectPlanId, ProposalId, RunId, SandboxId, SavedQueryId, ServicePrincipalId, SessionId,
-    StatementId, StorageCredentialId, TableId, TagAssignmentId, TagId, TagPolicyId, TeamId,
-    TokenId, TriggerId, TrustRuleId, VolumeId, WebhookId, WorkspaceId, has_id_form,
+    AccessRequestId, AgentCredentialId, AlertId, BackfillId, BackupId, BranchId, BudgetId,
+    CatalogId, CdcSlotId, ComputeId, ComputePolicyId, ConnectionId, ContextItemId, CredentialId,
+    DashboardId, ExternalLocationId, FileId, FileWriteHandleId, GitCopyId, GitOperationId, GrantId,
+    ID_ALPHABET, ID_BODY_CLASS, ID_BODY_LEN, ID_KINDS, IdError, IdKind, JobId, KernelId,
+    McpClientId, NotebookSessionId, NoticeId, OidcProviderId, OperationId, OrgId, PersonId,
+    PipelineId, PipelineUpdateId, PipelineVersionId, PlatformId, ProjectDeploymentId,
+    ProjectPlanId, ProposalId, ReportTokenId, ResultShareId, RunId, SandboxId, SavedQueryId,
+    ServicePrincipalId, SessionId, StatementId, StorageCredentialId, TableId, TagAssignmentId,
+    TagId, TagPolicyId, TeamId, TokenId, TriggerId, TrustRuleId, VolumeId, WebhookId, WorkspaceId,
+    has_id_form,
 };
 pub use money::{
     CREDIT_MS_MILLI_PER_CREDIT, CREDIT_MS_MILLI_PER_MICRO_CREDIT, Cents, CreditMsMilli, Currency,

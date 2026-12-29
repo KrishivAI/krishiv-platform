@@ -17,7 +17,8 @@
   import { ended, endText } from "./ends.ts";
   import GrantDialog from "./GrantDialog.svelte";
   import { type Change, changeBody, directRow, type Ending, writeGrant } from "./grants.ts";
-  import { type Grant, type ObjectGrants, membersQuery } from "./model.ts";
+  import { membersQuery } from "./members.ts";
+  import type { Grant, ObjectGrants } from "./model.ts";
   import { nameOf } from "./name.ts";
   import { grantsQuery, objectWord, parentRef, sourceWord, verbWord, warningText } from "./objects.ts";
 
@@ -142,6 +143,7 @@
 {/if}
 {#if revoke.isError && revoke.variables}
   <ErrorState
+    heading={2}
     error={revoke.error}
     title={m.revokeFailed({
       verb: verbWord(revoke.variables.verb, revoke.variables.kind),
@@ -152,6 +154,7 @@
 {/if}
 {#if setEnd.isError && setEnd.variables}
   <ErrorState
+    heading={2}
     error={setEnd.error}
     title={m.endFailed({
       verb: verbWord(setEnd.variables.verb, setEnd.variables.kind),
@@ -168,7 +171,7 @@
     <Icon name="warn" />{m.grantNotFound({ object: objectWord(object) })}
   </div>
 {:else if grants.isError}
-  <ErrorState read error={grants.error} onRetry={() => grants.refetch()} />
+  <ErrorState heading={2} read error={grants.error} onRetry={() => grants.refetch()} />
 {:else}
   {#if grants.data.owner}<p>{m.owner({ name: nameOf(grants.data.owner) })}</p>{/if}
   {#each grants.data.warnings as w (`${w.code} ${w.grantee.id}`)}
@@ -179,7 +182,7 @@
         {warningText(w, object)}
         {#if parent && manage && members.data?.some((mb) => mb.id === w.grantee.id)}
           <button class="k-btn k-btn--sm" onclick={() => askGive(parent, w.grantee.id, "USE")}>
-            {m.giveThis({ verb: "USE", object: objectWord(parent) })}
+            {m.giveThis({ verb: verbWord("USE"), object: objectWord(parent) })}
           </button>
         {/if}
       </div>

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// The Grants tab of an object's page.
-import { expect, test } from "@playwright/test";
+// The single permissions of an object, on its Access tab.
+import { expect, test, type Page } from "@playwright/test";
 import { GRANTS, NOW, stubApi, WS_MEMBERS, type Overrides } from "./stubs";
 import { open, tab, ORDER_PAGE, LOOKUP, lookupOf } from "./catalog-page";
 
@@ -17,19 +17,23 @@ test.describe("Catalog explorer and object pages", () => {
   const sentAt = (stubs: Awaited<ReturnType<typeof open>>, method: string, path: string) =>
     stubs.sent.filter((s) => s.method === method && s.path === path);
 
+  /** Opens the list of the single permissions, which is closed at first. */
+  const single = (page: Page) => page.getByText("Permissions one by one").click();
+
   test("Grants: who holds which verb and where it comes from; a viewer sees no Grants actions", async ({ page }) => {
     const stubs = await open(page, `${ORDER_PAGE}?tab=grants`, { ...LOOKUP, [`GET ${GRANTS_API}`]: { json: GRANTS } });
+    await single(page);
     const rows = page.getByRole("region", { name: "Grants on table tbl_order" }).getByRole("row");
     await expect(rows).toHaveCount(4);
     await expect(rows.nth(1).getByRole("cell")).toHaveText([
       "data-eng",
-      "WRITE",
+      "write",
       "This object",
       /Dec 31, 2026, 5:00\sPM/,
     ]);
     await expect(rows.nth(2).getByRole("cell")).toHaveText([
       "analytics",
-      "READ",
+      "read",
       "Inherited from schema main.ops",
       "No end",
     ]);
@@ -45,7 +49,7 @@ test.describe("Catalog explorer and object pages", () => {
       { verb: "MANAGE", object: "table/tbl_order" },
       { verb: "READ", object: "table/tbl_order" },
     ]);
-    await expect(tab(page, "Permissions")).toHaveAttribute("aria-current", "page");
+    await expect(tab(page, "Access")).toHaveAttribute("aria-current", "page");
   });
 
   test("Grants: a MANAGE question that fails reads as no; the rows still show", async ({ page }) => {
@@ -54,32 +58,38 @@ test.describe("Catalog explorer and object pages", () => {
       [`GET ${GRANTS_API}`]: { json: GRANTS },
       [`POST ${EXPLAIN_API}`]: { status: 500, json: { error: { code: "internal", message: "x", support_id: "s" } } },
     });
+    const warning = page.getByRole("alert");
+    await expect(warning).toContainText("Whether you can change the access is not known");
+    await expect(warning.getByRole("button", { name: "Check again" })).toBeVisible();
+    await expect(page.getByRole("list", { name: "People with access" })).toContainText("data-eng");
+    await single(page);
     await expect(page.getByRole("region", { name: "Grants on table tbl_order" }).getByRole("row")).toHaveCount(4);
     await expect(page.getByRole("button", { name: /Remove|Give access|Change end/ })).toHaveCount(0);
   });
 
   test("Grants: grant READ to a team, then remove a direct grant after asking", async ({ page }) => {
     const stubs = await open(page, ORDER_PAGE, { ...LOOKUP, ...MANAGER, [`GET ${GRANTS_API}`]: { json: GRANTS } });
-    await tab(page, "Permissions").click();
+    await tab(page, "Access").click();
     await expect(page).toHaveURL(/\?tab=grants$/);
+    await single(page);
     await page.getByRole("button", { name: "Give access" }).click();
     const dialog = page.getByRole("dialog", { name: "Give access to table tbl_order" });
     await dialog.getByRole("combobox", { name: "Grant to" }).selectOption(memberId("analytics"));
     await dialog.getByRole("combobox", { name: "Verb" }).selectOption("READ");
     await dialog.getByRole("button", { name: "Give access" }).click();
-    await expect(page.getByRole("status").getByText("Granted READ to analytics.")).toBeVisible();
+    await expect(page.getByRole("status").getByText("Granted read to analytics.")).toBeVisible();
     expect(sentAt(stubs, "POST", GRANTS_API).map((s) => s.request.postDataJSON())).toEqual([
       { object: "table/tbl_order", grantee: memberId("analytics"), verbs: ["READ"] },
     ]);
 
-    await page.getByRole("button", { name: "Remove WRITE from data-eng" }).click();
+    await page.getByRole("button", { name: "Remove write from data-eng" }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
-    await expect(page.getByRole("status").getByText("Removed WRITE from data-eng.")).toBeVisible();
+    await expect(page.getByRole("status").getByText("Removed write from data-eng.")).toBeVisible();
     expect(sentAt(stubs, "DELETE", GRANTS_API).map((s) => s.request.postDataJSON())).toEqual([
       { object: "table/tbl_order", grantee: memberId("data-eng"), verbs: ["WRITE"] },
     ]);
     // Inherited and role rows are not removed here.
-    await expect(page.getByRole("button", { name: /^Remove (READ|MANAGE)/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^Remove (read|manage)/ })).toHaveCount(0);
   });
 
   test("a time-bound grant: the Grants tab shows its end and drops it after", async ({ page }) => {
@@ -94,8 +104,9 @@ test.describe("Catalog explorer and object pages", () => {
     const stubs = await stubApi(page, overrides);
     await page.goto(`${ORDER_PAGE}?tab=grants`);
     await stubs.settled();
+    await single(page);
     const rows = page.getByRole("region", { name: "Grants on table tbl_order" }).getByRole("row");
-    const change = page.getByRole("button", { name: "Change end of WRITE for data-eng" });
+    const change = page.getByRole("button", { name: "Change end of write for data-eng" });
     await expect(rows.nth(1).getByRole("cell").nth(3)).toHaveText(/^Nov 28, 2026, 5:46\sPM\s*Change end$/);
     await expect(change).toBeVisible();
 
@@ -116,7 +127,8 @@ test.describe("Catalog explorer and object pages", () => {
       ...lookupOf("sch_sales", "schema", "main.sales"),
       [`GET ${GRANTS_API}`]: { json: { items: [], warnings: [] } },
     });
-    await expect(tab(page, "Permissions")).toHaveAttribute("aria-current", "page");
+    await expect(tab(page, "Access")).toHaveAttribute("aria-current", "page");
+    await single(page);
     await expect(page.getByText("No grants to show on this object.")).toBeVisible();
     const grants = sentAt(stubs, "GET", GRANTS_API);
     expect(grants.map((s) => new URL(s.request.url()).searchParams.get("object"))).toEqual(["schema/sch_sales"]);

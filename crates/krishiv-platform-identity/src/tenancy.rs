@@ -46,6 +46,47 @@ pub struct OrgQuotaValues {
     pub compute_vcpus: Option<i64>,
 }
 
+/// One holder's quota in a workspace, or the workspace's default.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct WorkspaceQuota {
+    /// The quota: `personal_storage`, the bytes of the holder's personal schemas.
+    pub quota: String,
+    /// A principal's id (`usr_` or `sp_`), or `default`.
+    pub holder: String,
+    /// `person`, `service` or `agent`; null for the default.
+    #[schema(required, nullable)]
+    pub holder_kind: Option<String>,
+    /// The limit that applies; null is no limit.
+    #[schema(required, nullable)]
+    pub limit: Option<i64>,
+    /// `bytes`.
+    pub unit: String,
+    /// What the holder uses now; null for the default.
+    #[schema(required, nullable)]
+    pub in_use: Option<i64>,
+    /// `ok`, `warned` (80% of the limit or more) or `exceeded`; null for the default.
+    #[schema(required, nullable)]
+    pub state: Option<String>,
+    /// Raised by every change of the holder's own limit, `0` while it has none; the `ETag`.
+    pub version: i64,
+}
+
+/// The quotas of a workspace that the caller sees.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct WorkspaceQuotas {
+    /// The default first, then the holders by id.
+    pub quotas: Vec<WorkspaceQuota>,
+}
+
+/// The body that sets a holder's limit, or the default.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkspaceQuotaValue {
+    /// The limit in the quota's unit; `null` is no limit.
+    #[schema(required, nullable, minimum = 0)]
+    pub limit: Option<i64>,
+}
+
 /// A workspace's state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -307,8 +348,40 @@ pub static SETTING_PUT: RouteEntry = RouteEntry::new(
     answers: &[Answer::json(200, "The setting.", schema::<Setting>)],
 });
 
+/// `GET /api/v1/w/{ws}/quotas`.
+pub static WORKSPACE_QUOTAS: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/quotas",
+    WS_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(3)
+.versioned(VERSIONED)
+.doc(Doc {
+    operation_id: "list_workspace_quotas",
+    summary: "The default quota and the caller's own; every holder's for an admin.",
+    request: None,
+    answers: &[Answer::json(200, "The quotas.", schema::<WorkspaceQuotas>)],
+});
+
+/// `PUT /api/v1/w/{ws}/quotas/{quota}/{holder}`.
+pub static WORKSPACE_QUOTA_PUT: RouteEntry = RouteEntry::new(
+    Method::Put,
+    "/api/v1/w/{ws}/quotas/{quota}/{holder}",
+    WS_ADMIN,
+    Audit::Action("quota.set"),
+)
+.phase(3)
+.versioned(VERSIONED)
+.doc(Doc {
+    operation_id: "set_workspace_quota",
+    summary: "Sets a holder's limit, or with the holder `default` the workspace's default.",
+    request: Some(schema::<WorkspaceQuotaValue>),
+    answers: &[Answer::json(200, "The quota.", schema::<WorkspaceQuota>)],
+});
+
 /// The tenancy entries.
-pub(crate) fn entries() -> [&'static RouteEntry; 13] {
+pub(crate) fn entries() -> [&'static RouteEntry; 15] {
     [
         &ORG,
         &ORG_UPDATE,
@@ -323,6 +396,8 @@ pub(crate) fn entries() -> [&'static RouteEntry; 13] {
         &WORKSPACE_RETRY,
         &SETTING,
         &SETTING_PUT,
+        &WORKSPACE_QUOTAS,
+        &WORKSPACE_QUOTA_PUT,
     ]
 }
 

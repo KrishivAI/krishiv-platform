@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The pictures of the catalog pages: see `page-pictures.ts`.
-import { CONNECTION_SESSIONS_SERVED, FOREIGN_CATALOGS_SERVED, TABLE_LOADS_SERVED } from "../src/lib/catalog/served";
+import {
+  CONNECTION_SESSIONS_SERVED,
+  FOREIGN_CATALOGS_SERVED,
+  LINEAGE_SERVED,
+  TABLE_LOADS_SERVED,
+} from "../src/lib/catalog/served";
 import {
   CAPABILITIES,
   DROPPED_PAGE,
   EXTERNAL,
+  GRANTS,
   lookedUp,
   SCHEMA_PAGE,
   NOW,
@@ -15,6 +21,7 @@ import {
 import { TABLE_HEALTH } from "./table-health";
 import { TABLE_HISTORY } from "./table-history";
 import { pagePictures } from "./page-pictures";
+import { LINEAGE_PATH, lineagePage } from "./stubs-lineage";
 
 // A person who may create connections, in a workspace that has none.
 const MAY_CONNECT = {
@@ -22,6 +29,11 @@ const MAY_CONNECT = {
     json: { ...CAPABILITIES, verbs: { ...CAPABILITIES.verbs, connection: ["CREATE"] } },
   },
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/connections": { json: { items: [] } },
+};
+
+const GRANTED = { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants": { json: GRANTS } };
+const MANAGED = {
+  "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access:explain": { json: { allowed: true, chain: [] } },
 };
 
 pagePictures([
@@ -56,6 +68,23 @@ pagePictures([
     at: NOW,
     part: "table[aria-labelledby=h-reasons]",
     overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...TABLE_HEALTH },
+  },
+  // The Access tab: for a reader, and for whoever manages the object.
+  {
+    name: "catalog-table-access",
+    path: "/w/acme/catalog/main/sales/order?tab=grants",
+    ready: "order",
+    at: NOW,
+    part: ".al-people[aria-labelledby$='-p']",
+    overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...GRANTED },
+  },
+  {
+    name: "catalog-table-access-manage",
+    path: "/w/acme/catalog/main/sales/order?tab=grants",
+    ready: "order",
+    at: NOW,
+    part: ".sh-people:not([aria-labelledby])",
+    overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...GRANTED, ...MANAGED },
   },
   {
     name: "catalog-metric-view",
@@ -115,6 +144,9 @@ pagePictures([
     part: CONNECTION_SESSIONS_SERVED ? "table" : "h1",
     overrides: EXTERNAL,
   },
+  ...(LINEAGE_SERVED
+    ? [{ name: "catalog-lineage", path: LINEAGE_PATH, ready: "order", at: NOW, overrides: lineagePage() }]
+    : []),
   {
     name: "catalog-connection-edit",
     path: "/w/acme/catalog/__connections/con_crm/edit",

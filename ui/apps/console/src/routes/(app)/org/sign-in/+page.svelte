@@ -4,8 +4,10 @@
      section 6, section 6a): the identity providers, how people sign in, how long a session may be idle and the longest token
      lifetime. One Save sends what changed, each setting its own `PUT` with `If-Match`; a `412` names the other admin's
      value beside the field and keeps what was typed; a way to sign in that would lock an organization admin out is
-     refused by the server and said. What a way asks of the admins is shown when it is chosen. Not shown, as phase 1 has no route for them: the session's longest life, scopes
-     people may give a token, two-step rules of their own, and joining by domain. -->
+     refused by the server and said. What a way asks of the admins is shown when it is chosen. Which second steps
+     people may use shows only while the way is a password and a second step, the only one it applies to. Not shown,
+     as phase 1 has no route for them: the session's longest life, scopes people may give a token, and joining by
+     domain. -->
 <script lang="ts">
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { tick } from "svelte";
@@ -21,13 +23,17 @@
     idleWord,
     methodWord,
     parse,
+    SECOND_STEPS,
     SETTING_FIELDS,
     SETTING_KEYS,
     type SettingField,
     settingsQuery,
+    stepsOf,
+    stepsText,
+    stepWord,
     textOf,
   } from "#lib/signin/model.ts";
-  import Providers from "#lib/signin/Providers.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -77,6 +83,12 @@
       ? [...METHODS]
       : [...METHODS, base("methods")],
   );
+  /** The second steps apply to this way only; under another one they are neither shown nor saved. */
+  const TWO_STEPS = "password_and_second_step";
+  const steps = $derived([
+    ...SECOND_STEPS,
+    ...stepsOf(base("steps")).filter((s) => !(SECOND_STEPS as readonly string[]).includes(s)),
+  ]);
   /** What a way that is chosen and not yet saved asks of the organization admins. */
   const asks = $derived.by(() => {
     if (!changed.includes("methods")) return undefined;
@@ -90,6 +102,16 @@
     delete problems[f];
     done = "";
   }
+  function choose(method: string) {
+    type("methods", method);
+    if (method === TWO_STEPS) return;
+    delete edits.steps;
+    delete problems.steps;
+  }
+  function setStep(step: string, on: boolean) {
+    const others = stepsOf(shown("steps")).filter((s) => s !== step);
+    type("steps", stepsText(on ? [...others, step] : others));
+  }
   async function discard() {
     const first = changed[0];
     edits = {};
@@ -98,12 +120,14 @@
     done = "";
     await tick(); // the save bar is gone: focus goes to the first setting that was changed
     if (first === "methods") document.querySelector<HTMLElement>(`input[name="${id}-methods"]:checked`)?.focus();
+    else if (first === "steps") document.querySelector<HTMLElement>(`input[name="${id}-steps"]`)?.focus();
     else if (first) document.getElementById(`${id}-${first}`)?.focus();
   }
 
   /** A setting's value in words. */
   function said(f: SettingField, value: string): string {
     if (f === "methods") return methodWord(value);
+    if (f === "steps") return stepsOf(value).map(stepWord).join(", ");
     return f === "idle" ? idleWord(Number(value)) : value;
   }
 
@@ -194,6 +218,9 @@
     }
     refusedIn = form;
   }
+
+  // The providers and their dialogs load beside the page's own code: with them the page would weigh too much.
+  const providers = () => import("#lib/signin/Providers.svelte");
 </script>
 
 <svelte:head><title>{m.title()} · {frame.areaOrganization()} · {frame.productName()}</title></svelte:head>
@@ -208,10 +235,14 @@
     <ErrorState read error={settings.error} onRetry={() => settings.refetch()} />
   {:else}
     <div class="si-page stack">
-      <Providers />
+      <Lazy load={providers} loading={Loading}>
+        {#snippet children(Providers)}
+          <Providers />
+        {/snippet}
+      </Lazy>
       <form class="stack" aria-label={m.formLabel()} novalidate onsubmit={submit}>
         {#if general}<div class="k-callout k-callout--err" role="alert"><Icon name="warn" />{general}</div>{/if}
-        <fieldset class="stack" disabled={save.isPending}>
+        <fieldset class="k-flow" disabled={save.isPending}>
           <section class="k-panel" aria-labelledby="{id}-m">
             <div class="k-panel-head">
               <h2 id="{id}-m">{m.methods()}</h2>
@@ -231,7 +262,7 @@
                     name="{id}-methods"
                     value={method}
                     checked={shown("methods") === method}
-                    onchange={() => type("methods", method)}
+                    onchange={() => choose(method)}
                   />
                   {methodWord(method)}
                 </label>
@@ -242,6 +273,33 @@
                 <div class="k-callout k-callout--warn" role="status"><Icon name="warn" />{asks}</div>
               {/if}
             </div>
+            {#if shown("methods") === TWO_STEPS}
+              <div
+                class="k-panel-body si-methods si-steps"
+                role="group"
+                aria-labelledby="{id}-s"
+                aria-describedby="{id}-steps-h{problems.steps ? ` ${id}-steps-e` : ''}"
+              >
+                <h3 id="{id}-s">{m.steps()}</h3>
+                <p class="help" id="{id}-steps-h">{m.stepsHelp()}</p>
+                {#each steps as step (step)}
+                  <label class="k-check">
+                    <input
+                      type="checkbox"
+                      name="{id}-steps"
+                      value={step}
+                      checked={stepsOf(shown("steps")).includes(step)}
+                      aria-invalid={problems.steps ? "true" : undefined}
+                      onchange={(e) => setStep(step, e.currentTarget.checked)}
+                    />
+                    {stepWord(step)}
+                  </label>
+                {/each}
+                {#if problems.steps}
+                  <p class="k-field-msg" id="{id}-steps-e">{problems.steps}</p>
+                {/if}
+              </div>
+            {/if}
           </section>
           <section class="k-panel" aria-labelledby="{id}-l">
             <div class="k-panel-head"><h2 id="{id}-l">{m.limits()}</h2></div>

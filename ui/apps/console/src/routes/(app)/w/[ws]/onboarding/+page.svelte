@@ -14,6 +14,7 @@
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, ApiError } from "#lib/api/client.ts";
   import { getLive } from "#lib/api/live.svelte.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/onboarding.ts";
   import * as st from "#lib/i18n/gen/states.ts";
@@ -178,7 +179,7 @@
   </MoreMenu>
 {/snippet}
 
-<svelte:head><title>{m.title()} · {ws} · {frame.productName()}</title></svelte:head>
+<svelte:head><title>{m.title()} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 <div class="k-page">
   <PageHead
     title={m.title()}
@@ -338,11 +339,11 @@
     margin-left: auto;
   }
   .ob-intro {
-    max-width: 72ch;
+    max-width: var(--w-text);
   }
   .ob-done {
     margin-top: 16px;
-    max-width: 88ch;
+    max-width: var(--w-form);
   }
   .ob-count {
     margin-top: 16px;
@@ -352,10 +353,10 @@
     margin: 24px 0;
     padding: 0;
     display: grid;
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 34rem), 1fr));
+    align-items: start;
     gap: 16px;
     counter-reset: ob;
-    max-width: 88ch;
   }
   .ob-steps > li {
     counter-increment: ob;

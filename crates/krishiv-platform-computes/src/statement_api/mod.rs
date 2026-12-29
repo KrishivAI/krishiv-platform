@@ -36,6 +36,7 @@
 //! **Not here yet** (later slices of HQ1-1): Arrow IPC pages (and [`ConnectEngine`]'s `page`), `download`, `:estimate`, `:complete`, the `statement.state` event.
 //! `platformd` mounts these routes once its [`StatementAccess`] exists over the decision function (ID1-6).
 
+mod budget_stop;
 mod connect;
 mod cursor;
 mod definite;
@@ -78,11 +79,12 @@ use krishiv_platform_types::{ApiError, ErrorCode, PlatformId, StatementId, Works
 use serde_json::Value;
 use uuid::Uuid;
 
+pub use budget_stop::BudgetStops;
 pub use connect::{ConnectEngine, KEEP_EVERY, PAGE_RESPONSE_BUDGET, PAGE_WAIT, POLL, TlsSource};
 pub use engine::{
-    ActAs, CANCEL_CALL, CONSOLE_PAGE, CancelAnswer, Column, EngineFailure, NoAnswer, PAGE_CALL,
-    Page, PageLimits, PageRead, Progress, RELEASE_CALL, SUBMIT_CALL, StatementEngine,
-    StatementSigner, Submission, Submitted, Target,
+    ActAs, AgentQuery, CANCEL_CALL, CONSOLE_PAGE, CancelAnswer, Column, EngineFailure, NoAnswer,
+    PAGE_CALL, Page, PageLimits, PageRead, Progress, Queried, RELEASE_CALL, SUBMIT_CALL,
+    StatementEngine, StatementSigner, Submission, Submitted, Target,
 };
 pub use housekeeping::EngineReattach;
 pub use load::{
@@ -90,7 +92,9 @@ pub use load::{
 };
 pub use mcp::{McpRefused, McpRows, McpStatement, ReadFor, run_read_only};
 pub use one_query::is_one_query;
-pub use read::{CANCELLED, NOT_FINISHED, PAGE_GONE, TYPE_NOT_SHOWN, load_page};
+pub use read::{
+    CANCELLED, NOT_FINISHED, PAGE_GONE, TYPE_NOT_SHOWN, load_page, share_page, share_source,
+};
 #[cfg(feature = "bench")]
 #[doc(hidden)]
 pub use rows::convert_all;
@@ -104,7 +108,7 @@ pub use starts::KRISHIV_COMPUTE_NOT_FOUND;
 pub use task_sessions::{ConnectSessions, RUN_AS_NOT_ALLOWED, TASK_COMPUTE_GONE};
 pub use wire::{
     ResultColumn, ResultLimits, ResultPage, ResultQuery, RunRequest, StateQuery, StatementBody,
-    StatementFailure, StatementPosition, WireState,
+    StatementFailure, StatementPosition, StoppedByBudget, WireState,
 };
 
 use crate::admission::Admission;
@@ -563,15 +567,32 @@ fn body(s: &Statement, compute: &str, live: Live) -> StatementBody {
         finished_at: s.finished_at.map(|t| t.to_string()),
         row_count: live.row_count,
         error: failure(s, live.message),
+        stopped_by_budget: stopped_by_budget(s),
     }
+}
+
+/// The budget that stopped `s`, by its name and month and never by its id. A mark on a statement that is still open
+/// is not its end yet.
+fn stopped_by_budget(s: &Statement) -> Option<StoppedByBudget> {
+    if s.state != StatementState::Cancelled {
+        return None;
+    }
+    let detail = s.cancel_detail.as_ref()?;
+    let text = |key: &str| Some(detail.get(key)?.as_str()?.to_owned());
+    Some(StoppedByBudget {
+        name: text("name")?,
+        month: text("month")?,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use krishiv_platform_api::access::capped;
     use krishiv_platform_api::{CapScope, TokenCap};
+    use krishiv_platform_engine_client::SessionMode;
 
     use super::*;
+    use crate::statements::Origin;
 
     // A row read after its engine's message is gone: the whole text, as a person reads it.
     #[test]
@@ -589,6 +610,58 @@ mod tests {
         let kept = serde_json::json!({ "message": "kept" });
         assert_eq!(fixed_message(READ_ONLY, Some(&kept)), "kept");
         assert_eq!(fixed_message(NOT_BY_NAME, None), NOT_BY_NAME_MESSAGE);
+    }
+
+    #[test]
+    fn a_budgets_stop_answers_its_name_and_month_and_never_its_id() {
+        let detail =
+            serde_json::json!({ "id": "bud_1", "name": "Whole workspace", "month": "2026-12" });
+        let mut s = statement(StatementState::Cancelled, Some(detail));
+        let stopped = stopped_by_budget(&s);
+        assert_eq!(
+            serde_json::to_value(&stopped).ok(),
+            Some(serde_json::json!({ "name": "Whole workspace", "month": "2026-12" }))
+        );
+        // The mark comes before the engine's answer: until the statement has ended by it, it says nothing.
+        for state in [
+            StatementState::Running,
+            StatementState::Succeeded,
+            StatementState::Failed,
+        ] {
+            s.state = state;
+            assert_eq!(stopped_by_budget(&s), None, "{state:?}");
+        }
+        assert_eq!(
+            stopped_by_budget(&statement(StatementState::Cancelled, None)),
+            None
+        );
+    }
+
+    fn statement(state: StatementState, cancel_detail: Option<serde_json::Value>) -> Statement {
+        let at = jiff::Timestamp::UNIX_EPOCH;
+        Statement {
+            org_id: Uuid::nil(),
+            workspace_id: Uuid::nil(),
+            id: Uuid::nil(),
+            owner_principal: Uuid::nil(),
+            origin: Origin::Console,
+            compute_id: Uuid::nil(),
+            member_id: None,
+            session_id: Uuid::nil(),
+            operation_id: Uuid::nil(),
+            mode: SessionMode::Read,
+            engine_handle: None,
+            page_cursor: None,
+            result_types: None,
+            state,
+            error_class: None,
+            error: None,
+            cancel_detail,
+            created_at: at,
+            submitted_at: None,
+            finished_at: None,
+            expires_at: at,
+        }
     }
 
     // The token rule knows the run and the cancel by their audit actions: a renamed action would shut out every token

@@ -4,6 +4,7 @@
 // sends; a value is in no page text, storage or second request, and leaves its field when it is sent or the form
 // closes; no idempotency key goes with a value; a 403, 409, 412 and a lost answer said in the page's words.
 import { expect, test, type Page } from "@playwright/test";
+import { GIT_SERVED } from "../src/lib/notebooks/served";
 import { SECRETS_SERVED } from "../src/lib/secrets/served";
 import { ERROR } from "./auth-helpers";
 import { nextPoll, runningClock, NOW, SECRETS, stubApi, type Overrides } from "./stubs";
@@ -107,7 +108,7 @@ test("the page and its forms fit every screen", async ({ page }) => {
   await open(page);
   await fitsEverywhere(page, page.getByRole("main"));
   const form = await fillNew(page);
-  await form.getByRole("combobox", { name: "Used for" }).selectOption("Git sign-in");
+  if (GIT_SERVED) await form.getByRole("combobox", { name: "Used for" }).selectOption("Git sign-in");
   await fitsEverywhere(page, form, { modal: true });
   await form.getByRole("button", { name: "Cancel" }).click();
   await choose(page, GIT.full_name, "Replace value");
@@ -124,12 +125,14 @@ test("New secret names what is missing and sends nothing", async ({ page }) => {
     "Choose a catalog",
     "main",
   ]);
-  await form.getByRole("combobox", { name: "Used for" }).selectOption("Git sign-in");
-  await form.getByRole("textbox", { name: "Git host" }).fill("https://github.com");
+  if (GIT_SERVED) {
+    await form.getByRole("combobox", { name: "Used for" }).selectOption("Git sign-in");
+    await form.getByRole("textbox", { name: "Git host" }).fill("https://github.com");
+  }
   await form.getByRole("button", { name: "Create secret" }).click();
   for (const text of ["Choose the catalog.", "Enter a name for the secret.", "Enter the value."])
     await expect(form.getByText(text)).toBeVisible();
-  await expect(form.getByText("Give the host only")).toBeVisible();
+  if (GIT_SERVED) await expect(form.getByText("Give the host only")).toBeVisible();
   await expect(form.getByRole("combobox", { name: "Catalog" })).toBeFocused();
   expect(sentTo(stubs, "POST", `${W}/secrets`)).toHaveLength(0);
 });

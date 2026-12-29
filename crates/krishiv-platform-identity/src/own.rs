@@ -30,8 +30,8 @@ use axum::response::{IntoResponse, Response};
 use krishiv_platform_api::access::{AccessCheck, CheckFuture};
 use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
 use krishiv_platform_api::{ApiJson, ApiQuery, Caller, ETag, HttpError, IfMatch, RouteEntry, page};
-use krishiv_platform_store::TenantTx;
 use krishiv_platform_store::records::audit::{Change, Object, RecordTable};
+use krishiv_platform_store::{TenantTx, ways_in};
 use krishiv_platform_types::{
     ApiError, ErrorCode, FieldProblem, Page, PageSize, PageToken, PersonId, PlatformId,
     ServicePrincipalId, SessionId, TokenId,
@@ -79,6 +79,8 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &me::SESSIONS,
         &me::SESSION_DELETE,
         &me::SESSIONS_REVOKE_ALL,
+        &me::NOTICES,
+        &me::NOTICE_DISMISS,
         &me::RECOVERY_REGENERATE,
         &me::DEVICE_REQUEST,
         &me::DEVICE_APPROVE,
@@ -118,6 +120,7 @@ where
         .and_then(crate::device_routes::mount_me)
         .and_then(crate::mcp_routes::mount_me)
         .and_then(crate::credential_routes::mount_me)
+        .and_then(crate::notice_routes::mount_me)
 }
 
 /// The access check of the `/me/` routes until the decision (ID1-6) is composed: `use` on `principal` (the
@@ -342,6 +345,17 @@ pub(crate) fn may_change(signed: &Signed) -> Result<(), HttpError> {
             .with_hint("Use Krishiv in your browser, or a token that can make changes."),
         )),
     }
+}
+
+pub(crate) fn second_step_not_allowed() -> HttpError {
+    HttpError(
+        ApiError::new(
+            ErrorCode::PermissionDenied,
+            "Your organization does not allow this second step.",
+        )
+        .with_class(ways_in::SECOND_STEP_NOT_ALLOWED, None)
+        .with_hint("Use another method, or ask an organization admin to allow this one."),
+    )
 }
 
 pub(crate) fn session_required() -> HttpError {
@@ -801,7 +815,7 @@ async fn delete_current_token(
 
 /// The `404` for an object that is not the caller's: hidden when `there` finds it for another principal of the
 /// organization, so the access check records the refusal.
-async fn not_theirs(
+pub(crate) async fn not_theirs(
     tx: &mut TenantTx,
     there: &'static str,
     (org_id, id): (Uuid, Uuid),
@@ -1037,6 +1051,7 @@ async fn regenerate_recovery(
         {
             Ok(codes) => codes,
             Err(RegenerateRefused::SessionRequired) => return Err(session_required()),
+            Err(RegenerateRefused::NotAllowed) => return Err(second_step_not_allowed()),
             Err(RegenerateRefused::NoSecondStep) => {
                 return Err(HttpError(
                 ApiError::new(

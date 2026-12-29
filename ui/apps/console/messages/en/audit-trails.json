@@ -1,0 +1,6 @@
+{
+  "trailsLabel": "Audit trails",
+  "trailOrganization": "Organization",
+  "trailInstallation": "Installation",
+  "installationIntro": "What belongs to no organization: failed sign-ins from before the organization was set up, and the installation's signing key. Reading these records is itself recorded, in the organization's trail."
+}

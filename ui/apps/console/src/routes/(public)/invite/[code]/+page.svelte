@@ -19,12 +19,14 @@
   import FormError from "#lib/auth/FormError.svelte";
   import SecondStep from "#lib/auth/SecondStep.svelte";
   import { httpsUrl } from "#lib/auth/ceremony.ts";
+  import { AUTHENTICATOR_APP_SERVED, RECOVERY_CODES_SERVED } from "#lib/auth/served.ts";
   import { passkeysAvailable } from "#lib/auth/webauthn.ts";
   import { stageOf, type SignIn, type Stage } from "#lib/auth/flow.ts";
   import { forgetSetupRedirects } from "#lib/prefs.ts";
   import * as auth from "#lib/i18n/gen/auth.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/invite.ts";
+  import * as profile from "#lib/i18n/gen/profile.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { keys } from "#lib/query.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -50,8 +52,17 @@
     return methods.passkey ? ("passkey" as const) : undefined;
   });
   const provider = $derived(inv?.methods.oidc[0]?.name);
+  // The second step after a password, or the passkey itself, needs a browser with passkeys unless an app will do.
+  const noPasskey = $derived(
+    !passkeysAvailable() &&
+      (mode === "passkey" || (mode === "password" && !(AUTHENTICATOR_APP_SERVED && inv?.methods.authenticator_app))),
+  );
   // A reset of someone's sign-in uses the same link and is never worded as "you were added".
   const reset = $derived(inv?.purpose === "reset");
+  // Someone new who sets a password goes through three pages, as in setup: the account, the second step, the codes.
+  const numbered = $derived(mode === "password" && !reset);
+  // A reset of the second step only: the password stays, and the page asks for the one the person has.
+  const keeps = $derived(inv?.keeps_password === true);
   const until = $derived(
     inv?.expires_at
       ? new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium" }).format(
@@ -69,7 +80,7 @@
   // The password's own sentence, checked before the call (the server refuses one over its byte limit with a `400`
   // that the invitation's "did not work" sentence would misname).
   const passwordMsg = $derived.by(() => {
-    if (!tried) return undefined;
+    if (!tried || keeps) return undefined;
     if (tooShort(password)) return auth.passwordShort();
     return tooLong(password) ? auth.passwordLong() : undefined;
   });
@@ -115,7 +126,7 @@
   function withPassword(event: SubmitEvent) {
     event.preventDefault();
     tried = true;
-    if (tooShort(password) || tooLong(password)) return;
+    if (!keeps && (tooShort(password) || tooLong(password))) return;
     void run(async () => {
       await accept({ password });
       password = "";
@@ -141,9 +152,15 @@
 <svelte:head><title>{m.titleNoOrg()} · {frame.productName()}</title></svelte:head>
 <AuthCard>
   {#if stage?.kind === "enrol"}
-    <Enrol kind={mode === "passkey" ? "passkey" : undefined} onDone={signedIn} onSessionEnded={sessionEnded} />
+    <Enrol
+      kind={mode === "passkey" ? "passkey" : undefined}
+      app={inv?.methods.authenticator_app}
+      steps={numbered}
+      onDone={signedIn}
+      onSessionEnded={sessionEnded}
+    />
   {:else if stage?.kind === "second_step"}
-    <SecondStep {onStep} />
+    <SecondStep {onStep} steps={stage.steps} />
   {:else if stage?.kind === "unknown"}
     <h1>{m.titleNoOrg()}</h1>
     <p role="alert">{auth.unknownStep()}</p>
@@ -157,7 +174,10 @@
     <h1>{m.titleNoOrg()}</h1>
     <ErrorState error={invitation.error} onRetry={() => invitation.refetch()} />
   {:else if inv && mode}
-    <AuthHead title={reset ? m.resetTitle() : m.title({ organization: inv.organization })}>
+    <AuthHead
+      title={reset ? m.resetTitle() : m.title({ organization: inv.organization })}
+      step={numbered ? (RECOVERY_CODES_SERVED ? auth.stepAccount() : auth.stepAccountOfTwo()) : undefined}
+    >
       <p class="muted">
         {reset ? m.resetBy({ inviter: inv.inviter, organization: inv.organization }) : m.by({ inviter: inv.inviter })}
         {#if until}{reset ? m.resetUntil({ date: until }) : m.until({ date: until })}{/if}
@@ -167,11 +187,11 @@
       <button class="k-btn k-btn--primary k-btn--lg" type="button" disabled={busy} onclick={withoutPassword}>
         <Icon name="key" />{provider ? auth.provider({ provider }) : m.submitProvider()}
       </button>
-    {:else if mode === "passkey" && !passkeysAvailable()}
+    {:else if noPasskey}
       <!-- Said before anything is accepted: the link still works in a browser that can add a passkey. -->
       <div class="k-callout k-callout--err" role="alert">
         <Icon name="err" />
-        <p>{auth.passkeyNeeded()}</p>
+        <p>{mode === "passkey" ? auth.passkeyNeeded() : auth.passkeyRequired()}</p>
       </div>
     {:else if mode === "passkey"}
       <button class="k-btn k-btn--primary k-btn--lg" type="button" disabled={busy} onclick={withoutPassword}>
@@ -185,9 +205,21 @@
             <input {...at} class="k-input" type="email" autocomplete="off" value={inv.email} readonly />
           {/snippet}
         </Field>
-        <Field label={auth.newPassword()} id="password" help={auth.passwordHelp()} error={passwordMsg}>
+        <Field
+          label={keeps ? profile.passwordCurrent() : auth.newPassword()}
+          id="password"
+          help={keeps ? undefined : auth.passwordHelp()}
+          error={passwordMsg}
+        >
           {#snippet control(at)}
-            <input {...at} class="k-input" type="password" autocomplete="new-password" bind:value={password} required />
+            <input
+              {...at}
+              class="k-input"
+              type="password"
+              autocomplete={keeps ? "current-password" : "new-password"}
+              bind:value={password}
+              required
+            />
           {/snippet}
         </Field>
         <button class="k-btn k-btn--primary" disabled={busy}>{m.submit()}</button>

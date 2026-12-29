@@ -18,6 +18,7 @@ mod catalog;
 mod computes;
 mod cost;
 mod dashboards;
+mod git;
 mod identity;
 mod jobs;
 mod notebooks;
@@ -69,7 +70,8 @@ struct Area {
     /// have. A 400 or 404 for all four is a route of the caller's own: a passkey or a device request that was never
     /// begun, and a token that a console session does not have. The volume file routes are not mounted in this World,
     /// so their 404s are the router's own and prove nothing about access: their refusals, with an own-volume positive
-    /// control, are in `isolation/` (`the_other_organizations_volume_files_are_absent`) and `audit_records/`.)
+    /// control, are in `isolation/` (`the_other_organizations_volume_files_are_absent`) and `audit_records/`. Nor are
+    /// the routes of shared results, which need the same store: their refusals are in the catalog's `result_shares`.)
     answers: &'static [(&'static str, [u16; 4])],
     /// The lists that answer these callers (by their place in [`Area::answers`]) with nothing, and the admin with
     /// something.
@@ -87,6 +89,7 @@ const AREAS: &[Area] = &[
     computes::AREA,
     cost::AREA,
     dashboards::AREA,
+    git::AREA,
     identity::AREA,
     jobs::AREA,
     notebooks::AREA,
@@ -181,6 +184,7 @@ impl World {
             router: None,
             sandboxes: None,
             authority_dir: None,
+            root_key: None,
             computes: None,
             admission: Admission::default(),
             backup: platformd::backup::targets::BackupSettings {
@@ -411,6 +415,7 @@ impl World {
         organization::fill(self, boss).await?;
         agents::fill(self, boss).await?;
         sandboxes::fill(self).await?;
+        git::fill(self).await?;
         identity::fill(self, token).await?;
         Ok(())
     }
@@ -514,7 +519,10 @@ async fn every_operation_refuses_those_who_may_not_use_it() -> TestResult {
     }
     for (id, nothing_for) in AREAS.iter().flat_map(|area| area.empty) {
         for (caller, (status, body)) in answers[id].iter().enumerate() {
-            let nothing = body["items"].as_array().is_some_and(Vec::is_empty);
+            // A list answers its entries as `items`; the Git copies, which are never paged, as `copies`.
+            let nothing = ["items", "copies"]
+                .iter()
+                .any(|key| body[*key].as_array().is_some_and(Vec::is_empty));
             let expects_nothing = nothing_for.contains(&caller);
             if *status == 200 && nothing != expects_nothing && (expects_nothing || caller == 3) {
                 wrong.push(format!("{id}: caller {caller} reads {body}"));

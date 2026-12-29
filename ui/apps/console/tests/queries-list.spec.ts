@@ -4,6 +4,7 @@
 import { expect, test } from "@playwright/test";
 import { CAPABILITIES, ME, NOW, QUERIES, queryList, queryRow, stubApi } from "./stubs";
 import { open, listCalls } from "./queries-page";
+import { fitsEverywhere } from "./widths";
 
 const MONITOR = {
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: { ...CAPABILITIES, monitor: ["etl-m"] } },
@@ -12,6 +13,10 @@ const MONITOR = {
 test("my queries first: the live block on top, a failure names its error class", async ({ page }) => {
   const stubs = await open(page, "/w/acme/queries");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Queries");
+  // No introduction: whose queries these are and what the columns count is in the help.
+  await page.getByRole("button", { name: "Help: Queries" }).click();
+  await expect(page.getByText("You see your own queries. Data read is what a query read from storage.")).toBeVisible();
+  await page.keyboard.press("Escape");
   // No Monitor: no Person filter, and every read asks for the caller's own id.
   await expect(page.getByLabel("Person")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Running and queued" })).toContainText("1");
@@ -92,6 +97,65 @@ test("a query that ends on its own leaves the live block and enters the finished
   await expect(grid.getByRole("row").filter({ hasText: "percentile" })).toBeVisible();
 });
 
+test("a query that ends above the ones shown waits behind a button and moves no row", async ({ page }) => {
+  await open(page, "/w/acme/queries");
+  const finished = page.getByRole("region", { name: "Finished queries", exact: true });
+  const grid = page.getByRole("region", { name: "List of finished queries", exact: true });
+  await expect(grid.getByRole("row")).toHaveCount(5);
+  const before = await grid.getByRole("row").allInnerTexts();
+  // From the heading: the ended query leaves the live block above, which moves the whole section up.
+  const below = async () => {
+    const heading = await finished.getByRole("heading", { level: 2 }).boundingBox();
+    const row = await grid.getByRole("row").nth(1).boundingBox();
+    return heading && row ? row.y - heading.y : null;
+  };
+  const y = await below();
+  expect(y).not.toBeNull();
+  // Its end puts it first, as the server lists the newest first.
+  const wait = QUERIES.find((r) => r.query_id === "q_wait1");
+  await page.route("**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries?*", async (route) => {
+    const list = queryList(new URL(route.request().url()).searchParams);
+    const rest = list.items.filter((r) => r.query_id !== "q_wait1");
+    const ended = wait ? [{ ...wait, phase: "history", state: "finished", ended_at: NOW }] : [];
+    await route.fulfill({ json: { items: [...ended, ...rest] } });
+  });
+  const more = finished.getByRole("button", { name: "1 new query" });
+  await expect(more).toBeVisible({ timeout: 15_000 });
+  expect(await grid.getByRole("row").allInnerTexts()).toEqual(before);
+  expect(await below()).toBe(y);
+  await fitsEverywhere(page, more);
+  await more.click();
+  await expect(more).toHaveCount(0);
+  await expect(finished.getByRole("heading", { level: 2 })).toBeFocused();
+  await expect(grid.getByRole("row").nth(1)).toContainText("percentile");
+  await expect(grid.getByRole("row")).toHaveCount(6);
+});
+
+test("a query that starts above the live ones waits too, and the heading counts the rows shown", async ({ page }) => {
+  await open(page, "/w/acme/queries");
+  const live = page.getByRole("region", { name: "Running and queued" });
+  const count = live.getByRole("heading", { level: 2 }).locator(".k-badge");
+  await expect(live.getByRole("listitem")).toHaveCount(1);
+  await expect(count).toHaveText("1");
+  const y = (await live.getByRole("listitem").boundingBox())?.y;
+  const wait = QUERIES.find((r) => r.query_id === "q_wait1");
+  await page.route("**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries?*", async (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const list = queryList(params);
+    const later = { id: "q_wait2", query_id: "q_wait2", submitted_at: "2026-11-28T17:40:50Z" };
+    const above = wait && params.get("status") === "queued" ? [{ ...wait, ...later }] : [];
+    await route.fulfill({ json: { items: [...above, ...list.items] } });
+  });
+  const more = live.getByRole("button", { name: "1 new query" });
+  await expect(more).toBeVisible({ timeout: 15_000 });
+  await expect(live.getByRole("listitem")).toHaveCount(1);
+  expect((await live.getByRole("listitem").boundingBox())?.y).toBe(y);
+  await expect(count).toHaveText("1");
+  await more.click();
+  await expect(live.getByRole("listitem")).toHaveCount(2);
+  await expect(count).toHaveText("2");
+});
+
 test("ended queries stay reachable behind pages of live ones", async ({ page }) => {
   // 260 live queries submitted in the window come first in a list without a status: five pages of 50 hold no ended
   // row, so the first read passes over four of them and the page reads on by itself.
@@ -151,11 +215,36 @@ test("the Source filter finds what the agent ran", async ({ page }) => {
   expect(listCalls(stubs).some((p) => p.get("source") === "agent")).toBe(true);
 });
 
+/** A query a registered compute told of itself; the person cannot manage that compute, so its text is not sent. */
+const REPORTED = queryRow({
+  query_id: "q_reported",
+  state: "cancelled",
+  statement_text: null,
+  submitted_at: "2026-11-28T16:00:00Z",
+  ended_at: "2026-11-28T16:00:02Z",
+  reported_by: "compute",
+  statement_hidden: true,
+});
+
+test("the Recorded by filter finds what computes reported, marked and without Run again", async ({ page }) => {
+  const stubs = await open(page, "/w/acme/queries", {
+    ...MONITOR,
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries": { json: { items: [REPORTED] } },
+  });
+  await page.getByLabel("Recorded by").selectOption({ label: "The compute itself" });
+  await expect.poll(() => listCalls(stubs).some((p) => p.get("reported_by") === "compute")).toBe(true);
+  // Such a query has no person the platform knows.
+  await expect(page.getByLabel("Person")).toBeDisabled();
+  const grid = page.getByRole("region", { name: "List of finished queries", exact: true });
+  await expect(grid).toContainText("Reported by the compute");
+  await expect(grid.getByRole("button", { name: /Run again/ })).toHaveCount(0);
+});
+
 test("an address with filters opens the same list", async ({ page }) => {
   const stubs = await open(page, "/w/acme/queries?person=everyone&status=failed&compute=etl-m", MONITOR);
   await expect(page.getByLabel("Person")).toHaveValue("everyone");
   await expect(page.getByLabel("Status")).toHaveValue("failed");
-  await expect(page.getByRole("group", { name: "Filter queries" }).getByLabel("Compute")).toHaveValue("etl-m");
+  await expect(page.getByRole("combobox", { name: /^Compute/ })).toHaveValue("etl-m");
   // A finished status: no live block.
   await expect(page.getByRole("heading", { name: "Running and queued" })).toHaveCount(0);
   const grid = page.getByRole("region", { name: "List of finished queries", exact: true });
@@ -167,6 +256,32 @@ test("an address with filters opens the same list", async ({ page }) => {
   // The compute by its id; the person is read only after the capabilities: never a first read as "me".
   expect(calls[0]?.get("compute")).toBe("cmp-1");
   expect(calls.every((p) => !p.has("person"))).toBe(true);
+});
+
+test("a person's name leads to their page in Access, for a viewer who may open it", async ({ page }) => {
+  await open(page, "/w/acme/queries?person=everyone", MONITOR);
+  const grid = page.getByRole("region", { name: "List of finished queries", exact: true });
+  await expect(grid.getByRole("link", { name: "Priya Shah" }).first()).toHaveAttribute(
+    "href",
+    /^\/w\/acme\/access\/[^/]+$/,
+  );
+  await open(page, "/w/acme/queries/q_7f3a91");
+  await expect(page.getByRole("main").getByRole("link", { name: "Asha Rao" })).toHaveAttribute(
+    "href",
+    /^\/w\/acme\/access\/[^/]+$/,
+  );
+});
+
+test("without Access a person's name is plain text", async ({ page }) => {
+  const caps = { ...CAPABILITIES, monitor: ["etl-m"], pages: CAPABILITIES.pages.filter((p) => p !== "access") };
+  const noAccess = { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: caps } };
+  await open(page, "/w/acme/queries?person=everyone", noAccess);
+  const grid = page.getByRole("region", { name: "List of finished queries", exact: true });
+  await expect(grid).toContainText("Priya Shah");
+  await expect(grid.getByRole("link", { name: "Priya Shah" })).toHaveCount(0);
+  await open(page, "/w/acme/queries/q_7f3a91", noAccess);
+  await expect(page.getByRole("main")).toContainText("Asha Rao");
+  await expect(page.getByRole("main").getByRole("link", { name: "Asha Rao" })).toHaveCount(0);
 });
 
 test("everyone in an address without Monitor reads as me", async ({ page }) => {

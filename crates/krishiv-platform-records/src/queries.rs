@@ -43,7 +43,7 @@ use krishiv_platform_api::{
 use krishiv_platform_store::{Store, TenantTx};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{
-    ApiError, ErrorCode, FieldProblem, Page, PageSize, PageToken, PersonId, PlatformId,
+    ApiError, ComputeId, ErrorCode, FieldProblem, Page, PageSize, PageToken, PersonId, PlatformId,
     ServicePrincipalId, StatementId, WorkspaceId,
 };
 use serde::{Deserialize, Serialize};
@@ -75,7 +75,8 @@ const LIST_FILTERS: &[TextParam] = &[
     },
     TextParam {
         name: "compute",
-        description: "A compute's id: queries on that compute.",
+        description: "A compute's id, as the computes list gives it (`cmp_`) or as a record's `compute_id`: queries on \
+                      that compute.",
         values: &[],
         format: None,
     },
@@ -85,6 +86,13 @@ const LIST_FILTERS: &[TextParam] = &[
                       an agent; `sql_editor`, `notebook`, `bi_tool`: the client its record names; `other`: any \
                       other.",
         values: SOURCES,
+        format: None,
+    },
+    TextParam {
+        name: "reported_by",
+        description: "`platform`: queries this platform ran; `compute`: those the engine of a registered compute \
+                      reported.",
+        values: REPORTERS,
         format: None,
     },
     TextParam {
@@ -105,7 +113,8 @@ const LIST_FILTERS: &[TextParam] = &[
 const KEY_FILTERS: &[TextParam] = &[
     TextParam {
         name: "compute",
-        description: "The compute's id (the record's `compute_id`): only a query on that compute.",
+        description: "The compute's id (the record's `compute_id`, or the `cmp_` id of the computes list): only a \
+                      query on that compute.",
         values: &[],
         format: None,
     },
@@ -237,6 +246,9 @@ pub struct QueryRecord {
     pub state: String,
     /// `sql_editor`, `notebook`, `job_run`, `bi_tool`, `agent` or `other` (see the list's `source`).
     pub source: String,
+    /// `platform`, or `compute` for a record that the engine of a registered compute reported. The platform did not
+    /// check such a record; its `member_id` is `registered` and no usage, cost or budget counts it.
+    pub reported_by: String,
     /// The compute's name when it ended.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub compute_name: Option<String>,
@@ -264,6 +276,9 @@ pub struct QueryRecord {
     /// The statement, masked as the system tables mask it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub statement_text: Option<String>,
+    /// Whether a statement is there and not shown: a registered compute reported it, and the caller does not manage
+    /// that compute.
+    pub statement_hidden: bool,
     /// When it was submitted (RFC 3339).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub submitted_at: Option<String>,
@@ -358,6 +373,7 @@ struct ListQuery {
     status: Option<String>,
     compute: Option<String>,
     source: Option<String>,
+    reported_by: Option<String>,
     from: Option<String>,
     to: Option<String>,
 }
@@ -382,6 +398,13 @@ impl KeyQuery {
     }
 }
 
+/// A compute's id as the query tables hold it: the public `cmp_` id names the UUID they store; any other text is
+/// compared as it stands (a record's own `compute_id`).
+fn stored_compute(id: &str) -> String {
+    id.parse::<ComputeId>()
+        .map_or_else(|_| id.to_owned(), |c| c.as_uuid().to_string())
+}
+
 /// The list's filters, checked.
 #[derive(Debug, Default)]
 struct Filters {
@@ -390,6 +413,7 @@ struct Filters {
     status: Option<(QueryPhase, String)>,
     compute: Option<String>,
     source: Option<String>,
+    reported_by: Option<String>,
     from: Option<i64>,
     to: Option<i64>,
 }
@@ -469,6 +493,11 @@ impl Filters {
                 ));
             }
         };
+        let reported_by = match query.reported_by.as_deref() {
+            None => None,
+            Some(s) if REPORTERS.contains(&s) => Some(s.to_owned()),
+            Some(_) => return Err(bad_field("reported_by", "is one of platform, compute")),
+        };
         if query.compute.as_deref() == Some("") {
             return Err(bad_field("compute", "is a compute's id"));
         }
@@ -490,8 +519,9 @@ impl Filters {
         Ok(Self {
             person,
             status,
-            compute: query.compute.clone(),
+            compute: query.compute.as_deref().map(stored_compute),
             source,
+            reported_by,
             from,
             to,
         })
@@ -590,6 +620,7 @@ fn columns(history: bool) -> String {
         "space_id".to_owned(),
         source_sql(history),
         statement_sql(history),
+        "reported_by".to_owned(),
     ]
     .join(", ")
 }
@@ -617,6 +648,9 @@ fn statement_of(history: bool) -> String {
             AND s.compute_id::text = {t}.compute_id LIMIT 1"
     )
 }
+
+/// The `reported_by` words.
+const REPORTERS: &[&str] = &["platform", "compute"];
 
 /// The `source` words, the console's (J6-D).
 const SOURCES: &[&str] = &[
@@ -687,6 +721,7 @@ fn decode_row(row: &sqlx::postgres::PgRow, phase: QueryPhase) -> Result<QueryRec
         member_id: row.try_get(3)?,
         state: row.try_get(4)?,
         source,
+        reported_by: row.try_get(35)?,
         compute_name: text(5)?,
         principal_id: text(6)?,
         principal_name: text(7)?,
@@ -696,6 +731,7 @@ fn decode_row(row: &sqlx::postgres::PgRow, phase: QueryPhase) -> Result<QueryRec
         actor_kind,
         statement_class: text(12)?,
         statement_text: text(13)?,
+        statement_hidden: false,
         submitted_at: num(14)?.map(|m| m.to_string()),
         started_at: num(15)?.map(|m| m.to_string()),
         ended_at: num(16)?.map(|m| m.to_string()),
@@ -722,6 +758,17 @@ fn decode_row(row: &sqlx::postgres::PgRow, phase: QueryPhase) -> Result<QueryRec
             .try_get::<Option<Uuid>, _>(34)?
             .map(|id| StatementId::from_uuid(id).to_string()),
     })
+}
+
+impl Seen {
+    /// `record` as the caller may see it: the platform did not check who ran a reported statement, so only those who
+    /// manage the compute read its text.
+    fn shown(&self, mut record: QueryRecord) -> QueryRecord {
+        if record.reported_by != "platform" && !self.managed.contains(&record.compute_id) {
+            record.statement_hidden = record.statement_text.take().is_some();
+        }
+        record
+    }
 }
 
 /// The row's sort position, read before its times become text.
@@ -800,7 +847,7 @@ impl Sql {
 
     pub(crate) async fn fetch(
         &self,
-        tx: &mut TenantTx,
+        tx: &mut sqlx::PgConnection,
     ) -> Result<Vec<sqlx::postgres::PgRow>, sqlx::Error> {
         let mut query = sqlx::query(sqlx::AssertSqlSafe(self.text.clone()));
         for bind in &self.order {
@@ -810,7 +857,7 @@ impl Sql {
                 Bind::Int(i) => query.bind(self.ints[i]),
             };
         }
-        query.fetch_all(&mut **tx).await
+        query.fetch_all(tx).await
     }
 }
 
@@ -839,6 +886,10 @@ fn common(sql: &mut Sql, seen: &Seen, filters: &Filters, phase: QueryPhase) -> V
         let s = sql.text(Some(source.clone()));
         let source = source_sql(phase == QueryPhase::History);
         conditions.push(format!("({source}) = {s}"));
+    }
+    if let Some(reported_by) = &filters.reported_by {
+        let r = sql.text(Some(reported_by.clone()));
+        conditions.push(format!("reported_by = {r}"));
     }
     conditions
 }
@@ -906,7 +957,7 @@ fn phase_sql(
 fn detail_sql(phase: QueryPhase, seen: &Seen, query_id: &str, key: &KeyQuery) -> Sql {
     let mut sql = Sql::default();
     let filters = Filters {
-        compute: key.compute.clone(),
+        compute: key.compute.as_deref().map(stored_compute),
         ..Filters::default()
     };
     let mut conditions = common(&mut sql, seen, &filters, phase);
@@ -957,12 +1008,17 @@ impl Queries {
         tx: &mut TenantTx,
         sql: &Sql,
         phase: QueryPhase,
+        seen: &Seen,
     ) -> Result<Vec<QueryRecord>, ApiError> {
         sql.fetch(tx)
             .await
             .map_err(sql_error)?
             .iter()
-            .map(|row| decode_row(row, phase).map_err(sql_error))
+            .map(|row| {
+                decode_row(row, phase)
+                    .map(|record| seen.shown(record))
+                    .map_err(sql_error)
+            })
             .collect()
     }
 
@@ -1027,14 +1083,14 @@ impl Queries {
         if filters.reads(QueryPhase::Live) && !in_history {
             let live_after = after.as_ref().filter(|a| a.phase == QueryPhase::Live);
             let sql = phase_sql(QueryPhase::Live, &seen, &filters, live_after, size + 1);
-            items.extend(Self::rows(&mut tx, &sql, QueryPhase::Live).await?);
+            items.extend(Self::rows(&mut tx, &sql, QueryPhase::Live, &seen).await?);
         }
         if filters.reads(QueryPhase::History) && items.len() <= size {
             let history_after = after.as_ref().filter(|a| a.phase == QueryPhase::History);
             // One row more than the page has room for, so a full page knows whether another follows.
             let room = size + 1 - items.len();
             let sql = phase_sql(QueryPhase::History, &seen, &filters, history_after, room);
-            items.extend(Self::rows(&mut tx, &sql, QueryPhase::History).await?);
+            items.extend(Self::rows(&mut tx, &sql, QueryPhase::History, &seen).await?);
         }
         tx.rollback().await.map_err(store_error)?;
         let more = items.len() > size;
@@ -1102,7 +1158,11 @@ impl Queries {
         let mut found = None;
         for phase in [QueryPhase::Live, QueryPhase::History] {
             let sql = detail_sql(phase, &seen, query_id, key);
-            if let Some(record) = Self::rows(&mut tx, &sql, phase).await?.into_iter().next() {
+            if let Some(record) = Self::rows(&mut tx, &sql, phase, &seen)
+                .await?
+                .into_iter()
+                .next()
+            {
                 found = Some(record);
                 break;
             }

@@ -1,8 +1,8 @@
 {
   "title": "Agents",
   "intro": {
-    "one": "For AI agents that work with your data. {count} agent in the organization.",
-    "other": "For AI agents that work with your data. {count} agents in the organization."
+    "one": "For AI agents that work with your data. {count} agent.",
+    "other": "For AI agents that work with your data. {count} agents."
   },
   "newOne": "New agent",
   "nameLabel": "Name",

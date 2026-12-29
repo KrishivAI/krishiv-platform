@@ -5,6 +5,7 @@ import {
   CONNECTION_SESSIONS_SERVED,
   CONNECTION_TEST_SERVED,
   FOREIGN_CATALOGS_SERVED,
+  LINEAGE_SERVED,
   TABLE_LOADS_SERVED,
 } from "../src/lib/catalog/served";
 import {
@@ -22,10 +23,11 @@ import {
 import { TABLE_HEALTH } from "./table-health";
 import { TABLE_HISTORY } from "./table-history";
 import { pageGates } from "./page-gates";
+import { LINEAGE_PATH, lineagePage, NARROW } from "./stubs-lineage";
 
 pageGates([
   // The catalog: the explorer, a schema's objects, a table, a volume's files, and what was dropped.
-  { path: "/w/acme/catalog", ready: "Catalog", controls: 20 },
+  { path: "/w/acme/catalog", ready: "Catalog", controls: 22 },
   {
     path: "/w/acme/catalog/main/sales",
     ready: "sales",
@@ -38,7 +40,7 @@ pageGates([
     path: "/w/acme/catalog/main/sales/order",
     ready: "order",
     longReady: "order",
-    controls: 35,
+    controls: 38,
     // The last change is a read of its own, answered after the page.
     part: '[aria-labelledby="o-connected"] li:nth-child(3)',
     overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...TABLE_HISTORY },
@@ -47,7 +49,7 @@ pageGates([
     path: "/w/acme/catalog/main/sales/sales_metrics?tab=definition",
     ready: "sales_metrics",
     longReady: "sales_metrics",
-    controls: 30,
+    controls: 33,
     part: "table[aria-labelledby=mv-measures]",
     overrides: METRIC_VIEW_PAGE,
   },
@@ -136,7 +138,7 @@ pageGates([
     path: "/w/acme/catalog/__connections/con_crm",
     ready: "crm_pg",
     longReady: "crm_pg",
-    controls: 21 + Number(CONNECTION_TEST_SERVED) + Number(FOREIGN_CATALOGS_SERVED),
+    controls: 23 + Number(CONNECTION_TEST_SERVED) + Number(FOREIGN_CATALOGS_SERVED),
     part: CONNECTION_SESSIONS_SERVED ? "table" : "h1",
     overrides: EXTERNAL,
   },
@@ -148,13 +150,13 @@ pageGates([
     part: "[id$='-options.host']",
     overrides: EXTERNAL,
   },
-  // A table's Permissions tab for a person with MANAGE: the rows, Remove on the direct one, Give access (the tab is its own chunk).
+  // A table's Access tab for a person with MANAGE: who has access, with a level to choose and Remove on the direct rows.
   {
     path: "/w/acme/catalog/main/sales/order?tab=grants",
     ready: "order",
     longReady: "order",
-    controls: 36,
-    part: ".a-ends button",
+    controls: 41,
+    part: ".sh-people select",
     overrides: {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
         json: { items: [{ id: "tbl_order", kind: "table", full_name: "main.sales.order" }] },
@@ -169,7 +171,7 @@ pageGates([
     path: "/w/acme/catalog/main/sales/order?tab=history",
     ready: "order",
     longReady: "order",
-    controls: 36,
+    controls: 39,
     part: ".db-plot svg",
     overrides: {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
@@ -183,9 +185,20 @@ pageGates([
     path: "/w/acme/catalog/main/sales/order?tab=health",
     ready: "order",
     longReady: "order",
-    controls: 35,
+    controls: 38,
     part: "#h-reasons",
     overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...TABLE_HISTORY, ...TABLE_HEALTH },
   },
-  { path: "/w/acme/catalog/__database/crm", ready: "crm", longReady: "crm", controls: 21, overrides: CRM },
+  { path: "/w/acme/catalog/__database/crm", ready: "crm", longReady: "crm", controls: 23, overrides: CRM },
+  ...(LINEAGE_SERVED
+    ? [
+        {
+          path: LINEAGE_PATH,
+          ready: "order",
+          longReady: "order",
+          controls: 48,
+          overrides: lineagePage(NARROW),
+        },
+      ]
+    : []),
 ]);

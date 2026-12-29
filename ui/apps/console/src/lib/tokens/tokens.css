@@ -16,7 +16,8 @@
   align-items: center;
   gap: var(--space-1);
 }
-.t-head h2 {
+.t-head h2,
+.t-head h3 {
   font: var(--t-section);
 }
 .t-secret .stack {
@@ -31,9 +32,6 @@
 .t-secret-row input {
   flex: 1 1 18rem;
   min-width: 0;
-}
-.t-form {
-  max-width: 36rem;
 }
 .t-form-actions {
   display: flex;

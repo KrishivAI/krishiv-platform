@@ -5,7 +5,7 @@
      schema) by id. A table and a function may share a name: the first (relations come first) is
      shown, the others are links with `?kind=`. -->
 <script lang="ts">
-  import { beforeNavigate } from "$app/navigation";
+  import { afterNavigate, beforeNavigate } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { createQuery } from "@tanstack/svelte-query";
@@ -15,6 +15,7 @@
   import { certifiesQuery } from "#lib/catalog/certifies.ts";
   import { addressName, addressParts } from "#lib/catalog/address.ts";
   import { droppedSearch, lookupQuery } from "#lib/catalog/objects.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/catalog.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
   import Lazy from "#lib/states/Lazy.svelte";
@@ -32,9 +33,12 @@
   const deleted = $derived(page.params.path === "__deleted");
   const newTable = $derived(page.params.path === "__new-table");
   const kind = $derived(page.url.searchParams.get("kind") ?? undefined);
+  // An object dropped here: its name leads nowhere now, and is not looked up again while the page says so.
+  let gone = $state(false);
+  afterNavigate(() => (gone = false));
   const lookup = createQuery(() => ({
     ...lookupQuery(ws, name ?? "", kind),
-    enabled: name !== undefined && !branches && !deleted && !newTable,
+    enabled: name !== undefined && !gone && !branches && !deleted && !newTable,
     retry: false,
   }));
   const found = $derived(lookup.data?.items[0]);
@@ -103,7 +107,9 @@
 
 <svelte:head>
   <title
-    >{branches ? m.tabBranches() : deleted ? m.deletedTitle() : newTable ? m.newTableTitle() : segments.at(-1)} · {ws} · {f.productName()}</title
+    >{branches ? m.tabBranches() : deleted ? m.deletedTitle() : newTable ? m.newTableTitle() : segments.at(-1)} · {inWorkspace(
+      ws,
+    )}{f.productName()}</title
   >
 </svelte:head>
 {#if branches}
@@ -247,7 +253,7 @@
     {:else}
       <Lazy load={objectView} loading={Loading}>
         {#snippet children(ObjectView)}
-          {#key found.id}<ObjectView {ws} id={found.id} />{/key}
+          {#key found.id}<ObjectView {ws} id={found.id} ondropped={() => (gone = true)} />{/key}
         {/snippet}
       </Lazy>
     {/if}

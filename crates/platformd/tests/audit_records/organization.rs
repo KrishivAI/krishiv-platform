@@ -27,7 +27,7 @@ fn each_operation_leaves_its_records() -> TestResult {
 }
 
 /// The served operations of the area that record and need a caller, by name.
-const OPERATIONS: [&str; 35] = [
+const OPERATIONS: [&str; 37] = [
     "add_person",
     "add_team_member",
     "cancel_org_operation",
@@ -50,11 +50,13 @@ const OPERATIONS: [&str; 35] = [
     "reinvite_person",
     "remove_team_member",
     "reset_person_credentials",
+    "reset_person_second_step",
     "restore_workspace",
     "retry_workspace",
     "revoke_person_sessions",
     "set_org_setting",
     "set_organization_quotas",
+    "set_workspace_quota",
     "set_workspace_setting",
     "test_oidc_provider",
     "update_oidc_provider",
@@ -135,19 +137,21 @@ async fn settings(run: &mut Run<'_>, home: &str) -> TestResult {
     run.fails("delete_oidc_provider", stale(&provider, Value::Null))
         .await?;
     run.made("delete_oidc_provider", to(&provider)).await?;
-    let making = run
-        .made("create_workspace", with("", json!({"name": "sales"})))
-        .await?;
-    // The making of a workspace cannot be cancelled.
-    run.fails("cancel_org_operation", to(&text(&making, "id")?))
-        .await?;
-    run.fails("create_workspace", with("", json!({"name": "Sales"})))
-        .await?;
     run.made("update_workspace", with(home, json!({"name": "first"})))
         .await?;
     run.fails("update_workspace", stale(home, json!({"name": "second"})))
         .await?;
     run.fails("retry_workspace", to(home)).await?;
+    run.made(
+        "set_workspace_quota",
+        with("personal_storage/default", json!({"limit": 1000})),
+    )
+    .await?;
+    run.fails(
+        "set_workspace_quota",
+        stale("personal_storage/default", json!({"limit": 5})),
+    )
+    .await?;
     run.made(
         "set_workspace_setting",
         with("run_code", json!({"value": true})),
@@ -187,8 +191,19 @@ async fn people(run: &mut Run<'_>) -> TestResult {
         .bind(run.w.org)
         .execute(&mut *tx)
         .await?;
+    // A reset of the second step needs a password to keep.
+    sqlx::query(
+        "INSERT INTO credentials (org_id, id, principal_id, kind, secret) \
+         SELECT org_id, gen_random_uuid(), id, 'password', '\\x00' FROM principals \
+         WHERE org_id = $1 AND email_key = 'ben@example.com'",
+    )
+    .bind(run.w.org)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     run.fails("reset_person_credentials", to(&caller)).await?;
+    run.fails("reset_person_second_step", to(&caller)).await?;
+    run.made("reset_person_second_step", to(&person)).await?;
     run.made("reset_person_credentials", to(&person)).await?;
     run.made("deactivate_person", with(&person, json!({})))
         .await?;
@@ -270,9 +285,18 @@ async fn last(run: &mut Run<'_>, home: &str) -> TestResult {
     run.fails("delete_workspace", stale(home, Value::Null))
         .await?;
     run.made("delete_workspace", to(home)).await?;
-    // Its old name was free, and another workspace took the one it would come back under.
-    run.fails("restore_workspace", with(home, json!({"name": "sales"})))
-        .await?;
     run.made("restore_workspace", to(home)).await?;
+    // The open build holds one workspace: another is made only while none is live.
+    run.made("delete_workspace", to(home)).await?;
+    let making = run
+        .made("create_workspace", with("", json!({"name": "sales"})))
+        .await?;
+    // The making of a workspace cannot be cancelled.
+    run.fails("cancel_org_operation", to(&text(&making, "id")?))
+        .await?;
+    run.fails("create_workspace", with("", json!({"name": "Sales"})))
+        .await?;
+    // The old one cannot come back beside it.
+    run.fails_with(409, "restore_workspace", to(home)).await?;
     Ok(())
 }

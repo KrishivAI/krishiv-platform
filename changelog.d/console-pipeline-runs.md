@@ -1,0 +1,3 @@
+- Added: a pipeline's page in the console has a **Run** button and lists its runs, and each run has a page with its datasets, what failed, **Stop** and **Run again**.
+- Added: a pipeline's page shows its datasets as a graph or a table with their states, and has a schedule, a target lag, **Pause** and **Resume**, and its permissions. A run's page has a graph and the run's events.
+- Fixed: choosing a tab on a console page no longer jumps to the top of the page or moves the keyboard focus.
