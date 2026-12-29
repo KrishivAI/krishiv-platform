@@ -32,6 +32,9 @@ fn s02_a_missing_owner_is_refused() -> Step {
 /// The idle timeout s13 sets, the shortest one.
 const IDLE_SECONDS: u32 = 60;
 
+/// How much earlier than [`IDLE_SECONDS`] after the platform's record of the statement's end a stop may be.
+const IDLE_SLACK_SECONDS: u32 = 5;
+
 /// The compute s13 makes. A journey's install has no compute: `default` is made by the setup page.
 const COMPUTE: &str = "probed";
 
@@ -220,10 +223,8 @@ async fn s13_probes_keep_a_compute_only_for_its_idle_timeout() -> Step {
         format!("{probed}/capabilities"),
         format!("/api/v1/w/{}/catalogs", install.ws),
     ];
-    // The stop's clock starts when the statement ends, which is a moment before `ran`.
-    let kept_until = ran + Duration::from_secs(u64::from(IDLE_SECONDS) - 15);
     let stopped_by = ran + Duration::from_secs(u64::from(IDLE_SECONDS) + 120);
-    let stopped_after = loop {
+    loop {
         for path in &browse {
             install
                 .admin(Method::GET, path, None)
@@ -234,23 +235,42 @@ async fn s13_probes_keep_a_compute_only_for_its_idle_timeout() -> Step {
             .admin(Method::GET, &probed, None)
             .await?
             .expect(StatusCode::OK)?;
-        if compute["state"] != "running" {
-            break ran.elapsed();
+        if compute["state"] == "stopped" {
+            break;
         }
         if Instant::now() > stopped_by {
             return Err(format!("browsing kept the compute up: {compute}").into());
         }
         tokio::time::sleep(Duration::from_secs(3)).await;
-    };
+    }
+
+    // Both times are the database's own, so how late the loop above saw the stop does not count.
+    let mut db = install.db.connect_admin().await?;
+    let idle: f64 = sqlx::query_scalar(
+        "SELECT extract(epoch FROM i.stopped_at - s.finished_at)::float8
+         FROM compute_intervals i
+         JOIN console_statements s USING (org_id, workspace_id, compute_id)
+         WHERE i.org_id = $1 AND i.workspace_id = $2 AND i.compute_name = $3",
+    )
+    .bind(install.org)
+    .bind(install.workspace)
+    .bind(COMPUTE)
+    .fetch_one(&mut db)
+    .await?;
+    // The platform learns that a statement ended a moment after the engine's idle clock started.
     assert!(
-        stopped_after > kept_until - ran,
-        "stopped after {stopped_after:?}"
+        idle >= f64::from(IDLE_SECONDS - IDLE_SLACK_SECONDS),
+        "stopped {idle} s after the statement ended"
     );
 
-    let reason: Option<String> =
-        sqlx::query_scalar("SELECT stop_reason FROM computes WHERE name = 'probed'")
-            .fetch_one(&mut install.db.connect_admin().await?)
-            .await?;
+    let reason: Option<String> = sqlx::query_scalar(
+        "SELECT stop_reason FROM computes WHERE org_id = $1 AND workspace_id = $2 AND name = $3",
+    )
+    .bind(install.org)
+    .bind(install.workspace)
+    .bind(COMPUTE)
+    .fetch_one(&mut db)
+    .await?;
     assert_eq!(reason.as_deref(), Some("IdleStop"));
     install.stop().await
 }
