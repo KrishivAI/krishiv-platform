@@ -39,6 +39,12 @@ test("the menu leads to what waits, and the lists hold what was decided and what
   // The entry is in the workspace's menu, apart from Admin: whoever manages one object answers here too.
   await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Requests" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Requests");
+  await expect(page).toHaveURL(/\/w\/acme\/access\?tab=requests$/);
+  // The second tab of the same entry: what agents proposed, with how many wait.
+  await page
+    .getByRole("navigation", { name: "Requests" })
+    .getByRole("link", { name: /^Requests/ })
+    .click();
   await expect(page).toHaveURL(/\/w\/acme\/approvals$/);
   await expect(rows(page, "Waiting")).toHaveCount(2);
   const first = rows(page, "Waiting").first();

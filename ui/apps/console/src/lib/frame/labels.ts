@@ -18,7 +18,7 @@ const MENU: Record<string, () => string> = {
   monitoring: m.menuMonitoring,
   activity: m.menuActivity,
   access: m.menuAccess,
-  requests: m.viewRequests,
+  requests: m.menuRequests,
   approvals: m.menuApprovals,
   admin: m.areaOrganization,
   audit: m.menuAudit,

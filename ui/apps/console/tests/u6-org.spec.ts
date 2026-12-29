@@ -34,7 +34,7 @@ pageGates([
   },
   { path: "/org/sign-in", ready: "Sign-in", controls: 29 },
   { path: "/org/workspaces", ready: "Workspaces", controls: 18 },
-  { path: "/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a", ready: "acme", longReady: "acme", controls: 23 },
+  { path: "/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a", ready: "acme", longReady: "acme", controls: 24 },
   { path: "/org/settings", ready: "Settings", controls: 22 },
   { path: "/org/quotas", ready: "Quotas", controls: 18 },
   { path: "/org/flags", ready: "Feature flags", controls: 26 },

@@ -18,7 +18,7 @@ const MEMBER = pages(...WORK, "approvals");
 
 const OWN = ["Access", "Usage", "Audit", "Settings"];
 const ALL = [
-  ...["Access", "People", "Teams", "Service principals", "Agents", "Sign-in"],
+  ...["Overview", "Access", "People", "Teams", "Service principals", "Agents", "Sign-in"],
   ...["Usage", "Quotas", "Audit", "System health"],
   ...["Settings", "Feature flags"],
 ];

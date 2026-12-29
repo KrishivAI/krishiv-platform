@@ -60,6 +60,7 @@
   "menuMonitoring": "Health",
   "menuActivity": "Activity",
   "menuAccess": "Access",
+  "menuRequests": "Requests",
   "menuApprovals": "Requests",
   "menuAudit": "Audit",
   "menuUsage": "Usage",

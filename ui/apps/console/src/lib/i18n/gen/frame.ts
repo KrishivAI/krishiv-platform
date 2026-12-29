@@ -64,6 +64,7 @@ export const menuQueries = (): string => msg("frame", "menuQueries", "Queries");
 export const menuMonitoring = (): string => msg("frame", "menuMonitoring", "Health");
 export const menuActivity = (): string => msg("frame", "menuActivity", "Activity");
 export const menuAccess = (): string => msg("frame", "menuAccess", "Access");
+export const menuRequests = (): string => msg("frame", "menuRequests", "Requests");
 export const menuApprovals = (): string => msg("frame", "menuApprovals", "Requests");
 export const menuAudit = (): string => msg("frame", "menuAudit", "Audit");
 export const menuUsage = (): string => msg("frame", "menuUsage", "Usage");
