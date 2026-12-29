@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The pictures of the jobs and run pages: see `page-pictures.ts`.
-import { CAPABILITIES_CREATE_JOB, COMPARE_PAGE, NOW } from "./stubs";
+import { CAPABILITIES_CREATE_JOB, COMPARE_PAGE, COMPUTES, NOW } from "./stubs";
+import { PIPELINES, RUNNING } from "./stubs-pipelines";
 import { pagePictures } from "./page-pictures";
 
 const CAN_CREATE = {
@@ -13,6 +14,27 @@ pagePictures([
   { name: "pipelines", path: "/w/acme/pipelines", ready: "Pipelines", at: NOW },
   { name: "pipeline", path: "/w/acme/pipelines/pl_orders", ready: "orders_daily", at: NOW },
   { name: "pipeline-run", path: "/w/acme/pipelines/pl_orders/runs/run_3", ready: /^Run of/, at: NOW },
+  {
+    name: "pipeline-run-continuous",
+    path: "/w/acme/pipelines/pl_orders/runs/run_4",
+    ready: /^Run of/,
+    at: NOW,
+    overrides: {
+      [`GET ${PIPELINES}/pl_orders/updates/run_4`]: {
+        json: {
+          ...RUNNING,
+          continuous: true,
+          restarts_last_hour: 2,
+          compute_id: "cmp-2",
+          state: "waiting",
+          wait_reason: "compute_unreachable",
+        },
+      },
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/cmp-2": {
+        json: COMPUTES.items.find((c) => c.id === "cmp-2"),
+      },
+    },
+  },
   { name: "pipeline-runs", path: "/w/acme/pipelines/pl_orders?tab=runs", ready: "orders_daily", at: NOW },
   {
     name: "pipeline-schedule",
