@@ -60,6 +60,7 @@ pub const ANSWER_NOT_STORED: &[&str] = &[
     "add_totp_begin",
     "add_totp_finish",
     "create_agent_credential",
+    "create_compute_report_token",
     "create_compute_token",
     "create_my_token",
     "create_service_token",

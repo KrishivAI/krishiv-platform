@@ -14,10 +14,10 @@ export const count = (values: { n: string | number; max: string | number }): str
 export const tooLong = (values: { max: string | number }): string => msg("requests", "tooLong", "Shorten the message to {max} characters.", values);
 export const send = (): string => msg("requests", "send", "Request access");
 export const sending = (): string => msg("requests", "sending", "Requesting…");
-export const notice = (): string => msg("requests", "notice", "The people who manage it see the request under Access, Requests. The answer shows there too.");
+export const notice = (): string => msg("requests", "notice", "The people who manage it see the request under Access, Access requests. The answer shows there too.");
 export const failed = (): string => msg("requests", "failed", "The request was not sent");
 export const sentTitle = (): string => msg("requests", "sentTitle", "Access requested");
-export const sentBody = (values: { level: string | number; name: string | number }): string => msg("requests", "sentBody", "You asked for “{level}” on {name}. The answer shows under Access, Requests.", values);
+export const sentBody = (values: { level: string | number; name: string | number }): string => msg("requests", "sentBody", "You asked for “{level}” on {name}. The answer shows under Access, Access requests.", values);
 export const home = (): string => msg("requests", "home", "Go to Home");
 export const listTitle = (): string => msg("requests", "listTitle", "Access requests");
 export const listIntro = (): string => msg("requests", "listIntro", "Who asked for access in this workspace: to what you manage, and what you asked for yourself.");

@@ -16,14 +16,15 @@ use krishiv_platform_api::internal::{InternalAuth, InternalCaller, Program, Prog
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
 use krishiv_platform_notebooks::routes::{entries, mount_notebooks};
 use krishiv_platform_notebooks::seams::{
-    ComputeFacts, ComputePick, Computes, Contents, FileFacts, Files, Presented, SeamFuture,
-    TicketClaims, TicketMint,
+    ComputeFacts, ComputePick, Computes, Contents, FileFacts, Files, GitCopies, Presented,
+    SeamFuture, TicketClaims, TicketMint, TicketSubject,
 };
 use krishiv_platform_notebooks::{Notebooks, internal};
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::{
-    ApiError, ErrorCode, FileId, KernelId, NotebookSessionId, PersonId, PlatformId, WorkspaceId,
+    ApiError, ErrorCode, FileId, GitCopyId, KernelId, NotebookSessionId, PersonId, PlatformId,
+    WorkspaceId,
 };
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -46,6 +47,8 @@ struct Around {
     /// The last handle of a take over is still saving.
     saving: bool,
     voided: Vec<(Uuid, i64)>,
+    /// Whose Git copy it is and whether it merges.
+    copies: HashMap<Uuid, (Uuid, bool)>,
     /// The signer has no key yet.
     keyless: bool,
     minted: Vec<TicketClaims>,
@@ -133,6 +136,21 @@ impl Computes for Fakes {
                 })
         });
         Box::pin(async move { Ok(found) })
+    }
+}
+
+impl GitCopies for Fakes {
+    fn merging<'a>(
+        &'a self,
+        _tx: &'a mut TenantTx,
+        caller: &'a Caller,
+        copy: Uuid,
+    ) -> SeamFuture<'a, Option<bool>> {
+        let found = self.with(|around| around.copies.get(&copy).copied());
+        let person = caller.principal_id;
+        Box::pin(async move {
+            Ok(found.and_then(|(owner, merging)| (owner == person).then_some(merging)))
+        })
     }
 }
 
@@ -300,6 +318,7 @@ async fn world() -> TestResult<World> {
             admin: cat,
             removed: dan,
         }),
+        Arc::new(fakes.clone()),
         Arc::new(fakes.clone()),
         Arc::new(fakes.clone()),
         Arc::new(fakes.clone()),

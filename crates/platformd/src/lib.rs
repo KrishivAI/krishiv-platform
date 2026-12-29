@@ -25,6 +25,7 @@ pub mod doctor;
 mod event_collectors;
 pub mod flag_routes;
 pub mod folder_purge;
+mod git_mount;
 mod grant_gate;
 pub mod init;
 pub mod install_authority;
@@ -58,6 +59,7 @@ pub mod program_engine;
 pub mod program_secret;
 pub mod programs_tls;
 pub mod purge_release;
+mod result_shares;
 pub mod root_key;
 pub mod run_as;
 pub mod s3_transport;
@@ -122,6 +124,7 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.extend(krishiv_platform_computes::statement_api::entries());
     entries.extend(krishiv_platform_computes::statement_api::load_entries());
     entries.extend(krishiv_platform_catalog::table_loads::route::entries());
+    entries.extend(krishiv_platform_catalog::result_shares::route::entries());
     entries.extend(krishiv_platform_computes::compute_api::entries());
     entries.extend(krishiv_platform_sandboxes::sandbox_api::entries());
     entries.extend(krishiv_platform_catalog::samples::route::entries());
@@ -141,11 +144,13 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.extend(krishiv_platform_records::alert_routes::alert_rule_entries());
     entries.extend(krishiv_platform_records::rule_coverage::rule_coverage_entries());
     entries.extend(krishiv_platform_records::audit::audit_entries());
+    entries.extend(krishiv_platform_records::report_route::report_entries());
     entries.extend(krishiv_platform_notebooks::routes::entries());
     entries.extend(krishiv_platform_notebooks::internal::entries());
     entries.extend(krishiv_platform_jobs::entries());
     entries.extend(krishiv_platform_pipelines::entries());
     entries.extend(krishiv_platform_projects::routes::project_entries());
+    entries.extend(krishiv_platform_git::routes::entries());
     entries.extend(krishiv_platform_mcp::internal::entries());
     entries.push(&access_check::ACCESS_CHECK);
     entries.extend([&session_grants::RENEW_GRANT, &session_grants::CLOSE_GRANT]);
@@ -154,6 +159,7 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.extend(flag_routes::entries());
     // Self-hosted only: not in the frame's entries, so only `platformd` serves it.
     entries.extend(krishiv_platform_api::system_health::system_health_entries());
+    entries.extend(krishiv_platform_records::audit::install_audit_entries());
     entries.extend(backup::routes::entries());
     entries
 }

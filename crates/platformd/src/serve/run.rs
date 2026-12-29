@@ -19,9 +19,11 @@ use krishiv_platform_cost::watch::{BudgetWatch, Sizes};
 use krishiv_platform_identity::agent_sweep::{Held, removal_work};
 use krishiv_platform_identity::authority::StatementsCertificate;
 use krishiv_platform_records::diagnoses::Diagnoses;
+use krishiv_platform_records::digests::AuditDigests;
 use krishiv_platform_records::expire::UsageExpire;
 use krishiv_platform_records::hours::UsageSplit;
 use krishiv_platform_records::late::UsageLate;
+use krishiv_platform_records::report_expire::ReportExpire;
 use krishiv_platform_store::outbox::relay::{Pass, Relay};
 use krishiv_platform_store::queue::housekeeping::{Housekeeping, Work, store_work_holding};
 use krishiv_platform_store::records::counters::RecordsCounters;
@@ -134,6 +136,8 @@ impl Started {
                 Arc::new(UsageSplit::new(self.store.clone(), size_cores())) as _,
                 Arc::new(UsageLate::new(self.store.clone(), counters.clone())) as _,
                 Arc::new(UsageExpire::default()) as _,
+                Arc::new(ReportExpire::default()) as _,
+                Arc::new(AuditDigests::new(self.store.clone())) as _,
                 Arc::new(BudgetWatch::new(
                     self.store.clone(),
                     Sizes {
@@ -151,6 +155,9 @@ impl Started {
                 &self.store,
             ))
             .chain(krishiv_platform_catalog::maintenance::planner::maintenance_work(&self.store))
+            .chain(krishiv_platform_git::housekeeping::git_work(
+                self.store.clone(),
+            ))
             // The statements' housekeeping asks the members with the statement routes' engine (HQ1-2b).
             .chain(statements_work(Arc::new(EngineReattach::new(self.engine))))
             .chain([
@@ -292,7 +299,8 @@ impl Started {
             async move {
                 let copying = async {
                     if let Some(copies) = &mut copies {
-                        copies.run(stop_copies).await;
+                        // On the heap: it holds every sweep of the volumes, and a test thread's stack is small.
+                        Box::pin(copies.run(stop_copies)).await;
                     }
                 };
                 let passes = loop_.run(stop, |pass| match pass {

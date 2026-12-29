@@ -15,7 +15,12 @@ pageGates([
   },
   { path: "/w/acme/access?tab=reach", ready: "Access", controls: ACCESS_REQUESTS_SERVED ? 22 : 21 },
   { path: "/w/acme/access/m-1", ready: "Asha Rao", longReady: "Asha Rao", controls: 23 },
-  { path: "/w/acme/approvals", ready: "Access", controls: 29, overrides: APPROVALS_OVERRIDES },
+  {
+    path: "/w/acme/approvals",
+    ready: "Access",
+    controls: ACCESS_REQUESTS_SERVED ? 30 : 29,
+    overrides: APPROVALS_OVERRIDES,
+  },
   {
     path: `/w/acme/approvals/${WAITING_UPDATE}`,
     ready: "update_context_item",
@@ -27,7 +32,7 @@ pageGates([
         {
           path: "/w/acme/access?tab=requests",
           ready: "Access",
-          controls: 24,
+          controls: 26,
           overrides: ACCESS_REQUESTS_PAGE,
         },
       ]

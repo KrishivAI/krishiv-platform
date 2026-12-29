@@ -215,11 +215,36 @@ test("the Source filter finds what the agent ran", async ({ page }) => {
   expect(listCalls(stubs).some((p) => p.get("source") === "agent")).toBe(true);
 });
 
+/** A query a registered compute told of itself; the person cannot manage that compute, so its text is not sent. */
+const REPORTED = queryRow({
+  query_id: "q_reported",
+  state: "cancelled",
+  statement_text: null,
+  submitted_at: "2026-11-28T16:00:00Z",
+  ended_at: "2026-11-28T16:00:02Z",
+  reported_by: "compute",
+  statement_hidden: true,
+});
+
+test("the Recorded by filter finds what computes reported, marked and without Run again", async ({ page }) => {
+  const stubs = await open(page, "/w/acme/queries", {
+    ...MONITOR,
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries": { json: { items: [REPORTED] } },
+  });
+  await page.getByLabel("Recorded by").selectOption({ label: "The compute itself" });
+  await expect.poll(() => listCalls(stubs).some((p) => p.get("reported_by") === "compute")).toBe(true);
+  // Such a query has no person the platform knows.
+  await expect(page.getByLabel("Person")).toBeDisabled();
+  const grid = page.getByRole("region", { name: "List of finished queries", exact: true });
+  await expect(grid).toContainText("Reported by the compute");
+  await expect(grid.getByRole("button", { name: /Run again/ })).toHaveCount(0);
+});
+
 test("an address with filters opens the same list", async ({ page }) => {
   const stubs = await open(page, "/w/acme/queries?person=everyone&status=failed&compute=etl-m", MONITOR);
   await expect(page.getByLabel("Person")).toHaveValue("everyone");
   await expect(page.getByLabel("Status")).toHaveValue("failed");
-  await expect(page.getByRole("group", { name: "Filter queries" }).getByLabel("Compute")).toHaveValue("etl-m");
+  await expect(page.getByRole("combobox", { name: /^Compute/ })).toHaveValue("etl-m");
   // A finished status: no live block.
   await expect(page.getByRole("heading", { name: "Running and queued" })).toHaveCount(0);
   const grid = page.getByRole("region", { name: "List of finished queries", exact: true });

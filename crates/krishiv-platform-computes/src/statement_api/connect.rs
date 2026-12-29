@@ -67,6 +67,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
+use krishiv_platform_api::trace;
 use krishiv_platform_engine_client::flight::{Named, QueryClient, QueryError};
 use krishiv_platform_engine_client::load::LoadPlan;
 use krishiv_platform_engine_client::{

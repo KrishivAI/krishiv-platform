@@ -83,7 +83,8 @@ fn own_words() -> Vec<&'static str> {
     OWN_CAUSES.iter().map(|c| c.as_str()).collect()
 }
 
-/// The history rows of the window, each with its own diagnosis's cause and whether a young due row waits for it.
+/// The history rows of the window that the platform's own collector or statement path wrote (a registered compute's
+/// claims are not figures of the platform), each with its own diagnosis's cause and whether a young due row waits for it.
 /// `$1` the organization, `$2` the window in seconds; the workspace is the transaction's setting.
 macro_rules! window_rows {
     () => {
@@ -101,6 +102,7 @@ macro_rules! window_rows {
      AND d.history_order = h.insert_order \
     WHERE h.org_id = $1 \
       AND h.workspace_id = nullif(current_setting('krishiv.workspace_id', true), '')::uuid \
+      AND h.reported_by = 'platform' \
       AND h.ended_at >= now() - make_interval(secs => $2)"
     };
 }
@@ -140,6 +142,7 @@ pub async fn query_figures(
         "SELECT error_class, count(*) FROM query_history \
          WHERE org_id = $1 \
            AND workspace_id = nullif(current_setting('krishiv.workspace_id', true), '')::uuid \
+           AND reported_by = 'platform' \
            AND ended_at >= now() - make_interval(secs => $2) \
            AND state = 'failed' AND error_class IS NOT NULL \
            AND length(error_class) <= $4 AND error_class ~ $5 \

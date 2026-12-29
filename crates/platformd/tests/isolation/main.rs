@@ -22,6 +22,7 @@ use std::sync::Arc;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
+use krishiv_platform_access::access_request_routes::mount_access_requests;
 use krishiv_platform_access::cache::Cache;
 use krishiv_platform_access::capabilities::{Capabilities, mount_capabilities};
 use krishiv_platform_access::certification_routes::{CertificationRoutes, mount_certifications};
@@ -61,11 +62,12 @@ use krishiv_platform_catalog::storage::locations::mount_external_locations;
 use krishiv_platform_cost::budgets::Budgets;
 use krishiv_platform_cost::watch::Sizes;
 use krishiv_platform_identity::authn::authenticate;
+use krishiv_platform_identity::org::Edition;
 use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_identity::token::{Expiry, NewRow};
 use krishiv_platform_identity::{
     TokenKind, TokenScope, agent_limits, agent_routes, device, mcp_sign_in, oidc_provider_routes,
-    own, people_routes, routes, service_principal_routes, team_routes, token,
+    overview, own, people_routes, routes, service_principal_routes, team_routes, token,
     workspace_member_routes,
 };
 use krishiv_platform_jobs::jobs::Jobs;
@@ -94,6 +96,7 @@ mod catalog;
 mod computes;
 mod cost;
 mod dashboards;
+mod git;
 mod identity;
 mod jobs;
 mod notebooks;
@@ -173,6 +176,7 @@ const AREAS: &[&[(&str, Class)]] = &[
     computes::CLASSES,
     cost::CLASSES,
     dashboards::CLASSES,
+    git::CLASSES,
     identity::CLASSES,
     jobs::CLASSES,
     notebooks::CLASSES,
@@ -195,6 +199,7 @@ fn served() -> Vec<&'static RouteEntry> {
     let mut entries = frame_entries();
     entries.extend(routes::entries());
     entries.extend(own::entries());
+    entries.extend(overview::entries());
     entries.extend(oidc_provider_routes::entries());
     entries.extend(people_routes::entries());
     entries.extend(team_routes::entries());
@@ -496,6 +501,12 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
              VALUES ($1, $2, $4, 'dev', 'dev', 'table', $5, $3, now() + interval '1 day')",
             vec![branch, table],
         ),
+        // So `GET .../access-requests` has a row of its own to show.
+        (
+            "INSERT INTO access_requests (org_id, workspace_id, id, requester_id, object_type, object_id, verbs) \
+             VALUES ($1, $2, gen_random_uuid(), $3, 'table', $4::text, '{SELECT}')",
+            vec![table],
+        ),
         (
             "INSERT INTO connections (org_id, workspace_id, id, name, name_key, kind, options, owner_id, \
                                       database_identity, created_by) \
@@ -592,6 +603,15 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         org,
         None,
         "INSERT INTO credentials (org_id, id, principal_id, kind, secret) VALUES ($1, $2, $3, 'password', '\\x00')",
+        &[org, credential, admin],
+    )
+    .await?;
+    exec(
+        db,
+        org,
+        None,
+        "INSERT INTO notices (org_id, id, principal_id, kind, subject_kind, subject_id) \
+         VALUES ($1, gen_random_uuid(), $3, 'credential.enrolled', 'credential', $2::uuid::text)",
         &[org, credential, admin],
     )
     .await?;
@@ -729,6 +749,14 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
     let router = team_routes::mount(router)?;
     let router = service_principal_routes::mount(router)?;
     let router = agent_limits::mount(agent_routes::mount(router)?)?;
+    let router = overview::mount(
+        router,
+        overview::Install {
+            edition: Edition::Open,
+            version: "0.2.0".to_owned(),
+            health: None,
+        },
+    )?;
     let router = workspace_member_routes::mount(router)?;
     let grants = with_storage(with_connections(with_catalog_objects(GrantRoutes::new(
         db.store.clone(),
@@ -738,6 +766,7 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
         &grants,
     )?;
     let router = mount_roles(router, &RoleRoutes::new(db.store.clone()))?;
+    let router = mount_access_requests(router, &grants)?;
     let router = mount_tags(router, &TagRoutes::new(db.store.clone()))?;
     let router = mount_tag_assignments(
         router,
@@ -1128,7 +1157,7 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
             }
         }
     }
-    assert_eq!(tested, 24, "the workspace GETs served");
+    assert_eq!(tested, 25, "the workspace GETs served");
     assert_eq!(figures, 4, "the workspace GETs of figures served");
     // The other side's workspace as the object of the caller's own workspace's grants is an absent object.
     let absent_object = format!("?object=workspace/{absent}");
@@ -1295,7 +1324,7 @@ async fn org_and_own_lists_show_nothing_of_the_other_organization() -> TestResul
             }
         }
     }
-    assert_eq!(tested, 13, "the organization and own GETs served");
+    assert_eq!(tested, 15, "the organization and own GETs served");
     for (me, other) in w.pairs() {
         // The other side's team, by id, in the organization's grants.
         let theirs = format!(

@@ -419,6 +419,15 @@ pub(crate) async fn live_id(
     )
 }
 
+/// Locks the live alert `id`, in the workspace of the transaction's row security, until the transaction ends.
+pub(crate) async fn lock_by_id(conn: &mut PgConnection, id: Uuid) -> Result<(), StoreError> {
+    sqlx::query("SELECT id FROM alerts WHERE id = $1 AND deleted_at IS NULL FOR UPDATE")
+        .bind(id)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
 /// At most `limit` live alerts in the order of their names.
 ///
 /// # Errors

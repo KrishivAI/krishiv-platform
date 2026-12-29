@@ -153,7 +153,7 @@
   gap: 8px;
   margin: 0 16px 16px;
   padding: 0 28px;
-  max-width: 72ch;
+  max-width: var(--w-text);
   min-width: 0;
 }
 .sqlx-last h3,
@@ -291,6 +291,7 @@
 /* Result tabs: a tablist over the result, the gallery's underline tab. */
 .sqlx-tabs {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-end;
   gap: 12px;
   padding: 0 16px;
@@ -398,4 +399,14 @@
 }
 .sqlx-plan-d12 {
   padding-left: 24ch;
+}
+
+/* "Share results", at the end of the row of result tabs. */
+.sqlx-sharerows {
+  margin-inline-start: auto;
+  margin-block-end: var(--space-1);
+}
+/* Its dialog did not load: said on a line below the tabs. */
+.sqlx-tabs > .k-not-loaded {
+  flex: 1 0 100%;
 }

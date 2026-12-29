@@ -32,6 +32,53 @@ export const ORGANIZATION = {
   created_at: "2026-11-02T09:00:00Z",
   version: 1,
 };
+/** The organization's overview (`/org`): one line of attention per kind that has a link. */
+export const OVERVIEW = {
+  organization: {
+    name: ORGANIZATION.name,
+    edition: "open",
+    version: "0.2.0",
+    created_at: ORGANIZATION.created_at,
+  },
+  people: {
+    active: 41,
+    invited: 3,
+    invitations_expiring: 1,
+    invitations_expired: 1,
+    deactivated: 6,
+    needs_reset: 2,
+    teams: 5,
+    service_principals: 4,
+    active_tokens: 17,
+  },
+  sign_in: {
+    methods: "password_and_second_step",
+    oidc_providers_total: 2,
+    oidc_providers: [
+      { name: "Acme Entra ID", enabled: true },
+      { name: "Old Okta", enabled: false },
+    ],
+  },
+  workspaces: {
+    total: 2,
+    items: [
+      { id: "ws_01jde6x3rgf8xsrbaebxn7q37a", name: "acme", state: "active" },
+      { id: "ws_01jde6x3rgf8xsrbaebxn7q37b", name: "acme-staging", state: "creating" },
+    ],
+  },
+  administrators: {
+    total: 1,
+    items: [{ kind: "person", id: "usr_01jde6x3rgf8xsrbaebxn7q35c", name: "Asha Rao" }],
+  },
+  system: { state: "attention" },
+  attention: [
+    { kind: "system" },
+    { kind: "single_administrator" },
+    { kind: "needs_reset", count: 2 },
+    { kind: "invitations_expired", count: 1 },
+    { kind: "invitations_expiring", count: 1 },
+  ],
+};
 /** The organization's quotas: 64 vCPUs running at once. */
 export const QUOTAS = { compute_vcpus: 64, version: 2 };
 export const WORKSPACE = {
@@ -64,6 +111,7 @@ export const SETTINGS: Record<string, { key: string; value: unknown; version: nu
       { key: "compute.default", value: "cmp-2", version: 2 },
       { key: "schema.personal_quota_bytes", value: 100_000_000_000, version: 0 },
       { key: "results.download_max_rows", value: 500_000, version: 4 },
+      { key: "results.sharing_enabled", value: true, version: 0 },
     ].map((s) => [s.key, { ...s, set_at: WORKSPACE.created_at }]),
   );
 
@@ -365,6 +413,7 @@ export const USAGE = {
   job_attribution: { task_kinds: [] as string[] },
   other_keys: [] as string[],
   not_metered_computes: [] as { id: string; name: string }[],
+  reported_by_computes: [] as { id: string; name: string; queries: number; cpu_ns: number }[],
   cores_missing_sizes: [] as string[],
   cost_missing_sizes: [] as string[],
   totals: {
@@ -1815,6 +1864,8 @@ export const queryRow = (
     rows_read: null,
     bytes_scanned: null,
     error_class: null,
+    reported_by: "platform",
+    statement_hidden: false,
     ...over,
   };
   return { ...r, id: [r.compute_id, r.session_id, r.query_id].join("/") };
@@ -1934,6 +1985,7 @@ export function queryList(
         (!status || r.state === status) &&
         (!params.get("compute") || r.compute_id === params.get("compute")) &&
         (!params.get("source") || r.source === params.get("source")) &&
+        (!params.get("reported_by") || r.reported_by === params.get("reported_by")) &&
         (!from || at(r) >= Date.parse(from)),
     )
     .sort((a, b) => Number(b.phase === "live") - Number(a.phase === "live"));
@@ -2392,6 +2444,8 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
   const answered = new Set<string>();
   const waiters: (() => void)[] = [];
   const decisions: Decisions = new Map();
+  /** How many calls each override has answered. Set before the routes: a page already open can call at once. */
+  const overrideCalls = new Map<string, number>();
   const onWorkspacePage = () => new URL(page.url()).pathname.startsWith("/w/acme");
   const onAdminPage = () => /^\/org(\/|$)/.test(new URL(page.url()).pathname);
   const ready = () =>
@@ -2404,8 +2458,6 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
     if (ready()) for (const w of waiters.splice(0)) w();
   };
 
-  /** How many calls each override has answered. Set before the route: a page already open can call at once. */
-  const overrideCalls = new Map<string, number>();
   await page.route("**/api/v1/**", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -2604,6 +2656,8 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
         return ME;
       case "/api/v1/org":
         return ORGANIZATION;
+      case "/api/v1/org/overview":
+        return OVERVIEW;
       case "/api/v1/org/quotas":
         return QUOTAS;
       case "/api/v1/org/workspaces":
@@ -2933,6 +2987,8 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
   if (path === "/api/v1/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a" && method === "PATCH")
     return { ...WORKSPACE, ...request.postDataJSON(), version: WORKSPACE.version + 1 };
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/shared") return { items: [] };
+  if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/result-shares")
+    return { items: [], sharing_enabled: true };
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access-requests") return { items: [] };
   // By name for the one table the Access page asks about, and by id for any page of the catalog (its owner's name).
   if (path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants")

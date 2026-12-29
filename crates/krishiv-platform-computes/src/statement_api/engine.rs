@@ -14,6 +14,7 @@
 
 use std::time::{Duration, SystemTime};
 
+use krishiv_platform_api::TraceContext;
 use krishiv_platform_engine_client::flight::Named;
 use krishiv_platform_engine_client::load::LoadPlan;
 use krishiv_platform_engine_client::{Parameters, SessionMode};
