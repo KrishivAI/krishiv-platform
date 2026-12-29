@@ -3634,6 +3634,8 @@ class QueryRecord(TypedDict):
     ended_at: NotRequired[Union[str, None]]
     ended_by: NotRequired[Union[str, None]]
     error_class: NotRequired[Union[str, None]]
+    error_message: NotRequired[Union[str, None]]
+    error_sqlstate: NotRequired[Union[str, None]]
     id: Required[str]
     job_id: NotRequired[Union[str, None]]
     job_run_id: NotRequired[Union[str, None]]
@@ -5035,6 +5037,8 @@ IdleBasis: TypeAlias = Union[Literal["inferred"], str]
 
 InvitationPurpose: TypeAlias = Union[Literal["invite", "reset"], str]
 
+JobEnd: TypeAlias = Union[Literal["succeeded", "failed", "cancelled", "timed_out"], str]
+
 KernelStage: TypeAlias = Union[Literal["queued", "sandbox", "environment", "kernel", "session"], str]
 
 KernelState: TypeAlias = Union[Literal["starting", "ready", "restarting", "stopped"], str]
@@ -5162,6 +5166,8 @@ StorageCredentialId: TypeAlias = str
 SupportId: TypeAlias = str
 
 TableId: TypeAlias = str
+
+TablesUpdated: TypeAlias = Union[Literal["any_of", "all_of"], str]
 
 TagAssignmentId: TypeAlias = str
 
@@ -5482,6 +5488,7 @@ __all__ = [
     "IssuedToken",
     "Job",
     "JobAttribution",
+    "JobEnd",
     "JobFire",
     "JobPrincipal",
     "JobTeam",
@@ -5779,6 +5786,7 @@ __all__ = [
     "TableId",
     "TableLoadRequest",
     "TableStats",
+    "TablesUpdated",
     "Tag",
     "TagAssignment",
     "TagAssignmentBody",

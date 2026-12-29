@@ -228,6 +228,7 @@ pub struct Pipelines {
     pub(crate) runs: Option<Working>,
     /// Absent where nothing reads a schedule: one is then refused.
     pub(crate) calendar: Option<Arc<dyn Calendar>>,
+    pub(crate) events: Option<crate::feed::Events>,
 }
 
 impl fmt::Debug for Pipelines {
@@ -248,6 +249,7 @@ impl Pipelines {
             deploys: None,
             runs: None,
             calendar: None,
+            events: None,
         }
     }
 

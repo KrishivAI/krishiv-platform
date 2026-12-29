@@ -23,6 +23,7 @@ use krishiv_platform_engine_client::proto::{
     Literal, OPERATION_STATE_SUCCEEDED, OPERATION_STATE_TERMINATING,
 };
 use krishiv_platform_engine_client::{ParamValue, Parameters};
+use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::SupportId;
 use uuid::Uuid;
 
@@ -640,7 +641,10 @@ async fn the_housekeeping_takes_over_a_dead_replicas_operation() -> TestResult {
     let (fake, replica, target) = engine().await?;
     let row = held(&target);
     // Nothing of it yet: a running row's end is unknown, a pending row's too, and nothing is submitted.
-    let follower = EngineReattach::new(Arc::new(ConnectEngine::plain(KEEP)));
+    let follower = EngineReattach::new(
+        Arc::new(ConnectEngine::plain(KEEP)),
+        TestDb::new().await?.store.clone(),
+    );
     assert!(matches!(
         follower.follow(&row).await,
         Some(End::Failed { class, .. }) if class == OUTCOME_UNKNOWN
@@ -684,7 +688,7 @@ async fn the_housekeeping_reads_failures_without_their_message_and_no_answer_end
 -> TestResult {
     let (fake, engine, target) = engine().await?;
     engine.submit(&submission(&target, "FAIL LATER")).await?;
-    let follower = EngineReattach::new(Arc::new(engine));
+    let follower = EngineReattach::new(Arc::new(engine), TestDb::new().await?.store.clone());
     let row = held(&target);
     let Some(End::Failed {
         class,
@@ -891,7 +895,7 @@ async fn parameters_go_out_as_named_literals() -> TestResult {
 async fn the_housekeeping_cancels_a_statement_past_its_time_limit() -> TestResult {
     let (_fake, engine, target) = engine().await?;
     engine.submit(&submission(&target, "RUNNING")).await?;
-    let follower = EngineReattach::new(Arc::new(engine));
+    let follower = EngineReattach::new(Arc::new(engine), TestDb::new().await?.store.clone());
     let row = held(&target);
     assert_eq!(follower.follow(&row).await, None);
     // A row with no reachable member is skipped; the call returns at once and cancels in the background.

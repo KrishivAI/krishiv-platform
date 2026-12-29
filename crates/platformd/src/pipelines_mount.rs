@@ -8,10 +8,11 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use krishiv_platform_access::decide::RoleCheck;
-use krishiv_platform_api::Caller;
 use krishiv_platform_api::lineage::NoCopies;
+use krishiv_platform_api::{Caller, Metrics};
 use krishiv_platform_computes::compute_api::MemberAdmin;
 use krishiv_platform_jobs::cron::Schedule;
+use krishiv_platform_jobs::jobs::Jobs;
 use krishiv_platform_pipelines::Pipelines;
 use krishiv_platform_pipelines::seams::{Calendar, SeamFuture, Storage};
 use krishiv_platform_pipelines::storage::StorageUri;
@@ -21,9 +22,11 @@ use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ErrorCode};
 use uuid::Uuid;
 
+use crate::job_grants::HeldOnJobs;
 use crate::log_text::log_error;
 use crate::managed::StorageRoot;
 use crate::pipeline_runs::{EngineRuns, JobQueue};
+use crate::pipeline_watch::Followed;
 use crate::serve::log;
 
 /// How long the sweep waits between two looks.
@@ -113,6 +116,17 @@ pub(crate) async fn sweep_deploys(pipelines: Pipelines, stop: impl Future<Output
     }
 }
 
+/// What the event triggers may follow. It reads jobs as the job routes do; it counts and runs nothing.
+pub(crate) fn followed(store: &Store) -> Followed {
+    let jobs = Jobs::new(
+        store.clone(),
+        Arc::new(RoleCheck::new(store.clone())),
+        Arc::new(Metrics::new()),
+    )
+    .with_grants(Arc::new(HeldOnJobs(store.clone())));
+    Followed::new(store.clone(), jobs)
+}
+
 /// Counts the use of the materialized views and streaming tables once.
 async fn count_use(pipelines: &Pipelines) {
     match pipelines.roll_usage().await {
@@ -137,6 +151,10 @@ pub(crate) fn pipelines(
         store.clone(),
         Arc::new(RoleCheck::new(store.clone())),
         Arc::new(ManagedFolders(root.map(|root| root.url().to_owned()))),
+    )
+    .with_events(
+        Arc::new(followed(store)),
+        Arc::new(crate::JobVolumes::new(store.clone())),
     );
     match members {
         Some(members) => pipelines.with_runs(

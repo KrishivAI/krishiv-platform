@@ -101,6 +101,14 @@ pub const RETENTION_TABLES: &[RetentionTable] = &[
         partition_column: "ended_at",
         exported: false,
     },
+    // The engine's message of a failed query: no export, and no longer kept than the query's statement text.
+    RetentionTable {
+        name: "query_errors",
+        class: "history",
+        holder: Holder::Workspace,
+        partition_column: "recorded_at",
+        exported: false,
+    },
     // No export writes it yet: Postgres keeps it for the whole audit period (AM-T8).
     RetentionTable {
         name: "agent_activity",
@@ -678,6 +686,28 @@ async fn delete_batch(
             cut.uncapped,
             batch,
         )
+        .fetch_one(&mut *tx)
+        .await?,
+        "query_errors" => sqlx::query_scalar(
+            r#"WITH cut AS (
+                   SELECT ((now() AT TIME ZONE 'UTC')::date - $3::integer)::timestamp AT TIME ZONE 'UTC' AS uncapped,
+                          NOT EXISTS (SELECT 1 FROM legal_holds h WHERE h.org_id = $1 AND h.lifted_at IS NULL) AS free
+               ), bound AS (
+                   SELECT d.recorded_at FROM query_errors d, cut
+                   WHERE cut.free AND d.org_id = $1 AND d.workspace_id = $2 AND d.recorded_at < cut.uncapped
+                   ORDER BY d.recorded_at OFFSET $4::bigint - 1 LIMIT 1
+               ), gone AS (
+                   DELETE FROM query_errors d USING cut
+                   WHERE cut.free AND d.org_id = $1 AND d.workspace_id = $2 AND d.recorded_at < cut.uncapped
+                     AND d.recorded_at <= coalesce((SELECT b.recorded_at FROM bound b), 'infinity')
+                   RETURNING 1
+               )
+               SELECT count(*) AS deleted FROM gone"#,
+        )
+        .bind(key.org)
+        .bind(key.workspace)
+        .bind(cut.uncapped)
+        .bind(batch)
         .fetch_one(&mut *tx)
         .await?,
         "org_audit_records" => sqlx::query_scalar!(
