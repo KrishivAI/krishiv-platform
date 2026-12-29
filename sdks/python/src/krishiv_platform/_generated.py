@@ -1518,6 +1518,13 @@ class DashboardVersion(TypedDict):
     saved_at: Required[str]
 
 
+class DatasetPipeline(TypedDict):
+    """A pipeline as a dataset names it."""
+
+    id: Required[str]
+    name: Required[str]
+
+
 class DatasetRefresh(TypedDict):
     """What a run did with one dataset."""
 
@@ -1527,6 +1534,50 @@ class DatasetRefresh(TypedDict):
     name: Required[str]
     reason: NotRequired[str]
     state: Required[str]
+
+
+class DatasetRefreshEntry(TypedDict):
+    """What one run did with the dataset."""
+
+    committed_at: NotRequired[str]
+    ended_at: NotRequired[str]
+    error_class: NotRequired[str]
+    id: Required[str]
+    method: NotRequired[str]
+    queued_at: Required[str]
+    reason: NotRequired[str]
+    started_at: NotRequired[str]
+    state: Required[str]
+
+
+class DatasetState(TypedDict):
+    """How a materialized view or a streaming table stands, as the platform last saw it."""
+
+    filled: Required[bool]
+    full_name: Required[str]
+    kind: Required[str]
+    last_method: NotRequired[str]
+    last_refresh_at: NotRequired[str]
+    pipeline: NotRequired["DatasetPipeline"]
+    refreshing: Required[bool]
+    seen_at: NotRequired[str]
+    state: Required[str]
+
+
+class DatasetUsage(TypedDict):
+    """The use of a dataset over the last days."""
+
+    days: Required[int]
+    usage: Required[list["DatasetUsageDay"]]
+
+
+class DatasetUsageDay(TypedDict):
+    """One day of use. A day without an entry is one the platform knows nothing of."""
+
+    day: Required[str]
+    last_read_at: NotRequired[str]
+    reads: NotRequired[int]
+    refresh_compute_ms: NotRequired[int]
 
 
 class Deactivate(TypedDict):
@@ -5307,7 +5358,12 @@ __all__ = [
     "DashboardVersion",
     "DatasetClass",
     "DatasetKind",
+    "DatasetPipeline",
     "DatasetRefresh",
+    "DatasetRefreshEntry",
+    "DatasetState",
+    "DatasetUsage",
+    "DatasetUsageDay",
     "Deactivate",
     "Decision",
     "DefinitionProblems",
@@ -5921,6 +5977,9 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_cost_tags": ("GET", "/api/v1/org/cost-tags"),
     "get_dashboard": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}"),
     "get_dashboard_version": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/versions/{number}"),
+    "get_dataset_refresh": ("GET", "/api/v1/w/{ws}/datasets/{full_name}/refreshes/{refresh}"),
+    "get_dataset_state": ("GET", "/api/v1/w/{ws}/datasets/{full_name}/state"),
+    "get_dataset_usage": ("GET", "/api/v1/w/{ws}/datasets/{full_name}/usage"),
     "get_device_request": ("GET", "/api/v1/me/device-requests/{user_code}"),
     "get_external_location": ("GET", "/api/v1/w/{ws}/external-locations/{xlc}"),
     "get_failure_causes": ("GET", "/api/v1/w/{ws}/failure-causes"),
@@ -6028,6 +6087,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_context_items": ("GET", "/api/v1/w/{ws}/context"),
     "list_dashboard_versions": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/versions"),
     "list_dashboards": ("GET", "/api/v1/w/{ws}/dashboards"),
+    "list_dataset_refreshes": ("GET", "/api/v1/w/{ws}/datasets/{full_name}/refreshes"),
     "list_dropped": ("GET", "/api/v1/w/{ws}/dropped"),
     "list_external_locations": ("GET", "/api/v1/w/{ws}/external-locations"),
     "list_file_versions": ("GET", "/api/v1/w/{ws}/volumes/{vol}/files/{path}/versions"),

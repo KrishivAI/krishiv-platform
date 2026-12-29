@@ -285,7 +285,7 @@ impl Pipelines {
 
     /// What each check of `target` finds. An expression that fails fails the whole query, so it is then asked once per
     /// check, and only the bad one is not measured.
-    async fn found(
+    async fn check_results_of(
         &self,
         subject: &Subject,
         compute: Option<Uuid>,
@@ -349,9 +349,9 @@ impl Pipelines {
         let left = DEADLINE.saturating_sub(Duration::from_secs(u64::try_from(age).unwrap_or(0)));
         let mut checks = of_run(&mut tx, update).await?;
         let completed = sqlx::query(
-            "SELECT r.dataset_name, t.table_id FROM table_refreshes r LEFT JOIN pipeline_tables t \
+            "SELECT r.dataset_name, t.table_id FROM table_refreshes r LEFT JOIN pipeline_datasets t \
              ON t.org_id = r.org_id AND t.workspace_id = r.workspace_id AND t.pipeline_id = $2 \
-             AND t.dataset_name = r.dataset_name WHERE r.update_id = $1 AND r.state = 'completed' \
+             AND t.name = r.dataset_name WHERE r.update_id = $1 AND r.state = 'completed' \
              ORDER BY r.dataset_name",
         )
         .bind(update)
@@ -373,7 +373,9 @@ impl Pipelines {
         }
         let mut results = Vec::with_capacity(targets.len());
         for target in targets {
-            let found = self.found(subject, compute, &target, started, left).await?;
+            let found = self
+                .check_results_of(subject, compute, &target, started, left)
+                .await?;
             results.push((target, found));
         }
         self.keep(subject, update, results).await?;

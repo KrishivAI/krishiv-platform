@@ -27,6 +27,7 @@ use uuid::Uuid;
 
 use crate::api::DeployPipeline;
 use crate::checks::{bad_field, internal, not_found, sql_error};
+use crate::datasets::{bind_table, retire, write_datasets};
 use crate::pipelines::{
     Pipelines, Row, Target, VERSION_SELECT, Which, denied, next_number, not_by_project, version_of,
 };
@@ -606,6 +607,7 @@ impl Pipelines {
             .sources
             .hold(&mut tx, subject, &planned.sources)
             .await?;
+        write_datasets(&mut tx, subject, &planned.run.members).await?;
         write_sources(&mut tx, subject, version.number, &planned.sources).await?;
         let engine_id: Option<Uuid> =
             sqlx::query_scalar("SELECT engine_pipeline_id FROM pipelines WHERE id = $1")
@@ -634,19 +636,7 @@ impl Pipelines {
             .execute(&mut *tx)
             .await
             .map_err(sql_error)?;
-            sqlx::query(
-                "INSERT INTO pipeline_tables (org_id, workspace_id, pipeline_id, dataset_name, table_id) \
-                 VALUES ($1, $2, $3, $4, $5) ON CONFLICT (org_id, workspace_id, pipeline_id, dataset_name) \
-                 DO UPDATE SET table_id = excluded.table_id",
-            )
-            .bind(subject.org_id)
-            .bind(subject.workspace_id)
-            .bind(subject.pipeline_id)
-            .bind(&member.name)
-            .bind(table)
-            .execute(&mut *tx)
-            .await
-            .map_err(sql_error)?;
+            bind_table(&mut tx, subject.pipeline_id, &member.name, table).await?;
             tx.commit().await.map_err(store_error)?;
         }
         Ok(())
@@ -682,7 +672,15 @@ pub(crate) async fn write_sources(
             )
         })
         .collect();
-    let mut ids = std::collections::BTreeMap::<String, Uuid>::new();
+    // A dataset has one id for its whole life, also while it reads nothing.
+    let mut ids: std::collections::BTreeMap<String, Uuid> =
+        sqlx::query_as("SELECT name, id FROM pipeline_datasets WHERE pipeline_id = $1")
+            .bind(subject.pipeline_id)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(sql_error)?
+            .into_iter()
+            .collect();
     let mut standing = BTreeSet::<Key>::new();
     for row in &rows {
         let dataset: String = row.try_get("dataset_name").map_err(sql_error)?;
@@ -812,6 +810,9 @@ pub(crate) async fn go_live(
     .execute(&mut **tx)
     .await
     .map_err(sql_error)?;
+    if let Some(plan) = version.plan.clone() {
+        retire(tx, subject.pipeline_id, &Planned::of(plan)?.run.members).await?;
+    }
     Ok(())
 }
 

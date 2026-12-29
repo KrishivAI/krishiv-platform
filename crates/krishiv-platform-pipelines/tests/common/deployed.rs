@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 //! An engine and a catalog that answer what a test tells them, and a pipeline whose deploys go to them.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -12,7 +12,7 @@ use krishiv_platform_api::Caller;
 use krishiv_platform_pipelines::project::Files;
 use krishiv_platform_pipelines::seams::{
     DatasetClass, DatasetColumn, DatasetKind, DeployAsk, Deployed, DryRun, Engine, GraphProblem,
-    Member, SeamFuture, Source, Sources, Subject, Tables, UsedName, graph_refused,
+    Member, SeamFuture, Source, Sources, Subject, TableRights, Tables, UsedName, graph_refused,
 };
 use krishiv_platform_pipelines::{Swept, TARGET_EXISTS};
 use krishiv_platform_store::TenantTx;
@@ -61,6 +61,10 @@ pub(crate) struct World {
     /// The name of a dataset whose table cannot be made.
     pub(crate) not_made: Option<String>,
     pub(crate) made: BTreeSet<String>,
+    /// The tables that exist, by name.
+    pub(crate) tables: BTreeMap<String, Uuid>,
+    /// Whether the caller may browse, read and manage the tables; `None` is all of it.
+    pub(crate) rights: Option<(bool, bool, bool)>,
     pub(crate) hidden: Vec<String>,
     /// Why the files make no graph.
     pub(crate) problems: Vec<GraphProblem>,
@@ -321,6 +325,28 @@ impl Sources for Fake {
 }
 
 impl Tables for Fake {
+    fn rights<'a>(
+        &'a self,
+        _tx: &'a mut TenantTx,
+        _caller: &'a Caller,
+        full_name: &'a str,
+    ) -> SeamFuture<'a, Option<TableRights>> {
+        Box::pin(async move {
+            let world = self.world();
+            let name = full_name.rsplit('.').next().unwrap_or(full_name);
+            if world.hidden.iter().any(|hidden| hidden == name) {
+                return Ok(None);
+            }
+            let (browse, select, manage) = world.rights.unwrap_or((true, true, true));
+            Ok(world.tables.get(name).map(|table_id| TableRights {
+                table_id: *table_id,
+                browse,
+                select,
+                manage,
+            }))
+        })
+    }
+
     fn taken<'a>(
         &'a self,
         _tx: &'a mut TenantTx,
@@ -368,7 +394,9 @@ impl Tables for Fake {
                 return Err(refusal(TARGET_EXISTS));
             }
             world.made.insert(member.name.clone());
-            Ok(Uuid::now_v7())
+            let table = Uuid::now_v7();
+            world.tables.insert(member.name.clone(), table);
+            Ok(table)
         })
     }
 }

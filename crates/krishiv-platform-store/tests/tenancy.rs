@@ -616,7 +616,8 @@ const JOBS_WORKSPACE_ROWS: &str = "\
     SELECT {org}, {ws}, id, 1, 'run.state' FROM r";
 
 /// One row of every table of the pipelines module: a pipeline with its version, a file, its folder, a
-/// dataset's source, a trigger, and a run with what it did and its first event, owned by `{p}`.
+/// dataset's source, a trigger, a run with what it did and its first event, and a dataset with its hold and its use of
+/// a day, owned by `{p}`.
 const PIPELINES_WORKSPACE_ROWS: &str = "\
     WITH n AS (SELECT gen_random_uuid() AS pipeline, gen_random_uuid() AS version), \
          p AS (INSERT INTO pipelines (org_id, workspace_id, id, name, name_key, owner_principal, storage_uri, \
@@ -635,8 +636,12 @@ const PIPELINES_WORKSPACE_ROWS: &str = "\
                SELECT {org}, {ws}, pipeline, pipeline, gen_random_uuid(), 'manual', {p}, gen_random_uuid() FROM n), \
          t AS (INSERT INTO table_refreshes (org_id, workspace_id, update_id, dataset_name, state) \
                SELECT {org}, {ws}, pipeline, 'd', 'queued' FROM n), \
-         o AS (INSERT INTO pipeline_tables (org_id, workspace_id, pipeline_id, dataset_name, table_id) \
-               SELECT {org}, {ws}, pipeline, 'd', gen_random_uuid() FROM n), \
+         d AS (INSERT INTO pipeline_datasets (org_id, workspace_id, id, pipeline_id, name, kind) \
+               SELECT {org}, {ws}, pipeline, pipeline, 'd', 'materialized_view' FROM n), \
+         h AS (INSERT INTO dataset_holds (org_id, workspace_id, dataset_id, update_id) \
+               SELECT {org}, {ws}, pipeline, pipeline FROM n), \
+         y AS (INSERT INTO dataset_usage_daily (org_id, workspace_id, dataset_id, day) \
+               SELECT {org}, {ws}, pipeline, current_date FROM n), \
          k AS (INSERT INTO check_results (org_id, workspace_id, update_id, dataset_name, check_name, action, scope) \
                SELECT {org}, {ws}, pipeline, 'd', 'c', 'warn', 'table' FROM n), \
          g AS (INSERT INTO pipeline_triggers (org_id, workspace_id, id, pipeline_id, kind, spec, created_by) \
@@ -798,7 +803,9 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("updates", "org_id", "reason = 'renamed'"),
     ("table_refreshes", "org_id", "reason = 'renamed'"),
     ("pipeline_events", "org_id", "kind = 'renamed'"),
-    ("pipeline_tables", "org_id", "table_id = gen_random_uuid()"),
+    ("pipeline_datasets", "org_id", "kind = 'renamed'"),
+    ("dataset_holds", "org_id", "held_at = now()"),
+    ("dataset_usage_daily", "org_id", "reads = 2"),
     ("check_results", "org_id", "reason = 'renamed'"),
     ("pipeline_triggers", "org_id", "last_error = 'renamed'"),
     ("pipeline_storage_claims", "org_id", "claimed_at = now()"),

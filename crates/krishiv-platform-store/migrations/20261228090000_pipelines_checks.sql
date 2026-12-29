@@ -7,18 +7,6 @@ SET lock_timeout = '5s';
 
 ALTER TABLE updates ADD COLUMN checks_state text;
 
--- The table that publishing gave each dataset, so that its checks can be counted over it.
-CREATE TABLE pipeline_tables (
-    org_id uuid NOT NULL,
-    workspace_id uuid NOT NULL,
-    pipeline_id uuid NOT NULL,
-    dataset_name text NOT NULL,
-    table_id uuid NOT NULL,
-    PRIMARY KEY (org_id, workspace_id, pipeline_id, dataset_name),
-    FOREIGN KEY (org_id, workspace_id, pipeline_id) REFERENCES pipelines (org_id, workspace_id, id) ON DELETE CASCADE
-);
-SELECT tenancy_apply('pipeline_tables', 'workspace');
-
 CREATE TABLE check_results (
     org_id uuid NOT NULL,
     workspace_id uuid NOT NULL,
