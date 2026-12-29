@@ -24,6 +24,7 @@ use uuid::Uuid;
 
 use crate::{
     checks::{internal, principal, sql_error},
+    datasets::{Seen, emptied, held_by_another, release_holds, saw, take_holds, write_datasets},
     deploy::{refused, subject_of, write_sources},
     pipelines::{Pipelines, Row, by_id},
     run_state::{
@@ -438,6 +439,7 @@ impl Pipelines {
             .execute(&mut *tx)
             .await
             .map_err(sql_error)?;
+            release_holds(&mut tx, earlier.id).await?;
             tx.commit().await.map_err(store_error)?;
         }
         // A deploy writes the same rows about sources, and changes which version is live.
@@ -526,6 +528,19 @@ impl Pipelines {
             asked.datasets = every(&plan.run);
         }
         let selection = select(&plan.run, &asked)?;
+        let filled: Vec<&str> = plan
+            .run
+            .members
+            .iter()
+            .filter(|m| runs(m))
+            .map(|m| m.name.as_str())
+            .filter(|name| {
+                selection.datasets.is_empty() || selection.datasets.iter().any(|d| d == name)
+            })
+            .collect();
+        if held_by_another(&mut tx, run.pipeline, run.id, &filled).await? {
+            return waits(tx, &run, "dataset_held").await;
+        }
         let sources = deploys
             .sources
             .resolve_for_run(&mut tx, subject, &plan.run)
@@ -535,6 +550,8 @@ impl Pipelines {
             .sources
             .used_names(&mut tx, subject, &plan.run)
             .await?;
+        write_datasets(&mut tx, subject, &plan.run.members).await?;
+        take_holds(&mut tx, run.pipeline, run.id, &filled).await?;
         write_sources(&mut tx, subject, version.number, &sources).await?;
         sqlx::query(
             "UPDATE dataset_sources SET first_run_at = now() \
@@ -559,15 +576,15 @@ impl Pipelines {
         .map_err(sql_error)?;
         let (mut datasets, mut states) = (Vec::new(), Vec::new());
         for member in plan.run.members.iter().filter(|m| runs(m)) {
-            let chosen = selection.datasets.is_empty() || selection.datasets.contains(&member.name);
+            let chosen = filled.contains(&member.name.as_str());
             datasets.push(member.name.clone());
             states.push(if chosen { "queued" } else { "not_selected" });
         }
         // A run that begins again keeps which commits lineage knows, and nothing else.
         sqlx::query(
             "INSERT INTO table_refreshes (org_id, workspace_id, update_id, dataset_name, dataset_id, state) \
-             SELECT $1, $2, $3, d.name, (SELECT s.dataset_id FROM dataset_sources s WHERE s.pipeline_id = $4 \
-             AND s.dataset_name = d.name AND s.retired_at IS NULL LIMIT 1), d.state \
+             SELECT $1, $2, $3, d.name, (SELECT p.id FROM pipeline_datasets p WHERE p.pipeline_id = $4 \
+             AND p.name = d.name), d.state \
              FROM unnest($5::text[], $6::text[]) AS d(name, state) \
              ON CONFLICT (org_id, workspace_id, update_id, dataset_name) DO UPDATE SET \
              dataset_id = excluded.dataset_id, state = excluded.state, refresh_id = NULL, method = NULL, \
@@ -639,6 +656,7 @@ impl Pipelines {
         .execute(&mut *tx)
         .await
         .map_err(sql_error)?;
+        emptied(&mut tx, now.pipeline, &now.asked.full_refresh).await?;
         event(&mut tx, now.key(), "started", None, &json!({})).await?;
         tx.commit().await.map_err(store_error)?;
         Ok(Progress::Running)
@@ -922,6 +940,13 @@ async fn close(tx: &mut TenantTx, run: &Run, ending: &Ending<'_>) -> Result<(), 
         .execute(&mut **tx)
         .await
         .map_err(sql_error)?;
+        let seen = Seen {
+            name: &name,
+            state: last,
+            committed_us: None,
+            method: None,
+        };
+        saw(tx, run.pipeline, &seen).await?;
         event(
             tx,
             run.key(),
@@ -943,6 +968,9 @@ async fn close(tx: &mut TenantTx, run: &Run, ending: &Ending<'_>) -> Result<(), 
     .execute(&mut **tx)
     .await
     .map_err(sql_error)?;
+    if ending.settled {
+        release_holds(tx, run.id).await?;
+    }
     let detail = json!({"state": ending.end.as_str(), "error_class": ending.class});
     event(tx, run.key(), "ended", None, &detail).await?;
     Ok(())
@@ -1045,6 +1073,13 @@ async fn datasets(tx: &mut TenantTx, run: &Run, said: &[DatasetRun]) -> Result<(
         .execute(&mut **tx)
         .await
         .map_err(sql_error)?;
+        let seen = Seen {
+            name: &dataset.name,
+            state,
+            committed_us: dataset.committed_us,
+            method: dataset.method.as_deref(),
+        };
+        saw(tx, run.pipeline, &seen).await?;
         if old != Some(state) {
             let detail = json!({"state": state, "error_class": dataset.error_class});
             event(tx, run.key(), "dataset_state", Some(&dataset.name), &detail).await?;

@@ -102,6 +102,12 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-pipelines/src/runs.rs",
         "AssertSqlSafe",
     ),
+    // The refreshes of a dataset are read through a constant `SELECT` and fixed conditions; every id, time and limit is
+    // a bound `$n`, never statement text.
+    (
+        "crates/krishiv-platform-pipelines/src/dataset_pages.rs",
+        "AssertSqlSafe",
+    ),
     // What a pipeline run asks about the members of its compute: a constant expression for the time a member was
     // made; the ids are bound `$n`, never statement text.
     ("crates/platformd/src/pipeline_runs.rs", "AssertSqlSafe"),
@@ -358,6 +364,12 @@ const ALLOWED: &[(&str, &str)] = &[
     // content; each is then ended in its own workspace's transaction.
     (
         "crates/krishiv-platform-pipelines/src/left.rs",
+        ".cross_organization()",
+    ),
+    // The daily count of dataset use lists the workspaces that have datasets, in every organization: two ids a row, no
+    // content; each is then counted in its own workspace's transaction.
+    (
+        "crates/krishiv-platform-pipelines/src/dataset_use.rs",
         ".cross_organization()",
     ),
     // The orphan sweep (computes.md section 6.7) finds the member rows of the objects a backend lists, in every
