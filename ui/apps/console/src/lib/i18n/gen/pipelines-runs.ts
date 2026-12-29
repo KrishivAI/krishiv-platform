@@ -36,6 +36,8 @@ export const lastRun = (): string => msg("pipelines-runs", "lastRun", "Last run"
 export const title = (values: { time: string | number }): string => msg("pipelines-runs", "title", "Run of {time}", values);
 export const titleLoading = (): string => msg("pipelines-runs", "titleLoading", "Run");
 export const factStarted = (): string => msg("pipelines-runs", "factStarted", "Started");
+export const factRunningSince = (): string => msg("pipelines-runs", "factRunningSince", "Running since");
+export const factRestarts = (): string => msg("pipelines-runs", "factRestarts", "Restarts in the last hour");
 export const factDuration = (): string => msg("pipelines-runs", "factDuration", "Duration");
 export const factVersion = (): string => msg("pipelines-runs", "factVersion", "Version");
 export const factStartedBy = (): string => msg("pipelines-runs", "factStartedBy", "Started by");
@@ -56,6 +58,8 @@ export const reasonLabel = (values: { reason: string | number }): string => msg(
 export const fullRefresh = (values: { names: string | number }): string => msg("pipelines-runs", "fullRefresh", "Full refresh of {names}", values);
 export const waitPrevious = (): string => msg("pipelines-runs", "waitPrevious", "Waits for the run before it to end.");
 export const waitCompute = (): string => msg("pipelines-runs", "waitCompute", "Waits for the compute, which cannot be reached.");
+export const waitOldCompute = (): string => msg("pipelines-runs", "waitOldCompute", "The old compute does not answer. The stream starts again once it is confirmed stopped.");
+export const stopCompute = (): string => msg("pipelines-runs", "stopCompute", "Stop compute");
 export const waitUnconfirmed = (): string => msg("pipelines-runs", "waitUnconfirmed", "Waits to learn whether the engine started the run.");
 export const waitDeploying = (): string => msg("pipelines-runs", "waitDeploying", "Waits for a deployment to end.");
 export const waitDatasetHeld = (): string => msg("pipelines-runs", "waitDatasetHeld", "Waits for another run that refreshes the same view or table.");

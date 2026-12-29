@@ -11,6 +11,7 @@ const run = (over: Partial<PipelineRun> = {}): PipelineRun => ({
   trigger: "manual",
   all_datasets: true,
   cancel_requested: false,
+  continuous: false,
   datasets: [],
   error_message_withheld: false,
   full_refresh: [],

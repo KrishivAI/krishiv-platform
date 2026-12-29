@@ -1865,3 +1865,49 @@ async fn a_stop_on_a_compute_that_does_not_answer_says_what_it_waits_for() -> Fa
     assert_eq!(it.last("wait").await?, "", "it answers again");
     Ok(())
 }
+
+#[tokio::test]
+async fn a_run_that_lasts_says_how_often_it_was_started_again_and_where() -> Fallible {
+    let it = Running::new().await?;
+    it.queued().await?;
+    // Two starts again in the last hour, the second of which lasts now, and one before it.
+    it.case
+        .change(
+            "INSERT INTO updates (org_id, workspace_id, id, pipeline_id, trigger_kind, requested_by, request_id,
+                                  state, cause, queued_at, ended_at, settled_at)
+             SELECT org_id, workspace_id, gen_random_uuid(), id, 'manual', gen_random_uuid(), gen_random_uuid(),
+                    CASE WHEN live THEN 'running' ELSE 'failed' END, 'restart', now() - age,
+                    CASE WHEN live THEN NULL ELSE now() END, CASE WHEN live THEN NULL ELSE now() END
+             FROM pipelines, (VALUES (interval '2 hours', false), (interval '30 minutes', false),
+                                     (interval '-1 second', true)) AS starts (age, live)",
+        )
+        .await?;
+    it.case
+        .change(
+            "INSERT INTO update_asks (org_id, workspace_id, pipeline_id, update_id, request_id, token, compute_id,
+                                      compute_generation)
+             SELECT org_id, workspace_id, pipeline_id, id, gen_random_uuid(), 1,
+                    '00000000-0000-7000-8000-000000000001', 1
+             FROM updates WHERE job_run_id IS NULL AND ended_at IS NULL",
+        )
+        .await?;
+    let answer = send(&it.owner, "GET", &it.case.at("/updates"), None).await?;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    let runs = answer.body["items"].as_array().ok_or("no runs")?;
+    let lasting = &runs[0];
+    assert_eq!(lasting["continuous"], true, "{lasting}");
+    assert_eq!(lasting["restarts_last_hour"], 2, "{lasting}");
+    assert!(
+        lasting["compute_id"]
+            .as_str()
+            .is_some_and(|id| id.starts_with("cmp_")),
+        "{lasting}"
+    );
+    // A run that ended, and a run of the Jobs module, say neither.
+    for other in &runs[1..] {
+        assert!(other.get("restarts_last_hour").is_none(), "{other}");
+        assert!(other.get("compute_id").is_none(), "{other}");
+    }
+    assert_eq!(runs[1]["continuous"], false, "{}", runs[1]);
+    Ok(())
+}

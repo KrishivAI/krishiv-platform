@@ -3,7 +3,7 @@
 // A pipeline's runs: the list, starting one, and the page of one run with Stop and Run again.
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { NOW, stubApi, type Overrides } from "./stubs";
+import { COMPUTES, NOW, stubApi, type Overrides } from "./stubs";
 import { CHOSEN, FAILED, GRAPH, ORDERS, PIPELINES, RUNNING, VERSIONS } from "./stubs-pipelines";
 import { fitsEverywhere } from "./widths";
 
@@ -123,6 +123,27 @@ test.describe("a run", () => {
     ).toBeVisible();
     await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeEnabled();
     await fitsEverywhere(page, page.getByRole("main"));
+  });
+
+  test("a continuous run says since when, how often it was started again and what it waits for", async ({ page }) => {
+    const lasting = {
+      ...RUNNING,
+      continuous: true,
+      restarts_last_hour: 2,
+      compute_id: "cmp-2",
+      state: "waiting",
+      wait_reason: "compute_unreachable",
+    } as const;
+    await open(page, `${PAGE}/runs/run_4`, {
+      [`GET ${ONE}/updates/run_4`]: { json: lasting },
+      ["GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/cmp-2"]: { json: COMPUTES.items.find((c) => c.id === "cmp-2") },
+    });
+    await expect(page.getByRole("main").getByText("Running since")).toBeVisible();
+    await expect(page.getByRole("main").getByText("Restarts in the last hour")).toBeVisible();
+    await expect(page.getByRole("status").getByText(/^The old compute does not answer\./)).toBeVisible();
+    await expect(page.getByRole("link", { name: "Stop compute" })).toHaveAttribute("href", "/w/acme/computes/default");
+    await fitsEverywhere(page, page.getByRole("main"));
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   });
 
   test("one that ended before Stop reached it says so", async ({ page }) => {

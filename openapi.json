@@ -14711,6 +14711,14 @@
             "description": "Whether someone asked to stop it.",
             "type": "boolean"
           },
+          "compute_id": {
+            "description": "The compute it was last asked to run on, `cmp_...`. Only for a continuous run that has not ended.",
+            "type": "string"
+          },
+          "continuous": {
+            "description": "Whether it is a run that lasts: a continuous pipeline's run, started again by the platform when it stops.",
+            "type": "boolean"
+          },
           "datasets": {
             "description": "The datasets it runs: the ones asked for until it starts, every one it runs after. Only those the caller may\nsee. Empty when it runs all.",
             "items": {
@@ -14768,6 +14776,12 @@
             "$ref": "#/components/schemas/PipelinePrincipal",
             "description": "Who asked for it."
           },
+          "restarts_last_hour": {
+            "description": "How often the platform started the pipeline again in the last hour. Only for a continuous run that has not\nended.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
           "run_as": {
             "description": "Whose rights it read and wrote with, as the engine recorded them. Absent until it started.",
             "type": "string"
@@ -14798,6 +14812,7 @@
         "required": [
           "id",
           "state",
+          "continuous",
           "trigger",
           "requested_by",
           "all_datasets",

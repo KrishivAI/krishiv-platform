@@ -12,6 +12,8 @@
   import { ApiError } from "#lib/api/client.ts";
   import { retryKey } from "#lib/api/retry-key.ts";
   import { badgeClass } from "#lib/computes/badge.ts";
+  import { rights } from "#lib/computes/model.ts";
+  import { computeQuery } from "#lib/computes/queries.ts";
   import { durationText } from "#lib/format.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as flow from "#lib/i18n/gen/pipelines-flow.ts";
@@ -63,6 +65,18 @@
   const again = $derived(r && !busy && !pipeline.data?.deleted_at ? againBody(r) : undefined);
   const home = $derived(resolve("/(app)/w/[ws]/pipelines/[pipeline]", { ws, pipeline: id }));
 
+  // A continuous run whose compute does not answer is not started elsewhere until that compute is known to be
+  // stopped. Those who may stop it get the way there.
+  const oldCompute = $derived(
+    busy && r?.continuous && r.wait_reason === "compute_unreachable" ? r.compute_id : undefined,
+  );
+  const compute = createQuery(() => ({ ...computeQuery(ws, oldCompute ?? ""), enabled: !!oldCompute }));
+  const stopOld = $derived(
+    oldCompute && compute.data && rights(compute.data).stop
+      ? resolve("/(app)/w/[ws]/computes/[compute]", { ws, compute: compute.data.name })
+      : undefined,
+  );
+
   const tab = $derived(openTab(page.url, ["datasets", "graph", "events"]));
 
   let now = $state(Date.now());
@@ -76,8 +90,12 @@
   function facts(r: PipelineRun) {
     const worked = workedMs(r, now);
     return [
-      { label: m.factStarted(), value: r.started_at ? time(r.started_at) : m.notStarted() },
+      {
+        label: r.continuous && busy ? m.factRunningSince() : m.factStarted(),
+        value: r.started_at ? time(r.started_at) : m.notStarted(),
+      },
       { label: m.factDuration(), value: worked === undefined ? m.none() : durationText(worked, locale()) },
+      ...(r.restarts_last_hour === undefined ? [] : [{ label: m.factRestarts(), value: String(r.restarts_last_hour) }]),
       { label: m.factVersion(), value: r.version === undefined ? m.none() : String(r.version) },
       { label: m.factStartedBy(), value: principalText(r.requested_by, me.data?.id) },
       ...(r.run_as ? [{ label: m.factRunsAs(), value: r.run_as }] : []),
@@ -163,6 +181,12 @@
           <p class="k-callout">{m.stopAsked()}</p>
         {:else if said?.run === runId}
           <p class="k-callout">{said.text}</p>
+        {:else if oldCompute}
+          <p class="k-callout k-callout--warn">
+            {m.waitOldCompute()}
+            <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved above -->
+            {#if stopOld}<a href={stopOld}>{m.stopCompute()}</a>{/if}
+          </p>
         {:else if busy && waitText(r.wait_reason)}
           <p class="k-callout">{waitText(r.wait_reason)}</p>
         {/if}

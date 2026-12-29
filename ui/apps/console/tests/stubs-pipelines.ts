@@ -125,6 +125,7 @@ const run = (id: string, extra: Partial<Schemas["PipelineRun"]> = {}): Schemas["
   full_refresh: [],
   include_downstream: false,
   cancel_requested: false,
+  continuous: false,
   error_message_withheld: false,
   version: 2,
   queued_at: "2026-11-28T06:12:00Z",

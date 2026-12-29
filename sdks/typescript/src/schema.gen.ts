@@ -11649,6 +11649,10 @@ export interface components {
             all_datasets: boolean;
             /** @description Whether someone asked to stop it. */
             cancel_requested: boolean;
+            /** @description The compute it was last asked to run on, `cmp_...`. Only for a continuous run that has not ended. */
+            compute_id?: string;
+            /** @description Whether it is a run that lasts: a continuous pipeline's run, started again by the platform when it stops. */
+            continuous: boolean;
             /**
              * @description The datasets it runs: the ones asked for until it starts, every one it runs after. Only those the caller may
              *     see. Empty when it runs all.
@@ -11676,6 +11680,12 @@ export interface components {
             refreshes?: components["schemas"]["DatasetRefresh"][];
             /** @description Who asked for it. */
             requested_by: components["schemas"]["PipelinePrincipal"];
+            /**
+             * Format: int32
+             * @description How often the platform started the pipeline again in the last hour. Only for a continuous run that has not
+             *     ended.
+             */
+            restarts_last_hour?: number;
             /** @description Whose rights it read and wrote with, as the engine recorded them. Absent until it started. */
             run_as?: string;
             /** @description When the engine began it. */

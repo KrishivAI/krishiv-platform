@@ -148,6 +148,10 @@ time. Continuous runs are not available yet: **Settings** shows the choice, turn
 A continuous pipeline will filter and reshape the rows of one source and append them to an Iceberg table. Counts,
 deduplication (`DISTINCT`) and joins need a materialized view with a triggered run.
 
+The page of a continuous run says since when it runs and how often it was started again in the last hour. When its
+compute does not answer, the run waits until that compute is confirmed stopped, and whoever may stop the compute gets a
+link to it.
+
 ## Rename or delete it
 
 **Settings** changes the name and the description, and shows the storage folder and whose rights the pipeline runs with.
