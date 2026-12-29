@@ -46,9 +46,13 @@ one fails the attempt. A retry starts the program again from the beginning, and 
 A program that stops after it wrote rows, and before it noted how far it got, loads those rows again. To prevent this,
 write the position **with** the rows, in the same commit:
 
-1. Keep the source position of each row in the target table, for example a column with the source's row id or change
-   time.
-2. At the start, read the highest position in the table, and ask the source only for what comes after it.
+1. Keep two things from the source with each row in the target table: its row id, and its position, for example the
+   change time.
+2. At the start, read the highest position in the table and ask the source for rows from that position on, that position
+   included. Write them with `MERGE` on the source's row id, so that a row already there is updated and not added again.
 3. Write rows in the order of that position, so that a commit never leaves a gap behind the highest one.
+
+Let only one run load at a time: set the schedule to **Skip this run** or **Queue it**, and do not use **Run now** while a
+run is going.
 
 The platform cannot promise exactly-once loading for your image: it does not see what your program reads or writes.
