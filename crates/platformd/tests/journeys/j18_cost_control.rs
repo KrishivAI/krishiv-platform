@@ -4,6 +4,7 @@
 //! compute's statement time limit and queue, and only real work keeping a compute up (CG-1). Checkpoint: Sat 01-23.
 
 use std::error::Error;
+use std::time::{Duration, Instant};
 
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
@@ -27,6 +28,15 @@ fn s02_a_missing_owner_is_refused() -> Step {
         "an untagged statement is refused where the owner or team is required",
     )
 }
+
+/// The idle timeout s13 sets, the shortest one.
+const IDLE_SECONDS: u32 = 60;
+
+/// How much earlier than [`IDLE_SECONDS`] after the platform's record of the statement's end a stop may be.
+const IDLE_SLACK_SECONDS: u32 = 5;
+
+/// The compute s13 makes. A journey's install has no compute: `default` is made by the setup page.
+const COMPUTE: &str = "probed";
 
 /// A team called `name` and the path of its members.
 async fn team(install: &Install, name: &str) -> Result<(String, String), Box<dyn Error>> {
@@ -185,13 +195,114 @@ fn s12_statements_over_concurrency_queue_then_are_refused() -> Step {
     )
 }
 
-#[test]
-#[ignore = "RT2-e: needs a running engine member in the journey stack"]
-fn s13_probes_keep_a_compute_only_for_its_idle_timeout() -> Step {
-    pending(
-        "RT2-e",
-        "a compute woken by a signed-in client that only sends health calls and catalog browsing stays up for its idle timeout, its session survives that time, then it stops with IdleStop",
+/// RT2-e (CG-1): only real work keeps a compute awake. A statement wakes the compute; then a signed-in person only
+/// browses (computes, capabilities, catalogs) while `platformd` probes the member's health, and the idle stop still
+/// comes, not before its time. The stack has no router, so no Spark Connect client sends health calls of its own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE)"]
+async fn s13_probes_keep_a_compute_only_for_its_idle_timeout() -> Step {
+    let install = Install::start_with_engine(21_600..=21_609).await?;
+    let computes = format!("/api/v1/w/{}/computes", install.ws);
+    let probed = format!("{computes}/{COMPUTE}");
+
+    // The shortest idle timeout, so that the step does not wait for long.
+    install
+        .console(
+            Method::POST,
+            &computes,
+            Some(&json!({ "name": COMPUTE, "size": "XS", "idle_timeout": IDLE_SECONDS })),
+            None,
+        )
+        .await?
+        .expect(StatusCode::CREATED)?;
+
+    run_statement(&install).await?;
+    let ran = Instant::now();
+    let browse = [
+        computes.clone(),
+        format!("{probed}/capabilities"),
+        format!("/api/v1/w/{}/catalogs", install.ws),
+    ];
+    let stopped_by = ran + Duration::from_secs(u64::from(IDLE_SECONDS) + 120);
+    loop {
+        for path in &browse {
+            install
+                .admin(Method::GET, path, None)
+                .await?
+                .expect(StatusCode::OK)?;
+        }
+        let compute = install
+            .admin(Method::GET, &probed, None)
+            .await?
+            .expect(StatusCode::OK)?;
+        if compute["state"] == "stopped" {
+            break;
+        }
+        if Instant::now() > stopped_by {
+            return Err(format!("browsing kept the compute up: {compute}").into());
+        }
+        tokio::time::sleep(Duration::from_secs(3)).await;
+    }
+
+    // Both times are the database's own, so how late the loop above saw the stop does not count.
+    let mut db = install.db.connect_admin().await?;
+    let idle: f64 = sqlx::query_scalar(
+        "SELECT extract(epoch FROM i.stopped_at - s.finished_at)::float8
+         FROM compute_intervals i
+         JOIN console_statements s USING (org_id, workspace_id, compute_id)
+         WHERE i.org_id = $1 AND i.workspace_id = $2 AND i.compute_name = $3",
     )
+    .bind(install.org)
+    .bind(install.workspace)
+    .bind(COMPUTE)
+    .fetch_one(&mut db)
+    .await?;
+    // The platform learns that a statement ended a moment after the engine's idle clock started.
+    assert!(
+        idle >= f64::from(IDLE_SECONDS - IDLE_SLACK_SECONDS),
+        "stopped {idle} s after the statement ended"
+    );
+
+    let reason: Option<String> = sqlx::query_scalar(
+        "SELECT stop_reason FROM computes WHERE org_id = $1 AND workspace_id = $2 AND name = $3",
+    )
+    .bind(install.org)
+    .bind(install.workspace)
+    .bind(COMPUTE)
+    .fetch_one(&mut db)
+    .await?;
+    assert_eq!(reason.as_deref(), Some("IdleStop"));
+    install.stop().await
+}
+
+/// Runs `SELECT 1` on [`COMPUTE`], waiting for its compute to start.
+async fn run_statement(install: &Install) -> Step {
+    let statements = format!("/api/v1/w/{}/statements", install.ws);
+    let mut statement = install
+        .admin(
+            Method::POST,
+            &statements,
+            Some(&json!({ "text": "SELECT 1", "compute": COMPUTE, "wait_timeout": 30 })),
+        )
+        .await?
+        .expect(StatusCode::OK)?;
+    let deadline = Instant::now() + Duration::from_secs(180);
+    while statement["state"] == "pending" || statement["state"] == "running" {
+        if Instant::now() > deadline {
+            return Err(format!("the statement did not end: {statement}").into());
+        }
+        let id = statement["id"].as_str().ok_or("a statement has its id")?;
+        statement = install
+            .admin(
+                Method::GET,
+                &format!("{statements}/{id}?wait_timeout=10"),
+                None,
+            )
+            .await?
+            .expect(StatusCode::OK)?;
+    }
+    assert_eq!(statement["state"], "succeeded", "{statement}");
+    Ok(())
 }
 
 #[test]
