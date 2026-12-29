@@ -164,4 +164,13 @@ pub trait Gate: Send + Sync {
         workspace_id: Uuid,
         object: Object<'a>,
     ) -> PolicedFuture<'a>;
+
+    /// The row filters and column masks on the object, whoever reads it: also those that except the caller's teams.
+    /// For a copy of the object, which has none of them.
+    fn protected<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        workspace_id: Uuid,
+        object: Object<'a>,
+    ) -> PolicedFuture<'a>;
 }

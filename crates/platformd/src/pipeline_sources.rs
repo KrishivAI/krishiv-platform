@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! [`CatalogSources`]: what a pipeline's datasets read, resolved in the platform's catalog, with the rights and the
-//! row filters and column masks checked. What cannot be checked is refused: a read that is neither a dataset of the
-//! pipeline nor a catalog table (a view, a path), and a connection.
+//! row filters and column masks checked: a source has none, whoever they except. What cannot be checked is refused:
+//! a read that is neither a dataset of the pipeline nor a catalog table (a view, a path), and a connection.
 //! `serve` gives it to the pipelines together with their `Engine` and `Tables`.
 
 use std::collections::BTreeSet;
@@ -65,7 +65,7 @@ impl CatalogSources {
             }
             for read in member.reads.iter().filter(|r| !of_run(&run.members, r)) {
                 let (source, _) = self
-                    .source(tx, caller, subject, view.as_ref(), &member.name, read)
+                    .source(tx, subject, view.as_ref(), &member.name, read)
                     .await?;
                 sources.insert(source);
             }
@@ -85,11 +85,11 @@ impl CatalogSources {
             })
     }
 
-    /// The table of `name`, which `caller` may read as it is.
+    /// The table of `name`, which `view` may read and which has no row filter and no column mask, whoever they
+    /// except: the pipeline's copy has other readers.
     async fn source(
         &self,
         tx: &mut TenantTx,
-        caller: &Caller,
         subject: &Subject,
         view: &dyn View,
         dataset: &str,
@@ -122,7 +122,7 @@ impl CatalogSources {
         let policies = self
             .state
             .gate
-            .policed(tx, caller, subject.workspace_id, object)
+            .protected(tx, subject.workspace_id, object)
             .await
             .map_err(refusal)?;
         if !policies.is_empty() {
@@ -168,14 +168,7 @@ impl CatalogSources {
                 .await
                 .map_err(|e| refusal(IcebergError::Store(e)))?;
             let (_, now) = self
-                .source(
-                    tx,
-                    &owner,
-                    subject,
-                    view.as_ref(),
-                    &source.dataset,
-                    &source.name,
-                )
+                .source(tx, subject, view.as_ref(), &source.dataset, &source.name)
                 .await?;
             if !held || now != table_id {
                 return Err(not_found(&source.name));

@@ -69,6 +69,10 @@ impl Gate for Hides {
     ) -> PolicedFuture<'a> {
         Box::pin(async { Ok(Vec::new()) })
     }
+
+    fn protected<'a>(&'a self, _: &'a mut TenantTx, _: Uuid, _: Object<'a>) -> PolicedFuture<'a> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
 }
 
 /// Whether the caller is an admin of the workspace.

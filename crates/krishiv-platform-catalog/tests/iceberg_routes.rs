@@ -122,6 +122,11 @@ impl Gate for Fixed {
         let ids = self.policed.clone();
         Box::pin(async move { Ok(ids) })
     }
+
+    fn protected<'a>(&'a self, _: &'a mut TenantTx, _: Uuid, _: Object<'a>) -> PolicedFuture<'a> {
+        let ids = self.policed.clone();
+        Box::pin(async move { Ok(ids) })
+    }
 }
 
 /// The other modules' side of a commit, in memory: files by address, and what the store answers when it fails.
