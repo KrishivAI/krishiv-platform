@@ -25,7 +25,7 @@ use krishiv_platform_catalog::iceberg::named::{
 use krishiv_platform_catalog::iceberg::routes::IcebergState;
 use krishiv_platform_pipelines::rewrite::TableName;
 use krishiv_platform_pipelines::seams::{
-    DryRun, Member, SeamFuture, Source, Sources, Subject, UsedName,
+    DatasetClass, DatasetKind, DryRun, Member, SeamFuture, Source, Sources, Subject, UsedName,
 };
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_types::{ApiError, ErrorCode};
@@ -56,7 +56,12 @@ impl CatalogSources {
     ) -> Result<Vec<Source>, ApiError> {
         let view = self.view(caller, subject).await?;
         let mut sources = BTreeSet::new();
-        for member in &run.members {
+        // A removed dataset reads nothing any more.
+        let kept = run
+            .members
+            .iter()
+            .filter(|m| m.class != DatasetClass::Removed);
+        for member in kept {
             if !member.connections.is_empty() {
                 return Err(unsupported(format!(
                     "`{}` uses a connection. A pipeline reads and writes catalog tables only.",
@@ -219,9 +224,14 @@ async fn may_fill(tx: &mut TenantTx, view: &dyn View, dataset: &str) -> Result<(
     }
 }
 
-/// Whether `read` is another dataset of the pipeline, in full or by its own name.
+/// Whether `read` is another dataset of the pipeline, in full or by its own name. A removed dataset is none of it any
+/// more, and a sink cannot be read: such a name is a catalog table's, whose rights are checked.
 fn of_run(members: &[Member], read: &str) -> bool {
-    members.iter().any(|member| {
+    let readable = |member: &&Member| {
+        member.has_table()
+            || (member.kind == DatasetKind::TemporaryView && member.class != DatasetClass::Removed)
+    };
+    members.iter().filter(readable).any(|member| {
         member.name == read || (!read.contains('.') && member.name.rsplit('.').next() == Some(read))
     })
 }
