@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO network_allowlists (org_id, workspace_id, id, version, mode, updated_by) VALUES ($1, $2, $3, 1, $4, $5) ON CONFLICT (org_id, workspace_id) DO UPDATE SET version = network_allowlists.version + 1, mode = excluded.mode, updated_by = excluded.updated_by, updated_at = now() RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "network_allowlists",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "3fb602d2e1a9ecda8388734f346aa6fe387ee8314529cb3aab6bfb0ecd065cd3"
+}

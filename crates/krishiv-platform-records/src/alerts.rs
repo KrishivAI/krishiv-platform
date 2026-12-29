@@ -230,9 +230,9 @@ fn check_param(kind: Kind, name: &str, shape: &Param, value: &Value) -> Result<(
             Some(n) if (*lo..=*hi).contains(&n) => Ok(()),
             _ => Err(bad(format!("a whole number from {lo} to {hi}"))),
         },
-        Param::Compute => match value.as_str() {
-            Some(s) if !s.is_empty() && s.len() <= 200 => Ok(()),
-            _ => Err(bad("a compute id".to_owned())),
+        Param::Compute => match value.as_str().and_then(compute_of) {
+            Some(_) => Ok(()),
+            None => Err(bad("a compute id".to_owned())),
         },
         Param::Reasons => {
             let Some(list) = value.as_array().filter(|l| !l.is_empty()) else {
@@ -523,13 +523,18 @@ pub struct RuleChange {
 /// Whether `compute`, as a rule's parameter holds it (`cmp_...` or a UUID), is one of `managed` (UUIDs or ids).
 #[must_use]
 pub fn sees_compute(managed: &[String], compute: &str) -> bool {
-    let uuid = compute
-        .parse::<ComputeId>()
-        .map(|id| id.as_uuid().to_string())
-        .ok();
+    let uuid = compute_of(compute).map(|id| id.to_string());
     managed
         .iter()
         .any(|m| m == compute || uuid.as_deref() == Some(m.as_str()))
+}
+
+/// The id of the compute a rule's `compute` parameter names.
+pub(crate) fn compute_of(word: &str) -> Option<uuid::Uuid> {
+    word.parse::<ComputeId>()
+        .map(|id| id.as_uuid())
+        .ok()
+        .or_else(|| word.parse().ok())
 }
 
 /// New `params`, with the rule's `compute` added back when the caller does not see it and `params` leave it out.
@@ -729,7 +734,10 @@ mod tests {
     fn each_kind_takes_its_parameters() {
         let ok = [
             ("query_long", json!({"seconds": 600})),
-            ("query_long", json!({"seconds": 10, "compute": "cmp_1"})),
+            (
+                "query_long",
+                json!({"seconds": 10, "compute": "00000000-0000-7000-8000-000000000001"}),
+            ),
             (
                 "query_failures",
                 json!({"percent": 5, "minutes": 15, "min_count": 20}),
@@ -762,6 +770,7 @@ mod tests {
             ("query_long", json!({"seconds": 60, "minutes": 5})),
             ("query_long", json!({"seconds": "60"})),
             ("query_long", json!({"seconds": 60, "compute": ""})),
+            ("query_long", json!({"seconds": 60, "compute": "cmp_1"})),
             (
                 "query_failures",
                 json!({"percent": 0, "minutes": 15, "min_count": 1}),

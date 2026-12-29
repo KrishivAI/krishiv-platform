@@ -1,25 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The temporary statement routes' metadata row (task HQ1-1): the store side of `console_statements`, the start
-//! gate for a statement, and the housekeeping work that ends and removes rows. Removed with the routes when a
-//! statement API branch lands.
+//! The temporary statement routes' metadata row (task HQ1-1): the store side of `console_statements`, the start gate
+//! for a statement, and the housekeeping work that ends and removes rows. Removed with the routes when a statement API
+//! branch lands.
 //!
-//! A row holds a statement's metadata, never its data. The route chooses the engine session id and the operation
-//! id, commits the row `pending` with them and the `Idempotency-Key` ([`insert`]), records the member
-//! ([`submitting`]) and only then submits; the submit's answer makes it `running` ([`submitted`]), the engine's
-//! end makes it final ([`finish`]), and each page read moves the cursor and the row's expiry ([`page_read`]). A
-//! repeat with the same key and request answers the stored row; one that only reads may submit again with the same ids
-//! while [`Statement::may_submit`] (the resubmit window, [`RESUBMIT_WINDOW`] from the row's commit). Every time is the
-//! caller's clock (one clock per decision): the window, the expiry and the housekeeping all compare readings of
-//! it.
+//! A row holds a statement's metadata, never its data. The route chooses the engine session id and the operation id,
+//! commits the row `pending` with them and the `Idempotency-Key` ([`insert`]), records the member ([`submitting`]) and
+//! only then submits; the submit's answer makes it `running` ([`submitted`]), the engine's end makes it final
+//! ([`finish`]), and each page read moves the cursor and the row's expiry ([`page_read`]). A repeat with the same key
+//! and request answers the stored row; one that only reads may submit again with the same ids while
+//! [`Statement::may_submit`] (the resubmit window, [`RESUBMIT_WINDOW`] from the row's commit). Every time is the
+//! caller's clock (one clock per decision): the window, the expiry and the housekeeping all compare readings of it.
 //!
-//! [`StatementHousekeeping`] runs every 60 s in the install's housekeeping loop, one workspace a step: it removes
-//! final rows past `expires_at` (and frees what their members still hold for them), ends a `running` row whose
-//! member is gone with [`MEMBER_LOST`], asks the engine about the other `running` rows, and the `succeeded`
-//! ones inside their hour, every [`FOLLOW_EVERY`] (so an operation or a result whose replica ended is kept, and a
-//! running row ends as it did), and hands each
-//! `pending` row past the window to a [`Reattach`] (which never submits) and ends it as that answers, or with
-//! [`OUTCOME_UNKNOWN`] ([`NOT_RUN`] when the route never recorded a member to submit to, [`submitting`]).
+//! [`StatementHousekeeping`] runs every 60 s in the install's housekeeping loop, one workspace a step: it removes final
+//! rows past `expires_at` (and frees what their members still hold for them), ends a `running` row whose member is gone
+//! with [`MEMBER_LOST`], asks the engine about the other `running` rows, and the `succeeded` ones inside their hour,
+//! every [`FOLLOW_EVERY`] (so an operation or a result whose replica ended is kept, and a running row ends as it did),
+//! and hands each `pending` row past the window to a [`Reattach`] (which never submits) and ends it as that answers, or
+//! with [`OUTCOME_UNKNOWN`] ([`NOT_RUN`] when the route never recorded a member to submit to, [`submitting`]).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -243,6 +241,8 @@ pub struct NewStatement {
     pub idempotency_key: String,
     /// SHA-256 of the request as the route canonicalises it.
     pub request_hash: [u8; 32],
+    /// The query's tag, one [`is_value`](krishiv_platform_store::cost_tags::is_value) takes.
+    pub query_tag: Option<String>,
     /// Its session is to be one that may write, if the member takes such sessions. [`submitting`] records what it is.
     pub may_write: bool,
     /// The caller's clock at the commit: the resubmit window's start.
@@ -595,9 +595,9 @@ pub async fn insert(
     let done = sqlx::query!(
         "INSERT INTO console_statements (org_id, workspace_id, id, owner_principal, origin, jti, compute_id, \
                                          session_id, operation_id, idempotency_key, request_hash, created_at, \
-                                         updated_at, expires_at, writes) \
+                                         updated_at, expires_at, query_tag, writes) \
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, to_timestamp($12::bigint / 1000000.0), \
-                 to_timestamp($12::bigint / 1000000.0), to_timestamp($13::bigint / 1000000.0), $14) \
+                 to_timestamp($12::bigint / 1000000.0), to_timestamp($13::bigint / 1000000.0), $14, $15) \
          ON CONFLICT (org_id, workspace_id, owner_principal, origin, coalesce(jti, ''), idempotency_key) DO NOTHING",
         owner.org_id,
         owner.workspace_id,
@@ -612,6 +612,7 @@ pub async fn insert(
         &s.request_hash[..],
         s.created_at.as_microsecond(),
         expires.as_microsecond(),
+        s.query_tag.as_deref(),
         s.may_write,
     )
     .execute(&mut *tx)

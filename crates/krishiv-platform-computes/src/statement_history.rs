@@ -28,7 +28,8 @@
 //! What the platform knows of the query: the owner (its principal, kind and name), the compute and its name, the
 //! state and error class, the submit and end times (`wall_ns` between them). `console_statements` holds no statement
 //! text (metadata only), so `statement_text` stays null until the engine's `Submitted` fills it. `tags.source` says
-//! where it came from: `sql_editor` for the console's routes, `agent` for the platform MCP's.
+//! where it came from: `sql_editor` for the console's routes, `agent` for the platform MCP's. `tags.query_tag` is the
+//! tag the request named, when it named one.
 //!
 //! The housekeeping's ends run as the cross-organization role under the row's holder: it inserts `query_live` and
 //! `query_history` content columns by its column grants (migration `records_statement_history`), and reads back only
@@ -50,6 +51,7 @@ struct Ended {
     member_id: Uuid,
     owner_principal: Uuid,
     origin: String,
+    query_tag: Option<String>,
     state: String,
     error_class: Option<String>,
     submitted_us: i64,
@@ -99,7 +101,7 @@ macro_rules! select_ended {
     ($class:literal) => {
         concat!(
             "SELECT s.id, s.compute_id, s.session_id, s.operation_id, s.member_id AS member_id, \
-                    s.owner_principal, s.origin, s.state, ",
+                    s.owner_principal, s.origin, s.query_tag, s.state, ",
             $class,
             ", (extract(epoch FROM coalesce(s.submitted_at, s.created_at)) * 1000000)::bigint AS submitted_us, \
                 (extract(epoch FROM s.submitted_at) * 1000000)::bigint AS started_us, \
@@ -179,7 +181,10 @@ pub(crate) async fn record_ends(
             .saturating_sub(e.submitted_us)
             .max(0)
             .saturating_mul(1000);
-        let tags = json!({ "source": source(&e.origin) });
+        let mut tags = json!({ "source": source(&e.origin) });
+        if let Some(tag) = e.query_tag {
+            tags["query_tag"] = tag.into();
+        }
         // The diagnosis queue's part takes the key from the live part and the state from the bind value: the
         // cross-organization role may not read the history row's `state`. Due 2 minutes after the end, or now.
         let written_now: i64 = sqlx::query_scalar(

@@ -86,6 +86,12 @@ pub(crate) const CREATES: &[Create] = &[
         "alert",
         &krishiv_platform_dashboards::alert_api::CREATE_ALERT,
     ),
+    // The sample install's route and not `POST .../catalogs`: both need `CREATE CATALOG` on the workspace, but the
+    // latter asks for it in its handler, so its gate admits a caller who may not.
+    (
+        "catalog",
+        &krishiv_platform_catalog::samples::route::SAMPLES_INSTALL,
+    ),
     // Edit and delete of a budget stand on the same right, so the console's Budgets page reads all three from this.
     ("budget", &krishiv_platform_cost::budgets::CREATE),
     // `POST /catalogs` admits every member and its handler decides `CREATE CATALOG`; the install of the sample catalog

@@ -94,6 +94,7 @@ w/{ws}/jobs/{job}:pause
 w/{ws}/jobs/{job}:resume
 w/{ws}/jobs/{job}:run
 w/{ws}/members
+w/{ws}/network/allowlist:test
 w/{ws}/notebook-sessions
 w/{ws}/notebook-sessions/{session}/kernels/{kernel}:stop
 w/{ws}/notebook-tickets

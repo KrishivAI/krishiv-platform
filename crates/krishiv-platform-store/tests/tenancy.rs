@@ -577,6 +577,15 @@ const COMPUTE_WORKSPACE_ROWS: &str = "\
     INSERT INTO session_grants (org_id, workspace_id, member_id, session_id, id_sha256, principal_id) \
     SELECT {org}, {ws}, id, repeat('s', 22), decode(repeat('00', 32), 'hex'), {p} FROM compute_members \
     WHERE org_id = {org} AND workspace_id = {ws}; \
+    WITH a AS (INSERT INTO network_allowlists (org_id, workspace_id, id, mode, updated_by) \
+               VALUES ({org}, {ws}, gen_random_uuid(), 'allowlist', gen_random_uuid()) RETURNING id) \
+    INSERT INTO network_allowlist_entries (org_id, workspace_id, allowlist_id, cidr, created_by) \
+    SELECT {org}, {ws}, id, '192.0.2.0/24', gen_random_uuid() FROM a; \
+    INSERT INTO router_count_receipts (org_id, workspace_id, router_id, incarnation, minute, key_hash) \
+    VALUES ({org}, {ws}, 'r', 1, date_trunc('minute', now()), decode(repeat('00', 32), 'hex')); \
+    INSERT INTO router_bytes (org_id, workspace_id, id, period_start, copy_id, incarnation, compute_id, path, \
+                              bytes_in, bytes_out, connections) \
+    VALUES ({org}, {ws}, repeat('0', 32), to_timestamp(0), 'r', 1, gen_random_uuid(), 'public', 1, 1, 1); \
     INSERT INTO result_shares (org_id, workspace_id, id, sharer, statement_id, title, ends_at) \
     VALUES ({org}, {ws}, gen_random_uuid(), {p}, gen_random_uuid(), 't', now() + interval '1 day'); \
     INSERT INTO result_share_people (org_id, workspace_id, share_id, principal) \
@@ -810,6 +819,10 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("pipeline_triggers", "org_id", "last_error = 'renamed'"),
     ("pipeline_storage_claims", "org_id", "claimed_at = now()"),
     ("backfills", "org_id", "max_concurrency = 1"),
+    ("network_allowlists", "org_id", "updated_at = now()"),
+    ("network_allowlist_entries", "org_id", "label = 'renamed'"),
+    ("router_count_receipts", "org_id", "received_at = now()"),
+    ("router_bytes", "org_id", "received_at = now()"),
     ("router_rows", "org_id", "content = '{}'"),
     ("router_changes", "org_id", "content = '{}'"),
     ("idempotency_keys", "org_id", "lease_until = now()"),

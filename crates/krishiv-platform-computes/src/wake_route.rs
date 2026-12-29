@@ -26,7 +26,8 @@
 //! Guard 2 at the manager: a call that would start counts as a wake in `compute_wakes`, over all copies; past
 //! [`WAKES_PER_COMPUTE`] in [`COMPUTE_WAKE_WINDOW`] or [`WAKES_PER_SOURCE`] from one source address in
 //! [`SOURCE_WAKE_WINDOW`] the answer is `429` and nothing starts or is recorded. A per-source `429` is that
-//! source's alone: it is never repeated to another source from memory. Rows past the hour are deleted with each
+//! source's alone: it is never repeated to another source from memory. A source is an IPv4 address or an IPv6 `/64`
+//! (one host is commonly given a whole one); the row and the record keep the full address. Rows past the hour are deleted with each
 //! count and by the housekeeping work [`wakes_work`].
 //!
 //! **Owed in this module**: guard 4 (`api_only`) once `computes` has its `wake` column; the route is mounted by
@@ -35,7 +36,7 @@
 //! the table route spells one.
 
 use std::collections::HashMap;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -99,7 +100,7 @@ pub const WAKES_PER_COMPUTE: i64 = 20;
 /// Guard 2's window for [`WAKES_PER_COMPUTE`].
 pub const COMPUTE_WAKE_WINDOW: Duration = Duration::from_secs(60 * 60);
 
-/// Guard 2: at most this many wakes of one compute from one source address in [`SOURCE_WAKE_WINDOW`].
+/// Guard 2: at most this many wakes of one compute from one source (an IPv4 address or an IPv6 `/64`) in [`SOURCE_WAKE_WINDOW`].
 pub const WAKES_PER_SOURCE: i64 = 3;
 
 /// Guard 2's window for [`WAKES_PER_SOURCE`].
@@ -423,6 +424,18 @@ async fn stands(store: &Store, key: &ComputeKey) -> Result<Option<Answer>, HttpE
     Ok((running || queued).then_some(Answer::Starting { queued }))
 }
 
+/// What guard 2 counts as one source, as an `inet` text: an IPv4 address, or an IPv6 address's `/64`. `source` is
+/// canonical (an IPv4-mapped address is already the IPv4 one).
+fn source_network(source: IpAddr) -> String {
+    match source {
+        IpAddr::V4(v4) => v4.to_string(),
+        IpAddr::V6(v6) => {
+            let [a, b, c, d, ..] = v6.segments();
+            format!("{}/64", Ipv6Addr::new(a, b, c, d, 0, 0, 0, 0))
+        }
+    }
+}
+
 /// A window in seconds, as Postgres's `make_interval` takes them.
 fn secs(window: Duration) -> f64 {
     window.as_secs_f64()
@@ -459,11 +472,12 @@ async fn wake_once(
         return Err(not_found());
     }
     let addr = source.to_string();
+    let network = source_network(source);
     let counts = sqlx::query!(
         "WITH gone AS (DELETE FROM compute_wakes WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 \
                        AND at <= now() - make_interval(secs => $4)) \
          SELECT count(*) AS \"all!\", \
-                count(*) FILTER (WHERE source_addr = $6::text::inet AND at > now() - make_interval(secs => $5)) \
+                count(*) FILTER (WHERE source_addr <<= $6::text::inet AND at > now() - make_interval(secs => $5)) \
                     AS \"source!\", \
                 count(*) FILTER (WHERE started AND at > now() - make_interval(secs => $7)) AS \"recent!\" \
          FROM compute_wakes WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 \
@@ -473,7 +487,7 @@ async fn wake_once(
         key.compute_id,
         secs(COMPUTE_WAKE_WINDOW),
         secs(SOURCE_WAKE_WINDOW),
-        addr,
+        network,
         secs(api.window),
     )
     .fetch_one(&mut *tx)

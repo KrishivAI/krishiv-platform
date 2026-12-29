@@ -119,5 +119,6 @@
   "unreachableNote": "[Thé plátförm'š héálth çhéçk çáññöt réáçh thîš šérvér: {reason}. Çlîéñtš máý štîll réáçh ît; îtš ádmîñîštrátör çáñ téll. ··············································]",
   "endpointsNotRegistered": "[Îtš ádmîñîštrátör régîštéréd ñö Flîght ŠQL áddréšš, šö öñlý Špárk Çöññéçt îš šhöwñ. ································]",
   "viewNotRunning": "[Šhöwñ whîlé ît rüñš; ît îš {state} ñöw. ··············]",
-  "viewRegistered": "[Thé plátförm döéš ñöt réád á régîštéréd šérvér'š {view}; îtš ádmîñîštrátör'š töölš šhöw thém. ····································]"
+  "viewRegistered": "[Thé plátförm döéš ñöt réád á régîštéréd šérvér'š {view}; îtš ádmîñîštrátör'š töölš šhöw thém. ····································]",
+  "roundedUp": "[{value} ör möré ····]"
 }

@@ -25,7 +25,7 @@ export type ResultPage = components["schemas"]["ResultPage"];
 
 /**
  * The most rows the console holds for one result (pages of at most 10,000 rows or 16 MiB each): past it the grid
- * stops reading and says the result is truncated. 100,000 rows of a dozen short
+ * stops reading and says the result is truncated, with "download all". 100,000 rows of a dozen short
  * columns stay well under the tab's memory; a wide result reaches the page byte limit first.
  */
 export const HOLD_ROWS = 100_000;
@@ -165,6 +165,23 @@ export function heldRows(pages: readonly Pick<ResultPage, "rows" | "next_page_to
   }
   const last = pages.at(-1);
   return { rows, truncated: rows.length >= HOLD_ROWS && !!last?.next_page_token };
+}
+
+/**
+ * How many rows a finished statement gave, with its time. The engine may not count them (`row_count` null): then the
+ * rows read are the whole result only once no page is left, and before the first rows there is no count to say. A
+ * page that is offered can turn out empty, so more rows are possible, not certain.
+ */
+export function rowsLine(o: {
+  rowCount: number | null | undefined;
+  held: number;
+  ended: boolean;
+  time: string;
+}): string {
+  if (o.rowCount != null) return m.rowsIn({ count: o.rowCount, time: o.time });
+  if (o.ended) return m.rowsIn({ count: o.held, time: o.time });
+  if (o.held === 0) return m.commandDone({ time: o.time });
+  return m.firstRowsIn({ count: o.held, time: o.time });
 }
 
 /**
