@@ -120,10 +120,12 @@ async fn housekeeping_fails_lost_operations_and_deletes_old_ones() -> TestResult
     let copy = format!("git-copies/{}", w.filled().await?);
     let (_, pull) = w.ann("POST", &format!("{copy}:pull"), None).await?;
     let work = AgedOperations::new(w.db.store.clone()).batch(1);
+    // From the operation's stored time, so that a slow run does not move the limits.
+    let started: Timestamp = text(&pull, "started_at")?.parse()?;
     let run = async |after: SignedDuration| -> TestResult {
         loop {
             let mut tx = w.db.store.cross_organization().await?;
-            let step = work.run(&mut tx, Timestamp::now() + after).await?;
+            let step = work.run(&mut tx, started + after).await?;
             tx.commit().await?;
             if matches!(step, Step::Done) {
                 return Ok(());
