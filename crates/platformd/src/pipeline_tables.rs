@@ -199,3 +199,6 @@ impl Tables for CatalogTables {
         Box::pin(self.made(subject, engine_pipeline_id, member))
     }
 }
+
+#[cfg(test)]
+mod tests;
