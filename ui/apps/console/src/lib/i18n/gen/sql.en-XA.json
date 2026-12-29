@@ -62,6 +62,7 @@
   "goneBody": "[Rüñ thé štátéméñt ágáîñ tö šéé îtš réšült. ···············]",
   "pageFailed": "[Thé ñéxt röwš çöüld ñöt bé réád. ···········]",
   "cancelledBody": "[Thé štátéméñt wáš çáñçélléd béföré ît fîñîšhéd. ·················]",
+  "stoppedByBudget": "[Štöppéd: thé büdgét \"{name}\" îš üšéd üp för {month}. ···················]",
   "runAgain": "[Rüñ ágáîñ ··]",
   "retry": "[Trý ágáîñ ··]",
   "elapsed": "[{time} šö fár ····]",

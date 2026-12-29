@@ -101,6 +101,7 @@
   "queued": "[Qüéüéd öñ {compute} ······]",
   "succeeded": "[Döñé îñ {time} ····]",
   "cancelled": "[Çáñçélléd ··]",
+  "stoppedByBudget": "[Štöppéd: thé büdgét \"{name}\" îš üšéd üp för {month}. ···················]",
   "failed": "[Fáîléd ·]",
   "rowsShown": "[Šhöwîñg {shown} öf {total} röwš ···········]",
   "noRows": "[Ñö röwš ·]",

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The rules of the Budgets page: what a form may send, what a refused change means, and how a budget stands. A
-// budget alerts and stops nothing, so nothing here calls it a limit.
+// budget alerts, and may stop running queries some minutes after it is used up, so nothing here calls it a limit.
 import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 import * as m from "#lib/i18n/gen/budgets.ts";
@@ -73,6 +73,7 @@ export interface Draft {
   thresholds: string;
   forecast: boolean;
   anomaly: boolean;
+  stops: boolean;
 }
 
 export function draftOf(b?: Budget): Draft {
@@ -88,6 +89,7 @@ export function draftOf(b?: Budget): Draft {
     thresholds: (b?.thresholds ?? [50, 80, 100]).join(", "),
     forecast: b?.forecast ?? true,
     anomaly: b?.anomaly ?? true,
+    stops: b?.on_exceeded === "cancel_queries",
   };
 }
 
@@ -131,13 +133,19 @@ function scopeOf(d: Draft): Scope {
   return { kind: "workspace" };
 }
 
-/** The part of a checked draft that a change may send too. */
-export const patchOf = (d: Draft) => ({
+/** Whether the form offers to stop queries for a scope. Not for a team: no compute has an owner team yet, so a
+    team's budget would stop nothing. The server refuses it for a team, a tag and a job. */
+export const mayStop = (kind: Scope["kind"]) => kind === "workspace" || kind === "compute";
+
+/** The part of a checked draft that a change may send too. Of a scope whose choice the form does not offer, it says
+    nothing, so a change leaves what is stored. */
+export const patchOf = (d: Draft, kind: Scope["kind"] = d.kind) => ({
   name: d.name.trim(),
   amount: amountOf(d.amount) ?? 0,
   thresholds: thresholdsOf(d.thresholds) ?? [],
   forecast: d.forecast,
   anomaly: d.anomaly,
+  ...(mayStop(kind) ? { on_exceeded: d.stops ? ("cancel_queries" as const) : ("alert" as const) } : {}),
 });
 export const createOf = (d: Draft): BudgetCreate => ({ ...patchOf(d), scope: scopeOf(d), unit: d.unit });
 
@@ -150,6 +158,7 @@ function named(field: unknown, problem: string): string {
     unit: m.unit,
     amount: m.amount,
     thresholds: m.thresholds,
+    on_exceeded: m.stops,
   };
   const label = labels[field.split(/[.[]/, 1)[0] ?? ""];
   return m.fieldProblem({ field: label ? label() : field, problem });

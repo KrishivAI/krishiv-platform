@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- Budgets of a workspace, `/w/{ws}/usage/budgets`: a table with how the month of each stands. A budget alerts
-     and stops nothing, and the page says so. An admin sees all of them and may change them, others see those of their
+<!-- Budgets of a workspace, `/w/{ws}/usage/budgets`: a table with how the month of each stands. A budget alerts,
+     and may stop the running queries it counts once it is used up. An admin sees all of them and may change them, others see those of their
      teams; the server decides, and its report of the caller's rights says which controls are there. -->
 <script lang="ts">
   import { resolve } from "$app/paths";

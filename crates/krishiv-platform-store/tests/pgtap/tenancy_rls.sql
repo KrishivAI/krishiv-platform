@@ -836,6 +836,11 @@ LANGUAGE sql IMMUTABLE AS $fn$
          '(SELECT id FROM budgets WHERE org_id = {org} LIMIT 1), ''2026-12-01'', ''anomaly'', '
          'gen_random_uuid()::text)',
          'created_at = now()', false, NULL, false, NULL),
+        ('budget_stops', 'org_id', 'workspace',
+         'INSERT INTO budget_stops (org_id, workspace_id, budget_id, month, spent, amount, include_jobs, dimension, '
+         'value) VALUES ({org}, {ws}, (SELECT id FROM budgets WHERE org_id = {org} AND name = ''spare''), '
+         '''2026-12-01'', 1, 100, false, ''workspace'', '''')',
+         'spent = 2', false, NULL, false, NULL),
         -- A query's stored diagnosis, its queue and the workspace's first pass (OP-1 piece 6): not positioned.
         ('query_diagnoses', 'org_id', 'workspace',
          'INSERT INTO query_diagnoses (org_id, workspace_id, compute_id, session_id, query_id, ended_at, '
@@ -1553,11 +1558,14 @@ SELECT org_id, workspace_id, gen_random_uuid(), id, 'mask', 'NULL', owner_id FRO
     FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
     INSERT INTO budgets (org_id, workspace_id, id, name, dimension, value, unit, amount, thresholds, forecast,
                          anomaly, created_by)
-    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 'all', 'workspace', '', 'core_hours', 100, '{80}',
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), name, 'workspace', '', 'core_hours', 100, '{80}',
            true, true, gen_random_uuid()
-    FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
+    FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w), (VALUES ('all'), ('spare')) AS n (name);
     INSERT INTO budget_alerts (org_id, workspace_id, budget_id, month, kind, level)
     SELECT org_id, workspace_id, id, '2026-12-01', 'threshold', '80' FROM budgets;
+    INSERT INTO budget_stops (org_id, workspace_id, budget_id, month, spent, amount, include_jobs, dimension, value)
+    SELECT org_id, workspace_id, id, '2026-12-01', 1, amount, include_jobs, dimension, value
+    FROM budgets WHERE name = 'all';
     INSERT INTO query_diagnoses (org_id, workspace_id, compute_id, session_id, query_id, ended_at, history_order,
                                  cause, rule, rules_version, facts)
     SELECT tap_tests.id(o), tap_tests.id(w), 'cmp-1', 'ses-1', 'q-1', now(), 1, 'unknown', 'none', 1, '{}'

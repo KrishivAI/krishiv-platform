@@ -3703,7 +3703,7 @@ export interface paths {
     /** The workspace's budgets by name: all for an admin, else those of the caller's teams. */
     get: operations["list_budgets"];
     put?: never;
-    /** Creates a budget for a calendar month. It alerts and stops nothing. */
+    /** Creates a budget for a calendar month. It alerts, and stops queries only if asked to. */
     post: operations["create_budget"];
     delete?: never;
     options?: never;
@@ -7302,6 +7302,8 @@ export interface components {
       query_id?: string;
       /** @description Proposed: the run's metered cost in credits once finished (UI8), cloud only; absent in the open edition. */
       credits?: number;
+      /** @description The budget that stopped a cancelled statement; absent for every other end. */
+      stopped_by_budget?: components["schemas"]["StoppedByBudget"];
     };
     /** @description One result column. */
     ResultColumn: {
@@ -9298,7 +9300,7 @@ export interface components {
     BudgetBody: {
       /**
        * Format: int64
-       * @description The amount for a calendar month in UTC. An alert level, not a limit: nothing is stopped.
+       * @description The amount for a calendar month in UTC. Not a hard limit: see `on_exceeded`.
        */
       amount: number;
       /** @description Whether it alerts on an unusual day. */
@@ -9331,6 +9333,10 @@ export interface components {
        * @description Raised by every change; the `ETag`.
        */
       version: number;
+      /** @description What it does when it is used up. */
+      on_exceeded: components["schemas"]["OnExceeded"];
+      /** @description Whether it stops job runs too. */
+      include_jobs: boolean;
     };
     /** @description A budget to create. */
     BudgetCreate: {
@@ -9356,6 +9362,10 @@ export interface components {
        * @enum {string}
        */
       unit: "core_hours" | "cost";
+      /** @description What it does when it is used up. A budget of a tag or a team can only alert. */
+      on_exceeded?: components["schemas"]["OnExceeded"];
+      /** @description Whether it stops job runs too. Must be `false`: job runs cannot be stopped by a budget yet. */
+      include_jobs?: boolean;
     };
     /** @description A page of budgets. */
     BudgetList: {
@@ -9381,6 +9391,10 @@ export interface components {
       name?: string;
       /** @description All percentages that alert. */
       thresholds?: number[];
+      /** @description What it does when it is used up. A budget of a tag or a team can only alert. */
+      on_exceeded?: components["schemas"]["OnExceeded"];
+      /** @description Whether it stops job runs too. Must be `false`: job runs cannot be stopped by a budget yet. */
+      include_jobs?: boolean;
     };
     /** @description What a budget counts. */
     BudgetScope:
@@ -9469,6 +9483,38 @@ export interface components {
       spent_final?: number | null;
       /** @description Whether it can be worked out. */
       state: components["schemas"]["BudgetState"];
+      /**
+       * Format: date-time
+       * @description Since when it stops running queries. `null` while it does not.
+       */
+      stopping_since?: string | null;
+      /**
+       * Format: int64
+       * @description The queries that it stopped, now or when it last did this month.
+       */
+      cancelled: number;
+      /**
+       * Format: int64
+       * @description The cancels that got no answer. They are tried again.
+       */
+      failed: number;
+      /**
+       * Format: int64
+       * @description The queries that it left alone at its last check because they load data.
+       */
+      not_cancellable: number;
+      /**
+       * Format: date-time
+       * @description Its last cancel. `null` when there was none.
+       */
+      last_cancel_at?: string | null;
+      /**
+       * Format: int64
+       * @description The running queries of its scope that it cannot stop, since the platform did not submit them. 0 for a budget that only alerts.
+       */
+      without_statement: number;
+      /** @description The computes of its scope with running queries that do not say what they have used: those are counted only when they end. Empty for a budget that only alerts. */
+      no_progress: string[];
     };
     /**
      * @description The unit of a budget's amounts.
@@ -10448,6 +10494,18 @@ export interface components {
     };
     /** @description The state of an access request. */
     AccessRequestState: ("open" | "approved" | "declined" | "withdrawn") | string;
+    /**
+     * @description What a budget does when it is used up.
+     * @enum {string}
+     */
+    OnExceeded: "alert" | "cancel_queries";
+    /** @description The budget that stopped a statement. The person may have no right to read budgets, so this is all they learn. */
+    StoppedByBudget: {
+      /** @description The month that it is used up for (`YYYY-MM`, UTC). */
+      month: string;
+      /** @description The budget's name when it stopped the statement. */
+      name: string;
+    };
     /** @description The certification of one object. */
     Certification: {
       /**
