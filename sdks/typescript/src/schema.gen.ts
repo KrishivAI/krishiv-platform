@@ -11693,8 +11693,8 @@ export interface components {
              */
             version?: number;
             /**
-             * @description What a run that waits is waiting for: `previous_run`, `compute_unreachable`, `deploying` or
-             *     `dataset_held`. More words may come.
+             * @description What a run that waits is waiting for: `previous_run`, `compute_unreachable`, `start_unconfirmed`,
+             *     `deploying` or `dataset_held`. More words may come.
              */
             wait_reason?: string;
         };

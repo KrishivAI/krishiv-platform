@@ -643,6 +643,9 @@ const PIPELINES_WORKSPACE_ROWS: &str = "\
          u AS (INSERT INTO updates (org_id, workspace_id, id, pipeline_id, job_run_id, trigger_kind, requested_by, \
                                     request_id) \
                SELECT {org}, {ws}, pipeline, pipeline, gen_random_uuid(), 'manual', {p}, gen_random_uuid() FROM n), \
+         ua AS (INSERT INTO update_asks (org_id, workspace_id, pipeline_id, update_id, request_id, token, \
+                                         compute_id, compute_generation) \
+               SELECT {org}, {ws}, pipeline, pipeline, gen_random_uuid(), 1, gen_random_uuid(), 1 FROM n), \
          t AS (INSERT INTO table_refreshes (org_id, workspace_id, update_id, dataset_name, state) \
                SELECT {org}, {ws}, pipeline, 'd', 'queued' FROM n), \
          d AS (INSERT INTO pipeline_datasets (org_id, workspace_id, id, pipeline_id, name, kind) \
@@ -808,6 +811,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("pipeline_files", "org_id", "stored_at = now()"),
     ("dataset_sources", "org_id", "source_name = 'renamed'"),
     ("updates", "org_id", "reason = 'renamed'"),
+    ("update_asks", "org_id", "outcome = 'renamed'"),
     ("table_refreshes", "org_id", "reason = 'renamed'"),
     ("pipeline_events", "org_id", "kind = 'renamed'"),
     ("pipeline_datasets", "org_id", "kind = 'renamed'"),

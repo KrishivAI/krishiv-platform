@@ -29,8 +29,8 @@ use krishiv_platform_api::lineage::{
 use krishiv_platform_pipelines::pipelines::MANAGED_BY_PROJECT;
 use krishiv_platform_pipelines::run_state::RunEnd;
 use krishiv_platform_pipelines::seams::{
-    Calendar, DatasetClass, DatasetRun, EngineRun, Generation, JobEnd, Member, Queue, RunAsk, Runs,
-    SeamFuture, Subject, UsedName,
+    AskedAt, Calendar, DatasetClass, DatasetRun, EngineRun, Found, Generation, JobEnd, Member,
+    Queue, RunAsk, Runs, SeamFuture, Subject, UsedName,
 };
 use krishiv_platform_pipelines::{
     AWAITING_OWNER, COMPUTE_LOST, Left, MAY_LOSE_DATA, NOT_DEPLOYED, PAUSED, Pipelines, Progress,
@@ -118,6 +118,28 @@ impl Runs for Work {
                 return Err(no_answer());
             }
             Ok(run)
+        })
+    }
+
+    fn find<'a>(
+        &'a self,
+        _subject: &'a Subject,
+        ask: &'a RunAsk,
+        asked: AskedAt,
+    ) -> SeamFuture<'a, Found> {
+        Box::pin(async move {
+            let shop = self.shop();
+            assert!(asked.first_us > 0 && asked.first_us <= asked.last_us);
+            if shop.stopped {
+                return Ok(Found::Never);
+            }
+            if shop.unreachable {
+                return Err(no_answer());
+            }
+            Ok(match shop.runs.get(&ask.request_id) {
+                Some(run) => Found::Run(Box::new(run.clone())),
+                None => Found::Open,
+            })
         })
     }
 
@@ -1737,5 +1759,109 @@ async fn a_target_lag_runs_when_the_data_is_about_to_be_too_old() -> Fallible {
         .await?;
     assert_eq!(it.fire().await?, 1, "too old");
     assert_eq!(it.last("state").await?, "queued");
+    Ok(())
+}
+
+/// Asks for the run `job_run` to stop.
+async fn cancel(it: &Running, job_run: Uuid) -> Fallible {
+    let place = it.case.place;
+    it.pipelines
+        .cancel_run(place.org, place.ws, job_run, None)
+        .await
+        .map_err(|e| e.message().to_owned())?;
+    Ok(())
+}
+
+/// A run whose start the engine never answered, and that is to stop.
+async fn unanswered(it: &Running) -> Fallible<Uuid> {
+    let job_run = it.queued().await?;
+    assert_eq!(it.step(job_run).await?, Progress::Running, "resolved");
+    it.work.shop().lost = true;
+    assert!(it.try_step(job_run).await.is_err(), "no answer");
+    assert_eq!(it.last("state").await?, "resolving");
+    cancel(it, job_run).await?;
+    Ok(job_run)
+}
+
+#[tokio::test]
+async fn a_stop_before_the_engine_was_asked_sends_it_nothing() -> Fallible {
+    let it = Running::new().await?;
+    let job_run = it.queued().await?;
+    assert_eq!(it.step(job_run).await?, Progress::Running, "resolved");
+    cancel(&it, job_run).await?;
+    assert_eq!(it.step(job_run).await?, CANCELLED);
+    assert_eq!(it.last("settled").await?, "true");
+    assert!(it.work.shop().asks.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_pipeline_deleted_before_the_engine_was_asked_sends_it_nothing() -> Fallible {
+    let it = Running::new().await?;
+    let job_run = it.queued().await?;
+    assert_eq!(it.step(job_run).await?, Progress::Running, "resolved");
+    let place = it.case.place;
+    let mut tx = it.case.db.store.workspace(place.org, place.ws).await?;
+    sqlx::query("UPDATE pipelines SET deleted_at = now()")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    assert_eq!(it.step(job_run).await?, CANCELLED);
+    assert!(it.work.shop().asks.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stop_after_a_start_without_an_answer_finds_the_run_and_stops_it() -> Fallible {
+    let it = Running::new().await?;
+    let job_run = unanswered(&it).await?;
+    assert_eq!(it.step(job_run).await?, Progress::Running, "found");
+    assert_eq!(it.last("state").await?, "running");
+    assert_ne!(it.last("engine").await?, "");
+    it.step(job_run).await?;
+    assert_eq!(it.work.shop().stops.len(), 1);
+    assert_eq!(it.work.shop().asks.len(), 1, "not asked for again");
+    it.work.says(0, "CANCELLED", vec![])?;
+    assert_eq!(it.step(job_run).await?, CANCELLED);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stopped_run_that_nobody_finds_stays_open_until_its_compute_is_stopped() -> Fallible {
+    let it = Running::new().await?;
+    let job_run = unanswered(&it).await?;
+    it.work.shop().runs.clear();
+    let open = Progress::Waiting("start_unconfirmed");
+    assert_eq!(it.step(job_run).await?, open);
+    assert_eq!(it.last("state").await?, "resolving");
+    assert_eq!(it.last("wait").await?, "start_unconfirmed");
+    assert_eq!(it.last("settled").await?, "false");
+
+    it.work.shop().unreachable = true;
+    let unreachable = Progress::Waiting("compute_unreachable");
+    assert_eq!(it.step(job_run).await?, unreachable);
+    assert_eq!(it.last("state").await?, "resolving");
+
+    it.work.shop().stopped = true;
+    assert_eq!(it.step(job_run).await?, CANCELLED);
+    assert_eq!(it.last("wait").await?, "");
+    assert_eq!(it.last("settled").await?, "true");
+    assert_eq!(it.work.shop().asks.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stop_on_a_compute_that_does_not_answer_says_what_it_waits_for() -> Fallible {
+    let it = Running::new().await?;
+    let job_run = it.started().await?;
+    cancel(&it, job_run).await?;
+    it.work.shop().unreachable = true;
+    let unreachable = Progress::Waiting("compute_unreachable");
+    assert_eq!(it.step(job_run).await?, unreachable);
+    assert_eq!(it.last("state").await?, "running");
+    assert_eq!(it.last("wait").await?, "compute_unreachable");
+    it.work.shop().unreachable = false;
+    assert_eq!(it.step(job_run).await?, Progress::Running);
+    assert_eq!(it.last("wait").await?, "", "it answers again");
     Ok(())
 }

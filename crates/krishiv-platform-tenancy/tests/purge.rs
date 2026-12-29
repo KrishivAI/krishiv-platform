@@ -313,6 +313,8 @@ async fn fill(f: &Fixture, ws: Uuid, table: bool) -> TestResult {
     sqlx::query(
         "WITH u AS (INSERT INTO updates (org_id, workspace_id, id, pipeline_id, job_run_id, trigger_kind, requested_by, \
          request_id) VALUES ($1, $2, $3, $3, gen_random_uuid(), 'manual', $4, gen_random_uuid())), \
+         a AS (INSERT INTO update_asks (org_id, workspace_id, pipeline_id, update_id, request_id, token, compute_id, \
+         compute_generation) VALUES ($1, $2, $3, $3, gen_random_uuid(), 1, gen_random_uuid(), 1)), \
          t AS (INSERT INTO table_refreshes (org_id, workspace_id, update_id, dataset_name, state) \
          VALUES ($1, $2, $3, 'd', 'queued')), \
          d AS (INSERT INTO pipeline_datasets (org_id, workspace_id, id, pipeline_id, name, kind) \
@@ -407,6 +409,7 @@ async fn a_due_workspace_loses_its_rows_and_one_in_grace_does_not() -> TestResul
         "pipeline_files",
         "dataset_sources",
         "updates",
+        "update_asks",
         "table_refreshes",
         "pipeline_events",
         "pipeline_datasets",

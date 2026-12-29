@@ -25,7 +25,9 @@ export const runStateTone = (state: string): Tone => known(state)?.tone ?? "plai
 const WAITS: Readonly<Record<string, () => string>> = {
   previous_run: m.waitPrevious,
   compute_unreachable: m.waitCompute,
+  start_unconfirmed: m.waitUnconfirmed,
   deploying: m.waitDeploying,
+  dataset_held: m.waitDatasetHeld,
 };
 
 /** Why a run waits, as a sentence. A reason this console does not know shows as it is. */

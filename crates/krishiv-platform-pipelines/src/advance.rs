@@ -32,9 +32,13 @@ use crate::{
         select,
     },
     runs::{event, live_plan},
-    seams::{DatasetRun, EngineRun, Generation, JobEnd, RunAsk, Source, Subject},
+    seams::{AskedAt, DatasetRun, EngineRun, Found, Generation, JobEnd, RunAsk, Source, Subject},
 };
 
+/// What a run waits for that is to stop while nobody knows whether the engine started it.
+const START_UNCONFIRMED: &str = "start_unconfirmed";
+/// What a run waits for that is to stop on a compute that does not answer.
+const COMPUTE_UNREACHABLE: &str = "compute_unreachable";
 /// What a run says that was stopped because its job run failed without a message.
 const JOB_ENDED: &str = "The run's job ended before the run did.";
 
@@ -82,6 +86,8 @@ struct Run {
     generation: Option<Generation>,
     sources: Vec<Source>,
     cancel: bool,
+    /// When the engine was asked to start it; nothing while it was not.
+    asked_at: Option<AskedAt>,
     stale: bool,
     error_class: Option<String>,
     error_message: Option<String>,
@@ -93,7 +99,9 @@ const RUN_COLUMNS: &str = concat!(
      (SELECT v.engine_version FROM pipeline_versions v WHERE v.org_id = u.org_id \
      AND v.workspace_id = u.workspace_id AND v.id = u.pipeline_version_id)::bigint AS engine_version, \
      u.engine_run_id, u.compute_id, u.compute_generation, u.sources, \
-     u.cancel_requested_at IS NOT NULL AS cancel, u.stale_since IS NOT NULL AS stale, u.error_class, u.error_message, ",
+     u.cancel_requested_at IS NOT NULL AS cancel, u.stale_since IS NOT NULL AS stale, u.error_class, u.error_message, \
+     (extract(epoch FROM u.asked_at) * 1000000)::bigint AS asked_us, \
+     (extract(epoch FROM u.asked_last_at) * 1000000)::bigint AS asked_last_us, ",
     asked_whole!("u"),
     " AS whole FROM updates u"
 );
@@ -102,6 +110,8 @@ impl Run {
     fn of(row: &PgRow) -> Result<Self, ApiError> {
         let compute: Option<Uuid> = row.try_get("compute_id").map_err(sql_error)?;
         let number: Option<i64> = row.try_get("compute_generation").map_err(sql_error)?;
+        let asked_us: Option<i64> = row.try_get("asked_us").map_err(sql_error)?;
+        let asked_last_us: Option<i64> = row.try_get("asked_last_us").map_err(sql_error)?;
         Ok(Self {
             org: row.try_get("org_id").map_err(sql_error)?,
             ws: row.try_get("workspace_id").map_err(sql_error)?,
@@ -126,6 +136,9 @@ impl Run {
             sources: serde_json::from_value(row.try_get("sources").map_err(sql_error)?)
                 .map_err(|_| internal("the stored sources of a run are not sources"))?,
             cancel: row.try_get("cancel").map_err(sql_error)?,
+            asked_at: asked_us
+                .zip(asked_last_us)
+                .map(|(first_us, last_us)| AskedAt { first_us, last_us }),
             stale: row.try_get("stale").map_err(sql_error)?,
             error_class: row.try_get("error_class").map_err(sql_error)?,
             error_message: row.try_get("error_message").map_err(sql_error)?,
@@ -624,6 +637,31 @@ impl Pipelines {
             datasets: run.selected.clone(),
             full_refresh: run.asked.full_refresh.clone(),
         };
+        let mut tx = self
+            .store
+            .workspace(run.org, run.ws)
+            .await
+            .map_err(store_error)?;
+        let (pipeline, now) = locked(&mut tx, &run).await?;
+        if now.state != "resolving" || now.request != run.request {
+            return Ok(now.progress());
+        }
+        if now.cancel || pipeline.deleted_us.is_some() {
+            let Some(asked) = now.asked_at else {
+                return over(tx, &now, &now.stopped()).await;
+            };
+            drop(tx);
+            return self.recover(&run, subject, &ask, asked).await;
+        }
+        // Written before the engine is asked: without an answer, a stop has to know that a run may be on its way.
+        sqlx::query(
+            "UPDATE updates SET asked_at = coalesce(asked_at, now()), asked_last_at = now() WHERE id = $1",
+        )
+        .bind(now.id)
+        .execute(&mut *tx)
+        .await
+        .map_err(sql_error)?;
+        tx.commit().await.map_err(store_error)?;
         let started = match self.working()?.runs.start(subject, &ask).await {
             Err(e) if !refused(&e) => return Err(e),
             other => other,
@@ -644,22 +682,37 @@ impl Pipelines {
                 return over(tx, &now, &Ending::failed(class, e.message(), true)).await;
             }
         };
-        sqlx::query(
-            "UPDATE updates SET state = 'running', engine_run_id = $2, compute_id = $3, compute_generation = $4, \
-             run_as = $5, started_at = now() WHERE id = $1",
-        )
-        .bind(now.id)
-        .bind(&engine.run_id)
-        .bind(engine.generation.map(|g| g.compute_id))
-        .bind(engine.generation.map(|g| g.number))
-        .bind(&engine.run_as)
-        .execute(&mut *tx)
-        .await
-        .map_err(sql_error)?;
-        emptied(&mut tx, now.pipeline, &now.asked.full_refresh).await?;
-        event(&mut tx, now.key(), "started", None, &json!({})).await?;
-        tx.commit().await.map_err(store_error)?;
-        Ok(Progress::Running)
+        under_way(tx, &now, &engine).await
+    }
+
+    /// Settles a run that is to stop after the engine was asked to start it and gave no answer: the run it left is
+    /// found and then stopped, and without one the run ends only when none can begin any more.
+    async fn recover(
+        &self,
+        run: &Run,
+        subject: &Subject,
+        ask: &RunAsk,
+        asked: AskedAt,
+    ) -> Result<Progress, ApiError> {
+        let found = match self.working()?.runs.find(subject, ask, asked).await {
+            Err(e) if e.code() == ErrorCode::Internal => return Err(e),
+            other => other,
+        };
+        let mut tx = self
+            .store
+            .workspace(run.org, run.ws)
+            .await
+            .map_err(store_error)?;
+        let (_, now) = locked(&mut tx, run).await?;
+        if now.state != "resolving" || now.request != run.request {
+            return Ok(now.progress());
+        }
+        match found {
+            Ok(Found::Run(engine)) => under_way(tx, &now, &engine).await,
+            Ok(Found::Never) => over(tx, &now, &now.stopped()).await,
+            Ok(Found::Open) => waits(tx, &now, START_UNCONFIRMED).await,
+            Err(_) => waits(tx, &now, COMPUTE_UNREACHABLE).await,
+        }
     }
 
     /// Reads what the engine's run did since, and ends the run when that one is over.
@@ -682,7 +735,9 @@ impl Pipelines {
                 let _ = working.runs.stop(subject, id).await;
             }
             match working.runs.read(subject, id).await {
-                Err(e) if !refused(&e) => return Err(e),
+                Err(e) if !refused(&e) && (!stop || e.code() == ErrorCode::Internal) => {
+                    return Err(e);
+                }
                 other => other,
             }
         };
@@ -697,6 +752,8 @@ impl Pipelines {
         }
         let engine = match read {
             Ok(engine) => engine,
+            // The run may still write, so its stop waits for the compute, and the page says so.
+            Err(e) if !refused(&e) => return waits(tx, &now, COMPUTE_UNREACHABLE).await,
             // It is refused at every step from now on, and the run may still write.
             Err(e) => {
                 let class = e.class().unwrap_or(RUN_FAILED);
@@ -721,6 +778,13 @@ impl Pipelines {
         datasets(&mut tx, &now, &engine.datasets).await?;
         self.tell_lineage(&mut tx, &now, &pipeline).await?;
         let Some(end) = RunEnd::of_engine(&engine.status) else {
+            if now.wait_reason.is_some() {
+                sqlx::query("UPDATE updates SET wait_reason = NULL WHERE id = $1")
+                    .bind(now.id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(sql_error)?;
+            }
             tx.commit().await.map_err(store_error)?;
             return Ok(Progress::Running);
         };
@@ -868,13 +932,33 @@ async fn locked(tx: &mut TenantTx, run: &Run) -> Result<(Row, Run), ApiError> {
     Ok((row, Run::of(&run)?))
 }
 
+/// Writes down that the engine carries out `run`, as its run `engine`.
+async fn under_way(mut tx: TenantTx, run: &Run, engine: &EngineRun) -> Result<Progress, ApiError> {
+    sqlx::query(
+        "UPDATE updates SET state = 'running', wait_reason = NULL, engine_run_id = $2, compute_id = $3, \
+         compute_generation = $4, run_as = $5, started_at = now() WHERE id = $1",
+    )
+    .bind(run.id)
+    .bind(&engine.run_id)
+    .bind(engine.generation.map(|g| g.compute_id))
+    .bind(engine.generation.map(|g| g.number))
+    .bind(&engine.run_as)
+    .execute(&mut *tx)
+    .await
+    .map_err(sql_error)?;
+    emptied(&mut tx, run.pipeline, &run.asked.full_refresh).await?;
+    event(&mut tx, run.key(), "started", None, &json!({})).await?;
+    tx.commit().await.map_err(store_error)?;
+    Ok(Progress::Running)
+}
+
 /// Writes down that `run` waits, and for what.
 async fn waits(mut tx: TenantTx, run: &Run, reason: &'static str) -> Result<Progress, ApiError> {
     if run.wait_reason.as_deref() != Some(reason) {
         // One that begins again is still the run under way: the one that waits behind it must not pass it.
         sqlx::query(
-            "UPDATE updates SET state = CASE state WHEN 'initializing' THEN state ELSE 'waiting' END, \
-             wait_reason = $2 WHERE id = $1",
+            "UPDATE updates SET state = CASE WHEN state IN ('initializing', 'resolving', 'running') THEN state \
+             ELSE 'waiting' END, wait_reason = $2 WHERE id = $1",
         )
         .bind(run.id)
         .bind(reason)
@@ -980,7 +1064,8 @@ async fn close(tx: &mut TenantTx, run: &Run, ending: &Ending<'_>) -> Result<(), 
 async fn again(mut tx: TenantTx, run: &Run) -> Result<Progress, ApiError> {
     sqlx::query(
         "UPDATE updates SET state = 'initializing', request_id = $2, engine_run_id = NULL, compute_id = NULL, \
-         compute_generation = NULL, stale_since = NULL, started_at = NULL WHERE id = $1",
+         compute_generation = NULL, stale_since = NULL, started_at = NULL, asked_at = NULL, asked_last_at = NULL, \
+         wait_reason = NULL WHERE id = $1",
     )
     .bind(run.id)
     .bind(Uuid::now_v7())

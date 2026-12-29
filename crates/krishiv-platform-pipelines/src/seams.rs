@@ -438,6 +438,26 @@ pub struct DatasetRun {
     pub committed_us: Option<i64>,
 }
 
+/// When the engine was asked to start a run, in microseconds since 1970.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AskedAt {
+    /// The first time: a run that began before it is another one.
+    pub first_us: i64,
+    /// The last time: only what ran by then can have got the request.
+    pub last_us: i64,
+}
+
+/// What became of a start that nobody answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Found {
+    /// It started this run.
+    Run(Box<EngineRun>),
+    /// It has no run: everything that may have got the request is stopped.
+    Never,
+    /// Not known yet: a run may still begin.
+    Open,
+}
+
 /// A run as the engine has it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EngineRun {
@@ -463,6 +483,14 @@ pub struct EngineRun {
 pub trait Runs: Send + Sync + 'static {
     /// Starts a run, or answers with the one that `ask.request_id` started before.
     fn start<'a>(&'a self, subject: &'a Subject, ask: &'a RunAsk) -> SeamFuture<'a, EngineRun>;
+
+    /// Looks for the run that a start without an answer may have left. It starts nothing.
+    fn find<'a>(
+        &'a self,
+        subject: &'a Subject,
+        ask: &'a RunAsk,
+        asked: AskedAt,
+    ) -> SeamFuture<'a, Found>;
 
     /// The run `run_id`, or `None` where the engine has no record of it.
     fn read<'a>(

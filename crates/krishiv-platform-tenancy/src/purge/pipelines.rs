@@ -9,6 +9,7 @@ pub(super) const ROWS: &[(&str, &str)] = &tables![
     "pipeline_files",
     "dataset_sources",
     "updates",
+    "update_asks",
     "table_refreshes",
     "pipeline_events",
     "pipeline_datasets",
