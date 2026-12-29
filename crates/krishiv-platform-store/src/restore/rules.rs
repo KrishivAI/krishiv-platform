@@ -144,6 +144,11 @@ pub const RULES: &[TableRule] = &[
          ended_at = greatest(started_at, e.restored_to) FROM restore_epoch e WHERE e.released_at IS NULL \
          AND state IN ('queued', 'waiting', 'initializing', 'resolving', 'running')",
     ]),
+    // An ask that is not closed stays so: its run may be at work, and the next start waits for it.
+    table("update_asks", Rule::Keep).restore(&[
+        "UPDATE update_asks SET under_mark = false FROM restore_epoch e WHERE e.released_at IS NULL \
+         AND closed_at IS NULL AND under_mark",
+    ]),
     table("operations", Rule::End).restore(&[
         "UPDATE operations SET state = 'failed', error = jsonb_build_object('code', 'conflict', \
          'message', 'The install was restored from a backup taken while this operation was open. Start \
