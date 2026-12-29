@@ -20,7 +20,7 @@ use krishiv_platform_api::ApiRouter;
 use krishiv_platform_api::access::AccessCheck;
 use krishiv_platform_store::Store;
 
-use crate::capability_lists::{CREATES, PAGES};
+use crate::capability_lists::{ADMIN, CREATES, PAGES};
 use crate::catalog_objects::with_catalog_objects;
 use crate::compute_grants::ComputeObject;
 use crate::connection_access::with_connections;
@@ -61,7 +61,10 @@ pub(crate) fn access_routes(
         router,
         &CertificationRoutes::new(TagRoutes::new(store.clone()), grants.clone()),
     )?;
-    let router = mount_capabilities(router, &Capabilities::new(access, PAGES, CREATES))?;
+    let router = mount_capabilities(
+        router,
+        &Capabilities::new(access, PAGES, CREATES).also_needs(ADMIN),
+    )?;
     let router = mount_org_grants(router, &OrgGrantRoutes::new(store.clone()))?;
     Ok(router)
 }

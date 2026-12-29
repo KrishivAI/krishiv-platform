@@ -179,8 +179,13 @@ async function approveWith(page: Page, name: string, level: string) {
   await page.getByRole("menuitem", { name: `Approve with “${level}”` }).click();
 }
 
+// The Requests entry has tabs only with a second page to lead to.
+const WITH_APPROVALS: Overrides = {
+  [`GET ${W}/me/capabilities`]: { json: { ...CAPABILITIES, pages: [...CAPABILITIES.pages, "approvals"] } },
+};
+
 servedTest("the tab has what waits for an answer, its number, and what the person sent", async ({ page }) => {
-  await open(page, LIST, ACCESS_REQUESTS_PAGE);
+  await open(page, LIST, { ...ACCESS_REQUESTS_PAGE, ...WITH_APPROVALS });
   await expect(page.getByRole("link", { name: /^Access requests\s*2$/ })).toHaveAttribute("aria-current", "page");
   await expect(answers(page)).toHaveCount(2);
   await expect(answers(page).first().getByRole("cell").first()).toHaveText("Ravi Shah");
@@ -195,6 +200,7 @@ servedTest("the tab has what waits for an answer, its number, and what the perso
 
 servedTest("an approval gives what was asked for, and an answered row stays with its result", async ({ page }) => {
   const { posts } = await open(page, LIST, {
+    ...WITH_APPROVALS,
     ...ACCESS_REQUESTS_PAGE,
     [`POST ${REQUESTS}/arq_1:approve`]: answered("arq_1", "approved"),
     [`POST ${REQUESTS}/arq_2:decline`]: answered("arq_2", "declined"),
@@ -396,7 +402,10 @@ servedTest("a list the server cut short says so, and never that there is nothing
 
 servedTest("a list the server cut short still shows what it found", async ({ page }) => {
   const items = [asked("arq_1", "tag/tag_1", "pii", ["USE"])];
-  await open(page, LIST, { [`GET ${REQUESTS}`]: { json: { items, truncated: true } } });
+  await open(page, LIST, {
+    ...WITH_APPROVALS,
+    [`GET ${REQUESTS}`]: { json: { items, truncated: true } },
+  });
   await expect(answers(page)).toHaveCount(1);
   await expect(button(page, "Approve", "pii")).toBeEnabled();
   await expect(page.getByRole("link", { name: /^Access requests\s*1\+$/ })).toBeVisible();

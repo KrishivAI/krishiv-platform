@@ -244,6 +244,9 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
             "INSERT INTO budget_alerts (org_id, workspace_id, budget_id, month, kind, level) \
              SELECT org_id, workspace_id, id, '2026-12-01', 'threshold', '50' FROM budgets \
              WHERE org_id = $1 AND workspace_id = $2",
+            "INSERT INTO budget_stops (org_id, workspace_id, budget_id, month, spent, amount, include_jobs, dimension, \
+             value) SELECT org_id, workspace_id, id, '2026-12-01', 1, amount, include_jobs, dimension, value \
+             FROM budgets WHERE org_id = $1 AND workspace_id = $2",
             "INSERT INTO audit_records (org_id, workspace_id, at, id, source, action, outcome) \
              VALUES ($1, $2, now(), gen_random_uuid(), 'platform', 'job.create', 'allowed')",
             "INSERT INTO agent_activity (org_id, workspace_id, event_time, call_id, principal_id, principal_kind, \
@@ -574,6 +577,15 @@ const COMPUTE_WORKSPACE_ROWS: &str = "\
     INSERT INTO session_grants (org_id, workspace_id, member_id, session_id, id_sha256, principal_id) \
     SELECT {org}, {ws}, id, repeat('s', 22), decode(repeat('00', 32), 'hex'), {p} FROM compute_members \
     WHERE org_id = {org} AND workspace_id = {ws}; \
+    WITH a AS (INSERT INTO network_allowlists (org_id, workspace_id, id, mode, updated_by) \
+               VALUES ({org}, {ws}, gen_random_uuid(), 'allowlist', gen_random_uuid()) RETURNING id) \
+    INSERT INTO network_allowlist_entries (org_id, workspace_id, allowlist_id, cidr, created_by) \
+    SELECT {org}, {ws}, id, '192.0.2.0/24', gen_random_uuid() FROM a; \
+    INSERT INTO router_count_receipts (org_id, workspace_id, router_id, incarnation, minute, key_hash) \
+    VALUES ({org}, {ws}, 'r', 1, date_trunc('minute', now()), decode(repeat('00', 32), 'hex')); \
+    INSERT INTO router_bytes (org_id, workspace_id, id, period_start, copy_id, incarnation, compute_id, path, \
+                              bytes_in, bytes_out, connections) \
+    VALUES ({org}, {ws}, repeat('0', 32), to_timestamp(0), 'r', 1, gen_random_uuid(), 'public', 1, 1, 1); \
     INSERT INTO result_shares (org_id, workspace_id, id, sharer, statement_id, title, ends_at) \
     VALUES ({org}, {ws}, gen_random_uuid(), {p}, gen_random_uuid(), 't', now() + interval '1 day'); \
     INSERT INTO result_share_people (org_id, workspace_id, share_id, principal) \
@@ -613,7 +625,8 @@ const JOBS_WORKSPACE_ROWS: &str = "\
     SELECT {org}, {ws}, id, 1, 'run.state' FROM r";
 
 /// One row of every table of the pipelines module: a pipeline with its version, a file, its folder, a
-/// dataset's source, a trigger, and a run with what it did and its first event, owned by `{p}`.
+/// dataset's source, a trigger, a run with what it did and its first event, and a dataset with its hold and its use of
+/// a day, owned by `{p}`.
 const PIPELINES_WORKSPACE_ROWS: &str = "\
     WITH n AS (SELECT gen_random_uuid() AS pipeline, gen_random_uuid() AS version), \
          p AS (INSERT INTO pipelines (org_id, workspace_id, id, name, name_key, owner_principal, storage_uri, \
@@ -632,6 +645,12 @@ const PIPELINES_WORKSPACE_ROWS: &str = "\
                SELECT {org}, {ws}, pipeline, pipeline, gen_random_uuid(), 'manual', {p}, gen_random_uuid() FROM n), \
          t AS (INSERT INTO table_refreshes (org_id, workspace_id, update_id, dataset_name, state) \
                SELECT {org}, {ws}, pipeline, 'd', 'queued' FROM n), \
+         d AS (INSERT INTO pipeline_datasets (org_id, workspace_id, id, pipeline_id, name, kind) \
+               SELECT {org}, {ws}, pipeline, pipeline, 'd', 'materialized_view' FROM n), \
+         h AS (INSERT INTO dataset_holds (org_id, workspace_id, dataset_id, update_id) \
+               SELECT {org}, {ws}, pipeline, pipeline FROM n), \
+         y AS (INSERT INTO dataset_usage_daily (org_id, workspace_id, dataset_id, day) \
+               SELECT {org}, {ws}, pipeline, current_date FROM n), \
          g AS (INSERT INTO pipeline_triggers (org_id, workspace_id, id, pipeline_id, kind, spec, created_by) \
                SELECT {org}, {ws}, gen_random_uuid(), pipeline, 'target_lag', '{}', {p} FROM n), \
          e AS (INSERT INTO pipeline_events (org_id, workspace_id, update_id, seq, kind, source) \
@@ -791,9 +810,16 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("updates", "org_id", "reason = 'renamed'"),
     ("table_refreshes", "org_id", "reason = 'renamed'"),
     ("pipeline_events", "org_id", "kind = 'renamed'"),
+    ("pipeline_datasets", "org_id", "kind = 'renamed'"),
+    ("dataset_holds", "org_id", "held_at = now()"),
+    ("dataset_usage_daily", "org_id", "reads = 2"),
     ("pipeline_triggers", "org_id", "last_error = 'renamed'"),
     ("pipeline_storage_claims", "org_id", "claimed_at = now()"),
     ("backfills", "org_id", "max_concurrency = 1"),
+    ("network_allowlists", "org_id", "updated_at = now()"),
+    ("network_allowlist_entries", "org_id", "label = 'renamed'"),
+    ("router_count_receipts", "org_id", "received_at = now()"),
+    ("router_bytes", "org_id", "received_at = now()"),
     ("router_rows", "org_id", "content = '{}'"),
     ("router_changes", "org_id", "content = '{}'"),
     ("idempotency_keys", "org_id", "lease_until = now()"),
@@ -899,6 +925,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("usage_late_records", "org_id", "session_id = 'renamed'"),
     ("budgets", "org_id", "amount = 2"),
     ("budget_alerts", "org_id", "created_at = now()"),
+    ("budget_stops", "org_id", "spent = 2"),
     ("query_diagnoses", "org_id", "rule = 'renamed'"),
     ("query_diagnoses_due", "org_id", "tries = 1"),
     ("query_diagnoses_first_pass", "org_id", "began_at = now()"),

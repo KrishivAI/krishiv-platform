@@ -7,7 +7,7 @@ import { msg, plural, register } from "../runtime.svelte";
 register("people", { "en-XA": () => import("./people.en-XA.json") });
 
 export const title = (): string => msg("people", "title", "People");
-export const intro = (values: { count: number }): string => plural("people", "intro", {"one":"{count} person in the organization.","other":"{count} people in the organization."} as { other: string }, values);
+export const intro = (values: { count: number }): string => plural("people", "intro", {"one":"{count} person.","other":"{count} people."} as { other: string }, values);
 export const help = (): string => msg("people", "help", "Nobody joins on their own: an admin invites them.");
 export const invite = (): string => msg("people", "invite", "Invite");
 export const filterAny = (): string => msg("people", "filterAny", "Any");

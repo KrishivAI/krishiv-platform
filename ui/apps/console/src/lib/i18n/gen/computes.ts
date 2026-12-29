@@ -124,3 +124,4 @@ export const unreachableNote = (values: { reason: string | number }): string => 
 export const endpointsNotRegistered = (): string => msg("computes", "endpointsNotRegistered", "Its administrator registered no Flight SQL address, so only Spark Connect is shown.");
 export const viewNotRunning = (values: { state: string | number }): string => msg("computes", "viewNotRunning", "Shown while it runs; it is {state} now.", values);
 export const viewRegistered = (values: { view: string | number }): string => msg("computes", "viewRegistered", "The platform does not read a registered server's {view}; its administrator's tools show them.", values);
+export const roundedUp = (values: { value: string | number }): string => msg("computes", "roundedUp", "{value} or more", values);

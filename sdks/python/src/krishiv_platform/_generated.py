@@ -537,7 +537,9 @@ class BudgetBody(TypedDict):
     destination_ids: Required[list[str]]
     forecast: Required[bool]
     id: Required[str]
+    include_jobs: Required[bool]
     name: Required[str]
+    on_exceeded: Required["OnExceeded"]
     scope: Required["BudgetScope"]
     scope_name: NotRequired[Union[str, None]]
     scope_state: Required["ScopeState"]
@@ -553,7 +555,9 @@ class BudgetCreate(TypedDict):
     anomaly: NotRequired[bool]
     destination_ids: NotRequired[list[str]]
     forecast: NotRequired[bool]
+    include_jobs: NotRequired[bool]
     name: Required[str]
+    on_exceeded: NotRequired[Literal["alert", "cancel_queries"]]
     scope: Required["BudgetScopeCreate"]
     thresholds: NotRequired[list[int]]
     unit: Required[Literal["core_hours", "cost"]]
@@ -573,7 +577,9 @@ class BudgetPatch(TypedDict):
     anomaly: NotRequired[bool]
     destination_ids: NotRequired[list[str]]
     forecast: NotRequired[bool]
+    include_jobs: NotRequired[bool]
     name: NotRequired[str]
+    on_exceeded: NotRequired[Literal["alert", "cancel_queries"]]
     thresholds: NotRequired[list[int]]
 
 
@@ -592,14 +598,21 @@ class BudgetStatus(TypedDict):
 
     alerts: Required[list["BudgetAlert"]]
     budget_id: Required[str]
+    cancelled: Required[int]
     cores_missing_sizes: Required[list[str]]
     cost_missing_sizes: Required[list[str]]
+    failed: Required[int]
     forecast: NotRequired[Union[int, None]]
     forecast_date: NotRequired[Union[str, None]]
+    last_cancel_at: NotRequired[Union[str, None]]
     month: Required[str]
+    no_progress: Required[list[str]]
+    not_cancellable: Required[int]
     spent: NotRequired[Union[int, None]]
     spent_final: NotRequired[Union[int, None]]
     state: Required["BudgetState"]
+    stopping_since: NotRequired[Union[str, None]]
+    without_statement: Required[int]
 
 
 class CancelBackfill(TypedDict):
@@ -1505,6 +1518,13 @@ class DashboardVersion(TypedDict):
     saved_at: Required[str]
 
 
+class DatasetPipeline(TypedDict):
+    """A pipeline as a dataset names it."""
+
+    id: Required[str]
+    name: Required[str]
+
+
 class DatasetRefresh(TypedDict):
     """What a run did with one dataset."""
 
@@ -1514,6 +1534,50 @@ class DatasetRefresh(TypedDict):
     name: Required[str]
     reason: NotRequired[str]
     state: Required[str]
+
+
+class DatasetRefreshEntry(TypedDict):
+    """What one run did with the dataset."""
+
+    committed_at: NotRequired[str]
+    ended_at: NotRequired[str]
+    error_class: NotRequired[str]
+    id: Required[str]
+    method: NotRequired[str]
+    queued_at: Required[str]
+    reason: NotRequired[str]
+    started_at: NotRequired[str]
+    state: Required[str]
+
+
+class DatasetState(TypedDict):
+    """How a materialized view or a streaming table stands, as the platform last saw it."""
+
+    filled: Required[bool]
+    full_name: Required[str]
+    kind: Required[str]
+    last_method: NotRequired[str]
+    last_refresh_at: NotRequired[str]
+    pipeline: NotRequired["DatasetPipeline"]
+    refreshing: Required[bool]
+    seen_at: NotRequired[str]
+    state: Required[str]
+
+
+class DatasetUsage(TypedDict):
+    """The use of a dataset over the last days."""
+
+    days: Required[int]
+    usage: Required[list["DatasetUsageDay"]]
+
+
+class DatasetUsageDay(TypedDict):
+    """One day of use. A day without an entry is one the platform knows nothing of."""
+
+    day: Required[str]
+    last_read_at: NotRequired[str]
+    reads: NotRequired[int]
+    refresh_compute_ms: NotRequired[int]
 
 
 class Deactivate(TypedDict):
@@ -2569,6 +2633,45 @@ class Named(TypedDict):
     name: Required[str]
 
 
+class NetworkAllowlist(TypedDict):
+    """The workspace's network allowlist."""
+
+    entries: Required[list["NetworkAllowlistEntry"]]
+    mode: Required["NetworkAllowlistMode"]
+    version: Required[int]
+
+
+class NetworkAllowlistEntry(TypedDict):
+    """One network of the list."""
+
+    cidr: Required[str]
+    label: NotRequired[str]
+
+
+class NetworkAllowlistPut(TypedDict):
+    """A whole new list."""
+
+    confirm: NotRequired[bool]
+    entries: Required[list["NetworkAllowlistEntry"]]
+    mode: Required[Literal["off", "allowlist", "private_link_only"]]
+
+
+class NetworkAllowlistTest(TypedDict):
+    """An address to check."""
+
+    address: Required[str]
+
+
+class NetworkAllowlistTested(TypedDict):
+    """What the saved list does with a public connection from the address."""
+
+    address: Required[str]
+    allowed: Required[bool]
+    matched: NotRequired[Union[str, None]]
+    mode: Required["NetworkAllowlistMode"]
+    version: Required[int]
+
+
 class NewAlertRule(TypedDict):
     """The body of a create."""
 
@@ -3541,6 +3644,7 @@ class QueryRecord(TypedDict):
     principal_kind: NotRequired[Union[str, None]]
     principal_name: NotRequired[Union[str, None]]
     query_id: Required[str]
+    query_tag: NotRequired[Union[str, None]]
     queued_ns: NotRequired[Union[int, None]]
     reported_by: Required[str]
     result_cache_hit: NotRequired[Union[bool, None]]
@@ -3867,6 +3971,7 @@ class RunRequest(TypedDict):
     compute: Required[str]
     parameters: NotRequired[Union[dict[str, Any], None]]
     positional_parameters: NotRequired[Union[list[Any], None]]
+    query_tag: NotRequired[Union[str, None]]
     schema: NotRequired[Union[str, None]]
     text: Required[str]
     wait_timeout: NotRequired[Union[int, None]]
@@ -4135,6 +4240,7 @@ class StatementBody(TypedDict):
     row_count: NotRequired[int]
     started_at: NotRequired[str]
     state: Required["WireState"]
+    stopped_by_budget: NotRequired["StoppedByBudget"]
     submitted_at: Required[str]
 
 
@@ -4191,6 +4297,13 @@ class StatsItem(TypedDict):
     total_equality_deletes: NotRequired[Union[int, None]]
     total_position_deletes: NotRequired[Union[int, None]]
     total_records: NotRequired[Union[int, None]]
+
+
+class StoppedByBudget(TypedDict):
+    """The budget that stopped a statement. The person may have no right to read budgets, so this is all they learn."""
+
+    month: Required[str]
+    name: Required[str]
 
 
 class StoppedRuns(TypedDict):
@@ -4948,6 +5061,8 @@ McpClientId: TypeAlias = str
 
 McpDataTools: TypeAlias = Union[Literal["on", "metadata_only", "off"], str]
 
+NetworkAllowlistMode: TypeAlias = Union[Literal["off", "allowlist", "private_link_only"], str]
+
 NoForecast: TypeAlias = Union[Literal["no_rate", "month_too_young", "too_little_history"], str]
 
 NoticeId: TypeAlias = str
@@ -4955,6 +5070,8 @@ NoticeId: TypeAlias = str
 ObjectPrivilege: TypeAlias = Union[Literal["READ", "WRITE", "MANAGE"], str]
 
 OidcProviderId: TypeAlias = str
+
+OnExceeded: TypeAlias = Union[Literal["alert", "cancel_queries"], str]
 
 OnNoData: TypeAlias = Literal["no_data", "ok", "triggered"]
 
@@ -5270,7 +5387,12 @@ __all__ = [
     "DashboardVersion",
     "DatasetClass",
     "DatasetKind",
+    "DatasetPipeline",
     "DatasetRefresh",
+    "DatasetRefreshEntry",
+    "DatasetState",
+    "DatasetUsage",
+    "DatasetUsageDay",
     "Deactivate",
     "Decision",
     "DefinitionProblems",
@@ -5423,6 +5545,12 @@ __all__ = [
     "MoveRequest",
     "MuteAnswer",
     "Named",
+    "NetworkAllowlist",
+    "NetworkAllowlistEntry",
+    "NetworkAllowlistMode",
+    "NetworkAllowlistPut",
+    "NetworkAllowlistTest",
+    "NetworkAllowlistTested",
     "NewAlertRule",
     "NewCredential",
     "NewFlagRule",
@@ -5459,6 +5587,7 @@ __all__ = [
     "OidcProvider",
     "OidcProviderId",
     "OidcProviderPatch",
+    "OnExceeded",
     "OnNoData",
     "Onboarding",
     "OnboardingSample",
@@ -5636,6 +5765,7 @@ __all__ = [
     "StatementsCapability",
     "StatementsUnavailable",
     "StatsItem",
+    "StoppedByBudget",
     "StoppedRuns",
     "StorageCredential",
     "StorageCredentialId",
@@ -5881,6 +6011,9 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_cost_tags": ("GET", "/api/v1/org/cost-tags"),
     "get_dashboard": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}"),
     "get_dashboard_version": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/versions/{number}"),
+    "get_dataset_refresh": ("GET", "/api/v1/w/{ws}/datasets/{full_name}/refreshes/{refresh}"),
+    "get_dataset_state": ("GET", "/api/v1/w/{ws}/datasets/{full_name}/state"),
+    "get_dataset_usage": ("GET", "/api/v1/w/{ws}/datasets/{full_name}/usage"),
     "get_device_request": ("GET", "/api/v1/me/device-requests/{user_code}"),
     "get_external_location": ("GET", "/api/v1/w/{ws}/external-locations/{xlc}"),
     "get_failure_causes": ("GET", "/api/v1/w/{ws}/failure-causes"),
@@ -5899,6 +6032,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_lineage_used_by": ("GET", "/api/v1/w/{ws}/lineage/used-by"),
     "get_me": ("GET", "/api/v1/me"),
     "get_my_capabilities": ("GET", "/api/v1/w/{ws}/me/capabilities"),
+    "get_network_allowlist": ("GET", "/api/v1/w/{ws}/network/allowlist"),
     "get_notebook_presence": ("GET", "/api/v1/w/{ws}/notebook-presence/{file}"),
     "get_notebook_session": ("GET", "/api/v1/w/{ws}/notebook-sessions/{session}"),
     "get_object": ("GET", "/api/v1/w/{ws}/objects/{id}"),
@@ -5988,6 +6122,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_context_items": ("GET", "/api/v1/w/{ws}/context"),
     "list_dashboard_versions": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/versions"),
     "list_dashboards": ("GET", "/api/v1/w/{ws}/dashboards"),
+    "list_dataset_refreshes": ("GET", "/api/v1/w/{ws}/datasets/{full_name}/refreshes"),
     "list_dropped": ("GET", "/api/v1/w/{ws}/dropped"),
     "list_external_locations": ("GET", "/api/v1/w/{ws}/external-locations"),
     "list_file_versions": ("GET", "/api/v1/w/{ws}/volumes/{vol}/files/{path}/versions"),
@@ -6061,6 +6196,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "purge_object": ("POST", "/api/v1/w/{ws}/objects/{id}:purge"),
     "purge_schema": ("POST", "/api/v1/w/{ws}/schemas/{sch}:purge"),
     "push_git_copy": ("POST", "/api/v1/w/{ws}/git-copies/{copy}:push"),
+    "put_network_allowlist": ("PUT", "/api/v1/w/{ws}/network/allowlist"),
     "put_project_bundle": ("PUT", "/api/v1/w/{ws}/projects/{project}/bundles/{version}"),
     "reactivate_person": ("POST", "/api/v1/org/people/{person}:reactivate"),
     "reactivate_service_principal": ("POST", "/api/v1/org/service-principals/{service_principal}:reactivate"),
@@ -6137,6 +6273,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "stop_sandbox": ("POST", "/api/v1/w/{ws}/sandboxes/{sandbox}:stop"),
     "suspend_agent": ("POST", "/api/v1/org/agents/{agent}:suspend"),
     "switch_notebook_compute": ("PATCH", "/api/v1/w/{ws}/notebook-sessions/{session}"),
+    "test_network_allowlist": ("POST", "/api/v1/w/{ws}/network/allowlist:test"),
     "test_oidc_provider": ("POST", "/api/v1/org/oidc-providers/{provider}:test"),
     "transfer_agent": ("POST", "/api/v1/org/agents/{agent}:transfer"),
     "unassign_tag": ("DELETE", "/api/v1/w/{ws}/objects/{type}/{id}/tags/{tag}"),

@@ -17,7 +17,7 @@ import { NOW, stubApi, WORKSPACE, type Overrides } from "./stubs";
 // `stubs.idle()` alone may come before it shows.
 type GatedPage = {
   path: string;
-  ready: string;
+  ready: string | RegExp;
   longReady?: string | RegExp;
   controls: number;
   part?: string;

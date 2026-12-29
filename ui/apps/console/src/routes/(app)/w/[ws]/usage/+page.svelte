@@ -63,6 +63,8 @@
   const PAGE = 50;
   // With these two in its own code the page would weigh too much. They load beside it, together with its reads.
   const loadOverview = () => import("#lib/usage/Overview.svelte");
+  // Read apart from the page: it brings the rules of the budgets, and the line shows only while one stops queries.
+  const loadStops = () => import("#lib/usage/BudgetStops.svelte");
   const loadChart = () => import("#lib/usage/DayChart.svelte");
 
   const ws = $derived(page.params.ws ?? "");
@@ -283,6 +285,9 @@
       </button>
     {/snippet}
   </PageHead>
+  <Lazy load={loadStops}>
+    {#snippet children(BudgetStops)}<BudgetStops {ws} />{/snippet}
+  </Lazy>
   <Lazy load={loadOverview} loading={Loading}>
     {#snippet children(Overview)}<Overview {ws} by={view.by} {hrefOf} />{/snippet}
   </Lazy>

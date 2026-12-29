@@ -34,7 +34,7 @@ test.describe("data in", () => {
     page,
   }) => {
     const stubs = await openVolume(page);
-    await expect(tabs(page)).toHaveText(["Files", "Overview", "Permissions", "Details"]);
+    await expect(tabs(page)).toHaveText(["Files", "Overview", "Access", "Details"]);
     const rows = page.getByRole("table", { name: "Files" }).getByRole("row");
     await expect(rows).toHaveCount(3);
     await expect(rows.nth(1)).toContainText("incoming/");

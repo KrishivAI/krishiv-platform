@@ -165,6 +165,7 @@
   {:else}
     {#snippet actions()}
       <a class="k-btn k-btn--primary" href={resolve("/(app)/w/[ws]", { ws: w.name })}>{m.open()}</a>
+      <a class="k-btn" href={resolve("/(app)/w/[ws]/access", { ws: w.name })}>{frame.areaOrganization()}</a>
       <MoreMenu name={w.name}>
         {#snippet items(close)}
           <button

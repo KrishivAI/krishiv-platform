@@ -2528,7 +2528,7 @@
         "description": "A budget.",
         "properties": {
           "amount": {
-            "description": "The amount for a calendar month in UTC. An alert level, not a limit: nothing is stopped.",
+            "description": "The amount for a calendar month in UTC. Not a hard limit: see `on_exceeded`.",
             "format": "int64",
             "type": "integer"
           },
@@ -2556,9 +2556,17 @@
             "description": "Its id (`bud_...`).",
             "type": "string"
           },
+          "include_jobs": {
+            "description": "Whether it stops job runs too.",
+            "type": "boolean"
+          },
           "name": {
             "description": "Its name.",
             "type": "string"
+          },
+          "on_exceeded": {
+            "$ref": "#/components/schemas/OnExceeded",
+            "description": "What it does when it is used up."
           },
           "scope": {
             "$ref": "#/components/schemas/BudgetScope",
@@ -2604,6 +2612,8 @@
           "thresholds",
           "forecast",
           "anomaly",
+          "on_exceeded",
+          "include_jobs",
           "destination_ids",
           "created_at",
           "version"
@@ -2636,9 +2646,22 @@
             "description": "Whether it alerts when the month is on its way past the amount; `true` when absent.",
             "type": "boolean"
           },
+          "include_jobs": {
+            "description": "Whether it stops job runs too. Must be `false`: job runs cannot be stopped by a budget yet.",
+            "type": "boolean"
+          },
           "name": {
             "description": "Its name, 1 to 128 characters, once in the workspace.",
             "type": "string"
+          },
+          "on_exceeded": {
+            "description": "What it does when it is used up. A budget of a tag or a team can only alert.",
+            "enum": [
+              "alert",
+              "cancel_queries"
+            ],
+            "type": "string",
+            "x-krishiv-open": true
           },
           "scope": {
             "$ref": "#/components/schemas/BudgetScopeCreate",
@@ -2722,9 +2745,22 @@
             "description": "Whether it alerts on its forecast.",
             "type": "boolean"
           },
+          "include_jobs": {
+            "description": "Whether it stops job runs too. Must be `false`: job runs cannot be stopped by a budget yet.",
+            "type": "boolean"
+          },
           "name": {
             "description": "Its name.",
             "type": "string"
+          },
+          "on_exceeded": {
+            "description": "What it does when it is used up. A budget of a tag or a team can only alert.",
+            "enum": [
+              "alert",
+              "cancel_queries"
+            ],
+            "type": "string",
+            "x-krishiv-open": true
           },
           "thresholds": {
             "description": "All percentages that alert.",
@@ -2969,6 +3005,11 @@
             "description": "The budget's id.",
             "type": "string"
           },
+          "cancelled": {
+            "description": "The queries that it stopped, now or when it last did this month.",
+            "format": "int64",
+            "type": "integer"
+          },
           "cores_missing_sizes": {
             "description": "The sizes that ran and have no core count.",
             "items": {
@@ -2982,6 +3023,11 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "failed": {
+            "description": "The cancels that got no answer. They are tried again.",
+            "format": "int64",
+            "type": "integer"
           },
           "forecast": {
             "description": "The spending at the month's end at the pace of the last days; null before day 4 and with too few days.",
@@ -2999,9 +3045,29 @@
               "null"
             ]
           },
+          "last_cancel_at": {
+            "description": "Its last cancel. `null` when there was none.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "month": {
             "description": "The month, `2026-12`.",
             "type": "string"
+          },
+          "no_progress": {
+            "description": "The computes of its scope with running queries that do not say what they have used: those are counted only when\nthey end. Empty for a budget that only alerts.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "not_cancellable": {
+            "description": "The queries that it left alone at its last check because they load data.",
+            "format": "int64",
+            "type": "integer"
           },
           "spent": {
             "description": "Used so far, in the budget's unit, rounded down; null when it cannot be worked out.",
@@ -3024,6 +3090,19 @@
           "state": {
             "$ref": "#/components/schemas/BudgetState",
             "description": "Whether it can be worked out."
+          },
+          "stopping_since": {
+            "description": "Since when it stops running queries. `null` while it does not.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "without_statement": {
+            "description": "The running queries of its scope that it cannot stop, since the platform did not submit them. 0 for a budget\nthat only alerts.",
+            "format": "int64",
+            "type": "integer"
           }
         },
         "required": [
@@ -3032,7 +3111,12 @@
           "state",
           "cores_missing_sizes",
           "cost_missing_sizes",
-          "alerts"
+          "alerts",
+          "cancelled",
+          "failed",
+          "not_cancellable",
+          "without_statement",
+          "no_progress"
         ],
         "type": "object"
       },
@@ -6964,6 +7048,24 @@
         "description": "What a dataset is.",
         "x-krishiv-open": true
       },
+      "DatasetPipeline": {
+        "description": "A pipeline as a dataset names it.",
+        "properties": {
+          "id": {
+            "description": "`pl_…`.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
       "DatasetRefresh": {
         "description": "What a run did with one dataset.",
         "properties": {
@@ -6995,6 +7097,152 @@
         "required": [
           "name",
           "state"
+        ],
+        "type": "object"
+      },
+      "DatasetRefreshEntry": {
+        "description": "What one run did with the dataset.",
+        "properties": {
+          "committed_at": {
+            "description": "When its new content was committed.",
+            "type": "string"
+          },
+          "ended_at": {
+            "description": "When it was over.",
+            "type": "string"
+          },
+          "error_class": {
+            "description": "Why it failed.",
+            "type": "string"
+          },
+          "id": {
+            "description": "The run's id, `plu_…`.",
+            "type": "string"
+          },
+          "method": {
+            "description": "How the engine refreshed it, in the engine's words.",
+            "type": "string"
+          },
+          "queued_at": {
+            "description": "When the run was asked for.",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why it was refreshed that way, as the engine's code.",
+            "type": "string"
+          },
+          "started_at": {
+            "description": "When the refresh began.",
+            "type": "string"
+          },
+          "state": {
+            "description": "`queued`, `running`, `completed`, `failed`, `skipped`, `cancelled` or `not_selected`. More words may come.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "queued_at"
+        ],
+        "type": "object"
+      },
+      "DatasetState": {
+        "description": "How a materialized view or a streaming table stands, as the platform last saw it.",
+        "properties": {
+          "filled": {
+            "description": "Whether a refresh has filled it.",
+            "type": "boolean"
+          },
+          "full_name": {
+            "description": "`catalog.schema.name`, as it was asked for.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`materialized_view` or `streaming_table`. More words may come.",
+            "type": "string"
+          },
+          "last_method": {
+            "description": "How that refresh was done, in the engine's words.",
+            "type": "string"
+          },
+          "last_refresh_at": {
+            "description": "When its content was last committed.",
+            "type": "string"
+          },
+          "pipeline": {
+            "$ref": "#/components/schemas/DatasetPipeline",
+            "description": "The pipeline that fills it, for a caller who may read that pipeline."
+          },
+          "refreshing": {
+            "description": "Whether a run refreshes it now or is about to.",
+            "type": "boolean"
+          },
+          "seen_at": {
+            "description": "When a run last told the platform about it.",
+            "type": "string"
+          },
+          "state": {
+            "description": "`fresh`, `stale`, `refreshing`, `failed`, `paused`, `not_filled`, `blocked_by_policy`, `loaded` (it reads a\nsource whose changes the platform does not see) or `unknown`. More words may come.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "full_name",
+          "kind",
+          "state",
+          "refreshing",
+          "filled"
+        ],
+        "type": "object"
+      },
+      "DatasetUsage": {
+        "description": "The use of a dataset over the last days.",
+        "properties": {
+          "days": {
+            "description": "How many days were asked for, today included.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "usage": {
+            "description": "The days that are known, oldest first.",
+            "items": {
+              "$ref": "#/components/schemas/DatasetUsageDay"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "days",
+          "usage"
+        ],
+        "type": "object"
+      },
+      "DatasetUsageDay": {
+        "description": "One day of use. A day without an entry is one the platform knows nothing of.",
+        "properties": {
+          "day": {
+            "description": "The day in UTC, `YYYY-MM-DD`.",
+            "type": "string"
+          },
+          "last_read_at": {
+            "description": "When it was last read that day.",
+            "type": "string"
+          },
+          "reads": {
+            "description": "How many queries read it, its own refreshes left out. Absent when it is not known, which is not zero.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "refresh_compute_ms": {
+            "description": "The processor time of its refreshes, in milliseconds. Absent when it is not known.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "day"
         ],
         "type": "object"
       },
@@ -11777,6 +12025,150 @@
         ],
         "type": "object"
       },
+      "NetworkAllowlist": {
+        "description": "The workspace's network allowlist.",
+        "properties": {
+          "entries": {
+            "description": "The networks, in order of address. Kept, and not asked, in the other two modes.",
+            "items": {
+              "$ref": "#/components/schemas/NetworkAllowlistEntry"
+            },
+            "type": "array"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/NetworkAllowlistMode",
+            "description": "What a public connection needs."
+          },
+          "version": {
+            "description": "The list's version, also the `ETag`; 0 before the first save.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "mode",
+          "entries",
+          "version"
+        ],
+        "type": "object"
+      },
+      "NetworkAllowlistEntry": {
+        "additionalProperties": false,
+        "description": "One network of the list.",
+        "properties": {
+          "cidr": {
+            "description": "An IPv4 or IPv6 network, as `203.0.113.0/24` or `2001:db8::/32`; a bare address is that one host, and is\nanswered with its prefix. No bits may be set after the prefix.",
+            "type": "string"
+          },
+          "label": {
+            "description": "A note on it, at most 100 characters.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cidr"
+        ],
+        "type": "object"
+      },
+      "NetworkAllowlistMode": {
+        "anyOf": [
+          {
+            "enum": [
+              "off",
+              "allowlist",
+              "private_link_only"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "`mode`: what a public connection needs.",
+        "x-krishiv-open": true
+      },
+      "NetworkAllowlistPut": {
+        "additionalProperties": false,
+        "description": "A whole new list.",
+        "properties": {
+          "confirm": {
+            "description": "`true` to save an empty list in mode `allowlist`, which refuses every public connection.",
+            "type": "boolean"
+          },
+          "entries": {
+            "description": "The networks, at most 200, each once.",
+            "items": {
+              "$ref": "#/components/schemas/NetworkAllowlistEntry"
+            },
+            "type": "array"
+          },
+          "mode": {
+            "description": "What a public connection needs.",
+            "enum": [
+              "off",
+              "allowlist",
+              "private_link_only"
+            ],
+            "type": "string",
+            "x-krishiv-open": true
+          }
+        },
+        "required": [
+          "mode",
+          "entries"
+        ],
+        "type": "object"
+      },
+      "NetworkAllowlistTest": {
+        "additionalProperties": false,
+        "description": "An address to check.",
+        "properties": {
+          "address": {
+            "description": "An IPv4 or IPv6 address.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "address"
+        ],
+        "type": "object"
+      },
+      "NetworkAllowlistTested": {
+        "description": "What the saved list does with a public connection from the address.",
+        "properties": {
+          "address": {
+            "description": "The address, in its one form.",
+            "type": "string"
+          },
+          "allowed": {
+            "description": "Whether the list lets it in.",
+            "type": "boolean"
+          },
+          "matched": {
+            "description": "The narrowest entry that holds the address, whatever the mode; null when none does.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mode": {
+            "$ref": "#/components/schemas/NetworkAllowlistMode",
+            "description": "The mode it was checked in."
+          },
+          "version": {
+            "description": "The list's version.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "address",
+          "allowed",
+          "mode",
+          "version"
+        ],
+        "type": "object"
+      },
       "NewAlertRule": {
         "additionalProperties": false,
         "description": "The body of a create.",
@@ -12869,6 +13261,22 @@
           }
         },
         "type": "object"
+      },
+      "OnExceeded": {
+        "anyOf": [
+          {
+            "enum": [
+              "alert",
+              "cancel_queries"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "What a budget does when it is used up.",
+        "x-krishiv-open": true
       },
       "OnNoData": {
         "description": "The state of an evaluation that had nothing to compare.",
@@ -14511,7 +14919,7 @@
             "type": "integer"
           },
           "wait_reason": {
-            "description": "What a run that waits is waiting for: `previous_run`, `compute_unreachable` or `deploying`. More words may\ncome.",
+            "description": "What a run that waits is waiting for: `previous_run`, `compute_unreachable`, `deploying` or\n`dataset_held`. More words may come.",
             "type": "string"
           }
         },
@@ -15956,6 +16364,13 @@
             "description": "The engine's query id.",
             "type": "string"
           },
+          "query_tag": {
+            "description": "The query's tag: the one its console statement was sent with, or a client's own `query_tag` once the query has\nended.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "queued_ns": {
             "description": "Nanoseconds queued.",
             "format": "int64",
@@ -17396,6 +17811,15 @@
               "null"
             ]
           },
+          "query_tag": {
+            "description": "The query's tag: the query list shows it and usage and cost can be grouped by it. 1 to 128 characters, no\ncontrol characters.",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "schema": {
             "description": "The session's current schema. Engine 0.3.2 refuses a statement with it, as with `catalog`.",
             "type": [
@@ -18536,6 +18960,10 @@
             "$ref": "#/components/schemas/WireState",
             "description": "Its state."
           },
+          "stopped_by_budget": {
+            "$ref": "#/components/schemas/StoppedByBudget",
+            "description": "The budget that stopped a cancelled statement; absent for every other end."
+          },
           "submitted_at": {
             "description": "When `platformd` took the request (RFC 3339).",
             "format": "date-time",
@@ -18803,6 +19231,24 @@
           "committed_at",
           "snapshot_id",
           "inconsistent"
+        ],
+        "type": "object"
+      },
+      "StoppedByBudget": {
+        "description": "The budget that stopped a statement. The person may have no right to read budgets, so this is all they learn.",
+        "properties": {
+          "month": {
+            "description": "The month that it is used up for (`YYYY-MM`, UTC).",
+            "type": "string"
+          },
+          "name": {
+            "description": "The budget's name when it stopped the statement.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "month"
         ],
         "type": "object"
       },
@@ -35149,7 +35595,7 @@
             }
           }
         },
-        "summary": "Creates a budget for a calendar month. It alerts and stops nothing.",
+        "summary": "Creates a budget for a calendar month. It alerts, and stops queries only if asked to.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "manage"
@@ -41558,6 +42004,341 @@
         }
       }
     },
+    "/api/v1/w/{ws}/datasets/{full_name}/refreshes": {
+      "get": {
+        "operationId": "list_dataset_refreshes",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "full_name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order queued_at, newest first, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/DatasetRefreshEntry"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "A page of refreshes.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "List the refreshes of a materialized view or a streaming table of the last 30 days",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/datasets/{full_name}/refreshes/{refresh}": {
+      "get": {
+        "operationId": "get_dataset_refresh",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "full_name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "refresh",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetRefreshEntry"
+                }
+              }
+            },
+            "description": "The refresh.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Get one refresh of a materialized view or a streaming table",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/datasets/{full_name}/state": {
+      "get": {
+        "operationId": "get_dataset_state",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "full_name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetState"
+                }
+              }
+            },
+            "description": "How it stands.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Get how a materialized view or a streaming table stands",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/datasets/{full_name}/usage": {
+      "get": {
+        "operationId": "get_dataset_usage",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "full_name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "integer",
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetUsage"
+                }
+              }
+            },
+            "description": "The days that are known.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Get the daily use of a materialized view or a streaming table",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
     "/api/v1/w/{ws}/dropped": {
       "get": {
         "operationId": "list_dropped",
@@ -46325,6 +47106,259 @@
           }
         },
         "summary": "Ends a membership: the row and the member's preferences go; the audit record is the history.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/network/allowlist": {
+      "get": {
+        "operationId": "get_network_allowlist",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetworkAllowlist"
+                }
+              }
+            },
+            "description": "The list.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The workspace's network allowlist: the mode and the networks that may connect to its computes; mode `off` and version 0 before the first save.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "manage"
+        }
+      },
+      "put": {
+        "operationId": "put_network_allowlist",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NetworkAllowlistPut"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetworkAllowlist"
+                }
+              }
+            },
+            "description": "The list.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Replaces the whole network allowlist; open connections are never cut. `If-Match` takes the `version` (stale: `412`). An empty list in mode `allowlist` needs `confirm: true`.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/network/allowlist:test": {
+      "post": {
+        "operationId": "test_network_allowlist",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NetworkAllowlistTest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetworkAllowlistTested"
+                }
+              }
+            },
+            "description": "What the list does with the address.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Whether the saved network allowlist lets a public connection from an address in. Changes nothing.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "manage"
@@ -57370,6 +58404,20 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Answers the whole result as one file instead of a page; not together with `page_token`.",
+            "in": "query",
+            "name": "download",
+            "required": false,
+            "schema": {
+              "enum": [
+                "csv",
+                "parquet"
+              ],
+              "type": "string",
+              "x-krishiv-open": true
+            }
           }
         ],
         "responses": {
@@ -57379,9 +58427,21 @@
                 "schema": {
                   "$ref": "#/components/schemas/ResultPage"
                 }
+              },
+              "application/vnd.apache.parquet": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
               }
             },
-            "description": "The page.",
+            "description": "The page. With `download=csv`, the file. With `download=parquet`, the file.",
             "headers": {
               "X-Request-Id": {
                 "description": "The request's support id.",
@@ -57412,7 +58472,7 @@
             }
           }
         },
-        "summary": "One page of a succeeded statement's result, read from its compute and never kept (temporary: the statements API replaces it).",
+        "summary": "One page of a succeeded statement's result, or the whole result as a file, read from its compute and never kept (temporary: the statements API replaces it).",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"

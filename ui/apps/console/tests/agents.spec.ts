@@ -39,7 +39,7 @@ async function choose(page: Page, name: string, action: string) {
 
 test("the list says who answers for each agent and what it is for, and opens one", async ({ page }) => {
   await open(page, "/org/agents");
-  await expect(page.getByText("3 agents in the organization.")).toBeVisible();
+  await expect(page.getByText("3 agents.")).toBeVisible();
   await expect(rows(page)).toHaveCount(3);
   const triage = rows(page).filter({ hasText: "ticket-triage" });
   await expect(triage).toContainText("analytics");

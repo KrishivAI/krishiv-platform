@@ -16,16 +16,22 @@
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/filespage.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
+  import * as shareTab from "#lib/i18n/gen/share-tab.ts";
   import * as sh from "#lib/i18n/gen/share.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ShareActions from "#lib/share/ShareActions.svelte";
   import { offerOf } from "#lib/requests/offer.ts";
   import Refused from "#lib/requests/Refused.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
+  import Tabs from "#lib/ui/Tabs.svelte";
+  import { openTab } from "#lib/ui/tabs.ts";
 
   const filesView = () => import("#lib/catalog/FilesView.svelte");
+  const accessTab = () => import("#lib/share/AccessTab.svelte");
+  const tab = $derived(openTab(page.url, ["files", "access"]));
 
   const ws = $derived(page.params.ws ?? "");
   const parts = $derived(addressParts(page.url.pathname, "files"));
@@ -121,6 +127,17 @@
             {#key found.id}<ShareActions {ws} object={`volume/${found.id}`} name={found.full_name} />{/key}
           {/if}
         </div>
+        {#if found}
+          <Tabs
+            tabs={[
+              { id: "files", label: f.menuFiles() },
+              { id: "access", label: shareTab.access() },
+            ]}
+            current={tab}
+            label={shareTab.tabsLabel()}
+            drops={["prefix"]}
+          />
+        {/if}
         {#if name === undefined}
           <Empty title={m.filesNotFound()} body={m.filesNotFoundBody()} icon="folder" />
         {:else if lookup.isPending}
@@ -134,21 +151,29 @@
         {:else if volume.isError && !volume.data}
           <ErrorState read error={volume.error} onRetry={() => volume.refetch()} />
         {:else}
-          {#await filesView()}
-            <Loading />
-          {:then { default: FilesView }}
-            {#key found.id}<FilesView
-                bind:this={view}
-                {ws}
-                vol={found.id}
-                name={parts.at(-1) ?? ""}
-                fullName={found.full_name}
-                versioned={keepsVersions(volume.data?.details)}
-                emptyBody={found.id === own?.id ? m.filesMineEmptyBody() : undefined}
-              />{/key}
-          {:catch error}
-            <ErrorState read {error} />
-          {/await}
+          {#if tab === "access"}
+            <Lazy load={accessTab} loading={Loading}>
+              {#snippet children(AccessTab)}
+                <AccessTab {ws} object="volume/{found.id}" name={found.full_name} />
+              {/snippet}
+            </Lazy>
+          {:else}
+            {#await filesView()}
+              <Loading />
+            {:then { default: FilesView }}
+              {#key found.id}<FilesView
+                  bind:this={view}
+                  {ws}
+                  vol={found.id}
+                  name={parts.at(-1) ?? ""}
+                  fullName={found.full_name}
+                  versioned={keepsVersions(volume.data?.details)}
+                  emptyBody={found.id === own?.id ? m.filesMineEmptyBody() : undefined}
+                />{/key}
+            {:catch error}
+              <ErrorState read {error} />
+            {/await}
+          {/if}
         {/if}
       </section>
     {:else if listed && !narrow.current && volumes.length > 0}

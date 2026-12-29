@@ -86,6 +86,7 @@ use uuid::Uuid;
 use crate::claim::{BY_COMPUTE, Claim};
 use crate::ingest::{Accepted, IngestCounts, Prepared, Refusal, Window, prepare};
 use crate::queries::STATEMENT_SOURCE;
+use krishiv_platform_store::cost_tags::QUERY_TAG;
 
 /// The `ingest_positions.stream` of the engine's event file.
 pub const EVENTS_STREAM: &str = "events";
@@ -1234,16 +1235,16 @@ async fn fill_live(
     Ok(done.rows_affected() > 0)
 }
 
-/// The `source` of the console or MCP statement whose run is this query (the words `computes` writes at a statement's
-/// end), `None` when no statement ran it. The engine's events can come before that end, which then writes no history
-/// row, so the engine end's row takes the source from the statement itself.
-async fn statement_source(
+/// The `source` and the `query_tag` of the console or MCP statement whose run is this query (what `computes` writes at
+/// a statement's end), `None` when no statement ran it. The engine's events can come before that end, which then
+/// writes no history row, so the engine end's row takes both from the statement itself.
+async fn statement_tags(
     tx: &mut CrossOrgTx,
     member: &Member,
     event: &QueryEvent,
-) -> Result<Option<String>, sqlx::Error> {
-    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT {STATEMENT_SOURCE} FROM console_statements s \
+) -> Result<Option<(String, Option<String>)>, sqlx::Error> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {STATEMENT_SOURCE}, s.query_tag FROM console_statements s \
          WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.compute_id::text = $3 \
            AND s.session_id::text = $4 AND s.operation_id::text = $5 LIMIT 1"
     )))
@@ -1257,10 +1258,10 @@ async fn statement_source(
 }
 
 /// The history columns an end event gives (no key; `query_history_end` fills the rest from the live row). Its `tags`
-/// are the event's, with the statement's `source` over a client's ([`statement_source`]). `who` is the principal's name
-/// and kind for a query the platform submitted. `start` is the run's start when the live row had none ([`run_start`]).
-/// A claim's tags are no tags of the platform's: they stand in `claimed_tags`, and no statement of the platform's can
-/// have run it.
+/// are the event's, with the statement's `source` and `query_tag` over a client's ([`statement_tags`]). `who` is the
+/// principal's name and kind for a query the platform submitted. `start` is the run's start when the live row had none
+/// ([`run_start`]). A claim's tags are no tags of the platform's: they stand in `claimed_tags`, and no statement of the
+/// platform's can have run it.
 async fn history_row(
     tx: &mut CrossOrgTx,
     member: &Member,
@@ -1274,8 +1275,11 @@ async fn history_row(
     let mut tags = q.tags.clone();
     if claim.is_some() {
         tags.clear();
-    } else if let Some(source) = statement_source(tx, member, event).await? {
+    } else if let Some((source, query_tag)) = statement_tags(tx, member, event).await? {
         tags.insert("source".to_owned(), source);
+        if let Some(tag) = query_tag {
+            tags.insert(QUERY_TAG.to_owned(), tag);
+        }
     }
     let mut row = json!({
         "started_at": start,

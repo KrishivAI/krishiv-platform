@@ -32,6 +32,9 @@ use crate::serve::log;
 /// How long the sweep waits between two looks.
 const SWEEP_EVERY: Duration = Duration::from_mins(1);
 
+/// How many looks of the sweep lie between two counts of the datasets' use.
+const COUNT_EVERY: u32 = 15;
+
 /// How long the pass over the triggers waits between two looks.
 const TRIGGERS_EVERY: Duration = Duration::from_secs(15);
 
@@ -42,6 +45,7 @@ const DEPLOY_IDLE: Duration = Duration::from_mins(2);
 pub(crate) async fn sweep_deploys(pipelines: Pipelines, stop: impl Future<Output = ()> + Send) {
     tokio::pin!(stop);
     let work = async {
+        let mut look = 0_u32;
         loop {
             match pipelines.sweep(DEPLOY_IDLE).await {
                 Ok(swept) => {
@@ -78,6 +82,10 @@ pub(crate) async fn sweep_deploys(pipelines: Pipelines, stop: impl Future<Output
                 }
                 Err(e) => log_error("pipeline_run_sweep_failed", None, &e),
             }
+            if look.is_multiple_of(COUNT_EVERY) {
+                count_use(&pipelines).await;
+            }
+            look = look.wrapping_add(1);
             tokio::time::sleep(SWEEP_EVERY).await;
         }
     };
@@ -117,6 +125,18 @@ fn followed(store: &Store) -> Followed {
     )
     .with_grants(Arc::new(HeldOnJobs(store.clone())));
     Followed::new(store.clone(), jobs)
+}
+
+/// Counts the use of the materialized views and streaming tables once.
+async fn count_use(pipelines: &Pipelines) {
+    match pipelines.roll_usage().await {
+        Ok(rolled) => {
+            for (workspace, why) in &rolled.skipped {
+                log("dataset_use_not_counted", &format!("{workspace}: {why}"));
+            }
+        }
+        Err(e) => log_error("dataset_use_count_failed", None, &e),
+    }
 }
 
 /// The pipeline routes' state over this process's modules.

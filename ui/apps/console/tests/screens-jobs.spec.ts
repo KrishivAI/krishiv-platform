@@ -1,13 +1,35 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The pictures of the jobs and run pages: see `page-pictures.ts`.
-import { COMPARE_PAGE, NOW } from "./stubs";
+import { CAPABILITIES_CREATE_JOB, COMPARE_PAGE, NOW } from "./stubs";
 import { pagePictures } from "./page-pictures";
 
+const CAN_CREATE = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_JOB },
+};
+
 pagePictures([
-  { name: "jobs", path: "/w/acme/jobs", ready: "Jobs", at: NOW },
+  { name: "jobs", path: "/w/acme/jobs", ready: "Jobs", at: NOW, overrides: CAN_CREATE },
   { name: "pipelines", path: "/w/acme/pipelines", ready: "Pipelines", at: NOW },
   { name: "pipeline", path: "/w/acme/pipelines/pl_orders", ready: "orders_daily", at: NOW },
+  { name: "pipeline-run", path: "/w/acme/pipelines/pl_orders/runs/run_3", ready: /^Run of/, at: NOW },
+  { name: "pipeline-runs", path: "/w/acme/pipelines/pl_orders?tab=runs", ready: "orders_daily", at: NOW },
+  {
+    name: "pipeline-schedule",
+    path: "/w/acme/pipelines/pl_orders?tab=schedule",
+    ready: "orders_daily",
+    at: NOW,
+    reads: ["/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/fires/preview"],
+  },
+  {
+    name: "pipeline-dataset",
+    path: "/w/acme/pipelines/pl_orders?dataset=main.sales.orders_by_day",
+    ready: "orders_daily",
+    at: NOW,
+  },
+  { name: "pipeline-run-graph", path: "/w/acme/pipelines/pl_orders/runs/run_3?tab=graph", ready: /^Run of/, at: NOW },
+  { name: "pipeline-run-events", path: "/w/acme/pipelines/pl_orders/runs/run_3?tab=events", ready: /^Run of/, at: NOW },
+  { name: "pipeline-versions", path: "/w/acme/pipelines/pl_orders?tab=versions", ready: "orders_daily", at: NOW },
   { name: "pipeline-version", path: "/w/acme/pipelines/pl_orders?version=3", ready: "orders_daily", at: NOW },
   { name: "pipeline-settings", path: "/w/acme/pipelines/pl_orders?tab=settings", ready: "orders_daily", at: NOW },
   {

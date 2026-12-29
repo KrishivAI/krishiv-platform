@@ -2119,7 +2119,7 @@ export interface paths {
         /** The workspace's budgets by name: all for an admin, else those of the caller's teams. */
         get: operations["list_budgets"];
         put?: never;
-        /** Creates a budget for a calendar month. It alerts and stops nothing. */
+        /** Creates a budget for a calendar month. It alerts, and stops queries only if asked to. */
         post: operations["create_budget"];
         delete?: never;
         options?: never;
@@ -2947,6 +2947,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/datasets/{full_name}/refreshes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the refreshes of a materialized view or a streaming table of the last 30 days */
+        get: operations["list_dataset_refreshes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/datasets/{full_name}/refreshes/{refresh}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get one refresh of a materialized view or a streaming table */
+        get: operations["get_dataset_refresh"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/datasets/{full_name}/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get how a materialized view or a streaming table stands */
+        get: operations["get_dataset_state"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/datasets/{full_name}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get the daily use of a materialized view or a streaming table */
+        get: operations["get_dataset_usage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/dropped": {
         parameters: {
             query?: never;
@@ -3634,6 +3702,41 @@ export interface paths {
         post?: never;
         /** Ends a membership: the row and the member's preferences go; the audit record is the history. */
         delete: operations["remove_member"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/network/allowlist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The workspace's network allowlist: the mode and the networks that may connect to its computes; mode `off` and version 0 before the first save. */
+        get: operations["get_network_allowlist"];
+        /** Replaces the whole network allowlist; open connections are never cut. `If-Match` takes the `version` (stale: `412`). An empty list in mode `allowlist` needs `confirm: true`. */
+        put: operations["put_network_allowlist"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/network/allowlist:test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Whether the saved network allowlist lets a public connection from an address in. Changes nothing. */
+        post: operations["test_network_allowlist"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -5181,7 +5284,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** One page of a succeeded statement's result, read from its compute and never kept (temporary: the statements API replaces it). */
+        /** One page of a succeeded statement's result, or the whole result as a file, read from its compute and never kept (temporary: the statements API replaces it). */
         get: operations["get_statement_result"];
         put?: never;
         post?: never;
@@ -6779,7 +6882,7 @@ export interface components {
         BudgetBody: {
             /**
              * Format: int64
-             * @description The amount for a calendar month in UTC. An alert level, not a limit: nothing is stopped.
+             * @description The amount for a calendar month in UTC. Not a hard limit: see `on_exceeded`.
              */
             amount: number;
             /** @description Whether it alerts on an unusual day. */
@@ -6795,8 +6898,12 @@ export interface components {
             forecast: boolean;
             /** @description Its id (`bud_...`). */
             id: string;
+            /** @description Whether it stops job runs too. */
+            include_jobs: boolean;
             /** @description Its name. */
             name: string;
+            /** @description What it does when it is used up. */
+            on_exceeded: components["schemas"]["OnExceeded"];
             /** @description What it counts. */
             scope: components["schemas"]["BudgetScope"];
             /** @description The name of the team or compute; null for another scope and when it is deleted. */
@@ -6826,8 +6933,15 @@ export interface components {
             destination_ids?: string[];
             /** @description Whether it alerts when the month is on its way past the amount; `true` when absent. */
             forecast?: boolean;
+            /** @description Whether it stops job runs too. Must be `false`: job runs cannot be stopped by a budget yet. */
+            include_jobs?: boolean;
             /** @description Its name, 1 to 128 characters, once in the workspace. */
             name: string;
+            /**
+             * @description What it does when it is used up. A budget of a tag or a team can only alert.
+             * @enum {string}
+             */
+            on_exceeded?: "alert" | "cancel_queries";
             /** @description What it counts. Cannot be changed later. */
             scope: components["schemas"]["BudgetScopeCreate"];
             /** @description The percentages of the amount that alert, each once; 50, 80 and 100 when absent. */
@@ -6858,8 +6972,15 @@ export interface components {
             destination_ids?: string[];
             /** @description Whether it alerts on its forecast. */
             forecast?: boolean;
+            /** @description Whether it stops job runs too. Must be `false`: job runs cannot be stopped by a budget yet. */
+            include_jobs?: boolean;
             /** @description Its name. */
             name?: string;
+            /**
+             * @description What it does when it is used up. A budget of a tag or a team can only alert.
+             * @enum {string}
+             */
+            on_exceeded?: "alert" | "cancel_queries";
             /** @description All percentages that alert. */
             thresholds?: number[];
         };
@@ -6914,10 +7035,20 @@ export interface components {
             alerts: components["schemas"]["BudgetAlert"][];
             /** @description The budget's id. */
             budget_id: string;
+            /**
+             * Format: int64
+             * @description The queries that it stopped, now or when it last did this month.
+             */
+            cancelled: number;
             /** @description The sizes that ran and have no core count. */
             cores_missing_sizes: string[];
             /** @description The sizes that ran and have no rate. */
             cost_missing_sizes: string[];
+            /**
+             * Format: int64
+             * @description The cancels that got no answer. They are tried again.
+             */
+            failed: number;
             /**
              * Format: int64
              * @description The spending at the month's end at the pace of the last days; null before day 4 and with too few days.
@@ -6925,8 +7056,23 @@ export interface components {
             forecast?: number | null;
             /** @description The day on which the amount is reached at that pace; null when it is not in this month or is reached already. */
             forecast_date?: string | null;
+            /**
+             * Format: date-time
+             * @description Its last cancel. `null` when there was none.
+             */
+            last_cancel_at?: string | null;
             /** @description The month, `2026-12`. */
             month: string;
+            /**
+             * @description The computes of its scope with running queries that do not say what they have used: those are counted only when
+             *     they end. Empty for a budget that only alerts.
+             */
+            no_progress: string[];
+            /**
+             * Format: int64
+             * @description The queries that it left alone at its last check because they load data.
+             */
+            not_cancellable: number;
             /**
              * Format: int64
              * @description Used so far, in the budget's unit, rounded down; null when it cannot be worked out.
@@ -6939,6 +7085,17 @@ export interface components {
             spent_final?: number | null;
             /** @description Whether it can be worked out. */
             state: components["schemas"]["BudgetState"];
+            /**
+             * Format: date-time
+             * @description Since when it stops running queries. `null` while it does not.
+             */
+            stopping_since?: string | null;
+            /**
+             * Format: int64
+             * @description The running queries of its scope that it cannot stop, since the platform did not submit them. 0 for a budget
+             *     that only alerts.
+             */
+            without_statement: number;
         };
         /** @description The unit of a budget's amounts. */
         BudgetUnit: ("core_hours" | "cost") | string;
@@ -8512,6 +8669,13 @@ export interface components {
         DatasetClass: ("unchanged" | "options_changed" | "format_changed" | "added" | "removed" | "definition_changed" | "key_changed") | string;
         /** @description What a dataset is. */
         DatasetKind: ("materialized_view" | "streaming_table" | "sink" | "temporary_view") | string;
+        /** @description A pipeline as a dataset names it. */
+        DatasetPipeline: {
+            /** @description `pl_…`. */
+            id: string;
+            /** @description Its name. */
+            name: string;
+        };
         /** @description What a run did with one dataset. */
         DatasetRefresh: {
             /** @description When its new content was committed. A stopped run keeps what it committed. */
@@ -8526,6 +8690,78 @@ export interface components {
             reason?: string;
             /** @description `queued`, `running`, `completed`, `failed`, `skipped`, `cancelled` or `not_selected`. More words may come. */
             state: string;
+        };
+        /** @description What one run did with the dataset. */
+        DatasetRefreshEntry: {
+            /** @description When its new content was committed. */
+            committed_at?: string;
+            /** @description When it was over. */
+            ended_at?: string;
+            /** @description Why it failed. */
+            error_class?: string;
+            /** @description The run's id, `plu_…`. */
+            id: string;
+            /** @description How the engine refreshed it, in the engine's words. */
+            method?: string;
+            /** @description When the run was asked for. */
+            queued_at: string;
+            /** @description Why it was refreshed that way, as the engine's code. */
+            reason?: string;
+            /** @description When the refresh began. */
+            started_at?: string;
+            /** @description `queued`, `running`, `completed`, `failed`, `skipped`, `cancelled` or `not_selected`. More words may come. */
+            state: string;
+        };
+        /** @description How a materialized view or a streaming table stands, as the platform last saw it. */
+        DatasetState: {
+            /** @description Whether a refresh has filled it. */
+            filled: boolean;
+            /** @description `catalog.schema.name`, as it was asked for. */
+            full_name: string;
+            /** @description `materialized_view` or `streaming_table`. More words may come. */
+            kind: string;
+            /** @description How that refresh was done, in the engine's words. */
+            last_method?: string;
+            /** @description When its content was last committed. */
+            last_refresh_at?: string;
+            /** @description The pipeline that fills it, for a caller who may read that pipeline. */
+            pipeline?: components["schemas"]["DatasetPipeline"];
+            /** @description Whether a run refreshes it now or is about to. */
+            refreshing: boolean;
+            /** @description When a run last told the platform about it. */
+            seen_at?: string;
+            /**
+             * @description `fresh`, `stale`, `refreshing`, `failed`, `paused`, `not_filled`, `blocked_by_policy`, `loaded` (it reads a
+             *     source whose changes the platform does not see) or `unknown`. More words may come.
+             */
+            state: string;
+        };
+        /** @description The use of a dataset over the last days. */
+        DatasetUsage: {
+            /**
+             * Format: int32
+             * @description How many days were asked for, today included.
+             */
+            days: number;
+            /** @description The days that are known, oldest first. */
+            usage: components["schemas"]["DatasetUsageDay"][];
+        };
+        /** @description One day of use. A day without an entry is one the platform knows nothing of. */
+        DatasetUsageDay: {
+            /** @description The day in UTC, `YYYY-MM-DD`. */
+            day: string;
+            /** @description When it was last read that day. */
+            last_read_at?: string;
+            /**
+             * Format: int64
+             * @description How many queries read it, its own refreshes left out. Absent when it is not known, which is not zero.
+             */
+            reads?: number;
+            /**
+             * Format: int64
+             * @description The processor time of its refreshes, in milliseconds. Absent when it is not known.
+             */
+            refresh_compute_ms?: number;
         };
         /**
          * @description `POST /api/v1/org/people/{person}:deactivate`; the body is optional (no `Content-Type` and no content: no
@@ -10231,6 +10467,63 @@ export interface components {
             /** @description 1 to 63 ASCII letters, digits, `-` and `_`, beginning with a letter; not the form of an id and not a reserved name. */
             name: string;
         };
+        /** @description The workspace's network allowlist. */
+        NetworkAllowlist: {
+            /** @description The networks, in order of address. Kept, and not asked, in the other two modes. */
+            entries: components["schemas"]["NetworkAllowlistEntry"][];
+            /** @description What a public connection needs. */
+            mode: components["schemas"]["NetworkAllowlistMode"];
+            /**
+             * Format: int64
+             * @description The list's version, also the `ETag`; 0 before the first save.
+             */
+            version: number;
+        };
+        /** @description One network of the list. */
+        NetworkAllowlistEntry: {
+            /**
+             * @description An IPv4 or IPv6 network, as `203.0.113.0/24` or `2001:db8::/32`; a bare address is that one host, and is
+             *     answered with its prefix. No bits may be set after the prefix.
+             */
+            cidr: string;
+            /** @description A note on it, at most 100 characters. */
+            label?: string;
+        };
+        /** @description `mode`: what a public connection needs. */
+        NetworkAllowlistMode: ("off" | "allowlist" | "private_link_only") | string;
+        /** @description A whole new list. */
+        NetworkAllowlistPut: {
+            /** @description `true` to save an empty list in mode `allowlist`, which refuses every public connection. */
+            confirm?: boolean;
+            /** @description The networks, at most 200, each once. */
+            entries: components["schemas"]["NetworkAllowlistEntry"][];
+            /**
+             * @description What a public connection needs.
+             * @enum {string}
+             */
+            mode: "off" | "allowlist" | "private_link_only";
+        };
+        /** @description An address to check. */
+        NetworkAllowlistTest: {
+            /** @description An IPv4 or IPv6 address. */
+            address: string;
+        };
+        /** @description What the saved list does with a public connection from the address. */
+        NetworkAllowlistTested: {
+            /** @description The address, in its one form. */
+            address: string;
+            /** @description Whether the list lets it in. */
+            allowed: boolean;
+            /** @description The narrowest entry that holds the address, whatever the mode; null when none does. */
+            matched?: string | null;
+            /** @description The mode it was checked in. */
+            mode: components["schemas"]["NetworkAllowlistMode"];
+            /**
+             * Format: int64
+             * @description The list's version.
+             */
+            version: number;
+        };
         /** @description The body of a create. */
         NewAlertRule: {
             /** @description Must be empty until notification channels exist. */
@@ -10733,6 +11026,8 @@ export interface components {
             /** @description Whether the provider owns its address domains. */
             owns_email_domains?: boolean;
         };
+        /** @description What a budget does when it is used up. */
+        OnExceeded: ("alert" | "cancel_queries") | string;
         /**
          * @description The state of an evaluation that had nothing to compare.
          * @enum {string}
@@ -11426,8 +11721,8 @@ export interface components {
              */
             version?: number;
             /**
-             * @description What a run that waits is waiting for: `previous_run`, `compute_unreachable` or `deploying`. More words may
-             *     come.
+             * @description What a run that waits is waiting for: `previous_run`, `compute_unreachable`, `deploying` or
+             *     `dataset_held`. More words may come.
              */
             wait_reason?: string;
         };
@@ -11935,6 +12230,11 @@ export interface components {
             principal_name?: string | null;
             /** @description The engine's query id. */
             query_id: string;
+            /**
+             * @description The query's tag: the one its console statement was sent with, or a client's own `query_tag` once the query has
+             *     ended.
+             */
+            query_tag?: string | null;
             /**
              * Format: int64
              * @description Nanoseconds queued.
@@ -12552,6 +12852,11 @@ export interface components {
              *     with `parameters`.
              */
             positional_parameters?: unknown[] | null;
+            /**
+             * @description The query's tag: the query list shows it and usage and cost can be grouped by it. 1 to 128 characters, no
+             *     control characters.
+             */
+            query_tag?: string | null;
             /** @description The session's current schema. Engine 0.3.2 refuses a statement with it, as with `catalog`. */
             schema?: string | null;
             /** @description The statement. */
@@ -13034,6 +13339,8 @@ export interface components {
             started_at?: string;
             /** @description Its state. */
             state: components["schemas"]["WireState"];
+            /** @description The budget that stopped a cancelled statement; absent for every other end. */
+            stopped_by_budget?: components["schemas"]["StoppedByBudget"];
             /**
              * Format: date-time
              * @description When `platformd` took the request (RFC 3339).
@@ -13165,6 +13472,13 @@ export interface components {
              * @description Rows in the table after the commit.
              */
             total_records?: number | null;
+        };
+        /** @description The budget that stopped a statement. The person may have no right to read budgets, so this is all they learn. */
+        StoppedByBudget: {
+            /** @description The month that it is used up for (`YYYY-MM`, UTC). */
+            month: string;
+            /** @description The budget's name when it stopped the statement. */
+            name: string;
         };
         /** @description What a stop asked for. */
         StoppedRuns: {
@@ -24541,6 +24855,173 @@ export interface operations {
             };
         };
     };
+    list_dataset_refreshes: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order queued_at, newest first, id. */
+                page_token?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                full_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of refreshes. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The items, in the list's stated total order. */
+                        items: components["schemas"]["DatasetRefreshEntry"][];
+                        /** @description The token for the next page; absent on the last. */
+                        next_page_token?: components["schemas"]["PageToken"];
+                    };
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_dataset_refresh: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                full_name: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                refresh: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The refresh. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatasetRefreshEntry"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_dataset_state: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                full_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description How it stands. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatasetState"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_dataset_usage: {
+        parameters: {
+            query?: {
+                /** @description integer */
+                days?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                full_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The days that are known. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatasetUsage"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     list_dropped: {
         parameters: {
             query?: {
@@ -26855,6 +27336,136 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_network_allowlist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The list. */
+            200: {
+                headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NetworkAllowlist"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    put_network_allowlist: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+                "If-Match"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NetworkAllowlistPut"];
+            };
+        };
+        responses: {
+            /** @description The list. */
+            200: {
+                headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NetworkAllowlist"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    test_network_allowlist: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NetworkAllowlistTest"];
+            };
+        };
+        responses: {
+            /** @description What the list does with the address. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NetworkAllowlistTested"];
+                };
             };
             /** @description An error: `code` is what a program branches on. */
             default: {
@@ -32249,6 +32860,8 @@ export interface operations {
             query?: {
                 /** @description The previous page's `next_page_token`; none for the first page. */
                 page_token?: string;
+                /** @description Answers the whole result as one file instead of a page; not together with `page_token`. */
+                download?: "csv" | "parquet";
             };
             header?: never;
             path: {
@@ -32261,7 +32874,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The page. */
+            /** @description The page. With `download=csv`, the file. With `download=parquet`, the file. */
             200: {
                 headers: {
                     /** @description The request's support id. */
@@ -32270,6 +32883,8 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ResultPage"];
+                    "application/vnd.apache.parquet": string;
+                    "text/csv": string;
                 };
             };
             /** @description An error: `code` is what a program branches on. */

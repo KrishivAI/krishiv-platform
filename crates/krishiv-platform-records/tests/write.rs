@@ -332,6 +332,24 @@ async fn an_ended_row_takes_only_a_later_end() -> TestResult {
 }
 
 #[tokio::test]
+async fn an_engine_cannot_say_that_a_budget_stopped_a_query() -> TestResult {
+    let f = fixture().await?;
+    let t = f.now_ms;
+    let end = cancelled(3, t).replace(r#""reason":"user""#, r#""reason":"budget""#);
+    assert!(end.contains("budget"), "{end}");
+    post(&f, 1, &[submitted(1, t - 3000), started(2, t - 2000), end]).await?;
+    let mut admin = f.db.connect_admin().await?;
+    let rows = history(&mut admin).await?;
+    let [h] = rows.as_slice() else {
+        return Err(format!("one row, not {}", rows.len()).into());
+    };
+    assert_eq!(h.try_get::<String, _>("state")?, "cancelled");
+    assert_eq!(h.try_get::<Option<String>, _>("cancel_reason")?, None);
+    admin.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_engine_end_replaces_the_platforms_end() -> TestResult {
     let f = fixture().await?;
     let t = f.now_ms;
@@ -420,8 +438,8 @@ async fn an_engine_end_keeps_the_source_of_the_platforms_row() -> TestResult {
     Ok(())
 }
 
-/// A compute and a pending statement of `origin` on it, with these compute, session and operation ids. Returns the
-/// statement's owner, a person called Asha.
+/// A compute and a pending statement of `origin` on it, with these compute, session and operation ids; a console
+/// statement is tagged `nightly`. Returns the statement's owner, a person called Asha.
 async fn statement(
     f: &Fixture,
     admin: &mut PgConnection,
@@ -451,9 +469,10 @@ async fn statement(
     .await?;
     sqlx::query(
         "INSERT INTO console_statements (org_id, workspace_id, id, owner_principal, origin, jti, compute_id, \
-         session_id, operation_id, idempotency_key, request_hash, state, created_at, expires_at) \
+         session_id, operation_id, idempotency_key, request_hash, state, created_at, expires_at, query_tag) \
          VALUES ($1, $2, $3, $4, $5, CASE WHEN $5 = 'mcp' THEN 'j' END, $6, $7, $8, 'k', \
-         decode(repeat('00', 32), 'hex'), 'pending', now(), now() + interval '1 hour')",
+         decode(repeat('00', 32), 'hex'), 'pending', now(), now() + interval '1 hour', \
+         CASE WHEN $5 = 'console' THEN 'nightly' END)",
     )
     .bind(f.member.org_id)
     .bind(f.member.workspace_id)
@@ -745,14 +764,15 @@ async fn the_engines_events_of_a_jobs_statement_fill_the_runners_row() -> TestRe
 }
 
 /// The engine's events came first, so the statement's end writes no row: the engine end's row takes its `source`
-/// from the statement whose run the query is, over one a client sent. A query no statement ran keeps the client's.
+/// and its `query_tag` from the statement whose run the query is, over those a client sent. A statement without a tag,
+/// and a query no statement ran, keep the client's.
 #[tokio::test]
 async fn an_engine_end_takes_the_source_of_its_statement() -> TestResult {
-    for (origin, want) in [
-        (Some("console"), "sql_editor"),
-        (Some("mcp"), "agent"),
-        (Some("load"), "other"),
-        (None, "bi_tool"),
+    for (origin, want, tag) in [
+        (Some("console"), "sql_editor", "nightly"),
+        (Some("mcp"), "agent", "theirs"),
+        (Some("load"), "other", "theirs"),
+        (None, "bi_tool", "theirs"),
     ] {
         let mut f = fixture().await?;
         let t = f.now_ms;
@@ -777,7 +797,7 @@ async fn an_engine_end_takes_the_source_of_its_statement() -> TestResult {
             )
             .replace(
                 r#""tags":{"job":"j1"}"#,
-                r#""tags":{"job":"j1","source":"bi_tool"}"#,
+                r#""tags":{"job":"j1","source":"bi_tool","query_tag":"theirs"}"#,
             )
         };
         let w = post(
@@ -794,7 +814,7 @@ async fn an_engine_end_takes_the_source_of_its_statement() -> TestResult {
                 .await?;
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&text)?,
-            serde_json::json!({"job": "j1", "source": want}),
+            serde_json::json!({"job": "j1", "source": want, "query_tag": tag}),
             "{origin:?}"
         );
         admin.close().await?;

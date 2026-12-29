@@ -110,7 +110,6 @@ export const SETTINGS: Record<string, { key: string; value: unknown; version: nu
     [
       { key: "compute.default", value: "cmp-2", version: 2 },
       { key: "schema.personal_quota_bytes", value: 100_000_000_000, version: 0 },
-      { key: "results.download_max_rows", value: 500_000, version: 4 },
       { key: "results.sharing_enabled", value: true, version: 0 },
     ].map((s) => [s.key, { ...s, set_at: WORKSPACE.created_at }]),
   );
@@ -1035,6 +1034,8 @@ const budget = (id: string, name: string, scope: object, more: object = {}) => (
   thresholds: [50, 80, 100],
   forecast: true,
   anomaly: true,
+  on_exceeded: "alert",
+  include_jobs: false,
   destination_ids: [],
   created_at: "2026-11-02T09:00:00Z",
   version: 1,
@@ -1071,6 +1072,13 @@ const budgetStatus = (budget_id: string, more: object) => ({
   cores_missing_sizes: [] as string[],
   cost_missing_sizes: [] as string[],
   alerts: [] as object[],
+  stopping_since: null as string | null,
+  cancelled: 0,
+  failed: 0,
+  not_cancellable: 0,
+  last_cancel_at: null as string | null,
+  without_statement: 0,
+  no_progress: [] as string[],
   ...more,
 });
 const budgetAlert = (kind: string, at: string, more: object = {}) => ({
@@ -2034,6 +2042,12 @@ export const CAPABILITIES_CREATE_COMPUTE = {
   verbs: { ...CAPABILITIES.verbs, compute: ["CREATE"] },
 };
 
+/** The capabilities of a caller who may create a job: the Jobs page shows "New job". */
+export const CAPABILITIES_CREATE_JOB = {
+  ...CAPABILITIES,
+  verbs: { ...CAPABILITIES.verbs, job: ["CREATE"] },
+};
+
 /** An admin of the workspace: the right to create a budget is the one to change and to delete it. */
 export const CAPABILITIES_BUDGETS = {
   ...CAPABILITIES,
@@ -2413,8 +2427,9 @@ export const COMPARE_PAGE = {
   },
 } satisfies Overrides;
 
-const FRAME_READS = ["/api/v1/me", "/api/v1/org/workspaces", "/api/v1/version"];
-/** The Admin area's frame also reads the organization, for its name. */
+const FRAME_READS = ["/api/v1/me", "/api/v1/org/workspaces"];
+/** The Admin area's frame also reads the organization, for its name. With one workspace the header names none, so
+ * it may never ask. */
 const ADMIN_READ = "/api/v1/org";
 /** A workspace page's frame also reads the capabilities and the compute picker's list (`?usable=1`). */
 const WORKSPACE_READS = [
@@ -2442,6 +2457,9 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
   let open = 0;
   let quietSince = Date.now();
   const answered = new Set<string>();
+  const listed = overrides["GET /api/v1/org/workspaces"] ?? overrides["/api/v1/org/workspaces"];
+  const listedJson = (Array.isArray(listed) ? listed[0] : listed)?.json as { items?: unknown[] } | undefined;
+  const oneWorkspace = listedJson?.items?.length === 1;
   const waiters: (() => void)[] = [];
   const decisions: Decisions = new Map();
   /** How many calls each override has answered. Set before the routes: a page already open can call at once. */
@@ -2451,7 +2469,7 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
   const ready = () =>
     FRAME_READS.every((p) => answered.has(p)) &&
     (!onWorkspacePage() || WORKSPACE_READS.every((p) => answered.has(p))) &&
-    (!onAdminPage() || answered.has(ADMIN_READ));
+    (!onAdminPage() || oneWorkspace || answered.has(ADMIN_READ));
   const answer = (url: URL) => {
     answered.add(url.pathname);
     if (url.searchParams.get("usable") === "1") answered.add(PICKER_READ);

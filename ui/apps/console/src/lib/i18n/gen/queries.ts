@@ -36,6 +36,7 @@ export const sourceJobRun = (): string => msg("queries", "sourceJobRun", "Job ru
 export const sourceBiTool = (): string => msg("queries", "sourceBiTool", "BI tool");
 export const sourceAgent = (): string => msg("queries", "sourceAgent", "Agent");
 export const sourceOther = (): string => msg("queries", "sourceOther", "Other");
+export const taggedAs = (values: { tag: string | number }): string => msg("queries", "taggedAs", "Tag: {tag}", values);
 export const sourceNamed = (values: { source: string | number; name: string | number }): string => msg("queries", "sourceNamed", "{source} {name}", values);
 export const runAgainNoText = (): string => msg("queries", "runAgainNoText", "Its record holds no text.");
 export const againMasked = (): string => msg("queries", "againMasked", "The text as the query's record keeps it: its values are masked. Check them before you run it.");

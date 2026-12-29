@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// What waits for an answer, for the number at the menu's Access entry. Every page loads the menu, so the reads
+// What waits for an answer, for the number at the menu's Requests entry. Every page loads the menu, so the reads
 // themselves come after it (`waits-read.ts`).
 const reads = () => import("./waits-read.ts");
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// Run again on the Queries pages. In a file of its own, loaded on the click: it needs the SQL editor's files and
-// drafts, which the list itself does not (U5).
+// The row actions of the Queries pages, Cancel and Run again. In a file of its own, loaded on the click: the list
+// itself needs neither, and Run again brings the SQL editor's files and drafts along (U5).
 import { api, body } from "#lib/api/client.ts";
 import * as m from "#lib/i18n/gen/queries.ts";
 import { addToDraft } from "#lib/sql/drafts.ts";
@@ -30,4 +30,15 @@ export async function openAgain(ws: string, q: Pick<QuerySummary, "id">): Promis
     addToDraft(ws, text);
     return DRAFT;
   }
+}
+
+/**
+ * Cancels a live query by the statement that runs it. Answers whether it stopped: false when the statement had
+ * already ended (the route answers an ended statement as it is).
+ */
+export async function cancelQuery(ws: string, statement: string): Promise<boolean> {
+  const s = body(
+    await api.POST("/api/v1/w/{ws}/statements/{statement}:cancel", { params: { path: { ws, statement } } }),
+  );
+  return s.state !== "succeeded" && s.state !== "failed";
 }

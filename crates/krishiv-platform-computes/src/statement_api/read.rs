@@ -12,6 +12,7 @@ use std::time::Duration;
 use axum::Extension;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
+use axum::response::{IntoResponse, Response};
 use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
 use krishiv_platform_api::{ApiJson, ApiQuery, CapScope, HttpError, TOKEN_SCOPE, TokenCap, trace};
 use krishiv_platform_engine_client::SessionMode;
@@ -26,7 +27,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::engine::{
-    ActAs, CANCEL_CALL, CONSOLE_PAGE, CancelAnswer, NoAnswer, PAGE_CALL, PageRead, Progress,
+    ActAs, CANCEL_CALL, CONSOLE_PAGE, CancelAnswer, NoAnswer, PAGE_CALL, Page, PageRead, Progress,
     RELEASE_CALL, Target,
 };
 use super::rows::ResultTypes;
@@ -44,12 +45,13 @@ mod cancel;
 mod follow;
 mod result;
 
+pub(super) use cancel::begin;
 pub(super) use cancel::cancel;
-pub(super) use cancel::{Cancels, cancel_one};
+pub(super) use cancel::{Cancels, Stop, cancel_one, stop_on_engine};
 use follow::{Message, engine_message, follow_keeping, place, settle};
 pub(super) use follow::{Sent, follow, reattach, refusal_text, release};
 pub use result::{load_page, share_page, share_source};
-pub(super) use result::{load_preview, page_of, result};
+pub(super) use result::{load_preview, page_of, read_page, result};
 
 /// A progress call's bound beyond its own wait.
 pub(super) const PROGRESS_SLACK: Duration = Duration::from_secs(2);
@@ -68,7 +70,7 @@ pub const PAGE_GONE: &str = "KRISHIV_STATEMENT_PAGE_GONE";
 /// show (a union, an encoded column, a date outside the years -9999 to 9999): the message names the type.
 pub const TYPE_NOT_SHOWN: &str = "KRISHIV_STATEMENT_TYPE_NOT_SHOWN";
 
-fn expired() -> HttpError {
+pub(super) fn expired() -> HttpError {
     HttpError(
         ApiError::gone("This query's result is no longer kept. Run it again.")
             .with_class(EXPIRED, None),
@@ -91,7 +93,7 @@ pub(super) async fn console_row(
 }
 
 /// The caller's own console row `id`, also an expired one.
-async fn own_row(
+pub(super) async fn own_row(
     api: &StatementApi,
     owner: &Owner,
     id: Uuid,
@@ -125,7 +127,7 @@ async fn again(api: &StatementApi, owner: &Owner, s: &Statement) -> Result<State
     }
 }
 
-fn is_expired(api: &StatementApi, row: &Statement) -> bool {
+pub(super) fn is_expired(api: &StatementApi, row: &Statement) -> bool {
     row.finished_at.is_some() && row.expires_at <= api.clock.now()
 }
 

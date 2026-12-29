@@ -1,0 +1,13 @@
+{
+  "expiredTitle": "This result has expired",
+  "expiredBody": "A result is kept for an hour after its last page was read. Run the statement again to see it.",
+  "goneTitle": "The compute no longer holds these rows",
+  "goneBody": "Run the statement again to see its result.",
+  "fileMissingTitle": "This file is not in your files",
+  "fileMissingBody": "It may have been moved or deleted. Start a new query, or find it in Files.",
+  "pageGone": "The compute no longer holds the next rows. Run the statement again to read them.",
+  "pageFailed": "The next rows could not be read.",
+  "stateCancelled": "Cancelled",
+  "cancelledBody": "The statement was cancelled before it finished.",
+  "stoppedByBudget": "Stopped: the budget \"{name}\" is used up for {month}."
+}

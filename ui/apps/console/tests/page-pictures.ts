@@ -15,7 +15,7 @@ import { stubApi, type Overrides } from "./stubs";
 type Screen = {
   name: string;
   path: string;
-  ready: string;
+  ready: string | RegExp;
   at?: string;
   part?: string;
   reads?: string[];

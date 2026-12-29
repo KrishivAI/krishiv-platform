@@ -112,6 +112,12 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-pipelines/src/runs.rs",
         "AssertSqlSafe",
     ),
+    // The refreshes of a dataset are read through a constant `SELECT` and fixed conditions; every id, time and limit is
+    // a bound `$n`, never statement text.
+    (
+        "crates/krishiv-platform-pipelines/src/dataset_pages.rs",
+        "AssertSqlSafe",
+    ),
     // What a pipeline run asks about the members of its compute: a constant expression for the time a member was
     // made; the ids are bound `$n`, never statement text.
     ("crates/platformd/src/pipeline_runs.rs", "AssertSqlSafe"),
@@ -370,6 +376,12 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-pipelines/src/left.rs",
         ".cross_organization()",
     ),
+    // The daily count of dataset use lists the workspaces that have datasets, in every organization: two ids a row, no
+    // content; each is then counted in its own workspace's transaction.
+    (
+        "crates/krishiv-platform-pipelines/src/dataset_use.rs",
+        ".cross_organization()",
+    ),
     // The orphan sweep (computes.md section 6.7) finds the member rows of the objects a backend lists, in every
     // organization, with no holder set: ids, states and the compute's name. It frees a member's user and writes the
     // event under that compute's settings.
@@ -441,6 +453,12 @@ const ALLOWED: &[(&str, &str)] = &[
     // they write its events under that holder (OP1-e).
     (
         "crates/platformd/src/event_collectors.rs",
+        ".cross_organization()",
+    ),
+    // The router's refusals and byte counts (router.md sections 6.2 and 7) name workspaces only: their organizations
+    // are read with no holder set, two ids a row, and each record is written in its own workspace's transaction.
+    (
+        "crates/krishiv-platform-computes/src/router_records.rs",
         ".cross_organization()",
     ),
     // A module of tests only: it fills a test database's rows, in the workspace's own transaction, from literals and
@@ -1127,14 +1145,15 @@ fn tokens_are_minted_by_the_listed_callers_only() -> Result<(), Box<dyn Error>> 
 
 /// Where a row of `query_history` is inserted (OP-1 piece 6): each place also queues the diagnosis of a failed or
 /// cancelled end, so a new place would leave its failures undiagnosed. The ingest's two definer functions (their
-/// first versions, and the diagnoses migration that makes both again with the queue, and the one that adds
-/// `reported_by`) and the platform's end of a statement (`record_ends`).
+/// first versions, the diagnoses migration that makes both again with the queue, the one that adds
+/// `reported_by`, and the one that keeps a budget's reason) and the platform's end of a statement (`record_ends`).
 const HISTORY_INSERTS: &[&str] = &[
     "crates/krishiv-platform-computes/src/statement_history.rs",
     "crates/krishiv-platform-store/migrations/20261208174000_records_ingest.sql",
     "crates/krishiv-platform-store/migrations/20261208174100_records_ingest_end.sql",
     "crates/krishiv-platform-store/migrations/20261220100000_records_diagnoses.sql",
     "crates/krishiv-platform-store/migrations/20261227211400_records_reported_by.sql",
+    "crates/krishiv-platform-store/migrations/20261227212400_budget_stops.sql",
 ];
 
 /// Whether `text` inserts into `table`: lower case with whitespace and quotes folded, as [`written_tables`].

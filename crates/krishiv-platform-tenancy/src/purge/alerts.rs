@@ -10,5 +10,6 @@ pub(super) const ROWS: &[(&str, &str)] = &tables![
     "alerts" whole,
     "alert_rules" whole,
     "budget_alerts" whole,
+    "budget_stops" whole,
     "budgets" whole,
 ];
