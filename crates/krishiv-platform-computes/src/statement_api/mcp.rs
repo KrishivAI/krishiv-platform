@@ -363,7 +363,7 @@ impl Work {
                 ))),
                 Stopped::Ended(outcome_unknown()),
             ),
-            Ok(Submitted::Refused(failure)) => failed(failure),
+            Ok(Submitted::Refused(failure)) => failed(self.kept(failure)),
             Err(NoAnswer(cause)) => (Err(McpRefused::NoAnswer(cause)), Stopped::Unknown),
         };
         let _ = answer.send(result);
@@ -453,6 +453,7 @@ impl Work {
                 (Ok(read), End::Cancelled)
             }
             Read::Answered(Ok(Queried::Refused(failure))) => {
+                let failure = self.kept(failure);
                 let end = failure.end();
                 (Err(McpRefused::engine(failure)), end)
             }
@@ -737,7 +738,7 @@ impl Work {
         )
         .await;
         match asked {
-            Ok(Ok(Progress::Failed(failure))) => failed(failure),
+            Ok(Ok(Progress::Failed(failure))) => failed(self.kept(failure)),
             // The caller did not cancel it, so it is told in the engine's class; the record says `cancelled`.
             Ok(Ok(Progress::Cancelled)) => (
                 Err(McpRefused::Engine(EngineFailure {
@@ -799,7 +800,35 @@ impl Work {
             .ok()
     }
 
+    /// The engine's failure as this work may keep or pass on. A pipeline's check reads other people's rows, and the
+    /// engine's text can quote them: the class alone is left of a check's failure.
+    fn kept(&self, failure: EngineFailure) -> EngineFailure {
+        if !matches!(self.statement.read_for, ReadFor::Check) {
+            return failure;
+        }
+        EngineFailure {
+            class: failure.class,
+            sqlstate: None,
+            start: None,
+            stop: None,
+            message: String::new(),
+        }
+    }
+
+    /// Writes the row's end. A check's row never carries a detail, however its end was found (also by the closing
+    /// steps).
     async fn finish(&self, end: &End) {
+        let classed;
+        let end = match (&self.statement.read_for, end) {
+            (ReadFor::Check, End::Failed { class, .. }) => {
+                classed = End::Failed {
+                    class: class.clone(),
+                    error: None,
+                };
+                &classed
+            }
+            _ => end,
+        };
         let now = self.api.clock.now();
         let _ = statements::finish(&self.api.store, &self.owner, self.id, end, now).await;
     }
