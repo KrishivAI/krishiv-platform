@@ -346,6 +346,8 @@ async fn s15_a_rate_in_the_file_prices_usage_runs_and_budgets() -> Step {
         .console(Method::POST, &format!("{ws}/jobs/nightly:run"), None, None)
         .await?
         .expect(StatusCode::ACCEPTED)?;
+    assert_eq!(run["currency"], "EUR", "{run}");
+    assert_eq!(run["cost"], Value::Null, "{run}");
     let run = run["id"].as_str().ok_or("a run has its id")?;
     // Half an hour of size M for the run.
     let mut tx = install
@@ -363,11 +365,14 @@ async fn s15_a_rate_in_the_file_prices_usage_runs_and_budgets() -> Step {
     .bind(run)
     .execute(&mut *tx)
     .await?;
-    // The day's sum of it, which the usage split keeps and the forecast reads.
+    // The day's sum of it, which the usage split keeps and the forecast reads. The first day of the next month has the
+    // same, so that the forecast reads one of the two also when the month ends between this and the request.
     sqlx::query(
         "INSERT INTO usage_day_sums (org_id, workspace_id, dimension, value, day, compute_size, size_cores, \
          quantity_us, final_us) \
-         VALUES ($1, $2, 'workspace', '', (now() AT TIME ZONE 'UTC')::date, 'M', 0, 1800000000, 1800000000)",
+         SELECT $1, $2, 'workspace', '', day::date, 'M', 0, 1800000000, 1800000000 \
+         FROM (SELECT now() AT TIME ZONE 'UTC' AS today) t, \
+              unnest(ARRAY[today, date_trunc('month', today) + interval '1 month']) day",
     )
     .bind(install.org)
     .bind(install.workspace)
