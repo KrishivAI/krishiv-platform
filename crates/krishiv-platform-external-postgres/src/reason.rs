@@ -63,7 +63,9 @@ impl Reason {
             ConnectError::MethodRefused(_) => Self::AuthMethodRefused,
             ConnectError::Server(refusal) => Self::from_sqlstate(refusal.sqlstate()),
             ConnectError::Ended(state) => Self::from_sqlstate(state),
-            ConnectError::SignIn | ConnectError::TooManyRounds { .. } => Self::AuthFailed,
+            ConnectError::SignIn
+            | ConnectError::TooFewRounds { .. }
+            | ConnectError::TooManyRounds { .. } => Self::AuthFailed,
             ConnectError::TlsNotOffered | ConnectError::Tls => Self::TlsFailed,
             ConnectError::TlsName => Self::TlsNameMismatch,
             ConnectError::NotLoopback => Self::EgressRefused,
