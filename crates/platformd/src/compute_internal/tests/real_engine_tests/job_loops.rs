@@ -28,7 +28,7 @@ use krishiv_platform_records::serve::{InProcess, IngestService};
 use krishiv_platform_records::write::Member;
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_types::clock::{Clock, SystemClock};
-use krishiv_platform_types::{JobId, PlatformId as _, RunId, WorkspaceId};
+use krishiv_platform_types::{JobId, PersonId, PlatformId as _, RunId, WorkspaceId};
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
 use uuid::Uuid;
@@ -233,7 +233,7 @@ async fn metered(lab: &Lab, run: Uuid, who: Uuid) -> TestResult {
     .await?;
     tx.rollback().await?;
     let job = JobId::from_uuid(job_id).to_string();
-    let run_as = Some(who.to_string());
+    let run_as = Some(PersonId::from_uuid(who).to_string());
     assert_eq!(
         rows,
         [(
