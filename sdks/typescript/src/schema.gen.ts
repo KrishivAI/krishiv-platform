@@ -7044,6 +7044,8 @@ export interface components {
             cores_missing_sizes: string[];
             /** @description The sizes that ran and have no rate. */
             cost_missing_sizes: string[];
+            /** @description What the amounts of a `cost` budget are in, as three capital letters; null when the operator set no currency. */
+            currency?: string | null;
             /**
              * Format: int64
              * @description The cancels that got no answer. They are tried again.
@@ -12774,6 +12776,8 @@ export interface components {
              *     work it out).
              */
             cost?: number | null;
+            /** @description What `cost` is in, as three capital letters; null when the operator set no currency. */
+            currency?: string | null;
             /** @description When it ended. */
             ended_at?: string | null;
             /** @description The logical fire time of a cron run. */
@@ -14264,6 +14268,8 @@ export interface components {
             cost?: number | null;
             /** @description The sizes that ran and have no rate. */
             cost_missing_sizes: string[];
+            /** @description What `cost` is in, as three capital letters; null when the operator set no currency. */
+            currency?: string | null;
             /**
              * Format: date-time
              * @description The range's start (RFC 3339), inclusive.
@@ -14312,6 +14318,8 @@ export interface components {
         UsageForecast: {
             /** @description The sizes that ran this month and have no rate. */
             cost_missing_sizes: string[];
+            /** @description What the amounts are in, as three capital letters; null when the operator set no currency. */
+            currency?: string | null;
             /**
              * Format: int64
              * @description The cost at the month's end: `spent`, and the median daily cost of the last full days for each day after today.
