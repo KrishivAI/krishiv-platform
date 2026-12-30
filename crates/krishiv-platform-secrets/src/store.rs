@@ -223,6 +223,54 @@ impl<R: RootKey> Secrets<R> {
             return Err(unreadable(&row, Level::Value));
         };
         tx.commit().await?;
+        self.opened(organization, workspace, secret, stored, expected)
+            .await
+    }
+
+    /// One version of a secret, for work that was asked for while it was the current one. A new value removes the
+    /// versions before it, so such work never gets another value than the one it was allowed for.
+    ///
+    /// # Errors
+    /// [`SecretError::NotFound`] when the secret or this version of it is gone; the others as
+    /// [`Secrets::resolve`].
+    pub async fn resolve_version(
+        &self,
+        organization: Uuid,
+        workspace: Uuid,
+        secret: Uuid,
+        version: i64,
+        expected: &Binding,
+    ) -> Result<SecretValue, SecretError> {
+        let mut tx = self.store.workspace(organization, workspace).await?;
+        let stored: Option<Stored> = sqlx::query_as(
+            "SELECT v.version, v.kind, v.host, v.org_key_version, v.dk_nonce, v.dk, v.value_nonce, v.ct, \
+             k.root_key_ref, k.wrapped \
+             FROM secrets s JOIN secret_versions v ON v.org_id = s.org_id AND v.workspace_id = s.workspace_id \
+             AND v.secret_id = s.object_id \
+             JOIN org_keys k ON k.org_id = v.org_id AND k.version = v.org_key_version \
+             WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.object_id = $3 AND v.version = $4",
+        )
+        .bind(organization)
+        .bind(workspace)
+        .bind(secret)
+        .bind(version)
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let stored = stored.ok_or(SecretError::NotFound(secret))?;
+        self.opened(organization, workspace, secret, stored, expected)
+            .await
+    }
+
+    /// The value of a stored version, once its kind and host are the expected ones.
+    async fn opened(
+        &self,
+        organization: Uuid,
+        workspace: Uuid,
+        secret: Uuid,
+        stored: Stored,
+        expected: &Binding,
+    ) -> Result<SecretValue, SecretError> {
         if stored.kind != expected.kind() {
             return Err(SecretError::KindMismatch(secret));
         }

@@ -84,6 +84,7 @@ use axum::http::HeaderValue;
 use krishiv_platform_api::operation::CancelRule;
 use krishiv_platform_api::operation_routes::Operations;
 use krishiv_platform_api::{FrameConfig, Metrics, RouteTable};
+use krishiv_platform_catalog::connections::external::External;
 use krishiv_platform_catalog::samples::route::Samples;
 use krishiv_platform_computes::compute_api::{ComputeApi, MemberAdmin};
 use krishiv_platform_computes::local;
@@ -109,6 +110,7 @@ use crate::compute_internal;
 use crate::compute_loop::Computes;
 use crate::computes_mount::RoleComputes;
 use crate::config::CONSOLE_URL;
+use crate::connection_secrets::RootConnectionSecrets;
 use crate::ext::Extensions;
 use crate::install_authority::InstallAuthority;
 use crate::job_container::SandboxSlot;
@@ -359,6 +361,10 @@ async fn prepare(
     let operations = Operations::new(store.clone())
         .kind(
             krishiv_platform_catalog::table_loads::KIND,
+            CancelRule::Never,
+        )
+        .kind(
+            krishiv_platform_catalog::connections::tasks::TEST,
             CancelRule::Never,
         )
         .listen()
@@ -630,6 +636,10 @@ async fn finish(
     if let Some(contents) = contents {
         relay_notebooks = relay_notebooks.with_contents(contents);
     }
+    let external = External::new(
+        store.clone(),
+        Arc::new(RootConnectionSecrets::new(root_keys.clone())),
+    );
     // Boxed: its future would otherwise add to this one's stack frame.
     let router_routes = Box::pin(start_router(config, &store, &metrics)).await?;
     // A plain function: the routers it assembles stay off this future's stack frame.
@@ -647,6 +657,7 @@ async fn finish(
         authority.as_ref().map(|authority| authority.install_id()),
         router_routes.as_ref(),
         &relay_notebooks,
+        &external,
     )?;
     let McpRoutes {
         public_router,
@@ -726,6 +737,7 @@ async fn finish(
         pipelines,
         run_logs,
         router_relay: router_routes.map(|r| r.relay),
+        external,
         root_keys,
         sandbox_slot,
     })

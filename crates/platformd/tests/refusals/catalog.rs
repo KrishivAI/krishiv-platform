@@ -95,6 +95,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("set_table_maintenance", [404, 404, 404, 412]),
     ("set_workspace_maintenance", [403, 403, 404, 412]),
     ("start_file_upload", [404, 404, 404, 404]),
+    ("test_connection", [404, 404, 404, 404]),
     ("undrop_catalog", [404, 404, 404, 200]),
     ("undrop_object", [404, 404, 404, 200]),
     ("undrop_schema", [404, 404, 404, 200]),

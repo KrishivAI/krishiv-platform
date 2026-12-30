@@ -4522,6 +4522,13 @@ class TeamRef(TypedDict):
     name: Required[str]
 
 
+class TestConnection(TypedDict):
+    """What to test in place of what is saved. Nothing of it is saved."""
+
+    options: NotRequired[Union["ConnectionOptions", None]]
+    secret_refs: NotRequired[Union[dict[str, Union[str, None]], None]]
+
+
 class Token(TypedDict):
     """A token as a list shows it: never its secret."""
 
@@ -5821,6 +5828,7 @@ __all__ = [
     "Team",
     "TeamId",
     "TeamRef",
+    "TestConnection",
     "Theme",
     "TicketRight",
     "TlsRoot",
@@ -6300,6 +6308,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "stop_sandbox": ("POST", "/api/v1/w/{ws}/sandboxes/{sandbox}:stop"),
     "suspend_agent": ("POST", "/api/v1/org/agents/{agent}:suspend"),
     "switch_notebook_compute": ("PATCH", "/api/v1/w/{ws}/notebook-sessions/{session}"),
+    "test_connection": ("POST", "/api/v1/w/{ws}/connections/{con}:test"),
     "test_network_allowlist": ("POST", "/api/v1/w/{ws}/network/allowlist:test"),
     "test_oidc_provider": ("POST", "/api/v1/org/oidc-providers/{provider}:test"),
     "transfer_agent": ("POST", "/api/v1/org/agents/{agent}:transfer"),

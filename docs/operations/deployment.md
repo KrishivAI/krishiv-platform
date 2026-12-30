@@ -83,7 +83,7 @@ A program of the install that asks `platformd` for a certificate proves who it i
 
 | Program | Roles |
 |---|---|
-| `krishiv-dataplane` | `default`, `files`, `platform-mcp` |
+| `krishiv-dataplane` | `default`, `external`, `files`, `platform-mcp`, `relay` |
 | `krishiv-router` | `default` |
 | `krishiv-collector` | `default` |
 

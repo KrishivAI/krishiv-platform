@@ -1,0 +1,520 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! The routes from which the data plane's role `external` takes the tasks of connections, on the program-internal
+//! listener. That role alone is admitted, and any replica answers any call from the task's row.
+//!
+//! - `tasks:claim` gives one waiting task to an instance, without any secret. It waits up to [`CLAIM_WAIT`] for one.
+//! - `tasks/{op}:resolve` gives that instance the address and the password, once. The release is recorded and
+//!   committed before the value is opened, so an answer that is lost costs the test and never makes a second release.
+//! - `tasks/{op}:finish` takes what the instance found ([`super::verdict`]).
+//!
+//! A task that is not there, has ended, is past its deadline or belongs to another instance answers `404` on both.
+//! Neither the password nor a body that holds it is logged, printed or stored here.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::body::Bytes;
+use axum::extract::Path;
+use axum::http::StatusCode;
+use axum::http::header::CONTENT_TYPE;
+use axum::response::{IntoResponse, Response};
+use krishiv_platform_api::audited::{Changed, record_for};
+use krishiv_platform_api::internal::{CallerKind, Object, Program};
+use krishiv_platform_api::openapi::{Answer, Doc, schema};
+use krishiv_platform_api::{
+    ApiJson, ApiRouter, Audit, HttpError, Listener, Method, MountError, RouteEntry,
+};
+use krishiv_platform_store::Store;
+use krishiv_platform_types::log::Cause;
+use krishiv_platform_types::{ApiError, ConnectionId, ErrorCode, OperationId, PlatformId};
+use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
+use tokio::time::{Instant, timeout_at};
+use utoipa::ToSchema;
+use uuid::Uuid;
+use zeroize::Zeroizing;
+
+use super::binding::BindingKind;
+use super::check::{Manifest, Options};
+use super::routes::{changed, object};
+use super::tasks::{self, End, Place, RUNS, TEST};
+use super::test_route::TESTED;
+use super::verdict::{ReportedCheck, judge};
+use super::{db_failed, field, internal, store, store_failed};
+
+/// How long a claim waits for a task.
+pub const CLAIM_WAIT: Duration = Duration::from_secs(25);
+
+/// How often a waiting claim looks for a task.
+const LOOK_EVERY: Duration = Duration::from_millis(500);
+
+/// The audit action of a secret that is given to a task.
+const RELEASED: &str = "connection.secret_released";
+
+/// The audit action of a secret that a task may not have.
+const REFUSED: &str = "connection.release_refused";
+
+const CALLERS: &[CallerKind] = &[CallerKind::Program {
+    program: Program::Dataplane,
+    role: Some("external"),
+}];
+
+/// An instance of the data plane, as it names itself in each call.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExternalInstance {
+    /// The id that the instance drew at its start: 1 to 64 letters, digits, `-` or `_`. It tells two copies apart
+    /// and gives no right.
+    pub instance: String,
+}
+
+/// A claimed task.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct ExternalTask {
+    /// The task: the id of its operation.
+    pub task: OperationId,
+    /// What to do: `test`.
+    pub kind: String,
+    /// The seconds until the task's deadline.
+    pub expires_in_seconds: u64,
+}
+
+/// Where a task connects, and with what. It is given out once.
+#[derive(Serialize, ToSchema)]
+pub struct ExternalTarget<'a> {
+    /// The server's name or IP address.
+    pub host: &'a str,
+    /// Its port.
+    pub port: u16,
+    /// The database.
+    pub database: &'a str,
+    /// The user to sign in as.
+    pub user: &'a str,
+    /// The user's password.
+    pub password: &'a str,
+    /// How the server's certificate is checked: `verify-full` or `verify-ca`.
+    pub tls: &'a str,
+    /// The seconds until the task's deadline, when its session has to be closed.
+    pub expires_in_seconds: f64,
+}
+
+impl std::fmt::Debug for ExternalTarget<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ExternalTarget").finish_non_exhaustive()
+    }
+}
+
+/// What a task found.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExternalReport {
+    /// The instance that has the task.
+    pub instance: String,
+    /// The checks that were made. One that is left out was not run.
+    pub checks: Vec<ReportedCheck>,
+}
+
+/// `POST /internal/v1/external/tasks:claim`.
+pub static CLAIM: RouteEntry = RouteEntry::internal(
+    Method::Post,
+    "/internal/v1/external/tasks:claim",
+    Listener::ProgramInternal,
+    CALLERS,
+    Object::CheckedByHandler("a waiting task of the install's one organization"),
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.deadline(Duration::from_secs(35))
+.doc(Doc {
+    operation_id: "claim_external_task",
+    summary: "Gives a waiting task of a connection to an instance of the data plane, without any secret. It waits up \
+              to 25 seconds for one.",
+    request: Some(schema::<ExternalInstance>),
+    answers: &[
+        Answer::json(200, "The task.", schema::<ExternalTask>),
+        Answer::empty(204, "No task waits. Ask again."),
+        Answer::empty(409, "The install has more than one organization."),
+    ],
+});
+
+/// `POST /internal/v1/external/tasks/{op}:resolve`.
+pub static RESOLVE: RouteEntry = RouteEntry::internal(
+    Method::Post,
+    "/internal/v1/external/tasks/{op}:resolve",
+    Listener::ProgramInternal,
+    CALLERS,
+    Object::CheckedByHandler("a task that the instance in the body has claimed"),
+    Audit::AuditedRead(RELEASED),
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "resolve_external_task",
+    summary: "The address and the password of a claimed task, once.",
+    request: Some(schema::<ExternalInstance>),
+    answers: &[
+        Answer::json(
+            200,
+            "Where to connect, and with what.",
+            schema::<ExternalTarget<'static>>,
+        ),
+        Answer::empty(
+            404,
+            "The instance has no such task, or the secret was given out already.",
+        ),
+    ],
+});
+
+/// `POST /internal/v1/external/tasks/{op}:finish`.
+pub static FINISH: RouteEntry = RouteEntry::internal(
+    Method::Post,
+    "/internal/v1/external/tasks/{op}:finish",
+    Listener::ProgramInternal,
+    CALLERS,
+    Object::CheckedByHandler("a task that the instance in the body has claimed"),
+    Audit::Action(TEST),
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "finish_external_task",
+    summary: "Ends a claimed task with what it found.",
+    request: Some(schema::<ExternalReport>),
+    answers: &[
+        Answer::empty(204, "The task has ended."),
+        Answer::empty(404, "The instance has no such task."),
+    ],
+});
+
+/// The entries [`mount`] mounts.
+#[must_use]
+pub fn entries() -> Vec<&'static RouteEntry> {
+    vec![&CLAIM, &RESOLVE, &FINISH]
+}
+
+/// Why the value of a secret cannot be had.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoValue {
+    /// The secret, or this version of it, is gone.
+    Gone,
+    /// It cannot be opened; the text says why, without the value.
+    Unavailable(Cause),
+}
+
+/// What [`ConnectionSecrets::open`] answers.
+pub type ValueFuture<'a> =
+    std::pin::Pin<Box<dyn Future<Output = Result<Zeroizing<Vec<u8>>, NoValue>> + Send + 'a>>;
+
+/// The values of the connections' secrets. `platformd` has them; this crate does not depend on the store of secrets.
+pub trait ConnectionSecrets: Send + Sync {
+    /// The value of one version of a generic secret.
+    fn open(&self, org_id: Uuid, workspace_id: Uuid, secret: Uuid, version: i64)
+    -> ValueFuture<'_>;
+}
+
+/// The state of the routes.
+#[derive(Clone)]
+pub struct External {
+    store: Store,
+    secrets: Arc<dyn ConnectionSecrets>,
+    closed: Arc<watch::Sender<bool>>,
+    wait: Duration,
+}
+
+impl std::fmt::Debug for External {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("External").finish_non_exhaustive()
+    }
+}
+
+impl External {
+    /// The tasks in `store`, whose secrets `secrets` opens.
+    #[must_use]
+    pub fn new(store: Store, secrets: Arc<dyn ConnectionSecrets>) -> Self {
+        Self {
+            store,
+            secrets,
+            closed: Arc::new(watch::Sender::new(false)),
+            wait: CLAIM_WAIT,
+        }
+    }
+
+    /// Sets how long a claim waits for a task (tests shorten it).
+    #[must_use]
+    pub fn with_wait(mut self, wait: Duration) -> Self {
+        self.wait = wait;
+        self
+    }
+
+    /// Lets every waiting claim answer that there is no task, now and from now on: the server stops.
+    pub fn close(&self) {
+        self.closed.send_replace(true);
+    }
+
+    async fn claim(&self, instance: &str) -> Result<Option<ExternalTask>, ApiError> {
+        let until = Instant::now() + self.wait;
+        let mut closed = self.closed.subscribe();
+        loop {
+            if *closed.borrow_and_update() {
+                return Ok(None);
+            }
+            let Some(waiting) = tasks::waiting(&self.store).await.map_err(store_failed)? else {
+                return Err(ApiError::new(
+                    ErrorCode::Conflict,
+                    "The install has more than one organization, and no process of the data plane may have the \
+                     passwords of all of them.",
+                ));
+            };
+            for at in waiting {
+                if tasks::claim(&self.store, at, instance).await? {
+                    return Ok(Some(ExternalTask {
+                        task: OperationId::from_uuid(at.id),
+                        kind: "test".to_owned(),
+                        expires_in_seconds: RUNS.as_secs(),
+                    }));
+                }
+            }
+            if Instant::now() + LOOK_EVERY >= until {
+                return Ok(None);
+            }
+            // Woken early only by the server's stop.
+            let _ = timeout_at(Instant::now() + LOOK_EVERY, closed.changed()).await;
+        }
+    }
+
+    async fn held(&self, task: Uuid, instance: &str) -> Result<Place, ApiError> {
+        tasks::held_by(&self.store, task, instance)
+            .await
+            .map_err(store_failed)?
+            .ok_or_else(ApiError::not_found)
+    }
+
+    /// Ends a task that cannot go on.
+    async fn give_up(&self, at: Place, how: End) -> Result<(), ApiError> {
+        let mut tx = tasks::begin(&self.store, at.tenant).await?;
+        tasks::end(&mut tx, at, how, None).await?;
+        tasks::commit(tx).await
+    }
+
+    async fn resolve(&self, task: Uuid, instance: &str) -> Result<Zeroizing<Vec<u8>>, ApiError> {
+        let at = self.held(task, instance).await?;
+        let mut tx = tasks::begin(&self.store, at.tenant).await?;
+        let release = tasks::release(&mut tx, at, instance)
+            .await
+            .map_err(db_failed)?
+            .ok_or_else(ApiError::not_found)?;
+        let row = store::get(&mut tx, at.tenant, release.connection)
+            .await
+            .map_err(db_failed)?;
+        let Some(row) = row else {
+            tasks::end(&mut tx, at, End::Changed, None).await?;
+            tasks::commit(tx).await?;
+            return Err(ApiError::not_found());
+        };
+        let may_have = Manifest::of(&row.kind).is_some_and(|manifest| {
+            let mut slots = manifest.secrets.iter();
+            slots.any(|s| s.name == release.slot && BindingKind::Test.may_have(s))
+        });
+        let connection = ConnectionId::from_uuid(row.id).to_string();
+        let operation = OperationId::from_uuid(task).to_string();
+        let on = Changed {
+            details: &[("operation", &operation), ("slot", &release.slot)],
+            ..changed(object(Some(&connection), Some(&row.name)), &[])
+        };
+        let action = if may_have { RELEASED } else { REFUSED };
+        record_for(&mut tx, release.by, action, &on).await?;
+        if !may_have {
+            tasks::end(&mut tx, at, End::SecretUnavailable, None).await?;
+        }
+        // The release is on record before the value is opened.
+        tasks::commit(tx).await?;
+        if !may_have {
+            return Err(ApiError::not_found());
+        }
+        let opened = self
+            .secrets
+            .open(
+                at.tenant.org_id,
+                at.tenant.workspace_id,
+                release.secret,
+                release.secret_version,
+            )
+            .await;
+        match opened {
+            Ok(value) => match body_of(&release.options, &value, release.seconds) {
+                Some(body) => Ok(body),
+                None => {
+                    self.give_up(at, End::SecretUnavailable).await?;
+                    Err(internal(
+                        "a connection's task has an option or a secret that cannot be sent".into(),
+                    ))
+                }
+            },
+            Err(NoValue::Gone) => {
+                self.give_up(at, End::Changed).await?;
+                Err(ApiError::not_found())
+            }
+            Err(NoValue::Unavailable(why)) => {
+                self.give_up(at, End::SecretUnavailable).await?;
+                Err(ApiError::new(
+                    ErrorCode::Unavailable,
+                    "The connection's secret cannot be opened now.",
+                )
+                .with_cause(why))
+            }
+        }
+    }
+
+    async fn finish(&self, task: Uuid, report: &ExternalReport) -> Result<(), ApiError> {
+        let at = self.held(task, &report.instance).await?;
+        let names = Manifest::of(TESTED).map_or(&[][..], |manifest| manifest.checks);
+        let verdict = judge(names, &report.checks)?;
+        let mut tx = tasks::begin(&self.store, at.tenant).await?;
+        if !tasks::hold(&mut tx, at, &report.instance)
+            .await
+            .map_err(db_failed)?
+        {
+            return Err(ApiError::not_found());
+        }
+        let how = verdict.failure.map_or(End::Passed, End::Failed);
+        tasks::end(&mut tx, at, how, Some(&verdict.progress)).await?;
+        tasks::commit(tx).await
+    }
+}
+
+/// The answer that holds the password, written into one buffer that is zeroed when it is dropped. The buffer never
+/// grows: a buffer that moves leaves its old bytes behind.
+fn body_of(options: &Options, password: &[u8], seconds: f64) -> Option<Zeroizing<Vec<u8>>> {
+    let text = |name: &str| options.get(name)?.as_str();
+    let target = ExternalTarget {
+        host: text("host")?,
+        port: u16::try_from(options.get("port")?.as_u64()?).ok()?,
+        database: text("database")?,
+        user: text("user")?,
+        password: std::str::from_utf8(password).ok()?,
+        tls: text("tls")?,
+        expires_in_seconds: seconds,
+    };
+    // JSON writes a byte as six at most.
+    let texts = [
+        target.host,
+        target.database,
+        target.user,
+        target.password,
+        target.tls,
+    ];
+    let room = texts
+        .iter()
+        .map(|t| t.len())
+        .sum::<usize>()
+        .checked_mul(6)?;
+    let mut body = Zeroizing::new(Vec::with_capacity(room.checked_add(512)?));
+    serde_json::to_writer(&mut *body, &target).ok()?;
+    Some(body)
+}
+
+fn instance_of(text: &str) -> Result<&str, ApiError> {
+    let fits = (1..=64).contains(&text.len())
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'));
+    if fits {
+        Ok(text)
+    } else {
+        Err(field(
+            "instance",
+            "It must be 1 to 64 letters, digits, `-` or `_`.",
+        ))
+    }
+}
+
+fn task_of(text: &str) -> Result<Uuid, ApiError> {
+    text.parse::<OperationId>()
+        .map(|id| id.as_uuid())
+        .map_err(|_| ApiError::not_found())
+}
+
+/// Mounts [`entries`].
+///
+/// # Errors
+/// [`MountError`] as [`ApiRouter::mount`].
+pub fn mount<S>(router: ApiRouter<S>, external: &External) -> Result<ApiRouter<S>, MountError>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    let [claim, resolve, finish] = std::array::from_fn(|_| external.clone());
+    router
+        .mount(
+            &CLAIM,
+            move |ApiJson(body): ApiJson<ExternalInstance>| async move {
+                let instance = instance_of(&body.instance).map_err(HttpError)?;
+                let task = claim.claim(instance).await.map_err(HttpError)?;
+                Ok::<Response, HttpError>(task.map_or_else(
+                    || StatusCode::NO_CONTENT.into_response(),
+                    |task| ApiJson(task).into_response(),
+                ))
+            },
+        )?
+        .mount(
+            &RESOLVE,
+            move |Path(op): Path<String>, ApiJson(body): ApiJson<ExternalInstance>| async move {
+                let instance = instance_of(&body.instance).map_err(HttpError)?;
+                let task = task_of(&op).map_err(HttpError)?;
+                let body = resolve.resolve(task, instance).await.map_err(HttpError)?;
+                Ok::<_, HttpError>((
+                    [(CONTENT_TYPE, "application/json")],
+                    Bytes::from_owner(body),
+                ))
+            },
+        )?
+        .mount(
+            &FINISH,
+            move |Path(op): Path<String>, ApiJson(body): ApiJson<ExternalReport>| async move {
+                instance_of(&body.instance).map_err(HttpError)?;
+                let task = task_of(&op).map_err(HttpError)?;
+                finish.finish(task, &body).await.map_err(HttpError)?;
+                Ok::<_, HttpError>(StatusCode::NO_CONTENT)
+            },
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_answer_with_the_password_never_outgrows_its_buffer() {
+        let options: Options = [
+            ("host", "db.example"),
+            ("database", "sales"),
+            ("user", "krishiv"),
+            ("tls", "verify-full"),
+        ]
+        .into_iter()
+        .map(|(name, value)| (name.to_owned(), value.into()))
+        .chain([("port".to_owned(), 5432.into())])
+        .collect();
+        // A control character is the longest that JSON writes.
+        let password = "\u{1}".repeat(4096);
+        let body = body_of(&options, password.as_bytes(), 1.0 / 3.0);
+        let body = body.unwrap_or_default();
+        assert!(body.len() > 6 * password.len());
+        // Written once, the buffer kept the room it was made with.
+        let texts = 10 + 5 + 7 + 11 + password.len();
+        assert!(body.capacity() >= texts * 6 + 512 && body.capacity() < texts * 6 + 1024);
+        let read: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+        assert_eq!(read["password"], password);
+        assert_eq!(read["port"], 5432);
+        // A password that is not text cannot be sent.
+        assert!(body_of(&options, &[0xff], 1.0).is_none());
+    }
+
+    #[test]
+    fn an_instance_names_itself_in_plain_letters() {
+        for name in ["a", "0198f1c2-7a", &"x".repeat(64)] {
+            assert!(instance_of(name).is_ok(), "{name}");
+        }
+        for name in ["", "a b", "a\n", "é", &"x".repeat(65)] {
+            assert!(instance_of(name).is_err(), "{name}");
+        }
+    }
+}

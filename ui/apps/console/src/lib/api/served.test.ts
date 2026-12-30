@@ -49,7 +49,6 @@ const WAITING: Record<string, readonly string[]> = {
   "PG-1 piece 12": [
     "GET /w/{}/connections/{}/capabilities",
     "GET /w/{}/connections/{}/sessions",
-    "POST /w/{}/connections/{}:test",
     "GET /w/{}/catalogs/{}/schemas/{}/tables",
     "GET /w/{}/catalogs/{}/schemas/{}/tables/{}",
     "POST /w/{}/catalogs/{}:refresh",
