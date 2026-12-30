@@ -11,10 +11,10 @@ import * as m from "#lib/i18n/gen/sql.ts";
 // The Queries pages share these without loading the editor's messages.
 import { dataBytes, durationText } from "#lib/format.ts";
 
-import { cellText, isNumeric, type Cell } from "./cells.ts";
+import { cellText, isNumeric, numberText, type Cell } from "./cells.ts";
 
 export { dataBytes, durationText };
-export { cellText, isNumeric, type Cell };
+export { cellText, isNumeric, numberText, type Cell };
 export { isTerminal } from "./statement.ts";
 
 export type Statement = components["schemas"]["Statement"];
@@ -43,12 +43,12 @@ export function canRun(text: string, compute: string | null, busy: boolean): boo
   return compute !== null && !busy && text.trim() !== "";
 }
 
-/** A column's width in px: its name and type, or a typical value, whichever is wider, within 72 to 360. */
+/** A column's width in px: its name or a typical value, whichever is wider, within 72 to 360. */
 export function columnWidth(column: ResultColumn): number {
   const CH = 8; // 13 px mono is about 8 px a character
   const PAD = 28;
-  const typical = isNumeric(column.type) ? 10 : /^(date|timestamp)/i.test(column.type) ? 20 : 16;
-  const chars = Math.max(column.name.length, column.type.length, typical);
+  const typical = isNumeric(column.type) ? 13 : /^(date|timestamp)/i.test(column.type) ? 20 : 16;
+  const chars = Math.max(column.name.length, typical);
   return Math.min(360, Math.max(72, chars * CH + PAD));
 }
 

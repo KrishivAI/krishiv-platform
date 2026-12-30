@@ -11,6 +11,7 @@ import {
   canRun,
   costText,
   cellText,
+  numberText,
   columnWidth,
   dataBytes,
   durationText,
@@ -117,8 +118,8 @@ describe("values in the grid", () => {
     expect(isNumeric("array<int>")).toBe(false);
   });
 
-  it("sizes a column by its name, type or a typical value, within bounds", () => {
-    expect(columnWidth({ name: "id", type: "int", nullable: true })).toBe(108);
+  it("sizes a column by its name or a typical value, within bounds", () => {
+    expect(columnWidth({ name: "id", type: "int", nullable: true })).toBe(132);
     expect(columnWidth({ name: "x".repeat(100), type: "string", nullable: true })).toBe(360);
     expect(columnWidth({ name: "a", type: "timestamp", nullable: true })).toBe(188);
   });
@@ -373,4 +374,13 @@ it("placeOf takes whole numbers from 1 and nothing else", () => {
   expect(at("line=14&column=x")).toEqual({ line: 14, column: undefined });
   for (const q of ["", "column=3", "line=0", "line=-1", "line=1.5", "line=1e3", "line=12345678901"])
     expect(at(q)).toBeUndefined();
+});
+
+it("sets a number's thousands apart without changing a digit, and leaves names of digits whole", () => {
+  expect(numberText("9223372036854775807", "volume")).toBe("9,223,372,036,854,775,807");
+  expect(numberText("-1234567.8901", "price")).toBe("-1,234,567.8901");
+  expect(numberText("999", "volume")).toBe("999");
+  expect(numberText("1e21", "volume")).toBe("1e21");
+  expect(numberText("2026", "trade_year")).toBe("2026");
+  expect(numberText("1204331", "customer_id")).toBe("1204331");
 });

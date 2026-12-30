@@ -7,7 +7,6 @@
   import * as s from "#lib/i18n/gen/sql-save.ts";
   import * as m from "#lib/i18n/gen/sql.ts";
   import Lazy from "#lib/states/Lazy.svelte";
-  import Icon from "#lib/ui/Icon.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import { downloadHref, downloadName } from "./downloads.ts";
   import type { ResultColumn, ResultView, Statement } from "./model.ts";
@@ -50,7 +49,7 @@
     aria-pressed={view === "chart"}
     onclick={() => (view = view === "chart" ? "rows" : "chart")}
   >
-    <Icon name="usage" small />{m.tabChart()}
+    {m.tabChart()}
   </button>
 {/if}
 {#if download}
@@ -60,7 +59,7 @@
     download={downloadName(file, "csv")}
     title={d.downloadKept()}
   >
-    <Icon name="down" small />{d.downloadCsv()}
+    {d.downloadCsv()}
   </a>
 {/if}
 <MoreMenu name={m.tabsLabel()}>

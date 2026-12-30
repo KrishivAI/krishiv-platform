@@ -137,6 +137,10 @@
   align-items: center;
   gap: var(--space-2);
 }
+/* The dot and the name; the menu has the size and the price. */
+.sqlx .k-compute .meta {
+  display: none;
+}
 .sqlx-ro {
   color: var(--muted);
   font-size: 13px;
@@ -275,6 +279,10 @@
   .sqlx-tagrow {
     padding: var(--space-2) var(--space-4);
   }
+  /* The lines and the bar reach both edges of a phone. */
+  .k-page--full:has(> .sqlx) {
+    padding: 0;
+  }
 }
 .sqlx-split {
   display: flex;
@@ -339,9 +347,9 @@
   font-size: 13px;
 }
 .sqlx-gridwrap {
+  margin: 0 var(--space-6);
+  border: 0;
   border-radius: 0;
-  border-left: 0;
-  border-right: 0;
   flex: 1;
   min-height: 200px;
   max-height: max(320px, calc(100dvh - var(--topbar-h) - 38dvh - 120px));
@@ -351,6 +359,20 @@
   /* The columns share the room left over; a wide result scrolls. */
   min-width: 100%;
   font-size: 13px;
+}
+.sqlx-grid thead th {
+  height: 40px;
+  border-bottom-color: var(--border);
+  font-weight: 400;
+}
+.sqlx-grid [aria-colindex="1"] {
+  padding-left: 0;
+}
+.sqlx-grid tr > :last-child:not(.pad) {
+  padding-right: 0;
+}
+.sqlx-grid tbody tr:last-child td {
+  border-bottom: 1px solid var(--border);
 }
 .sqlx-grid tbody td {
   height: 40px;
@@ -367,7 +389,6 @@
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
-  color: var(--text);
 }
 .sqlx-grid .pad,
 .sqlx-grid tr.pad td {
@@ -376,6 +397,9 @@
   background: none;
 }
 @media (max-width: 767px) {
+  .sqlx-gridwrap {
+    margin: 0 var(--space-4);
+  }
   .sqlx-ed:not(.sqlx-ed--grow) {
     height: 260px;
   }

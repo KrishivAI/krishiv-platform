@@ -866,7 +866,7 @@
 {#snippet tables()}
   {#if narrow.current}
     <button type="button" class="k-btn" aria-haspopup="dialog" onclick={() => (drawerOpen = true)}>
-      <Icon name="table" small />{m.showCatalog()}
+      {#if !phone.current}<Icon name="table" small />{/if}{m.showCatalog()}
     </button>
   {:else if !side}
     <button type="button" class="k-btn" aria-expanded="false" bind:this={showSide} onclick={toggleSide}>
@@ -878,7 +878,7 @@
 {#snippet schedule()}
   {#if !fileBlocked && !schedules[scheduleKey]}
     <button type="button" class="k-btn" aria-haspopup="dialog" onclick={() => ask("schedule")}>
-      <Icon name="jobs" small />{q.schedule()}
+      {#if !phone.current}<Icon name="jobs" small />{/if}{q.schedule()}
     </button>
   {/if}
 {/snippet}

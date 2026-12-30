@@ -10,7 +10,7 @@
   import { untrack } from "svelte";
   import * as m from "#lib/i18n/gen/sql.ts";
   import { px } from "./cssom.ts";
-  import { cellText, columnWidth, isNumeric, type Cell, type ResultColumn } from "./model.ts";
+  import { cellText, columnWidth, isNumeric, numberText, type Cell, type ResultColumn } from "./model.ts";
 
   let {
     columns,
@@ -115,7 +115,9 @@
             {@const col = columns[c.index]}
             {@const text = cellText(row?.[c.index])}
             <td class:num={col ? isNumeric(col.type) : false} aria-colindex={c.index + 1}>
-              {#if text === null}<span class="nul">{m.nullValue()}</span>{:else}{text}{/if}
+              {#if text === null}<span class="nul">
+                  {m.nullValue()}
+                </span>{:else if col && isNumeric(col.type)}{numberText(text, col.name)}{:else}{text}{/if}
             </td>
           {/each}
           {#if padRight > 0}<td class="pad" aria-hidden="true"></td>{/if}
