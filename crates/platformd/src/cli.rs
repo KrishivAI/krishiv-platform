@@ -127,6 +127,7 @@ async fn backup_kit(var: impl Fn(&str) -> Option<String>) -> Result<(), crate::s
 /// The `restore` commands, which `krishiv-host restore` runs. The kit is on standard input.
 async fn restore(rest: &[String]) -> ExitCode {
     use crate::backup::files;
+    use crate::backup::pipelines;
     use crate::backup::restore::{self as work, Restorer, Wanted};
     let var = |name: &str| std::env::var(name).ok();
     let id = |text: &str| {
@@ -178,21 +179,51 @@ async fn restore(rest: &[String]) -> ExitCode {
                 "`{table}` is no table's id"
             ))),
         },
+        ["pipelines"] => match pipelines::waiting(var).await {
+            Ok(waiting) => print(waiting.to_string().as_bytes()),
+            Err(e) => Err(e),
+        },
+        ["start-pipelines", which] if *which == "--all" || !which.starts_with('-') => {
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "platformd restore: {}",
+                pipelines::CONFIRM
+            );
+            return ExitCode::from(2);
+        }
+        ["start-pipelines", "--all", pipelines::CONFIRMED] => {
+            match pipelines::start_all(var).await {
+                Ok(done) => print(done.to_string().as_bytes()).and_then(|()| done.whole()),
+                Err(e) => Err(e),
+            }
+        }
+        ["start-pipelines", pipeline, pipelines::CONFIRMED] if !pipeline.starts_with('-') => {
+            match work::uuid_of::<krishiv_platform_types::PipelineId>(pipeline) {
+                Some(id) => match pipelines::start(var, id).await {
+                    Ok(()) => print(b"The pipeline starts runs again.\n"),
+                    Err(e) => Err(e),
+                },
+                None => Err(crate::serve::ServeError::Config(format!(
+                    "`{pipeline}` is no pipeline's id"
+                ))),
+            }
+        }
         ["held"] => match work::held(var).await {
             Ok(held) => print(if held { b"held\n" } else { b"released\n" }),
             Err(e) => Err(e),
         },
         ["release"] => match work::release(var).await {
-            Ok(Some(_)) => {
-                print(b"The hold is released: schedules, expiry and clean-up run again.\n")
-            }
+            Ok(Some(_)) => print(
+                b"The hold is released: schedules, expiry and clean-up run again.\n\
+                      Pipelines still start no run: `krishiv-host restore pipelines` lists them.\n",
+            ),
             Ok(None) => print(b"The installation is not held.\n"),
             Err(e) => Err(e),
         },
         _ => {
             let _ = writeln!(
                 std::io::stderr().lock(),
-                "platformd restore: usage: platformd restore prepare DATABASE BACKUP [--dry-run] [--keep-tokens] | authority [--undo] BACKUP | check-files | accept TABLE | held | release"
+                "platformd restore: usage: platformd restore prepare DATABASE BACKUP [--dry-run] [--keep-tokens] | authority [--undo] BACKUP | check-files | accept TABLE | held | release | pipelines | start-pipelines PIPELINE|--all --old-runs-stopped"
             );
             return ExitCode::from(2);
         }

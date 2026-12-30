@@ -127,6 +127,32 @@ Files written during the hold stay in the storage; nothing deletes them.
 Job runs, statements and sample installs that were under way when the backup was made are shown as failed with the
 error class `KRISHIV_RESTORED`. Computes that ran are shown as stopped.
 
+## Start the pipelines again
+
+After a restore no pipeline starts a run; each one waits with the reason `writer_unproven`. A run that started after the
+backup was made may still be writing its tables, and the restored database does not know of it. A second run beside it can damage
+the tables, so Krishiv does not start one until you say that the old ones are gone.
+
+1. End the hold first.
+2. Make sure that nothing of the install from before the restore still runs, on this machine or on another one. If the
+   old machine still exists, turn it off or stop Krishiv and its computes there. On this machine, stop each compute that
+   ran pipelines. A compute that was made after the backup is not in the restored database, so look for its process or
+   container yourself, for example with `docker ps`.
+3. List the pipelines that wait, and start one or all of them:
+
+```sh
+bin/krishiv-host restore pipelines
+bin/krishiv-host restore start-pipelines <pipeline id> --old-runs-stopped
+bin/krishiv-host restore start-pipelines --all --old-runs-stopped
+```
+
+`--old-runs-stopped` is your word that step 2 is done. **Krishiv cannot check it for runs that the backup does not
+know.** If you are wrong, two runs can write the same tables. For the runs that it does know, the command refuses while
+one may still be at work and names the compute to stop; run it again once that compute has stopped. With `--all` the
+other pipelines start all the same.
+
+Each start is in the audit log of the pipeline's workspace as `pipeline.confirm_stopped`.
+
 ## On a new machine
 
 1. Install the same minor version of Krishiv and start it. Do not set it up.
