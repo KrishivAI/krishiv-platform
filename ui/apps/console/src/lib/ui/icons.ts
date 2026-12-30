@@ -11,6 +11,7 @@ export const ICONS = {
     ["circle", { cx: "11", cy: "11", r: "7" }],
     ["path", { d: "M20 20l-3.5-3.5" }],
   ],
+  pause: [["path", { d: "M9 6v12M15 6v12" }]],
   plus: [["path", { d: "M12 5v14M5 12h14" }]],
   cd: [["path", { d: "M6 9l6 6 6-6" }]],
   cr: [["path", { d: "M9 6l6 6-6 6" }]],

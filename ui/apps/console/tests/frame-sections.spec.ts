@@ -80,3 +80,14 @@ test("the widest screens keep the page's margins equal", async ({ page }) => {
   if (!main || !box) throw new Error("no page to measure");
   expect(Math.abs(box.x - main.x - (main.x + main.width - box.x - box.width))).toBeLessThanOrEqual(1);
 });
+
+test("a page that fills the window has no padding beside an open section either", async ({ page }) => {
+  const stubs = await stubApi(page);
+  await page.goto("/w/acme/sql");
+  await stubs.settled();
+  const full = page.locator("main .k-page--full");
+  await expect(full).toHaveCSS("padding", "0px");
+  // As the frame marks itself while a section is open.
+  await page.locator(".k-app").evaluate((app) => app.setAttribute("data-left", ""));
+  await expect(full).toHaveCSS("padding", "0px");
+});
