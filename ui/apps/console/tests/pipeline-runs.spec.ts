@@ -130,14 +130,14 @@ test.describe("a run", () => {
       ...RUNNING,
       continuous: true,
       restarts_last_hour: 2,
-      compute_id: "cmp-2",
+      compute_id: "cmp_01jde6x3rgf8xsrbaebxn7q37b",
       state: "waiting",
       wait_reason: "compute_unreachable",
     } as const;
     await open(page, `${PAGE}/runs/run_4`, {
       [`GET ${ONE}/updates/run_4`]: { json: lasting },
-      ["GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/cmp-2"]: {
-        json: COMPUTES.items.find((c) => c.id === "cmp-2"),
+      ["GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes"]: {
+        json: { items: COMPUTES.items.map((c) => (c.id === "cmp-2" ? { ...c, id: lasting.compute_id } : c)) },
       },
     });
     await expect(page.getByRole("main").getByText("Running since")).toBeVisible();

@@ -13,7 +13,7 @@
   import { retryKey } from "#lib/api/retry-key.ts";
   import { badgeClass } from "#lib/computes/badge.ts";
   import { rights } from "#lib/computes/model.ts";
-  import { computeQuery } from "#lib/computes/queries.ts";
+  import { computesQuery } from "#lib/computes/queries.ts";
   import { durationText } from "#lib/format.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as flow from "#lib/i18n/gen/pipelines-flow.ts";
@@ -70,11 +70,11 @@
   const oldCompute = $derived(
     busy && r?.continuous && r.wait_reason === "compute_unreachable" ? r.compute_id : undefined,
   );
-  const compute = createQuery(() => ({ ...computeQuery(ws, oldCompute ?? ""), enabled: !!oldCompute }));
+  // The run names the compute by its ID, and a compute is read by its name: it is looked up in the list.
+  const computes = createQuery(() => ({ ...computesQuery(ws), enabled: !!oldCompute }));
+  const old = $derived(computes.data?.items.find((c) => c.id === oldCompute));
   const stopOld = $derived(
-    oldCompute && compute.data && rights(compute.data).stop
-      ? resolve("/(app)/w/[ws]/computes/[compute]", { ws, compute: compute.data.name })
-      : undefined,
+    old && rights(old).stop ? resolve("/(app)/w/[ws]/computes/[compute]", { ws, compute: old.name }) : undefined,
   );
 
   const tab = $derived(openTab(page.url, ["datasets", "graph", "events"]));
