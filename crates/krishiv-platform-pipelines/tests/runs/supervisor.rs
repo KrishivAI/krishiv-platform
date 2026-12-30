@@ -421,6 +421,8 @@ async fn a_restored_pipeline_goes_on_once_its_old_runs_are_said_to_be_stopped() 
 
     it.confirm_stopped().await?;
     assert_eq!(it.asked().await?, ["1 stopped"]);
+    // The compute of the next run is there.
+    it.work.shop().stopped = false;
     for _ in 0..3 {
         it.step(next).await?;
     }

@@ -63,7 +63,8 @@ async fn all_goes_on_after_a_refusal_and_says_which_wait() -> TestResult {
     let (busy, free) = (Uuid::now_v7(), Uuid::now_v7());
     for (id, name) in [(busy, "a"), (free, "b")] {
         for statement in [
-            "INSERT INTO workspaces (org_id, id, name, name_key) VALUES ($1, $1, $2, $2)",
+            "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region) \
+             VALUES ($1, $1, $2, $2, $2, 'local')",
             "INSERT INTO pipelines (org_id, workspace_id, id, name, name_key, owner_principal, storage_uri, \
              current_version_id, created_by, writer_unproven) \
              VALUES ($1, $1, $1, $2, $2, $1, 's', $1, $1, true)",

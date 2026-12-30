@@ -37,7 +37,8 @@ impl Rig {
         let (first, second) = (Uuid::now_v7(), Uuid::now_v7());
         for (id, name) in [(first, "one"), (second, "two")] {
             sqlx::query(
-                "INSERT INTO workspaces (org_id, id, name, name_key) VALUES ($1, $1, $2, $2)",
+                "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region) \
+                 VALUES ($1, $1, $2, $2, $2, 'local')",
             )
             .bind(id)
             .bind(name)
@@ -66,25 +67,16 @@ impl Rig {
             "INSERT INTO update_asks (org_id, workspace_id, pipeline_id, update_id, request_id, token, compute_id, \
              compute_generation, outcome, engine_run_id) \
              SELECT $1, $1, $1, $1, $1, 7, $1, (extract(epoch FROM now()) * 1000000)::bigint, 'started', 'r1'",
+            "INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, \
+             backend, spark_version, owner_principal, created_by) \
+             VALUES ($1, $1, $1, 'etl', 'etl', repeat('a', 26), 'server', 's', 'p', 'local', '4.0', $1, $1)",
+            "INSERT INTO compute_members (org_id, workspace_id, id, compute_id, size, state, start_cause, \
+             accepts_new, created_at) \
+             VALUES ($1, $1, $1, $1, 's', 'stopped', 'start', true, now() - interval '1 hour')",
         ] {
             rig.sql(statement).await?;
         }
-        rig.member().await?;
         Ok(rig)
-    }
-
-    /// The compute `etl` and its stopped member, with only the columns that have no default.
-    async fn member(&mut self) -> TestResult {
-        for (table, own) in [
-            ("computes", "'name', 'etl'"),
-            (
-                "compute_members",
-                "'compute_id', $1::uuid, 'state', 'stopped', 'created_at', now() - interval '1 hour'",
-            ),
-        ] {
-            seed(&mut self.admin, table, own, self.first).await?;
-        }
-        Ok(())
     }
 
     /// Runs `statement` with the first pipeline's id.
@@ -142,48 +134,6 @@ impl Rig {
         assert_eq!(unforced, Vec::<String>::new());
         Ok(())
     }
-}
-
-/// A row of `table` whose columns without a default have `id` or a word that fits, except the ones named in `own`
-/// (pairs of a `jsonb_build_object`, where `$1` is `id`).
-async fn seed(admin: &mut PgConnection, table: &str, own: &str, id: Uuid) -> TestResult {
-    let columns: Vec<(String, String)> = sqlx::query_as(
-        "SELECT column_name::text, data_type::text FROM information_schema.columns \
-         WHERE table_schema = 'public' AND table_name = $1 AND is_nullable = 'NO' AND column_default IS NULL",
-    )
-    .bind(table)
-    .fetch_all(&mut *admin)
-    .await?;
-    let mut fill = serde_json::Map::new();
-    for (column, kind) in columns {
-        let value = match kind.as_str() {
-            "uuid" => id.to_string().into(),
-            "boolean" => false.into(),
-            "bigint" | "integer" | "smallint" => 1.into(),
-            "jsonb" => serde_json::json!({}),
-            "timestamp with time zone" => Timestamp::now().to_string().into(),
-            _ => "x".into(),
-        };
-        fill.insert(column, value);
-    }
-    let names: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT jsonb_object_keys($2::text::jsonb || jsonb_build_object({own})) WHERE $1::uuid IS NOT NULL"
-    )))
-    .bind(id)
-    .bind(serde_json::Value::Object(fill.clone()).to_string())
-    .fetch_all(&mut *admin)
-    .await?;
-    let names = names.join(", ");
-    sqlx::query(sqlx::AssertSqlSafe(format!(
-        "INSERT INTO {table} ({names}) SELECT {names} FROM jsonb_populate_record(NULL::{table}, \
-         $2::text::jsonb || jsonb_build_object({own})) WHERE $1::uuid IS NOT NULL"
-    )))
-    .bind(id)
-    .bind(serde_json::Value::Object(fill).to_string())
-    .execute(admin)
-    .await
-    .map_err(|e| format!("{table}: {e}"))?;
-    Ok(())
 }
 
 #[tokio::test]
@@ -252,7 +202,7 @@ async fn a_run_that_may_be_alive_refuses_the_start() -> TestResult {
             "UPDATE compute_members SET state = 'stopped' WHERE id = $1",
         ),
         (
-            "UPDATE compute_members SET backend_ref = 'pid-1' WHERE id = $1",
+            "UPDATE compute_members SET backend_ref = '{}' WHERE id = $1",
             "UPDATE compute_members SET backend_ref = NULL WHERE id = $1",
         ),
     ] {
@@ -291,12 +241,9 @@ async fn a_run_that_may_be_alive_refuses_the_start() -> TestResult {
 #[tokio::test]
 async fn an_object_that_was_not_removed_refuses_the_start() -> TestResult {
     let mut rig = Rig::new().await?;
-    let first = rig.first;
-    seed(
-        &mut rig.admin,
-        "compute_events",
-        "'member_id', $1::uuid, 'reason', 'MemberObjectOrphaned'",
-        first,
+    rig.sql(
+        "INSERT INTO compute_events (org_id, workspace_id, id, compute_id, compute_name, member_id, seq, reason, \
+         message, actor, at) VALUES ($1, $1, $1, $1, 'etl', $1, 1, 'MemberObjectOrphaned', '', 'system', now())",
     )
     .await?;
     rig.refused("the compute etl").await?;
