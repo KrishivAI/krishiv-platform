@@ -618,7 +618,7 @@ code {
 }
 .k-page-head {
   display: flex;
-  align-items: flex-end;
+  align-items: flex-start;
   gap: var(--space-4);
   flex-wrap: wrap;
   margin-bottom: var(--space-6);
@@ -802,6 +802,11 @@ code {
   .k-page-head .actions {
     margin-left: 0;
     width: 100%;
+  }
+  /* A menu alone stays beside the title. */
+  .k-page-head .actions:not(:has(> .k-btn)) {
+    margin-left: auto;
+    width: auto;
   }
   .k-page-head .actions--bar {
     position: fixed;
