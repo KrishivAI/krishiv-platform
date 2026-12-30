@@ -26,7 +26,7 @@ test("a two-task job with a daily schedule, its next run in its time zone", asyn
     "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs": { status: 201, json: CREATED },
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_nightly_stats": { json: CREATED },
   });
-  await page.getByRole("link", { name: "New job" }).click();
+  await page.getByRole("link", { name: "New", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("New job");
 
   await page.getByLabel("Name", { exact: true }).fill("nightly_stats");
@@ -181,8 +181,7 @@ test("Edit sends only the changed definition with If-Match, and a rename alone",
       json: { ...DAILY, current_version: 4, version: 8 },
     },
   });
-  await page.getByRole("button", { name: "More actions: daily_device_stats" }).click();
-  await page.getByRole("menuitem", { name: "Edit" }).click();
+  await page.getByRole("link", { name: "Change", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Edit daily_device_stats");
   await expect(page.getByText("Saving makes version 4.")).toBeVisible();
   await expect(page.getByLabel("Statement 2")).toHaveValue("SELECT 2");
@@ -352,7 +351,7 @@ test("an ingest task is shown as kept, in the form and in the job's tasks, and f
     [`GET ${jobs}/load_shop`]: { json: load },
     [`GET ${jobs}/job_load_shop`]: { json: load },
     [`GET ${jobs}/job_load_shop/backfills`]: { json: { items: [] } },
-    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs": { json: { runs: [] } },
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs": { json: { items: [] } },
   });
   await expect(page.getByText("This task's source and tables are kept as saved.")).toBeVisible();
   // After a switch away, the saved type is still offered.
@@ -364,7 +363,7 @@ test("an ingest task is shown as kept, in the form and in the job's tasks, and f
 
   await page.goto("/w/acme/jobs/job_load_shop");
   await stubs.settled();
-  await page.getByRole("link", { name: "Tasks" }).last().click();
+  await page.getByRole("link", { name: "Steps in detail" }).last().click();
   await expect(page.getByRole("main").getByText("Ingest").first()).toBeVisible();
   await fitsEverywhere(page, page.getByRole("main"));
 });

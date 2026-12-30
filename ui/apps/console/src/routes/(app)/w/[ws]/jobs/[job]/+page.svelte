@@ -14,9 +14,9 @@
   import { api, ApiError, body } from "#lib/api/client.ts";
   import { showSection } from "#lib/frame/sections.svelte.ts";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
+  import { MediaQuery } from "svelte/reactivity";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
-  import * as share from "#lib/i18n/gen/share-tab.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { isManaged } from "#lib/jobs/managed.ts";
   import { nextRun, runStateView, type Job, type Run } from "#lib/jobs/model.ts";
@@ -81,6 +81,8 @@
   showSection("left", () => ({ label: m.title(), body: jobs }));
   showSection("right", () => (j ? { label: m.tabSettings(), body: settings, phone: true } : undefined));
 
+  /** The list stands beside the page: no way back to it above the title. */
+  const beside = new MediaQuery("(min-width: 1024px)", true);
   const loc = $derived(locale());
   let now = $state(Date.now());
   $effect(() => {
@@ -225,7 +227,7 @@
   {:else}
     <PageHead
       title={missing ? m.notFoundTitle() : (j?.name ?? name)}
-      back={{ href: resolve("/(app)/w/[ws]/jobs", { ws }), label: m.crumb() }}
+      back={beside.current ? undefined : { href: resolve("/(app)/w/[ws]/jobs", { ws }), label: m.crumb() }}
       {lead}
       {badge}
       {actions}
@@ -284,55 +286,55 @@
       </Lazy>
     {/if}
 
-      {#if tab === "runs"}
-        {#if runs.isPending}
-          <Loading lines={4} />
-        {:else if runs.isError}
-          <ErrorState read error={runs.error} onRetry={() => runs.refetch()} />
-        {:else}
-          <Lazy load={overview} loading={Loading}>
-            {#snippet children(JobOverview)}
-              {#key j.id}
-                <JobOverview
-                  {ws}
-                  job={j}
-                  runs={runList}
-                  {now}
-                  more={runs.hasNextPage
-                    ? { busy: runs.isFetchingNextPage, read: () => void runs.fetchNextPage() }
-                    : undefined}
-                />
-              {/key}
-            {/snippet}
-          </Lazy>
-        {/if}
-      {:else if tab === "access"}
-        <Lazy load={accessTab} loading={Loading}>
-          {#snippet children(AccessTab)}
-            <AccessTab {ws} object="job/{j.id}" name={j.name} />
-          {/snippet}
-        </Lazy>
+    {#if tab === "runs"}
+      {#if runs.isPending}
+        <Loading lines={4} />
+      {:else if runs.isError}
+        <ErrorState read error={runs.error} onRetry={() => runs.refetch()} />
       {:else}
-        {@const other = tab === "tasks" ? "tasks" : "settings"}
-        <Lazy load={jobTab} loading={Loading}>
-          {#snippet children(JobTab)}
-            <JobTab {ws} {name} job={j} tab={other} {now} />
+        <Lazy load={overview} loading={Loading}>
+          {#snippet children(JobOverview)}
+            {#key j.id}
+              <JobOverview
+                {ws}
+                job={j}
+                runs={runList}
+                {now}
+                more={runs.hasNextPage
+                  ? { busy: runs.isFetchingNextPage, read: () => void runs.fetchNextPage() }
+                  : undefined}
+              />
+            {/key}
           {/snippet}
         </Lazy>
-        <!-- Which step failed in which run; with one step the list of runs says the same. -->
-        {#if tab === "tasks" && runList.length > 0 && j.definition.tasks.length > 1}
-          <Lazy load={jobGrid} loading={Loading}>
-            {#snippet children(JobGrid)}
-              <JobGrid
-                {ws}
-                job={j.id}
-                tasks={j.definition.tasks.map((task) => task.key)}
-                runs={runList.slice(0, GRID_RUNS)}
-                {now}
-              />
-            {/snippet}
-          </Lazy>
-        {/if}
       {/if}
+    {:else if tab === "access"}
+      <Lazy load={accessTab} loading={Loading}>
+        {#snippet children(AccessTab)}
+          <AccessTab {ws} object="job/{j.id}" name={j.name} />
+        {/snippet}
+      </Lazy>
+    {:else}
+      {@const other = tab === "tasks" ? "tasks" : "settings"}
+      <Lazy load={jobTab} loading={Loading}>
+        {#snippet children(JobTab)}
+          <JobTab {ws} {name} job={j} tab={other} {now} />
+        {/snippet}
+      </Lazy>
+      <!-- Which step failed in which run; with one step the list of runs says the same. -->
+      {#if tab === "tasks" && runList.length > 0 && j.definition.tasks.length > 1}
+        <Lazy load={jobGrid} loading={Loading}>
+          {#snippet children(JobGrid)}
+            <JobGrid
+              {ws}
+              job={j.id}
+              tasks={j.definition.tasks.map((task) => task.key)}
+              runs={runList.slice(0, GRID_RUNS)}
+              {now}
+            />
+          {/snippet}
+        </Lazy>
+      {/if}
+    {/if}
   {/if}
 </div>

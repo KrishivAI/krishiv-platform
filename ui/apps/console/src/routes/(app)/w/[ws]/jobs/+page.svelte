@@ -111,11 +111,18 @@
 
 <svelte:head><title>{m.title()} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 <div class="k-page">
-  <PageHead title={m.title()} help={m.emptyBody()} bar>
+  <PageHead title={m.title()} help={m.emptyBody()} bar={canCreate}>
     {#snippet actions()}
       <MoreMenu name={m.title()}>
         {#snippet items(close)}
-          <a role="menuitem" href={resolve("/(app)/w/[ws]/jobs/schedule", { ws })} onclick={close}>{m.scheduleLink()}</a>
+          {#if caps.data?.menu.includes("pipelines")}
+            <a role="menuitem" href={resolve("/(app)/w/[ws]/pipelines", { ws })} onclick={close}>
+              {frame.menuPipelines()}
+            </a>
+          {/if}
+          <a role="menuitem" href={resolve("/(app)/w/[ws]/jobs/schedule", { ws })} onclick={close}>
+            {m.scheduleLink()}
+          </a>
           <a role="menuitem" href={resolve("/(app)/w/[ws]/projects", { ws })} onclick={close}>{m.projects()}</a>
         {/snippet}
       </MoreMenu>
@@ -169,10 +176,10 @@
           : filters.compute
             ? m.noFoundComputeBody()
             : !filters.q
-            ? m.noMatchBody()
-            : filters.failing
-              ? m.noFoundFailingBody({ text: filters.q })
-              : m.noFoundBody({ text: filters.q })}
+              ? m.noMatchBody()
+              : filters.failing
+                ? m.noFoundFailingBody({ text: filters.q })
+                : m.noFoundBody({ text: filters.q })}
         icon="search"
       >
         {#snippet actions()}

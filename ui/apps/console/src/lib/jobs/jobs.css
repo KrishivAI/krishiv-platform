@@ -43,7 +43,8 @@
 .jb-part {
   margin-top: var(--space-6);
 }
-.jb-part > h2 {
+.jb-part.jb-part > h2 {
+  margin-top: 0;
   margin-bottom: var(--space-3);
   font: 600 16px/22px var(--font-text);
 }
@@ -351,21 +352,11 @@
 }
 
 /* A run's time wraps as one piece, under its state. */
-.jb-wide {
-  display: inline-block;
-}
-.jb-schedule {
-  display: block;
-}
 .jb-lately {
   margin-bottom: var(--space-6);
 }
 
 @media (max-width: 767px) {
-  .jb-wide,
-  .k-grid--rows td.jb-recent {
-    display: none;
-  }
   /* A row is one card here: the bar goes on its edge, clear of the text. */
   .jb-chosen {
     box-shadow: inset 3px 0 0 var(--accent);

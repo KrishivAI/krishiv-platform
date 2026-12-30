@@ -2211,12 +2211,13 @@ export const JOBS = {
 /** The compute a definition names; without one it runs on automatic compute. */
 const computeOf = (definition: object) => ("compute" in definition ? definition.compute : "auto");
 
-/** `GET …/jobs?q=&failing=true&compute=` as the server answers it: the names that start so in any case, the jobs whose
- * last run failed or timed out, and the jobs whose definition names exactly this compute. */
+/** `GET …/jobs?q=&failing=true&owner=me&compute=` as the server answers it: the names that start so in any case, the
+ * jobs whose last run failed or timed out, the person's own, and the jobs whose definition names exactly this compute. */
 export const jobsFor = (params: URLSearchParams) => ({
   items: JOBS.items
     .filter((j) => j.name.toLowerCase().startsWith((params.get("q") ?? "").toLowerCase()))
     .filter((j) => params.get("failing") !== "true" || ["failed", "timed_out"].includes(j.recent_runs[0]?.state ?? ""))
+    .filter((j) => params.get("owner") !== "me" || j.owner.name === ME.name)
     .filter((j) => !params.get("compute") || computeOf(j.definition) === params.get("compute")),
 });
 

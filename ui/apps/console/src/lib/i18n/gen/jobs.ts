@@ -14,8 +14,6 @@ export const filterComputeAny = (): string => msg("jobs", "filterComputeAny", "A
 export const searchLabel = (): string => msg("jobs", "searchLabel", "Find a job");
 export const listLabel = (): string => msg("jobs", "listLabel", "List of jobs");
 export const colName = (): string => msg("jobs", "colName", "Name");
-export const colLast = (): string => msg("jobs", "colLast", "Last run");
-export const colNext = (): string => msg("jobs", "colNext", "Next run");
 export const paused = (): string => msg("jobs", "paused", "Paused");
 export const managed = (): string => msg("jobs", "managed", "Managed by a project");
 export const projects = (): string => msg("jobs", "projects", "Projects");
@@ -66,7 +64,6 @@ export const factCost = (): string => msg("jobs", "factCost", "Cost");
 export const factCostHelp = (): string => msg("jobs", "factCostHelp", "At today's rates, in the smallest unit of your operator's currency.");
 export const factJobDeleted = (): string => msg("jobs", "factJobDeleted", "Job deleted");
 export const tabRuns = (): string => msg("jobs", "tabRuns", "Runs");
-export const tabTasks = (): string => msg("jobs", "tabTasks", "Tasks");
 export const tabTriggers = (): string => msg("jobs", "tabTriggers", "Triggers");
 export const tabVersions = (): string => msg("jobs", "tabVersions", "Versions");
 export const tabCode = (): string => msg("jobs", "tabCode", "Code");
