@@ -175,14 +175,22 @@ impl VolumeReader for JobVolumes {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use krishiv_platform_testkit::TestDb;
 
     use super::*;
 
-    #[tokio::test]
-    async fn the_owner_reads_the_volume_and_nobody_else_learns_that_it_is_there()
-    -> Result<(), Box<dyn std::error::Error>> {
+    /// The volume `c.s.v` of `owner`; `outsider` is a member of its workspace without a right on it.
+    pub(crate) struct Owned {
+        pub(crate) db: TestDb,
+        pub(crate) org: Uuid,
+        pub(crate) ws: Uuid,
+        pub(crate) volume: Uuid,
+        pub(crate) owner: Uuid,
+        pub(crate) outsider: Uuid,
+    }
+
+    pub(crate) async fn volume() -> Result<Owned, Box<dyn std::error::Error>> {
         let db = TestDb::new().await?;
         let (org, ws, volume) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
         let (owner, outsider) = (Uuid::new_v4(), Uuid::new_v4());
@@ -241,7 +249,27 @@ mod tests {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
+        Ok(Owned {
+            db,
+            org,
+            ws,
+            volume,
+            owner,
+            outsider,
+        })
+    }
 
+    #[tokio::test]
+    async fn the_owner_reads_the_volume_and_nobody_else_learns_that_it_is_there()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let Owned {
+            db,
+            org,
+            ws,
+            volume,
+            owner,
+            outsider,
+        } = volume().await?;
         let volumes = JobVolumes::new(db.store.clone());
         let caller = |principal_id| Caller {
             org_id: org,

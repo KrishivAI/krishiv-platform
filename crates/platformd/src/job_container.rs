@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! What the runner of `container` tasks needs: the sandbox manager, which starts after the job loops are made
-//! ([`SandboxSlot`]), and what runs in an attempt's sandbox ([`ContainerLaunch`]).
+//! ([`SandboxSlot`]; [`NoSandboxes`] on an install without one), and what runs in an attempt's sandbox
+//! ([`ContainerLaunch`]).
 //!
 //! A container task names any image by digest. Only the images the install's admin listed in
 //! `[jobs] container_images` are run, because an image could otherwise be any image of this host.
@@ -17,8 +18,8 @@ use krishiv_platform_sandbox_backend::{Image, SandboxSize};
 use krishiv_platform_sandboxes::manager::Manager;
 use krishiv_platform_types::{ApiError, ComputeId, ErrorCode};
 
-/// The resources of a container task's sandbox; tasks do not name their own yet.
-const SIZE: SandboxSize = SandboxSize {
+/// The resources of a task's sandbox; tasks do not name their own yet.
+pub(crate) const SIZE: SandboxSize = SandboxSize {
     cpu_millis: 1_000,
     memory_bytes: 2 << 30,
     disk_bytes: 10 << 30,
@@ -60,6 +61,48 @@ impl SandboxService for SandboxSlot {
 
     fn stop(&self, key: SandboxKey, reason: StopReason) -> SandboxFuture<'_, ()> {
         Box::pin(async move { self.manager()?.stop(key, reason).await })
+    }
+}
+
+/// The sandboxes of an install without any: no attempt has one, and a new one is refused with the reason.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct NoSandboxes;
+
+impl NoSandboxes {
+    fn refusal() -> ApiError {
+        ApiError::new(
+            ErrorCode::InvalidRequest,
+            "This install has no sandboxes, which python and container tasks run in.",
+        )
+        .with_hint("Ask the person who runs the install to configure sandboxes.")
+    }
+}
+
+impl SandboxService for NoSandboxes {
+    fn create(&self, _: CreateSandbox) -> SandboxFuture<'_, SandboxView> {
+        Box::pin(std::future::ready(Err(Self::refusal())))
+    }
+
+    fn keep(&self, _: SandboxKey) -> SandboxFuture<'_, ()> {
+        Box::pin(std::future::ready(Err(ApiError::not_found())))
+    }
+
+    fn get(&self, _: SandboxKey) -> SandboxFuture<'_, SandboxView> {
+        Box::pin(std::future::ready(Err(ApiError::not_found())))
+    }
+
+    fn set_compute(&self, _: SandboxKey, _: ComputeId) -> SandboxFuture<'_, ()> {
+        Box::pin(std::future::ready(Err(ApiError::not_found())))
+    }
+
+    fn stop(&self, _: SandboxKey, _: StopReason) -> SandboxFuture<'_, ()> {
+        Box::pin(std::future::ready(Ok(())))
+    }
+}
+
+impl TaskLaunch for NoSandboxes {
+    fn launch<'a>(&'a self, _: &'a LaunchRequest) -> SandboxFuture<'a, Launch> {
+        Box::pin(std::future::ready(Err(Self::refusal())))
     }
 }
 
@@ -116,6 +159,8 @@ impl TaskLaunch for ContainerLaunch {
 
 #[cfg(test)]
 mod tests {
+    use krishiv_platform_types::{OrgId, PlatformId as _, SandboxId, WorkspaceId};
+
     use super::*;
 
     fn image(digest: &str) -> TaskWork {
@@ -137,6 +182,19 @@ mod tests {
             refused.map_err(|e| e.code()),
             Err(ErrorCode::InvalidRequest)
         );
+    }
+
+    #[tokio::test]
+    async fn without_sandboxes_an_attempt_has_none_and_its_stop_is_done() {
+        let id = uuid::Uuid::new_v4();
+        let key = SandboxKey {
+            org: OrgId::from_uuid(id),
+            workspace: WorkspaceId::from_uuid(id),
+            id: SandboxId::from_uuid(id),
+        };
+        let found = NoSandboxes.get(key).await.map(|_| ());
+        assert_eq!(found.map_err(|e| e.code()), Err(ErrorCode::NotFound));
+        assert!(NoSandboxes.stop(key, StopReason::Owner).await.is_ok());
     }
 
     #[test]

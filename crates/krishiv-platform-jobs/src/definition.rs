@@ -89,7 +89,7 @@ pub struct TaskDefinition {
     /// into the text.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub statements: Vec<String>,
-    /// A `python` task's file in the workspace (a volume or a Git folder).
+    /// A `python` task's file in a volume, `/Volumes/<catalog>/<schema>/<volume>/<path>`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
     /// A `container` task's image, `<name>@sha256:<64 lower-case hex digits>`: the digest says what runs, whatever
@@ -473,6 +473,11 @@ fn image_name(name: &str) -> bool {
 
 /// The problems of a `container` task's `image` and `command`, and of `command` on any other kind. A missing
 /// `image`, and an `image` on another kind, are found with the other kinds' fields.
+/// Whether `path` is written as a path in a volume. Whether it is there is known only when it is read.
+fn in_volume(path: &str) -> bool {
+    path.starts_with("/Volumes/") || path.starts_with("vol://")
+}
+
 fn check_container(i: usize, task: &TaskDefinition, problems: &mut Vec<Problem>) {
     let mut at = |field: &str, message: String| {
         problems.push(Problem::at(format!("/tasks/{i}/{field}"), message));
@@ -626,10 +631,12 @@ impl JobDefinition {
                     "a timeout is at least 1 second",
                 ));
             }
-            if matches!(task.kind, TaskKind::Python | TaskKind::Container) {
+            if task.kind == TaskKind::Python
+                && task.file.as_deref().is_some_and(|file| !in_volume(file))
+            {
                 problems.push(Problem::at(
-                    format!("/tasks/{i}/kind"),
-                    format!("`{}` tasks are not run yet", task.kind.as_str()),
+                    format!("/tasks/{i}/file"),
+                    "a file in a volume (`/Volumes/…`); files of a Git folder are not run yet",
                 ));
             }
             if task.kind == TaskKind::Ingest {
@@ -751,7 +758,7 @@ impl JobDefinition {
                     glob,
                     min_interval_seconds,
                 } => {
-                    if !path.starts_with("/Volumes/") && !path.starts_with("vol://") {
+                    if !in_volume(path) {
                         problems.push(Problem::at(
                             format!("/triggers/{i}/path"),
                             "a volume path (`/Volumes/…`); outside locations cannot be watched yet",
@@ -1247,12 +1254,32 @@ mod tests {
                 "/tasks/0/retries",
                 "/tasks/1/statements",
                 "/tasks/1/file",
-                "/tasks/2/kind",
                 "/tasks/2/statements",
                 "/tasks/2/file",
                 "/tasks/3/after/0",
             ]
         );
+    }
+
+    #[test]
+    fn a_python_task_needs_a_file_in_a_volume() {
+        let python = |file: &str| {
+            let mut task = sql("a", &[]);
+            task.kind = TaskKind::Python;
+            task.statements.clear();
+            task.file = Some(String::from(file));
+            job(vec![task])
+                .check()
+                .into_iter()
+                .map(|p| p.pointer)
+                .collect::<Vec<_>>()
+        };
+        for file in ["/Volumes/c/s/v/etl.py", "vol://c.s.v/etl.py"] {
+            assert!(python(file).is_empty(), "{file}");
+        }
+        for file in ["", "etl.py", "/Repos/me/etl.py", "s3://bucket/etl.py"] {
+            assert_eq!(python(file), ["/tasks/0/file"], "{file}");
+        }
     }
 
     #[test]
@@ -1271,11 +1298,7 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let pinned = format!("registry.example/tool:1.0@{digest}");
-        // Well formed: only the kind, which no executor runs yet.
-        assert_eq!(
-            container(Some(pinned.clone()), &["run", ""]),
-            ["/tasks/0/kind"]
-        );
+        assert!(container(Some(pinned.clone()), &["run", ""]).is_empty());
         for image in [
             String::from("registry.example/tool:1.0"),
             format!("@{digest}"),
@@ -1286,18 +1309,15 @@ mod tests {
         ] {
             assert_eq!(
                 container(Some(image.clone()), &["run"]),
-                ["/tasks/0/kind", "/tasks/0/image"],
+                ["/tasks/0/image"],
                 "{image}"
             );
         }
-        assert_eq!(
-            container(None, &["run"]),
-            ["/tasks/0/kind", "/tasks/0/image"]
-        );
+        assert_eq!(container(None, &["run"]), ["/tasks/0/image"]);
         for command in [&[][..], &[""], &["run", "a\0b"]] {
             assert_eq!(
                 container(Some(pinned.clone()), command),
-                ["/tasks/0/kind", "/tasks/0/command"]
+                ["/tasks/0/command"]
             );
         }
 

@@ -523,6 +523,7 @@ fn routes(
             config,
             logs: task_logs.clone(),
             sandboxes: &sandbox_slot,
+            volumes: volumes.as_ref(),
         },
         &pipelines,
     );

@@ -4,8 +4,9 @@ description: "Sandboxes in the Krishiv Data Platform: what they are, the profile
 
 # Sandboxes and backends
 
-> **Draft.** `platformd` can run the sandbox manager and serves the routes below. Nothing asks for a sandbox yet:
-> the notebook kernels and job tasks that will are not on `main`.
+> **Draft.** `platformd` can run the sandbox manager and serves the routes below. Jobs run their
+> [Python](../jobs/python-tasks.md) and [container](../jobs/own-connector-image.md) tasks in sandboxes. The notebook
+> kernels that will use them are not on `main`.
 
 A sandbox is where the platform runs code that a person or a service principal wrote. A workspace never makes one
 directly: the feature that needs one does, and the platform ends it.
@@ -19,7 +20,8 @@ directly: the feature that needs one does, and the platform ends it.
 
 ## Files of a task
 
-What asks for a `task` sandbox can hand it files and name files to keep. No job task type does either yet.
+What asks for a `task` sandbox can hand it files and name files to keep. A job's Python task hands over its file. No
+job task names a file to keep yet.
 
 | | Most | |
 |---|---|---|
@@ -32,7 +34,7 @@ is kept, also its own token, as it can in its log.
 
 ## Output of a task
 
-No job task type runs in a sandbox yet. What a task's command prints, on standard output and standard error, goes into
+What a task's command prints, on standard output and standard error, goes into
 the log of its attempt while it runs, at most about 10 seconds later, and to its last line once it has ended, also
 when it failed or was stopped. Each line of the log is a JSON object:
 
