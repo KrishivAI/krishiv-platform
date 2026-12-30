@@ -278,6 +278,7 @@ struct Routed {
     browse: krishiv_platform_catalog::api::browse::BrowseRoutes,
     iceberg_state: krishiv_platform_catalog::iceberg::routes::IcebergState,
     branch_work: Vec<Arc<dyn Work>>,
+    alert_work: Vec<Arc<dyn Work>>,
     ingest: IngestService,
     /// The job loops' sandbox runner slot, filled when the sandbox manager starts.
     sandbox_slot: SandboxSlot,
@@ -483,6 +484,7 @@ fn routes(
     // The views' lineage asks the engine for plans the same way ([`view_lineage`]).
     let view_lineage = ViewLineage::over(store, &statements, clock);
     let checks = ComputeChecks::over(store, &statements, clock);
+    let alert_work = features::dashboards::alert_work(store, &statements, metrics);
     let router = workspace_routes(router, store, &queries, signer, statements)?;
     let task_logs = VolumeLogs::open(store, volumes.as_ref());
     let log_retention = LogRetention::new(store, volumes.as_ref(), config.jobs.log_retention_days);
@@ -537,6 +539,7 @@ fn routes(
         browse,
         iceberg_state,
         branch_work,
+        alert_work,
         ingest,
         sandbox_slot,
     }))
@@ -587,6 +590,7 @@ async fn finish(
         browse,
         iceberg_state,
         branch_work,
+        alert_work,
         ingest,
         sandbox_slot,
     } = *routed;
@@ -690,6 +694,7 @@ async fn finish(
     // The agents' sweep, auto's loop and the branches' housekeeping.
     let mut extra_work: Vec<Arc<dyn Work>> = agent_sweep.into_iter().chain(auto_work).collect();
     extra_work.extend(branch_work);
+    extra_work.extend(alert_work);
     extra_work.extend(temporary_files);
     extra_work.extend(log_retention.map(|work| Arc::new(work) as Arc<dyn Work>));
     extra_work.extend(ext.tenancy.work(&store));

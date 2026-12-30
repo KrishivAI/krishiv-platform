@@ -271,8 +271,8 @@
 </Confirm>
 
 <style>
-  /* Between the cards (under 768 px) and 1024 px the table must fit beside the menu: the id wraps. */
-  @media (min-width: 768px) and (max-width: 1023px) {
+  /* Between the cards (under 768 px) and 1200 px the table must fit beside the menu and the section: the id wraps. */
+  @media (min-width: 768px) and (max-width: 1199px) {
     .c-id {
       white-space: normal;
       overflow-wrap: anywhere;

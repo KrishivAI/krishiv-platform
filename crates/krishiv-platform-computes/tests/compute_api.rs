@@ -4442,7 +4442,7 @@ impl StatementAccess for NoRun {
         Box::pin(async { Ok(()) })
     }
 
-    fn outside<'a>(&'a self, _caller: &'a Caller) -> BoxFuture<'a, Result<Outside, ApiError>> {
+    fn outside(&self, _org_id: Uuid) -> BoxFuture<'_, Result<Outside, ApiError>> {
         Box::pin(async {
             Ok(Outside {
                 plan: false,

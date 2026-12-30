@@ -78,12 +78,15 @@ async function layoutProblems(page: Page): Promise<string[]> {
     if (doc.scrollWidth > doc.clientWidth) out.push(`scrolls sideways: ${doc.scrollWidth} > ${doc.clientWidth}`);
     const texts: { el: HTMLElement; r: DOMRect }[] = [];
     // A form's bar of buttons stays at the bottom edge while the form scrolls under it (sticky, with a solid
-    // background): the text it covers is a scroll away, so it is no overlap. So does the menu of a phone (fixed). Two
-    // texts in the same bar still are.
+    // background): the text it covers is a scroll away, so it is no overlap. So does the menu of a phone (fixed), and
+    // a page's bar of buttons that stands on that menu. Two texts in the same bar still are.
+    const menu = document.querySelector<HTMLElement>(".k-nav");
+    const menuTop =
+      menu && getComputedStyle(menu).position === "fixed" ? menu.getBoundingClientRect().top : window.innerHeight;
     const bottomBar = (el: HTMLElement): HTMLElement | null => {
       for (let e: HTMLElement | null = el; e; e = e.parentElement) {
         const s = getComputedStyle(e);
-        const fixed = s.position === "fixed" && e.getBoundingClientRect().bottom >= window.innerHeight - 1;
+        const fixed = s.position === "fixed" && e.getBoundingClientRect().bottom >= menuTop - 1;
         if (
           (fixed || (s.position === "sticky" && s.bottom !== "auto")) &&
           !/^rgba\(.*, 0(\.\d+)?\)$|^transparent$/.test(s.backgroundColor)
@@ -257,14 +260,14 @@ export function pageGates(pages: GatedPage[]): void {
                 )) {
                   if (!el.checkVisibility({ visibilityProperty: true })) continue; // a closed dialog or drawer
                   // A radio, checkbox or file input inside its label is pressed through the label: that is its target.
-                  // A row's link covers its whole row (its `::after`): the row is the target.
-                  const row = el.matches(".k-row-link, .k-item--link .name") ? el.offsetParent : null;
+                  // A list row's link covers its whole row (`ListRow`).
                   const box =
-                    row ??
-                    (el instanceof HTMLInputElement &&
+                    el instanceof HTMLInputElement &&
                     (el.type === "radio" || el.type === "checkbox" || el.type === "file")
                       ? (el.closest("label") ?? el)
-                      : el);
+                      : el.matches(".k-item--link .name")
+                        ? (el.closest("li") ?? el)
+                        : el;
                   const r = box.getBoundingClientRect();
                   if (r.width < min || r.height < min)
                     out.push(`${el.tagName} "${el.textContent?.trim()}" ${r.width}x${r.height}`);
@@ -312,8 +315,6 @@ export function pageGates(pages: GatedPage[]): void {
         return (
           els
             .filter((e) => (e.shadowRoot || e.tabIndex >= 0) && !e.hasAttribute("disabled") && e.checkVisibility())
-            // What is inert takes no focus (a dashboard's panels while it is being changed).
-            .filter((e) => !e.closest("[inert]"))
             // A radio group is one stop: its checked radio (arrow keys move inside it).
             .filter(
               (e) =>
