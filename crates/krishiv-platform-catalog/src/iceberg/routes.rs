@@ -483,7 +483,7 @@ pub(crate) fn caller(caught: Caught) -> Result<(Caller, Cap), IcebergError> {
 
 /// The caller's view of the workspace, under its token's cap: a workspace outside the token's limit is one the
 /// caller does not see, whatever the gate would answer.
-async fn view(
+pub(crate) async fn view(
     state: &IcebergState,
     caller: &Caller,
     cap: &Cap,

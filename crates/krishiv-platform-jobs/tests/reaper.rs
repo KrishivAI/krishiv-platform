@@ -244,7 +244,11 @@ async fn the_next_copy_finishes_a_confirmation_and_makes_no_third_attempt() -> T
         return Err(format!("{got:?}").into());
     };
     assert_eq!(confirm.retry, died.retry);
-    assert_eq!(confirm.work, died.work);
+    // The same work, under the lease of the copy that took it over.
+    let mut under_the_new_lease = died.work.clone();
+    let lease = under_the_new_lease.lease.as_mut().ok_or("no lease")?;
+    lease.epoch += 1;
+    assert_eq!(confirm.work, under_the_new_lease);
     assert_eq!(
         reaper(&db, COPY).confirm(&died, true).await?,
         Confirmed::TakenOver

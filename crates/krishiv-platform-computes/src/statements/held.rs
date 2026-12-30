@@ -43,7 +43,7 @@ pub struct HeldOperation {
     pub workspace_id: Uuid,
     /// `id`.
     pub id: Uuid,
-    /// The row is a call that one process runs from its submit to its rows (`origin` `mcp` or `lineage`): nothing
+    /// The row is a call that one process runs from its submit to its rows (`origin` `mcp`, `lineage` or `check`): nothing
     /// reattaches it, and only such a row may end [`End::NotStarted`].
     pub one_call: bool,
     /// `compute_id`.
@@ -177,7 +177,7 @@ pub(crate) async fn open_in_scope(
     limit: i64,
 ) -> Result<Vec<HeldOperation>, StoreError> {
     let rows = sqlx::query_as::<_, HeldRow>(
-        "SELECT s.org_id, s.workspace_id, s.id, s.origin IN ('mcp', 'lineage') AS one_call, \
+        "SELECT s.org_id, s.workspace_id, s.id, s.origin IN ('mcp', 'lineage', 'check') AS one_call, \
              s.origin = 'load' AS load, s.compute_id, \
              s.member_id, m.address, coalesce(m.act_as_path = 'statement', false) AS act_as_statement, \
              (extract(epoch FROM s.created_at) * 1000000)::bigint AS created_us, s.owner_principal, s.session_id, \

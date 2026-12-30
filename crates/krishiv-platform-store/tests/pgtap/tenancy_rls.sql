@@ -338,6 +338,20 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'request_id) VALUES ({org}, {ws}, gen_random_uuid(), ''00000000-0000-4000-8000-000000001ba1'', '
          'gen_random_uuid(), ''manual'', gen_random_uuid(), gen_random_uuid())',
          'reason = ''renamed''', false, NULL, false, NULL),
+        ('update_asks', 'org_id', 'workspace',
+         'INSERT INTO update_asks (org_id, workspace_id, pipeline_id, update_id, request_id, token, compute_id, '
+         'compute_generation) VALUES ({org}, {ws}, ''00000000-0000-4000-8000-000000001ba1'', '
+         '''00000000-0000-4000-8000-000000001da1'', gen_random_uuid(), 9, gen_random_uuid(), 1)',
+         'outcome = ''renamed''', false, NULL, false, NULL),
+        -- A pipeline has one lease at most, so the lease is made with a pipeline of its own.
+        ('pipeline_leases', 'org_id', 'workspace',
+         'WITH n AS (SELECT gen_random_uuid() AS p, gen_random_uuid() AS v), v AS (INSERT INTO '
+         'pipeline_versions (org_id, workspace_id, id, pipeline_id, number, files, source, created_by) SELECT {org}, {ws}, v,'
+         ' p, 1, ''[]'', ''api'', p FROM n), p AS (INSERT INTO pipelines (org_id, workspace_id, id, name, name_key, '
+         'owner_principal, storage_uri, current_version_id, created_by) SELECT {org}, {ws}, p, ''tp3'', ''tp3'''
+         ', p, ''s3://t/'' || p, v, p FROM n) INSERT INTO pipeline_leases (org_id, workspace_id, pipeline_id) '
+         'SELECT {org}, {ws}, p FROM n',
+         'events_position = 2', false, NULL, false, NULL),
         ('table_refreshes', 'org_id', 'workspace',
          'INSERT INTO table_refreshes (org_id, workspace_id, update_id, dataset_name, state) '
          'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-000000001da1'', ''own'', ''queued'')',
@@ -363,6 +377,10 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'RETURNING id) INSERT INTO dataset_usage_daily (org_id, workspace_id, dataset_id, day, reads) SELECT {org}, '
          '{ws}, id, current_date, 1 FROM d',
          'reads = 2', false, NULL, false, NULL),
+        ('check_results', 'org_id', 'workspace',
+         'INSERT INTO check_results (org_id, workspace_id, update_id, dataset_name, check_name, action, scope) '
+         'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-000000001da1'', ''own'', ''c'', ''warn'', ''table'')',
+         'reason = ''renamed''', false, NULL, false, NULL),
         ('pipeline_triggers', 'org_id', 'workspace',
          'INSERT INTO pipeline_triggers (org_id, workspace_id, id, pipeline_id, kind, spec, created_by) '
          'VALUES ({org}, {ws}, gen_random_uuid(), ''00000000-0000-4000-8000-000000001ba1'', ''cron'', ''{}'', '
@@ -868,6 +886,11 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'history_order, cause, rule, rules_version, facts) VALUES ({org}, {ws}, ''cmp-1'', ''ses-1'', '
          'gen_random_uuid()::text, now(), 1, ''unknown'', ''none'', 1, ''{}'')',
          'rule = ''renamed''', false, NULL, false, NULL),
+        -- A failed statement's message.
+        ('query_errors', 'org_id', 'workspace',
+         'INSERT INTO query_errors (org_id, workspace_id, compute_id, session_id, query_id, owner_principal, '
+         'error_message) VALUES ({org}, {ws}, ''cmp-1'', ''ses-1'', gen_random_uuid()::text, gen_random_uuid(), ''m'')',
+         'error_message = ''renamed''', false, NULL, false, NULL),
         ('query_diagnoses_due', 'org_id', 'workspace',
          'INSERT INTO query_diagnoses_due (org_id, workspace_id, compute_id, session_id, query_id, ended_at, due_at) '
          'VALUES ({org}, {ws}, ''cmp-1'', ''ses-1'', gen_random_uuid()::text, now(), now())',
@@ -1194,6 +1217,14 @@ BEGIN
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('upd_' || w), tap_tests.id('pl_' || w), gen_random_uuid(),
            'completed', 'manual', gen_random_uuid(), gen_random_uuid()
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO update_asks (org_id, workspace_id, pipeline_id, update_id, request_id, token, compute_id,
+                             compute_generation, outcome, closed_at)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('pl_' || w), tap_tests.id('upd_' || w), gen_random_uuid(),
+           1, gen_random_uuid(), 1, 'ended', now()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO pipeline_leases (org_id, workspace_id, pipeline_id)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('pl_' || w)
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO table_refreshes (org_id, workspace_id, update_id, dataset_name, state)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('upd_' || w), 'd', 'completed'
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
@@ -1209,6 +1240,9 @@ BEGIN
     FROM (VALUES ('wa'), ('wa2'), ('wb')) AS f (w) JOIN pipeline_datasets d ON d.workspace_id = tap_tests.id(w);
     INSERT INTO dataset_usage_daily (org_id, workspace_id, dataset_id, day, reads)
     SELECT org_id, workspace_id, id, current_date, 1 FROM pipeline_datasets;
+    INSERT INTO check_results (org_id, workspace_id, update_id, dataset_name, check_name, action, scope)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('upd_' || w), 'd', 'c', 'warn', 'table'
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO pipeline_triggers (org_id, workspace_id, id, pipeline_id, kind, spec, created_by)
     SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), tap_tests.id('pl_' || w), 'cron', '{}',
            gen_random_uuid()
@@ -1566,6 +1600,9 @@ SELECT org_id, workspace_id, gen_random_uuid(), id, 'mask', 'NULL', owner_id FRO
     INSERT INTO query_history (org_id, workspace_id, compute_id, session_id, query_id, ended_at, member_id, state,
                                seq, ended_by)
     SELECT tap_tests.id(o), tap_tests.id(w), 'cmp-1', 'ses-1', 'q-1', now(), 'mem-1', 'finished', 3, 'engine'
+    FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO query_errors (org_id, workspace_id, compute_id, session_id, query_id, owner_principal, error_message)
+    SELECT tap_tests.id(o), tap_tests.id(w), 'cmp-1', 'ses-1', 'q-1', gen_random_uuid(), 'refused'
     FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
     INSERT INTO query_live (org_id, workspace_id, compute_id, session_id, query_id, member_id, state, seq)
     SELECT tap_tests.id(o), tap_tests.id(w), 'cmp-1', 'ses-1', 'q-2', 'mem-1', 'running', 2

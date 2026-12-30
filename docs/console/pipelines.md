@@ -140,6 +140,69 @@ version before. **Edit from this version** opens the editor with those files; no
 | Replaced | A later version was deployed |
 | Differs from the engine | The tables were changed outside the pipeline since the deploy |
 
+## Triggered and continuous
+
+A **triggered** pipeline runs when you start it or on its schedule, then stops. A **continuous** pipeline runs all the
+time. Continuous runs are not available yet: **Settings** shows the choice, turned off.
+
+A continuous pipeline will filter and reshape the rows of one source and append them to an Iceberg table. Counts,
+deduplication (`DISTINCT`) and joins need a materialized view with a triggered run.
+
+The page of a continuous run says since when it runs and how often the pipeline was started again in the last hour. When its
+compute does not answer, the run waits until that compute is confirmed stopped, and whoever may stop the compute gets a
+link to it.
+
+## Check the data
+
+A file under `checks/` states what the rows of a dataset should be. It is read when you deploy, and open Spark ignores
+it.
+
+```yaml
+# checks/orders.yml
+dataset: orders
+checks:
+  - name: amount_positive
+    expr: "amount > 0"
+    action: warn
+```
+
+- A name has 1 to 64 letters, digits and underscores, and is used once for each dataset. A dataset has at most 50 checks.
+- `expr` is a condition on one row: columns of the dataset and literals, with comparisons, arithmetic, `AND`, `OR`,
+  `NOT`, `IS NULL`, `IN`, `BETWEEN`, `LIKE` and `CASE`. It may use `CAST`, `DATE` and `TIMESTAMP` literals and a fixed set of built-in scalar
+  functions, but no user-defined function, subquery, window or aggregate.
+- A row for which the condition is not true fails the check, so a null fails. Write `amount IS NULL OR amount > 0` to
+  let nulls pass.
+- The only action is `warn`. A file with `drop`, `fail` or `quarantine` is refused at deploy with
+  `KRISHIV_PIPELINE_CHECK_ACTION_UNSUPPORTED`.
+
+When a run ends, the table of each dataset that it committed is read as the pipeline's owner, and the rows that pass and
+fail are counted. One query counts all checks of a dataset; if it fails and there is more than one check, each check is
+then counted with a query of its own, so that only the one that cannot be evaluated is left uncounted.
+The counts are of **all rows in the table**, not only of the rows that run wrote. A failing check does not fail the run.
+`GET /api/v1/w/{ws}/pipelines/{pipeline}/updates/{update}` answers the results in `checks`; the console does not show
+them yet. Everyone who can see the run and the dataset sees the counts, also without `SELECT` on the table, and also if a
+row filter or a column mask applies to them: a count can say something about rows that they cannot read. No row is kept.
+
+| State | Meaning |
+|---|---|
+| `passed` | No row in the table failed |
+| `failed` | At least one row failed |
+| `pending` | The run is over and the rows are not counted yet |
+| `not_measured` | The rows could not be counted. This is not a pass |
+
+A check that is `not_measured` says why in `reason`:
+
+| Reason | Meaning |
+|---|---|
+| `masked` | The owner reads the table under a row filter or a column mask, so a count would not be of all rows |
+| `unavailable` | The table cannot be read now, or the owner may not read it |
+| `compute_stopped` | No compute was running to read it |
+| `timeout` | The read took too long |
+| `error` | The engine could not evaluate the condition |
+| `superseded` | A later run for this dataset had started, or was starting, before the counts were stored, so they may include its rows |
+| `cancelled` | The run was cancelled |
+| `interrupted` | The platform stopped before the rows were counted |
+
 ## Rename or delete it
 
 **Settings** changes the name and the description, and shows the storage folder and whose rights the pipeline runs with.

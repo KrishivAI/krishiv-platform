@@ -78,6 +78,8 @@ pub struct Pipeline {
     pub storage: String,
     /// `console`, or `project:<id>` for a pipeline that a deployed project manages.
     pub managed_by: String,
+    /// How it runs: `triggered`, on a schedule or on demand, or `continuous`, all the time.
+    pub mode: String,
     /// The number of its newest saved version.
     pub current_version: u32,
     /// Whether it may run: `active`, `paused`, `stopped`, or `awaiting_owner` until its new owner starts it. Only on a
@@ -202,6 +204,39 @@ pub struct ChangedDataset {
     pub name: String,
 }
 
+/// How a job run ended, for a trigger that waits for one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum JobEnd {
+    /// Every task succeeded.
+    Succeeded,
+    /// A task failed.
+    Failed,
+    /// It was cancelled.
+    Cancelled,
+    /// It ran longer than it may.
+    TimedOut,
+}
+
+/// How many of a trigger's tables must have been updated.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TablesUpdated {
+    /// One of them is enough.
+    #[default]
+    AnyOf,
+    /// Each of them since the last run that the trigger started.
+    AllOf,
+}
+
+fn succeeded() -> Vec<JobEnd> {
+    vec![JobEnd::Succeeded]
+}
+
+fn least_interval() -> i64 {
+    60
+}
+
 /// What starts a run of a pipeline besides a person, as a request sets it and the platform stores it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -218,6 +253,37 @@ pub enum PipelineTrigger {
         /// The most that the tables may be behind, in seconds: from 60 to 2,678,400.
         seconds: i64,
     },
+    /// Runs when a run of a job of this workspace ends.
+    JobFinished {
+        /// The job's id or name.
+        job: String,
+        /// The ends that start the pipeline.
+        #[serde(default = "succeeded")]
+        states: Vec<JobEnd>,
+    },
+    /// Runs when tables of the catalog are updated by a commit through it. A table that is registered by its location
+    /// is not seen.
+    TableUpdated {
+        /// From 1 to 100 tables, each as `catalog.schema.table`.
+        tables: Vec<String>,
+        /// Whether one of them is enough.
+        #[serde(default)]
+        of: TablesUpdated,
+        /// The least time between two runs that this trigger starts, in seconds: from 60.
+        #[serde(default = "least_interval")]
+        min_interval_seconds: i64,
+    },
+    /// Runs when a file arrives in a volume.
+    FileArrived {
+        /// A volume, or a folder in one: `/Volumes/…` or `vol://…`.
+        path: String,
+        /// What the path of a file under `path` must match: `?`, `*`, `**`. Every file when absent.
+        #[serde(default)]
+        glob: Option<String>,
+        /// The least time between two runs that this trigger starts, in seconds: from 60.
+        #[serde(default = "least_interval")]
+        min_interval_seconds: i64,
+    },
 }
 
 impl PipelineTrigger {
@@ -226,6 +292,9 @@ impl PipelineTrigger {
         match self {
             Self::Cron { .. } => "cron",
             Self::TargetLag { .. } => "target_lag",
+            Self::JobFinished { .. } => "job_finished",
+            Self::TableUpdated { .. } => "table_updated",
+            Self::FileArrived { .. } => "file_arrived",
         }
     }
 }
@@ -248,6 +317,37 @@ pub enum CurrentPipelineTrigger {
         /// The most that the tables may be behind, in seconds: from 60 to 2,678,400.
         seconds: i64,
     },
+    /// Runs when a run of a job of this workspace ends.
+    JobFinished {
+        /// The job's id or name.
+        job: String,
+        /// The ends that start the pipeline.
+        #[serde(default = "succeeded")]
+        states: Vec<JobEnd>,
+    },
+    /// Runs when tables of the catalog are updated by a commit through it. A table that is registered by its location
+    /// is not seen.
+    TableUpdated {
+        /// From 1 to 100 tables, each as `catalog.schema.table`.
+        tables: Vec<String>,
+        /// Whether one of them is enough.
+        #[serde(default)]
+        of: TablesUpdated,
+        /// The least time between two runs that this trigger starts, in seconds: from 60.
+        #[serde(default = "least_interval")]
+        min_interval_seconds: i64,
+    },
+    /// Runs when a file arrives in a volume.
+    FileArrived {
+        /// A volume, or a folder in one: `/Volumes/…` or `vol://…`.
+        path: String,
+        /// What the path of a file under `path` must match: `?`, `*`, `**`. Every file when absent.
+        #[serde(default)]
+        glob: Option<String>,
+        /// The least time between two runs that this trigger starts, in seconds: from 60.
+        #[serde(default = "least_interval")]
+        min_interval_seconds: i64,
+    },
 }
 
 impl From<PipelineTrigger> for CurrentPipelineTrigger {
@@ -261,6 +361,25 @@ impl From<PipelineTrigger> for CurrentPipelineTrigger {
                 time_zone,
             },
             PipelineTrigger::TargetLag { seconds } => Self::TargetLag { seconds },
+            PipelineTrigger::JobFinished { job, states } => Self::JobFinished { job, states },
+            PipelineTrigger::TableUpdated {
+                tables,
+                of,
+                min_interval_seconds,
+            } => Self::TableUpdated {
+                tables,
+                of,
+                min_interval_seconds,
+            },
+            PipelineTrigger::FileArrived {
+                path,
+                glob,
+                min_interval_seconds,
+            } => Self::FileArrived {
+                path,
+                glob,
+                min_interval_seconds,
+            },
         }
     }
 }
@@ -329,11 +448,23 @@ pub struct PipelineRun {
     /// `queued`, `waiting`, `initializing`, `resolving`, `running`, `completed`, `failed` or `cancelled`. More words
     /// may come.
     pub state: String,
-    /// What a run that waits is waiting for: `previous_run`, `compute_unreachable`, `deploying` or
-    /// `dataset_held`. More words may come.
+    /// What a run that waits is waiting for: `previous_run`, `compute_unreachable`, `start_unconfirmed`,
+    /// `engine_not_ready`, `start_refused`, `start_unanswered`, `deploying` or `dataset_held`. After `start_refused` and
+    /// `start_unanswered` the run is not started again: cancel it, and start another. More words may come.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub wait_reason: Option<String>,
+    /// Whether it is a run that lasts: a continuous pipeline's run, started again by the platform when it stops.
+    pub continuous: bool,
+    /// How often the platform started the pipeline again in the last hour. Only for a continuous run that has not
+    /// ended.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub restarts_last_hour: Option<u32>,
+    /// The compute it was last asked to run on, `cmp_...`. Only for a continuous run that has not ended.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub compute_id: Option<String>,
     /// What started it: `manual`, `cron` or `target_lag`. More words may come.
     pub trigger: String,
     /// Who asked for it.
@@ -385,6 +516,41 @@ pub struct PipelineRun {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub refreshes: Option<Vec<DatasetRefresh>>,
+    /// What the checks of the datasets that the run committed found. Only where one run is read, and only of datasets
+    /// that the caller may see.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub checks: Option<Vec<PipelineCheck>>,
+}
+
+/// What a check of a dataset found after a run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct PipelineCheck {
+    /// The dataset it is a check of.
+    pub dataset: String,
+    /// Its name in the files.
+    pub name: String,
+    /// What a failing row does: `warn`. More words may come.
+    pub action: String,
+    /// `passed`, `failed`, `not_measured` or `pending`. Only `passed` says that every row holds it.
+    pub state: String,
+    /// The rows in the table that pass. Only where it was measured.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub passed_rows: Option<i64>,
+    /// The rows in the table that fail. Only where it was measured.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub failed_rows: Option<i64>,
+    /// Why it was not measured: `cancelled`, `compute_stopped`, `timeout`, `error`, `masked`, `superseded`,
+    /// `unavailable` or `interrupted`. More words may come.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub reason: Option<String>,
+    /// When it was measured.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub measured_at: Option<String>,
 }
 
 /// What a run did with one dataset.

@@ -294,6 +294,13 @@ pub struct QueryRecord {
     /// The error class of a failed query.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error_class: Option<String>,
+    /// The engine's message of a failed query. Only in the single-query read, only to the principal who ran the
+    /// query, and only for a query the platform's statement routes sent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_message: Option<String>,
+    /// The SQLSTATE that came with `error_message`, shown to the same principal.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_sqlstate: Option<String>,
     /// Why a cancelled query was cancelled.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cancel_reason: Option<String>,
@@ -661,7 +668,7 @@ const SOURCES: &[&str] = &[
 ];
 
 /// The `source` of a `console_statements` row `s`, as SQL: the words `statement_history::source` writes.
-pub(crate) const STATEMENT_SOURCE: &str = "CASE s.origin WHEN 'mcp' THEN 'agent' WHEN 'load' THEN 'other' WHEN 'lineage' THEN 'other' ELSE 'sql_editor' END";
+pub(crate) const STATEMENT_SOURCE: &str = "CASE s.origin WHEN 'mcp' THEN 'agent' WHEN 'load' THEN 'other' WHEN 'lineage' THEN 'other' WHEN 'check' THEN 'other' ELSE 'sql_editor' END";
 
 /// The `source` a row has, as SQL over its columns: a history row's `tags.source` names its client; a live row has
 /// no tags, so a live query a console or MCP statement ran takes its source from that statement's origin (the words
@@ -747,6 +754,9 @@ fn decode_row(row: &sqlx::postgres::PgRow, phase: QueryPhase) -> Result<QueryRec
         ended_at: num(16)?.map(|m| m.to_string()),
         ended_by: text(17)?,
         error_class: text(18)?,
+        // Read by `own_error`, never with the row: a list carries no message.
+        error_message: None,
+        error_sqlstate: None,
         cancel_reason: text(19)?,
         queued_ns: num(20)?,
         wall_ns: num(21)?,
@@ -1117,6 +1127,37 @@ impl Queries {
         })
     }
 
+    /// Puts the engine's message on a failed `record`, if `caller` is the principal whose statement ran it. A
+    /// message can quote values of the data the query read, so no right over the compute or the query list shows
+    /// another principal's.
+    async fn own_error(
+        tx: &mut TenantTx,
+        caller: &Caller,
+        workspace: Uuid,
+        record: &mut QueryRecord,
+    ) -> Result<(), ApiError> {
+        let row: Option<(Option<String>, String)> = sqlx::query_as(
+            "SELECT error_sqlstate, error_message FROM query_errors \
+              WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND session_id = $4 AND query_id = $5 \
+                AND owner_principal = $6 \
+              ORDER BY recorded_at DESC LIMIT 1",
+        )
+        .bind(caller.org_id)
+        .bind(workspace)
+        .bind(&record.compute_id)
+        .bind(&record.session_id)
+        .bind(&record.query_id)
+        .bind(caller.principal_id)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(sql_error)?;
+        if let Some((sqlstate, message)) = row {
+            record.error_sqlstate = sqlstate;
+            record.error_message = Some(message);
+        }
+        Ok(())
+    }
+
     /// One query: the live row, else the newest ended one; `404` when the caller may see neither.
     async fn get(
         &self,
@@ -1143,6 +1184,9 @@ impl Queries {
                 found = Some(record);
                 break;
             }
+        }
+        if let Some(record) = found.as_mut().filter(|r| r.state == "failed") {
+            Self::own_error(&mut tx, &caller, workspace, record).await?;
         }
         tx.rollback().await.map_err(store_error)?;
         found

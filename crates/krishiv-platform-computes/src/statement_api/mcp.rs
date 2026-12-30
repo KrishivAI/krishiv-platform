@@ -46,6 +46,7 @@ use super::start_row::{NotAsked, ask_start, end_unsubmitted, not_run, stopped_be
 use super::{StatementApi, internal, store_internal};
 use crate::claims::ComputeKey;
 use crate::start::Outside;
+use crate::statement_history::keep_error;
 use crate::statements::{
     self, End, ErrorDetail, Inserted, MCP_CALLS_AT_ONCE, NewStatement, NotRun, OUTCOME_UNKNOWN,
     OUTCOME_UNKNOWN_MESSAGE, Origin, Owner, Sqlstate, StatementError, Submitting, Waiting,
@@ -79,6 +80,8 @@ pub enum ReadFor {
         /// The view's schema, the session's current one.
         schema: String,
     },
+    /// The counting query of a pipeline's checks. It never starts a compute.
+    Check,
 }
 
 /// One statement, already decided.
@@ -302,7 +305,7 @@ impl Work {
             }
         }
         let (catalog, schema) = match &self.statement.read_for {
-            ReadFor::Tool { .. } => (None, None),
+            ReadFor::Tool { .. } | ReadFor::Check => (None, None),
             ReadFor::Lineage { catalog, schema } => (Some(catalog.clone()), Some(schema.clone())),
         };
         let submission = Submission {
@@ -361,7 +364,7 @@ impl Work {
                 ))),
                 Stopped::Ended(outcome_unknown()),
             ),
-            Ok(Submitted::Refused(failure)) => failed(failure),
+            Ok(Submitted::Refused(failure)) => self.failed(self.kept(failure)).await,
             Err(NoAnswer(cause)) => (Err(McpRefused::NoAnswer(cause)), Stopped::Unknown),
         };
         let _ = answer.send(result);
@@ -451,6 +454,8 @@ impl Work {
                 (Ok(read), End::Cancelled)
             }
             Read::Answered(Ok(Queried::Refused(failure))) => {
+                let failure = self.kept(failure);
+                keep_error(&self.api.store, &self.owner, self.id, &failure).await;
                 let end = failure.end();
                 (Err(McpRefused::engine(failure)), end)
             }
@@ -475,6 +480,7 @@ impl Work {
             origin: match &self.statement.read_for {
                 ReadFor::Tool { jti, .. } => Origin::Mcp { jti: jti.clone() },
                 ReadFor::Lineage { .. } => Origin::Lineage,
+                ReadFor::Check => Origin::Check,
             },
             compute_id: self.statement.compute_id,
             session_id: self.session_id,
@@ -501,7 +507,7 @@ impl Work {
                 self.ask_start().await?;
                 self.member(answer).await?
             }
-            ReadFor::Lineage { .. } => self.member_now().await?,
+            ReadFor::Lineage { .. } | ReadFor::Check => self.member_now().await?,
         };
         // From here the row names its member: a row that ended meanwhile is never submitted.
         match statements::submitting(
@@ -734,7 +740,7 @@ impl Work {
         )
         .await;
         match asked {
-            Ok(Ok(Progress::Failed(failure))) => failed(failure),
+            Ok(Ok(Progress::Failed(failure))) => self.failed(self.kept(failure)).await,
             // The caller did not cancel it, so it is told in the engine's class; the record says `cancelled`.
             Ok(Ok(Progress::Cancelled)) => (
                 Err(McpRefused::Engine(EngineFailure {
@@ -796,7 +802,42 @@ impl Work {
             .ok()
     }
 
+    /// The engine's failure as this work may keep or pass on. A pipeline's check reads other people's rows, and the
+    /// engine's text can quote them: the class alone is left of a check's failure.
+    fn kept(&self, failure: EngineFailure) -> EngineFailure {
+        if !matches!(self.statement.read_for, ReadFor::Check) {
+            return failure;
+        }
+        EngineFailure {
+            class: failure.class,
+            sqlstate: None,
+            start: None,
+            stop: None,
+            message: String::new(),
+        }
+    }
+
+    /// The engine's own failure: the answer and the row's end. Its message is kept before that end.
+    async fn failed(&self, failure: EngineFailure) -> (Result<McpRows, McpRefused>, Stopped) {
+        keep_error(&self.api.store, &self.owner, self.id, &failure).await;
+        let end = failure.end();
+        (Err(McpRefused::engine(failure)), Stopped::Ended(end))
+    }
+
+    /// Writes the row's end. A check's row never carries a detail, however its end was found (also by the closing
+    /// steps).
     async fn finish(&self, end: &End) {
+        let classed;
+        let end = match (&self.statement.read_for, end) {
+            (ReadFor::Check, End::Failed { class, .. }) => {
+                classed = End::Failed {
+                    class: class.clone(),
+                    error: None,
+                };
+                &classed
+            }
+            _ => end,
+        };
         let now = self.api.clock.now();
         let _ = statements::finish(&self.api.store, &self.owner, self.id, end, now).await;
     }
@@ -859,12 +900,6 @@ impl FlightRows {
         }
         Ok(false)
     }
-}
-
-/// The engine's own failure: the answer and the row's end.
-fn failed(failure: EngineFailure) -> (Result<McpRows, McpRefused>, Stopped) {
-    let end = failure.end();
-    (Err(McpRefused::engine(failure)), Stopped::Ended(end))
 }
 
 pub(super) fn outcome_unknown() -> End {

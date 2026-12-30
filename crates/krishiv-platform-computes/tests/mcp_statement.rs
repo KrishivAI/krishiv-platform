@@ -16,12 +16,15 @@ use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_computes::claims::ComputeKey;
 use krishiv_platform_computes::start::Outside;
 use krishiv_platform_computes::statement_api::{
-    AgentQuery, CancelAnswer, Column, ENGINE_NOT_READ_ONLY, EngineFailure, McpRefused, McpRows,
-    McpStatement, NoAnswer, Page, PageLimits, PageRead, Progress, Queried, READ_ONLY, ReadFor,
-    ResultTypes, RunDecision, StatementAccess, StatementApi, StatementEngine, Submission,
-    Submitted, Target, run_read_only,
+    AgentQuery, CancelAnswer, Column, ENGINE_NOT_READ_ONLY, EngineFailure, EngineReattach,
+    McpRefused, McpRows, McpStatement, NoAnswer, Page, PageLimits, PageRead, Progress, Queried,
+    READ_ONLY, ReadFor, ResultTypes, RunDecision, StatementAccess, StatementApi, StatementEngine,
+    Submission, Submitted, Target, run_read_only,
 };
-use krishiv_platform_computes::statements::{OUTCOME_UNKNOWN, Sqlstate};
+use krishiv_platform_computes::statements::{
+    self, HeldOperation, NewStatement, OUTCOME_UNKNOWN, Origin, Owner, Reattach, Sqlstate,
+};
+use krishiv_platform_engine_client::SessionMode;
 use krishiv_platform_engine_client::flight::Named;
 use krishiv_platform_engine_client::load::LoadPlan;
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
@@ -257,7 +260,8 @@ impl World {
         Ok(w)
     }
 
-    async fn member(&self) -> TestResult {
+    async fn member(&self) -> Result<Uuid, Box<dyn Error>> {
+        let id = Uuid::now_v7();
         let mut tx = self
             .db
             .store
@@ -270,12 +274,12 @@ impl World {
         )
         .bind(self.key.org_id)
         .bind(self.key.workspace_id)
-        .bind(Uuid::now_v7())
+        .bind(id)
         .bind(self.key.compute_id)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
-        Ok(())
+        Ok(id)
     }
 
     fn statement(&self, max_rows: u32, max_bytes: u64, time: Duration) -> McpStatement {
@@ -637,6 +641,116 @@ async fn each_refusal_of_the_engine_is_told_apart_and_closes_the_row() -> TestRe
             w.engine.script().limits.is_empty(),
             "no rows were asked for"
         );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_check_keeps_the_class_and_nothing_else_the_engine_said() -> TestResult {
+    let quoting = |class: &str| EngineFailure {
+        message: "Cannot cast 'alice@example.com' to INT".to_owned(),
+        start: Some(7),
+        stop: Some(9),
+        ..failure(class)
+    };
+    // Refused at the submit, while the result is read, found only by the closing steps, and an ordinary read.
+    for (label, check) in [
+        ("chk1", true),
+        ("chk2", true),
+        ("chk3", true),
+        ("chk4", false),
+    ] {
+        let class = "CAST_INVALID_INPUT";
+        // `chk3` reads no more than one row of a result that had already failed.
+        let pages = if label == "chk3" {
+            vec![PageRead::Page(page(0, 2, None))]
+        } else {
+            vec![
+                PageRead::Page(page(0, 2, Some("c1"))),
+                PageRead::Ended(class.to_owned()),
+            ]
+        };
+        let w = World::serving(label, pages).await?;
+        match label {
+            "chk2" => w.engine.script().progress = Some(Progress::Failed(quoting(class))),
+            "chk3" => {
+                let mut script = w.engine.script();
+                script.cancel = Some(CancelAnswer::AlreadyEnded);
+                script.progress = Some(Progress::Failed(quoting(class)));
+            }
+            _ => w.engine.script().submit = Some(Submitted::Refused(quoting(class))),
+        }
+        let max_rows = if label == "chk3" { 1 } else { 10 };
+        let mut statement = w.statement(max_rows, 1_000, AMPLE);
+        if check {
+            statement.read_for = ReadFor::Check;
+            // A check starts no compute, so this one is already asked to run.
+            let mut tx =
+                w.db.store
+                    .workspace(w.key.org_id, w.key.workspace_id)
+                    .await?;
+            sqlx::query(
+                "UPDATE computes SET desired_state = 'running' \
+                 WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+            )
+            .bind(w.key.org_id)
+            .bind(w.key.workspace_id)
+            .bind(w.key.compute_id)
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await?;
+        }
+        match w.run(statement).await {
+            Err(McpRefused::Engine(told)) => {
+                assert_eq!(told.message.is_empty(), check, "{label}");
+                assert_eq!(told.sqlstate.is_none(), check, "{label}");
+            }
+            answer => assert!(label == "chk3" && answer.is_ok(), "{label}: {answer:?}"),
+        }
+        for _ in 0..500 {
+            if !w.engine.script().released.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let mut tx =
+            w.db.store
+                .workspace(w.key.org_id, w.key.workspace_id)
+                .await?;
+        let (stored_class, error): (Option<String>, Option<String>) = sqlx::query_as(
+            "SELECT error_class, error::text FROM console_statements \
+                 WHERE org_id = $1 AND workspace_id = $2",
+        )
+        .bind(w.key.org_id)
+        .bind(w.key.workspace_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        assert_eq!(stored_class.as_deref(), Some(class), "{label}");
+        assert_eq!(error.is_none(), check, "{label}: {error:?}");
+        // Nor does the query record take a check's message.
+        let kept: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM query_errors WHERE org_id = $1 AND workspace_id = $2",
+        )
+        .bind(w.key.org_id)
+        .bind(w.key.workspace_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        assert_eq!(kept == 0, check, "{label}: {kept}");
+        let (id, principal): (Uuid, Uuid) = sqlx::query_as(
+            "SELECT id, owner_principal FROM console_statements \
+             WHERE org_id = $1 AND workspace_id = $2",
+        )
+        .bind(w.key.org_id)
+        .bind(w.key.workspace_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        let owner = Owner {
+            org_id: w.key.org_id,
+            workspace_id: w.key.workspace_id,
+            principal,
+        };
+        let row = statements::get(&w.db.store, &owner, id).await?;
+        assert!(row.is_some(), "{label}: the row reads back");
     }
     Ok(())
 }
@@ -1101,6 +1215,68 @@ async fn each_end_of_a_flight_sql_read_closes_its_row() -> TestResult {
         }
         let (state, class, _) = w.closed().await?;
         assert_eq!((state.as_str(), class.as_deref()), ended, "{label}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failure_the_housekeeping_reads_first_keeps_the_engines_message() -> TestResult {
+    let w = World::new("mcp9h").await?;
+    let member = w.member().await?;
+    w.engine.script().progress = Some(Progress::Failed(failure("DIVIDE_BY_ZERO")));
+    let owner = Owner {
+        org_id: w.key.org_id,
+        workspace_id: w.key.workspace_id,
+        principal: Uuid::new_v4(),
+    };
+    let follower = EngineReattach::new(w.engine.clone(), w.db.store.clone());
+    let now = Timestamp::from_microsecond(Timestamp::now().as_microsecond())?;
+    for (key, reattaches) in [("followed", false), ("reattached", true)] {
+        let new = NewStatement {
+            id: Uuid::now_v7(),
+            origin: Origin::Console,
+            compute_id: w.key.compute_id,
+            session_id: Uuid::new_v4(),
+            operation_id: Uuid::new_v4(),
+            idempotency_key: key.to_owned(),
+            request_hash: [1; 32],
+            query_tag: None,
+            may_write: false,
+            created_at: now,
+        };
+        statements::insert(&w.db.store, &owner, &new).await?;
+        statements::submitting(&w.db.store, &owner, new.id, member, SessionMode::Read, now).await?;
+        let held = HeldOperation {
+            org_id: owner.org_id,
+            workspace_id: owner.workspace_id,
+            id: new.id,
+            one_call: false,
+            compute_id: new.compute_id,
+            member_id: Some(member),
+            address: Some("127.0.0.1:15003".to_owned()),
+            act_as_statement: false,
+            created_at: now,
+            owner_principal: owner.principal,
+            session_id: new.session_id,
+            operation_id: new.operation_id,
+            mode: SessionMode::Read,
+            engine_handle: None,
+        };
+        if reattaches {
+            follower.reattach(&held).await;
+        } else {
+            follower.follow(&held).await;
+        }
+        let mut tx =
+            w.db.store
+                .workspace(owner.org_id, owner.workspace_id)
+                .await?;
+        let message: String =
+            sqlx::query_scalar("SELECT error_message FROM query_errors WHERE query_id = $1")
+                .bind(new.operation_id.to_string())
+                .fetch_one(&mut *tx)
+                .await?;
+        assert_eq!(message, "refused", "{key}");
     }
     Ok(())
 }

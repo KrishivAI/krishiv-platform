@@ -35,11 +35,66 @@
 //! `query_history` content columns by its column grants (migration `records_statement_history`), and reads back only
 //! the live row's key.
 
-use krishiv_platform_store::StoreError;
 use krishiv_platform_store::records::job_query::principal;
+use krishiv_platform_store::{Store, StoreError};
 use serde_json::json;
 use sqlx::PgConnection;
 use uuid::Uuid;
+
+use crate::statement_api::EngineFailure;
+use crate::statements::{Owner, Sqlstate};
+
+/// The bytes kept of an engine's message (`query_errors`' own limit).
+const MESSAGE_BYTES: usize = 16 * 1024;
+
+/// Keeps the engine's message and SQLSTATE of the failure of statement `id` for the query record, which answers
+/// them to `owner` alone. Called before the row's end, so that a read of the failed query finds them. A write that
+/// fails is logged and does not stop the end.
+pub(crate) async fn keep_error(store: &Store, owner: &Owner, id: Uuid, failure: &EngineFailure) {
+    let sqlstate = failure.sqlstate.as_ref().map(Sqlstate::as_str);
+    if let Err(error) = insert_error(store, owner, id, sqlstate, &stored(&failure.message)).await {
+        tracing::warn!(cause = %error, "a failed statement's engine message was not kept");
+    }
+}
+
+/// One row under the query's key, for an open statement of `owner` that reached a member.
+async fn insert_error(
+    store: &Store,
+    owner: &Owner,
+    id: Uuid,
+    sqlstate: Option<&str>,
+    message: &str,
+) -> Result<(), StoreError> {
+    let mut tx = store.workspace(owner.org_id, owner.workspace_id).await?;
+    sqlx::query(
+        "INSERT INTO query_errors (org_id, workspace_id, compute_id, session_id, query_id, owner_principal, \
+             error_sqlstate, error_message) \
+         SELECT org_id, workspace_id, compute_id::text, session_id::text, operation_id::text, owner_principal, \
+             $5, $6 \
+         FROM console_statements \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND owner_principal = $4 \
+           AND state IN ('pending', 'running') AND member_id IS NOT NULL AND origin NOT IN ('lineage', 'check')",
+    )
+    .bind(owner.org_id)
+    .bind(owner.workspace_id)
+    .bind(id)
+    .bind(owner.principal)
+    .bind(sqlstate)
+    .bind(message)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// `message` as the table takes it: without the piece of the statement's text it quotes (which the stored statement
+/// text may mask), U+0000, which Postgres text refuses, as U+FFFD, and a long one cut at a character's end.
+fn stored(message: &str) -> String {
+    let message = message.split("\n== SQL").next().unwrap_or(message);
+    let mut text = message.trim_end().replace('\0', "\u{fffd}");
+    text.truncate(text.floor_char_boundary(MESSAGE_BYTES));
+    text
+}
 
 /// One ended statement, as the history write reads it.
 #[derive(sqlx::FromRow)]
@@ -77,7 +132,7 @@ fn source(origin: &str) -> &'static str {
     match origin {
         "mcp" => "agent",
         // A table load, or the platform's look at a view: no client of the list ran it.
-        "load" | "lineage" => "other",
+        "load" | "lineage" | "check" => "other",
         _ => "sql_editor",
     }
 }
@@ -114,7 +169,7 @@ macro_rules! select_ended {
              WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.id = ANY($3) \
                AND s.member_id IS NOT NULL AND s.finished_at IS NOT NULL \
                AND s.state IN ('succeeded', 'failed', 'cancelled') \
-               AND s.origin <> 'lineage' \
+               AND s.origin NOT IN ('lineage', 'check') \
              ORDER BY s.id"
         )
     };
@@ -240,6 +295,17 @@ pub(crate) async fn record_ends(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_stored_message_has_no_statement_quote_or_nul_and_is_cut_at_a_character() {
+        assert_eq!(super::stored("a\0b"), "a\u{fffd}b");
+        assert_eq!(
+            super::stored("bad name.\n== SQL (line 1) ==\nSELECT 'x'"),
+            "bad name."
+        );
+        let kept = super::stored(&format!("a{}", "é".repeat(super::MESSAGE_BYTES)));
+        assert_eq!(kept.len(), super::MESSAGE_BYTES - 1);
+    }
+
     use super::*;
 
     #[test]

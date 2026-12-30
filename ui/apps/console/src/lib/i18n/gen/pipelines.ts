@@ -81,3 +81,9 @@ export const runsAsLabel = (): string => msg("pipelines", "runsAsLabel", "Runs a
 export const runsAsHelp = (): string => msg("pipelines", "runsAsHelp", "Every run has the rights of this person or service.");
 export const dangerTitle = (): string => msg("pipelines", "dangerTitle", "Delete this pipeline");
 export const creating = (): string => msg("pipelines", "creating", "Creating…");
+export const modeTitle = (): string => msg("pipelines", "modeTitle", "How it runs");
+export const modeTriggered = (): string => msg("pipelines", "modeTriggered", "Triggered");
+export const modeTriggeredHelp = (): string => msg("pipelines", "modeTriggeredHelp", "Runs when you start it or on its schedule, then stops.");
+export const modeContinuous = (): string => msg("pipelines", "modeContinuous", "Continuous");
+export const modeContinuousHelp = (): string => msg("pipelines", "modeContinuousHelp", "Runs all the time. It filters and reshapes rows from one source into an Iceberg table. Counts, deduplication and joins need a triggered run.");
+export const modeContinuousOff = (): string => msg("pipelines", "modeContinuousOff", "Continuous runs are not available yet.");

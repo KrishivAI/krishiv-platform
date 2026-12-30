@@ -144,6 +144,11 @@ pub const RULES: &[TableRule] = &[
          ended_at = greatest(started_at, e.restored_to) FROM restore_epoch e WHERE e.released_at IS NULL \
          AND state IN ('queued', 'waiting', 'initializing', 'resolving', 'running')",
     ]),
+    // An ask that is not closed stays so: its run may be at work, and the next start waits for it.
+    table("update_asks", Rule::Keep).restore(&[
+        "UPDATE update_asks SET under_mark = false FROM restore_epoch e WHERE e.released_at IS NULL \
+         AND closed_at IS NULL AND under_mark",
+    ]),
     table("operations", Rule::End).restore(&[
         "UPDATE operations SET state = 'failed', error = jsonb_build_object('code', 'conflict', \
          'message', 'The install was restored from a backup taken while this operation was open. Start \
@@ -275,6 +280,10 @@ pub const RULES: &[TableRule] = &[
         "UPDATE relay_lease SET holder = NULL, expires_at = NULL, epoch = epoch + 1 WHERE holder IS \
          NOT NULL",
     ]),
+    table("pipeline_leases", Rule::Clear).restore(&[
+        "UPDATE pipeline_leases SET lease_owner = NULL, lease_expires_at = NULL, lease_epoch = lease_epoch + 1 \
+         WHERE lease_owner IS NOT NULL",
+    ]),
     table("proposals", Rule::Clear).restore(&[
         "UPDATE proposals SET lease_until = NULL, lease_epoch = lease_epoch + 1 WHERE lease_until IS \
          NOT NULL",
@@ -379,6 +388,7 @@ pub const RULES: &[TableRule] = &[
     table("_sqlx_migrations", Rule::Keep),
     table("access_requests", Rule::Keep),
     table("agent_activity", Rule::Keep),
+    table("check_results", Rule::Keep),
     table("result_share_people", Rule::Keep),
     table("agent_suspensions", Rule::Keep),
     table("agent_workspace_limits", Rule::Keep),
@@ -462,7 +472,11 @@ pub const RULES: &[TableRule] = &[
     table("pipeline_files", Rule::Keep),
     table("pipeline_storage_claims", Rule::Keep),
     table("pipeline_versions", Rule::Keep),
-    table("pipelines", Rule::Keep),
+    // Runs that started after the backup was made may still write, and nothing here names them. Releasing the restore
+    // does not take the mark away; an administrator does, once the old computes are stopped.
+    table("pipelines", Rule::Keep).restore(&[
+        "UPDATE pipelines SET writer_unproven = true, takeover_update_id = NULL",
+    ]),
     table("principals", Rule::Keep),
     table("project_blobs", Rule::Keep),
     table("project_bundles", Rule::Keep),
@@ -474,6 +488,7 @@ pub const RULES: &[TableRule] = &[
     table("projects", Rule::Keep),
     table("query_diagnoses", Rule::Keep),
     table("query_diagnoses_first_pass", Rule::Keep),
+    table("query_errors", Rule::Keep),
     table("query_history", Rule::Keep),
     table("quota_usage", Rule::Keep),
     table("quotas", Rule::Keep),

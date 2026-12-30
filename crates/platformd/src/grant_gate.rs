@@ -115,7 +115,7 @@ fn workspace_node(workspace: Uuid) -> Node {
 }
 
 /// The object's path from the workspace down.
-fn path(workspace: Uuid, object: Object<'_>) -> Vec<Node> {
+pub(crate) fn path(workspace: Uuid, object: Object<'_>) -> Vec<Node> {
     let catalog = |row: &CatalogRow| Node {
         kind: if row.kind == "foreign" {
             NodeKind::ForeignCatalog

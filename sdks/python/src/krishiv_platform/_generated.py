@@ -3285,6 +3285,7 @@ class Pipeline(TypedDict):
     description: Required[str]
     id: Required[str]
     managed_by: Required[str]
+    mode: Required[str]
     name: Required[str]
     owner: Required["PipelinePrincipal"]
     run_as: Required["PipelinePrincipal"]
@@ -3301,6 +3302,19 @@ class PipelineChanges(TypedDict):
     datasets: Required[list["ChangedDataset"]]
     up_to_date: Required[bool]
     version: Required[int]
+
+
+class PipelineCheck(TypedDict):
+    """What a check of a dataset found after a run."""
+
+    action: Required[str]
+    dataset: Required[str]
+    failed_rows: NotRequired[int]
+    measured_at: NotRequired[str]
+    name: Required[str]
+    passed_rows: NotRequired[int]
+    reason: NotRequired[str]
+    state: Required[str]
 
 
 class PipelineEvent(TypedDict):
@@ -3353,6 +3367,9 @@ class PipelineRun(TypedDict):
 
     all_datasets: Required[bool]
     cancel_requested: Required[bool]
+    checks: NotRequired[list["PipelineCheck"]]
+    compute_id: NotRequired[str]
+    continuous: Required[bool]
     datasets: Required[list[str]]
     ended_at: NotRequired[str]
     error_class: NotRequired[str]
@@ -3365,6 +3382,7 @@ class PipelineRun(TypedDict):
     reason: NotRequired[str]
     refreshes: NotRequired[list["DatasetRefresh"]]
     requested_by: Required["PipelinePrincipal"]
+    restarts_last_hour: NotRequired[int]
     run_as: NotRequired[str]
     started_at: NotRequired[str]
     state: Required[str]
@@ -3634,6 +3652,8 @@ class QueryRecord(TypedDict):
     ended_at: NotRequired[Union[str, None]]
     ended_by: NotRequired[Union[str, None]]
     error_class: NotRequired[Union[str, None]]
+    error_message: NotRequired[Union[str, None]]
+    error_sqlstate: NotRequired[Union[str, None]]
     id: Required[str]
     job_id: NotRequired[Union[str, None]]
     job_run_id: NotRequired[Union[str, None]]
@@ -5035,6 +5055,8 @@ IdleBasis: TypeAlias = Union[Literal["inferred"], str]
 
 InvitationPurpose: TypeAlias = Union[Literal["invite", "reset"], str]
 
+JobEnd: TypeAlias = Union[Literal["succeeded", "failed", "cancelled", "timed_out"], str]
+
 KernelStage: TypeAlias = Union[Literal["queued", "sandbox", "environment", "kernel", "session"], str]
 
 KernelState: TypeAlias = Union[Literal["starting", "ready", "restarting", "stopped"], str]
@@ -5162,6 +5184,8 @@ StorageCredentialId: TypeAlias = str
 SupportId: TypeAlias = str
 
 TableId: TypeAlias = str
+
+TablesUpdated: TypeAlias = Union[Literal["any_of", "all_of"], str]
 
 TagAssignmentId: TypeAlias = str
 
@@ -5482,6 +5506,7 @@ __all__ = [
     "IssuedToken",
     "Job",
     "JobAttribution",
+    "JobEnd",
     "JobFire",
     "JobPrincipal",
     "JobTeam",
@@ -5641,6 +5666,7 @@ __all__ = [
     "PinnedField",
     "Pipeline",
     "PipelineChanges",
+    "PipelineCheck",
     "PipelineEvent",
     "PipelineFile",
     "PipelineGraph",
@@ -5779,6 +5805,7 @@ __all__ = [
     "TableId",
     "TableLoadRequest",
     "TableStats",
+    "TablesUpdated",
     "Tag",
     "TagAssignment",
     "TagAssignmentBody",

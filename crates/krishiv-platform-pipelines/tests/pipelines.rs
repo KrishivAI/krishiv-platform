@@ -511,6 +511,26 @@ async fn a_pipeline_of_a_deployed_project_changes_only_there() -> Fallible {
 }
 
 #[tokio::test]
+async fn a_read_says_how_the_pipeline_runs() -> Fallible {
+    let db = TestDb::new().await?;
+    let place = Workspace::make(&db, "w").await?;
+    let owner = app_with(&db, place.person(), &[])?;
+    let made = send(&owner, "POST", &place.path(""), Some(&json!({"name": "p"}))).await?;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    assert_eq!(made.text("mode")?, "triggered");
+    let at = place.path(&format!("/{}", made.text("id")?));
+    let mut tx = db.store.workspace(place.org, place.ws).await?;
+    sqlx::query("UPDATE pipelines SET mode = 'continuous'")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let read = send(&owner, "GET", &at, None).await?;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.body);
+    assert_eq!(read.text("mode")?, "continuous");
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_folder_of_ones_own_needs_an_external_location() -> Fallible {
     let db = TestDb::new().await?;
     let place = Workspace::make(&db, "w").await?;

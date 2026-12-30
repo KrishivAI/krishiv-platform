@@ -477,6 +477,7 @@ async fn the_reapers_stop_says_when_the_sandbox_is_gone() -> TestResult {
     let id = new_id();
     let mut work = Work {
         attempt: claim.attempt.clone(),
+        lease: None,
         compute_id: Some(claim.compute_id),
         open_session: None,
         engine: None,

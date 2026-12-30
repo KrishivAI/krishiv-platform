@@ -102,6 +102,19 @@
     {/if}
   </form>
 
+  <fieldset class="ps-mode">
+    <legend>{m.modeTitle()}</legend>
+    <label>
+      <input type="radio" name="{uid}-mode" checked={pipeline.mode !== "continuous"} disabled />
+      <span>{m.modeTriggered()}<small>{m.modeTriggeredHelp()}</small></span>
+    </label>
+    <label>
+      <input type="radio" name="{uid}-mode" checked={pipeline.mode === "continuous"} disabled />
+      <span>{m.modeContinuous()}<small>{m.modeContinuousHelp()}</small></span>
+    </label>
+    <p>{m.modeContinuousOff()}</p>
+  </fieldset>
+
   <dl class="k-facts">
     <div>
       <dt>{m.storageLabel()} <HelpTip topic={m.storageLabel()} help={m.storageHelp()} /></dt>
@@ -131,6 +144,27 @@
     display: grid;
     gap: var(--space-4);
     margin-bottom: var(--space-6);
+  }
+  .ps-mode {
+    display: grid;
+    gap: var(--space-3);
+    margin: 0 0 var(--space-6);
+    padding: 0;
+    border: 0;
+  }
+  .ps-mode legend {
+    margin-bottom: var(--space-3);
+    padding: 0;
+    font: var(--t-section);
+  }
+  .ps-mode label {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-3);
+  }
+  .ps-mode small {
+    display: block;
+    color: var(--muted);
   }
   .ps .k-facts {
     grid-template-columns: 1fr;

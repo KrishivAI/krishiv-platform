@@ -3,6 +3,8 @@
 //! Runs over a real store, with an engine that answers what a test tells it: every state a run can be found in, what
 //! is lost on the way, cancels, stale runs, lineage, and who may start and stop what.
 
+#[path = "runs/asks.rs"]
+mod asks;
 #[expect(
     dead_code,
     reason = "tests/pipelines.rs uses the helpers this file does not"
@@ -14,23 +16,27 @@ mod common;
     reason = "tests/deploy.rs uses the helpers this file does not"
 )]
 mod deployed;
+#[path = "runs/supervisor.rs"]
+mod supervisor;
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use axum::Router;
 use axum::http::StatusCode;
-use common::{ALL, Answer, Fallible, Setup, Workspace, app, pipelines, send};
+use common::{ALL, Answer, Fallible, Setup, Workspace, app, pipelines, send, send_with};
 use deployed::{Case, FILTERED, member};
 use krishiv_platform_api::Caller;
 use krishiv_platform_api::lineage::{
     LineageObject, LineageRecord, LineageRecorded, LineageRun, LineageSink, RecordedFuture,
 };
 use krishiv_platform_pipelines::pipelines::MANAGED_BY_PROJECT;
+use krishiv_platform_pipelines::project::PROJECT_FILE;
 use krishiv_platform_pipelines::run_state::RunEnd;
 use krishiv_platform_pipelines::seams::{
-    Calendar, DatasetClass, DatasetRun, EngineRun, Generation, JobEnd, Member, Queue, RunAsk, Runs,
-    SeamFuture, Subject, UsedName,
+    Answer as EngineAnswer, AttemptLease, Calendar, CheckQuery, Checker, DatasetClass, DatasetRun,
+    EngineRun, Found, Generation, Guard, JobEnd, Member, Place, Queue, RunAsk, Runs, SeamFuture,
+    SentAsk, Subject, Unmeasured, UsedName,
 };
 use krishiv_platform_pipelines::{
     AWAITING_OWNER, COMPUTE_LOST, Left, MAY_LOSE_DATA, NOT_DEPLOYED, PAUSED, Pipelines, Progress,
@@ -40,6 +46,7 @@ use krishiv_platform_store::TenantTx;
 use krishiv_platform_types::{ApiError, ErrorCode};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
+use tokio::sync::Notify;
 use uuid::Uuid;
 
 /// What the engine, the jobs and the lineage hold.
@@ -50,7 +57,21 @@ struct Shop {
     runs: BTreeMap<Uuid, EngineRun>,
     /// The engine starts the run, and its answer does not arrive.
     lost: bool,
+    /// The answer does not arrive, and the run is not there yet: [`Work::lands`] starts it.
+    late: bool,
+    /// The answer to the next start is kept back until it is let go.
+    held: Option<Arc<Held>>,
     refuses: Option<&'static str>,
+    /// The engine takes no run yet, and says so before it wrote anything down.
+    not_yet: bool,
+    /// The compute has no started generation.
+    no_place: bool,
+    /// How often the compute was started again.
+    started_again: i64,
+    /// The epoch of the attempt that holds the job's task.
+    epoch: i64,
+    /// Another attempt takes the task over while the engine starts the run.
+    taken_over: bool,
     unreachable: bool,
     /// The class the engine refuses to read a run with.
     unread: Option<&'static str>,
@@ -65,6 +86,13 @@ struct Shop {
     ended: BTreeMap<Uuid, Option<JobEnd>>,
 }
 
+/// An answer of the engine that is on its way.
+#[derive(Default)]
+struct Held {
+    asked: Notify,
+    let_go: Notify,
+}
+
 #[derive(Clone, Default)]
 struct Work(Arc<Mutex<Shop>>);
 
@@ -72,7 +100,59 @@ fn no_answer() -> ApiError {
     ApiError::new(ErrorCode::Unavailable, "The engine does not answer.")
 }
 
+/// The run the engine makes of an ask.
+fn made_of(ask: &RunAsk, number: usize) -> EngineRun {
+    EngineRun {
+        run_id: format!("run-{number}"),
+        status: "QUEUED".to_owned(),
+        run_as: Some("owner".to_owned()),
+        generation: Some(ask.generation),
+        error_class: None,
+        error_message: None,
+        datasets: Vec::new(),
+    }
+}
+
 impl Work {
+    /// What the engine says to `ask`.
+    fn answer(&self, ask: &RunAsk) -> Result<EngineAnswer, ApiError> {
+        let mut shop = self.shop();
+        shop.asks.push(ask.clone());
+        if shop.taken_over {
+            shop.epoch += 1;
+        }
+        if let Some(class) = shop.refuses {
+            return Ok(EngineAnswer::Refused(
+                ApiError::new(ErrorCode::Conflict, "The engine refuses.").with_class(class, None),
+            ));
+        }
+        if shop.not_yet {
+            return Ok(EngineAnswer::NotYet(no_answer()));
+        }
+        if shop.late {
+            return Err(no_answer());
+        }
+        let number = shop.runs.len() + 1;
+        let run = shop
+            .runs
+            .entry(ask.request_id)
+            .or_insert_with(|| made_of(ask, number))
+            .clone();
+        if shop.lost {
+            return Err(no_answer());
+        }
+        Ok(EngineAnswer::Run(Box::new(run)))
+    }
+
+    /// The start of ask number `nth`, whose answer was lost, arrives at the engine only now.
+    fn lands(&self, nth: usize) -> Fallible {
+        let mut shop = self.shop();
+        let ask = shop.asks.get(nth).ok_or("no such request")?.clone();
+        let number = shop.runs.len() + 1;
+        shop.runs.insert(ask.request_id, made_of(&ask, number));
+        Ok(())
+    }
+
     fn shop(&self) -> MutexGuard<'_, Shop> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -89,35 +169,43 @@ impl Work {
 }
 
 impl Runs for Work {
-    fn start<'a>(&'a self, _subject: &'a Subject, ask: &'a RunAsk) -> SeamFuture<'a, EngineRun> {
+    fn place<'a>(&'a self, _subject: &'a Subject, _update: Uuid) -> SeamFuture<'a, Place> {
         Box::pin(async move {
-            let mut shop = self.shop();
-            shop.asks.push(ask.clone());
-            if let Some(class) = shop.refuses {
-                return Err(ApiError::new(ErrorCode::Conflict, "The engine refuses.")
-                    .with_class(class, None));
+            let shop = self.shop();
+            Ok(Place {
+                compute_id: Uuid::from_u128(7),
+                number: (!shop.no_place).then_some(1 + shop.started_again),
+            })
+        })
+    }
+
+    fn start<'a>(&'a self, _subject: &'a Subject, ask: &'a RunAsk) -> SeamFuture<'a, EngineAnswer> {
+        Box::pin(async move {
+            let answer = self.answer(ask);
+            let held = self.shop().held.take();
+            if let Some(held) = held {
+                held.asked.notify_one();
+                held.let_go.notified().await;
             }
-            let number = shop.runs.len() + 1;
-            let run = shop
-                .runs
-                .entry(ask.request_id)
-                .or_insert_with(|| EngineRun {
-                    run_id: format!("run-{number}"),
-                    status: "QUEUED".to_owned(),
-                    run_as: Some("owner".to_owned()),
-                    generation: Some(Generation {
-                        compute_id: Uuid::from_u128(7),
-                        number: 1,
-                    }),
-                    error_class: None,
-                    error_message: None,
-                    datasets: Vec::new(),
-                })
-                .clone();
-            if shop.lost {
+            answer
+        })
+    }
+
+    fn find<'a>(&'a self, _subject: &'a Subject, ask: &'a SentAsk) -> SeamFuture<'a, Found> {
+        Box::pin(async move {
+            let shop = self.shop();
+            assert!(ask.asked_us > 0 && ask.token > 0);
+            let run = shop.runs.get(&ask.request_id);
+            if let (Some(run), false) = (run, shop.unreachable) {
+                return Ok(Found::Run(Box::new(run.clone())));
+            }
+            if shop.stopped {
+                return Ok(Found::Never);
+            }
+            if shop.unreachable {
                 return Err(no_answer());
             }
-            Ok(run)
+            Ok(Found::Open)
         })
     }
 
@@ -191,6 +279,25 @@ impl Queue for Work {
             }
         })
     }
+
+    fn holds<'a>(
+        &'a self,
+        _tx: &'a mut TenantTx,
+        _job_run: Uuid,
+        by: &'a AttemptLease,
+    ) -> SeamFuture<'a, bool> {
+        Box::pin(async move { Ok(by.epoch == self.shop().epoch) })
+    }
+}
+
+/// The attempt of the job's task that asks, with this epoch.
+fn attempt(epoch: i64) -> AttemptLease {
+    AttemptLease {
+        task_key: "pipeline".to_owned(),
+        repair_pass: 0,
+        attempt: 1,
+        epoch,
+    }
 }
 
 impl LineageSink for Work {
@@ -210,12 +317,17 @@ impl LineageSink for Work {
     }
 }
 
+/// A start without an answer.
+const UNCONFIRMED: Progress = Progress::Waiting("start_unconfirmed");
+
 /// A deployed pipeline whose runs go to [`Work`].
 struct Running {
     case: Case,
     work: Work,
     owner: Router,
     pipelines: Pipelines,
+    /// The outbox's relay, once an event needed one.
+    relay: tokio::sync::Mutex<Option<krishiv_platform_store::outbox::relay::Relay>>,
 }
 
 impl Running {
@@ -234,6 +346,7 @@ impl Running {
             work,
             owner,
             pipelines,
+            relay: tokio::sync::Mutex::new(None),
         })
     }
 
@@ -287,8 +400,31 @@ impl Running {
     }
 
     async fn try_step(&self, job_run: Uuid) -> Result<Progress, ApiError> {
+        let epoch = self.work.shop().epoch;
+        self.step_by(job_run, epoch).await
+    }
+
+    /// A step by the attempt with this epoch.
+    async fn step_by(&self, job_run: Uuid, epoch: i64) -> Result<Progress, ApiError> {
         let place = self.case.place;
-        self.pipelines.advance(place.org, place.ws, job_run).await
+        let guard = Guard::Attempt(attempt(epoch));
+        self.pipelines
+            .advance(place.org, place.ws, job_run, &guard)
+            .await
+    }
+
+    /// Every ask in order: its token and its outcome.
+    async fn asked(&self) -> Fallible<Vec<String>> {
+        self.texts("SELECT concat_ws(' ', token, outcome) FROM update_asks ORDER BY token")
+            .await
+    }
+
+    /// The token the pipeline's writers are checked against now.
+    async fn token(&self) -> Fallible<i64> {
+        let rows = self
+            .texts("SELECT update_generation::text FROM pipelines")
+            .await?;
+        Ok(rows.first().ok_or("no pipeline")?.parse()?)
     }
 
     async fn texts(&self, query: &'static str) -> Fallible<Vec<String>> {
@@ -326,14 +462,14 @@ impl Running {
         Ok(ids.first().ok_or("no pipeline")?.parse()?)
     }
 
-    /// Whether the engine's run `engine_run` may commit now, else the class it is refused with.
-    async fn may_commit(&self, engine_run: &str) -> Fallible<Result<(), String>> {
+    /// Whether the run started with `token` may commit now, else the class it is refused with.
+    async fn may_commit(&self, token: i64) -> Fallible<Result<(), String>> {
         let place = self.case.place;
         let pipeline = self.pipeline().await?;
         let mut tx = self.case.db.store.workspace(place.org, place.ws).await?;
         let answer = self
             .pipelines
-            .may_commit(&mut tx, place.org, place.ws, pipeline, engine_run)
+            .may_commit(&mut tx, place.org, place.ws, pipeline, token)
             .await;
         tx.rollback().await?;
         Ok(answer.map_err(|e| e.class().unwrap_or("no class").to_owned()))
@@ -396,6 +532,9 @@ const CANCELLED: Progress = Progress::Over {
     class: None,
 };
 
+#[path = "runs/events.rs"]
+mod events;
+
 #[tokio::test]
 async fn a_run_goes_to_its_end_and_its_commit_is_in_the_lineage_once() -> Fallible {
     let it = Running::new().await?;
@@ -455,27 +594,6 @@ async fn a_run_goes_to_its_end_and_its_commit_is_in_the_lineage_once() -> Fallib
         "{:?}",
         record.sources
     );
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_start_whose_answer_was_lost_is_asked_for_again_as_the_same_request() -> Fallible {
-    let it = Running::new().await?;
-    let job_run = it.queued().await?;
-    it.step(job_run).await?;
-    it.work.shop().lost = true;
-    let Err(error) = it.try_step(job_run).await else {
-        return Err("the start had no answer".into());
-    };
-    assert_eq!(error.status(), 503);
-    assert_eq!(it.last("state").await?, "resolving");
-
-    it.work.shop().lost = false;
-    assert_eq!(it.step(job_run).await?, Progress::Running);
-    let shop = it.work.shop();
-    assert_eq!(shop.asks.len(), 2);
-    assert_eq!(shop.asks[0].request_id, shop.asks[1].request_id);
-    assert_eq!(shop.runs.len(), 1, "the engine ran it once");
     Ok(())
 }
 
@@ -686,7 +804,10 @@ async fn a_cancelled_run_is_over_when_the_engine_says_so_and_keeps_its_commits()
     assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
     assert_eq!(it.last("cancel").await?, "true");
     assert_eq!(it.last("state").await?, "running", "the engine still runs");
-    assert_eq!(it.may_commit("run-1").await?, Err(RUN_STALE.to_owned()));
+    assert_eq!(
+        it.may_commit(it.token().await?).await?,
+        Err(RUN_STALE.to_owned())
+    );
 
     assert_eq!(it.step(job_run).await?, Progress::Running);
     assert_eq!(it.work.shop().stops, ["run-1"]);
@@ -703,7 +824,7 @@ async fn a_cancelled_run_whose_compute_stopped_is_cancelled() -> Fallible {
     let job_run = it.started().await?;
     let place = it.case.place;
     it.pipelines
-        .cancel_run(place.org, place.ws, job_run, None)
+        .cancel_run(place.org, place.ws, job_run, None, None)
         .await
         .map_err(|e| e.message().to_owned())?;
     it.work.shop().stopped = true;
@@ -727,20 +848,26 @@ async fn a_source_that_got_a_filter_fails_the_run_before_the_engine_is_asked() -
 async fn a_commit_needs_a_run_under_way_and_sources_it_may_still_read() -> Fallible {
     let it = Running::new().await?;
     let stale = Err(RUN_STALE.to_owned());
-    assert_eq!(it.may_commit("run-1").await?, stale, "no run");
+    assert_eq!(it.may_commit(0).await?, stale, "no run");
     let job_run = it.queued().await?;
     it.step(job_run).await?;
-    assert_eq!(it.may_commit("run-1").await?, Ok(()), "being started");
+    assert_eq!(
+        it.may_commit(it.token().await?).await?,
+        stale,
+        "not asked for"
+    );
     it.step(job_run).await?;
-    assert_eq!(it.may_commit("run-1").await?, Ok(()));
-    assert_eq!(it.may_commit("run-2").await?, stale, "another run");
+    let token = it.token().await?;
+    assert_eq!(it.may_commit(token).await?, Ok(()));
+    assert_eq!(it.may_commit(token - 1).await?, stale, "an older token");
+    assert_eq!(it.may_commit(token + 1).await?, stale, "a token of no ask");
 
     it.case.fake.world().filtered_later = true;
-    assert_eq!(it.may_commit("run-1").await?, Err(FILTERED.to_owned()));
+    assert_eq!(it.may_commit(token).await?, Err(FILTERED.to_owned()));
     it.case.fake.world().filtered_later = false;
     it.work.says(0, "SUCCEEDED", vec![committed()])?;
     assert_eq!(it.step(job_run).await?, COMPLETED);
-    assert_eq!(it.may_commit("run-1").await?, stale, "over");
+    assert_eq!(it.may_commit(token).await?, stale, "over");
     Ok(())
 }
 
@@ -756,9 +883,10 @@ async fn a_run_that_read_a_changed_view_begins_again_as_a_new_request() -> Falli
     let job_run = it.started().await?;
     let request = it.last("request").await?;
     assert_eq!(it.stale(Uuid::now_v7()).await?, 0, "a view it did not read");
-    assert_eq!(it.may_commit("run-1").await?, Ok(()));
+    let token = it.token().await?;
+    assert_eq!(it.may_commit(token).await?, Ok(()));
     assert_eq!(it.stale(view).await?, 1);
-    assert_eq!(it.may_commit("run-1").await?, Err(RUN_STALE.to_owned()));
+    assert_eq!(it.may_commit(token).await?, Err(RUN_STALE.to_owned()));
 
     it.work.says(0, "FAILED", vec![dataset("FAILED")])?;
     assert_eq!(it.step(job_run).await?, Progress::Running);
@@ -770,6 +898,8 @@ async fn a_run_that_read_a_changed_view_begins_again_as_a_new_request() -> Falli
     assert_eq!(it.datasets().await?, ["orders queued"]);
     assert_eq!(it.step(job_run).await?, Progress::Running);
     assert_eq!(it.last("engine").await?, "run-2");
+    assert_eq!(it.may_commit(token).await?, Err(RUN_STALE.to_owned()));
+    assert_eq!(it.token().await?, token + 1);
     it.work.says(1, "SUCCEEDED", vec![committed()])?;
     assert_eq!(it.step(job_run).await?, COMPLETED);
     Ok(())
@@ -982,12 +1112,12 @@ async fn another_organization_sees_and_moves_no_run() -> Fallible {
     let other = Workspace::make(&it.case.db, "other").await?;
     let theirs = it
         .pipelines
-        .advance(other.org, other.ws, job_run)
+        .advance(other.org, other.ws, job_run, &Guard::Attempt(attempt(0)))
         .await
         .map_err(|e| e.message().to_owned())?;
     assert_eq!(theirs, CANCELLED, "no such run there");
     it.pipelines
-        .cancel_run(other.org, other.ws, job_run, None)
+        .cancel_run(other.org, other.ws, job_run, None, None)
         .await
         .map_err(|e| e.message().to_owned())?;
     assert_eq!(it.last("state").await?, "queued");
@@ -1037,7 +1167,7 @@ async fn a_job_run_cancelled_before_its_run_started_ends_it() -> Fallible {
     let place = it.case.place;
     let first = it.queued().await?;
     it.pipelines
-        .cancel_run(place.org, place.ws, first, None)
+        .cancel_run(place.org, place.ws, first, None, None)
         .await
         .map_err(|e| e.message().to_owned())?;
     assert_eq!(it.last("state").await?, "cancelled");
@@ -1134,7 +1264,7 @@ async fn a_run_stopped_for_a_failure_fails_with_it_unless_someone_cancelled_it_f
             let place = it.case.place;
             for why in asked {
                 it.pipelines
-                    .cancel_run(place.org, place.ws, job_run, why)
+                    .cancel_run(place.org, place.ws, job_run, None, why)
                     .await
                     .map_err(|e| e.message().to_owned())?;
             }
@@ -1737,5 +1867,389 @@ async fn a_target_lag_runs_when_the_data_is_about_to_be_too_old() -> Fallible {
         .await?;
     assert_eq!(it.fire().await?, 1, "too old");
     assert_eq!(it.last("state").await?, "queued");
+    Ok(())
+}
+
+/// Asks for the run `job_run` to stop.
+async fn cancel(it: &Running, job_run: Uuid) -> Fallible {
+    let place = it.case.place;
+    it.pipelines
+        .cancel_run(place.org, place.ws, job_run, None, None)
+        .await
+        .map_err(|e| e.message().to_owned())?;
+    Ok(())
+}
+
+/// A run whose start the engine never answered, and that is to stop.
+async fn unanswered(it: &Running) -> Fallible<Uuid> {
+    let job_run = it.queued().await?;
+    assert_eq!(it.step(job_run).await?, Progress::Running, "resolved");
+    it.work.shop().lost = true;
+    assert_eq!(it.step(job_run).await?, UNCONFIRMED, "no answer");
+    assert_eq!(it.last("state").await?, "resolving");
+    cancel(it, job_run).await?;
+    Ok(job_run)
+}
+
+#[tokio::test]
+async fn a_stop_before_the_engine_was_asked_sends_it_nothing() -> Fallible {
+    let it = Running::new().await?;
+    let job_run = it.queued().await?;
+    assert_eq!(it.step(job_run).await?, Progress::Running, "resolved");
+    cancel(&it, job_run).await?;
+    assert_eq!(it.step(job_run).await?, CANCELLED);
+    assert_eq!(it.last("settled").await?, "true");
+    assert!(it.work.shop().asks.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_pipeline_deleted_before_the_engine_was_asked_sends_it_nothing() -> Fallible {
+    let it = Running::new().await?;
+    let job_run = it.queued().await?;
+    assert_eq!(it.step(job_run).await?, Progress::Running, "resolved");
+    let place = it.case.place;
+    let mut tx = it.case.db.store.workspace(place.org, place.ws).await?;
+    sqlx::query("UPDATE pipelines SET deleted_at = now()")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    assert_eq!(it.step(job_run).await?, CANCELLED);
+    assert!(it.work.shop().asks.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stop_after_a_start_without_an_answer_finds_the_run_and_stops_it() -> Fallible {
+    let it = Running::new().await?;
+    let job_run = unanswered(&it).await?;
+    assert_eq!(it.step(job_run).await?, Progress::Running, "found");
+    assert_eq!(it.last("state").await?, "running");
+    assert_ne!(it.last("engine").await?, "");
+    it.step(job_run).await?;
+    assert_eq!(it.work.shop().stops.len(), 1);
+    assert_eq!(it.work.shop().asks.len(), 1, "not asked for again");
+    it.work.says(0, "CANCELLED", vec![])?;
+    assert_eq!(it.step(job_run).await?, CANCELLED);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stopped_run_that_nobody_finds_stays_open_until_its_compute_is_stopped() -> Fallible {
+    let it = Running::new().await?;
+    let job_run = unanswered(&it).await?;
+    it.work.shop().runs.clear();
+    let open = Progress::Waiting("start_unconfirmed");
+    assert_eq!(it.step(job_run).await?, open);
+    assert_eq!(it.last("state").await?, "resolving");
+    assert_eq!(it.last("wait").await?, "start_unconfirmed");
+    assert_eq!(it.last("settled").await?, "false");
+
+    it.work.shop().unreachable = true;
+    let unreachable = Progress::Waiting("compute_unreachable");
+    assert_eq!(it.step(job_run).await?, unreachable);
+    assert_eq!(it.last("state").await?, "resolving");
+
+    it.work.shop().stopped = true;
+    assert_eq!(it.step(job_run).await?, CANCELLED);
+    assert_eq!(it.last("wait").await?, "");
+    assert_eq!(it.last("settled").await?, "true");
+    assert_eq!(it.work.shop().asks.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stop_on_a_compute_that_does_not_answer_says_what_it_waits_for() -> Fallible {
+    let it = Running::new().await?;
+    let job_run = it.started().await?;
+    cancel(&it, job_run).await?;
+    it.work.shop().unreachable = true;
+    let unreachable = Progress::Waiting("compute_unreachable");
+    assert_eq!(it.step(job_run).await?, unreachable);
+    assert_eq!(it.last("state").await?, "running");
+    assert_eq!(it.last("wait").await?, "compute_unreachable");
+    it.work.shop().unreachable = false;
+    assert_eq!(it.step(job_run).await?, Progress::Running);
+    assert_eq!(it.last("wait").await?, "", "it answers again");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_run_that_lasts_says_how_often_it_was_started_again_and_where() -> Fallible {
+    let it = Running::new().await?;
+    it.queued().await?;
+    // Two starts again in the last hour, the second of which lasts now, and one before it.
+    it.case
+        .change(
+            "INSERT INTO updates (org_id, workspace_id, id, pipeline_id, trigger_kind, requested_by, request_id,
+                                  state, cause, queued_at, ended_at, settled_at)
+             SELECT org_id, workspace_id, gen_random_uuid(), id, 'manual', gen_random_uuid(), gen_random_uuid(),
+                    CASE WHEN live THEN 'running' ELSE 'failed' END, 'restart', now() - age,
+                    CASE WHEN live THEN NULL ELSE now() END, CASE WHEN live THEN NULL ELSE now() END
+             FROM pipelines, (VALUES (interval '2 hours', false), (interval '30 minutes', false),
+                                     (interval '-1 second', true)) AS starts (age, live)",
+        )
+        .await?;
+    it.case
+        .change(
+            "INSERT INTO update_asks (org_id, workspace_id, pipeline_id, update_id, request_id, token, compute_id,
+                                      compute_generation)
+             SELECT org_id, workspace_id, pipeline_id, id, gen_random_uuid(), 1,
+                    '00000000-0000-7000-8000-000000000001', 1
+             FROM updates WHERE job_run_id IS NULL AND ended_at IS NULL",
+        )
+        .await?;
+    let answer = send(&it.owner, "GET", &it.case.at("/updates"), None).await?;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    let runs = answer.body["items"].as_array().ok_or("no runs")?;
+    let lasting = &runs[0];
+    assert_eq!(lasting["continuous"], true, "{lasting}");
+    assert_eq!(lasting["restarts_last_hour"], 2, "{lasting}");
+    assert!(
+        lasting["compute_id"]
+            .as_str()
+            .is_some_and(|id| id.starts_with("cmp_")),
+        "{lasting}"
+    );
+    // A run that ended, and a run of the Jobs module, say neither.
+    for other in &runs[1..] {
+        assert!(other.get("restarts_last_hour").is_none(), "{other}");
+        assert!(other.get("compute_id").is_none(), "{other}");
+    }
+    assert_eq!(runs[1]["continuous"], false, "{}", runs[1]);
+    Ok(())
+}
+
+/// Answers each query of checks with the next scripted answer, and keeps what it was asked.
+#[derive(Clone, Default)]
+struct Reader(Arc<Mutex<Script>>);
+
+#[derive(Default)]
+struct Script {
+    answers: Vec<Result<Vec<i64>, Unmeasured>>,
+    asked: Vec<String>,
+}
+
+impl Reader {
+    fn script(&self) -> MutexGuard<'_, Script> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn answering(answers: &[Result<Vec<i64>, Unmeasured>]) -> Self {
+        let reader = Self::default();
+        reader.script().answers = answers.to_vec();
+        reader
+    }
+}
+
+impl Checker for Reader {
+    fn read<'a>(
+        &'a self,
+        _subject: &'a Subject,
+        query: &'a CheckQuery,
+        _within: std::time::Duration,
+    ) -> SeamFuture<'a, Result<Vec<i64>, Unmeasured>> {
+        Box::pin(async move {
+            let mut script = self.script();
+            script.asked.push(query.select.clone());
+            if script.answers.is_empty() {
+                return Ok(Err(Unmeasured::Error));
+            }
+            Ok(script.answers.remove(0))
+        })
+    }
+}
+
+const CHECKS: &str = "dataset: orders
+checks:
+  - name: positive
+    expr: id > 0
+    action: warn
+  - name: known
+    expr: id IS NOT NULL
+    action: warn
+";
+
+/// A deployed pipeline whose `orders` has two checks, with `reader` to count.
+async fn checked(reader: &Reader) -> Fallible<Running> {
+    let case = Case::new().await?;
+    let files = json!([
+        {
+            "path": PROJECT_FILE,
+            "content": "name: Orders\nlibraries:\n  - glob:\n      include: transformations/**\n",
+        },
+        { "path": "transformations/orders.sql", "content": "SELECT 1" },
+        { "path": "checks/orders.yml", "content": CHECKS },
+    ]);
+    let changed = send_with(
+        &case.owner,
+        "PATCH",
+        &case.at(""),
+        Some(&json!({ "files": files })),
+        &[("if-match", "\"1\"")],
+    )
+    .await?;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
+    case.deployed().await?;
+    let mut it = Running::over(case)?;
+    it.pipelines = pipelines(&it.case.db, &setup(&it.case, &it.work, &[]))
+        .with_checker(Arc::new(reader.clone()));
+    Ok(it)
+}
+
+/// Runs `orders` to its commit and to the end of its checks, and gives the run's checks as the API shows them.
+async fn run_checked(it: &Running) -> Fallible<Vec<String>> {
+    let job_run = it.started().await?;
+    it.work.says(0, "SUCCEEDED", vec![committed()])?;
+    for _ in 0..3 {
+        it.step(job_run).await?;
+    }
+    assert_eq!(
+        it.last("state").await?,
+        "completed",
+        "a check never fails a run"
+    );
+    let runs = send(&it.owner, "GET", &it.case.at("/updates"), None).await?;
+    let run = runs.body["items"][0]["id"].as_str().ok_or("no run")?;
+    let got = send(
+        &it.owner,
+        "GET",
+        &it.case.at(&format!("/updates/{run}")),
+        None,
+    )
+    .await?;
+    assert_eq!(got.status, StatusCode::OK, "{}", got.body);
+    let checks = got.body["checks"].as_array().ok_or("no checks")?;
+    Ok(checks
+        .iter()
+        .map(|c| {
+            format!(
+                "{} {} {} {} {}",
+                c["name"], c["state"], c["passed_rows"], c["failed_rows"], c["reason"]
+            )
+            .replace('"', "")
+        })
+        .collect())
+}
+
+#[tokio::test]
+async fn the_rows_that_fail_a_check_are_counted_and_the_run_completes() -> Fallible {
+    let reader = Reader::answering(&[Ok(vec![5, 2, 0])]);
+    let it = checked(&reader).await?;
+    assert_eq!(
+        run_checked(&it).await?,
+        ["known passed 5 0 null", "positive failed 3 2 null"]
+    );
+    assert_eq!(
+        reader.script().asked.len(),
+        1,
+        "one query for the dataset, once"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_check_that_cannot_be_counted_is_not_measured_and_the_others_are() -> Fallible {
+    let reader = Reader::answering(&[Err(Unmeasured::Error), Ok(vec![5, 1])]);
+    let it = checked(&reader).await?;
+    assert_eq!(
+        run_checked(&it).await?,
+        [
+            "known not_measured null null error",
+            "positive failed 4 1 null"
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_table_under_a_mask_is_never_shown_as_passed() -> Fallible {
+    let reader = Reader::answering(&[Err(Unmeasured::Masked)]);
+    let it = checked(&reader).await?;
+    assert_eq!(
+        run_checked(&it).await?,
+        [
+            "known not_measured null null masked",
+            "positive not_measured null null masked"
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_checks_of_a_run_are_measured_once() -> Fallible {
+    let reader = Reader::answering(&[Ok(vec![5, 0, 0])]);
+    let it = checked(&reader).await?;
+    let job_run = it.started().await?;
+    it.work.says(0, "SUCCEEDED", vec![committed()])?;
+    for _ in 0..5 {
+        it.step(job_run).await?;
+    }
+    assert_eq!(reader.script().asked.len(), 1);
+    assert_eq!(
+        it.texts("SELECT count(*)::text FROM check_results").await?,
+        ["2"]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_cancelled_run_does_not_measure_its_checks() -> Fallible {
+    let reader = Reader::answering(&[Ok(vec![5, 0, 0])]);
+    let it = checked(&reader).await?;
+    let job_run = it.started().await?;
+    it.work.says(0, "RUNNING", vec![committed()])?;
+    assert_eq!(it.stop().await?.status, StatusCode::OK);
+    assert_eq!(it.step(job_run).await?, Progress::Running);
+    it.work.says(0, "CANCELLED", vec![committed()])?;
+    assert_eq!(it.step(job_run).await?, CANCELLED);
+    assert!(reader.script().asked.is_empty());
+    assert_eq!(
+        it.texts(
+            "SELECT concat_ws(' ', check_name, reason, passed::text) FROM check_results ORDER BY 1"
+        )
+        .await?,
+        ["known cancelled", "positive cancelled"]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_cancelled_run_has_no_check_for_a_dataset_it_did_not_commit() -> Fallible {
+    let reader = Reader::default();
+    let it = checked(&reader).await?;
+    let job_run = it.started().await?;
+    it.work.says(0, "RUNNING", vec![dataset("RUNNING")])?;
+    assert_eq!(it.stop().await?.status, StatusCode::OK);
+    assert_eq!(it.step(job_run).await?, Progress::Running);
+    it.work.says(0, "CANCELLED", vec![dataset("CANCELLED")])?;
+    assert_eq!(it.step(job_run).await?, CANCELLED);
+    assert_eq!(
+        it.texts("SELECT count(*)::text FROM check_results").await?,
+        ["0"]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn counts_read_after_a_later_run_began_again_are_superseded() -> Fallible {
+    let reader = Reader::answering(&[Ok(vec![5, 0, 0])]);
+    let it = checked(&reader).await?;
+    let first = it.started().await?;
+    it.work.says(0, "SUCCEEDED", vec![committed()])?;
+    it.step(first).await?;
+    assert!(reader.script().asked.is_empty(), "not counted yet");
+    let later = it.started().await?;
+    it.sql("UPDATE updates SET stale_since = now() WHERE state = 'running'")
+        .await?;
+    it.work.says(1, "FAILED", vec![])?;
+    it.step(later).await?;
+    assert_eq!(it.last("state").await?, "initializing");
+    it.step(first).await?;
+    assert_eq!(
+        it.texts("SELECT concat_ws(' ', check_name, reason) FROM check_results ORDER BY 1")
+            .await?,
+        ["known superseded", "positive superseded"]
+    );
     Ok(())
 }

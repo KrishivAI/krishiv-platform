@@ -23,7 +23,7 @@ use krishiv_platform_jobs::outcome::Failure;
 use krishiv_platform_jobs::outside_task::{Look, Outside, OutsideRunner};
 use krishiv_platform_jobs::reaper::{Reaper, Taken};
 use krishiv_platform_jobs::runs::{mount_runs, run_entries};
-use krishiv_platform_jobs::scheduler::Holder;
+use krishiv_platform_jobs::scheduler::{AttemptLease, Holder};
 use krishiv_platform_jobs::sql_task::Timing;
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
@@ -84,6 +84,8 @@ struct Script {
     /// The class each cancel gave as its reason.
     whys: Mutex<Vec<Option<String>>>,
     looked: Mutex<Vec<Uuid>>,
+    /// The lease each look and each cancel named.
+    leases: Mutex<Vec<Option<AttemptLease>>>,
     /// Looks since the first cancel.
     since: Mutex<usize>,
     /// How long a look takes once the work was asked to stop.
@@ -111,6 +113,7 @@ impl Script {
             cancels: Mutex::new(Vec::new()),
             whys: Mutex::new(Vec::new()),
             looked: Mutex::new(Vec::new()),
+            leases: Mutex::new(Vec::new()),
             since: Mutex::new(0),
         }
     }
@@ -145,8 +148,14 @@ impl Outside for Script {
         TaskKind::PipelineRefresh
     }
 
-    fn look<'a>(&'a self, _: &'a Holder, run: Uuid) -> RunnerFuture<'a, Result<Look, ApiError>> {
+    fn look<'a>(
+        &'a self,
+        _: &'a Holder,
+        run: Uuid,
+        lease: Option<&'a AttemptLease>,
+    ) -> RunnerFuture<'a, Result<Look, ApiError>> {
         Box::pin(async move {
+            locked(&self.leases).push(lease.cloned());
             if self.cancelled() {
                 tokio::time::sleep(self.slow).await;
             }
@@ -158,9 +167,11 @@ impl Outside for Script {
         &'a self,
         _: &'a Holder,
         run: Uuid,
+        lease: Option<&'a AttemptLease>,
         why: Option<&'a Failure>,
     ) -> RunnerFuture<'a, Result<(), ApiError>> {
         Box::pin(async move {
+            locked(&self.leases).push(lease.cloned());
             locked(&self.whys).push(why.map(|f| f.class.clone()));
             locked(&self.cancels).push(run);
             Ok(())
@@ -461,6 +472,7 @@ async fn a_copy_that_takes_the_task_over_follows_the_same_work() -> TestResult {
         Script::new(vec![Ok(Look::Going), Ok(Look::Succeeded)]),
     );
     let (old_runner, new_runner) = (runner(&db, COPY, &old), runner(&db, OTHER, &new));
+    let taken = Mutex::new(None);
     tokio::try_join!(follow(&old_runner, &first), async {
         until("a look", || !locked(&old.looked).is_empty()).await?;
         for _ in 0..100 {
@@ -479,6 +491,7 @@ async fn a_copy_that_takes_the_task_over_follows_the_same_work() -> TestResult {
             .pass(10)
             .await;
             if let Some(Taken::Watch { claim, .. }) = pass.taken.pop() {
+                *locked(&taken) = Some(claim.lease_epoch);
                 return follow(&new_runner, &claim).await;
             }
         }
@@ -486,6 +499,19 @@ async fn a_copy_that_takes_the_task_over_follows_the_same_work() -> TestResult {
     })?;
     assert_eq!(texts(&db, w, ATTEMPT).await?, ["succeeded"]);
     assert_eq!(*locked(&new.looked), vec![run; 2]);
+    // Each copy names its own lease, so the module can tell the one that was replaced.
+    let epochs = |of: &Script| -> Vec<Option<i64>> {
+        let mut epochs: Vec<_> = locked(&of.leases)
+            .iter()
+            .map(|l| l.as_ref().map(|l| l.epoch))
+            .collect();
+        epochs.dedup();
+        epochs
+    };
+    let taken = *locked(&taken);
+    assert_eq!(epochs(&old), [Some(first.lease_epoch)]);
+    assert_eq!(epochs(&new), [taken]);
+    assert!(taken > Some(first.lease_epoch));
     // The copy that lost the lease left the work alone.
     assert!(!old.cancelled() && !new.cancelled());
     Ok(())
