@@ -361,9 +361,9 @@ test("beside a run: the job's runs with this one marked, and what it ran with", 
   await expect(runs.getByRole("link")).toHaveCount(2);
   await expect(runs.locator('[aria-current="page"]')).toHaveAttribute("href", /\/runs\/run_212$/);
   const details = page.locator(".jb-set");
-  await expect(details).toContainText("Started byschedule");
+  await expect(details).toContainText("Started by Schedule");
   await expect(details).toContainText("4 minutes");
-  await expect(details).toContainText("day2026-11-27");
+  await expect(details).toContainText("day 2026-11-27");
   await expect(details).toContainText("run_212");
 });
 
