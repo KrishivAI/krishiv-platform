@@ -992,6 +992,7 @@
         onOpen={(p) => void go(ws, p)}
         onClose={closeFile}
         onReopen={reopenFile}
+        onAlone={() => editor?.focus()}
       />
       <header class="sqlx-h">
         <h1>{nameOf(file)}</h1>
@@ -1120,10 +1121,17 @@
             {@render progress()}
             {@render noRows()}
           {:else if s?.state === "failed"}
-            {@const why = s.error && failureBody(s.error)}
+            {@const failed = s}
             <Lazy load={() => import("#lib/sql/Failed.svelte")}>
               {#snippet children(Failed)}
-                <Failed {why} at={failedAt} {inEditor} ongo={(line, column) => editor?.mark(line, column, true)} />
+                <Failed
+                  s={failed}
+                  text={ranText}
+                  at={failedAt}
+                  {inEditor}
+                  ongo={(line, column) => editor?.mark(line, column, true)}
+                  onfix={(fix) => editor?.correct(ranFrom, fix)}
+                />
               {/snippet}
             </Lazy>
           {:else if s?.state === "cancelled" && held.rows.length === 0}

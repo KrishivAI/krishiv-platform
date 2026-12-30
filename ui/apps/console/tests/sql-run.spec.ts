@@ -63,7 +63,7 @@ test("Cancel reaches the API within 1 s and the run ends cancelled", async ({ pa
   const cancel = page.getByRole("button", { name: "Cancel" });
   const clicked = Date.now();
   await cancel.click();
-  await expect(page.getByText("The statement was cancelled before it finished.")).toBeVisible();
+  await expect(page.locator(".sqlx-strip").getByRole("status")).toHaveText("Cancelled");
   const sent = calls.find((c) => c.path.endsWith(":cancel"));
   expect(sent).toBeDefined();
   expect((sent?.at ?? Infinity) - clicked).toBeLessThan(1000);
@@ -105,7 +105,7 @@ test("a statement without rows says it is done", async ({ page }) => {
     state: () => statement("succeeded", { statement_kind: "command", elapsed_ms: 220 }),
   });
   await page.getByRole("button", { name: "Run", exact: true }).click();
-  await expect(page.getByText("Statement done in 220 ms. This statement returns no rows.")).toBeVisible();
+  await expect(page.locator(".sqlx-strip").getByRole("status")).toHaveText("Done in 220 ms");
 });
 
 test("without a compute the editor is read-only and there is no Run", async ({ page }) => {

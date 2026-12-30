@@ -3,7 +3,8 @@
 <!-- The frame's compute picker: the computes the person may USE, each with its state, size
      and (cloud) price an hour; the choice is kept per workspace (prefs.ts) and the SQL editor starts it on the first
      query. `compute.state` on the workspace stream refreshes the list (its key is under the workspace's computes).
-     Absent while the person may use no compute. -->
+     Absent while the person may use no compute. With exactly one there is nothing to choose: its name stands as a
+     link to its page, with its state in words when it does not run (owner, 2026-12-30). -->
 <script lang="ts">
   import { resolve } from "$app/paths";
   import { createQuery } from "@tanstack/svelte-query";
@@ -37,7 +38,20 @@
   }
 </script>
 
-{#if current}
+{#if current && list.length === 1}
+  {@const view = stateView(current.state)}
+  <a
+    class="k-compute k-compute--one"
+    href={resolve("/(app)/w/[ws]/computes/[compute]", { ws, compute: current.name })}
+    aria-label={m.pickerOne({ name: current.name, meta: meta(current) })}
+  >
+    <span class={dot(view.tone)} aria-hidden="true"></span><span class="name">{current.name}</span>&#32;<span
+      class="state"
+    >
+      {current.state === "running" ? "" : view.word}
+    </span>
+  </a>
+{:else if current}
   <Dropdown label={m.pickerLabel({ name: current.name, meta: meta(current) })} buttonClass="k-compute">
     {#snippet button()}<span class={dot(stateView(current.state).tone)} aria-hidden="true"></span><span class="name">
         {current.name}

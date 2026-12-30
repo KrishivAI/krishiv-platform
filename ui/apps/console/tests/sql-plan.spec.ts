@@ -6,9 +6,7 @@ import { NOW } from "./stubs";
 import { fitsEverywhere } from "./widths";
 import { COLUMNS, statement, open, typeSql } from "./sql-page";
 
-test("the plan reads the query record when it opens; Messages lists the steps; Rows leads back", async ({
-  page,
-}) => {
+test("the plan reads the query record when it opens; Messages lists the steps; Rows leads back", async ({ page }) => {
   const queryReads: string[] = [];
   await open(page, {
     state: () =>

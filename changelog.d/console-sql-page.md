@@ -1,0 +1,7 @@
+- Changed: the SQL page of the console has tables, saved queries and notebooks on the left, and Save, Schedule and Run
+  in sight. On a phone the result is on the screen with the query.
+- Added: Save keeps a query under a name in the workspace, and Schedule makes a job from it in one window that shows the
+  next times it runs.
+- Added: a failed statement says what went wrong with its line marked, and a division by zero is corrected with one
+  button, "Use try_divide".
+- Changed: with one compute to use, SQL and notebooks run on it and do not ask which. Its name and state stay visible.

@@ -2693,6 +2693,8 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/onboarding":
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37c/onboarding":
         return onboarding();
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/saved-queries":
+        return { items: [] };
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes":
         return COMPUTES;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/compute-sizes":

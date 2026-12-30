@@ -19,6 +19,7 @@
     onOpen,
     onClose,
     onReopen,
+    onAlone,
   }: {
     tabs: readonly string[];
     active: string;
@@ -28,6 +29,8 @@
     onOpen: (path: string) => void;
     onClose: (path: string) => void;
     onReopen: () => void;
+    /** Delete closed all but one tab, so the row went and the focus with it. */
+    onAlone: () => void;
   } = $props();
 
   const buttons: (HTMLButtonElement | undefined)[] = $state([]);
@@ -41,7 +44,7 @@
     const i = tabs.indexOf(active);
     if (!refocus || i < 0) return;
     refocus = false;
-    void tick().then(() => buttons[i]?.focus());
+    void tick().then(() => (tabs.length > 1 ? buttons[i]?.focus() : onAlone()));
   });
 
   const label = (t: string) => nameOf(t);

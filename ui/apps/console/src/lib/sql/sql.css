@@ -133,6 +133,14 @@
   align-items: center;
   gap: var(--space-2);
 }
+/* One compute is no choice: it is said, not asked. */
+.sqlx .k-compute--one {
+  border-color: transparent;
+  text-decoration: none;
+}
+.sqlx .k-compute--one .state {
+  color: var(--muted);
+}
 /* The dot and the name; the menu has the size and the price. */
 .sqlx .k-compute .meta {
   display: none;
@@ -314,12 +322,17 @@
   margin: 0 12px 12px;
   accent-color: var(--accent);
 }
-.sqlx-at {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 8px 0 0;
+.sqlx-support {
+  margin-top: 12px;
   font-size: 13px;
+}
+.sqlx-support > summary {
+  width: fit-content;
+  color: var(--muted);
+  cursor: pointer;
+}
+.sqlx-support > p {
+  margin-top: 6px;
 }
 .sqlx-gridwrap {
   margin: 0 var(--space-6);

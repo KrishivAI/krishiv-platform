@@ -303,7 +303,7 @@ test.describe("rows of a statement that still runs", () => {
     await start(page);
     await expect(gridOf(page).getByRole("row")).toHaveCount(4);
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
-    await expect(page.getByText("The statement was cancelled before it finished.")).toBeVisible();
+    await expect(page.locator(".sqlx-strip").getByRole("status")).toHaveText("Cancelled");
     await expect(gridOf(page).getByRole("row")).toHaveCount(4);
     await expect(gridOf(page).getByRole("table")).toHaveAttribute("aria-rowcount", "4");
     const before = reads(calls).length;

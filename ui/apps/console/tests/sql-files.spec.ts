@@ -318,7 +318,7 @@ test("a file that is not there says so and offers a new query", async ({ page })
   const fs = await openEditor(page, "/w/acme/sql/gone.sql");
   await expect(page.getByText("This file is not in your files")).toBeVisible();
   await expect(fs.editor).toHaveAttribute("aria-readonly", "true");
-  await page.getByRole("link", { name: "New query" }).click();
+  await page.getByRole("main").getByRole("link", { name: "New query" }).click();
   await expect(page).toHaveURL(/\/w\/acme\/sql$/);
   await expect(page.getByText("This file is not in your files")).toBeHidden();
   await expect(fileName(page)).toHaveText("New query");
@@ -467,8 +467,10 @@ test("file tabs: the keyboard moves between tabs, Enter opens one and Delete clo
   await tab("a.sql").focus();
   await page.keyboard.press("Delete");
   await expect(page).toHaveURL(/\/w\/acme\/sql\/b\.sql$/);
-  await expect(tabNames(page)).toHaveText(["b.sql"]);
-  await expect(tab("b.sql")).toBeFocused();
+  // One open query is named by the heading alone, so the focus goes to its text.
+  await expect(tablist(page)).toBeHidden();
+  await expect(fileName(page)).toHaveText("b.sql");
+  await expect(fs.editor).toBeFocused();
 });
 
 test("file tabs: a new query's tab takes its file's name in place, and the tabs are there after a reload", async ({
@@ -507,8 +509,8 @@ test("leaving the SQL page while a new query's first save is on its way, and com
   await fs.editor.click();
   await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.insertText("SELECT 42");
-  await nav(page).getByRole("link", { name: "Computes" }).click(); // the new query's first save starts now
-  await expect(page).toHaveURL(/\/w\/acme\/computes$/);
+  await nav(page).getByRole("link", { name: "Home" }).click(); // the new query's first save starts now
+  await expect(page).toHaveURL(/\/w\/acme$/);
   await expect.poll(() => fs.puts.length).toBe(1);
   await nav(page).getByRole("link", { name: "SQL" }).click();
   // The returning editor waits for that save, which is still held.
@@ -533,8 +535,8 @@ test("coming back on a file's address while a new query's first save is on its w
   await fs.editor.click();
   await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.insertText("SELECT 42");
-  await nav(page).getByRole("link", { name: "Computes" }).click(); // the new query's first save starts now
-  await expect(page).toHaveURL(/\/w\/acme\/computes$/);
+  await nav(page).getByRole("link", { name: "Home" }).click(); // the new query's first save starts now
+  await expect(page).toHaveURL(/\/w\/acme$/);
   await page.evaluate(() => history.go(-2)); // back to a.sql, past the new query's address
   await expect(page).toHaveURL(/\/w\/acme\/sql\/a\.sql$/);
   await expect(fs.editor).toContainText("SELECT 'a'");
@@ -649,7 +651,8 @@ test("closing a conflicted tab holds it; Leave without saving closes it and writ
   await expect(tabNames(page)).toContainText(["a.sql"]);
   await stuck.getByRole("button", { name: "Leave without saving" }).click();
   await expect(page).toHaveURL(/\/w\/acme\/sql\/b\.sql$/);
-  await expect(tabNames(page)).toHaveText(["b.sql"]);
+  await expect(tablist(page)).toBeHidden();
+  await expect(fileName(page)).toHaveText("b.sql");
   await page.waitForTimeout(2_500);
   expect(fs.puts.length).toBe(writes);
 });
@@ -685,8 +688,8 @@ test("a server without files (the ticket route answers 404): no Couldn't save, a
     dialogs++;
     void d.dismiss();
   });
-  await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Computes" }).click();
-  await expect(page).toHaveURL(/\/w\/acme\/computes$/);
+  await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Home" }).click();
+  await expect(page).toHaveURL(/\/w\/acme$/);
   expect(dialogs).toBe(0);
 });
 
@@ -725,68 +728,31 @@ test("an address with a line opens the file there, and another line of the open 
   expect(fs.reads).toHaveLength(1);
 });
 
-test("Schedule starts a new job with the file's name and text", async ({ page }) => {
-  await openEditor(page, "/w/acme/sql/q/late%20devices.sql", {
-    "q/late devices.sql": { text: "SELECT 1;\nSELECT 2", token: "t1" },
+test("Schedule makes a job with the file's name and the text as typed, before it is written", async ({ page }) => {
+  const fs = await openEditor(page, "/w/acme/sql/q/late%20devices.sql", {
+    "q/late devices.sql": { text: "SELECT 1", token: "t1" },
   });
-  await page.getByRole("button", { name: "More actions: late devices.sql" }).click();
-  await page.getByRole("menuitem", { name: "Schedule" }).click();
-  await expect(page).toHaveURL(/\/w\/acme\/jobs\/new\?file=q%2Flate%20devices\.sql$/);
-  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("late devices");
-  await expect(page.getByLabel("Statement 1")).toHaveValue("SELECT 1;\nSELECT 2");
-  await expect(page.getByText("The statement is a copy of late devices.sql.")).toBeVisible();
-});
-
-test("Schedule takes the text as typed: the move waits for the save", async ({ page }) => {
-  const fs = await openEditor(page, "/w/acme/sql/a.sql", { "a.sql": { text: "SELECT 1", token: "t1" } });
+  const jobs: Json[] = [];
+  await page.route("**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs", (route: Route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    jobs.push(route.request().postDataJSON() as Json);
+    return route.fulfill({ status: 201, json: { id: "job_1", name: "late_devices" } });
+  });
   await expect(saved(page)).toHaveText("Saved in My files");
-  await fs.editor.click();
-  await page.keyboard.press("ControlOrMeta+End");
-  await page.keyboard.insertText(" + 1");
-  await page.getByRole("button", { name: "More actions: a.sql" }).click();
-  await page.getByRole("menuitem", { name: "Schedule" }).click();
-  await expect(page.getByLabel("Statement 1")).toHaveValue("SELECT 1 + 1");
-});
-
-test("opening the menu writes the text, so Schedule in a new tab starts from it", async ({ page }) => {
-  const fs = await openEditor(page, "/w/acme/sql/a.sql", { "a.sql": { text: "SELECT 1", token: "t1" } });
-  await expect(saved(page)).toHaveText("Saved in My files");
-  await fs.editor.click();
-  await page.keyboard.press("ControlOrMeta+End");
-  // The clock stands still: the write after 2 s without a keystroke never comes.
-  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1));
-  await page.keyboard.insertText(" + 1");
-  await expect(saved(page)).toHaveText("Not saved");
-  await page.getByRole("button", { name: "More actions: a.sql" }).click();
-  const schedule = page.getByRole("menuitem", { name: "Schedule" });
-  await expect(schedule).toBeVisible();
-  await expect.poll(() => fs.puts.map((p) => p.text)).toEqual(["SELECT 1 + 1"]);
-  // Its address is there once the text is written.
-  await expect(schedule).toHaveAttribute("href", /\/w\/acme\/jobs\/new\?file=a\.sql$/);
-  const href = await schedule.getAttribute("href");
-  await page.clock.resume();
-  await page.goto(href ?? "");
-  await expect(page.getByLabel("Statement 1")).toHaveValue("SELECT 1 + 1");
-});
-
-test("Schedule has no address to open while the text is not written, and Enter waits for the write", async ({
-  page,
-}) => {
-  const fs = await openEditor(page, "/w/acme/sql/a.sql", { "a.sql": { text: "SELECT 1", token: "t1" } });
-  await expect(saved(page)).toHaveText("Saved in My files");
-  await fs.editor.click();
-  await page.keyboard.press("ControlOrMeta+End");
   const write = fs.hold();
+  await fs.editor.click();
+  await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.insertText(" + 1");
-  await page.getByRole("button", { name: "More actions: a.sql" }).click();
-  const schedule = page.getByRole("menuitem", { name: "Schedule" });
-  await expect(schedule).toBeVisible();
-  await expect(schedule).not.toHaveAttribute("href");
-  await schedule.focus();
-  await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(/\/sql\/a\.sql$/);
+  await page.getByRole("toolbar", { name: "Query actions" }).getByRole("button", { name: "Schedule" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("textbox", { name: "Name" })).toHaveValue("late_devices");
+  await dialog.getByRole("button", { name: "Schedule" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(jobs).toHaveLength(1);
+  expect(jobs[0]?.name).toBe("late_devices");
+  expect(JSON.stringify(jobs[0])).toContain('"SELECT 1 + 1"');
   write();
-  await expect(page.getByLabel("Statement 1")).toHaveValue("SELECT 1 + 1");
+  await expect.poll(() => fs.puts.map((p) => p.text)).toEqual(["SELECT 1 + 1"]);
 });
 
 test("the note on the file is announced: its live region is there before the text", async ({ page }) => {

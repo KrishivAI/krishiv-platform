@@ -247,6 +247,26 @@
     view.focus();
   }
 
+  /**
+   * Puts `insert` in place of a part of the text (a correction the person pressed) as one undo step, then focuses the
+   * editor after it. `from` and `to` count from `start`, a 0-based line and column.
+   */
+  export function correct(
+    start: { line: number; column: number },
+    { from, to, insert }: { from: number; to: number; insert: string },
+  ): void {
+    if (!view || view.state.readOnly || start.line >= view.state.doc.lines) return;
+    const base = view.state.doc.line(start.line + 1).from + start.column;
+    if (base + to > view.state.doc.length) return;
+    view.dispatch({
+      changes: { from: base + from, to: base + to, insert },
+      selection: EditorSelection.cursor(base + from + insert.length),
+      scrollIntoView: true,
+      userEvent: "input",
+    });
+    view.focus();
+  }
+
   export function focus(): void {
     view?.focus();
   }
