@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! `platformd.toml`: the admin's settings that are not addresses, paths or secrets (those are variables). Read once,
-//! at start. Its sections are `[admission]`, `[backup]`, `[jobs]` and `[limits]`.
+//! at start. Its sections are `[admission]`, `[backup]`, `[compute]`,
+//! `[jobs]` and `[limits]`.
+
+use std::collections::BTreeMap;
+use std::fmt;
 
 use krishiv_platform_api::limits::RequestLimits;
 use krishiv_platform_computes::admission::{Admission, OutOfRange};
+use krishiv_platform_computes::sizes::{SizeError, SizeList};
+use krishiv_platform_types::Currency;
 use serde::Deserialize;
 
 use crate::backup::targets::BackupSettings;
@@ -22,11 +28,92 @@ pub struct Settings {
     pub admission: Admission,
     /// Where backups may go.
     pub backup: BackupSettings,
+    /// What an hour of each compute size costs.
+    pub compute: ComputeSettings,
     /// The jobs' runs.
     pub jobs: JobSettings,
     /// How fast one principal and one organization may call the API; off unless it is turned on.
     pub limits: RequestLimits,
 }
+
+/// The most an hour of a size may cost, in the currency's smallest unit.
+const COST_PER_HOUR_MAX: u64 = 1_000_000_000;
+
+/// `[compute]`: the admin's own rates, which every cost the platform shows is worked out from. Without them no cost
+/// is shown.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ComputeSettings {
+    /// The currency of the rates: three capital letters, such as `EUR`.
+    pub currency: Option<String>,
+    /// The cost of an hour by size name, in the currency's smallest unit (120 is EUR 1.20); 0 is free.
+    pub cost_per_hour: BTreeMap<String, u64>,
+}
+
+impl ComputeSettings {
+    /// The install's size list with these rates on it.
+    ///
+    /// # Errors
+    /// The first key that is wrong.
+    pub fn size_list(&self) -> Result<SizeList, ComputeSettingsError> {
+        let currency = self
+            .currency
+            .as_ref()
+            .map(|code| {
+                code.parse::<Currency>()
+                    .map_err(|_| ComputeSettingsError::Currency(code.clone()))
+            })
+            .transpose()?;
+        if currency.is_none() && !self.cost_per_hour.is_empty() {
+            return Err(ComputeSettingsError::NoCurrency);
+        }
+        if let Some((name, rate)) = self
+            .cost_per_hour
+            .iter()
+            .find(|(_, rate)| **rate > COST_PER_HOUR_MAX)
+        {
+            return Err(ComputeSettingsError::TooDear(name.clone(), *rate));
+        }
+        let sizes = SizeList::open_default()
+            .with_rates(&self.cost_per_hour)
+            .map_err(ComputeSettingsError::Size)?;
+        Ok(match currency {
+            Some(currency) => sizes.priced_in(currency),
+            None => sizes,
+        })
+    }
+}
+
+/// What is wrong in `[compute]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ComputeSettingsError {
+    /// `currency` is not three capital letters.
+    Currency(String),
+    /// There are rates and no `currency`.
+    NoCurrency,
+    /// A size's rate is above the most allowed.
+    TooDear(String, u64),
+    /// A rate is for a size the list does not have.
+    Size(SizeError),
+}
+
+impl fmt::Display for ComputeSettingsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Currency(code) => {
+                write!(f, "currency is {code:?}: it takes three capital letters")
+            }
+            Self::NoCurrency => f.write_str("currency is not set, and cost_per_hour has rates"),
+            Self::TooDear(name, rate) => write!(
+                f,
+                "cost_per_hour.{name} is {rate}: it takes 0 to {COST_PER_HOUR_MAX}"
+            ),
+            Self::Size(e) => write!(f, "cost_per_hour: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for ComputeSettingsError {}
 
 /// `[jobs]`: what is kept of the jobs' runs.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -88,6 +175,10 @@ impl Settings {
             .check()
             .map_err(|e| wrong(format!("[backup] {e}")))?;
         settings
+            .compute
+            .size_list()
+            .map_err(|e| wrong(format!("[compute] {e}")))?;
+        settings
             .limits
             .check()
             .map_err(|e| wrong(format!("[limits] {e}")))?;
@@ -136,6 +227,23 @@ mod tests {
     }
 
     #[test]
+    fn the_compute_section_puts_the_rates_on_the_sizes() -> TestResult {
+        let got =
+            read("[compute]\ncurrency = \"EUR\"\n[compute.cost_per_hour]\nM = 120\nXS = 0\n")??;
+        assert_eq!(got.compute.currency.as_deref(), Some("EUR"));
+        let list = got.compute.size_list()?;
+        assert_eq!(list.get("M")?.cost_per_hour, Some(120));
+        assert_eq!(list.get("XS")?.cost_per_hour, Some(0));
+        assert_eq!(list.get("S")?.cost_per_hour, None);
+        assert!(read("[compute]\ncurrency = \"JPY\"\n")?.is_ok());
+        assert_eq!(
+            ComputeSettings::default().size_list()?,
+            SizeList::open_default()
+        );
+        Ok(())
+    }
+
+    #[test]
     fn the_limits_section_is_read_and_is_off_by_default() -> TestResult {
         assert!(!read("[limits]\nprincipal_burst = 90\n")??.limits.enabled);
         let got = read("[limits]\nenabled = true\nprincipal_per_minute = 1200\n")??.limits;
@@ -174,6 +282,31 @@ mod tests {
                 "[jobs]\nlog_retention_days = 3651",
                 "[jobs] log_retention_days is 3651",
             ),
+            (
+                "[compute.cost_per_hour]\nM = 1",
+                "[compute] currency is not set",
+            ),
+            (
+                "[compute]\ncurrency = \"eur\"",
+                "[compute] currency is \"eur\"",
+            ),
+            (
+                "[compute]\ncurrency = \"EURO\"",
+                "[compute] currency is \"EURO\"",
+            ),
+            (
+                "[compute]\ncurrency = \"EUR\"\ncost_per_hour = { XXL = 1 }",
+                "[compute] cost_per_hour: no compute size \"XXL\"",
+            ),
+            (
+                "[compute]\ncurrency = \"EUR\"\ncost_per_hour = { M = 1000000001 }",
+                "[compute] cost_per_hour.M is 1000000001",
+            ),
+            (
+                "[compute]\ncurrency = \"EUR\"\ncost_per_hour = { M = -1 }",
+                "cost_per_hour",
+            ),
+            ("[compute]\nsizes = []", "sizes"),
             ("[admission", "TOML parse error"),
             ("[backup]\nkeep = 3", "keep"),
             (

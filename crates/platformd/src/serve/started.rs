@@ -11,6 +11,7 @@ use krishiv_platform_api::product_events::EventQueue;
 use krishiv_platform_catalog::trash::FolderPurge;
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::router_stream::Relay as RouterRelay;
+use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_computes::statement_api::StatementEngine;
 use krishiv_platform_ext::EventSink;
 use krishiv_platform_identity::compute_token::SignerSlot as TokenSignerSlot;
@@ -77,6 +78,8 @@ pub struct Started {
     pub(super) sandbox_slot: SandboxSlot,
     /// The compute loop's part of `[admission]`.
     pub(super) admission: Admission,
+    /// The size list, with the rates: what the compute loop sizes members by.
+    pub(super) sizes: SizeList,
     /// The job scheduler's loops; `None` without the compute loop's settings and an authority.
     pub(super) job_loops: Option<JobLoops>,
     /// The loop that finds out what the views read.

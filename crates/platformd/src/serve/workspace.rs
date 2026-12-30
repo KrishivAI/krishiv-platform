@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use krishiv_platform_api::ApiRouter;
+use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_computes::statement_api::StatementApi;
 use krishiv_platform_git::routes::mount_git;
 use krishiv_platform_identity::compute_token::SignerSlot as TokenSignerSlot;
@@ -23,10 +24,11 @@ pub(super) fn workspace_routes(
     queries: &Queries,
     signer: &TokenSignerSlot,
     statements: Arc<StatementApi>,
+    sizes: &SizeList,
 ) -> Result<ApiRouter<mounts::PublicState>, ServeError> {
     let router = home::mount(router, store)?;
     let router = records::mount(router, store, queries)?;
-    let router = cost::mount(router, store)?;
+    let router = cost::mount(router, store, sizes)?;
     let router = dashboards::mount(router, store, statements)?;
     let router = notebooks::mount(router, store, signer)?;
     // The Git copies, their operations and conflicts.
