@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- Which definitions use the object, on its Lineage tab. Read from the definitions themselves, not from what ran, so it
-     never says when something was last used. An empty answer says what was not looked at, never that nothing uses it. -->
+<!-- What uses the object, on its Lineage tab: the definitions that name it, then what was seen to be made from it and is
+     not among them. The definitions are read themselves, not from what ran, so it never says when something was last
+     used. An empty answer says what was not looked at, never that nothing uses it. -->
 <script lang="ts">
   import { createInfiniteQuery } from "@tanstack/svelte-query";
   import * as m from "#lib/i18n/gen/lineage.ts";
@@ -10,14 +11,31 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
-  import { oldestOf, pageOf, usedByQuery } from "./lineage.ts";
-  import { accessText, kindText, notRecordedText } from "./words.ts";
+  import ListRow from "#lib/ui/ListRow.svelte";
+  import { type Near, oldestOf, pageOf, usedByQuery } from "./lineage.ts";
+  import { accessText, kindText, nearText, notRecordedText, shortName } from "./words.ts";
 
-  let { ws, node, dayText }: { ws: string; node: string; dayText: (iso: string) => string } = $props();
+  let {
+    ws,
+    node,
+    dayText,
+    targets,
+    of,
+  }: {
+    ws: string;
+    node: string;
+    dayText: (iso: string) => string;
+    /** What was recorded as made from the object. */
+    targets: readonly Near[];
+    /** The object's own full name: the others are named without its catalog. */
+    of: string;
+  } = $props();
 
   const uid = $props.id();
   const uses = createInfiniteQuery(() => ({ ...usedByQuery(ws, node), retry: false }));
   const rows = $derived(uses.data?.pages.flatMap((p) => p.items) ?? []);
+  const named = $derived(new Set(rows.map((use) => use.name)));
+  const seen = $derived(targets.filter((t) => !t.node.name || !named.has(t.node.name)));
   // Every page says the same about the whole answer; the newest one read is the most current.
   const coverage = $derived(uses.data?.pages.at(-1)?.coverage);
   const oldest = $derived(oldestOf(rows));
@@ -32,34 +50,23 @@
   {:else if !coverage}
     <Loading />
   {:else}
-    {#if rows.length > 0}
-      <p class="u-note">{oldest ? m.usedBySince({ date: dayText(oldest) }) : m.usedByFrom()}</p>
-      <div class="k-grid-wrap">
-        <table class="k-grid k-grid--cards">
-          <thead>
-            <tr><th>{m.name()}</th><th>{m.kind()}</th><th>{m.access()}</th></tr>
-          </thead>
-          <tbody>
-            {#each rows as use (`${use.kind}:${use.id}:${use.part ?? ""}:${use.access}`)}
-              {@const href = pageOf(ws, { name: use.name })}
-              <tr>
-                <td class="lead long">
-                  <span>
-                    {#if href}
-                      <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- pageOf resolves it -->
-                      <a {href}>{use.name}</a>
-                    {:else}{use.name}{/if}
-                    {#if use.part}<span class="u-part">{use.part}</span>{/if}
-                  </span>
-                </td>
-                <td data-label={m.kind()}>{kindText(use.kind)}</td>
-                <td data-label={m.access()}>{accessText(use.access)}</td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-      </div>
+    {#if rows.length + seen.length > 0}
+      <ul class="k-list">
+        {#each rows as use (`${use.kind}:${use.id}:${use.part ?? ""}:${use.access}`)}
+          <ListRow
+            name={[shortName({ id: use.id, name: use.name }, of), use.part].filter(Boolean).join(" · ")}
+            href={pageOf(ws, { name: use.name })}
+            line={m.kindAnd({ kind: kindText(use.kind), what: accessText(use.access) })}
+          />
+        {/each}
+        {#each seen as near (near.node.id)}
+          <ListRow name={shortName(near.node, of)} href={pageOf(ws, near.node)} line={nearText(near)} />
+        {/each}
+      </ul>
       <More list={uses} label={m.more()} />
+      {#if rows.length > 0}
+        <p class="u-note">{oldest ? m.usedBySince({ date: dayText(oldest) }) : m.usedByFrom()}</p>
+      {/if}
     {:else}
       <Empty title={m.usedByNone()} />
     {/if}
@@ -90,16 +97,5 @@
     margin: 0;
     color: var(--text-2);
     overflow-wrap: anywhere;
-  }
-  .u-part {
-    color: var(--muted);
-  }
-  .long {
-    overflow-wrap: anywhere;
-  }
-  @media (min-width: 768px) {
-    .long {
-      white-space: normal;
-    }
   }
 </style>

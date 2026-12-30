@@ -100,6 +100,12 @@ export const tabs = (page: Page) => page.getByRole("navigation", { name: "Object
 export const tab = (page: Page, name: string) =>
   page.getByRole("navigation", { name: "Object pages" }).getByRole("link", { name });
 
+/** One action of the "…" menu in the head of an object's page. */
+export async function fromMenu(page: Page, item: string, object = "main.sales.order") {
+  await page.getByRole("button", { name: `More actions: ${object}` }).click();
+  await page.getByRole("menuitem", { name: item, exact: true }).click();
+}
+
 export const shownPart = (page: Page) => page.locator(".o-panel");
 /** One action from the "…" menu of a file's or folder's row. */
 
@@ -133,11 +139,11 @@ export const COMMITS = {
     },
     {
       id: 11,
-      snapshot_id: null,
+      snapshot_id: "9223372036854774900",
       committed_at: at(-2),
       committed_by: "sp_platform",
       operation: null,
-      restore_statement: null,
+      restore_statement: "RESTORE TABLE main.sales.order TO VERSION AS OF 9223372036854774900",
     },
   ],
 };

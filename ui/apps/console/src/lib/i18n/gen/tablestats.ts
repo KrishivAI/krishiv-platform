@@ -26,3 +26,4 @@ export const deleted = (values: { count: number }): string => plural("tablestats
 export const forward = (): string => msg("tablestats", "forward", "Moved forward to this snapshot");
 export const rollback = (): string => msg("tablestats", "rollback", "Rolled back to this snapshot");
 export const inconsistent = (): string => msg("tablestats", "inconsistent", "Row counts do not add up");
+export const appended = (values: { count: number }): string => plural("tablestats", "appended", {"one":"{count} row added","other":"{count} rows added"} as { other: string }, values);

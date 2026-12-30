@@ -24,5 +24,9 @@
   },
   "forward": "[Mövéd förwárd tö thîš šñápšhöt ··········]",
   "rollback": "[Rölléd báçk tö thîš šñápšhöt ··········]",
-  "inconsistent": "[Röw çöüñtš dö ñöt ádd üp ········]"
+  "inconsistent": "[Röw çöüñtš dö ñöt ádd üp ········]",
+  "appended": {
+    "one": "[{count} röw áddéd ·····]",
+    "other": "[{count} röwš áddéd ······]"
+  }
 }

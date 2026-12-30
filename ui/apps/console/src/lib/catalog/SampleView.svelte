@@ -1,12 +1,12 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- An object's Sample tab: `SELECT * FROM <name> LIMIT 100` on the person's current compute (the frame's
-     picker), never run on opening. A line before the button says which compute runs it, and that a stopped one
-     starts. This server has no estimate of a plan's cost yet, so the line names none.
+<!-- The Data tab: the first rows, `SELECT * FROM <name> LIMIT 100` on the person's current compute. On a running
+     compute they are read when the tab opens; a stopped one is billed once it starts, so it is started only when asked.
      The rows are the first result page, at most 100, in a plain grid: no virtual scroll and none of the SQL
      editor's messages (the page's size budget). -->
 <script lang="ts">
   import { createInfiniteQuery, createQuery } from "@tanstack/svelte-query";
+  import { untrack } from "svelte";
   import { storedChoice } from "#lib/computes/current.svelte.ts";
   import { pickCompute } from "#lib/computes/picker.ts";
   import { defaultComputeQuery, usableComputesQuery } from "#lib/computes/queries.ts";
@@ -22,16 +22,18 @@
     ws,
     parts,
     runId = $bindable(),
-    first,
+    allowed,
   }: {
     ws: string;
     parts: string[];
-    /** The statement this shows, kept by the page: the Overview and this tab show one run, paid for once. */
+    /** The statement this shows, kept by the page: one run is paid for once, also when the tab is left and opened again. */
     runId?: string;
-    /** Show only this many rows, and not the statement's text. */
-    first?: number;
+    /** Whether the person may read the rows; undefined while that is not known. */
+    allowed: boolean | undefined;
   } = $props();
 
+  /** What the statement asks for. */
+  const LIMIT = 100;
   const text = $derived(sampleText(parts));
   const usable = createQuery(() => usableComputesQuery(ws));
   const wsDefault = createQuery(() => defaultComputeQuery(ws));
@@ -63,133 +65,120 @@
     await run.refetch();
   }
 
+  // Once for each opening: a run that failed is tried again only when asked.
+  let asked = false;
+  $effect(() => {
+    if (asked || runId !== undefined || allowed !== true || !compute || stopped) return;
+    asked = true;
+    untrack(() => void sample());
+  });
+
   const busy = $derived(starting || (runId !== undefined && !isTerminal(s?.state)));
   const page = $derived(result.data?.pages[0]);
+  const numeric = (type: string | undefined) => /^(tinyint|smallint|int|bigint|float|double|decimal)/.test(type ?? "");
   const credits = $derived(s?.credits == null ? null : Number(s.credits.toPrecision(s.credits < 1 ? 2 : 3)));
 </script>
 
-<div class="s-wrap" class:s-panel={first !== undefined}>
-  {#if first === undefined}<pre class="s-text"><code>{text}</code></pre>{/if}
+{#snippet again()}
+  <button class="k-btn k-btn--sm k-btn--ghost" type="button" onclick={sample}>{m.sampleAgain()}</button>
+{/snippet}
 
-  {#if usable.isPending || wsDefault.isPending}
+<div class="s-wrap">
+  {#if allowed === false}
+    <Empty title={m.sampleHidden()} body={m.sampleHiddenBody()} icon="lock" />
+  {:else if usable.isPending || wsDefault.isPending || allowed === undefined}
     <Loading />
   {:else if usable.isError}
     <ErrorState read error={usable.error} onRetry={() => usable.refetch()} />
   {:else if compute === null}
     <Empty title={m.sampleNoCompute()} body={m.sampleNoComputeBody()} icon="db" />
-  {:else}
-    <p class="s-cost" aria-live="polite">
-      {#if stopped}
-        {m.sampleStopped({ compute: compute.name })}
-      {:else}
-        {m.sampleNoEstimate({ compute: compute.name })}
-      {/if}
-    </p>
-    <div class="s-actions">
-      {#if busy}
-        <button class="k-btn" type="button" onclick={cancel} disabled={!runId}>{m.sampleCancel()}</button>
-        <span role="status">{stopped ? m.sampleStarting({ compute: compute.name }) : m.sampleRunning()}</span>
-      {:else}
-        <button class="k-btn" type="button" onclick={sample}>
-          {stopped ? m.sampleStartRun({ compute: compute.name }) : runId ? m.sampleAgain() : m.sampleRun()}
-        </button>
-      {/if}
+  {:else if busy}
+    <div class="s-line">
+      <span role="status">{stopped ? m.sampleStarting({ compute: compute.name }) : m.sampleRunning()}</span>
+      <button class="k-btn k-btn--sm" type="button" onclick={cancel} disabled={!runId}>{m.sampleCancel()}</button>
     </div>
-
-    {#if runError}
-      <ErrorState error={runError} onRetry={sample} />
-    {:else if run.isError}
-      <ErrorState read error={run.error} onRetry={() => run.refetch()} />
-    {:else if s?.state === "failed"}
-      <p class="s-failed" role="alert">{s.error?.message ?? m.sampleFailed()}</p>
-    {:else if s?.state === "cancelled"}
-      <p role="status">{m.sampleCancelled()}</p>
-    {:else if done}
-      {#if result.isPending}
-        <Loading />
-      {:else if result.isError}
-        <ErrorState read error={result.error} onRetry={() => result.refetch()} />
-      {:else if page}
-        <div class="s-grid" class:k-panel={first === undefined}>
-          {#if page.rows.length === 0}
-            <Empty title={m.sampleEmpty()} body="" icon="db" />
-          {:else}
-            <div class="k-grid-wrap k-grid-wrap--bare s-scroll">
-              <table class="k-grid" aria-label={m.tabSample()}>
-                <thead>
-                  <tr>
-                    {#each page.columns as c, i (i)}<th scope="col" class="has-ty">
-                        {c.name} <span class="ty">{c.type}</span>
-                      </th>{/each}
-                  </tr>
-                </thead>
-                <tbody>
-                  {#each page.rows.slice(0, first) as row, r (r)}
-                    <tr>
-                      {#each row as v, i (i)}
-                        {@const t = cellText(v)}
-                        <td>
-                          {#if t === null}<span class="nul">NULL</span>{:else}{t}{/if}
-                        </td>
-                      {/each}
-                    </tr>
+  {:else if runError}
+    <ErrorState error={runError} onRetry={sample} />
+  {:else if run.isError}
+    <ErrorState read error={run.error} onRetry={() => run.refetch()} />
+  {:else if s?.state === "failed"}
+    <p class="s-note" role="alert">{s.error?.message ?? m.sampleFailed()}</p>
+    <div>{@render again()}</div>
+  {:else if s?.state === "cancelled"}
+    <div class="s-line"><span role="status">{m.sampleCancelled()}</span>{@render again()}</div>
+  {:else if done}
+    {#if result.isPending}
+      <Loading />
+    {:else if result.isError}
+      <ErrorState read error={result.error} onRetry={() => result.refetch()} />
+    {:else if page}
+      <div class="s-line">
+        <span>
+          {[
+            page.rows.length >= LIMIT
+              ? m.sampleFirst({ count: LIMIT })
+              : page.rows.length > 0
+                ? m.sampleRows({ count: page.rows.length })
+                : null,
+            credits === null ? null : m.sampleCost({ count: credits }),
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </span>
+        {@render again()}
+      </div>
+      {#if page.rows.length === 0}
+        <Empty title={m.sampleEmpty()} body="" icon="db" />
+      {:else}
+        <div class="k-grid-wrap s-scroll">
+          <table class="k-grid" aria-label={m.tabSample()}>
+            <thead>
+              <tr>
+                {#each page.columns as c, i (i)}<th scope="col" class={{ num: numeric(c.type) }}>{c.name}</th>{/each}
+              </tr>
+            </thead>
+            <tbody>
+              {#each page.rows as row, r (r)}
+                <tr>
+                  {#each row as v, i (i)}
+                    {@const t = cellText(v)}
+                    <td class={{ num: numeric(page.columns[i]?.type) }}>
+                      {#if t === null}<span class="nul">NULL</span>{:else}{t}{/if}
+                    </td>
                   {/each}
-                </tbody>
-              </table>
-            </div>
-          {/if}
-          <div class="k-grid-foot">
-            {[
-              first !== undefined && page.rows.length > first
-                ? m.sampleFirst({ count: first })
-                : m.sampleRows({ count: page.rows.length }),
-              credits === null ? null : m.sampleCost({ count: credits }),
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-          </div>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
         </div>
       {/if}
     {/if}
+  {:else if stopped}
+    <p class="s-note">{m.sampleStopped({ compute: compute.name })}</p>
+    <div>
+      <button class="k-btn" type="button" onclick={sample}>{m.sampleStartRun({ compute: compute.name })}</button>
+    </div>
   {/if}
 </div>
 
 <style>
   .s-wrap {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-3);
   }
-  .s-text {
-    margin: 0;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-  }
-  .s-cost,
-  .s-failed {
-    margin: 0;
-  }
-  .s-actions {
+  .s-line {
     display: flex;
-    gap: var(--space-3);
+    flex-wrap: wrap;
     align-items: center;
+    gap: var(--space-3);
+    color: var(--muted);
+  }
+  .s-note {
+    margin: 0;
   }
   .s-scroll {
     overflow: auto;
-    max-height: 32rem;
-  }
-  .s-grid {
-    min-width: 0;
-    overflow: hidden;
-  }
-  /* In a panel the grid runs edge to edge; everything else keeps the panel's padding. */
-  .s-panel {
-    padding-block: 16px;
-  }
-  .s-panel > :global(*:not(.s-grid)) {
-    margin-inline: 16px;
-  }
-  .s-panel > .s-grid {
-    margin-bottom: -16px;
-    border-top: 1px solid var(--border);
+    max-height: 70vh;
   }
 </style>

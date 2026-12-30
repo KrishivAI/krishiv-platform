@@ -3,21 +3,25 @@
 <!-- A catalog, schema or object page, `/w/{ws}/catalog/{cat}[/{sch}[/{obj}]]`. The
      address holds names; the page reads the lookup once for the id, then the object (or the catalog or
      schema) by id. A table and a function may share a name: the first (relations come first) is
-     shown, the others are links with `?kind=`. -->
+     shown, the others are links with `?kind=`. A table or a view has two actions in its head, Query and a menu with all
+     the others; on a phone Query stands at the bottom, under the thumb. -->
 <script lang="ts">
-  import { afterNavigate, beforeNavigate } from "$app/navigation";
+  import { afterNavigate, beforeNavigate, goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { createQuery } from "@tanstack/svelte-query";
-  import { readsQuery } from "#lib/access/manages.ts";
+  import { managesQuery, readsQuery } from "#lib/access/manages.ts";
   import { kindName, queryable } from "#lib/catalog/kindnames.ts";
   import { CERTIFIABLE, certificationsQuery } from "#lib/catalog/certification.ts";
   import { certifiesQuery } from "#lib/catalog/certifies.ts";
   import { addressName, addressParts } from "#lib/catalog/address.ts";
-  import { droppedSearch, lookupQuery } from "#lib/catalog/objects.ts";
+  import { droppedSearch, HAS_LINEAGE, lookupQuery, SAMPLED } from "#lib/catalog/objects.ts";
+  import { LINEAGE_SERVED } from "#lib/catalog/served.ts";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/catalog.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
+  import * as l from "#lib/i18n/gen/lineage.ts";
+  import * as b from "#lib/i18n/gen/share-button.ts";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import { capabilitiesQuery } from "#lib/session.ts";
@@ -67,6 +71,23 @@
       }),
     })),
   ]);
+  // An object leads back to its schema and a catalog to the list; a schema has the steps above it.
+  const back = $derived(segments.length === 2 ? undefined : crumbs.at(-1));
+  const plain = $derived(found !== undefined && SAMPLED.includes(found.kind));
+  const manages = createQuery(() => ({
+    ...managesQuery(ws, found && plain ? `${found.kind}/${found.id}` : ""),
+    retry: false,
+  }));
+  /** What the object's page says of it in one line; its place is kept until that is known. */
+  let lead = $state<string>();
+  let more = $state.raw<{ label: string; href: string }[]>([]);
+  let ask = $state.raw<{ what: "comment" | "rename" | "drop" }>();
+  const waits = $derived(lead === undefined && segments.length > 2 && !lookup.isError && (plain || lookup.isPending));
+  let menu = $state<HTMLElement>();
+  const toMenu = () => menu?.querySelector("button")?.focus();
+  const queryHref = $derived(
+    `${resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: "" })}?from=${encodeURIComponent(name ?? "")}`,
+  );
   const isFolder = $derived(found?.kind === "catalog" || found?.kind === "schema");
 
   // The object as `<kind>/<id>`, when it is of a kind that can be certified.
@@ -77,20 +98,42 @@
   /** The object the form was opened for, and how often: each opening starts from what is said of it now. */
   let certifyFor = $state.raw({ object: "", time: 0 });
   let certifySaid = $state("");
-  let copied = $state(false);
+  let copied = $state("");
+  /** The page's address, shown to copy by hand when it could not be copied. */
+  let linkFailed = $state("");
   // The page stays mounted from object to object: neither the open form nor what was said belongs to the next one.
   beforeNavigate(({ to }) => {
     if (to?.url.pathname === page.url.pathname) return;
     certifying = false;
     certifySaid = "";
-    copied = false;
+    copied = "";
+    linkFailed = "";
+    lead = undefined;
+    more = [];
+    ask = undefined;
   });
   async function copyName(text: string) {
-    copied = false;
+    copied = "";
     await navigator.clipboard.writeText(text).then(
-      () => (copied = true),
+      () => (copied = m.nameCopied()),
       () => undefined,
     );
+  }
+  async function copyLink() {
+    copied = linkFailed = "";
+    const at = new URL(page.url.href);
+    at.searchParams.delete("share");
+    const address = at.origin + at.pathname + at.search;
+    await navigator.clipboard.writeText(address).then(
+      () => (copied = b.copied()),
+      () => (linkFailed = address),
+    );
+  }
+  function share() {
+    const to = new URL(page.url.href);
+    to.searchParams.set("share", "1");
+    // eslint-disable-next-line svelte/no-navigation-without-resolve -- the same page with its own query string
+    void goto(to.pathname + to.search, { replace: true, reset: false });
   }
 
   // Loaded when first shown.
@@ -131,15 +174,11 @@
     {/snippet}
   </Lazy>
 {:else}
-  <div class="k-page">
-    <PageHead
-      title={segments.at(-1) ?? ""}
-      back={segments.length < 2 ? catalogHome : undefined}
-      crumbs={segments.length < 2 ? undefined : crumbs}
-    >
+  <div class="k-page" class:o-plain={plain}>
+    <PageHead title={segments.at(-1) ?? ""} {...back ? { back } : { crumbs }} lead={waits ? "…" : (lead ?? "")}>
       {#snippet badge()}
         {#if found}
-          <span class="k-badge">{kindName(found.kind)}</span>
+          {#if !plain}<span class="k-badge">{kindName(found.kind)}</span>{/if}
           {#if CERTIFIABLE.includes(found.kind)}
             {@const object = `${found.kind}/${found.id}`}
             <Lazy load={certifiedBadge}>
@@ -153,61 +192,86 @@
           {@const object = `${found.kind}/${found.id}`}
           <Lazy load={shareActions}>
             {#snippet children(ShareActions)}
-              {#key object}<ShareActions {ws} {object} name={found.full_name} />{/key}
+              {#key object}
+                <ShareActions {ws} {object} name={found.full_name} {...plain ? { onclosed: toMenu } : {}} />
+              {/key}
             {/snippet}
           </Lazy>
           {#if canQuery}
-            <!-- eslint-disable svelte/no-navigation-without-resolve -- the SQL page resolved, plus the table to start from -->
-            <a
-              class="k-btn k-btn--primary"
-              href={`${resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: "" })}?from=${encodeURIComponent(name ?? "")}`}
-            >
-              {m.query()}
-            </a>
-            <!-- eslint-enable svelte/no-navigation-without-resolve -->
+            <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved above -->
+            <a class="k-btn k-btn--primary o-query" href={queryHref}>{m.query()}</a>
           {/if}
-          <MoreMenu name={found.full_name}>
-            {#snippet items(close)}
-              <button
-                role="menuitem"
-                onclick={() => {
-                  close();
-                  void copyName(name ?? "");
-                }}
-              >
-                {m.copyName()}
-              </button>
-              {#if markable && certifies.data === true && marks.data}
+          <span bind:this={menu}>
+            <MoreMenu name={found.full_name}>
+              {#snippet items(close)}
+                {#if plain}
+                  {#if manages.data === true}
+                    <button role="menuitem" onclick={() => (close(), share())}>{b.share()}</button>
+                  {/if}
+                  <button role="menuitem" onclick={() => (close(), void copyLink())}>{b.copyLink()}</button>
+                {/if}
                 <button
                   role="menuitem"
                   onclick={() => {
                     close();
-                    certifySaid = "";
-                    certifyFor = { object: markable, time: certifyFor.time + 1 };
-                    certifying = true;
+                    void copyName(name ?? "");
                   }}
                 >
-                  {m.certify()}
+                  {m.copyName()}
                 </button>
-              {/if}
-              {#if isFolder}
-                <!-- eslint-disable svelte/no-navigation-without-resolve -- Recently deleted resolved, plus its query string -->
-                <a
-                  role="menuitem"
-                  href={resolve("/(app)/w/[ws]/catalog/[...path]", { ws, path: "__deleted" }) +
-                    droppedSearch({ parent: found.id, name })}
-                  onclick={close}
-                >
-                  {m.folderDeleted()}
-                </a>
-                <!-- eslint-enable svelte/no-navigation-without-resolve -->
-              {/if}
-            {/snippet}
-          </MoreMenu>
+                {#if plain}
+                  <button role="menuitem" onclick={() => (close(), (ask = { what: "comment" }))}>
+                    {m.commentEdit()}
+                  </button>
+                {/if}
+                {#if markable && certifies.data === true && marks.data}
+                  <button
+                    role="menuitem"
+                    onclick={() => {
+                      close();
+                      certifySaid = "";
+                      certifyFor = { object: markable, time: certifyFor.time + 1 };
+                      certifying = true;
+                    }}
+                  >
+                    {m.certify()}
+                  </button>
+                {/if}
+                {#each more as view (view.label)}
+                  <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- this page's own tabs -->
+                  <a role="menuitem" href={view.href} onclick={close}>{view.label}</a>
+                {/each}
+                {#if plain && LINEAGE_SERVED && HAS_LINEAGE.includes(found.kind)}
+                  <button role="menuitem" onclick={() => (close(), (ask = { what: "rename" }))}>{l.rename()}</button>
+                  <button role="menuitem" class="danger" onclick={() => (close(), (ask = { what: "drop" }))}>
+                    {l.drop()}
+                  </button>
+                {/if}
+                {#if isFolder}
+                  <!-- eslint-disable svelte/no-navigation-without-resolve -- Recently deleted resolved, plus its query string -->
+                  <a
+                    role="menuitem"
+                    href={resolve("/(app)/w/[ws]/catalog/[...path]", { ws, path: "__deleted" }) +
+                      droppedSearch({ parent: found.id, name })}
+                    onclick={close}
+                  >
+                    {m.folderDeleted()}
+                  </a>
+                  <!-- eslint-enable svelte/no-navigation-without-resolve -->
+                {/if}
+              {/snippet}
+            </MoreMenu>
+          </span>
         {/if}
       {/snippet}
     </PageHead>
-    <span class="sr-only" role="status">{copied ? m.nameCopied() : certifySaid}</span>
+    <span class="sr-only" role="status">{copied || certifySaid}</span>
+    {#if linkFailed}
+      <div class="k-field o-link" role="alert">
+        <label for="o-link">{b.copyFailed()}</label>
+        <input id="o-link" class="k-input" readonly value={linkFailed} onfocus={(e) => e.currentTarget.select()} />
+      </div>
+    {/if}
     {#if markable && certifyFor.object === markable}
       <Lazy load={certifyForm}>
         {#snippet children(CertifyForm)}
@@ -218,7 +282,7 @@
               current={marks.data?.find((c) => c.object === markable)}
               bind:open={certifying}
               onsaved={(said) => {
-                copied = false;
+                copied = "";
                 certifySaid = said;
               }}
             />
@@ -253,9 +317,58 @@
     {:else}
       <Lazy load={objectView} loading={Loading}>
         {#snippet children(ObjectView)}
-          {#key found.id}<ObjectView {ws} id={found.id} ondropped={() => (gone = true)} />{/key}
+          {#key found.id}
+            <ObjectView
+              {ws}
+              id={found.id}
+              bind:lead
+              bind:more
+              {ask}
+              ondropped={() => (gone = true)}
+              onclosed={toMenu}
+            />
+          {/key}
         {/snippet}
       </Lazy>
+      {#if plain && canQuery && !gone}
+        <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved above -->
+        <div class="o-bar"><a class="k-btn k-btn--primary" href={queryHref}>{m.query()}</a></div>
+      {/if}
     {/if}
   </div>
 {/if}
+
+<style>
+  .o-link {
+    max-width: var(--w-form);
+    margin-bottom: var(--space-4);
+  }
+  .o-bar {
+    display: none;
+  }
+  @media (max-width: 767px) {
+    .o-plain :global(.k-page-head) {
+      flex-wrap: nowrap;
+      align-items: flex-start;
+    }
+    .o-plain :global(.k-page-title) {
+      flex: 1;
+    }
+    .o-plain :global(.k-page-head .actions) {
+      width: auto;
+    }
+    .o-plain :global(.o-query) {
+      display: none;
+    }
+    .o-bar {
+      position: sticky;
+      bottom: var(--bar-b);
+      z-index: 1;
+      display: grid;
+      margin: var(--space-6) calc(-1 * var(--space-4)) 0;
+      padding: var(--space-3) var(--space-4);
+      border-top: 1px solid var(--border);
+      background: var(--bg);
+    }
+  }
+</style>
