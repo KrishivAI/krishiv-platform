@@ -412,6 +412,8 @@ code {
   min-width: 0;
 }
 .k-section-in {
+  /* What is placed in it (text for screen readers) is cut off with it when it is shut, and does not widen the page. */
+  position: relative;
   height: 100%;
   overflow: auto;
   overscroll-behavior: contain;
