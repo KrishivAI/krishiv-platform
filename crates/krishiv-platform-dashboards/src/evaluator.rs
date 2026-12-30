@@ -2,9 +2,11 @@
 // Copyright 2026 Krishiv AI
 //! The alerts' own evaluations: [`AlertEvaluator`], a work of the housekeeping loop, so one process does it at a time.
 //!
-//! **A pass** finds the workspaces with an alert that is due or being evaluated. In each it first *collects* the
-//! statements that ended, then *starts* the alerts that are due, oldest first. No pass waits for a statement: the
-//! alert's row holds the statement's id (its claim), and a later pass, here or in another process, reads the result.
+//! **A pass** first *starts* the alerts that are due, in every workspace that has one, oldest first. Then it *collects*
+//! the statements that ended, workspace by workspace in no fixed order, and starts what that made room for. So a
+//! statement that gives no answer holds up no other workspace's start, and no workspace is always the last. No pass
+//! waits for a statement: the alert's row holds the statement's id (its claim), and a later pass, here or in another
+//! process, reads the result.
 //!
 //! **Starting** is one transaction of the workspace: the alert's row, the question whether its run-as principal may
 //! still run on the compute, the claim and the statement's row. So two passes at once start one statement, and a
@@ -21,6 +23,7 @@
 //! Nothing here stores or logs a row of a result, a query's text or an engine's message.
 
 use std::fmt;
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -102,26 +105,47 @@ impl Work for AlertEvaluator {
         _now: Timestamp,
     ) -> BoxFuture<'a, Result<Step, StoreError>> {
         Box::pin(async move {
-            let mut left = rows::workspaces(tx).await?.into_iter();
+            let due = rows::due_workspaces(tx).await?;
+            let running = rows::running_workspaces(tx).await?;
             let until = Instant::now() + PASS;
-            // Dropped with the pass, which ends its tasks.
-            let mut tasks = JoinSet::new();
-            loop {
-                while tasks.len() < WORKSPACES_AT_ONCE && Instant::now() < until {
-                    let Some(at) = left.next() else { break };
-                    let evaluator = self.clone();
-                    tasks.spawn(async move {
-                        if let Err(error) = evaluator.workspace(at, until).await {
-                            tracing::warn!(cause = %store_cause(&error), "a workspace's alerts were not evaluated");
-                        }
-                    });
-                }
-                if tasks.join_next().await.is_none() {
-                    self.metrics.alerts_firing(rows::firing(tx).await?);
-                    return Ok(Step::Done);
-                }
-            }
+            // A start asks only the database, so it comes before the first look, which can take all of `LOOK`.
+            each(due, until, |at| {
+                let evaluator = self.clone();
+                async move { evaluator.start_first(at, until).await }
+            })
+            .await;
+            each(running, until, |at| {
+                let evaluator = self.clone();
+                async move { evaluator.collect_all(at, until).await }
+            })
+            .await;
+            self.metrics.alerts_firing(rows::firing(tx).await?);
+            Ok(Step::Done)
         })
+    }
+}
+
+/// Does `work` in each workspace, [`WORKSPACES_AT_ONCE`] at a time, and begins none after `until`.
+async fn each<F>(workspaces: Vec<(Uuid, Uuid)>, until: Instant, work: impl Fn((Uuid, Uuid)) -> F)
+where
+    F: Future<Output = Result<(), StoreError>> + Send + 'static,
+{
+    let mut left = workspaces.into_iter();
+    // Dropped with the pass, which ends its tasks.
+    let mut tasks = JoinSet::new();
+    loop {
+        while tasks.len() < WORKSPACES_AT_ONCE && Instant::now() < until {
+            let Some(at) = left.next() else { break };
+            let done = work(at);
+            tasks.spawn(async move {
+                if let Err(error) = done.await {
+                    tracing::warn!(cause = %store_cause(&error), "a workspace's alerts were not evaluated");
+                }
+            });
+        }
+        if tasks.join_next().await.is_none() {
+            return;
+        }
     }
 }
 
@@ -166,8 +190,17 @@ impl AlertEvaluator {
         self.store.workspace(at.0, at.1).await
     }
 
-    /// One pass over one workspace. One alert's failure is logged and the next alert goes on.
-    async fn workspace(&self, at: (Uuid, Uuid), until: Instant) -> Result<(), StoreError> {
+    /// Starts what is due in a workspace beside the evaluations that it has under way.
+    async fn start_first(&self, at: (Uuid, Uuid), until: Instant) -> Result<(), StoreError> {
+        let mut tx = self.begin(at).await?;
+        let running = rows::claims(&mut tx, at).await?.len();
+        tx.rollback().await?;
+        let running = i64::try_from(running).unwrap_or(PER_WORKSPACE);
+        self.start_due(at, running, until).await
+    }
+
+    /// Looks at a workspace's evaluations under way, then starts what is due in the room of those that ended.
+    async fn collect_all(&self, at: (Uuid, Uuid), until: Instant) -> Result<(), StoreError> {
         let mut tx = self.begin(at).await?;
         let claims = rows::claims(&mut tx, at).await?;
         tx.rollback().await?;
@@ -190,6 +223,17 @@ impl AlertEvaluator {
                 Err(_) => running += 1,
             }
         }
+        self.start_due(at, running, until).await
+    }
+
+    /// Starts the alerts that are due while fewer than [`PER_WORKSPACE`] run. One alert's failure is logged and the
+    /// next alert goes on.
+    async fn start_due(
+        &self,
+        at: (Uuid, Uuid),
+        running: i64,
+        until: Instant,
+    ) -> Result<(), StoreError> {
         if running >= PER_WORKSPACE {
             return Ok(());
         }

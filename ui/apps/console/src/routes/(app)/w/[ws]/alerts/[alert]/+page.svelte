@@ -186,6 +186,7 @@
         version={a.saved_query_version}
         changed={a.query_changed}
         every={doc.everyMinutes}
+        on={a.enabled}
       />
       <Evaluations {ws} alert={id} live={a.enabled} />
     </div>

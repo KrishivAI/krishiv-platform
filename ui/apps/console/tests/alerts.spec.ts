@@ -106,6 +106,13 @@ test("a workspace without alerts, and an alert that is not there", async ({ page
   await expect(page.getByText("No such alert")).toBeVisible();
 });
 
+test("an alert that is off keeps no compute running", async ({ page }) => {
+  await open(page, LATE_PAGE, alertPages({ enabled: false }));
+  const cost = page.getByRole("region", { name: "What it runs on" });
+  await expect(cost).toContainText("It stops again after");
+  await expect(cost).not.toContainText("keeps the compute running");
+});
+
 test("an alert says its condition, what it runs, what that costs and how it went", async ({ page }) => {
   await open(page, LATE_PAGE);
   await expect(title(page, "Late orders")).toBeVisible();
