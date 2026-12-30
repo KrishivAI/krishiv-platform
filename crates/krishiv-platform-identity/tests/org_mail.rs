@@ -595,9 +595,10 @@ async fn versions_and_the_days_count_outlive_a_deleted_server() -> TestResult {
     assert_eq!(delete("\"1\"").await?.status, 204);
     assert_eq!(delete("\"2\"").await?.status, 404);
     assert_eq!(w.call("GET", MAIL, None, None).await?.status, 404);
-    // The version of the deleted server does not set a new one.
+    // No version of the deleted server sets a new one; "0", no server, does, and versions do not repeat.
     assert_eq!(w.put(1, relay()).await?.status, 412);
-    assert_eq!(w.put(2, relay()).await?.etag.as_deref(), Some("\"3\""));
+    assert_eq!(w.put(2, relay()).await?.status, 412);
+    assert_eq!(w.put(0, relay()).await?.etag.as_deref(), Some("\"3\""));
 
     assert_eq!(w.count_of().await?, 1);
     let second = w.invite("cy", "example.com").await?;
@@ -620,6 +621,35 @@ async fn versions_and_the_days_count_outlive_a_deleted_server() -> TestResult {
     let next = w.invite("ed", "example.com").await?;
     assert_eq!(email(&next), json!({"outcome": "sent"}));
     assert_eq!(w.count_of().await?, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn emails_at_once_stay_within_the_days_limit() -> TestResult {
+    let w = World::new(Mailer::Limit(2)).await?;
+    w.put(0, relay()).await?;
+    let (a, b, c, d) = tokio::try_join!(
+        w.invite("bo", "example.com"),
+        w.invite("cy", "example.com"),
+        w.invite("di", "example.com"),
+        w.invite("ed", "example.com"),
+    )?;
+    let sent = [a, b, c, d]
+        .iter()
+        .filter(|answer| email(answer) == json!({"outcome": "sent"}))
+        .count();
+    assert_eq!((sent, w.taken(), w.count_of().await?), (2, 2, 2));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refused_invitation_sends_nothing() -> TestResult {
+    let w = World::new(Mailer::Limit(50)).await?;
+    w.put(0, relay()).await?;
+    w.invite("bo", "example.com").await?;
+    let again = w.invite("bo", "example.com").await?;
+    assert_eq!(again.status, StatusCode::CONFLICT, "{}", again.body);
+    assert_eq!((w.taken(), w.count_of().await?), (1, 1));
     Ok(())
 }
 

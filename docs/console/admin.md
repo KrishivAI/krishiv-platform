@@ -41,7 +41,7 @@ The console has no page for the mail server yet. It is set with
 - **Host and port** of the server, port 25, 465, 587 or 2525. A server on your company network must be one of the
   hosts the operator allows, see [`KRISHIV_EGRESS_PRIVATE_HOSTS`](../reference/settings.md).
 - **Encryption**: `tls` or `starttls`. The server's certificate is checked. `none` is only for a server that the
-  operator allows and that asks for no password.
+  operator allows, that has a private address and that asks for no password.
 - **User name and password**, if the server asks for them. The password is stored encrypted and never shown again. If
   you change the host, the port or the user name, enter it again.
 - **From address and name** of the emails.
@@ -49,8 +49,8 @@ The console has no page for the mail server yet. It is set with
 `POST /api/v1/org/mail:test` sends a test email to your own address.
 
 The answer to an invitation says whether the email was sent. *Sent* means that your mail server accepted it, not that
-it arrived. If it was not sent, the answer says why, and the person is still invited: send them the link yourself. An
-organization sends at most 50 emails a day, unless the operator [sets another number](../reference/install.md).
+it arrived. If it was not sent, the answer says why, and the person is still invited: send them the link yourself. After
+`timeout` the email can still arrive; it has the same link. An organization sends at most 50 emails a day, unless the operator [sets another number](../reference/install.md).
 
 ### Suspend and restore
 

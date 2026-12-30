@@ -15,6 +15,7 @@
 use std::fmt;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Duration;
 
 use krishiv_platform_mail::{Encryption, Mail, Reason, Sender, Server, escape_html};
 use krishiv_platform_store::{Store, StoreError};
@@ -29,6 +30,10 @@ use crate::org::{EmailReason, EmailResult, MailServer, OneUseCode};
 
 /// The emails an organization may send in a day, unless the operator sets another number.
 pub const DAILY_LIMIT: u32 = 50;
+
+/// The time an email may take with the reads of its settings: the sender's own deadline and some room, well within a
+/// request's, so the answer with the one-use link is never lost to a store that hangs.
+const DEADLINE: Duration = Duration::from_secs(15);
 
 /// What a sealed password is bound to.
 #[derive(Debug, Clone, Copy)]
@@ -73,7 +78,7 @@ pub struct OrgMailer {
 }
 
 /// The stored server, with its password still sealed.
-#[derive(Debug, sqlx::FromRow)]
+#[derive(sqlx::FromRow)]
 pub(crate) struct Row {
     pub(crate) host: String,
     pub(crate) port: i32,
@@ -130,8 +135,13 @@ pub(crate) async fn read(
     .await
 }
 
-/// Counts one email of today; `false` when the day's `limit` is reached or the server is gone.
-async fn count(conn: &mut PgConnection, org_id: Uuid, limit: u32) -> Result<bool, sqlx::Error> {
+/// Counts one email of today; when it may not be sent, why: the day's `limit` is reached, or the server was deleted
+/// since it was read.
+async fn count(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    limit: u32,
+) -> Result<Option<EmailResult>, sqlx::Error> {
     let counted = sqlx::query(
         "UPDATE org_mail SET \
              day_count = CASE WHEN count_day = d.today THEN day_count + 1 ELSE 1 END, count_day = d.today \
@@ -141,9 +151,16 @@ async fn count(conn: &mut PgConnection, org_id: Uuid, limit: u32) -> Result<bool
     )
     .bind(org_id)
     .bind(i64::from(limit))
-    .execute(conn)
+    .execute(&mut *conn)
     .await?;
-    Ok(counted.rows_affected() == 1)
+    if counted.rows_affected() == 1 {
+        return Ok(None);
+    }
+    Ok(Some(if read(conn, org_id).await?.is_some() {
+        EmailResult::failed(EmailReason::DailyLimit)
+    } else {
+        EmailResult::not_configured()
+    }))
 }
 
 impl OrgMailer {
@@ -169,12 +186,14 @@ impl OrgMailer {
     /// Sends `mail` through the organization's server and says what happened. Holds no database connection while it
     /// speaks to the server.
     pub(crate) async fn send(&self, store: &Store, org_id: Uuid, mail: &Mail) -> EmailResult {
-        self.try_send(store, org_id, mail)
-            .await
-            .unwrap_or_else(|error| {
+        match tokio::time::timeout(DEADLINE, self.try_send(store, org_id, mail)).await {
+            Ok(Ok(result)) => result,
+            Ok(Err(error)) => {
                 log_unread(&error);
                 EmailResult::failed(EmailReason::SettingsUnreadable)
-            })
+            }
+            Err(_) => EmailResult::failed(EmailReason::Timeout),
+        }
     }
 
     async fn try_send(
@@ -193,10 +212,10 @@ impl OrgMailer {
             return Ok(EmailResult::failed(EmailReason::SettingsUnreadable));
         };
         let mut tx = store.organization(org_id).await?;
-        let counted = count(&mut tx, org_id, self.limit).await?;
+        let stopped = count(&mut tx, org_id, self.limit).await?;
         tx.commit().await?;
-        if !counted {
-            return Ok(EmailResult::failed(EmailReason::DailyLimit));
+        if let Some(result) = stopped {
+            return Ok(result);
         }
         Ok(match self.sender.send(&server, mail).await {
             Ok(()) => EmailResult::sent(),

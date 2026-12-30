@@ -13,7 +13,7 @@
 //! **The test** goes to the caller's own address and takes no other, so it cannot be used to write to anyone.
 //!
 //! **Versions** start at 1 and never repeat: a deleted server leaves its version behind. `PUT` and `DELETE` take
-//! `If-Match` (`412` on another version; `"0"` is an organization that never had a server).
+//! `If-Match` (`412` on another version; `"0"` is an organization that has no server now).
 
 use std::net::SocketAddr;
 
@@ -129,13 +129,15 @@ async fn get(
     answer(row.ok_or_else(|| HttpError(ApiError::not_found()))?)
 }
 
-/// The organization's row, locked and made when it is not there: its version and whether it holds a server.
+/// The organization's row, locked and made when it is not there: the version of its server, 0 without one.
 async fn locked(conn: &mut PgConnection, org_id: Uuid) -> Result<i64, sqlx::Error> {
     sqlx::query("INSERT INTO org_mail (org_id) VALUES ($1) ON CONFLICT (org_id) DO NOTHING")
         .bind(org_id)
         .execute(&mut *conn)
         .await?;
-    sqlx::query_scalar("SELECT version FROM org_mail WHERE org_id = $1 FOR UPDATE")
+    sqlx::query_scalar(
+        "SELECT CASE WHEN host IS NULL THEN 0 ELSE version END FROM org_mail WHERE org_id = $1 FOR UPDATE",
+    )
         .bind(org_id)
         .fetch_one(conn)
         .await

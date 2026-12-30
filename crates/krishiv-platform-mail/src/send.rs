@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
+use krishiv_platform_outbound::address::{Class, classify};
 use krishiv_platform_outbound::client::{tls_config_with_tls12, webpki_roots};
 use krishiv_platform_outbound::{Dial, OutboundError, Resolve, Rules, SystemResolver, TcpDial};
 use lettre::transport::smtp::Error;
@@ -172,6 +173,11 @@ impl Sender {
                 OutboundError::Refused { .. } => Reason::AddressRefused,
                 _ => Reason::Settings,
             })?;
+        // The operator's list says that a name may be private; when it has a public address, clear text would carry
+        // a sign-in link over the Internet.
+        if server.encryption == Encryption::None && classify(addr.ip()) == Class::Global {
+            return Err(Reason::AddressRefused.into());
+        }
         let tcp = self.dial.dial(addr).await.map_err(|_| Reason::Connect)?;
         // The message's last line is not held back until the rest is acknowledged.
         tcp.set_nodelay(true).map_err(|_| Reason::Connect)?;

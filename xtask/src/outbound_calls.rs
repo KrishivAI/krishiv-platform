@@ -27,6 +27,7 @@ use crate::logging::{is_punct, line_of, past_item};
 
 /// Names that open a connection or look up a host wherever they are used.
 const NAMES: &[&str] = &[
+    "AsyncSmtpConnection",
     "AsyncSmtpTransport",
     "HttpConnector",
     "HttpsConnector",

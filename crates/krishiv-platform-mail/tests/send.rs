@@ -197,6 +197,7 @@ async fn stand_with(script: Script, trust: Trust) -> Result<Stand, Box<dyn Error
         ("idp.test", vec![public]),
         ("other.test", vec![public]),
         ("relay.corp", vec![inward]),
+        ("moved.corp", vec![public]),
         ("inward.test", vec![inward]),
         ("mixed.test", vec![public, inward]),
         ("empty.test", Vec::new()),
@@ -205,7 +206,7 @@ async fn stand_with(script: Script, trust: Trust) -> Result<Stand, Box<dyn Error
     rules
         .egress
         .allow_private_hosts
-        .push("relay.corp".to_owned());
+        .extend(["relay.corp".to_owned(), "moved.corp".to_owned()]);
     let dialed = Arc::default();
     let sender = Sender::with_parts(
         rules,
@@ -365,6 +366,13 @@ async fn clear_text_is_only_for_a_named_host_without_a_password() -> TestResult 
         login: server(Encryption::None).login,
         ..relay.clone()
     };
+    // Named by the operator, but its name leads to a public address now.
+    let moved = Server {
+        host: "moved.corp".to_owned(),
+        ..relay.clone()
+    };
+    let sent = stand.sender.send(&moved, &mail()).await;
+    assert_eq!(sent, Err(Reason::AddressRefused.into()));
     let public = Server {
         host: "idp.test".to_owned(),
         ..relay
