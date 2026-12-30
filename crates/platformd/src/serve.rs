@@ -88,6 +88,7 @@ use krishiv_platform_catalog::samples::route::Samples;
 use krishiv_platform_computes::compute_api::{ComputeApi, MemberAdmin};
 use krishiv_platform_computes::local;
 use krishiv_platform_computes::router_stream::Relay as RouterRelay;
+use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_computes::statement_api::StatementEngine;
 use krishiv_platform_computes::wake_route::WakeApi;
 use krishiv_platform_identity::agent_sweep::SuspendedSessions;
@@ -260,6 +261,7 @@ struct Prepared {
     events: Option<events::ProductEvents>,
     auto_work: Vec<Arc<dyn Work>>,
     root_keys: Option<Arc<RootKeys>>,
+    sizes: SizeList,
 }
 
 /// The mounted routes and what [`finish`] still needs from mounting them.
@@ -363,7 +365,17 @@ async fn prepare(
         )
         .listen()
         .await;
-    let rules = parts::compute_rules(backend, config.computes.as_ref(), config.admission)?;
+    // The one size list of the process, with the settings file's rates on it.
+    let sizes = config
+        .compute
+        .size_list()
+        .map_err(|e| ServeError::Config(format!("[compute] {e}")))?;
+    let rules = parts::compute_rules(
+        backend,
+        config.computes.as_ref(),
+        config.admission,
+        sizes.clone(),
+    )?;
     // Auto's loop (RT2-a1): a step a minute per compute in mode `auto`, under the install's idle maximum, with the pass
     // policy's start timeout as the cold-start allowance.
     let auto_work = krishiv_platform_computes::auto_loop::auto_work(
@@ -424,6 +436,7 @@ async fn prepare(
         events,
         auto_work,
         root_keys,
+        sizes,
     });
     Ok((prepared, public_table, auth, sandboxes))
 }
@@ -448,6 +461,7 @@ fn routes(
         computes,
         events,
         records,
+        sizes,
         ..
     } = prepared;
     let recorder = events.as_ref().map(|(events, ..)| Arc::clone(events));
@@ -483,7 +497,7 @@ fn routes(
     // The views' lineage asks the engine for plans the same way ([`view_lineage`]).
     let view_lineage = ViewLineage::over(store, &statements, clock);
     let checks = ComputeChecks::over(store, &statements, clock);
-    let router = workspace_routes(router, store, &queries, signer, statements)?;
+    let router = workspace_routes(router, store, &queries, signer, statements, sizes)?;
     let task_logs = VolumeLogs::open(store, volumes.as_ref());
     let log_retention = LogRetention::new(store, volumes.as_ref(), config.jobs.log_retention_days);
     // Runs need the job loops, so an installation without the compute loop has none.
@@ -505,7 +519,7 @@ fn routes(
         },
         &pipelines,
     );
-    let (router, run_logs) = features::jobs::mount(router, store, metrics, task_logs)?;
+    let (router, run_logs) = features::jobs::mount(router, store, metrics, task_logs, sizes)?;
     let router = features::jobs::mount_pipelines(router, &pipelines)?;
     let ManagedStorage {
         commits,
@@ -563,6 +577,7 @@ async fn finish(
         events,
         auto_work,
         root_keys,
+        sizes,
         ..
     } = *prepared;
     let Routed {
@@ -714,6 +729,7 @@ async fn finish(
         sandbox_manager,
         ingest,
         admission: config.admission,
+        sizes,
         job_loops,
         view_lineage,
         pipelines,

@@ -57,6 +57,7 @@ fn config(db: &TestDb, socket: &Path, router_uid: u32) -> Result<ServeConfig, Bo
         backup: platformd::backup::targets::BackupSettings::default(),
         limits: RequestLimits::default(),
         jobs: JobSettings::default(),
+        compute: Default::default(),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),
     })

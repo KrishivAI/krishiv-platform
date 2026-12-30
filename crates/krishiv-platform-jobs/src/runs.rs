@@ -376,6 +376,7 @@ fn run_of(r: &sqlx::postgres::PgRow) -> Result<(Run, i64), ApiError> {
         started_at: optional_time(r.try_get("started_us").map_err(get)?)?,
         ended_at: optional_time(r.try_get("ended_us").map_err(get)?)?,
         cost: None,
+        currency: None,
     };
     Ok((run, queued))
 }

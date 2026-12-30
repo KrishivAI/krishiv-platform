@@ -45,6 +45,7 @@ fn config(db: &TestDb) -> Result<ServeConfig, Box<dyn Error>> {
         backup: platformd::backup::targets::BackupSettings::default(),
         limits: RequestLimits::default(),
         jobs: JobSettings::default(),
+        compute: Default::default(),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),
     })

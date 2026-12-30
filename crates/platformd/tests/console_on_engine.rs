@@ -114,6 +114,7 @@ async fn a_new_install_answers_a_query_in_the_browser() -> TestResult {
         admission: Admission::default(),
         backup: platformd::backup::targets::BackupSettings::default(),
         jobs: JobSettings::default(),
+        compute: Default::default(),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),
         root_key: None,
