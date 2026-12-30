@@ -7,7 +7,10 @@ use std::sync::Arc;
 use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_api::{ApiRouter, RouteEntry};
 use krishiv_platform_computes::statement_api::StatementApi;
+use krishiv_platform_dashboards::evaluator::{AlertEvaluator, EvaluationSweep};
 use krishiv_platform_store::Store;
+use krishiv_platform_store::queue::housekeeping::Work;
+use krishiv_platform_telemetry::metrics::Metrics;
 
 use crate::mounts::PublicState;
 use crate::serve::ServeError;
@@ -33,11 +36,29 @@ pub(in crate::serve) fn mount(
         Arc::clone(&statements) as _,
     );
     let router = krishiv_platform_dashboards::routes::mount(router, &dashboards)?;
-    // The alerts' routes. Nothing evaluates a saved alert on its schedule yet: only `:evaluate` does.
     let router = krishiv_platform_dashboards::alert_routes::mount_alerts(
         router,
         &dashboards,
         statements as _,
     )?;
     Ok(router)
+}
+
+/// The housekeeping of the alerts: their evaluations on schedule, started through `statements` as the alert's run-as
+/// principal, and the removal of old evaluations.
+pub(in crate::serve) fn alert_work(
+    store: &Store,
+    statements: &Arc<StatementApi>,
+    metrics: &Arc<Metrics>,
+) -> Vec<Arc<dyn Work>> {
+    let evaluator = AlertEvaluator::new(
+        store.clone(),
+        crate::run_as::run_as(),
+        Arc::clone(statements) as _,
+        Arc::clone(metrics),
+    );
+    vec![
+        Arc::new(evaluator),
+        Arc::new(EvaluationSweep::new(store.clone())),
+    ]
 }

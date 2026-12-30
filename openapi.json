@@ -34125,7 +34125,7 @@
             }
           }
         },
-        "summary": "Creates an alert on a saved query the caller may read; it runs as the caller, in the version of the query the body names (another is current: `409`). Alerts are not evaluated on their schedule yet, only by `:evaluate`.",
+        "summary": "Creates an alert on a saved query the caller may read; it runs as the caller, in the version of the query the body names (another is current: `409`). The server evaluates an enabled alert every `every_minutes`.",
         "x-krishiv-needs": {
           "resource_kind": "alert",
           "verb": "create"
