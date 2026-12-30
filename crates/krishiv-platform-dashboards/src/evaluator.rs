@@ -18,6 +18,9 @@
 //! cancelled and is an `error` of the class [`KRISHIV_ALERT_TIMED_OUT`]. A statement's session is released only after
 //! that is committed, so a process that ends in between loses no result.
 //!
+//! **Events** (`alert_events`) open and close in the transaction that keeps the evaluation or the claim: one while the
+//! alert fires, one while its run-as principal is refused.
+//!
 //! Nothing here stores or logs a row of a result, a query's text or an engine's message.
 
 use std::fmt;
