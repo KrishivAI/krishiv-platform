@@ -70,20 +70,22 @@
   ></div>
 {/snippet}
 
-{#if side === "right"}{@render border()}{/if}
 <aside
   id="k-{side}"
   class={["k-section", `k-section--${side}`, !width && "shut", of.phone && "k-section--phone"]}
   aria-label={of.label}
 >
-  <div class="k-section-head">
-    <h2>{of.label}</h2>
-    {#if side === "right"}
-      <button class="k-btn k-btn--icon k-btn--ghost" aria-label={m.close()} onclick={() => layout.toggle(side)}>
-        <Icon name="x" />
-      </button>
-    {/if}
+  {#if side === "right"}{@render border()}{/if}
+  <div class="k-section-in">
+    <div class="k-section-head">
+      <h2>{of.label}</h2>
+      {#if side === "right"}
+        <button class="k-btn k-btn--icon k-btn--ghost" aria-label={m.close()} onclick={() => layout.toggle(side)}>
+          <Icon name="x" />
+        </button>
+      {/if}
+    </div>
+    {@render of.body()}
   </div>
-  {@render of.body()}
+  {#if side === "left"}{@render border()}{/if}
 </aside>
-{#if side === "left"}{@render border()}{/if}

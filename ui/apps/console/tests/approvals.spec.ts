@@ -36,8 +36,9 @@ test("the menu leads to what waits, and the lists hold what was decided and what
   await open(page, "/w/acme", {
     [`GET ${W}/me/capabilities`]: { json: { ...CAPABILITIES, pages: [...CAPABILITIES.pages, "approvals"] } },
   });
-  // The entry is in the workspace's menu, apart from Admin: whoever manages one object answers here too.
-  await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Requests" }).click();
+  // The requests are a tab of Activity, apart from Settings: whoever manages one object answers here too.
+  await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Activity" }).click();
+  await page.getByRole("navigation", { name: "Activity" }).getByRole("link", { name: "Requests" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Requests");
   await expect(page).toHaveURL(/\/w\/acme\/access\?tab=requests$/);
   // The second tab of the same entry: what agents proposed, with how many wait.

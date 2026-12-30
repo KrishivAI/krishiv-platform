@@ -682,9 +682,9 @@ test("people added to acme from People show here when the page is next open, wit
   const reads = () => sentTo(stubs, "GET", "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/members").length;
   const before = reads();
   await page.getByRole("button", { name: "Signed in as Asha Rao. Profile and sign out" }).click();
-  await page.getByRole("menuitem", { name: "Admin" }).click();
+  await page.getByRole("menuitem", { name: "Settings" }).click();
   await expect(page).toHaveURL(/\/org$/);
-  await page.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "People", exact: true }).click();
+  await page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "People", exact: true }).click();
   await expect(page).toHaveURL(/\/org\/people$/);
   await page.getByRole("button", { name: "Invite", exact: true }).click();
   await page.getByLabel("People, one per line").fill("ana@example.com");

@@ -121,12 +121,12 @@ test("without a compute the editor is read-only and there is no Run", async ({ p
   await expect(page.getByRole("textbox", { name: "SQL statement" })).toHaveAttribute("aria-readonly", "true");
 });
 
-test("the toolbar's picker and the frame's agree on the compute", async ({ page }) => {
+test("a run goes to the compute chosen in the toolbar's picker", async ({ page }) => {
   const calls = await open(page);
   const bar = page.getByRole("toolbar", { name: "Query actions" });
   await bar.getByRole("button", { name: /default/ }).click();
   await page.getByRole("menuitemradio", { name: /etl-m/ }).click();
-  await expect(page.getByRole("banner").getByRole("button", { name: /etl-m/ })).toBeVisible();
+  await expect(bar.getByRole("button", { name: /etl-m/ })).toBeVisible();
   await page.getByRole("button", { name: "Run", exact: true }).click();
   await expect.poll(() => calls.find((c) => c.method === "POST")?.body?.compute).toBe("etl-m");
   expect(COMPUTES.items.some((c) => c.name === "etl-m")).toBe(true);

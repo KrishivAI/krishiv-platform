@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- Tasks or datasets and what comes after what: a picture, and the same as a table. A phone and a large graph open with the
+<!-- Tasks or datasets and what comes after what: a picture, and the same as a table. A narrow screen and a large graph open with the
      table; the picture is then drawn when asked for. -->
 <script lang="ts">
   import { MediaQuery } from "svelte/reactivity";
@@ -40,7 +40,8 @@
 
   /** Above this many nodes the table opens first. */
   const MANY = 200;
-  const narrow = new MediaQuery("(max-width: 767px)", false);
+  /** Below this, three cards side by side do not fit beside the menu. */
+  const narrow = new MediaQuery("(max-width: 819px)", false);
   let chosen = $state<"graph" | "table">();
   const view = $derived(chosen ?? (narrow.current || nodes.length > MANY ? "table" : "graph"));
   const drawn = $derived(layout(nodes, edges));
