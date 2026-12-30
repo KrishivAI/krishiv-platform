@@ -114,21 +114,167 @@
   opacity: 1;
   background: var(--surface-2);
 }
-.sqlx-bar {
+/* The query's name, how it is saved, and what can be done with it. */
+.sqlx-h {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
+  gap: var(--space-2);
+  min-height: 56px;
+  padding: 0 var(--space-6);
   border-bottom: 1px solid var(--border);
-  flex-wrap: wrap;
 }
-.sqlx-bar .sqlx-tag {
-  width: 140px;
+.sqlx-h h1 {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font: 600 16px/24px var(--font-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.sqlx-bar .cost {
+.sqlx-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+}
+.sqlx-ro {
   color: var(--muted);
   font-size: 13px;
+}
+.sqlx-tagrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-6);
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+.sqlx-tagrow .k-input {
+  width: 200px;
+}
+/* The line over a result: what it is, and at the right what can be done with it. */
+.sqlx-strip {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 52px;
+  padding: 0 var(--space-6);
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+}
+.sqlx-strip > [role="status"] {
+  min-width: 0;
+  margin-right: auto;
+}
+.sqlx-strip .k-btn[aria-pressed="true"] {
+  background: var(--sel-bg);
+  color: var(--text);
+}
+/* On a phone the actions are where the thumb is. */
+.sqlx-foot {
+  position: sticky;
+  bottom: 0;
+  z-index: var(--z-sticky);
+  display: flex;
+  gap: var(--space-2);
+  margin-top: auto;
+  padding: var(--space-2) var(--space-4) max(var(--space-2), env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
+.sqlx-foot > * {
+  flex: 1;
+  justify-content: center;
+  height: 44px;
+}
+.sqlx-side-h h2 {
+  margin: 0;
+  font: inherit;
+}
+.sqlx-qs {
+  margin-top: var(--space-4);
+}
+.sqlx-qs ul,
+.sqlx-hist ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sqlx-qs a.k-tree-item {
+  text-decoration: none;
+}
+.sqlx-qs a[aria-current] {
+  background: var(--sel-bg);
+  color: var(--text);
+}
+.sqlx-qs-n {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 4px 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.sqlx-hist {
+  flex: none;
+  width: 280px;
+  max-height: calc(100dvh - var(--topbar-h));
+  overflow: auto;
+  padding: 4px 4px 12px;
+  border-left: 1px solid var(--border);
+}
+.sqlx-hist-i {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: var(--space-2);
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.sqlx-hist-i:hover {
+  background: var(--row-hover);
+}
+.sqlx-hist-i:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.sqlx-hist-i > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
+}
+.sqlx-hist-i span {
+  color: var(--muted);
+  font-size: 13px;
+}
+/* Beside the editor there is no room for it: it lies over the page, at its right. */
+@media (max-width: 1023px) {
+  .sqlx-hist {
+    position: fixed;
+    inset: 0 0 0 auto;
+    z-index: var(--z-drawer);
+    width: min(360px, 90vw);
+    max-height: none;
+    background: var(--bg);
+    box-shadow: var(--shadow-pop);
+  }
+}
+@media (max-width: 767px) {
+  .sqlx-h,
+  .sqlx-strip {
+    padding: 0 var(--space-2) 0 var(--space-4);
+  }
+  .sqlx-tagrow {
+    padding: var(--space-2) var(--space-4);
+  }
 }
 .sqlx-split {
   display: flex;
@@ -140,6 +286,10 @@
   height: clamp(160px, 38dvh, 420px);
   border-bottom: 1px solid var(--border);
 }
+/* As high as its text: the text itself keeps to a part of the window. */
+.sqlx-ed--grow {
+  height: auto;
+}
 .sqlx-res {
   display: flex;
   flex-direction: column;
@@ -150,32 +300,6 @@
 .sqlx-res > .k-error,
 .sqlx-failed {
   margin: 16px;
-}
-.sqlx-last {
-  display: grid;
-  gap: 8px;
-  margin: 0 16px 16px;
-  padding: 0 28px;
-  max-width: var(--w-text);
-  min-width: 0;
-}
-.sqlx-last h3,
-.sqlx-last p {
-  margin: 0;
-  font-size: 13px;
-}
-.sqlx-last p {
-  color: var(--text-2);
-}
-.sqlx-last .sqlx-last-s,
-.sqlx-last .acts {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-.sqlx-last code {
-  overflow-wrap: anywhere;
 }
 .sqlx-ok,
 .sqlx-note,
@@ -192,13 +316,6 @@
 .sqlx-ok .k-badge,
 .sqlx-progress .k-badge {
   flex: none;
-}
-.sqlx-done {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding-right: 8px;
 }
 .sqlx-progress .sqlx-why {
   display: block;
@@ -227,15 +344,16 @@
   border-right: 0;
   flex: 1;
   min-height: 200px;
-  max-height: max(240px, calc(100dvh - var(--topbar-h) - 38dvh - 120px));
+  max-height: max(320px, calc(100dvh - var(--topbar-h) - 38dvh - 120px));
 }
 .sqlx-grid {
   table-layout: fixed;
-  width: auto;
+  /* The columns share the room left over; a wide result scrolls. */
+  min-width: 100%;
   font-size: 13px;
 }
 .sqlx-grid tbody td {
-  height: 33px;
+  height: 40px;
   box-sizing: border-box;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -258,7 +376,7 @@
   background: none;
 }
 @media (max-width: 767px) {
-  .sqlx-ed {
+  .sqlx-ed:not(.sqlx-ed--grow) {
     height: 260px;
   }
 }
@@ -276,9 +394,8 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  margin-left: auto;
+  margin-right: auto;
   color: var(--muted);
-  font-size: 13px;
   white-space: nowrap;
 }
 .sqlx-saved span {
@@ -298,36 +415,6 @@
   margin: 0 0 6px;
 }
 
-/* Result tabs: a tablist over the result, the gallery's underline tab. */
-.sqlx-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 12px;
-  padding: 0 16px;
-  border-bottom: 1px solid var(--border);
-}
-.sqlx-tablist {
-  display: flex;
-  gap: 4px;
-}
-.sqlx-tab {
-  padding: 8px 10px;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  background: none;
-  color: var(--muted);
-  font: inherit;
-  cursor: pointer;
-}
-.sqlx-tab[aria-selected="true"] {
-  color: var(--text);
-  border-bottom-color: var(--accent);
-}
-.sqlx-tab:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
-}
 .sqlx-panel {
   display: flex;
   flex-direction: column;
@@ -409,14 +496,4 @@
 }
 .sqlx-plan-d12 {
   padding-left: 24ch;
-}
-
-/* "Share results", at the end of the row of result tabs. */
-.sqlx-sharerows {
-  margin-inline-start: auto;
-  margin-block-end: var(--space-1);
-}
-/* Its dialog did not load: said on a line below the tabs. */
-.sqlx-tabs > .k-not-loaded {
-  flex: 1 0 100%;
 }

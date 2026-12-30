@@ -15,9 +15,20 @@
   "jobNameTaken": "A job with this name exists already. Choose another name.",
   "scheduleRefused": "You are not allowed to create jobs. Ask an admin.",
   "scheduleFailed": "The query was not scheduled. Try again.",
-  "queries": "Queries",
+  "queries": "Queries and notebooks",
   "newQuery": "New query",
   "queriesNone": "No saved queries yet.",
   "queriesFailed": "The queries did not load.",
-  "queriesRetry": "Try again"
+  "queriesRetry": "Try again",
+  "unsaved": "Not saved",
+  "inFiles": "Saved in My files",
+  "noResult": "No result yet",
+  "runsOn": "Runs on",
+  "onCompute": "{result} on {compute}",
+  "showRows": "Rows",
+  "history": "History",
+  "closeHistory": "Close the history",
+  "historyNone": "You ran no query in the last week.",
+  "historyFailed": "The history did not load.",
+  "cancelledRun": "Cancelled"
 }

@@ -269,20 +269,8 @@ export function costText(s: Pick<Statement, "credits">): string | null {
   return m.cost({ count: Number(c.toPrecision(c < 1 ? 2 : 3)) });
 }
 
-/** The result tabs; Profile is a link to the Query page, not a tab of its own. */
-export const RESULT_TABS = ["results", "chart", "plan", "messages"] as const;
-export type ResultTab = (typeof RESULT_TABS)[number];
-
-/** The tab a roving-tabindex key moves to (Arrow keys wrap, Home and End go to the ends); null for any other key. */
-export function tabAfterKey(current: ResultTab, key: string): ResultTab | null {
-  const i = RESULT_TABS.indexOf(current);
-  const n = RESULT_TABS.length;
-  if (key === "ArrowRight") return RESULT_TABS[(i + 1) % n] ?? null;
-  if (key === "ArrowLeft") return RESULT_TABS[(i + n - 1) % n] ?? null;
-  if (key === "Home") return RESULT_TABS[0];
-  if (key === "End") return RESULT_TABS[n - 1] ?? null;
-  return null;
-}
+/** What the panel under a result's line shows. */
+export type ResultView = "rows" | "chart" | "plan" | "messages";
 
 /** `14:03:07`: a moment of the statement's life, in the person's locale and zone. Empty for an unreadable time. */
 export function clockText(iso: string | null | undefined, locale?: string): string {

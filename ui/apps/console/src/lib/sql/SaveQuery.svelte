@@ -8,7 +8,7 @@
   import Field from "#lib/ui/Field.svelte";
   import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
-  import { createSavedQuery } from "./saved-query.ts";
+  import { createSavedQuery, titleOf } from "./saved-query.ts";
 
   let {
     ws,
@@ -23,7 +23,7 @@
     title: string;
     onclose: () => void;
     /** The new query's name. */
-    onsaved: (name: string) => void;
+    onsaved: (name: string, title: string) => void;
   } = $props();
 
   const client = useQueryClient();
@@ -33,9 +33,9 @@
 
   const save = createMutation(() => ({
     mutationFn: (name: string) => createSavedQuery(ws, name, sql),
-    onSuccess: (q: { name: string }) => {
+    onSuccess: (q: Awaited<ReturnType<typeof createSavedQuery>>) => {
       void client.invalidateQueries({ queryKey: ["w", ws, "saved-query"] });
-      onsaved(q.name);
+      onsaved(q.name, titleOf(q));
     },
   }));
   const refused = $derived.by(() => {

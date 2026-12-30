@@ -34,6 +34,7 @@
     label,
     readOnly = false,
     plain = false,
+    grow = false,
     onRun,
     onChange,
     onSelection,
@@ -43,6 +44,8 @@
     readOnly?: boolean;
     /** Text that is not SQL: no SQL colours and no word list. */
     plain?: boolean;
+    /** The SQL page's look: on the page's own ground, as high as its text (to a limit), with long lines wrapped. */
+    grow?: boolean;
     onRun?: () => void;
     onChange?: (text: string) => void;
     /** Whether some text is selected now (Run becomes "Run selection"). */
@@ -75,22 +78,24 @@
     provide: (f) => EditorView.decorations.from(f),
   });
 
+  const ground = untrack(() => (grow ? "var(--bg)" : "var(--bg-subtle)"));
   const theme = EditorView.theme({
     "&": {
       color: "var(--syn-base)",
-      backgroundColor: "var(--bg-subtle)",
-      height: "100%",
+      backgroundColor: ground,
+      ...(untrack(() => grow) ? { maxHeight: "60dvh" } : { height: "100%" }),
       fontSize: "var(--editor-size)",
     },
     ".cm-scroller": { fontFamily: "var(--font-mono)", lineHeight: "22px", overflow: "auto" },
     ".cm-content": { caretColor: "var(--text)", padding: "10px 0" },
     ".cm-line": { padding: "0 14px" },
     ".cm-gutters": {
-      backgroundColor: "var(--bg-subtle)",
+      backgroundColor: ground,
       color: "var(--muted)",
-      borderRight: "1px solid var(--border)",
+      borderRight: untrack(() => grow) ? "0" : "1px solid var(--border)",
     },
-    ".cm-lineNumbers .cm-gutterElement": { padding: "0 10px 0 14px" },
+    ".cm-lineNumbers .cm-gutterElement": { padding: untrack(() => grow) ? "0 6px 0 16px" : "0 10px 0 14px" },
+    ...(untrack(() => grow) ? { ".cm-content, .cm-gutter": { minHeight: "160px" } } : {}),
     // `:focus-within`, not `.cm-focused` (set a moment after the focus): the ring shows the instant Tab lands.
     "&:focus-within, &.cm-focused": { outline: "2px solid var(--focus)", outlineOffset: "-2px" },
     ".cm-cursor": { borderLeftColor: "var(--text)" },
@@ -119,6 +124,7 @@
       drawSelection(),
       keymap.of([...defaultKeymap, ...historyKeymap]),
       lineNumbers(),
+      untrack(() => grow) ? EditorView.lineWrapping : [],
       theme,
       syntaxHighlighting(highlight),
       language.of([]),
@@ -155,7 +161,7 @@
     if (!host) return;
     const root = host.shadowRoot ?? host.attachShadow({ mode: "open" });
     const mount = document.createElement("div");
-    mount.style.height = "100%"; // CSSOM: page rules do not reach into the shadow root
+    if (!untrack(() => grow)) mount.style.height = "100%"; // CSSOM: page rules do not reach into the shadow root
     root.replaceChildren(mount);
     const v = new EditorView({
       parent: mount,
@@ -246,4 +252,4 @@
   }
 </script>
 
-<div class="sqlx-ed" bind:this={host}></div>
+<div class={["sqlx-ed", grow && "sqlx-ed--grow"]} bind:this={host}></div>

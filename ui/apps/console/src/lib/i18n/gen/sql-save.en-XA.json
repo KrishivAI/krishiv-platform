@@ -15,9 +15,20 @@
   "jobNameTaken": "[Å jöb wîth thîš ñámé éxîštš álréádý. Çhööšé áñöthér ñámé. ·····················]",
   "scheduleRefused": "[Yöü áré ñöt állöwéd tö çréáté jöbš. Åšk áñ ádmîñ. ··················]",
   "scheduleFailed": "[Thé qüérý wáš ñöt šçhédüléd. Trý ágáîñ. ··············]",
-  "queries": "[Qüérîéš ·]",
+  "queries": "[Qüérîéš áñd ñötéböökš ·······]",
   "newQuery": "[Ñéw qüérý ··]",
   "queriesNone": "[Ñö šávéd qüérîéš ýét. ·······]",
   "queriesFailed": "[Thé qüérîéš dîd ñöt löád. ········]",
-  "queriesRetry": "[Trý ágáîñ ··]"
+  "queriesRetry": "[Trý ágáîñ ··]",
+  "unsaved": "[Ñöt šávéd ··]",
+  "inFiles": "[Šávéd îñ Mý fîléš ·····]",
+  "noResult": "[Ñö réšült ýét ····]",
+  "runsOn": "[Rüñš öñ ·]",
+  "onCompute": "[{result} öñ {compute} ·······]",
+  "showRows": "[Röwš ·]",
+  "history": "[Hîštörý ·]",
+  "closeHistory": "[Çlöšé thé hîštörý ·····]",
+  "historyNone": "[Yöü ráñ ñö qüérý îñ thé lášt wéék. ············]",
+  "historyFailed": "[Thé hîštörý dîd ñöt löád. ········]",
+  "cancelledRun": "[Çáñçélléd ··]"
 }
