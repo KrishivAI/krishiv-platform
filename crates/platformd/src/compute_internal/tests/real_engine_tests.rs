@@ -835,10 +835,11 @@ impl Lab {
         };
         let service = IngestService::new(self.db.store.clone(), Arc::default());
         let post = InProcess::new(service, member, tokio::runtime::Handle::current());
-        let buffer = Buffer::open(self.base.0.join("records.buffer"), DEFAULT_CAPACITY)?;
+        let buffer = self.base.0.join("records.buffer");
         let prefix = self.base.0.join("engine/events/ev");
-        let mut collector = Collector::new(prefix, buffer, post, DEFAULT_BATCH_LINES);
         tokio::task::spawn_blocking(move || {
+            let buffer = Buffer::open(buffer, DEFAULT_CAPACITY).map_err(|e| e.to_string())?;
+            let mut collector = Collector::new(prefix, buffer, post, DEFAULT_BATCH_LINES);
             for _ in 0..100 {
                 let now = jiff::Timestamp::now().as_microsecond();
                 match collector.finish(now).map_err(|e| e.to_string())? {

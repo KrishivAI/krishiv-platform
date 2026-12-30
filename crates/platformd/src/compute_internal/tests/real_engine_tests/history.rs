@@ -5,6 +5,8 @@
 //! operation id the platform sent; an engine that records a refused statement under an id of its own makes a second.
 
 use std::collections::BTreeSet;
+use std::error::Error;
+use std::path::Path;
 use std::time::Duration;
 
 use krishiv_platform_computes::statements::{
@@ -84,30 +86,40 @@ async fn fails(
     ))
 }
 
+/// The queries whose end is in the event files in `folder`.
+fn ended(folder: &Path) -> std::io::Result<BTreeSet<String>> {
+    let mut ended = BTreeSet::new();
+    for file in std::fs::read_dir(folder)? {
+        for line in std::fs::read_to_string(file?.path())?.lines() {
+            // The last line can be half written.
+            let Ok(event) = serde_json::from_str::<serde_json::Value>(line) else {
+                continue;
+            };
+            if event["kind"] == "finished" {
+                ended.insert(event["query"]["query_id"].to_string());
+            }
+        }
+    }
+    Ok(ended)
+}
+
 /// Waits until the engine's event files hold the end of `count` queries, under whatever ids it gave them.
 async fn ends_written(lab: &Lab, count: usize) -> TestResult {
     let folder = lab.base.0.join("engine/events");
     let waited = tokio::time::timeout(LONG, async {
         loop {
-            let mut ended = BTreeSet::new();
-            for file in std::fs::read_dir(&folder)? {
-                for line in std::fs::read_to_string(file?.path())?.lines() {
-                    // The last line can be half written.
-                    let Ok(event) = serde_json::from_str::<serde_json::Value>(line) else {
-                        continue;
-                    };
-                    if event["kind"] == "finished" {
-                        ended.insert(event["query"]["query_id"].to_string());
-                    }
-                }
-            }
-            if ended.len() >= count {
-                return Ok::<_, std::io::Error>(());
+            let folder = folder.clone();
+            if tokio::task::spawn_blocking(move || ended(&folder))
+                .await??
+                .len()
+                >= count
+            {
+                return Ok::<_, Box<dyn Error>>(());
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
     });
-    Ok(waited.await??)
+    waited.await?
 }
 
 #[tokio::test]
