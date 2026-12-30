@@ -10,7 +10,7 @@
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { readAlert, type AlertObject } from "#lib/alerts/document.ts";
   import Evaluations from "#lib/alerts/Evaluations.svelte";
-  import NotScheduled from "#lib/alerts/NotScheduled.svelte";
+  import NotNotified from "#lib/alerts/NotNotified.svelte";
   import QueryCopy from "#lib/alerts/QueryCopy.svelte";
   import { alertKey, alertsKey, evaluateAlert, liveAlertQuery, removeAlert, setEnabled } from "#lib/alerts/queries.ts";
   import { alertView, stateView } from "#lib/alerts/state.ts";
@@ -129,7 +129,7 @@
     </div>
 
     <div class="al-stack">
-      <NotScheduled />
+      <NotNotified />
       {#if moved}<p class="k-callout k-callout--warn" role="alert">{m.movedOn()}</p>{/if}
       {#if refused(turn.error)}<ErrorState error={turn.error} />{/if}
       {#if refused(remove.error)}<ErrorState error={remove.error} />{/if}
@@ -186,6 +186,7 @@
         version={a.saved_query_version}
         changed={a.query_changed}
         every={doc.everyMinutes}
+        on={a.enabled}
       />
       <Evaluations {ws} alert={id} live={a.enabled} />
     </div>
