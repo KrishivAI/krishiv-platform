@@ -119,7 +119,7 @@ export const removePanel = (doc: Raw, id: string): Raw => ({
   panels: panelsOf(doc).filter((p) => p.id !== id),
 });
 
-const SIZES: Readonly<Record<Viz["type"], { w: number; h: number }>> = {
+export const SIZES: Readonly<Record<Viz["type"], { w: number; h: number }>> = {
   number: { w: 3, h: 2 },
   line: { w: 6, h: 5 },
   bar: { w: 6, h: 5 },

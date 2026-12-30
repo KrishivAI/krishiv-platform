@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+// A dashboard as a person arranges it: panels in an order, each with a width, that fill rows from the left. The
+// server keeps cells (x, y, w, h); every change here lays all panels out again, so that the order read from the
+// cells is the order shown. A document nobody changed keeps its cells. Like `edit.ts` it works on the stored
+// document and returns a new one, and fields this console does not know stay.
+import { GRID_COLUMNS, readGrid, readViz, type Source, type Viz } from "./document.ts";
+import { freeName, MAX_PANELS, MAX_ROWS, panelsOf, same, SIZES, type Raw } from "./edit.ts";
+
+/** The narrowest a person can make a panel: a quarter of the page. */
+export const LEAST_WIDTH = 3;
+/** The columns of a very wide window, where a row and a half fit beside each other. */
+export const WIDE_COLUMNS = 18;
+
+/** The stored panels in the order they are shown: from the top, and from the left in a row. */
+export const inOrder = (doc: Raw): Raw[] =>
+  panelsOf(doc)
+    .map((panel) => ({ panel, grid: readGrid(panel.grid) }))
+    .sort((a, b) => a.grid.y - b.grid.y || a.grid.x - b.grid.x)
+    .map(({ panel }) => panel);
+
+/** The document with these panels, one after the other from the left; one that does not fit starts the next row. */
+function laidOut(doc: Raw, panels: readonly Raw[]): Raw {
+  let x = 0;
+  let y = 0;
+  let tallest = 0;
+  const next = panels.map((panel) => {
+    const { w, h } = readGrid(panel.grid);
+    if (x + w > GRID_COLUMNS) {
+      x = 0;
+      y += tallest;
+      tallest = 0;
+    }
+    const grid = { ...(typeof panel.grid === "object" ? panel.grid : {}), x, y, w, h };
+    x += w;
+    tallest = Math.max(tallest, h);
+    return same(panel.grid, grid) ? panel : { ...panel, grid };
+  });
+  // One row for each panel would pass the last row only with heights another client wrote: then nothing moves.
+  return y + tallest > MAX_ROWS ? doc : { ...doc, panels: next };
+}
+
+const idsOf = (panels: readonly Raw[]) => panels.map((p) => p.id);
+
+/** The document with a panel at another place in the order (0 is the first). The same document when nothing moves. */
+export function moveTo(doc: Raw, id: string, to: number): Raw {
+  const panels = inOrder(doc);
+  const from = idsOf(panels).indexOf(id);
+  const at = Math.min(panels.length - 1, Math.max(0, to));
+  if (from < 0 || from === at) return doc;
+  const [panel] = panels.splice(from, 1);
+  if (panel) panels.splice(at, 0, panel);
+  return laidOut(doc, panels);
+}
+
+/** The document with a panel this many of the 12 columns wide. */
+export function setWidth(doc: Raw, id: string, width: number): Raw {
+  const w = Math.min(GRID_COLUMNS, Math.max(LEAST_WIDTH, Math.round(width)));
+  const panels = inOrder(doc);
+  const panel = panels.find((p) => p.id === id);
+  if (!panel || readGrid(panel.grid).w === w) return doc;
+  return laidOut(
+    doc,
+    // From the first column, or the reading would cut the width at the right edge.
+    panels.map((p) => (p === panel ? { ...p, grid: { ...(p.grid as Raw), x: 0, w } } : p)),
+  );
+}
+
+export const without = (doc: Raw, id: string): Raw =>
+  laidOut(
+    doc,
+    inOrder(doc).filter((p) => p.id !== id),
+  );
+
+/** The document with one more panel at the end, and the panel's id. Null when it has as many as the server takes. */
+export function append(doc: Raw, panel: { title: string; source: Source; viz: Viz }): { doc: Raw; id: string } | null {
+  const panels = inOrder(doc);
+  if (panels.length >= MAX_PANELS) return null;
+  const id = freeName("panel", idsOf(panels));
+  const next = laidOut(doc, [...panels, { id, ...panel, grid: { x: 0, y: 0, ...SIZES[panel.viz.type] } }]);
+  return next === doc ? null : { doc: next, id };
+}
+
+/** Whether these widths fill every row of `columns` to its end: only then is a wider grid without a hole. */
+export function fills(widths: readonly number[], columns: number): boolean {
+  let x = 0;
+  for (const w of widths) {
+    if (x + w > columns) return false;
+    x = (x + w) % columns;
+  }
+  return widths.length > 0 && x === 0;
+}
+
+/**
+ * Where a dragged panel goes when the pointer is over another: after it once the pointer is past its middle, before
+ * it otherwise. `from` and `over` are places in the order.
+ */
+export function dropAt(from: number, over: number, past: boolean): number {
+  const to = past ? over + 1 : over;
+  return to > from ? to - 1 : to;
+}
+
+/** What a panel shows, for the words of a list. */
+export const formOf = (panel: Raw): Viz["type"] => readViz(panel.viz).type;
