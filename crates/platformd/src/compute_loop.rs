@@ -97,6 +97,11 @@ pub const LOCAL_ENGINE_ACCESS_CHECK: &str = "KRISHIV_COMPUTES_LOCAL_ENGINE_ACCES
 /// this path: leave it off where jobs read or write workspace catalogs. Only read with [`LOCAL_ENGINE_CATALOGS`]
 /// `true`.
 pub const LOCAL_ENGINE_STATEMENTS: &str = "KRISHIV_COMPUTES_LOCAL_ENGINE_STATEMENTS";
+/// `true` when the binary takes `krishiv.pipeline.managedStorageRoot` (0.4.0 or later), so a new member lets a caller
+/// check a pipeline whose state is in the workspace's own folder. `false` or unset for an older one, which refuses the
+/// setting at start: a check then answers that the caller may not use the folder. Only read with
+/// [`LOCAL_ENGINE_CATALOGS`] `true`.
+pub const LOCAL_ENGINE_PIPELINES: &str = "KRISHIV_COMPUTES_LOCAL_ENGINE_PIPELINES";
 /// The members' directories (`<data dir>/computes`; required with the engine).
 pub const LOCAL_ROOT: &str = "KRISHIV_COMPUTES_LOCAL_ROOT";
 /// The ports members take, `first-last`, two each (required with the engine).
@@ -186,6 +191,10 @@ impl LocalComputes {
             None => false,
             Some(text) => boolean(LOCAL_ENGINE_STATEMENTS, &text)?,
         };
+        let pipelines = match set(LOCAL_ENGINE_PIPELINES) {
+            None => false,
+            Some(text) => boolean(LOCAL_ENGINE_PIPELINES, &text)?,
+        };
         let ports_text = required(LOCAL_PORTS)?;
         let bad_ports = || {
             ServeError::Config(format!(
@@ -219,6 +228,7 @@ impl LocalComputes {
                 catalogs,
                 access_check,
                 statements,
+                pipelines,
             },
             local: LocalConfig {
                 root: PathBuf::from(required(LOCAL_ROOT)?),
@@ -299,6 +309,7 @@ impl KubernetesComputes {
                 catalogs: false,
                 access_check: false,
                 statements: false,
+                pipelines: false,
             },
             kubernetes: KubernetesConfig {
                 namespace,
@@ -1102,6 +1113,20 @@ mod tests {
         assert!(matches!(
             LocalComputes::from_vars(&vars(&on)),
             Err(ServeError::Config(e)) if e.contains(LOCAL_ENGINE_STATEMENTS)
+        ));
+        on.pop();
+        for (text, takes) in [("true", true), ("false", false), ("", false)] {
+            on.push((LOCAL_ENGINE_PIPELINES, text));
+            let computes = Computes::from_vars(&vars(&on))
+                .map_err(|e| e.to_string())?
+                .ok_or("no engine was read")?;
+            assert_eq!(computes.engine().pipelines, takes, "{text:?}");
+            on.pop();
+        }
+        on.push((LOCAL_ENGINE_PIPELINES, "1"));
+        assert!(matches!(
+            LocalComputes::from_vars(&vars(&on)),
+            Err(ServeError::Config(e)) if e.contains(LOCAL_ENGINE_PIPELINES)
         ));
         on.pop();
         for (text, asks) in [("true", true), ("false", false), ("", false)] {
