@@ -29,7 +29,7 @@ pub(in crate::statement_api) async fn result(
         }
         return super::super::download::download(&api, &owner, id, format, recorder).await;
     }
-    Ok(ApiJson(page_of(&api, &owner, id, token).await?).into_response())
+    Ok(ApiJson(page_of(&api, &owner, id, &Origin::Console, token).await?).into_response())
 }
 
 /// `GET /api/v1/w/{ws}/table-loads/{operation}/preview`.
@@ -62,14 +62,16 @@ fn page_token(token: Option<String>) -> Result<Option<String>, HttpError> {
     Ok(token)
 }
 
-/// One page of a statement's result, at `token` (none: the first).
+/// One page of the result of a statement of `origin`, at `token` (none: the first).
 pub(in crate::statement_api) async fn page_of(
     api: &StatementApi,
     owner: &Owner,
     id: Uuid,
+    origin: &Origin,
     token: Option<String>,
 ) -> Result<ResultPage, HttpError> {
-    Ok(result_page(read_page(api, owner, id, token).await?))
+    let row = live_row(api, owner, id, origin).await?;
+    Ok(result_page(page_of_row(api, owner, row, token).await?))
 }
 
 fn result_page(page: Page) -> ResultPage {
