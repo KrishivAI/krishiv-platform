@@ -176,11 +176,7 @@ test("turning off and on names the version read, and somebody else's change is r
   const { sent, bodies } = await open(page, LATE_PAGE, overrides);
   overrides[`GET ${ONE}`] = { json: off };
   await page.getByRole("button", { name: "Turn off" }).click();
-  await expect(
-    page.getByText(
-      "This alert is off, so it is not checked until you turn it on.",
-    ),
-  ).toBeVisible();
+  await expect(page.getByText("This alert is off, so it is not checked until you turn it on.")).toBeVisible();
   expect(bodies("PATCH", ONE)).toEqual([{ enabled: false }]);
   expect(sent("PATCH", ONE)[0]?.match).toContain("3");
 
