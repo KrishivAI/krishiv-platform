@@ -78,13 +78,14 @@ async function layoutProblems(page: Page): Promise<string[]> {
     if (doc.scrollWidth > doc.clientWidth) out.push(`scrolls sideways: ${doc.scrollWidth} > ${doc.clientWidth}`);
     const texts: { el: HTMLElement; r: DOMRect }[] = [];
     // A form's bar of buttons stays at the bottom edge while the form scrolls under it (sticky, with a solid
-    // background): the text it covers is a scroll away, so it is no overlap. Two texts in the same bar still are.
+    // background): the text it covers is a scroll away, so it is no overlap. So does the menu of a phone (fixed). Two
+    // texts in the same bar still are.
     const bottomBar = (el: HTMLElement): HTMLElement | null => {
       for (let e: HTMLElement | null = el; e; e = e.parentElement) {
         const s = getComputedStyle(e);
+        const fixed = s.position === "fixed" && e.getBoundingClientRect().bottom >= window.innerHeight - 1;
         if (
-          s.position === "sticky" &&
-          s.bottom === "0px" &&
+          (fixed || (s.position === "sticky" && s.bottom !== "auto")) &&
           !/^rgba\(.*, 0(\.\d+)?\)$|^transparent$/.test(s.backgroundColor)
         )
           return e;
@@ -141,7 +142,8 @@ async function layoutProblems(page: Page): Promise<string[]> {
   });
 }
 
-/** On any screen: the page as wide as its area (a sign-in page in the middle of it), the top bar's search in the middle
+/** On any screen: the page as wide as its area, up to the 2488 px it may have, and always in the middle of it (a sign-in
+ *  page too); the top bar's search in the middle
  *  of the window, tabs in one row, lines that can be read. */
 async function screenProblems(page: Page): Promise<string[]> {
   return page.evaluate(() => {
@@ -155,7 +157,7 @@ async function screenProblems(page: Page): Promise<string[]> {
       if (!area) continue;
       const left = r.left - area.left;
       const right = area.right - r.right;
-      if (el.matches(".k-page") && Math.max(left, right) > 8)
+      if (el.matches(".k-page") && Math.max(left, right) > 8 && r.width < 2488)
         out.push(`leaves room: ${el.className} ${left} left, ${right} right`);
       else if (Math.abs(left - right) > 8) out.push(`off-centre: ${el.className} ${left} left, ${right} right`);
     }

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The frame: the menu, the workspace / opens, and a workspace that cannot be opened.
-import { ACCESS_REQUESTS_SERVED } from "../src/lib/requests/served.ts";
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { ME, nextPoll, type Overrides, PEOPLE, runningClock, stubApi, TEAMS, WORKSPACE, WORKSPACES } from "./stubs";
 import { fitsEverywhere } from "./widths";
@@ -14,19 +13,12 @@ test("the menu shows only what the capability report names and this build has a 
   // The report also names jobs and pipelines, whose pages wait for the server or the engine: no entry.
   await expect(nav.getByRole("link")).toHaveText([
     "Home",
-    "Catalog",
+    "Data",
     "SQL",
-    "Files",
     "Activity",
-    "Computes",
-    ...(ACCESS_REQUESTS_SERVED ? ["Requests"] : []),
-    "Admin",
+    "Settings",
   ]);
   await expect(nav.getByRole("link", { name: "Home" })).toHaveAttribute("aria-current", "page");
-  // The top bar cuts a long name; its title holds the whole one.
-  await expect(page.locator(".k-ws").first()).toHaveAttribute("title", "acme");
-  await page.getByRole("button", { name: "New" }).click();
-  await expect(page.getByRole("menuitem")).toHaveText(["Query", "Load data"]);
 });
 
 test("/ opens the workspace used last", async ({ page }) => {
@@ -131,9 +123,9 @@ test.describe("one workspace or several", () => {
   const LIST = "GET /api/v1/org/workspaces";
   const ONE = { json: { items: [WORKSPACE] } };
   const PAGE = `/org/workspaces/${WORKSPACE.id}`;
-  const admin = (page: Page) => page.getByRole("navigation", { name: "Admin" });
+  const admin = (page: Page) => page.getByRole("navigation", { name: "Settings" });
 
-  test("with one, Admin has no Workspaces, its pages are not found and the address still opens it", async ({
+  test("with one, the settings have no Workspaces, its pages are not found and the address still opens it", async ({
     page,
   }) => {
     const stubs = await stubApi(page, { [LIST]: ONE });
@@ -141,7 +133,6 @@ test.describe("one workspace or several", () => {
     await expect(admin(page).getByRole("link", { name: "People" })).toBeVisible();
     // The list is answered: what is absent below is absent because of it.
     await stubs.idle();
-    await expect(page.getByRole("link", { name: "Back to the workspace" })).toHaveAttribute("href", "/w/acme");
     await expect(page.getByRole("link", { name: "Workspaces" })).toHaveCount(0);
     for (const path of ["/org/workspaces", PAGE]) {
       await page.goto(path);
@@ -151,8 +142,8 @@ test.describe("one workspace or several", () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Catalog");
     await stubs.idle();
     await expect(page).toHaveTitle("Catalog · Krishiv Console");
-    await expect(page.getByRole("banner").getByText("acme")).toHaveCount(0);
-    await expect(page.locator("#k-nav").getByText("acme")).toHaveCount(0);
+    await expect(page.getByRole("banner")).toContainText("Acme Data");
+    await expect(page.locator("body")).not.toContainText(/\bacme\b/);
   });
 
   test("the same role in two workspaces is listed twice while the list of workspaces is unread", async ({ page }) => {
@@ -183,7 +174,7 @@ test.describe("one workspace or several", () => {
     }
   });
 
-  test("with two, Admin has Workspaces and the names are shown", async ({ page }) => {
+  test("with two, the settings have Workspaces and the names are shown", async ({ page }) => {
     await stubApi(page);
     await page.goto("/org/people");
     await admin(page).getByRole("link", { name: "Workspaces" }).click();
@@ -191,10 +182,10 @@ test.describe("one workspace or several", () => {
     await expect(page.getByRole("main").getByRole("link", { name: "acme" })).toBeVisible();
     await page.goto("/w/acme/catalog");
     await expect(page).toHaveTitle("Catalog · acme · Krishiv Console");
-    // From 1280 px the side menu names it, under that the top bar.
-    await expect(page.locator("#k-nav").getByText("acme", { exact: true })).toBeVisible();
-    await page.setViewportSize({ width: 1000, height: 800 });
-    await expect(page.getByRole("banner").getByText("acme", { exact: true })).toBeVisible();
+    for (const width of [1280, 1000]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expect(page.getByRole("banner").getByText("acme", { exact: true })).toBeVisible();
+    }
   });
 
   test("a list with a next page, or one that cannot be read, hides nothing", async ({ page }) => {
