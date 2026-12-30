@@ -2462,6 +2462,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/computes/{compute}/queries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The queries running or queued on the compute, oldest first (RUN: the caller's own; MANAGE: everybody's). */
+        get: operations["list_compute_queries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/computes/{compute}/report-tokens": {
         parameters: {
             query?: never;
@@ -2508,6 +2525,23 @@ export interface paths {
         get: operations["list_compute_sessions"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/computes/{compute}/sessions/{session}/queries/{query}:cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancels a query running or queued on a compute (RUN: the caller's own; MANAGE: anybody's). */
+        post: operations["cancel_compute_query"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7886,6 +7920,43 @@ export interface components {
             kind: string;
             /** @description Its name. */
             name: string;
+        };
+        /** @description A query running or queued on a compute. */
+        ComputeQuery: {
+            /**
+             * @description Whether the caller can cancel it. `false` when another session runs a query with the same id, as the engine
+             *     cannot tell the two apart: closing the session stops it.
+             */
+            cancellable: boolean;
+            /** @description The engine's id of it, unique within its session. */
+            id: string;
+            /** @description Who it runs as. */
+            principal: components["schemas"]["SessionPrincipal"];
+            /** @description The engine session it is in. */
+            session_id: string;
+            /**
+             * Format: date-time
+             * @description When it started to run; absent while it waits.
+             */
+            started_at?: string | null;
+            /** @description `queued` or `running`. */
+            state: string;
+            /** @description `READ`, `WRITE`, `DDL`, `SESSION` or `ADMIN`; absent while the engine has not classified it. */
+            statement_class?: string | null;
+            /**
+             * Format: date-time
+             * @description When it was submitted.
+             */
+            submitted_at?: string | null;
+            /** @description Its text, cut and masked by the engine; absent when the engine has none. */
+            text?: string | null;
+        };
+        /** @description A page of a compute's running and queued queries, the oldest first. */
+        ComputeQueryList: {
+            /** @description The queries. */
+            items: components["schemas"]["ComputeQuery"][];
+            /** @description The next page's token; absent on the last page. */
+            next_page_token?: string | null;
         };
         /** @description The body of `:resize`. */
         ComputeResize: {
@@ -23279,6 +23350,49 @@ export interface operations {
             };
         };
     };
+    list_compute_queries: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order submitted_at, session_id, id. */
+                page_token?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                compute: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of queries. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputeQueryList"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     list_compute_report_tokens: {
         parameters: {
             query?: never;
@@ -23433,6 +23547,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ComputeSessionList"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    cancel_compute_query: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                compute: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                session: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                query: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The cancel's operation. */
+            202: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Operation"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */

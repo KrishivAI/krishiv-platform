@@ -966,7 +966,7 @@ message! {
 }
 
 message! {
-    /// `krishiv.admin.v1.Query`: whose it is, and the id a cancel names it by.
+    /// `krishiv.admin.v1.Query`: whose it is, what it is, and the id a cancel names it by.
     AdminQuery {
         /// Its id.
         query_id: String = 1 scalar string,
@@ -974,6 +974,16 @@ message! {
         session_id: String = 2 scalar string,
         /// Whose it is, as [`AdminSession::principal`].
         principal: String = 3 scalar string,
+        /// `queued` or `running` for one that is live.
+        state: String = 4 scalar string,
+        /// `READ`, `WRITE`, `DDL`, `SESSION` or `ADMIN`; empty when the engine has not classified it.
+        statement_class: String = 5 scalar string,
+        /// Its text, cut and masked by the engine.
+        text: String = 6 scalar string,
+        /// When it was submitted.
+        submitted: Option<Timestamp> = 7 optional message,
+        /// When it started to run.
+        started: Option<Timestamp> = 8 optional message,
     }
 }
 

@@ -48,6 +48,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_statement_result", [404, 404, 404, 409]),
     ("list_compute_auto_decisions", [200, 200, 404, 200]),
     ("list_compute_events", [200, 200, 404, 200]),
+    ("list_compute_queries", [403, 409, 404, 409]),
     ("list_compute_sessions", [403, 409, 404, 409]),
     ("list_compute_sizes", [200, 200, 404, 200]),
     ("list_computes", [200, 200, 404, 200]),
@@ -83,6 +84,7 @@ pub(crate) async fn fill(w: &mut World, boss: &str) -> TestResult {
         "statement",
         ran["id"].as_str().ok_or_else(|| ran.to_string())?,
     );
+    w.name("query", Uuid::new_v4());
     w.name("policy", ComputePolicyId::from_uuid(Uuid::new_v4()));
     w.name(
         "revoke_compute_report_token.token",

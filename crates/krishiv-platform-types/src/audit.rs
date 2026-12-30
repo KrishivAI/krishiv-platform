@@ -467,6 +467,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("client.register", &["register_mcp_client"]),
     action("compute.create", &["create_compute"]),
     action("compute.delete", &["delete_compute"]),
+    action("compute.query_cancel", &["cancel_compute_query"]),
     action(
         "compute.report_token_create",
         &["create_compute_report_token"],
@@ -489,7 +490,6 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
         )
     },
     action("compute.session_close", &["close_compute_session"]),
-    action("compute.query_cancel", &["cancel_compute_query"]),
     starting("compute.start", &["start_compute"], "compute.start"),
     starting("compute.stop", &["stop_compute"], "compute.stop"),
     changing("compute.update", &["update_compute"], COMPUTE),

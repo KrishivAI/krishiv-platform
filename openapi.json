@@ -5085,6 +5085,92 @@
         ],
         "type": "object"
       },
+      "ComputeQuery": {
+        "description": "A query running or queued on a compute.",
+        "properties": {
+          "cancellable": {
+            "description": "Whether the caller can cancel it. `false` when another session runs a query with the same id, as the engine\ncannot tell the two apart: closing the session stops it.",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "The engine's id of it, unique within its session.",
+            "type": "string"
+          },
+          "principal": {
+            "$ref": "#/components/schemas/SessionPrincipal",
+            "description": "Who it runs as."
+          },
+          "session_id": {
+            "description": "The engine session it is in.",
+            "type": "string"
+          },
+          "started_at": {
+            "description": "When it started to run; absent while it waits.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "description": "`queued` or `running`.",
+            "type": "string"
+          },
+          "statement_class": {
+            "description": "`READ`, `WRITE`, `DDL`, `SESSION` or `ADMIN`; absent while the engine has not classified it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "submitted_at": {
+            "description": "When it was submitted.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "description": "Its text, cut and masked by the engine; absent when the engine has none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "session_id",
+          "principal",
+          "state",
+          "cancellable"
+        ],
+        "type": "object"
+      },
+      "ComputeQueryList": {
+        "description": "A page of a compute's running and queued queries, the oldest first.",
+        "properties": {
+          "items": {
+            "description": "The queries.",
+            "items": {
+              "$ref": "#/components/schemas/ComputeQuery"
+            },
+            "type": "array"
+          },
+          "next_page_token": {
+            "description": "The next page's token; absent on the last page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "ComputeResize": {
         "additionalProperties": false,
         "description": "The body of `:resize`.",
@@ -38714,6 +38800,96 @@
         "summary": "Takes the query events a registered compute's engine reports, one JSON event a line, with a report token of that compute (`Authorization: Bearer`) and the headers `Krishiv-Ring`, `Krishiv-From` and `Krishiv-To`: at most 500 events and 4 MiB."
       }
     },
+    "/api/v1/w/{ws}/computes/{compute}/queries": {
+      "get": {
+        "operationId": "list_compute_queries",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "compute",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order submitted_at, session_id, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputeQueryList"
+                }
+              }
+            },
+            "description": "A page of queries.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The queries running or queued on the compute, oldest first (RUN: the caller's own; MANAGE: everybody's).",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
     "/api/v1/w/{ws}/computes/{compute}/report-tokens": {
       "get": {
         "operationId": "list_compute_report_tokens",
@@ -39048,6 +39224,115 @@
           }
         },
         "summary": "The engine sessions open on the compute, oldest first (RUN: the caller's own; MANAGE: everybody's).",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/computes/{compute}/sessions/{session}/queries/{query}:cancel": {
+      "post": {
+        "operationId": "cancel_compute_query",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "compute",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Operation"
+                }
+              }
+            },
+            "description": "The cancel's operation.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Cancels a query running or queued on a compute (RUN: the caller's own; MANAGE: anybody's).",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"

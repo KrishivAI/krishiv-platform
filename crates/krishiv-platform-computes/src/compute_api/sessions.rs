@@ -162,8 +162,42 @@ async fn open(
     Ok(open)
 }
 
-fn at(time: &proto::Timestamp) -> Option<Timestamp> {
+pub(super) fn at(time: &proto::Timestamp) -> Option<Timestamp> {
     Timestamp::new(time.seconds, time.nanos).ok()
+}
+
+/// Who each of `ids` is, as the lists show them.
+pub(super) async fn principals(
+    api: &ComputeApi,
+    caller: &Caller,
+    ids: impl Iterator<Item = Uuid>,
+) -> Result<HashMap<Uuid, SessionPrincipal>, HttpError> {
+    let ids: HashSet<Uuid> = ids.collect();
+    let ids: Vec<Uuid> = ids.into_iter().collect();
+    let agents = api
+        .access
+        .agents(caller.org_id, &ids)
+        .await
+        .map_err(HttpError)?;
+    let mut named = HashMap::with_capacity(ids.len());
+    for of in ids {
+        let ComputePrincipal { kind, id, name } = api
+            .access
+            .principal(caller.org_id, of)
+            .await
+            .map_err(HttpError)?;
+        let agent = agents.contains(&of);
+        named.insert(
+            of,
+            SessionPrincipal {
+                kind,
+                id,
+                name,
+                agent,
+            },
+        );
+    }
+    Ok(named)
 }
 
 /// The console's word for the way a session came in, from the engine's `transport` and what the client calls itself.
@@ -219,34 +253,18 @@ pub(super) async fn list(
             .to_owned()
     });
 
-    let ids: HashSet<Uuid> = rows.iter().map(|o| o.principal).collect();
-    let ids: Vec<Uuid> = ids.into_iter().collect();
-    let agents = api
-        .access
-        .agents(caller.org_id, &ids)
-        .await
-        .map_err(HttpError)?;
-    let mut names: HashMap<Uuid, ComputePrincipal> = HashMap::with_capacity(ids.len());
-    for id in ids {
-        let principal = api.access.principal(caller.org_id, id).await;
-        names.insert(id, principal.map_err(HttpError)?);
-    }
+    let names = principals(&api, &caller, rows.iter().map(|o| o.principal)).await?;
     let items = rows
         .into_iter()
         .map(|o| {
-            let ComputePrincipal { kind, id, name } = names
+            let principal = names
                 .get(&o.principal)
                 .cloned()
                 .ok_or_else(|| internal("a session's principal"))?;
             let running = o.session.queries_running > 0;
             let last_active = o.session.last_active.as_ref().and_then(at);
             Ok(ComputeSession {
-                principal: SessionPrincipal {
-                    kind,
-                    id,
-                    name,
-                    agent: agents.contains(&o.principal),
-                },
+                principal,
                 job_run_id: None,
                 client: client_word(&o.session.transport, &o.session.client_type),
                 client_detail: Some(o.session.client_type).filter(|c| !c.is_empty()),
@@ -323,8 +341,8 @@ async fn holder(
     Ok((compute.compute_id, member))
 }
 
-/// The answer to a close or a cancel that ended before its transaction: `error`, with the `failed` record of a compute that does
-/// not run or does not answer. A `403` and a `404` have theirs, if any, from the access check.
+/// The answer to a close or a cancel that ended before its transaction: `error`, with the `failed` record of a compute
+/// that does not run or does not answer. A `403` and a `404` have theirs, if any, from the access check.
 pub(super) async fn unmade(
     api: &ComputeApi,
     caller: &Caller,

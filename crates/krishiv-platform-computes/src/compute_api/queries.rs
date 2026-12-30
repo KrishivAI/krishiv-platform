@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! `POST …/computes/{compute}/sessions/{session}/queries/{query}:cancel`: cancels one query running or queued on a
-//! compute, through the engine's admin `CancelQuery`, however it came in.
+//! `GET /api/v1/w/{ws}/computes/{compute}/queries` and `POST …/sessions/{session}/queries/{query}:cancel`: the queries
+//! running or queued on a compute, however they came in, read from its members' `ListQueries` when they are asked for,
+//! and the cancel of one, through `CancelQuery`.
+//!
+//! Listing one's own queries takes `RUN`, everybody's takes `MANAGE`, as for the sessions. The list merges every member
+//! of the compute and fails as a whole when one does not answer: without that member's queries it would look complete.
+//! A query's text is the engine's, already cut and masked. What has ended is in the query history, not here.
 //!
 //! Cancelling one's own query takes `RUN`, another's takes `MANAGE`; another's without it answers as one that is not
 //! there, as for a session. The engine names a query by its id alone, and an id is unique only within its session, so
@@ -10,24 +15,32 @@
 //! The engine is asked inside the transaction that writes the operation, its audit record and its answer, as for the
 //! close of a session. A query that ends by itself meanwhile is cancelled too.
 
+use std::collections::{HashMap, HashSet};
+
 use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::rejection::PathRejection;
-use axum::extract::{Path, State};
+use axum::extract::{Path, RawQuery, State};
 use axum::response::{IntoResponse, Response};
+use jiff::Timestamp;
 use krishiv_platform_api::audited::{Attempt, Recorder};
 use krishiv_platform_api::idempotency::{IdempotentRequest, Reservation, StoredAnswer};
 use krishiv_platform_api::operation::{self, Outcome, ResourceRef, Scope};
 use krishiv_platform_api::operation_routes::no_fields;
-use krishiv_platform_api::{Caller, HttpError};
+use krishiv_platform_api::{ApiJson, ApiQuery, Caller, HttpError, page};
+use krishiv_platform_engine_client::proto;
 use krishiv_platform_store::TenantTx;
-use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, PlatformId};
+use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, PageSize, PageToken, PlatformId};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::act::answer;
 use super::audit::{attempted, record};
-use super::engine_views::{AdminMember, asked, client, ready};
-use super::read::workspace;
+use super::engine_views::{AdminMember, Ready, asked, client, ready};
+use super::read::{no_store, workspace};
+use super::sessions::{SessionPrincipal, at, principals};
 use super::wire::Privilege;
 use super::{ComputeApi, caller, during, internal, invalid, sessions};
 use crate::claims::ComputeKey;
@@ -41,6 +54,195 @@ struct Named {
     query: String,
 }
 
+/// A query running or queued on a compute.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct ComputeQuery {
+    /// The engine's id of it, unique within its session.
+    pub id: String,
+    /// The engine session it is in.
+    pub session_id: String,
+    /// Who it runs as.
+    pub principal: SessionPrincipal,
+    /// `queued` or `running`.
+    pub state: String,
+    /// `READ`, `WRITE`, `DDL`, `SESSION` or `ADMIN`; absent while the engine has not classified it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub statement_class: Option<String>,
+    /// Its text, cut and masked by the engine; absent when the engine has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// When it was submitted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(format = DateTime)]
+    pub submitted_at: Option<String>,
+    /// When it started to run; absent while it waits.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(format = DateTime)]
+    pub started_at: Option<String>,
+    /// Whether the caller can cancel it. `false` when another session runs a query with the same id, as the engine
+    /// cannot tell the two apart: closing the session stops it.
+    pub cancellable: bool,
+}
+
+/// A page of a compute's running and queued queries, the oldest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct ComputeQueryList {
+    /// The queries.
+    pub items: Vec<ComputeQuery>,
+    /// The next page's token; absent on the last page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_page_token: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct QueriesQuery {
+    page_size: Option<u32>,
+    page_token: Option<PageToken>,
+}
+
+/// A live query, and what the list sorts and decides by.
+struct Live {
+    submitted_at: Option<Timestamp>,
+    principal: Uuid,
+    cancellable: bool,
+    query: proto::AdminQuery,
+}
+
+impl Live {
+    /// The oldest first; one without a time before them all, so that its place does not move between two pages.
+    fn key(&self) -> (i64, &str, &str) {
+        (
+            self.submitted_at
+                .map_or(i64::MIN, Timestamp::as_microsecond),
+            &self.query.session_id,
+            &self.query.query_id,
+        )
+    }
+}
+
+/// The running and queued queries of each member of `compute`, in the members' order.
+async fn live(api: &ComputeApi, compute: &Ready) -> Result<Vec<Vec<proto::AdminQuery>>, HttpError> {
+    let mut clients = Vec::with_capacity(compute.members.len());
+    for member in &compute.members {
+        clients.push(client(api, member).await?);
+    }
+    asked(async {
+        let mut answers = Vec::with_capacity(clients.len());
+        for client in &clients {
+            answers.push(client.queries().await?);
+        }
+        Ok(answers)
+    })
+    .await
+    .map_err(|e| e.answer())
+}
+
+/// The queries of `answers` that `caller` may see, the oldest first.
+fn seen(answers: Vec<Vec<proto::AdminQuery>>, everybodys: bool, caller: Uuid) -> Vec<Live> {
+    let mut sessions: HashMap<String, HashSet<String>> = HashMap::new();
+    for query in answers.iter().flatten() {
+        sessions
+            .entry(query.query_id.clone())
+            .or_default()
+            .insert(query.session_id.clone());
+    }
+    let mut seen: Vec<Live> = answers
+        .into_iter()
+        .flatten()
+        .filter_map(|query| {
+            // One of no principal of the platform is the engine's own.
+            let principal = query.principal.parse::<Uuid>().ok()?;
+            (everybodys || principal == caller).then(|| Live {
+                submitted_at: query.submitted.as_ref().and_then(at),
+                principal,
+                cancellable: sessions.get(&query.query_id).is_none_or(|s| s.len() == 1),
+                query,
+            })
+        })
+        .collect();
+    seen.sort_by(|a, b| a.key().cmp(&b.key()));
+    seen
+}
+
+/// `GET /api/v1/w/{ws}/computes/{compute}/queries`.
+pub(super) async fn list(
+    State(api): State<ComputeApi>,
+    caught: Option<Extension<Caller>>,
+    path: Result<Path<(String, String)>, PathRejection>,
+    RawQuery(raw): RawQuery,
+    ApiQuery(query): ApiQuery<QueriesQuery>,
+) -> Result<Response, HttpError> {
+    let caller = caller(caught)?;
+    let Path((ws, name)) = path.map_err(|r| invalid(r.body_text()))?;
+    let workspace_id = workspace(&ws)?;
+    let size = usize::try_from(PageSize::new(query.page_size).map_err(HttpError)?.get())
+        .unwrap_or(usize::MAX);
+    let filters = page::filters_of(raw.as_deref());
+    let now = Timestamp::now();
+    let after = match &query.page_token {
+        None => None,
+        Some(token) => {
+            let key = page::decode(token, &filters, now).map_err(HttpError)?;
+            let word = |at: usize| key.get(at).and_then(Value::as_str).map(str::to_owned);
+            Some(
+                key.first()
+                    .and_then(Value::as_i64)
+                    .zip(word(1))
+                    .zip(word(2))
+                    .ok_or_else(|| internal("a page token without its key"))?,
+            )
+        }
+    };
+    let compute = ready(&api, &caller, workspace_id, &name, "sessions", true).await?;
+    let answers = live(&api, &compute).await?;
+    let mut rows = seen(answers, compute.may(Privilege::Manage), caller.principal_id);
+    if let Some(((submitted, session), id)) = &after {
+        rows.retain(|q| q.key() > (*submitted, session.as_str(), id.as_str()));
+    }
+    let more = rows.len() > size;
+    rows.truncate(size);
+    let next_page_token = rows.last().filter(|_| more).map(|last| {
+        let (submitted, session, id) = last.key();
+        page::encode(
+            vec![json!(submitted), json!(session), json!(id)],
+            &filters,
+            now,
+        )
+        .as_str()
+        .to_owned()
+    });
+    let names = principals(&api, &caller, rows.iter().map(|q| q.principal)).await?;
+    let items = rows
+        .into_iter()
+        .map(|q| {
+            let said = |word: String| Some(word).filter(|w| !w.is_empty());
+            Ok(ComputeQuery {
+                principal: names
+                    .get(&q.principal)
+                    .cloned()
+                    .ok_or_else(|| internal("a query's principal"))?,
+                state: q.query.state,
+                statement_class: said(q.query.statement_class),
+                text: said(q.query.text),
+                submitted_at: q.submitted_at.map(|t| t.to_string()),
+                started_at: q.query.started.as_ref().and_then(at).map(|t| t.to_string()),
+                cancellable: q.cancellable,
+                session_id: q.query.session_id,
+                id: q.query.query_id,
+            })
+        })
+        .collect::<Result<Vec<_>, HttpError>>()?;
+    Ok(no_store(
+        ApiJson(ComputeQueryList {
+            items,
+            next_page_token,
+        })
+        .into_response(),
+    ))
+}
+
+/// `POST /api/v1/w/{ws}/computes/{compute}/sessions/{session}/queries/{query}:cancel`.
 pub(super) async fn cancel(
     State(api): State<ComputeApi>,
     caught: Option<Extension<Caller>>,
@@ -85,19 +287,7 @@ async fn holder(
     named: &Named,
 ) -> Result<(Uuid, AdminMember), HttpError> {
     let compute = ready(api, caller, workspace_id, name, "sessions", true).await?;
-    let mut clients = Vec::with_capacity(compute.members.len());
-    for member in &compute.members {
-        clients.push(client(api, member).await?);
-    }
-    let answers = asked(async {
-        let mut answers = Vec::with_capacity(clients.len());
-        for client in &clients {
-            answers.push(client.queries().await?);
-        }
-        Ok(answers)
-    })
-    .await
-    .map_err(|e| e.answer())?;
+    let answers = live(api, &compute).await?;
     let mut found = None;
     let mut shared = false;
     for (member, queries) in answers.into_iter().enumerate() {

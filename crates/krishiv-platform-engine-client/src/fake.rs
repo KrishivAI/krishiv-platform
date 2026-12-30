@@ -183,6 +183,8 @@ pub struct State {
     pub admin: Admin,
     /// The sessions `ListSessions` gives; `KillSession` makes an open one `killed`.
     pub admin_sessions: Vec<AdminSession>,
+    /// More queries of `ListQueries`, beside the running operations. `CancelQuery` does not know them.
+    pub admin_queries: Vec<AdminQuery>,
     /// The groups `ListResourceGroups` lists, in this order.
     pub resource_groups: Vec<ResourceGroup>,
     /// The admin service never answers `ListSessions`, as a stalled engine's.
@@ -961,7 +963,11 @@ impl UnaryService<ListQueriesRequest> for QueriesSvc {
                 query_id: id.clone(),
                 session_id: o.session.clone(),
                 principal: state.owners.get(&o.session).cloned().unwrap_or_default(),
+                state: "running".to_owned(),
+                text: o.text.clone(),
+                ..Default::default()
             })
+            .chain(state.admin_queries.iter().cloned())
             .collect();
         running.sort_by(|a, b| a.query_id.cmp(&b.query_id));
         let from: usize = request.get_ref().page_token.parse().unwrap_or(0);
