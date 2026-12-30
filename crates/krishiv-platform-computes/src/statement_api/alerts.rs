@@ -206,7 +206,8 @@ impl AlertStatements for StatementApi {
 
     fn release(&self, org_id: Uuid, workspace_id: Uuid, id: StatementId) {
         let api = self.clone();
-        // Detached: what it does not release, the housekeeping releases when the row expires.
+        // Detached and best effort. Before the take, the housekeeping still releases the session when the row expires;
+        // after it, a call that fails leaves the session to the engine, which frees it as idle.
         tokio::spawn(async move {
             let id = id.as_uuid();
             let released = match api.alert_owner(org_id, workspace_id, id).await {
