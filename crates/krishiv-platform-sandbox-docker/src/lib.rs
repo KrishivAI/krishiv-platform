@@ -40,6 +40,7 @@ pub mod engine;
 mod gvisor;
 mod listeners;
 mod mounts;
+mod output;
 mod ports;
 mod proxy;
 mod reach;
@@ -58,7 +59,7 @@ use jiff::Timestamp;
 use krishiv_platform_backend_common::files;
 use krishiv_platform_sandbox_backend::{
     EgressEnforcement, End, Endpoint, Image, ImageKind, InstallId, Listed, Observed, ObservedState,
-    SandboxBackend, SandboxCaps, SandboxError, SandboxRef, SandboxSpec, label,
+    Output, OutputPlace, SandboxBackend, SandboxCaps, SandboxError, SandboxRef, SandboxSpec, label,
 };
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{PlatformId as _, SandboxId};
@@ -388,6 +389,24 @@ impl<E: Engine> SandboxBackend for DockerSandboxes<E> {
 
     async fn list(&self, install: &InstallId) -> Result<Vec<Listed>, SandboxError> {
         self.inner.list(*install).await
+    }
+
+    async fn output(
+        &self,
+        r: &SandboxRef,
+        from: Option<&OutputPlace>,
+    ) -> Result<Output, SandboxError> {
+        let id = self.inner.id_of(r)?;
+        // Looked at before the log is read: a sandbox that ends in between may still print.
+        let found = self.inner.find(id).await?.ok_or(SandboxError::NotFound)?;
+        if found.status == ContainerStatus::Created {
+            return Ok(Output::default());
+        }
+        let (pieces, all) = output::read(&self.inner.engine, &start::name(id), from).await?;
+        Ok(Output {
+            pieces,
+            complete: all && found.status == ContainerStatus::Exited,
+        })
     }
 }
 

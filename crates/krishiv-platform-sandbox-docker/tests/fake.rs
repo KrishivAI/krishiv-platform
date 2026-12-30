@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Ipv4Addr};
+use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -14,7 +15,7 @@ use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_egress::wanted::{Applied, Policy, Wanted};
 use krishiv_platform_sandbox_backend::{
     AllowedHost, BootstrapCredential, Egress, EgressEnforcement, Image, InCellEndpoint,
-    IngressRole, InstallId, IpRange, Isolation, Mount, MountSource, ObservedState, Profile,
+    IngressRole, InstallId, IpRange, Isolation, Mount, MountSource, ObservedState, Output, Profile,
     SandboxBackend, SandboxError, SandboxSize, SandboxSpec, label,
 };
 use krishiv_platform_sandbox_docker::engine::{
@@ -51,6 +52,8 @@ struct State {
     /// Everything that was ever asked for, also when it is gone again.
     created: Vec<ContainerSpec>,
     uploads: BTreeMap<String, Vec<u8>>,
+    /// What the containers wrote, and when.
+    logs: BTreeMap<String, Vec<(Timestamp, String)>>,
     links: BTreeSet<String>,
     end_file: Option<Vec<u8>>,
     /// What a container prints that ends at once; `None` for one that stays.
@@ -439,6 +442,23 @@ impl Engine for Fake {
             .state()
             .printed_by(name)
             .map_or_else(String::new, |(_, text)| text))
+    }
+
+    async fn log(
+        &self,
+        name: &str,
+        since: i32,
+        take: &mut (dyn FnMut(&[u8]) -> ControlFlow<()> + Send),
+    ) -> Result<(), EngineError> {
+        let log = self.state().logs.get(name).cloned().unwrap_or_default();
+        for (at, text) in log {
+            if at.as_second() >= i64::from(since)
+                && take(format!("{at:.9} {text}").as_bytes()).is_break()
+            {
+                break;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -1011,6 +1031,49 @@ async fn the_end_is_the_agents_record_before_the_engines_view() {
         assert_eq!(seen.state, ObservedState::Ended);
         assert_eq!((seen.end, seen.finished_at), (Some(end), Some(at)));
     }
+}
+
+#[tokio::test]
+async fn the_output_goes_on_behind_its_place_and_is_complete_once_the_container_has_ended() {
+    let fake = engine();
+    let config = config();
+    let backend = open(&fake, &config).await;
+    let made = backend.create(&spec(&config)).await.expect("a sandbox");
+    let name = {
+        let state = fake.state();
+        state.containers.keys().next().cloned().expect("a name")
+    };
+    let print = |ms: i64, text: &str| {
+        let at = Timestamp::from_millisecond(1_800_000_000_000 + ms).expect("a time");
+        let line = (at, format!("{text}\n"));
+        let mut state = fake.state();
+        state.logs.entry(name.clone()).or_default().push(line);
+    };
+    let texts = |output: &Output| -> Vec<String> {
+        let lines = output.pieces.iter().flat_map(|piece| &piece.lines);
+        lines
+            .map(|line| String::from_utf8_lossy(&line.text).into_owned())
+            .collect()
+    };
+    print(1, "one");
+    print(2, "two");
+    let first = backend.output(&made, None).await.expect("output");
+    assert_eq!(texts(&first), ["one", "two"]);
+    assert!(!first.complete);
+    let place = first.pieces.last().map(|piece| piece.next.clone());
+
+    print(3, "three");
+    fake.only(|info| info.status = ContainerStatus::Exited);
+    let rest = backend.output(&made, place.as_ref()).await.expect("output");
+    assert_eq!(texts(&rest), ["three"]);
+    assert!(rest.complete && rest.pieces.iter().all(|piece| !piece.lost));
+
+    fake.only(|info| info.status = ContainerStatus::Created);
+    let none = backend.output(&made, None).await.expect("output");
+    assert_eq!(none, Output::default());
+    backend.destroy(&made).await.expect("destroyed");
+    let gone = backend.output(&made, None).await;
+    assert!(matches!(gone, Err(SandboxError::NotFound)), "{gone:?}");
 }
 
 #[tokio::test]

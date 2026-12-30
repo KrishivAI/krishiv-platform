@@ -8,6 +8,7 @@
 //!
 //! - [`lifecycle`]: create, the agent's credentials, list, expose, destroy.
 //! - [`commands`]: what a command gives back, its time limit, and what it can see of the credentials.
+//! - [`output`]: what a command prints, read while it runs and after its end.
 //! - [`files`]: the file operations, and links that lead where user code may not go.
 //! - [`task_end`] and [`large_values`]: a task's end and its values, also when nobody watched.
 //! - [`deadline`]: the hard limit holds without `platformd`.
@@ -26,8 +27,8 @@ use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_sandbox_backend::{
-    End, Endpoint, InstallId, Isolation, Observed, ObservedState, Profile, SandboxBackend,
-    SandboxError, SandboxRef, SandboxSpec,
+    End, Endpoint, InstallId, Isolation, Observed, ObservedState, OutputPlace, Profile,
+    SandboxBackend, SandboxError, SandboxRef, SandboxSpec,
 };
 use krishiv_platform_types::{PlatformId, SandboxId};
 use krishiv_sandbox_protocol::{
@@ -549,6 +550,98 @@ async fn task_end_of<H: Harness>(h: &H, spec: &SandboxSpec) -> Result<(), Confor
         observed.end == Some(End::Exited(7)) && observed.finished_at.is_some(),
         || format!("the backend does not say how the command ended: {observed:?}"),
     )
+}
+
+/// What a command prints is read in order while it runs and after its end, each line once, and it is complete once the
+/// agent is gone.
+///
+/// # Errors
+///
+/// [`ConformanceFailure`]: the first step that went wrong.
+pub async fn output<H: Harness>(h: &H) -> Result<(), ConformanceFailure> {
+    let spec = task(
+        h,
+        "echo one; echo two >&2; sleep 4; echo; printf 'last'; exit 7",
+    );
+    let result = output_of(h, &spec).await;
+    cleaned(h, &[spec.id], result).await
+}
+
+async fn output_of<H: Harness>(h: &H, spec: &SandboxSpec) -> Result<(), ConformanceFailure> {
+    let backend = call("open", h.open().await)?;
+    let r = call("create", backend.create(spec).await)?;
+    let agent = Agent::new(h, &r.channel, spec);
+    let control = agent.claim("claim").await?;
+    drop(control);
+
+    let mut read = Read::default();
+    let until = Instant::now() + LIMIT;
+    while read.lines.len() < 2 && Instant::now() < until {
+        read.more("output while it runs", &backend, &r).await?;
+        sleep(PAUSE).await;
+    }
+    let mut both = read.lines.clone();
+    both.sort();
+    check(
+        "output while it runs",
+        both == ["one", "two"] && !read.complete,
+        || format!("the backend gave {read:?}"),
+    )?;
+    drop(backend);
+
+    ended("end of the task", &agent).await?;
+    let mut control = agent.control("connect after the end").await?;
+    control
+        .control(ControlRequest::Stop(Stop { grace_ms: 1_000 }))
+        .await?;
+    let backend = call("open again", h.open().await)?;
+    let until = Instant::now() + LIMIT;
+    while !read.complete && Instant::now() < until {
+        read.more("output after the end", &backend, &r).await?;
+        sleep(PAUSE).await;
+    }
+    check(
+        "output after the end",
+        read.complete && read.lines.get(2..) == Some(&[String::new(), "last".to_owned()]),
+        || format!("the backend gave {read:?}"),
+    )?;
+    call("destroy", backend.destroy(&r).await)?;
+    let gone = backend.output(&r, read.place.as_ref()).await;
+    check(
+        "output after destroy",
+        matches!(gone, Err(SandboxError::NotFound)),
+        || format!("the backend answered {gone:?}"),
+    )
+}
+
+/// The output read so far.
+#[derive(Debug, Default)]
+struct Read {
+    lines: Vec<String>,
+    place: Option<OutputPlace>,
+    complete: bool,
+}
+
+impl Read {
+    async fn more<B: SandboxBackend>(
+        &mut self,
+        step: &'static str,
+        backend: &B,
+        r: &SandboxRef,
+    ) -> Result<(), ConformanceFailure> {
+        let output = call(step, backend.output(r, self.place.as_ref()).await)?;
+        self.complete = output.complete;
+        for piece in output.pieces {
+            check(step, !piece.lost, || "the backend lost output".to_owned())?;
+            let lines = piece.lines.iter();
+            let lines = lines.map(|line| String::from_utf8_lossy(&line.text).into_owned());
+            // The agent's own notes go to the same stream.
+            self.lines
+                .extend(lines.filter(|line| !line.starts_with("krishiv-sandboxd: ")));
+            self.place = Some(piece.next);
+        }
+        Ok(())
+    }
 }
 
 /// Values over the protocol's limit are refused, not cut.

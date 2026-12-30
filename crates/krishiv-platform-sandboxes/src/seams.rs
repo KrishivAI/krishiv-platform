@@ -11,7 +11,9 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use krishiv_platform_api::sandboxes::{HomePath, RequestedBy, SandboxKey};
-use krishiv_platform_sandbox_backend::{AllowedHost, Endpoint, Image, Isolation};
+use krishiv_platform_sandbox_backend::{
+    AllowedHost, Endpoint, Image, Isolation, KeptOutput, OutputPiece,
+};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{OrgId, SandboxId, WorkspaceId};
 use krishiv_sandbox_protocol::{Credential, FileName, PutIdentity, Sensitive, Status};
@@ -163,6 +165,23 @@ pub trait Results: Send + Sync + 'static {
         name: &'a FileName,
         content: Vec<u8>,
     ) -> SeamFuture<'a, (), ResultsUnavailable>;
+
+    /// How far the output of `sandbox` is kept in the log of the attempt that `requested_by` names.
+    fn output_end<'a>(
+        &'a self,
+        sandbox: SandboxKey,
+        requested_by: &'a RequestedBy,
+    ) -> SeamFuture<'a, KeptOutput, ResultsUnavailable>;
+
+    /// Keeps `piece`, the output after `from`, and says how far it is kept then. `None`, with nothing kept, when
+    /// the log does not end at `from` any more: [`Self::output_end`] says where it does.
+    fn append_output<'a>(
+        &'a self,
+        sandbox: SandboxKey,
+        requested_by: &'a RequestedBy,
+        from: &'a KeptOutput,
+        piece: &'a OutputPiece,
+    ) -> SeamFuture<'a, Option<KeptOutput>, ResultsUnavailable>;
 }
 
 impl fmt::Debug for dyn Results {

@@ -9,6 +9,7 @@ use jiff::Timestamp;
 use krishiv_platform_catalog::iceberg::store::{self, SchemaRow, Writer};
 use krishiv_platform_catalog::volumes::create::create_workspace_volumes;
 use krishiv_platform_jobs::scheduler::AttemptKey;
+use krishiv_platform_sandbox_backend::{OutputLine, OutputPlace};
 use krishiv_platform_store::queue::housekeeping::{Step, Work};
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{JobId, OrgId, RunId, SandboxId, WorkspaceId};
@@ -215,6 +216,32 @@ async fn a_result_lies_beside_the_log_of_its_attempt_and_is_written_once() -> Te
     ));
     assert_eq!(std::fs::read(stored)?, b"first");
     assert!(logs.chunks(&log).await?.is_empty(), "it is no chunk");
+
+    // What the sandbox printed is the log itself.
+    let start = logs.output_end(sandbox, &by).await?;
+    assert_eq!(start, KeptOutput::default());
+    let piece = OutputPiece {
+        lost: false,
+        lines: vec![OutputLine {
+            at: None,
+            text: b"hello".to_vec(),
+        }],
+        next: OutputPlace("6".to_owned()),
+    };
+    let kept = logs.append_output(sandbox, &by, &start, &piece).await?;
+    assert_eq!(
+        kept.as_ref().and_then(|k| k.place.as_ref()),
+        Some(&piece.next)
+    );
+    assert_eq!(
+        logs.append_output(sandbox, &by, &start, &piece).await?,
+        None
+    );
+    assert_eq!(Some(logs.output_end(sandbox, &by).await?), kept);
+    let line: serde_json::Value = serde_json::from_slice(&logs.read(&log, 0).await?)?;
+    assert_eq!(line["message"], "hello");
+    let other = RequestedBy::Notebook(Uuid::nil());
+    assert!(logs.output_end(sandbox, &other).await.is_err());
     Ok(())
 }
 

@@ -19,8 +19,10 @@ use krishiv_platform_api::sandboxes::{RequestedBy, SandboxKey};
 use krishiv_platform_catalog::volumes::hidden::WORKSPACE_SCHEMA;
 use krishiv_platform_ext::storage::folder::FolderBackend;
 use krishiv_platform_ext::storage::{ObjectEntry, Prefix, S3Store, StorageBackend, StorageError};
+use krishiv_platform_jobs::sandbox_output;
 use krishiv_platform_jobs::scheduler::{AttemptKey, Holder};
 use krishiv_platform_jobs::task_log::{Chunk, LogFuture, LogKey, LogStore, LogStoreError, Wrote};
+use krishiv_platform_sandbox_backend::{KeptOutput, OutputPiece};
 use krishiv_platform_sandboxes::seams::{Results, ResultsUnavailable, SeamFuture};
 use krishiv_platform_store::Store;
 use krishiv_platform_types::PlatformId as _;
@@ -268,7 +270,7 @@ impl LogStore for VolumeLogs {
     }
 }
 
-/// The files a task leaves: written once, by the sandbox manager.
+/// The files a task leaves and what it prints: written once, by the sandbox manager.
 impl Results for VolumeLogs {
     fn keep<'a>(
         &'a self,
@@ -279,8 +281,7 @@ impl Results for VolumeLogs {
     ) -> SeamFuture<'a, (), ResultsUnavailable> {
         Box::pin(async move {
             let unavailable = |why: &'static str| ResultsUnavailable(Cause::new(why));
-            let key = log_key(sandbox, requested_by)
-                .ok_or_else(|| unavailable("the sandbox is not of a task"))?;
+            let key = log_key(sandbox, requested_by).ok_or_else(not_of_a_task)?;
             let folder = self
                 .folder(&key)
                 .await
@@ -297,6 +298,39 @@ impl Results for VolumeLogs {
             }
         })
     }
+
+    fn output_end<'a>(
+        &'a self,
+        sandbox: SandboxKey,
+        requested_by: &'a RequestedBy,
+    ) -> SeamFuture<'a, KeptOutput, ResultsUnavailable> {
+        Box::pin(async move {
+            let key = log_key(sandbox, requested_by).ok_or_else(not_of_a_task)?;
+            // The store has logged why.
+            sandbox_output::end_of(self, &key)
+                .await
+                .map_err(|_| ResultsUnavailable(Cause::new("its log was not read")))
+        })
+    }
+
+    fn append_output<'a>(
+        &'a self,
+        sandbox: SandboxKey,
+        requested_by: &'a RequestedBy,
+        from: &'a KeptOutput,
+        piece: &'a OutputPiece,
+    ) -> SeamFuture<'a, Option<KeptOutput>, ResultsUnavailable> {
+        Box::pin(async move {
+            let key = log_key(sandbox, requested_by).ok_or_else(not_of_a_task)?;
+            sandbox_output::append(self, &key, from, piece)
+                .await
+                .map_err(|_| ResultsUnavailable(Cause::new("its log did not take it")))
+        })
+    }
+}
+
+fn not_of_a_task() -> ResultsUnavailable {
+    ResultsUnavailable(Cause::new("the sandbox is not of a task"))
 }
 
 /// The log of the attempt `requested_by` names; `None` when it names none.

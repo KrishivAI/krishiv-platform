@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::net::IpAddr;
+use std::ops::ControlFlow;
 use std::path::PathBuf;
 
 use jiff::Timestamp;
@@ -317,4 +318,13 @@ pub trait Engine: Send + Sync + 'static {
         name: &str,
         limit: usize,
     ) -> impl Future<Output = Result<String, EngineError>> + Send;
+
+    /// Gives `take` what a container wrote since the second `since`, one entry at a time and in order, until it has
+    /// had enough. An entry is a line, or a part of a long one, with its time in RFC 3339 and a space in front.
+    fn log(
+        &self,
+        name: &str,
+        since: i32,
+        take: &mut (dyn FnMut(&[u8]) -> ControlFlow<()> + Send),
+    ) -> impl Future<Output = Result<(), EngineError>> + Send;
 }

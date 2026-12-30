@@ -11,8 +11,9 @@ use std::time::Duration;
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::sandboxes::{HomePath, RequestedBy, SandboxKey};
 use krishiv_platform_sandbox_backend::{
-    EgressEnforcement, Endpoint, ImageKind, InstallId, Isolation, Listed, Observed, ObservedState,
-    SandboxBackend, SandboxCaps, SandboxError, SandboxRef, SandboxSpec,
+    EgressEnforcement, Endpoint, ImageKind, InstallId, Isolation, KeptOutput, Listed, Observed,
+    ObservedState, Output, OutputLine, OutputPiece, OutputPlace, SandboxBackend, SandboxCaps,
+    SandboxError, SandboxRef, SandboxSpec,
 };
 use krishiv_platform_types::{OrgId, SandboxId, WorkspaceId};
 use krishiv_sandbox_protocol::{
@@ -55,6 +56,20 @@ pub(super) struct State {
     pub taken: BTreeMap<PathBuf, String>,
     /// The agent takes the first bootstrap credential, and its answer is lost.
     pub lose_first: bool,
+    /// What the command has printed; the backend gives two lines a piece, and its place is their number.
+    pub printed: Vec<&'static str>,
+    /// What comes only once the agent was told to stop.
+    pub printed_last: Vec<&'static str>,
+    /// The agent was told to stop: the output is complete.
+    pub agent_gone: bool,
+    /// The backend does not read the output.
+    pub output_fails: bool,
+    /// The log of the task, line by line.
+    pub log: Vec<String>,
+    /// The log takes no more lines than these.
+    pub log_full: usize,
+    /// How often the log was asked for its end.
+    pub log_asked: usize,
     /// No agent answers.
     pub agent_down: bool,
     /// The agent never answers.
@@ -108,6 +123,13 @@ impl World {
             list_fails: false,
             taken: BTreeMap::new(),
             lose_first: false,
+            printed: Vec::new(),
+            printed_last: Vec::new(),
+            agent_gone: false,
+            output_fails: false,
+            log: Vec::new(),
+            log_full: usize::MAX,
+            log_asked: 0,
             agent_down: false,
             agent_hangs: false,
             status: Status {
@@ -270,6 +292,40 @@ impl SandboxBackend for FakeBackend {
             })
             .collect())
     }
+
+    async fn output(
+        &self,
+        r: &SandboxRef,
+        from: Option<&OutputPlace>,
+    ) -> Result<Output, SandboxError> {
+        let id = id_of(r)?;
+        let state = self.0.state();
+        if state.output_fails || !state.objects.contains_key(&id) {
+            return Err(SandboxError::NotFound);
+        }
+        let from: usize = from.map_or(0, |place| place.0.parse().unwrap_or(0));
+        let last = state.printed_last.iter().filter(|_| state.agent_gone);
+        let all: Vec<&str> = state.printed.iter().chain(last).copied().collect();
+        let mut next = from;
+        let pieces = all.get(from..).unwrap_or_default().chunks(2).map(|lines| {
+            next += lines.len();
+            OutputPiece {
+                lost: false,
+                lines: lines
+                    .iter()
+                    .map(|line| OutputLine {
+                        at: None,
+                        text: line.as_bytes().to_vec(),
+                    })
+                    .collect(),
+                next: OutputPlace(next.to_string()),
+            }
+        });
+        Ok(Output {
+            pieces: pieces.collect(),
+            complete: state.agent_gone,
+        })
+    }
 }
 
 /// The agents: one per sandbox, which takes its bootstrap credential once.
@@ -361,6 +417,15 @@ impl Agents for FakeAgents {
 }
 
 impl State {
+    fn log_end(&self) -> KeptOutput {
+        let lines = self.log.len();
+        KeptOutput {
+            at: u64::try_from(lines).unwrap_or(u64::MAX),
+            place: (lines > 0).then(|| OutputPlace(lines.to_string())),
+            full: lines >= self.log_full,
+        }
+    }
+
     fn lost(&mut self, path: &HomePath) -> Result<(), AgentError> {
         if self.lose_file.take_if(|p| *p == path.as_str()).is_some() {
             return Err(AgentError::Unavailable("no answer".to_owned()));
@@ -396,6 +461,37 @@ impl Results for FakeResults {
             Ok(())
         })
     }
+
+    fn output_end<'a>(
+        &'a self,
+        _: SandboxKey,
+        _: &'a RequestedBy,
+    ) -> SeamFuture<'a, KeptOutput, ResultsUnavailable> {
+        Box::pin(async move {
+            let mut state = self.0.state();
+            state.log_asked += 1;
+            Ok(state.log_end())
+        })
+    }
+
+    fn append_output<'a>(
+        &'a self,
+        _: SandboxKey,
+        _: &'a RequestedBy,
+        from: &'a KeptOutput,
+        piece: &'a OutputPiece,
+    ) -> SeamFuture<'a, Option<KeptOutput>, ResultsUnavailable> {
+        Box::pin(async move {
+            let mut state = self.0.state();
+            if *from != state.log_end() {
+                return Ok(None);
+            }
+            let lines = piece.lines.iter();
+            let lines = lines.map(|line| String::from_utf8_lossy(&line.text).into_owned());
+            state.log.extend(lines);
+            Ok(Some(state.log_end()))
+        })
+    }
 }
 
 struct FakeAgent(World);
@@ -425,6 +521,7 @@ impl Agent for FakeAgent {
         Box::pin(async move {
             let mut state = self.0.state();
             state.said.push("stop".to_owned());
+            state.agent_gone = true;
             Ok(state.status.clone())
         })
     }

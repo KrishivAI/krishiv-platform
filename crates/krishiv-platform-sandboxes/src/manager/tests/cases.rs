@@ -42,6 +42,7 @@ use crate::store::{self, SessionLimits};
 mod api;
 mod backends;
 mod files;
+mod output;
 mod revocations;
 
 type TestResult = Result<(), Box<dyn Error>>;

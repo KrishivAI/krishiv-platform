@@ -33,6 +33,8 @@ pub const FLUSH_EVERY: Duration = Duration::from_secs(5);
 pub const LOG_BYTES: u64 = 1 << 30;
 /// How long the last lines of an attempt may take.
 pub const CLOSE_WITHIN: Duration = Duration::from_secs(5);
+/// What the log says where it was cut.
+pub(crate) const TOO_LARGE: &str = "the log reached its largest size; later lines are not stored";
 /// The most bytes that wait for a store that does not answer; later lines are dropped and counted.
 const WAITING_BYTES: usize = 8 * CHUNK_BYTES;
 /// How often one pass moves behind chunks another copy wrote before it gives up.
@@ -297,7 +299,7 @@ impl<'a> TaskLog<'a> {
         waiting.bytes = if at < LOG_BYTES {
             text(&Line {
                 level: "error",
-                message: "the log reached its largest size; later lines are not stored",
+                message: TOO_LARGE,
                 ..Line::default()
             })
         } else {
@@ -308,4 +310,4 @@ impl<'a> TaskLog<'a> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

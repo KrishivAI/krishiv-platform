@@ -13,6 +13,9 @@
 //!   left no exit code is a failure: what the code did is not known.
 //! - **No two runners.** Before an end that a retry may follow, and before a cancel is recorded, the sandbox is stopped
 //!   and waited for, at most [`Timing::close`].
+//! - **The log.** The sandbox manager puts what the code prints into the attempt's log ([`crate::sandbox_output`]) and
+//!   is done with it before the sandbox is gone. So a success waits for that too, for at most [`Timing::close`], and
+//!   then this copy writes how the attempt ended as the log's last line.
 //!
 //! What runs in the sandbox is given by a [`TaskLaunch`] of the composition: its size, environment, mounts and the
 //! run-as token, and for a `python` task its image and command. A `container` task's image and command are its
@@ -49,6 +52,7 @@ use crate::outcome::{End, Failure};
 use crate::reaper::Work;
 use crate::scheduler::{AttemptKey, Holder};
 use crate::sql_task::{DEFAULT_TIMEOUT, Left, TASK_TIMEOUT, Timing};
+use crate::task_log::{LogKey, LogStore, TaskLog};
 
 /// The task's code did not exit with 0.
 pub const TASK_FAILED: &str = "KRISHIV_JOB_TASK_FAILED";
@@ -157,6 +161,8 @@ pub struct SandboxTask<'a> {
     pub timing: Timing,
     /// The time between two keeps of the sandbox.
     pub keep_every: Duration,
+    /// Where the attempt's log lies; `None` keeps none.
+    pub logs: Option<&'a dyn LogStore>,
 }
 
 impl fmt::Debug for SandboxTask<'_> {
@@ -205,6 +211,8 @@ pub struct SandboxRunner {
     pub keep_every: Duration,
     /// Counts the runs that end and the leases this copy loses.
     pub metrics: Arc<Metrics>,
+    /// Where the attempts' logs lie; `None` keeps none.
+    pub logs: Option<Arc<dyn LogStore>>,
 }
 
 impl SandboxRunner {
@@ -216,6 +224,7 @@ impl SandboxRunner {
         sandboxes: Arc<dyn SandboxService>,
         launch: Arc<dyn TaskLaunch>,
         metrics: Arc<Metrics>,
+        logs: Option<Arc<dyn LogStore>>,
     ) -> Self {
         Self {
             kind,
@@ -226,6 +235,7 @@ impl SandboxRunner {
             timing: Timing::default(),
             keep_every: KEEP_EVERY,
             metrics,
+            logs,
         }
     }
 }
@@ -257,6 +267,7 @@ impl TaskRunner for SandboxRunner {
                 launch: &*self.launch,
                 timing: self.timing,
                 keep_every: self.keep_every,
+                logs: self.logs.as_deref(),
             };
             match task.run(claim).await {
                 Left::Ended => {}
@@ -505,37 +516,51 @@ impl Attempt<'_> {
         }
     }
 
-    /// Stops what still runs and writes the attempt's end.
+    /// Waits until the sandbox of a task that succeeded is gone, and with it until its output and files are kept; for
+    /// at most [`Timing::close`]. What is not gone then ends by its own lease.
+    async fn settle(&mut self, key: SandboxKey) -> Result<(), Stop> {
+        self.held.deadline = None;
+        let until = now() + self.task.timing.close;
+        while let Some(left) = until.checked_sub(now()).filter(|left| !left.is_zero()) {
+            let call = gone(self.task.sandboxes, key, StopReason::Owner);
+            match self.held.renewing(timeout(left, call)).await {
+                Ok(Ok(true)) => return Ok(()),
+                Err(Stop::Left(left)) => return Err(Stop::Left(left)),
+                Ok(_) | Err(Stop::End(..)) => {}
+            }
+            match self.held.renewing(sleep(self.task.timing.retry)).await {
+                Err(Stop::Left(left)) => return Err(Stop::Left(left)),
+                Ok(()) | Err(Stop::End(..)) => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Stops what still runs, ends the log and writes the attempt's end.
     async fn end(&mut self, end: &End) -> Left {
         let (executor, claim) = (self.task.executor, self.claim);
         let key = self.sandbox.map(|id| key(&claim.holder, id));
-        if let Some(key) = key
-            && *end != End::Succeeded
-        {
-            let reason = match end {
-                End::TimedOut(_) => StopReason::Deadline,
-                _ => StopReason::Owner,
+        if let Some(key) = key {
+            let over = match end {
+                End::Succeeded => self.settle(key).await,
+                End::TimedOut(_) => self.destroy(key, StopReason::Deadline).await,
+                _ => self.destroy(key, StopReason::Owner).await,
             };
-            if let Err(Stop::Left(left)) = self.destroy(key, reason).await {
+            if let Err(Stop::Left(left)) = over {
                 return left;
             }
         }
+        let log = LogKey {
+            holder: claim.holder,
+            attempt: claim.attempt.clone(),
+        };
+        let log = TaskLog::new(self.task.logs, log);
+        log.close(end, self.task.timing.lease / 4).await;
         match self.held.stored(|| executor.finish(claim, end, None)).await {
-            Ok(Ended::Written) => {}
-            Ok(Ended::TakenOver) => return Left::TakenOver,
-            Err(_) => return Left::NotRenewed,
+            Ok(Ended::Written) => Left::Ended,
+            Ok(Ended::TakenOver) => Left::TakenOver,
+            Err(_) => Left::NotRenewed,
         }
-        if let Some(key) = key
-            && *end == End::Succeeded
-        {
-            // What fails here ends by the sandbox's own lease.
-            let _ = timeout(
-                self.task.timing.close,
-                self.task.sandboxes.stop(key, StopReason::Owner),
-            )
-            .await;
-        }
-        Left::Ended
     }
 }
 

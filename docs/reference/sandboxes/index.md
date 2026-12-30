@@ -30,6 +30,25 @@ A file to keep that is missing, too large or cannot be stored is left out, and t
 task that a person or the platform stopped has nothing kept. The code in the sandbox can put anything in a file that
 is kept, also its own token, as it can in its log.
 
+## Output of a task
+
+No job task type runs in a sandbox yet. What a task's command prints, on standard output and standard error, goes into
+the log of its attempt while it runs, at most about 10 seconds later, and to its last line once it has ended, also
+when it failed or was stopped. Each line of the log is a JSON object:
+
+| Field | |
+|---|---|
+| `time` | When the line was printed, or when it was stored if the backend does not say. |
+| `source` | `task` for what the task printed, `platform` for what the platform says about it. |
+| `message` | The line. Bytes that are not UTF-8 are replaced. A long line is cut into several: at 64 KiB, with Docker at 16 KiB. |
+| `place` | On some lines: how far the output is stored. For the platform itself. |
+
+- Lines that start with `krishiv-sandboxd: ` are notes of the sandbox's agent.
+- A task that prints faster than its output is stored can lose the oldest lines. The log says so where they are missing.
+- A log holds 1 GiB; its last line then says that later lines are not stored.
+- Output that cannot be stored never changes the task's result.
+- **The output is stored as it is printed.** A secret that the code prints can be read by everybody who may read the run.
+
 ## Isolation classes
 
 From weakest to strongest: `none`, `process`, `gvisor`, `microvm`, `vm`. A backend declares the class it gives.
