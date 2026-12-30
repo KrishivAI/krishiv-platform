@@ -70,14 +70,28 @@ pub async fn marked(conn: &mut PgConnection) -> Result<Vec<Marked>, StoreError> 
 /// a statement, or a table stayed locked for ten seconds. Nothing was changed.
 pub async fn start(conn: &mut PgConnection, id: Uuid) -> Result<bool, StoreError> {
     let mut tx = conn.begin().await?;
-    if held(&mut tx).await? {
+    let started = start_in(&mut tx, id).await;
+    if matches!(started, Ok(true)) {
+        tx.commit().await?;
+        return started;
+    }
+    // A dropped transaction is rolled back only when the connection is used again; until then the tables stay locked.
+    let undone = tx.rollback().await;
+    let started = started?;
+    undone?;
+    Ok(started)
+}
+
+/// [`start`] in the caller's transaction, which it commits only after `true`.
+async fn start_in(tx: &mut PgConnection, id: Uuid) -> Result<bool, StoreError> {
+    if held(&mut *tx).await? {
         // `restore --undo` can still bring back the database from before, which would not know what starts now.
         return Err(StoreError::Refused(
             "the installation is held after a restore; run `restore release` first".to_owned(),
         ));
     }
     // This locks the tables, so no step of a run goes on between the checks and the commit.
-    lift_soon(&mut tx, TOUCHED).await?;
+    lift_soon(&mut *tx, TOUCHED).await?;
     let Some(row) = sqlx::query(
         "SELECT org_id::text AS org, workspace_id::text AS workspace, name FROM pipelines \
          WHERE id = $1 AND writer_unproven",
@@ -89,7 +103,7 @@ pub async fn start(conn: &mut PgConnection, id: Uuid) -> Result<bool, StoreError
         return Ok(false);
     };
     let name: String = row.try_get("name")?;
-    if let Some(why) = alive(&mut tx, id).await? {
+    if let Some(why) = alive(&mut *tx, id).await? {
         return Err(StoreError::Refused(format!(
             "the pipeline {name} ({id}) stays as it is: {why}"
         )));
@@ -134,9 +148,8 @@ pub async fn start(conn: &mut PgConnection, id: Uuid) -> Result<bool, StoreError
         name: Some(&name),
     });
     record.details = &details;
-    write(&mut tx, &record).await?;
-    force(&mut tx, TOUCHED).await?;
-    tx.commit().await?;
+    write(&mut *tx, &record).await?;
+    force(&mut *tx, TOUCHED).await?;
     Ok(true)
 }
 

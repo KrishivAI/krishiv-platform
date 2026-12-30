@@ -34,6 +34,10 @@ impl Rig {
         sqlx::query("SET session_replication_role = replica")
             .execute(&mut admin)
             .await?;
+        // A table that a command left locked fails the test and does not hang it.
+        sqlx::query("SET lock_timeout = '20s'")
+            .execute(&mut admin)
+            .await?;
         let (first, second) = (Uuid::now_v7(), Uuid::now_v7());
         for (id, name) in [(first, "one"), (second, "two")] {
             sqlx::query(
