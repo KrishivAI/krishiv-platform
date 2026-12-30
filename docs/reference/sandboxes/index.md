@@ -45,7 +45,7 @@ when it failed or was stopped. Each line of the log is a JSON object:
 | `message` | The line. Bytes that are not UTF-8 are replaced. A long line is cut into several: at 64 KiB, with Docker at 16 KiB. |
 | `place` | On some lines: how far the output is stored. For the platform itself. |
 
-- Lines that start with `krishiv-sandboxd: ` are notes of the sandbox's agent.
+- Lines that start with `krishiv-sandboxd:` are notes of the sandbox's agent.
 - A task that prints faster than its output is stored can lose the oldest lines. The log says so where they are missing.
 - A log holds 1 GiB; its last line then says that later lines are not stored.
 - Output that cannot be stored never changes the task's result.
