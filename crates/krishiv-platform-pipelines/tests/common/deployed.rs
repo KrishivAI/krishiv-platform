@@ -381,6 +381,15 @@ impl Tables for Fake {
         })
     }
 
+    fn rows<'a>(
+        &'a self,
+        _tx: &'a mut TenantTx,
+        _caller: &'a Caller,
+        _full_name: &'a str,
+    ) -> SeamFuture<'a, Option<u64>> {
+        Box::pin(async { Ok(None) })
+    }
+
     fn make<'a>(
         &'a self,
         _subject: &'a Subject,

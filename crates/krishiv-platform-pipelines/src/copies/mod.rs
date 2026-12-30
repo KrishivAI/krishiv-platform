@@ -8,7 +8,10 @@
 //! person ends 14 days after its last update and at most 90 days after it was made, a copy of a
 //! pull request 30 days after its last update.
 
+mod diff;
 mod end;
+pub(crate) mod graph;
+mod make;
 mod names;
 mod record;
 
@@ -34,7 +37,9 @@ use crate::pipelines::{
 use crate::record::By;
 use crate::routes::EXTEND;
 
+pub(crate) use diff::Copied;
 pub use end::Ended;
+pub use graph::{NOT_COPYABLE, NOTHING_TO_BUILD};
 pub use record::{COPY_OF_COPY, MAX_COPIES};
 
 /// The columns of a copy on its pipeline's row.
@@ -68,13 +73,18 @@ impl CopyRow {
         }))
     }
 
+    /// The part of the production rows it reads, `None` for all of them.
+    fn sample(&self) -> Result<Option<PipelineSample>, ApiError> {
+        self.sampled
+            .clone()
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|_| internal("a copy's sample cannot be read"))
+    }
+
     /// What the API says about the copy.
     pub(crate) fn answer(self) -> Result<PipelineCopy, ApiError> {
-        let sampled = self
-            .sampled
-            .map(serde_json::from_value::<PipelineSample>)
-            .transpose()
-            .map_err(|_| internal("a copy's sample cannot be read"))?;
+        let sampled = self.sample()?;
         let pr = self
             .pr
             .map(u32::try_from)
@@ -89,6 +99,11 @@ impl CopyRow {
             expires_at: time_text(self.expires_us)?,
         })
     }
+}
+
+/// The refusal of what only a copy has.
+fn not_a_copy() -> ApiError {
+    ApiError::new(ErrorCode::Conflict, "This pipeline is not a copy.")
 }
 
 /// Notes an update of the pipeline when it is a copy, and moves its end date. An update never
@@ -218,10 +233,7 @@ impl Pipelines {
             return Err(denied("You may not change this copy."));
         }
         let Some(copy) = &row.copy else {
-            return Err(ApiError::new(
-                ErrorCode::Conflict,
-                "This pipeline is not a copy.",
-            ));
+            return Err(not_a_copy());
         };
         let moved = sqlx::query(
             "UPDATE pipelines SET version = version + 1, updated_at = now(), \

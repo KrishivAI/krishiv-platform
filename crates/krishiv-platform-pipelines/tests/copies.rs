@@ -2,6 +2,10 @@
 // Copyright 2026 Krishiv AI
 //! Copies of a pipeline over a real store: who sees them, how long they last, and how they end.
 
+#[expect(
+    dead_code,
+    reason = "tests/pipelines.rs uses the helpers this file does not"
+)]
 mod common;
 
 use std::sync::Arc;
@@ -85,7 +89,7 @@ impl Orders {
             .workspace(self.place.org, self.place.ws)
             .await?;
         sqlx::query(
-            "UPDATE pipelines SET copy_of = $2, copy_kind = 'per_user', selection = '{}', \
+            "UPDATE pipelines SET copy_of = $2, copy_kind = 'per_user', copy_label = 'asha_1a2b3c', selection = '{}', \
              base_version = (SELECT v.id FROM pipeline_versions v WHERE v.pipeline_id = $2 \
              ORDER BY v.number DESC LIMIT 1), \
              copied_at = now() - make_interval(days => $3), \
@@ -162,6 +166,14 @@ async fn the_copies_of_a_pipeline_are_listed_to_who_may_see_them() -> Fallible {
     // Somebody who may not read the pipeline does not learn that it has copies.
     let hidden = get(&orders.app(mine, &[])?, &list).await?;
     assert_eq!(hidden.status, StatusCode::NOT_FOUND, "{}", hidden.body);
+    // Nor does another organization, or another workspace of this one, whatever they hold.
+    let away = Workspace::make(&orders.db, "away").await?;
+    let beside = Workspace::beside(&orders.db, orders.place.org, "beside").await?;
+    for place in [away, beside] {
+        let there = place.path(&format!("/{}/copies", orders.source));
+        let there = get(&orders.app(place.person(), &["read"])?, &there).await?;
+        assert_eq!(there.status, StatusCode::NOT_FOUND, "{}", there.body);
+    }
     // A pipeline that is no copy says nothing about one.
     let source = get(&orders.app(mine, &["read"])?, &at).await?;
     assert!(source.body.get("copy").is_none(), "{}", source.body);

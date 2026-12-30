@@ -14,8 +14,10 @@ use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::lineage::LineageSink;
 use krishiv_platform_api::volumes::VolumeReader;
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
+use krishiv_platform_pipelines::rewrite::SqlParser;
 use krishiv_platform_pipelines::seams::{
-    Calendar, CopySchemas, Engine, Queue, Runs, SeamFuture, Sources, Storage, Tables, Watch,
+    Calendar, CopyGraphs, CopySchemas, CopyTargets, Engine, Queue, Runs, SeamFuture, Sources,
+    Storage, Tables, Watch,
 };
 use krishiv_platform_pipelines::storage::StorageUri;
 use krishiv_platform_pipelines::{Pipelines, entries, mount};
@@ -223,6 +225,13 @@ impl Workspace {
 /// What a deploy asks: the engine, the sources and the tables.
 pub(crate) type Deploys = (Arc<dyn Engine>, Arc<dyn Sources>, Arc<dyn Tables>);
 
+/// What rewrites the graph of a copy, reads its SQL and makes its schemas.
+pub(crate) type Copying = (
+    Arc<dyn CopyGraphs>,
+    Arc<dyn SqlParser>,
+    Arc<dyn CopyTargets>,
+);
+
 /// The compute, the job queue and the lineage records behind the runs of a test.
 pub(crate) type Working = (Arc<dyn Runs>, Arc<dyn Queue>, Arc<dyn LineageSink>);
 
@@ -234,6 +243,7 @@ pub(crate) struct Setup {
     pub(crate) keys: Option<Idempotency>,
     pub(crate) deploys: Option<Deploys>,
     pub(crate) copies: Option<Arc<Scratch>>,
+    pub(crate) copying: Option<Copying>,
     pub(crate) runs: Option<Working>,
     pub(crate) calendar: Option<Arc<dyn Calendar>>,
     pub(crate) events: Option<(Arc<dyn Watch>, Arc<dyn VolumeReader>)>,
@@ -248,6 +258,7 @@ impl Default for Setup {
             keys: None,
             deploys: None,
             copies: None,
+            copying: None,
             runs: None,
             calendar: None,
             events: None,
@@ -272,6 +283,9 @@ pub(crate) fn pipelines(db: &TestDb, setup: &Setup) -> Pipelines {
     }
     if let Some(copies) = &setup.copies {
         pipelines = pipelines.with_copies(copies.clone());
+    }
+    if let Some((graphs, parser, targets)) = &setup.copying {
+        pipelines = pipelines.with_copying(graphs.clone(), parser.clone(), targets.clone());
     }
     if let Some((runs, queue, lineage)) = &setup.runs {
         pipelines = pipelines.with_runs(runs.clone(), queue.clone(), lineage.clone());

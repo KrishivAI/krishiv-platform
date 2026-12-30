@@ -39,6 +39,17 @@ pub(crate) struct Chosen {
     pub(crate) sampled: Option<Value>,
 }
 
+impl Made {
+    /// The word for the record.
+    pub(crate) fn text(self) -> &'static str {
+        match self {
+            Self::New => "made",
+            Self::Back => "restored",
+            Self::Kept => "kept",
+        }
+    }
+}
+
 /// What a call for a copy did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Made {
@@ -53,10 +64,6 @@ pub(crate) enum Made {
 impl Pipelines {
     /// The caller's copy of `source`, whose row the transaction has locked. It is made or brought
     /// back when there is none; its schemas are the deploy's to make.
-    #[expect(
-        dead_code,
-        reason = "the route that copies waits for the parser of the engine"
-    )]
     pub(crate) async fn own_copy(
         &self,
         tx: &mut TenantTx,
@@ -138,8 +145,8 @@ impl Pipelines {
         sqlx::query(
             "INSERT INTO pipelines (org_id, workspace_id, id, name, name_key, description, owner_principal, \
                                     storage_uri, current_version_id, created_by, copy_of, copy_kind, \
-                                    base_version, selection, sampled, copied_at, last_update_at, expires_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $7, $10, 'per_user', $11, $12, $13, \
+                                    base_version, selection, sampled, copy_label, copied_at, last_update_at, expires_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $7, $10, 'per_user', $11, $12, $13, $14, \
                      now(), now(), now() + interval '14 days')",
         )
         .bind(caller.org_id)
@@ -155,6 +162,7 @@ impl Pipelines {
         .bind(base)
         .bind(&chosen.selection)
         .bind(&chosen.sampled)
+        .bind(whose.label())
         .execute(&mut **tx)
         .await
         .map_err(|e| taken(e, &name))?;
@@ -165,6 +173,7 @@ impl Pipelines {
     }
 
     /// Brings a deleted copy back with its id, folder and schemas, on the version that runs now.
+    /// What it builds stays as it was where the call chooses nothing.
     async fn bring_back(
         &self,
         tx: &mut TenantTx,
@@ -186,7 +195,9 @@ impl Pipelines {
             .await?;
         sqlx::query(
             "UPDATE pipelines SET deleted_at = NULL, deleted_by = NULL, version = version + 1, updated_at = now(), \
-             current_version_id = $2, base_version = $3, selection = $4, sampled = $5 WHERE id = $1",
+             current_version_id = $2, base_version = $3, \
+             sampled = CASE WHEN $4 = '{}'::jsonb AND $5::jsonb IS NULL THEN sampled ELSE $5 END, \
+             selection = CASE WHEN $4 = '{}'::jsonb THEN selection ELSE $4 END WHERE id = $1",
         )
         .bind(id)
         .bind(version)

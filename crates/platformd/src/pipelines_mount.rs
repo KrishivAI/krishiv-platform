@@ -542,6 +542,30 @@ mod tests {
         for (ws, pipeline) in [(place.ws, Uuid::new_v4()), (Uuid::new_v4(), Uuid::new_v4())] {
             assert!(!MarkedCopies.is_copy(&mut tx, ws, pipeline).await?);
         }
+        let (source, copy) = (Uuid::new_v4(), Uuid::new_v4());
+        // Not committed: a pipeline without its version is no whole one.
+        for (id, of) in [(source, None), (copy, Some(source))] {
+            sqlx::query(
+                "INSERT INTO pipelines (org_id, workspace_id, id, name, name_key, owner_principal, storage_uri, \
+                                        current_version_id, created_by, copy_of, copy_kind, copy_label, \
+                                        base_version, selection, copied_at, last_update_at, expires_at) \
+                 SELECT $1, $2, $3, $3::text, $3::text, $4, 'file:///' || $3::text, $3, $4, $5, \
+                        CASE WHEN c THEN 'per_user' END, CASE WHEN c THEN 'asha' END, CASE WHEN c THEN $3 END, \
+                        CASE WHEN c THEN '{}'::jsonb END, CASE WHEN c THEN now() END, \
+                        CASE WHEN c THEN now() END, CASE WHEN c THEN now() END \
+                 FROM (SELECT $5::uuid IS NOT NULL AS c) x",
+            )
+            .bind(place.org)
+            .bind(place.ws)
+            .bind(id)
+            .bind(place.owner)
+            .bind(of)
+            .execute(&mut *tx)
+            .await?;
+        }
+        assert!(MarkedCopies.is_copy(&mut tx, place.ws, copy).await?);
+        assert!(!MarkedCopies.is_copy(&mut tx, place.ws, source).await?);
+        assert!(!MarkedCopies.is_copy(&mut tx, Uuid::new_v4(), copy).await?);
         Ok(())
     }
 

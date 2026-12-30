@@ -12,16 +12,23 @@
     )
 )]
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use krishiv_platform_api::{Caller, store_error};
+use krishiv_platform_catalog::iceberg::address::CatalogRef;
 use krishiv_platform_catalog::iceberg::empty_table::{
     Column, Member as TableMember, Place, create_empty_table, is_member_table,
 };
 use krishiv_platform_catalog::iceberg::error::IcebergError;
-use krishiv_platform_catalog::iceberg::gate::{Object, Verb};
+use krishiv_platform_catalog::iceberg::gate::{Kind, Object, Verb};
 use krishiv_platform_catalog::iceberg::named::{Named, Occupant, named, refusal, sight};
 use krishiv_platform_catalog::iceberg::routes::IcebergState;
+use krishiv_platform_catalog::iceberg::store::{self, Writer};
+use krishiv_platform_pipelines::pipelines::NAME_TAKEN;
 use krishiv_platform_pipelines::rewrite::TableName;
-use krishiv_platform_pipelines::seams::{Member, SeamFuture, Subject, TableRights, Tables};
+use krishiv_platform_pipelines::seams::{
+    CopyTargets, Member, SeamFuture, Subject, TableRights, Tables,
+};
 use krishiv_platform_store::{Store, TenantTx};
 use krishiv_platform_types::{ApiError, ErrorCode};
 use uuid::Uuid;
@@ -100,6 +107,57 @@ impl CatalogTables {
                 manage: view.may(Verb::Manage, object),
             }
         }))
+    }
+
+    async fn rows_in(
+        &self,
+        tx: &mut TenantTx,
+        caller: &Caller,
+        full_name: &str,
+    ) -> Result<Option<u64>, ApiError> {
+        let Some(name) = TableName::parse(full_name) else {
+            return Ok(None);
+        };
+        let Some(found) = find(tx, &name).await? else {
+            return Ok(None);
+        };
+        let workspace_id = workspace(tx).await?;
+        let view = sight(&self.state, caller, workspace_id)
+            .await
+            .map_err(refusal)?;
+        let Some(view) = view else {
+            return Ok(None);
+        };
+        let Some(table) = found.seen_table(view.as_ref()) else {
+            return Ok(None);
+        };
+        let object = Object::Table {
+            catalog: &found.catalog,
+            schema: &found.schema,
+            table,
+        };
+        if !view.may(Verb::Read, object) {
+            return Ok(None);
+        }
+        let policies = self
+            .state
+            .gate
+            .policed(tx, caller, workspace_id, object)
+            .await
+            .map_err(refusal)?;
+        if !policies.is_empty() {
+            return Ok(None);
+        }
+        // `total-records` still counts the rows that delete files take away.
+        let rows: Option<Option<i64>> = sqlx::query_scalar(
+            "SELECT CASE WHEN NOT inconsistent AND total_delete_files = 0 THEN total_records END \
+             FROM table_commit_stats WHERE table_id = $1 ORDER BY seq DESC LIMIT 1",
+        )
+        .bind(table.id)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(|e| refusal(IcebergError::Store(e)))?;
+        Ok(rows.flatten().and_then(|rows| u64::try_from(rows).ok()))
     }
 
     async fn made(
@@ -250,6 +308,15 @@ impl Tables for CatalogTables {
         })
     }
 
+    fn rows<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        caller: &'a Caller,
+        full_name: &'a str,
+    ) -> SeamFuture<'a, Option<u64>> {
+        Box::pin(self.rows_in(tx, caller, full_name))
+    }
+
     fn make<'a>(
         &'a self,
         subject: &'a Subject,
@@ -258,6 +325,90 @@ impl Tables for CatalogTables {
     ) -> SeamFuture<'a, Uuid> {
         Box::pin(self.made(subject, engine_pipeline_id, member))
     }
+}
+
+impl CopyTargets for CatalogTables {
+    fn make<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        caller: Option<&'a Caller>,
+        subject: &'a Subject,
+        schemas: &'a BTreeSet<(String, String)>,
+    ) -> SeamFuture<'a, ()> {
+        Box::pin(async move {
+            let view = match caller {
+                Some(caller) => sight(&self.state, caller, subject.workspace_id)
+                    .await
+                    .map_err(refusal)?,
+                None => None,
+            };
+            for (catalog, schema) in schemas {
+                let named = CatalogRef::Named(catalog.clone());
+                let found = store::resolve_catalog(&mut *tx, &named)
+                    .await
+                    .map_err(|e| refusal(IcebergError::Store(e)))?
+                    .ok_or_else(|| {
+                        ApiError::new(
+                            ErrorCode::NotFound,
+                            format!("The catalog `{catalog}` does not exist."),
+                        )
+                    })?;
+                if let Some(there) = store::find_schema(&mut *tx, found.id, schema)
+                    .await
+                    .map_err(|e| refusal(IcebergError::Store(e)))?
+                {
+                    let of: Option<Uuid> =
+                        sqlx::query_scalar("SELECT copy_of FROM schemas WHERE id = $1")
+                            .bind(there.id)
+                            .fetch_one(&mut **tx)
+                            .await
+                            .map_err(|e| refusal(IcebergError::Store(e)))?;
+                    if of == Some(subject.pipeline_id) {
+                        continue;
+                    }
+                    return Err(schema_taken(catalog, schema));
+                }
+                let may = view
+                    .as_ref()
+                    .is_some_and(|v| v.may(Verb::Create(Kind::Schema), Object::Catalog(&found)));
+                if caller.is_some() && !may {
+                    return Err(ApiError::new(
+                        ErrorCode::PermissionDenied,
+                        format!(
+                            "The copy needs a schema in the catalog `{catalog}`, and you may not create one there."
+                        ),
+                    ));
+                }
+                let writer = Writer {
+                    org_id: subject.org_id,
+                    workspace_id: subject.workspace_id,
+                    principal: subject.owner,
+                };
+                let made = store::create_schema(&mut *tx, writer, &found, schema, BTreeMap::new())
+                    .await
+                    .map_err(|e| match e {
+                        IcebergError::NamespaceExists(_) => schema_taken(catalog, schema),
+                        other => refusal(other),
+                    })?;
+                sqlx::query("UPDATE schemas SET copy_of = $2 WHERE id = $1")
+                    .bind(made.id)
+                    .bind(subject.pipeline_id)
+                    .execute(&mut **tx)
+                    .await
+                    .map_err(|e| refusal(IcebergError::Store(e)))?;
+            }
+            Ok(())
+        })
+    }
+}
+
+/// A schema with the name of one of the copy's that the copy did not make: it is never written to.
+fn schema_taken(catalog: &str, schema: &str) -> ApiError {
+    ApiError::new(
+        ErrorCode::Conflict,
+        format!("The copy needs the schema `{catalog}.{schema}`, and there is one that is not this copy's."),
+    )
+    .with_class(NAME_TAKEN, None)
 }
 
 #[cfg(test)]

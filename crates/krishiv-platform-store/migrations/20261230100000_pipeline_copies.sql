@@ -16,6 +16,8 @@ ALTER TABLE pipelines
     ADD COLUMN copy_of uuid,
     ADD COLUMN copy_kind text CHECK (copy_kind IN ('per_user', 'per_pr')),
     ADD COLUMN pr_ref integer CHECK (pr_ref > 0),
+    -- What tells it apart in the names of its schemas. It stays when its owner's name changes.
+    ADD COLUMN copy_label text CHECK (copy_label ~ '^[a-z0-9_]{1,40}$'),
     ADD COLUMN base_version uuid,
     -- What was chosen: the datasets, as the caller gave them.
     ADD COLUMN selection jsonb CHECK (jsonb_typeof(selection) = 'object'),
@@ -26,8 +28,8 @@ ALTER TABLE pipelines
     ADD COLUMN expires_at timestamptz,
     ADD CONSTRAINT pipelines_copy_is_whole CHECK (
         CASE WHEN copy_of IS NULL
-            THEN num_nonnulls(copy_kind, pr_ref, base_version, selection, sampled, copied_at, last_update_at, expires_at) = 0
-            ELSE num_nulls(copy_kind, base_version, selection, copied_at, last_update_at, expires_at) = 0
+            THEN num_nonnulls(copy_kind, pr_ref, copy_label, base_version, selection, sampled, copied_at, last_update_at, expires_at) = 0
+            ELSE num_nulls(copy_kind, copy_label, base_version, selection, copied_at, last_update_at, expires_at) = 0
                 AND copy_of <> id
                 AND (copy_kind = 'per_pr') = (pr_ref IS NOT NULL)
         END

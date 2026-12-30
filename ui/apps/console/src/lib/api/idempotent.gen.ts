@@ -105,7 +105,9 @@ w/{ws}/onboarding:dismiss
 w/{ws}/onboarding:restore
 w/{ws}/operations/{op}:cancel
 w/{ws}/pipelines
+w/{ws}/pipelines/{pipeline}:copy
 w/{ws}/pipelines/{pipeline}:deploy
+w/{ws}/pipelines/{pipeline}:extend
 w/{ws}/pipelines/{pipeline}:pause
 w/{ws}/pipelines/{pipeline}:resume
 w/{ws}/pipelines/{pipeline}:resume-deploy

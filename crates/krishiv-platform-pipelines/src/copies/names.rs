@@ -24,7 +24,21 @@ pub(crate) enum Whose {
     /// A person's own copy, with the part [`user_part`] gives.
     User(String),
     /// The copy of a pull request.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "a deploy from a pull request will make these")
+    )]
     Pr(u32),
+}
+
+impl Whose {
+    /// The part of the copy's names that tells it apart.
+    pub(crate) fn label(&self) -> String {
+        match self {
+            Self::User(user) => user.clone(),
+            Self::Pr(number) => format!("pr{number}"),
+        }
+    }
 }
 
 /// The part of a copy's names that stands for its owner: at most 32 characters of `[a-z0-9_]`.
@@ -43,10 +57,7 @@ pub(crate) fn user_part(name: &str, id: Uuid) -> String {
 
 /// The name of a copy of the pipeline `source`, whose own name is cut where both parts do not fit.
 pub(crate) fn pipeline_name(source: &str, whose: &Whose) -> String {
-    let end = match whose {
-        Whose::User(user) => format!("_{user}"),
-        Whose::Pr(number) => format!("_pr{number}"),
-    };
+    let end = format!("_{}", whose.label());
     let room = MAX_PIPELINE_CHARS.saturating_sub(end.chars().count());
     let mut name: String = source.chars().take(room).collect();
     name.push_str(&end);
@@ -57,12 +68,10 @@ pub(crate) fn pipeline_name(source: &str, whose: &Whose) -> String {
 ///
 /// The end is never cut. A schema's name that is cut gets a hash of the whole name, so that two long names with the
 /// same start stay two schemas.
-pub(crate) fn schema_name(schema: &str, whose: &Whose, pipeline: Uuid) -> String {
-    let of = short_hash(pipeline.as_bytes());
-    let end = match whose {
-        Whose::User(user) => format!("_{user}_{of}"),
-        Whose::Pr(number) => format!("_pr{number}_{of}"),
-    };
+///
+/// `label` is that of the copy's row, as [`Whose::label`] gave it when the copy was made.
+pub(crate) fn schema_name(schema: &str, label: &str, pipeline: Uuid) -> String {
+    let end = format!("_{label}_{}", short_hash(pipeline.as_bytes()));
     let room = MAX_SCHEMA_CHARS.saturating_sub(end.chars().count());
     if schema.chars().count() <= room {
         return format!("{schema}{end}");
@@ -133,10 +142,10 @@ mod tests {
 
     #[test]
     fn a_schemas_name_says_whose_and_of_which_pipeline() {
-        let name = schema_name("sales", &asha(), PIPELINE);
+        let name = schema_name("sales", &asha().label(), PIPELINE);
         assert!(name.starts_with("sales_asha_rao_"), "{name}");
-        assert_ne!(name, schema_name("sales", &asha(), OTHER));
-        assert!(schema_name("sales", &Whose::Pr(12), PIPELINE).starts_with("sales_pr12_"));
+        assert_ne!(name, schema_name("sales", &asha().label(), OTHER));
+        assert!(schema_name("sales", &Whose::Pr(12).label(), PIPELINE).starts_with("sales_pr12_"));
     }
 
     #[test]
@@ -146,8 +155,8 @@ mod tests {
             format!("{}b", "s".repeat(254)),
         );
         let (one, two) = (
-            schema_name(&a, &asha(), PIPELINE),
-            schema_name(&b, &asha(), PIPELINE),
+            schema_name(&a, &asha().label(), PIPELINE),
+            schema_name(&b, &asha().label(), PIPELINE),
         );
         assert_ne!(one, two);
         for name in [&one, &two] {
@@ -155,8 +164,8 @@ mod tests {
             assert!(name.ends_with(&short_hash(PIPELINE.as_bytes())));
         }
         // A name that just fits is not cut.
-        let end = schema_name("", &asha(), PIPELINE).chars().count();
+        let end = schema_name("", &asha().label(), PIPELINE).chars().count();
         let fits = "s".repeat(255 - end);
-        assert!(schema_name(&fits, &asha(), PIPELINE).starts_with(&format!("{fits}_asha")));
+        assert!(schema_name(&fits, &asha().label(), PIPELINE).starts_with(&format!("{fits}_asha")));
     }
 }

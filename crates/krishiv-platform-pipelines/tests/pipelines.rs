@@ -2,6 +2,10 @@
 // Copyright 2026 Krishiv AI
 //! The pipelines API over a real store: records, files, versions, rights, storage folders and the audit trail.
 
+#[expect(
+    dead_code,
+    reason = "tests/copies.rs uses the helpers this file does not"
+)]
 mod common;
 
 use std::sync::Arc;

@@ -39,6 +39,7 @@ use crate::checks::{
     NOT_FOUND, after_of, bad_field, internal, name_key, not_found, object_body, path_key,
     principal, principal_uuid, sql_error,
 };
+use crate::copies::graph::Copying;
 use crate::copies::{CopyRow, touch};
 use crate::deploy::Deploys;
 use crate::project::{
@@ -233,6 +234,8 @@ pub struct Pipelines {
     pub(crate) deploys: Option<Deploys>,
     /// Absent where no catalog can be asked: a copy can then not be deleted or brought back.
     pub(crate) copy_schemas: Option<Arc<dyn CopySchemas>>,
+    /// Absent where no graph can be rewritten: no copy is then made or deployed.
+    pub(crate) copying: Option<Copying>,
     /// Absent where no engine can run anything: a run is then refused.
     pub(crate) runs: Option<Working>,
     /// Absent where nothing reads a schedule: one is then refused.
@@ -259,6 +262,7 @@ impl Pipelines {
             most_stored: MAX_STORED_BYTES,
             deploys: None,
             copy_schemas: None,
+            copying: None,
             runs: None,
             calendar: None,
             checker: None,

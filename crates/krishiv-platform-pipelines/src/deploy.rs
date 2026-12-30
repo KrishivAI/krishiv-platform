@@ -27,6 +27,7 @@ use uuid::Uuid;
 
 use crate::api::DeployPipeline;
 use crate::checks::{bad_field, internal, not_found, sql_error};
+use crate::copies::graph::{origin, schemas};
 use crate::copies::touch;
 use crate::datasets::{bind_table, retire, write_datasets};
 use crate::pipelines::{
@@ -85,7 +86,7 @@ fn diverged() -> ApiError {
 }
 
 /// What a version keeps of `error`.
-fn kept(error: &ApiError) -> Value {
+pub(crate) fn kept(error: &ApiError) -> Value {
     json!({ "class": error.class(), "message": error.message() })
 }
 
@@ -144,7 +145,7 @@ impl Pipelines {
         ask: DeployPipeline,
         reservation: Option<idempotency::Reservation>,
     ) -> Result<Response, ApiError> {
-        self.change(by, ws, &pipeline, Some(ask), reservation).await
+        self.alone(by, ws, &pipeline, Some(ask), reservation).await
     }
 
     /// Takes the last two steps of a deploy that the engine has and that was refused after it.
@@ -155,17 +156,38 @@ impl Pipelines {
         pipeline: String,
         reservation: Option<idempotency::Reservation>,
     ) -> Result<Response, ApiError> {
-        self.change(by, ws, &pipeline, None, reservation).await
+        self.alone(by, ws, &pipeline, None, reservation).await
     }
 
-    /// A deploy of `ask`, or the rest of the open one without it.
-    async fn change(
+    /// [`Self::change`] with a lock of its own.
+    async fn alone(
         &self,
         by: By,
         ws: Uuid,
         pipeline: &str,
         ask: Option<DeployPipeline>,
         reservation: Option<idempotency::Reservation>,
+    ) -> Result<Response, ApiError> {
+        let mut held = None;
+        let made = self
+            .change(by, ws, pipeline, ask, reservation, &mut held)
+            .await;
+        if let Some(lock) = held {
+            lock.release().await;
+        }
+        made
+    }
+
+    /// A deploy of `ask`, or the rest of the open one without it. It runs under the deploy lock in `held`, or takes it
+    /// and leaves it there: the caller releases it.
+    pub(crate) async fn change(
+        &self,
+        by: By,
+        ws: Uuid,
+        pipeline: &str,
+        ask: Option<DeployPipeline>,
+        reservation: Option<idempotency::Reservation>,
+        held: &mut Option<SessionLock>,
     ) -> Result<Response, ApiError> {
         let mut tx = self
             .store
@@ -176,10 +198,9 @@ impl Pipelines {
         let row = self.deployable(&mut tx, &by.caller, ws, pipeline).await;
         tx.rollback().await.map_err(store_error)?;
 
-        let mut held = None;
         let made = match row {
             Ok(row) => {
-                self.up_to_last_step(&by.caller, ws, &row, ask.as_ref(), &mut held)
+                self.up_to_last_step(&by.caller, ws, &row, ask.as_ref(), held)
                     .await
             }
             Err(e) => Err(e),
@@ -220,9 +241,6 @@ impl Pipelines {
             by.end(attempt, entry, target.object(), made).await
         }
         .await;
-        if let Some(lock) = held {
-            lock.release().await;
-        }
         Ok(ended?.into_response())
     }
 
@@ -261,7 +279,10 @@ impl Pipelines {
         if ask.is_some_and(|ask| !ask.decisions.is_empty() && ask.fingerprint.is_none()) {
             return Err(bad_field("fingerprint", "is needed with decisions"));
         }
-        let lock = held.insert(self.free_of_deploys(row.id).await?);
+        let lock = match held {
+            Some(lock) => lock,
+            None => held.insert(self.free_of_deploys(row.id).await?),
+        };
         let subject = subject_of(caller.org_id, ws, row);
         let (standing, live) = self.settle(deploys, &subject).await?;
         let version = match (ask, standing) {
@@ -319,7 +340,7 @@ impl Pipelines {
         {
             Ok(planned) => planned,
             Err((error, planned)) => {
-                self.close(subject, version, &error, planned.as_ref())
+                self.close(subject, version, &error, planned.as_deref())
                     .await?;
                 return Err(error);
             }
@@ -458,7 +479,7 @@ impl Pipelines {
         ask: &DeployPipeline,
         files: &Files,
         parent: Option<u64>,
-    ) -> Result<Planned, (ApiError, Option<Planned>)> {
+    ) -> Result<Planned, (ApiError, Option<Box<Planned>>)> {
         let planned = self
             .checked_run(deploys, caller, subject, files)
             .await
@@ -477,7 +498,7 @@ impl Pipelines {
         };
         match fits() {
             Ok(()) => Ok(planned),
-            Err(e) => Err((e, Some(planned))),
+            Err(e) => Err((e, Some(Box::new(planned)))),
         }
     }
 
@@ -608,6 +629,12 @@ impl Pipelines {
             .sources
             .hold(&mut tx, subject, &planned.sources)
             .await?;
+        if origin(&mut tx, subject).await?.is_some() {
+            self.copying()?
+                .targets
+                .make(&mut tx, None, subject, &schemas(&planned.run)?)
+                .await?;
+        }
         write_datasets(&mut tx, subject, &planned.run.members).await?;
         write_sources(&mut tx, subject, version.number, &planned.sources).await?;
         let engine_id: Option<Uuid> =
