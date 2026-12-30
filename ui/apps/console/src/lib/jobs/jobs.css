@@ -1,6 +1,115 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 /* Copyright 2026 Krishiv AI */
-/* The Jobs pages' layout: the strip of recent runs, one mark a run, newest on the left. */
+/* The Jobs pages' layout. */
+/* A job's last runs in its row, the newest at the right. Rows have their bars and their ends in one line. */
+.jb-bars {
+  display: flex;
+  flex: none;
+  align-items: end;
+  justify-content: end;
+  gap: 3px;
+  width: clamp(150px, 20cqi, 300px);
+  height: 28px;
+}
+.jb-bar {
+  flex: 0 1 calc((100% - 27px) / 10);
+  height: 100%;
+  border-radius: 3px 3px 0 0;
+  background: var(--muted);
+}
+.jb-bar--err {
+  height: 40%;
+  background: var(--err);
+}
+.jb-bar--busy {
+  background: var(--border-strong);
+}
+.jb-list .end {
+  min-width: 140px;
+  text-align: end;
+}
+.jb-more {
+  margin-top: var(--space-4);
+}
+@media (max-width: 767px) {
+  .jb-bars {
+    display: none;
+  }
+  .jb-list .end {
+    min-width: 0;
+  }
+}
+/* A job's page: its parts, and how long its last runs took. */
+.jb-part {
+  margin-top: var(--space-6);
+}
+.jb-part > h2 {
+  margin-bottom: var(--space-3);
+  font: 600 16px/22px var(--font-text);
+}
+.jb-broke {
+  overflow-wrap: anywhere;
+}
+.jb-took {
+  max-width: 480px;
+}
+.jb-took-bars {
+  display: flex;
+  align-items: end;
+  gap: clamp(3px, 1cqi, 12px);
+  height: 68px;
+  border-bottom: 1px solid var(--border);
+}
+.jb-took-bar {
+  flex: 0 1 24px;
+  border-radius: 3px 3px 0 0;
+  background: var(--muted);
+}
+.jb-took-bar.jb-bar--err {
+  background: var(--err);
+}
+.jb-took-bar.jb-bar--busy {
+  background: var(--border-strong);
+}
+.jb-took-days {
+  display: flex;
+  justify-content: space-between;
+  padding: var(--space-2) 0 var(--space-3);
+  color: var(--text-2);
+  font-size: 13px;
+}
+/* The sections beside it. */
+.jb-side a {
+  gap: var(--space-2);
+}
+.jb-side-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.jb-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--err);
+}
+.jb-set {
+  margin: 0 0 var(--space-3);
+}
+.jb-set > div {
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--border);
+}
+.jb-set dt {
+  color: var(--text-2);
+}
+.jb-set dd {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
 /* The filter's label is its touch target (U6: 44 px). */
 .jb-check {
   min-height: 44px;
@@ -15,34 +124,6 @@
 .jb-name {
   font-weight: 600;
   margin-right: 8px;
-}
-.jb-strip {
-  display: inline-flex;
-  gap: 3px;
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  vertical-align: middle;
-}
-.jb-dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--muted);
-}
-.jb-dot--ok {
-  background: var(--ok);
-}
-.jb-dot--info {
-  background: var(--info);
-}
-.jb-dot--warn {
-  background: var(--warn);
-}
-/* A failed run is a square as well as red, so the strip does not lean on colour alone. */
-.jb-dot--err {
-  background: var(--err);
-  border-radius: 1px;
 }
 .jb-triggers {
   margin: 0;

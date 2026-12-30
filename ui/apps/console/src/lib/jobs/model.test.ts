@@ -57,17 +57,34 @@ describe("run states", () => {
 
 describe("the list", () => {
   it("keeps the failing filter in the address", () => {
-    expect(parseJobFilters(new URLSearchParams("failing=1"))).toEqual({ q: "", failing: true, compute: "" });
-    expect(parseJobFilters(new URLSearchParams(""))).toEqual({ q: "", failing: false, compute: "" });
-    expect(jobFilterSearch({ q: "", failing: true, compute: "" })).toBe("?failing=1");
-    expect(jobFilterSearch({ q: " ", failing: false, compute: "" })).toBe("");
-    expect(parseJobFilters(new URLSearchParams("q= daily "))).toEqual({ q: "daily", failing: false, compute: "" });
-    expect(jobFilterSearch({ q: "daily load", failing: true, compute: "" })).toBe("?q=daily+load&failing=1");
+    expect(parseJobFilters(new URLSearchParams("failing=1"))).toEqual({
+      q: "",
+      failing: true,
+      compute: "",
+      mine: false,
+    });
+    expect(parseJobFilters(new URLSearchParams(""))).toEqual({ q: "", failing: false, compute: "", mine: false });
+    expect(jobFilterSearch({ q: "", failing: true, compute: "", mine: false })).toBe("?failing=1");
+    expect(jobFilterSearch({ q: " ", failing: false, compute: "", mine: false })).toBe("");
+    expect(parseJobFilters(new URLSearchParams("q= daily "))).toEqual({
+      q: "daily",
+      failing: false,
+      compute: "",
+      mine: false,
+    });
+    expect(jobFilterSearch({ q: "daily load", failing: true, compute: "", mine: false })).toBe(
+      "?q=daily+load&failing=1",
+    );
   });
   it("keeps the compute filter in the address", () => {
-    const f = { q: "", failing: false, compute: "shared:analytics" };
+    const f = { q: "", failing: false, compute: "shared:analytics", mine: false };
     expect(jobFilterSearch(f)).toBe("?compute=shared%3Aanalytics");
     expect(parseJobFilters(new URLSearchParams(jobFilterSearch(f)))).toEqual(f);
+  });
+  it("keeps Only mine in the address", () => {
+    const f = { q: "", failing: false, compute: "", mine: true };
+    expect(jobFilterSearch(f)).toBe("?mine=1");
+    expect(parseJobFilters(new URLSearchParams("?mine=1"))).toEqual(f);
   });
   it("names a principal by its name, else its id", () => {
     expect(principalText({ kind: "person", id: "usr_1", name: "Asha" })).toBe("Asha");

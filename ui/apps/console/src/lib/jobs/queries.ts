@@ -11,12 +11,12 @@ const PAGE_SIZE = 50;
 export type JobPage = { items: Job[]; next_page_token?: string | null };
 
 /** The job list, a page at a time: names that start with `q`, only the failing jobs (the last run failed or timed out),
- *  or only the jobs set to run on exactly `compute`. */
+ *  only the jobs set to run on exactly `compute`, or only the person's own. */
 export const jobsQuery = (
   ws: string,
-  { q, failing, compute }: JobFilters = { q: "", failing: false, compute: "" },
+  { q, failing, compute, mine }: JobFilters = { q: "", failing: false, compute: "", mine: false },
 ) => ({
-  queryKey: [...jobKeys.jobs(ws), { q, failing, compute }] as const,
+  queryKey: [...jobKeys.jobs(ws), { q, failing, compute, mine }] as const,
   queryFn: async ({ pageParam }: { pageParam: string | undefined }): Promise<JobPage> =>
     body(
       await api.GET("/api/v1/w/{ws}/jobs", {
@@ -27,6 +27,7 @@ export const jobsQuery = (
             ...(q ? { q } : {}),
             ...(failing ? { failing: true } : {}),
             ...(compute ? { compute } : {}),
+            ...(mine ? { owner: "me" } : {}),
             ...(pageParam ? { page_token: pageParam } : {}),
           },
         },

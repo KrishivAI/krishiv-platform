@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- Job, `/w/{ws}/jobs/{job}`: the title with Run now, Share and the "…" menu (Edit, Backfill, Pause or Resume); the
-     facts (last and next run, compute, who it runs as, version); tabs Runs (`GET …/runs?job=`, read again while a run
-     moves), Tasks, Access and Settings (triggers, versions, the definition). Backfill and the progress of open backfills show
-     once the server has them (`served.ts`). -->
+<!-- Job, `/w/{ws}/jobs/{job}`: when it runs next, Change, Run now and the "…" menu (Backfill, Pause or Resume); what broke
+     its last run, its steps and its runs (`GET …/runs?job=`, read again while a run moves). The jobs stand in the section at
+     the left, its settings in the one at the right. The settings lead to its other views, `?tab=`: `tasks`, `access` and
+     `settings` (versions, the definition). Backfill shows once the server has it (`served.ts`). -->
 <script lang="ts">
   import "#lib/computes/computes.css";
   import "#lib/queries/queries.css";
@@ -12,28 +12,27 @@
   import { page } from "$app/state";
   import { createInfiniteQuery, createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, ApiError, body } from "#lib/api/client.ts";
-  import { badgeClass } from "#lib/computes/badge.ts";
+  import { showSection } from "#lib/frame/sections.svelte.ts";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
   import * as share from "#lib/i18n/gen/share-tab.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { isManaged } from "#lib/jobs/managed.ts";
-  import { lastRun, nextRun, principalText, runStateView, type Job, type Run } from "#lib/jobs/model.ts";
+  import { nextRun, runStateView, type Job, type Run } from "#lib/jobs/model.ts";
   import { jobFiresQuery, jobQuery, jobRunsQuery } from "#lib/jobs/queries.ts";
-  import { LIVE_POLL_MS, startedText } from "#lib/queries/live.ts";
+  import { LIVE_POLL_MS } from "#lib/queries/live.ts";
+  import { GRID_RUNS } from "#lib/jobs/run-view.ts";
+  import { atText } from "#lib/jobs/when.ts";
   import { jobKeys } from "#lib/jobs/keys.ts";
   import { BACKFILL_SERVED } from "#lib/jobs/served.ts";
   import { loadPart } from "#lib/nav.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
-  import { computeText } from "#lib/jobs/compute-choice.ts";
   import Loading from "#lib/states/Loading.svelte";
-  import Facts from "#lib/ui/Facts.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
-  import Tabs from "#lib/ui/Tabs.svelte";
   import { openTab } from "#lib/ui/tabs.ts";
 
   const ws = $derived(page.params.ws ?? "");
@@ -55,9 +54,12 @@
   const runList = $derived(runs.data?.pages.flatMap((p) => p.items) ?? []);
 
   const shareActions = () => import("#lib/share/ShareActions.svelte");
-  // The first tab: its code is asked for with the page, not after the runs are read.
-  const jobRuns = () => import("#lib/jobs/JobRuns.svelte");
-  void loadPart(jobRuns).catch(() => undefined);
+  // What the page opens with: its code is asked for with the page, not after the runs are read.
+  const overview = () => import("#lib/jobs/JobOverview.svelte");
+  void loadPart(overview).catch(() => undefined);
+  const jobList = () => import("#lib/jobs/JobList.svelte");
+  const jobSettings = () => import("#lib/jobs/JobSettings.svelte");
+  const jobGrid = () => import("#lib/jobs/JobGrid.svelte");
   const jobTab = () => import("#lib/jobs/JobTab.svelte");
   const accessTab = () => import("#lib/share/AccessTab.svelte");
   const runValues = () => import("#lib/jobs/RunValues.svelte");
@@ -68,8 +70,16 @@
   let backfillPresses = $state(0);
   let backfillOpen = $state(false);
 
-  const tab = $derived(openTab(page.url, ["runs", "tasks", "access", "settings"]));
-  const last = $derived(runList[0] ?? (j ? lastRun(j) : undefined));
+  // An address that opens the Share dialog belongs to the view that has its button.
+  const tab = $derived(
+    page.url.searchParams.get("share") === "1" ? "access" : openTab(page.url, ["runs", "tasks", "access", "settings"]),
+  );
+  const path = $derived(resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: name }));
+  const viewTitle = $derived(
+    tab === "tasks" ? m.stepsTitle() : tab === "access" ? m.setWho() : tab === "settings" ? m.seeVersions() : undefined,
+  );
+  showSection("left", () => ({ label: m.title(), body: jobs }));
+  showSection("right", () => (j ? { label: m.tabSettings(), body: settings, phone: true } : undefined));
 
   const loc = $derived(locale());
   let now = $state(Date.now());
@@ -77,15 +87,15 @@
     const timer = setInterval(() => (now = Date.now()), 60_000);
     return () => clearInterval(timer);
   });
-  const time = (iso: string | null | undefined) => (iso ? startedText(iso, now, loc) : m.noValue());
-  const nextText = $derived(next?.kind === "at" ? time(next.at) : next?.kind === "far" ? m.headNextFar() : m.noValue());
-  const facts = (job: Job) => [
-    { label: m.colLast(), value: lastResult },
-    { label: m.colNext(), value: nextText },
-    { label: m.factCompute(), value: computeText(job.definition.compute ?? "auto") },
-    { label: m.factRunsAs(), value: principalText(job.run_as) },
-    { label: m.colVersion(), value: String(job.current_version) },
-  ];
+  const lead = $derived.by(() => {
+    if (!j) return undefined;
+    if (j.paused) return m.pausedNote();
+    if (next?.kind === "none") return m.noTriggers();
+    if (next?.kind === "far") return m.headNextFar();
+    if (next?.kind !== "at") return undefined;
+    const time = atText(next.at, now, loc);
+    return runs.data && runList.length === 0 ? m.runsFirst({ time }) : m.runsAgain({ time });
+  });
 
   // Run now (an Idempotency-Key, the client adds it) and Pause or Resume; each says what failed.
   type Verb = "run" | "pause" | "resume";
@@ -148,28 +158,25 @@
   {#if j && isManaged(j)}<span class="k-badge">{m.managed()}</span>{/if}
 {/snippet}
 
-{#snippet lastResult()}
-  {#if last}
-    {@const v = runStateView(last.state)}
-    <span class={badgeClass(v.tone)}>{v.word}</span>
-  {:else}{m.noValue()}{/if}
+{#snippet jobs()}
+  <Lazy load={jobList} loading={Loading}>
+    {#snippet children(JobList)}<JobList {ws} current={name} />{/snippet}
+  </Lazy>
+{/snippet}
+
+{#snippet settings()}
+  {#if j}
+    {@const shown = j}
+    <Lazy load={jobSettings} loading={Loading}>
+      {#snippet children(JobSettings)}<JobSettings job={shown} view={(to) => `${path}?tab=${to}`} />{/snippet}
+    </Lazy>
+  {/if}
 {/snippet}
 
 {#snippet actions()}
   {#if j}
-    <button class="k-btn k-btn--primary" disabled={act.isPending} onclick={() => runNow(j)}>
-      {m.runNow()}
-    </button>
-    <Lazy load={shareActions}>
-      {#snippet children(ShareActions)}
-        <ShareActions {ws} object={`job/${j.id}`} name={j.name} />
-      {/snippet}
-    </Lazy>
     <MoreMenu name={j.name}>
       {#snippet items(close)}
-        <a role="menuitem" href={resolve("/(app)/w/[ws]/jobs/[job]/edit", { ws, job: j.id })} onclick={close}>
-          {m.editJob()}
-        </a>
         {#if BACKFILL_SERVED}
           <button
             role="menuitem"
@@ -194,16 +201,37 @@
         </button>
       {/snippet}
     </MoreMenu>
+    <a class="k-btn" href={resolve("/(app)/w/[ws]/jobs/[job]/edit", { ws, job: j.id })}>{m.editJob()}</a>
+    <button class="k-btn k-btn--primary" disabled={act.isPending} onclick={() => runNow(j)}>
+      {m.runNow()}
+    </button>
+  {/if}
+{/snippet}
+
+{#snippet sharing()}
+  {#if j}
+    {@const shown = j}
+    <Lazy load={shareActions}>
+      {#snippet children(ShareActions)}
+        <ShareActions {ws} object={`job/${shown.id}`} name={shown.name} />
+      {/snippet}
+    </Lazy>
   {/if}
 {/snippet}
 
 <div class="k-page">
-  <PageHead
-    title={missing ? m.notFoundTitle() : (j?.name ?? name)}
-    back={{ href: resolve("/(app)/w/[ws]/jobs", { ws }), label: m.crumb() }}
-    {badge}
-    {actions}
-  />
+  {#if j && viewTitle}
+    <PageHead title={viewTitle} back={{ href: path, label: j.name }} actions={tab === "access" ? sharing : undefined} />
+  {:else}
+    <PageHead
+      title={missing ? m.notFoundTitle() : (j?.name ?? name)}
+      back={{ href: resolve("/(app)/w/[ws]/jobs", { ws }), label: m.crumb() }}
+      {lead}
+      {badge}
+      {actions}
+      bar
+    />
+  {/if}
   {#if j && backfillPresses > 0}
     {#key backfillPresses}
       <Lazy load={backfill}>
@@ -225,7 +253,6 @@
   {:else if job.isError}
     <ErrorState read error={job.error} onRetry={() => job.refetch()} />
   {:else if j}
-    <Facts items={facts(j)} />
     {#if given}
       {@const defaults = given}
       <Lazy load={runValues}>
@@ -257,36 +284,25 @@
       </Lazy>
     {/if}
 
-    <Tabs
-      tabs={[
-        { id: "runs", label: m.tabRuns() },
-        { id: "tasks", label: m.tabTasks() },
-        { id: "access", label: share.access() },
-        { id: "settings", label: m.tabSettings() },
-      ]}
-      current={tab}
-      label={m.tabsLabel()}
-    />
-
-    <div class="qy-panel">
       {#if tab === "runs"}
         {#if runs.isPending}
           <Loading lines={4} />
         {:else if runs.isError}
           <ErrorState read error={runs.error} onRetry={() => runs.refetch()} />
         {:else}
-          <Lazy load={jobRuns} loading={Loading}>
-            {#snippet children(JobRuns)}
-              <JobRuns
-                {ws}
-                job={j.id}
-                runs={runList}
-                tasks={j.definition.tasks.map((task) => task.key)}
-                {now}
-                more={runs.hasNextPage
-                  ? { busy: runs.isFetchingNextPage, read: () => void runs.fetchNextPage() }
-                  : undefined}
-              />
+          <Lazy load={overview} loading={Loading}>
+            {#snippet children(JobOverview)}
+              {#key j.id}
+                <JobOverview
+                  {ws}
+                  job={j}
+                  runs={runList}
+                  {now}
+                  more={runs.hasNextPage
+                    ? { busy: runs.isFetchingNextPage, read: () => void runs.fetchNextPage() }
+                    : undefined}
+                />
+              {/key}
             {/snippet}
           </Lazy>
         {/if}
@@ -303,7 +319,20 @@
             <JobTab {ws} {name} job={j} tab={other} {now} />
           {/snippet}
         </Lazy>
+        <!-- Which step failed in which run; with one step the list of runs says the same. -->
+        {#if tab === "tasks" && runList.length > 0 && j.definition.tasks.length > 1}
+          <Lazy load={jobGrid} loading={Loading}>
+            {#snippet children(JobGrid)}
+              <JobGrid
+                {ws}
+                job={j.id}
+                tasks={j.definition.tasks.map((task) => task.key)}
+                runs={runList.slice(0, GRID_RUNS)}
+                {now}
+              />
+            {/snippet}
+          </Lazy>
+        {/if}
       {/if}
-    </div>
   {/if}
 </div>

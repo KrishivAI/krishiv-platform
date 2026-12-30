@@ -23,6 +23,8 @@
     selected?: string;
     /** Makes a node without `href` a button. */
     onselect?: (id: string) => void;
+    /** Without the switch between picture and table, for a page that shows the same as a list. A large graph keeps it. */
+    quiet?: boolean;
   };
   let {
     nodes,
@@ -33,6 +35,7 @@
     afterHead = m.colThen(),
     selected,
     onselect,
+    quiet = false,
   }: Props = $props();
 
   /** Above this many nodes the table opens first. */
@@ -90,10 +93,12 @@
 {/snippet}
 
 <div class={["fl-graph", view === "table" && "fl-graph--table"]}>
-  <div class="k-seg fl-views" role="group" aria-label={m.viewLabel()}>
-    <button type="button" aria-pressed={view === "graph"} onclick={() => (chosen = "graph")}>{m.viewGraph()}</button>
-    <button type="button" aria-pressed={view === "table"} onclick={() => (chosen = "table")}>{m.viewTable()}</button>
-  </div>
+  {#if !quiet || nodes.length > MANY}
+    <div class="k-seg fl-views" role="group" aria-label={m.viewLabel()}>
+      <button type="button" aria-pressed={view === "graph"} onclick={() => (chosen = "graph")}>{m.viewGraph()}</button>
+      <button type="button" aria-pressed={view === "table"} onclick={() => (chosen = "table")}>{m.viewTable()}</button>
+    </div>
+  {/if}
 
   {#if view === "graph"}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
