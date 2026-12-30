@@ -128,11 +128,42 @@ impl Rules {
         let port = url
             .port_or_known_default()
             .ok_or_else(|| OutboundError::BadUrl("no port".to_owned()))?;
-        let (host, addrs) = match url.host() {
+        let host = match url.host() {
             None => return Err(OutboundError::BadUrl("no host".to_owned())),
-            Some(Host::Ipv4(v4)) => (v4.to_string(), vec![SocketAddr::new(IpAddr::V4(v4), port)]),
-            Some(Host::Ipv6(v6)) => (v6.to_string(), vec![SocketAddr::new(IpAddr::V6(v6), port)]),
-            Some(Host::Domain(name)) => {
+            Some(host) => host.to_owned(),
+        };
+        let (host, addr) = self.judge(host, port, resolver).await?;
+        Ok(Checked { url, host, addr })
+    }
+
+    /// The same check for a server that has no URL, a mail server: `host` is a name or an IP address (an IPv6 one in
+    /// brackets), read by the same parser. Answers the host as [`Checked::host`] writes it and the one address the
+    /// connection goes to.
+    ///
+    /// # Errors
+    ///
+    /// As [`Rules::check`]; [`OutboundError::BadUrl`] for a text that is not a host.
+    pub async fn check_host(
+        &self,
+        host: &str,
+        port: u16,
+        resolver: &dyn Resolve,
+    ) -> Result<(String, SocketAddr), OutboundError> {
+        let host = Host::parse(host).map_err(|error| OutboundError::BadUrl(format!("{error}")))?;
+        self.judge(host, port, resolver).await
+    }
+
+    /// Resolves `host` once and judges every address: the host's text and the address to connect to.
+    async fn judge(
+        &self,
+        host: Host<String>,
+        port: u16,
+        resolver: &dyn Resolve,
+    ) -> Result<(String, SocketAddr), OutboundError> {
+        let (host, addrs) = match host {
+            Host::Ipv4(v4) => (v4.to_string(), vec![SocketAddr::new(IpAddr::V4(v4), port)]),
+            Host::Ipv6(v6) => (v6.to_string(), vec![SocketAddr::new(IpAddr::V6(v6), port)]),
+            Host::Domain(name) => {
                 let name = name.trim_end_matches('.').to_ascii_lowercase();
                 let unresolved = |reason: String| OutboundError::Unresolved {
                     host: name.clone(),
@@ -157,8 +188,7 @@ impl Rules {
                 addr: refused.ip(),
             });
         }
-        let addr = addrs[0];
-        Ok(Checked { url, host, addr })
+        Ok((host, addrs[0]))
     }
 }
 
@@ -304,6 +334,57 @@ mod tests {
             "10.1.2.3:443".parse()?
         );
         assert!(refused(rules.check("https://other.corp/", &resolver).await));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_host_without_a_url_is_judged_the_same() -> Result<(), Box<dyn std::error::Error>> {
+        let resolver = fixed(&[
+            ("mail.example", &["93.184.216.34"]),
+            ("mixed.example", &["93.184.216.34", "10.0.0.1"]),
+            ("mail.corp", &["10.1.2.3"]),
+        ])?;
+        let mut rules = Rules::default();
+        assert_eq!(
+            rules.check_host("Mail.Example.", 465, &resolver).await?,
+            ("mail.example".to_owned(), "93.184.216.34:465".parse()?)
+        );
+        for host in [
+            "mixed.example",
+            "mail.corp",
+            "2130706433",
+            "0x7f.1",
+            "[::1]",
+        ] {
+            assert!(
+                matches!(
+                    rules.check_host(host, 25, &resolver).await,
+                    Err(OutboundError::Refused { .. })
+                ),
+                "{host}"
+            );
+        }
+        for host in [
+            "",
+            "a b",
+            "mail.example:25",
+            "mail.example/x",
+            "u@mail.example",
+        ] {
+            assert!(
+                matches!(
+                    rules.check_host(host, 25, &resolver).await,
+                    Err(OutboundError::BadUrl(_))
+                ),
+                "{host:?}"
+            );
+        }
+        rules
+            .egress
+            .allow_private_hosts
+            .push("mail.corp".to_owned());
+        let (_, addr) = rules.check_host("mail.corp", 587, &resolver).await?;
+        assert_eq!(addr, "10.1.2.3:587".parse()?);
         Ok(())
     }
 }

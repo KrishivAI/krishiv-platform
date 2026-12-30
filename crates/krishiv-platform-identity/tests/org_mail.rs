@@ -1,0 +1,681 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! The organization's mail server over HTTP (`/api/v1/org/mail`, `:test`) and the emails of an invitation and a reset:
+//! who may set it, what a password is bound to and that it is never shown, the versions, the day's limit, and that an
+//! email that is not sent changes nothing. The mail server is a local one that keeps every line; what the sender does
+//! over TLS is tested in `krishiv-platform-mail`. Needs `KRISHIV_PLATFORM_TEST_DATABASE_URL`.
+
+use std::error::Error;
+use std::io;
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{HeaderValue, Request, StatusCode, header};
+use krishiv_platform_api::access::{AccessCheck, CheckFuture};
+use krishiv_platform_api::{
+    ApiRouter, CSRF_HEADER, Caller, FrameConfig, Listener, RouteEntry, RouteTable,
+};
+use krishiv_platform_identity::authn::authenticate;
+use krishiv_platform_identity::credential::passkey::Party;
+use krishiv_platform_identity::org_mail::{
+    OrgMailer, PasswordOf, PasswordSealer, SealFuture, SealUnavailable,
+};
+use krishiv_platform_identity::routes::AuthApi;
+use krishiv_platform_identity::session::{self, Origin, Stage};
+use krishiv_platform_identity::setup::{SetupRequest, redeem};
+use krishiv_platform_identity::token::{self, Expiry, NewRow};
+use krishiv_platform_identity::{TokenKind, TokenScope, org_mail_routes, people_routes, routes};
+use krishiv_platform_mail::{Sender, Trust};
+use krishiv_platform_outbound::{Dial, DialFuture, Resolve, ResolveFuture, Rules};
+use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
+use krishiv_platform_testkit::TestDb;
+use krishiv_platform_types::log::Cause;
+use krishiv_platform_types::{ApiError, ErrorCode, Secret};
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{TcpListener, TcpStream};
+use tower::ServiceExt;
+use uuid::Uuid;
+use zeroize::Zeroizing;
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+const MAIL: &str = "/api/v1/org/mail";
+const TEST: &str = "/api/v1/org/mail:test";
+const PEOPLE: &str = "/api/v1/org/people";
+const CONSOLE: &str = "https://krishiv.example.com";
+const PASSWORD: &str = "mail-pass-word-1";
+
+/// Lets `admin` through and refuses anyone else.
+#[derive(Debug)]
+struct AdminOnly(Uuid);
+
+impl AccessCheck for AdminOnly {
+    fn check<'a>(
+        &'a self,
+        caller: &'a Caller,
+        _verb: &'static str,
+        _resource_kind: &'static str,
+        _entry: &'static RouteEntry,
+        _params: &'a [(String, String)],
+    ) -> CheckFuture<'a> {
+        Box::pin(async move {
+            if caller.principal_id == self.0 {
+                Ok(())
+            } else {
+                Err(ApiError::new(ErrorCode::PermissionDenied, "Not an admin."))
+            }
+        })
+    }
+}
+
+/// Every name is the private address the operator allows for `relay.corp` only.
+#[derive(Debug)]
+struct Names;
+
+impl Resolve for Names {
+    fn resolve<'a>(&'a self, _host: &'a str, port: u16) -> ResolveFuture<'a> {
+        Box::pin(async move { Ok(vec![SocketAddr::from(([10, 0, 0, 8], port))]) })
+    }
+}
+
+/// Reaches the local mail server whatever the judged address.
+#[derive(Debug)]
+struct Local(SocketAddr);
+
+impl Dial for Local {
+    fn dial(&self, _addr: SocketAddr) -> DialFuture<'_> {
+        Box::pin(TcpStream::connect(self.0))
+    }
+}
+
+/// Seals by writing the binding in front of the password, backwards.
+#[derive(Debug)]
+struct Seals;
+
+fn binding(of: PasswordOf<'_>) -> Vec<u8> {
+    format!("{}|{}|{}|{}|", of.org_id, of.host, of.port, of.username).into_bytes()
+}
+
+impl PasswordSealer for Seals {
+    fn seal<'a>(&'a self, of: PasswordOf<'a>, password: &'a Secret) -> SealFuture<'a, Vec<u8>> {
+        Box::pin(async move {
+            let mut sealed = binding(of);
+            sealed.extend(password.expose().bytes().rev());
+            Ok(sealed)
+        })
+    }
+
+    fn open<'a>(
+        &'a self,
+        of: PasswordOf<'a>,
+        sealed: &'a [u8],
+    ) -> SealFuture<'a, Zeroizing<Vec<u8>>> {
+        Box::pin(async move {
+            sealed
+                .strip_prefix(binding(of).as_slice())
+                .map(|rest| Zeroizing::new(rest.iter().rev().copied().collect()))
+                .ok_or_else(|| SealUnavailable(Cause::new("bound to something else")))
+        })
+    }
+}
+
+type Seen = Arc<Mutex<Vec<String>>>;
+
+/// Talks to one client; every recipient at `refused.example` is refused.
+async fn talk(tcp: TcpStream, seen: Seen) -> io::Result<()> {
+    let mut stream = BufReader::new(tcp);
+    stream.write_all(b"220 mail.test\r\n").await?;
+    let mut in_data = false;
+    loop {
+        let mut line = String::new();
+        if stream.read_line(&mut line).await? == 0 {
+            return Ok(());
+        }
+        let line = line.trim_end_matches(['\r', '\n']).to_owned();
+        let reply = match line.as_str() {
+            "." => "250 kept\r\n",
+            _ if in_data => "",
+            "DATA" => "354 write\r\n",
+            "QUIT" => "221 bye\r\n",
+            l if l.starts_with("RCPT") && l.contains("@refused.example") => "550 secret words\r\n",
+            _ => "250 fine\r\n",
+        };
+        in_data = (in_data || line == "DATA") && line != ".";
+        seen.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(line);
+        stream.write_all(reply.as_bytes()).await?;
+    }
+}
+
+/// The mailer a world runs with.
+#[derive(Debug, Clone, Copy)]
+enum Mailer {
+    Limit(u32),
+    NoRootKey,
+    Absent,
+}
+
+struct World {
+    db: TestDb,
+    app: Router,
+    org: Uuid,
+    asha: Uuid,
+    session: String,
+    seen: Seen,
+}
+
+struct Answer {
+    status: StatusCode,
+    etag: Option<String>,
+    body: Value,
+}
+
+impl World {
+    async fn new(mailer: Mailer) -> Result<Self, Box<dyn Error>> {
+        let db = TestDb::new().await?;
+        let mut tx = db.store.cross_organization().await?;
+        let identity = init_identity(&mut tx, Uuid::new_v4(), Some("eu-1"), None).await?;
+        let link = mint_link(&mut tx, identity.org_id, LinkKind::Setup).await?;
+        tx.commit().await?;
+        let made = redeem(
+            &db.store,
+            &SetupRequest {
+                code: &link.secret,
+                organization: Some("Acme"),
+                name: "Asha Rao",
+                email: "asha@example.com",
+                password: "a long enough password",
+            },
+        )
+        .await?;
+        let (org, asha) = (made.org_id, made.principal_id);
+        made.tx.commit().await?;
+        let mut tx = db.store.organization(org).await?;
+        let origin = Origin {
+            client: Some("browser"),
+            address: Some("192.0.2.7"),
+        };
+        let opened = session::open(&mut tx, org, asha, Stage::Full, &origin).await?;
+        tx.commit().await?;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let addr = listener.local_addr()?;
+        let seen = Seen::default();
+        let log = Arc::clone(&seen);
+        tokio::spawn(async move {
+            while let Ok((tcp, _)) = listener.accept().await {
+                tokio::spawn(talk(tcp, Arc::clone(&log)));
+            }
+        });
+        let mut rules = Rules::default();
+        rules
+            .egress
+            .allow_private_hosts
+            .push("relay.corp".to_owned());
+        let sender = Sender::with_parts(
+            rules,
+            Arc::new(Names),
+            Arc::new(Local(addr)),
+            Trust::Public,
+            Duration::from_secs(5),
+        );
+        let api = AuthApi::new(db.store.clone(), "krishiv.example.com", "0.1.0")
+            .with_passkeys(Party::new("krishiv.example.com", CONSOLE, "Krishiv")?);
+        let api = match mailer {
+            Mailer::Limit(limit) => {
+                api.with_mailer(OrgMailer::new(sender, Some(Arc::new(Seals)), limit))
+            }
+            Mailer::NoRootKey => api.with_mailer(OrgMailer::new(sender, None, 50)),
+            Mailer::Absent => api,
+        };
+        let mut entries = people_routes::entries();
+        entries.extend(routes::entries());
+        entries.extend(org_mail_routes::entries());
+        let table = RouteTable::new(entries).map_err(|p| format!("the table is valid: {p:?}"))?;
+        let router = ApiRouter::<AuthApi>::new(table, Listener::Public)
+            .access(Arc::new(AdminOnly(asha)))
+            .authenticate(axum::middleware::from_fn_with_state(
+                api.clone(),
+                authenticate,
+            ));
+        let router = routes::mount(people_routes::mount(router)?)?;
+        let app = org_mail_routes::mount(router)?.finish(
+            api,
+            FrameConfig {
+                allowed_origins: vec![HeaderValue::from_static(CONSOLE)],
+                ..FrameConfig::default()
+            },
+        )?;
+        let session = opened.text.expose().to_owned();
+        Ok(Self {
+            db,
+            app,
+            org,
+            asha,
+            session,
+            seen,
+        })
+    }
+
+    /// One request; a `kses_` text is a console session, any other a bearer token.
+    async fn call_as(
+        &self,
+        credential: &str,
+        method: &str,
+        uri: &str,
+        if_match: Option<&str>,
+        body: Option<Value>,
+    ) -> Result<Answer, Box<dyn Error>> {
+        let mut request = Request::builder().method(method).uri(uri);
+        request = if credential.starts_with("kses_") {
+            request
+                .header(header::COOKIE, format!("{}={credential}", session::COOKIE))
+                .header(header::ORIGIN, CONSOLE)
+                .header(CSRF_HEADER, "1")
+        } else if credential.is_empty() {
+            request
+        } else {
+            request.header(header::AUTHORIZATION, format!("Bearer {credential}"))
+        };
+        if let Some(tag) = if_match {
+            request = request.header(header::IF_MATCH, tag);
+        }
+        let body = match body {
+            Some(v) => {
+                request = request.header(header::CONTENT_TYPE, "application/json");
+                Body::from(v.to_string())
+            }
+            None => Body::empty(),
+        };
+        let response = self.app.clone().oneshot(request.body(body)?).await?;
+        let status = response.status();
+        let etag = response
+            .headers()
+            .get(header::ETAG)
+            .map(|v| v.to_str().map(str::to_owned))
+            .transpose()?;
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await?;
+        let text = String::from_utf8(bytes.to_vec())?;
+        // Whatever a call answers, it holds neither the mail password nor the mail server's words.
+        assert!(!text.contains(PASSWORD) && !text.contains("secret words"));
+        let body = if text.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_str(&text)?
+        };
+        Ok(Answer { status, etag, body })
+    }
+
+    /// One request of Asha's console session.
+    async fn call(
+        &self,
+        method: &str,
+        uri: &str,
+        if_match: Option<&str>,
+        body: Option<Value>,
+    ) -> Result<Answer, Box<dyn Error>> {
+        self.call_as(&self.session, method, uri, if_match, body)
+            .await
+    }
+
+    async fn put(&self, version: u32, body: Value) -> Result<Answer, Box<dyn Error>> {
+        self.call("PUT", MAIL, Some(&format!("\"{version}\"")), Some(body))
+            .await
+    }
+
+    async fn invite(&self, name: &str, host: &str) -> Result<Answer, Box<dyn Error>> {
+        let body = json!({"name": name, "email": format!("{name}@{host}")});
+        self.call("POST", PEOPLE, None, Some(body)).await
+    }
+
+    fn seen(&self) -> Vec<String> {
+        self.seen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// How many emails the server took.
+    fn taken(&self) -> usize {
+        self.seen().iter().filter(|line| *line == ".").count()
+    }
+
+    /// The whole audit trail as text.
+    async fn audit(&self) -> Result<String, Box<dyn Error>> {
+        let mut tx = self.db.store.organization(self.org).await?;
+        let rows: Vec<String> =
+            sqlx::query_scalar("SELECT row_to_json(a)::text FROM org_audit_records a")
+                .fetch_all(&mut *tx)
+                .await?;
+        tx.rollback().await?;
+        Ok(rows.join("\n"))
+    }
+
+    async fn count_of(&self) -> Result<i32, Box<dyn Error>> {
+        let mut tx = self.db.store.organization(self.org).await?;
+        let n = sqlx::query_scalar("SELECT day_count FROM org_mail WHERE org_id = $1")
+            .bind(self.org)
+            .fetch_one(&mut *tx)
+            .await?;
+        tx.rollback().await?;
+        Ok(n)
+    }
+}
+
+/// A server that asks for no password, at the operator's named host.
+fn relay() -> Value {
+    json!({
+        "host": "relay.corp", "port": 25, "encryption": "none",
+        "from_address": "krishiv@example.com", "from_name": "Krishiv",
+    })
+}
+
+/// A server with a password.
+fn signed() -> Value {
+    json!({
+        "host": "relay.corp", "port": 587, "encryption": "starttls",
+        "username": "robot", "password": PASSWORD, "from_address": "krishiv@example.com",
+    })
+}
+
+/// `body` with `key` set to `value`, or without it for `null`.
+fn with(mut body: Value, key: &str, value: Value) -> Value {
+    if let Some(object) = body.as_object_mut() {
+        if value.is_null() {
+            object.remove(key);
+        } else {
+            object.insert(key.to_owned(), value);
+        }
+    }
+    body
+}
+
+/// The fields a `400` names.
+fn fields(answer: &Answer) -> Vec<&str> {
+    let found = answer.body.pointer("/error/details");
+    found
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|f| f.get("field").and_then(Value::as_str))
+        .collect()
+}
+
+fn email(answer: &Answer) -> Value {
+    answer
+        .body
+        .pointer("/invitation/email")
+        .or_else(|| answer.body.get("email"))
+        .cloned()
+        .unwrap_or_default()
+}
+
+#[tokio::test]
+async fn an_invitation_a_reinvite_and_a_reset_are_sent_with_their_link() -> TestResult {
+    let w = World::new(Mailer::Limit(50)).await?;
+    assert_eq!(w.put(0, relay()).await?.status, StatusCode::OK);
+    let added = w.invite("bo", "example.com").await?;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    assert_eq!(email(&added), json!({"outcome": "sent"}));
+    let person = added.body["person"]["id"].as_str().unwrap_or_default();
+    let again = w
+        .call("POST", &format!("{PEOPLE}/{person}:reinvite"), None, None)
+        .await?;
+    assert_eq!(email(&again), json!({"outcome": "sent"}), "{}", again.body);
+    let first = added.body["invitation"]["code"]
+        .as_str()
+        .unwrap_or_default();
+    let second = again.body["code"].as_str().unwrap_or_default();
+    assert!(first.starts_with("kinv_") && second.starts_with("kinv_"));
+
+    let seen = w.seen().join("\n").replace("=\n", "");
+    assert!(seen.contains("RCPT TO:<bo@example.com>"));
+    assert!(seen.contains("Subject: Join Acme on Krishiv"));
+    assert!(seen.contains("Asha Rao invites you to Acme"));
+    for code in [first, second] {
+        assert!(seen.contains(&format!("{CONSOLE}/invite/{code}")), "{seen}");
+    }
+    assert_eq!(w.taken(), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_email_that_is_not_sent_leaves_the_invitation_and_its_link() -> TestResult {
+    let w = World::new(Mailer::Limit(50)).await?;
+    w.put(0, relay()).await?;
+    let refused = w.invite("bo", "refused.example").await?;
+    assert_eq!(refused.status, StatusCode::CREATED);
+    assert_eq!(
+        email(&refused),
+        json!({"outcome": "failed", "reason": "recipient_refused", "smtp_code": 550})
+    );
+    // A server that offers no STARTTLS gets neither the password nor the link.
+    assert_eq!(w.put(1, signed()).await?.status, StatusCode::OK);
+    let clear = w.invite("cy", "example.com").await?;
+    assert_eq!(email(&clear), json!({"outcome": "failed", "reason": "tls"}));
+    for answer in [&refused, &clear] {
+        let code = answer.body["invitation"]["code"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(!w.seen().iter().any(|line| line.contains(code)));
+        let page = w
+            .call_as(
+                "",
+                "GET",
+                &format!("/api/v1/auth/invitations/{code}"),
+                None,
+                None,
+            )
+            .await?;
+        assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    }
+    assert_eq!(w.taken(), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn without_a_mail_server_an_invitation_works_as_before() -> TestResult {
+    for mailer in [Mailer::Limit(50), Mailer::NoRootKey, Mailer::Absent] {
+        let w = World::new(mailer).await?;
+        let added = w.invite("bo", "example.com").await?;
+        assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+        assert_eq!(email(&added), json!({"outcome": "not_configured"}));
+        assert_eq!(w.call("GET", MAIL, None, None).await?.status, 404);
+        let test = w.call("POST", TEST, None, None).await?.status;
+        assert!(test == 404 || matches!(mailer, Mailer::Absent) && test == 503);
+        assert!(w.seen().is_empty());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_password_is_stored_sealed_and_never_shown() -> TestResult {
+    let w = World::new(Mailer::Limit(50)).await?;
+    let set = w.put(0, signed()).await?;
+    assert_eq!(set.status, StatusCode::OK, "{}", set.body);
+    assert_eq!(set.etag.as_deref(), Some("\"1\""));
+    let read = w.call("GET", MAIL, None, None).await?;
+    assert_eq!(read.body, set.body);
+    assert_eq!(read.body["has_password"], json!(true));
+    assert!(read.body.get("password").is_none());
+    let audit = w.audit().await?;
+    assert!(audit.contains("org_mail.set") && audit.contains("robot"));
+    assert!(!audit.contains(PASSWORD));
+    let sealed: Vec<u8> = {
+        let mut tx = w.db.store.organization(w.org).await?;
+        let sealed = sqlx::query_scalar("SELECT password FROM org_mail")
+            .fetch_one(&mut *tx)
+            .await?;
+        tx.rollback().await?;
+        sealed
+    };
+    assert!(sealed.starts_with(format!("{}|relay.corp|587|robot|", w.org).as_bytes()));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stored_password_is_kept_only_for_its_own_server_and_user() -> TestResult {
+    let w = World::new(Mailer::Limit(50)).await?;
+    let kept = with(signed(), "password", Value::Null);
+    let none_yet = w.put(0, kept.clone()).await?;
+    assert_eq!(none_yet.status, StatusCode::BAD_REQUEST);
+    assert_eq!(fields(&none_yet), ["password"], "{}", none_yet.body);
+    w.put(0, signed()).await?;
+    // Another spelling of the same host, and another sender's name: the password stays.
+    let same = with(kept.clone(), "from_name", json!("Data"));
+    let same = with(same, "host", json!("Relay.Corp."));
+    let same = w.put(1, same).await?;
+    assert_eq!(same.status, StatusCode::OK, "{}", same.body);
+    assert_eq!(same.body["has_password"], json!(true));
+    for (key, value) in [
+        ("host", json!("mail.attacker.example")),
+        ("port", json!(465)),
+        ("username", json!("other")),
+    ] {
+        let moved = w.put(2, with(kept.clone(), key, value)).await?;
+        assert_eq!(moved.status, StatusCode::BAD_REQUEST, "{key}");
+        assert_eq!(fields(&moved), ["password"], "{key}: {}", moved.body);
+    }
+    let nameless = w.put(2, with(signed(), "username", Value::Null)).await?;
+    assert_eq!(fields(&nameless), ["username"], "{}", nameless.body);
+    assert_eq!(w.call("GET", MAIL, None, None).await?.body, same.body);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_server_that_is_not_accepted_names_its_field() -> TestResult {
+    let w = World::new(Mailer::Limit(50)).await?;
+    for (body, field) in [
+        (with(signed(), "port", json!(22)), "port"),
+        (with(signed(), "encryption", json!("none")), "encryption"),
+        (
+            with(relay(), "host", json!("mail.example.com")),
+            "encryption",
+        ),
+        (
+            with(relay(), "from_address", json!("a@b.c\r\nBcc: x@y.z")),
+            "from_address",
+        ),
+        (
+            with(relay(), "from_name", json!("A\r\nBcc: x@y.z")),
+            "from_name",
+        ),
+        (with(signed(), "host", json!("a b")), "host"),
+    ] {
+        let answer = w.put(0, body).await?;
+        assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{field}");
+        assert_eq!(fields(&answer), [field], "{}", answer.body);
+    }
+    assert_eq!(w.call("GET", MAIL, None, None).await?.status, 404);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_password_needs_a_root_key() -> TestResult {
+    let w = World::new(Mailer::NoRootKey).await?;
+    assert_eq!(w.put(0, signed()).await?.status, 503);
+    assert_eq!(w.put(0, relay()).await?.status, StatusCode::OK);
+    Ok(())
+}
+
+#[tokio::test]
+async fn versions_and_the_days_count_outlive_a_deleted_server() -> TestResult {
+    let w = World::new(Mailer::Limit(2)).await?;
+    assert_eq!(w.put(1, relay()).await?.status, 412);
+    assert_eq!(w.put(0, relay()).await?.status, 200);
+    assert_eq!(w.put(0, relay()).await?.status, 412);
+    w.invite("bo", "example.com").await?;
+    let delete = |tag| w.call("DELETE", MAIL, Some(tag), None);
+    assert_eq!(delete("\"0\"").await?.status, 412);
+    assert_eq!(delete("\"1\"").await?.status, 204);
+    assert_eq!(delete("\"2\"").await?.status, 404);
+    assert_eq!(w.call("GET", MAIL, None, None).await?.status, 404);
+    // The version of the deleted server does not set a new one.
+    assert_eq!(w.put(1, relay()).await?.status, 412);
+    assert_eq!(w.put(2, relay()).await?.etag.as_deref(), Some("\"3\""));
+
+    assert_eq!(w.count_of().await?, 1);
+    let second = w.invite("cy", "example.com").await?;
+    assert_eq!(email(&second), json!({"outcome": "sent"}));
+    let third = w.invite("di", "example.com").await?;
+    assert_eq!(third.status, StatusCode::CREATED);
+    assert_eq!(
+        email(&third),
+        json!({"outcome": "failed", "reason": "daily_limit"})
+    );
+    let test = w.call("POST", TEST, None, None).await?;
+    assert_eq!(test.body["reason"], json!("daily_limit"));
+    assert_eq!((w.taken(), w.count_of().await?), (2, 2));
+    // Another day starts at 0.
+    let mut tx = w.db.store.organization(w.org).await?;
+    sqlx::query("UPDATE org_mail SET count_day = count_day - 1")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let next = w.invite("ed", "example.com").await?;
+    assert_eq!(email(&next), json!({"outcome": "sent"}));
+    assert_eq!(w.count_of().await?, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_test_goes_to_the_admins_own_address() -> TestResult {
+    let w = World::new(Mailer::Limit(50)).await?;
+    w.put(0, relay()).await?;
+    let sent = w.call("POST", TEST, None, None).await?;
+    assert_eq!(sent.status, StatusCode::OK, "{}", sent.body);
+    assert_eq!(sent.body, json!({"outcome": "sent"}));
+    let to: Vec<_> = w
+        .seen()
+        .into_iter()
+        .filter(|l| l.starts_with("RCPT"))
+        .collect();
+    assert_eq!(to, ["RCPT TO:<asha@example.com>"]);
+    assert!(w.audit().await?.contains("org_mail.test"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_a_console_session_of_an_admin_changes_it() -> TestResult {
+    let w = World::new(Mailer::Limit(50)).await?;
+    w.put(0, relay()).await?;
+    let mut tx = w.db.store.organization(w.org).await?;
+    let made = token::create(
+        &mut tx,
+        w.org,
+        &NewRow {
+            kind: TokenKind::Personal,
+            principal_id: w.asha,
+            name: "script",
+            scope: TokenScope::Write,
+            expiry: Expiry::Longest,
+            workspaces: &[],
+        },
+    )
+    .await?
+    .map_err(|r| format!("the token is made: {r:?}"))?;
+    tx.commit().await?;
+    let token = made.text.expose();
+    for (method, uri, body) in [
+        ("PUT", MAIL, Some(relay())),
+        ("DELETE", MAIL, None),
+        ("POST", TEST, None),
+    ] {
+        let by_token = w
+            .call_as(token, method, uri, Some("\"1\""), body.clone())
+            .await?;
+        assert_eq!(by_token.status, 403, "{method}: {}", by_token.body);
+        let nobody = w.call_as("", method, uri, Some("\"1\""), body).await?;
+        assert_eq!(nobody.status, 401, "{method}");
+    }
+    assert_eq!(w.call_as("", "GET", MAIL, None, None).await?.status, 401);
+    assert_eq!(w.taken(), 0);
+    let read = w.call("GET", MAIL, None, None).await?;
+    assert_eq!(read.etag.as_deref(), Some("\"1\""));
+    Ok(())
+}

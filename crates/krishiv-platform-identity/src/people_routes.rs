@@ -21,6 +21,9 @@
 //! or a patch of no field, writes nothing and no record. A change that is allowed and then refused or fails leaves
 //! one record with the outcome `failed` (`krishiv_platform_api::audited::Attempt`); an unknown person leaves none.
 //!
+//! **The email.** Where the organization has a mail server, an add, a reinvite and a reset send their link to the
+//! person after the commit ([`crate::org_mail`]); the answer says what happened and always has the link.
+//!
 //! **The answers.** A person with its `ETag` (the version; `If-Match` on `PATCH`, `412` on another). An add is
 //! `201` with `Location` and the person with the invitation's code ([`AddedPerson`]); a reinvite `200` with the new
 //! code ([`OneUseCode`]). **Neither honours `Idempotency-Key`:** its answer holds a code shown once, which a stored
@@ -58,8 +61,9 @@ use crate::oidc_sign_in::bodiless;
 use crate::org::{
     self, AddedPerson, Deactivate, NewPerson, OneUseCode, OwnedObject, Person, PersonPatch,
 };
+use crate::org_mail;
 use crate::own::{
-    Context, ListQuery, Paging, asked_name, may_change, next_token, open, paging, session_required,
+    Context, ListQuery, Paging, asked_name, may_change, next_token, open, paging, session_only,
     signed,
 };
 use crate::people::{self, After};
@@ -415,9 +419,19 @@ async fn add(
         id: None,
         name: asked_name(&body.name),
     };
-    let (added, invitation) = context
+    let (added, mut invitation) = context
         .end(attempt, &org::PERSON_ADD, object, &[], made)
         .await?;
+    org_mail::send_code(
+        api.mailer(),
+        api.store(),
+        org_id,
+        added.id.as_uuid(),
+        context.signed.principal_id,
+        InvitationPurpose::Invite,
+        &mut invitation,
+    )
+    .await;
     let tag = tag(&added)?;
     let location = HeaderValue::from_str(&format!("/api/v1/org/people/{}", added.id))
         .map_err(|_| internal("the person's address is not a header value"))?;
@@ -431,15 +445,6 @@ async fn add(
         }),
     )
         .into_response())
-}
-
-/// A change that hands out a code which makes credentials: a console session with the right to change, never a
-/// token (`403 session_required`).
-fn session_only(signed: &Signed) -> Result<(), HttpError> {
-    if signed.session().is_none() {
-        return Err(session_required());
-    }
-    may_change(signed)
 }
 
 /// `PATCH /api/v1/org/people/{person}`: a rename.
@@ -525,9 +530,19 @@ async fn reinvite(
         id: Some(&person),
         name: None,
     };
-    let code = context
+    let mut code = context
         .end(attempt, &org::PERSON_REINVITE, object, &[], made)
         .await?;
+    org_mail::send_code(
+        api.mailer(),
+        api.store(),
+        org_id,
+        id,
+        context.signed.principal_id,
+        InvitationPurpose::Invite,
+        &mut code,
+    )
+    .await;
     Ok(ApiJson(code))
 }
 
@@ -654,7 +669,17 @@ async fn reset_sign_in(
         id: Some(&person),
         name: None,
     };
-    let code = context.end(attempt, entry, object, &[], made).await?;
+    let mut code = context.end(attempt, entry, object, &[], made).await?;
+    org_mail::send_code(
+        api.mailer(),
+        api.store(),
+        org_id,
+        id,
+        context.signed.principal_id,
+        InvitationPurpose::Reset,
+        &mut code,
+    )
+    .await;
     Ok(ApiJson(code))
 }
 

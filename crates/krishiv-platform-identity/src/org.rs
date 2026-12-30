@@ -251,6 +251,162 @@ pub struct OneUseCode {
     /// When it ends (RFC 3339), 7 days on.
     #[schema(format = DateTime)]
     pub expires_at: String,
+    /// What happened to the email with the link.
+    pub email: EmailResult,
+}
+
+/// What happened to an email.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EmailOutcome {
+    /// The mail server accepted it, which does not say that it arrived.
+    Sent,
+    /// It was not sent; `reason` says why.
+    Failed,
+    /// The organization has no mail server.
+    NotConfigured,
+}
+
+impl EmailOutcome {
+    /// The word of the API.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Sent => "sent",
+            Self::Failed => "failed",
+            Self::NotConfigured => "not_configured",
+        }
+    }
+}
+
+/// Why an email was not sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EmailReason {
+    /// The server's name has no address.
+    Unresolved,
+    /// The server's address is one that this install does not connect to.
+    AddressRefused,
+    /// No connection to the server, or it ended early.
+    Connect,
+    /// The server offers no TLS, or its certificate is not trusted or is for another name.
+    Tls,
+    /// The server did not accept the user name and password.
+    SignIn,
+    /// The server does not take mail from the from address.
+    SenderRefused,
+    /// The server does not take mail for the person's address.
+    RecipientRefused,
+    /// The server did not take the message.
+    MessageRefused,
+    /// No answer in time.
+    Timeout,
+    /// The organization's emails of the day are used up.
+    DailyLimit,
+    /// The stored settings are no longer accepted by the operator's configuration.
+    SettingsRefused,
+    /// The stored settings or the password cannot be read now.
+    SettingsUnreadable,
+    /// The server's reply is not one that a mail server gives.
+    Protocol,
+}
+
+/// The result of an email; it holds nothing the mail server said but its number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct EmailResult {
+    /// What happened.
+    pub outcome: EmailOutcome,
+    /// Why it was not sent; only with `failed`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub reason: Option<EmailReason>,
+    /// The number of the mail server's reply, when it refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub smtp_code: Option<u16>,
+}
+
+impl EmailResult {
+    /// The server accepted it.
+    #[must_use]
+    pub const fn sent() -> Self {
+        Self {
+            outcome: EmailOutcome::Sent,
+            reason: None,
+            smtp_code: None,
+        }
+    }
+
+    /// There is no mail server.
+    #[must_use]
+    pub const fn not_configured() -> Self {
+        Self {
+            outcome: EmailOutcome::NotConfigured,
+            reason: None,
+            smtp_code: None,
+        }
+    }
+
+    /// It was not sent, for `reason`.
+    #[must_use]
+    pub const fn failed(reason: EmailReason) -> Self {
+        Self {
+            outcome: EmailOutcome::Failed,
+            reason: Some(reason),
+            smtp_code: None,
+        }
+    }
+}
+
+/// `PUT /api/v1/org/mail`.
+#[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewMailServer {
+    /// The host name or IP address.
+    pub host: String,
+    /// The port: 25, 465, 587 or 2525.
+    pub port: u16,
+    /// How the connection is protected.
+    pub encryption: krishiv_platform_mail::Encryption,
+    /// The user name to sign in with; absent for a server that asks for none.
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub username: Option<String>,
+    /// The password. Absent with a user name: the stored one is kept, while host, port and user name stay the same.
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub password: Option<krishiv_platform_types::Secret>,
+    /// The address the emails come from.
+    pub from_address: String,
+    /// The name shown with it.
+    #[serde(default)]
+    pub from_name: String,
+}
+
+/// The organization's mail server; the password is never shown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct MailServer {
+    /// The host name or IP address.
+    pub host: String,
+    /// The port.
+    pub port: u16,
+    /// How the connection is protected.
+    pub encryption: krishiv_platform_mail::Encryption,
+    /// The user name to sign in with.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub username: Option<String>,
+    /// Whether a password is stored.
+    pub has_password: bool,
+    /// The address the emails come from.
+    pub from_address: String,
+    /// The name shown with it.
+    pub from_name: String,
+    /// The version, for `If-Match`.
+    pub version: i64,
+    /// When it was set (RFC 3339).
+    #[schema(format = DateTime)]
+    pub set_at: String,
 }
 
 /// The answer of an add: the person and the invitation's code.
@@ -1041,8 +1197,68 @@ entry!(
     versioned
 );
 
+entry!(
+    /// `GET /api/v1/org/mail`.
+    MAIL,
+    Get,
+    "/api/v1/org/mail",
+    Audit::ReadNotRecorded,
+    doc(
+        "get_org_mail",
+        "The organization's mail server, without its password; `404` when none is set.",
+        None,
+        &[Answer::json(200, "The mail server.", schema::<MailServer>)]
+    ),
+    versioned
+);
+entry!(
+    /// `PUT /api/v1/org/mail`.
+    MAIL_PUT,
+    Put,
+    "/api/v1/org/mail",
+    Audit::Action("org_mail.set"),
+    doc(
+        "set_org_mail",
+        "Sets the organization's mail server, which sends invitation and reset emails; a console session only.",
+        Some(schema::<NewMailServer>),
+        &[Answer::json(200, "The mail server.", schema::<MailServer>)]
+    ),
+    versioned
+);
+entry!(
+    /// `DELETE /api/v1/org/mail`.
+    MAIL_DELETE,
+    Delete,
+    "/api/v1/org/mail",
+    Audit::Action("org_mail.delete"),
+    doc(
+        "delete_org_mail",
+        "Removes the organization's mail server and its password; invitations are links again. A console session only.",
+        None,
+        DELETED
+    ),
+    versioned
+);
+entry!(
+    /// `POST /api/v1/org/mail:test`.
+    MAIL_TEST,
+    Post,
+    "/api/v1/org/mail:test",
+    Audit::Action("org_mail.test"),
+    doc(
+        "test_org_mail",
+        "Sends a test email to the caller's own address; a console session only.",
+        None,
+        &[Answer::json(
+            200,
+            "What happened to the email.",
+            schema::<EmailResult>
+        )]
+    )
+);
+
 /// The organization admin's entries.
-pub(crate) fn entries() -> [&'static RouteEntry; 41] {
+pub(crate) fn entries() -> [&'static RouteEntry; 45] {
     [
         &OVERVIEW,
         &PEOPLE,
@@ -1085,5 +1301,9 @@ pub(crate) fn entries() -> [&'static RouteEntry; 41] {
         &OIDC_PROVIDER_TEST,
         &SETTING,
         &SETTING_PUT,
+        &MAIL,
+        &MAIL_PUT,
+        &MAIL_DELETE,
+        &MAIL_TEST,
     ]
 }

@@ -694,6 +694,10 @@ LANGUAGE sql IMMUTABLE AS $fn$
         ('org_quotas', 'org_id', 'organization',
          'INSERT INTO org_quotas (org_id, id, quota, limit_value, unit) VALUES ({org}, gen_random_uuid(), ''other'', 1, ''vcpus'')',
          'version = 2', false, NULL, false, NULL),
+        -- One row for the organization, which the fixture already holds.
+        ('org_mail', 'org_id', 'organization',
+         'INSERT INTO org_mail (org_id) VALUES ({org}) ON CONFLICT (org_id) DO UPDATE SET version = org_mail.version + 1',
+         'day_count = 1', false, NULL, false, NULL),
         ('org_settings', 'org_id', 'organization',
          'INSERT INTO org_settings (org_id, key, value) VALUES ({org}, ''other'', ''x'')',
          'value = ''renamed''', false, NULL, false, NULL),
@@ -1408,6 +1412,8 @@ BEGIN
     FROM unnest(ARRAY['a', 'b']) AS o;
     INSERT INTO org_quotas (org_id, id, quota, limit_value, unit)
     SELECT tap_tests.id(o), gen_random_uuid(), 'compute_vcpus', 8, 'vcpus' FROM unnest(ARRAY['a', 'b']) AS o;
+    INSERT INTO org_mail (org_id, host, port, encryption, from_address, from_name)
+    SELECT tap_tests.id(o), 'mail.example', 25, 'none', 'a@example.com', '' FROM unnest(ARRAY['a', 'b']) AS o;
     INSERT INTO org_settings (org_id, key, value)
     SELECT tap_tests.id(o), 'sign_in.methods', 'password_and_second_step' FROM unnest(ARRAY['a', 'b']) AS o;
     -- The agents module: per organization an agent `ga`, `gb` with a credential and a suspension, per workspace its

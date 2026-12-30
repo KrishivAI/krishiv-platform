@@ -27,9 +27,11 @@ use crate::logging::{is_punct, line_of, past_item};
 
 /// Names that open a connection or look up a host wherever they are used.
 const NAMES: &[&str] = &[
+    "AsyncSmtpTransport",
     "HttpConnector",
     "HttpsConnector",
     "PgPoolOptions",
+    "SmtpTransport",
     "SystemResolver",
     "TcpDial",
     "TcpSocket",
@@ -113,6 +115,10 @@ const OPENERS: &[(&str, To)] = &[
     (
         "crates/krishiv-platform-identity/src/oidc_client.rs",
         To::Row("Identity provider"),
+    ),
+    (
+        "crates/krishiv-platform-mail/src/send.rs",
+        To::Row("An organization's mail server"),
     ),
     (
         "crates/krishiv-platform-outbound/src/client.rs",

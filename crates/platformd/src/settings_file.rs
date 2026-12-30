@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! `platformd.toml`: the admin's settings that are not addresses, paths or secrets (those are variables). Read once,
-//! at start. Its sections are `[admission]`, `[backup]`, `[jobs]` and `[limits]`.
+//! at start. Its sections are `[admission]`, `[backup]`, `[jobs]`, `[limits]` and `[mail]`.
 
 use krishiv_platform_api::limits::RequestLimits;
 use krishiv_platform_computes::admission::{Admission, OutOfRange};
@@ -26,6 +26,43 @@ pub struct Settings {
     pub jobs: JobSettings,
     /// How fast one principal and one organization may call the API; off unless it is turned on.
     pub limits: RequestLimits,
+    /// The emails of the organizations.
+    pub mail: MailSettings,
+}
+
+/// `[mail]`: the emails of the organizations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct MailSettings {
+    /// The most emails one organization sends in a day (UTC); 0 sends none.
+    pub daily_limit: u32,
+}
+
+impl Default for MailSettings {
+    fn default() -> Self {
+        Self {
+            daily_limit: krishiv_platform_identity::org_mail::DAILY_LIMIT,
+        }
+    }
+}
+
+impl MailSettings {
+    /// Checks every value's range.
+    ///
+    /// # Errors
+    /// The first value out of its range.
+    pub fn check(&self) -> Result<(), OutOfRange> {
+        let max = 100_000;
+        if self.daily_limit <= max {
+            return Ok(());
+        }
+        Err(OutOfRange {
+            key: "daily_limit",
+            value: self.daily_limit,
+            min: 0,
+            max,
+        })
+    }
 }
 
 /// `[jobs]`: what is kept of the jobs' runs.
@@ -95,6 +132,10 @@ impl Settings {
             .jobs
             .check()
             .map_err(|e| wrong(format!("[jobs] {e}")))?;
+        settings
+            .mail
+            .check()
+            .map_err(|e| wrong(format!("[mail] {e}")))?;
         Ok(settings)
     }
 }
@@ -156,6 +197,13 @@ mod tests {
     }
 
     #[test]
+    fn the_mail_section_is_read() -> TestResult {
+        assert_eq!(read("[mail]\n")??.mail.daily_limit, 50);
+        assert_eq!(read("[mail]\ndaily_limit = 0\n")??.mail.daily_limit, 0);
+        Ok(())
+    }
+
+    #[test]
     fn a_file_that_is_wrong_stops_the_start_and_says_where() -> TestResult {
         for (text, part) in [
             ("[admissions]\nqueue_max = 8", "admissions"),
@@ -173,6 +221,10 @@ mod tests {
             (
                 "[jobs]\nlog_retention_days = 3651",
                 "[jobs] log_retention_days is 3651",
+            ),
+            (
+                "[mail]\ndaily_limit = 100001",
+                "[mail] daily_limit is 100001",
             ),
             ("[admission", "TOML parse error"),
             ("[backup]\nkeep = 3", "keep"),

@@ -1023,6 +1023,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/org/mail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The organization's mail server, without its password; `404` when none is set. */
+        get: operations["get_org_mail"];
+        /** Sets the organization's mail server, which sends invitation and reset emails; a console session only. */
+        put: operations["set_org_mail"];
+        post?: never;
+        /** Removes the organization's mail server and its password; invitations are links again. A console session only. */
+        delete: operations["delete_org_mail"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/mail:test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sends a test email to the caller's own address; a console session only. */
+        post: operations["test_org_mail"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/org/oidc-providers": {
         parameters: {
             query?: never;
@@ -9012,6 +9048,24 @@ export interface components {
              */
             idle_timeout?: number | null;
         };
+        /** @description What happened to an email. */
+        EmailOutcome: ("sent" | "failed" | "not_configured") | string;
+        /** @description Why an email was not sent. */
+        EmailReason: ("unresolved" | "address_refused" | "connect" | "tls" | "sign_in" | "sender_refused" | "recipient_refused" | "message_refused" | "timeout" | "daily_limit" | "settings_refused" | "settings_unreadable" | "protocol") | string;
+        /** @description The result of an email; it holds nothing the mail server said but its number. */
+        EmailResult: {
+            /** @description What happened. */
+            outcome: components["schemas"]["EmailOutcome"];
+            /** @description Why it was not sent; only with `failed`. */
+            reason?: components["schemas"]["EmailReason"];
+            /**
+             * Format: int32
+             * @description The number of the mail server's reply, when it refused.
+             */
+            smtp_code?: number;
+        };
+        /** @description How the connection is protected. */
+        Encryption: ("tls" | "starttls" | "none") | string;
         /** @description `endpoints`: where a client connects. */
         Endpoints: {
             /** @description Flight SQL's `host:port` (or the router's `-f` host name), or null. */
@@ -10211,6 +10265,36 @@ export interface components {
             /** @description Its kind. */
             kind: components["schemas"]["SecurableKind"];
         };
+        /** @description The organization's mail server; the password is never shown. */
+        MailServer: {
+            /** @description How the connection is protected. */
+            encryption: components["schemas"]["Encryption"];
+            /** @description The address the emails come from. */
+            from_address: string;
+            /** @description The name shown with it. */
+            from_name: string;
+            /** @description Whether a password is stored. */
+            has_password: boolean;
+            /** @description The host name or IP address. */
+            host: string;
+            /**
+             * Format: int32
+             * @description The port.
+             */
+            port: number;
+            /**
+             * Format: date-time
+             * @description When it was set (RFC 3339).
+             */
+            set_at: string;
+            /** @description The user name to sign in with. */
+            username?: string;
+            /**
+             * Format: int64
+             * @description The version, for `If-Match`.
+             */
+            version: number;
+        };
         /** @description `GET` and `PUT` answer of `/maintenance` and `/tables/{id}/maintenance`: the settings as they apply. */
         Maintenance: {
             /**
@@ -10553,6 +10637,29 @@ export interface components {
             expires_at?: string | null;
             /** @description The value. */
             value: components["schemas"]["FlagValue"];
+        };
+        /** @description `PUT /api/v1/org/mail`. */
+        NewMailServer: {
+            /**
+             * @description How the connection is protected.
+             * @enum {string}
+             */
+            encryption: "tls" | "starttls" | "none";
+            /** @description The address the emails come from. */
+            from_address: string;
+            /** @description The name shown with it. */
+            from_name?: string;
+            /** @description The host name or IP address. */
+            host: string;
+            /** @description The password. Absent with a user name: the stored one is kept, while host, port and user name stay the same. */
+            password?: components["schemas"]["Secret"];
+            /**
+             * Format: int32
+             * @description The port: 25, 465, 587 or 2525.
+             */
+            port: number;
+            /** @description The user name to sign in with; absent for a server that asks for none. */
+            username?: string;
         };
         /** @description The body that adds a member. */
         NewMember: {
@@ -11078,6 +11185,8 @@ export interface components {
         OneUseCode: {
             /** @description The code, shown once. */
             code: components["schemas"]["Secret"];
+            /** @description What happened to the email with the link. */
+            email: components["schemas"]["EmailResult"];
             /**
              * Format: date-time
              * @description When it ends (RFC 3339), 7 days on.
@@ -17509,6 +17618,159 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_org_mail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The mail server. */
+            200: {
+                headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailServer"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    set_org_mail: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+                "If-Match"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewMailServer"];
+            };
+        };
+        responses: {
+            /** @description The mail server. */
+            200: {
+                headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailServer"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    delete_org_mail: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+                "If-Match"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    test_org_mail: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What happened to the email. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailResult"];
+                };
             };
             /** @description An error: `code` is what a program branches on. */
             default: {

@@ -87,6 +87,7 @@ pub fn wall_ports(
         // It opens no listener: it only says where backups are written.
         backup: _,
         jobs: _,
+        mail: _,
     } = config;
     let listeners = [
         ("public", Some(public)),
@@ -140,7 +141,7 @@ mod tests {
 
     use super::*;
     use crate::programs_tls::ProgramsTlsConfig;
-    use crate::settings_file::JobSettings;
+    use crate::settings_file::{JobSettings, MailSettings};
 
     fn config(public: &str, ops: &str, compute_internal: Option<&str>) -> ServeConfig {
         let database = || {
@@ -169,6 +170,7 @@ mod tests {
             sandboxes: None,
             computes: None,
             jobs: JobSettings::default(),
+            mail: MailSettings::default(),
             storage_root: None,
             samples_dir: None,
             egress: Egress::default(),

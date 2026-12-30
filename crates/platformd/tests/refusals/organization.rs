@@ -27,12 +27,14 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("deactivate_person", [403, 403, 403, 200]),
     ("deactivate_service_principal", [403, 403, 403, 200]),
     ("delete_oidc_provider", [403, 403, 403, 412]),
+    ("delete_org_mail", [403, 403, 403, 412]),
     ("delete_service_principal", [403, 403, 403, 412]),
     ("delete_service_token", [403, 403, 403, 204]),
     ("delete_team", [403, 403, 403, 412]),
     ("delete_trust_rule", [403, 403, 403, 204]),
     ("delete_workspace", [403, 403, 403, 412]),
     ("get_oidc_provider", [403, 403, 403, 200]),
+    ("get_org_mail", [403, 403, 403, 200]),
     ("get_org_overview", [403, 403, 403, 200]),
     ("get_org_setting", [403, 403, 403, 200]),
     ("get_organization", [200, 200, 200, 200]),
@@ -61,11 +63,13 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("restore_workspace", [403, 403, 403, 409]),
     ("retry_workspace", [403, 403, 403, 409]),
     ("revoke_person_sessions", [403, 403, 403, 204]),
+    ("set_org_mail", [403, 403, 403, 412]),
     ("set_org_setting", [403, 403, 403, 412]),
     ("set_organization_quotas", [403, 403, 403, 412]),
     ("set_workspace_quota", [403, 403, 404, 412]),
     ("set_workspace_setting", [403, 403, 404, 412]),
     ("test_oidc_provider", [403, 403, 403, 200]),
+    ("test_org_mail", [403, 403, 403, 200]),
     ("update_oidc_provider", [403, 403, 403, 412]),
     ("update_organization", [403, 403, 403, 412]),
     ("update_person", [403, 403, 403, 412]),
@@ -161,6 +165,13 @@ pub(crate) async fn fill(w: &mut World, boss: &str) -> TestResult {
     .await?;
     w.name("team", &team);
     let _: TeamId = team.parse()?;
+    // Nothing answers at a name under `.invalid`, so the test email is not sent.
+    w.plant(
+        "INSERT INTO org_mail (org_id, host, port, encryption, from_address, from_name) \
+         SELECT $1, 'mail.invalid', 587, 'starttls', 'krishiv@example.com', '' \
+         WHERE $2::uuid IS NOT NULL AND $3::uuid IS NOT NULL RETURNING org_id",
+    )
+    .await?;
     w.name("get_org_setting.key", "session.idle_minutes");
     w.name("set_org_setting.key", "session.idle_minutes");
     Ok(())
@@ -170,6 +181,10 @@ pub(crate) async fn fill(w: &mut World, boss: &str) -> TestResult {
 fn body(w: &World, operation: &str) -> Option<Value> {
     Some(match operation {
         "set_workspace_setting" => json!({"value": 1000}),
+        "set_org_mail" => json!({
+            "host": "mail.example.com", "port": 587, "encryption": "starttls",
+            "from_address": "krishiv@example.com",
+        }),
         "set_org_setting" => json!({"value": 60}),
         "add_person" => json!({"name": "New", "email": "new@example.com"}),
         "create_oidc_provider" => json!({

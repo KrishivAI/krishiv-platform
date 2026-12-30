@@ -28,7 +28,7 @@ use crate::programs_tls::ProgramsTlsConfig;
 use crate::root_key::RootKeyFiles;
 use crate::sandbox_loop::SandboxSettings;
 use crate::sandbox_wall;
-use crate::settings_file::{JobSettings, Settings};
+use crate::settings_file::{JobSettings, MailSettings, Settings};
 
 /// The file holding the application role's database URL.
 pub const APP_URL_FILE: &str = "KRISHIV_DATABASE_APP_URL_FILE";
@@ -197,6 +197,8 @@ pub struct ServeConfig {
     pub limits: RequestLimits,
     /// `[jobs]` of the same file.
     pub jobs: JobSettings,
+    /// `[mail]` of the same file.
+    pub mail: MailSettings,
     /// The address policy of the OIDC client's requests ([`Egress::from_vars`]: the cell's ranges, the named
     /// private hosts); empty: globally routable addresses only.
     pub egress: Egress,
@@ -228,6 +230,7 @@ impl fmt::Debug for ServeConfig {
             .field("backup", &self.backup)
             .field("limits", &self.limits)
             .field("jobs", &self.jobs)
+            .field("mail", &self.mail)
             .finish_non_exhaustive()
     }
 }
@@ -322,6 +325,7 @@ impl ServeConfig {
             backup: settings.backup,
             limits: settings.limits,
             jobs: settings.jobs,
+            mail: settings.mail,
             egress: Egress::from_vars(&var).map_err(|e| ServeError::Config(e.to_string()))?,
             oidc_secrets: EnvOrFile::from_vars(&var),
         };

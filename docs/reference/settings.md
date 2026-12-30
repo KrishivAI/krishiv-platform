@@ -117,14 +117,14 @@ ready for use: [Kubernetes](../operations/kubernetes.md) says what is missing.
 |---|---|
 | `KRISHIV_PLATFORM_OIDC_SECRET_<org>_<NAME>` | The client secret that `env:NAME` refers to. `<org>` is the organization's id as 32 upper-case hex digits, without hyphens |
 | `KRISHIV_PLATFORM_OIDC_SECRETS_DIR` | The directory with the client secrets that `file:NAME` refers to, at `<organization id>/<NAME>`. It must exist when this is set |
-| `KRISHIV_EGRESS_PRIVATE_HOSTS` | Host names, separated by commas, that may be at a private address: a provider on your company network. Its certificate must still come from a public authority |
+| `KRISHIV_EGRESS_PRIVATE_HOSTS` | Host names, separated by commas, that may be at a private address: an identity provider or a mail server on your company network. Its certificate must still come from a public authority |
 | `KRISHIV_EGRESS_CELL_RANGES` | CIDR ranges, separated by commas, that `platformd` refuses to call for every host. Set it to the networks Krishiv itself runs on |
 
 [Single sign-on](identity/index.md#single-sign-on) explains when you need them.
 
 ## The settings file
 
-`KRISHIV_PLATFORMD_CONFIG` is the path of `platformd.toml`. Its sections `[admission]`, `[jobs]` and `[limits]` are
+`KRISHIV_PLATFORMD_CONFIG` is the path of `platformd.toml`. Its sections `[admission]`, `[jobs]`, `[limits]` and `[mail]` are
 described in [What an install starts](install.md#computes).
 
 ## Development

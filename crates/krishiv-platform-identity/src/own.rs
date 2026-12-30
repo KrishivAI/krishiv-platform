@@ -322,6 +322,15 @@ impl Context {
     }
 }
 
+/// A change that hands out a code which makes credentials: a console session with the right to change, never a
+/// token (`403 session_required`).
+pub(crate) fn session_only(signed: &Signed) -> Result<(), HttpError> {
+    if signed.session().is_none() {
+        return Err(session_required());
+    }
+    may_change(signed)
+}
+
 /// The [`Signed`] of a route that needs a principal: the access check ran, so the layer found one.
 pub(crate) fn signed(signed: Option<Extension<Signed>>) -> Result<Signed, HttpError> {
     signed.map(|Extension(s)| s).ok_or_else(|| {
