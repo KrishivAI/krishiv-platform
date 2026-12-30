@@ -1,0 +1,129 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Copyright 2026 Krishiv AI -->
+<!-- "Schedule the query": makes a job of one SQL task from the text as it is now, with one schedule. The parts are the
+     job form's own, so a schedule is said and checked the same way in both. Loaded when it is first opened. -->
+<script lang="ts">
+  import "#lib/jobs/jobs.css";
+  import { createMutation, useQueryClient } from "@tanstack/svelte-query";
+  import { api, ApiError, body } from "#lib/api/client.ts";
+  import * as m from "#lib/i18n/gen/sql-save.ts";
+  import ComputeSelect from "#lib/jobs/ComputeSelect.svelte";
+  import { check, definitionOf, emptyJobForm, emptyTrigger, serverProblems, type Problems } from "#lib/jobs/form.ts";
+  import { jobKeys } from "#lib/jobs/keys.ts";
+  import ScheduleFields from "#lib/jobs/ScheduleFields.svelte";
+  import Field from "#lib/ui/Field.svelte";
+  import FormDialog from "#lib/ui/FormDialog.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
+  import { zoneChoices, zoneName } from "#lib/zones.ts";
+
+  let {
+    ws,
+    sql,
+    name,
+    onclose,
+    onscheduled,
+  }: {
+    ws: string;
+    sql: string;
+    /** What the job's name starts with. */
+    name: string;
+    onclose: () => void;
+    onscheduled: (job: { id: string; name: string; expression: string }) => void;
+  } = $props();
+
+  const AT = "/definition/triggers/0";
+  const id = $props.id();
+  const client = useQueryClient();
+  const here = zoneName(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
+  const zones = zoneChoices(Intl.supportedValuesOf("timeZone"), [here]);
+
+  const form = emptyJobForm();
+  form.triggers = [{ ...emptyTrigger(here), expression: "30 6 * * 1-5" }];
+  // svelte-ignore state_referenced_locally
+  form.name = name;
+  // svelte-ignore state_referenced_locally
+  if (form.tasks[0]) form.tasks[0].statements = [sql];
+  const values = $state(form);
+  let tried = $state(false);
+
+  const create = createMutation(() => ({
+    mutationFn: async () =>
+      body(
+        await api.POST("/api/v1/w/{ws}/jobs", {
+          params: { path: { ws } },
+          body: { name: values.name.trim(), definition: definitionOf(values) },
+        }),
+      ),
+    onSuccess: (job: { id: string; name: string }) => {
+      void client.invalidateQueries({ queryKey: jobKeys.jobs(ws) });
+      onscheduled({ id: job.id, name: job.name, expression: values.triggers[0]?.expression ?? "" });
+    },
+  }));
+
+  const error = $derived(create.error instanceof ApiError ? create.error : undefined);
+  const server = $derived<Problems>(
+    error?.code === "KRISHIV_JOB_NAME_TAKEN"
+      ? { "/name": m.jobNameTaken() }
+      : error?.status === 400
+        ? serverProblems(error.body?.details)
+        : {},
+  );
+  const problems = $derived<Problems>({ ...(tried ? check(values) : {}), ...server });
+  const SHOWN = new Set(["/name", "/definition/compute", `${AT}/expression`, `${AT}/time_zone`]);
+  /** What no field here can show. */
+  const refused = $derived.by(() => {
+    if (problems["/definition/tasks/0/statements"] && sql.trim() === "") return m.emptyText();
+    const other = Object.entries(problems).find(([at]) => !SHOWN.has(at));
+    if (other) return other[1];
+    if (!create.isError || Object.keys(server).length > 0) return "";
+    return error?.status === 403 ? m.scheduleRefused() : (error?.body?.message ?? m.scheduleFailed());
+  });
+
+  function submit() {
+    tried = true;
+    if (Object.keys(check(values)).length === 0) create.mutate();
+  }
+</script>
+
+<FormDialog
+  open
+  wide
+  title={m.scheduleTitle()}
+  action={create.isPending ? m.scheduling() : m.schedule()}
+  busy={create.isPending}
+  onsubmit={submit}
+  {onclose}
+  notice={refused ? notice : undefined}
+>
+  <Field label={m.name()} error={problems["/name"]}>
+    {#snippet control(at)}
+      <input class="k-input" {...at} bind:value={values.name} autocomplete="off" spellcheck="false" />
+    {/snippet}
+  </Field>
+  {#if values.triggers[0]}
+    <ScheduleFields
+      {ws}
+      id="{id}-when"
+      trigger={values.triggers[0]}
+      {zones}
+      problem={problems[`${AT}/expression`]}
+      zoneProblem={problems[`${AT}/time_zone`]}
+      overlaps={false}
+      onchange={(change) => Object.assign(values.triggers[0] ?? {}, change)}
+    />
+  {/if}
+  <ComputeSelect
+    {ws}
+    id="{id}-compute"
+    value={values.compute}
+    problem={problems["/definition/compute"]}
+    onchange={(compute) => (values.compute = compute)}
+  />
+</FormDialog>
+
+{#snippet notice()}
+  <div class="k-callout k-callout--warn" role="alert">
+    <Icon name="warn" />
+    <p>{refused}</p>
+  </div>
+{/snippet}
