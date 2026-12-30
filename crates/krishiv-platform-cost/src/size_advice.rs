@@ -548,6 +548,7 @@ async fn computes(tx: &mut TenantTx, window: &Window) -> Result<Vec<Compute>, St
          LEFT JOIN LATERAL (SELECT from_value, to_value, reason FROM compute_auto_decisions \
                WHERE org_id = c.org_id AND workspace_id = c.workspace_id AND compute_id = c.id \
                  AND knob = 'concurrency' AND decided_at >= timestamptz 'epoch' + $3 * interval '1 microsecond' \
+                 AND decided_at < timestamptz 'epoch' + $4 * interval '1 microsecond' \
                ORDER BY decided_at DESC, id DESC LIMIT 1) a \
              ON a.to_value < a.from_value AND a.reason IN ('spill', 'oom') AND c.mode = 'auto' \
          WHERE c.org_id = current_setting('krishiv.org_id')::uuid \
@@ -654,7 +655,7 @@ async fn facts(tx: &mut TenantTx, window: &Window) -> Result<HashMap<Uuid, Facts
 }
 
 /// The largest load on a member of each of `computes`. A compute is left out when a query of the window still runs, or
-/// ended after the window without figures or short of memory.
+/// ended after the window without figures, short of memory or after a wait for a slot.
 async fn loads(
     tx: &mut TenantTx,
     window: &Window,
@@ -679,7 +680,9 @@ async fn loads(
                 {USAGE} AND {MEASURED} AS measured, \
                 ended_at >= timestamptz 'epoch' + $2 * interval '1 microsecond' \
                     AND (reported_by <> 'platform' OR error_class IS NOT DISTINCT FROM $4 \
-                         OR coalesce(spill_bytes, 0) > 0 OR NOT ({USAGE} AND {MEASURED})) AS unfit \
+                         OR coalesce(spill_bytes, 0) > 0 OR NOT ({USAGE} AND {MEASURED}) \
+                         OR coalesce(queued_ns >= $5, started_at - submitted_at \
+                             >= $5 / 1000 * interval '1 microsecond', false)) AS unfit \
          FROM query_history \
          WHERE org_id = current_setting('krishiv.org_id')::uuid \
            AND workspace_id = current_setting('krishiv.workspace_id')::uuid AND compute_id = ANY($3) \
@@ -693,6 +696,7 @@ async fn loads(
         .bind(window.to_us)
         .bind(&ids)
         .bind(OOM_CLASS)
+        .bind(WAITED_NS)
         .fetch(&mut **tx);
     let mut loads = HashMap::new();
     let mut held = Held::default();

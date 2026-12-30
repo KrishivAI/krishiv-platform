@@ -370,6 +370,15 @@ async fn the_answer_has_the_figures_and_what_it_saves_or_costs() -> TestResult {
         full,
     )
     .await?;
+    // Decided at the end of the window, so not in it.
+    f.change(
+        "INSERT INTO compute_auto_decisions (org_id, workspace_id, id, compute_id, decided_at, knob, from_value, \
+         to_value, reason) VALUES ($1, $2, gen_random_uuid(), $3, \
+                                   (date_trunc('day', now() AT TIME ZONE 'UTC') + interval '6 days') AT TIME ZONE 'UTC', \
+                                   'concurrency', 4, 2, 'spill')",
+        full,
+    )
+    .await?;
     f.change(
         "UPDATE computes SET mode = 'auto' WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
         full,
@@ -558,6 +567,15 @@ async fn there_is_no_advice_when_the_figures_do_not_tell_it() -> TestResult {
                 days: (13, 13),
                 seconds: 50_000,
                 spill: 1,
+                ..ONE
+            },
+        ),
+        (
+            "a wait at the end",
+            Queries {
+                days: (13, 13),
+                seconds: 50_000,
+                queued_seconds: 1,
                 ..ONE
             },
         ),
