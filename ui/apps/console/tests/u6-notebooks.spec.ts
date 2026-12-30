@@ -9,6 +9,6 @@ pageGates([
     path: "/w/acme/notebooks/fil_01jf0nbdaily",
     ready: "late devices",
     longReady: "late devices",
-    controls: ACCESS_REQUESTS_SERVED ? 36 : 35,
+    controls: ACCESS_REQUESTS_SERVED ? 30 : 29,
   },
 ]);

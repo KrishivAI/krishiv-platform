@@ -179,6 +179,8 @@ pub enum Origin {
     /// The counting query of a pipeline's checks, which `platformd` runs itself as the pipeline's owner. It only
     /// reads and ends as a lineage analysis does.
     Check,
+    /// An alert's evaluation, as the alert's run-as principal. It only reads, and no route of a person reads it.
+    Alert,
 }
 
 impl Origin {
@@ -189,12 +191,13 @@ impl Origin {
             Self::Load => "load",
             Self::Lineage => "lineage",
             Self::Check => "check",
+            Self::Alert => "alert",
         }
     }
 
     fn jti(&self) -> Option<&str> {
         match self {
-            Self::Console | Self::Load | Self::Lineage | Self::Check => None,
+            Self::Console | Self::Load | Self::Lineage | Self::Check | Self::Alert => None,
             Self::Mcp { jti } => Some(jti),
         }
     }
@@ -206,6 +209,7 @@ impl Origin {
             ("load", None) => Ok(Self::Load),
             ("lineage", None) => Ok(Self::Lineage),
             ("check", None) => Ok(Self::Check),
+            ("alert", None) => Ok(Self::Alert),
             (w, _) => Err(StoreError::Refused(format!(
                 "console_statements: origin {w:?} with that jti"
             ))),
@@ -588,37 +592,11 @@ pub async fn insert(
     owner: &Owner,
     s: &NewStatement,
 ) -> Result<Inserted, StatementError> {
-    let expires = later(s.created_at, RESULT_LIFE)?;
     let mut tx = store.workspace(owner.org_id, owner.workspace_id).await?;
     if matches!(s.origin, Origin::Mcp { .. }) && mcp_full(&mut tx, owner).await? {
         return Err(StatementError::TooManyAtOnce);
     }
-    let done = sqlx::query!(
-        "INSERT INTO console_statements (org_id, workspace_id, id, owner_principal, origin, jti, compute_id, \
-                                         session_id, operation_id, idempotency_key, request_hash, created_at, \
-                                         updated_at, expires_at, query_tag, writes) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, to_timestamp($12::bigint / 1000000.0), \
-                 to_timestamp($12::bigint / 1000000.0), to_timestamp($13::bigint / 1000000.0), $14, $15) \
-         ON CONFLICT (org_id, workspace_id, owner_principal, origin, coalesce(jti, ''), idempotency_key) DO NOTHING",
-        owner.org_id,
-        owner.workspace_id,
-        s.id,
-        owner.principal,
-        s.origin.word(),
-        s.origin.jti(),
-        s.compute_id,
-        s.session_id,
-        s.operation_id,
-        s.idempotency_key,
-        &s.request_hash[..],
-        s.created_at.as_microsecond(),
-        expires.as_microsecond(),
-        s.query_tag.as_deref(),
-        s.may_write,
-    )
-    .execute(&mut *tx)
-    .await?;
-    if done.rows_affected() == 1 {
+    if insert_in(&mut tx, owner, s).await? {
         tx.commit().await?;
         return Ok(Inserted::New);
     }
@@ -651,6 +629,45 @@ pub async fn insert(
         return Err(StatementError::KeyMismatch);
     }
     Ok(Inserted::Repeat(Box::new(raw.statement()?)))
+}
+
+/// Writes a statement `pending` in the caller's transaction. `false`: the key has a row, and nothing is written. The
+/// limit of the MCP route is [`insert`]'s.
+///
+/// # Errors
+/// The database (a compute not in the workspace is refused by its key).
+pub(crate) async fn insert_in(
+    tx: &mut TenantTx,
+    owner: &Owner,
+    s: &NewStatement,
+) -> Result<bool, StoreError> {
+    let expires = later(s.created_at, RESULT_LIFE)?;
+    let done = sqlx::query!(
+        "INSERT INTO console_statements (org_id, workspace_id, id, owner_principal, origin, jti, compute_id, \
+                                         session_id, operation_id, idempotency_key, request_hash, created_at, \
+                                         updated_at, expires_at, query_tag, writes) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, to_timestamp($12::bigint / 1000000.0), \
+                 to_timestamp($12::bigint / 1000000.0), to_timestamp($13::bigint / 1000000.0), $14, $15) \
+         ON CONFLICT (org_id, workspace_id, owner_principal, origin, coalesce(jti, ''), idempotency_key) DO NOTHING",
+        owner.org_id,
+        owner.workspace_id,
+        s.id,
+        owner.principal,
+        s.origin.word(),
+        s.origin.jti(),
+        s.compute_id,
+        s.session_id,
+        s.operation_id,
+        s.idempotency_key,
+        &s.request_hash[..],
+        s.created_at.as_microsecond(),
+        expires.as_microsecond(),
+        s.query_tag.as_deref(),
+        s.may_write,
+    )
+    .execute(&mut **tx)
+    .await?;
+    Ok(done.rows_affected() == 1)
 }
 
 /// The owner's statement `id`; another person's reads as none.
@@ -703,6 +720,30 @@ pub async fn belongs_to_another(
     .await?;
     tx.commit().await?;
     Ok(there)
+}
+
+/// The principal the alert's statement `id` of the workspace runs as; `None` for a row that is gone or no alert's.
+///
+/// # Errors
+/// A store failure.
+pub(crate) async fn alert_principal(
+    store: &Store,
+    org_id: Uuid,
+    workspace_id: Uuid,
+    id: Uuid,
+) -> Result<Option<Uuid>, StoreError> {
+    let mut tx = store.workspace(org_id, workspace_id).await?;
+    let principal = sqlx::query_scalar(
+        "SELECT owner_principal FROM console_statements \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND origin = 'alert'",
+    )
+    .bind(org_id)
+    .bind(workspace_id)
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(principal)
 }
 
 /// What [`submitting`] found.
@@ -887,7 +928,7 @@ pub(crate) async fn finish_in(
 /// Takes their sessions from the person's ended statements on `member_id`, all but the `keep` last used (by the
 /// result's life, which a page read extends): the rows lose their member, so a later read of such a result answers
 /// that it is no longer kept, and the caller releases the sessions returned. A row of one call (`mcp`, `lineage`) has
-/// released its session already and is not counted.
+/// released its session already and is not counted; nor is an `alert` row, whose session goes by [`take_alert_session`].
 ///
 /// # Errors
 /// The database.
@@ -903,7 +944,7 @@ pub(crate) async fn take_sessions_beyond(
          WHERE org_id = $1 AND workspace_id = $2 AND id IN ( \
              SELECT id FROM console_statements \
              WHERE org_id = $1 AND workspace_id = $2 AND owner_principal = $3 AND member_id = $4 \
-               AND state IN ('succeeded', 'failed') AND origin NOT IN ('mcp', 'lineage', 'check') \
+               AND state IN ('succeeded', 'failed') AND origin NOT IN ('mcp', 'lineage', 'check', 'alert') \
              ORDER BY expires_at DESC, id DESC OFFSET $5) \
            AND member_id = $4 \
          RETURNING id, session_id, operation_id, writes, engine_handle, \
@@ -918,6 +959,34 @@ pub(crate) async fn take_sessions_beyond(
     .await?;
     tx.commit().await?;
     Ok(taken)
+}
+
+/// Takes its session from the alert's succeeded statement `id` on `member_id`: the row loses its member, so its result
+/// is read no more, and the caller releases the session. `false` when it is taken already.
+///
+/// # Errors
+/// The database.
+pub(crate) async fn take_alert_session(
+    store: &Store,
+    owner: &Owner,
+    id: Uuid,
+    member_id: Uuid,
+) -> Result<bool, StoreError> {
+    let mut tx = store.workspace(owner.org_id, owner.workspace_id).await?;
+    let taken = sqlx::query(
+        "UPDATE console_statements SET member_id = NULL \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND owner_principal = $4 AND member_id = $5 \
+           AND state = 'succeeded' AND origin = 'alert'",
+    )
+    .bind(owner.org_id)
+    .bind(owner.workspace_id)
+    .bind(id)
+    .bind(owner.principal)
+    .bind(member_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(taken.rows_affected() == 1)
 }
 
 /// A statement whose session [`take_sessions_beyond`] took from it.
@@ -1205,6 +1274,25 @@ pub async fn compute_named(
     .await?;
     tx.commit().await?;
     Ok(row.map(|r| (r.id, r.name)))
+}
+
+/// The live compute named by `name_key` in the workspace, read in the caller's transaction (whose policies keep it
+/// to the organization).
+///
+/// # Errors
+/// The database.
+pub(crate) async fn compute_named_in(
+    tx: &mut TenantTx,
+    workspace_id: Uuid,
+    name_key: &str,
+) -> Result<Option<Uuid>, StoreError> {
+    Ok(sqlx::query_scalar(
+        "SELECT id FROM computes WHERE workspace_id = $1 AND name_key = $2 AND deleted_at IS NULL",
+    )
+    .bind(workspace_id)
+    .bind(name_key)
+    .fetch_optional(&mut **tx)
+    .await?)
 }
 
 /// Where a statement's calls go: its compute's name (the answer's `compute`), and its member's in-cell address

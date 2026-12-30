@@ -1927,7 +1927,7 @@ export interface paths {
         /** The workspace's alerts the caller may read, by name, with their states. */
         get: operations["list_alerts"];
         put?: never;
-        /** Creates an alert on a saved query the caller may read; it runs as the caller, in the version of the query the body names (another is current: `409`). Alerts are not evaluated on their schedule yet, only by `:evaluate`. */
+        /** Creates an alert on a saved query the caller may read; it runs as the caller, in the version of the query the body names (another is current: `409`). The server evaluates an enabled alert every `every_minutes`. */
         post: operations["create_alert"];
         delete?: never;
         options?: never;

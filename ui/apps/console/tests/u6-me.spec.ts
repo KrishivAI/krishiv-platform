@@ -5,6 +5,6 @@ import { ACCESS_REQUESTS_SERVED } from "../src/lib/requests/served.ts";
 import { pageGates } from "./page-gates";
 
 pageGates([
-  { path: "/me/tokens", ready: "My tokens", controls: 12 },
-  { path: "/me", ready: "My profile", controls: ACCESS_REQUESTS_SERVED ? 23 : 22 },
+  { path: "/me/tokens", ready: "My tokens", controls: 19 },
+  { path: "/me", ready: "My profile", controls: ACCESS_REQUESTS_SERVED ? 30 : 29 },
 ]);

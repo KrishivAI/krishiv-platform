@@ -468,6 +468,10 @@ code {
   position: absolute;
   inset: 0 -6px;
 }
+/* At the window's edge it does not reach past it, which would widen the page. */
+.k-section--right.shut > .k-split::after {
+  right: 0;
+}
 .k-split:is(:hover, :focus-visible, .on) {
   background: var(--gold);
 }
