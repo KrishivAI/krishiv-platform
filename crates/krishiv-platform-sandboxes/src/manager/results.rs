@@ -60,7 +60,7 @@ impl Inner {
             for result in &row.results {
                 let kept = self.keep_result(row, sandbox, &requested_by, result).await;
                 if let Err(cause) = kept {
-                    tracing::warn!(sandbox_id = %row.key.id, result = result.name.as_str(), %cause, "a task's result is not kept");
+                    tracing::warn!(sandbox_id = %row.key.id, %cause, "a task's result is not kept");
                 }
             }
         };
