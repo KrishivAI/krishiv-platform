@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! [`CatalogSources`] and [`CatalogTables`] against Postgres, with the rights and the row filters of a test's choice.
+//! [`CatalogSources`] and [`CatalogTables`] against Postgres, with the rights of a test's choice and
+//! the row filters and column masks of the database.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::sync::{Arc, Mutex};
 
+use krishiv_platform_access::decision::{Kind as NodeKind, Node};
+use krishiv_platform_access::policy::read::applied;
 use krishiv_platform_api::Caller;
 use krishiv_platform_catalog::iceberg::commit::admission::AdmissionFlags;
 use krishiv_platform_catalog::iceberg::commit::check::{Files, ReadError, ReadFuture};
@@ -30,6 +33,7 @@ use serde_json::json;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use crate::grant_gate::GrantGate;
 use crate::pipeline_sources::CatalogSources;
 use crate::pipeline_tables::CatalogTables;
 
@@ -74,11 +78,11 @@ impl View for Rights {
     }
 }
 
-/// The rights by principal, and the tables with a row filter. A principal without an entry is no member.
-#[derive(Debug, Clone, Default)]
+/// The rights by principal, and the gate that reads the policies. A principal without an entry is no member.
+#[derive(Debug, Clone)]
 struct Rules {
     rights: Arc<Mutex<BTreeMap<Uuid, Rights>>>,
-    filtered: Arc<Mutex<BTreeSet<String>>>,
+    grants: GrantGate,
 }
 
 impl Rules {
@@ -87,14 +91,6 @@ impl Rules {
             .lock()
             .map_err(|e| e.to_string())?
             .insert(principal, rights);
-        Ok(())
-    }
-
-    fn filter(&self, table: &str) -> TestResult {
-        self.filtered
-            .lock()
-            .map_err(|e| e.to_string())?
-            .insert(table.to_owned());
         Ok(())
     }
 }
@@ -111,19 +107,21 @@ impl Gate for Rules {
 
     fn policed<'a>(
         &'a self,
-        _: &'a mut TenantTx,
-        _: &'a Caller,
-        _: Uuid,
+        tx: &'a mut TenantTx,
+        caller: &'a Caller,
+        workspace_id: Uuid,
         object: Object<'a>,
     ) -> PolicedFuture<'a> {
-        let filtered = match object {
-            Object::Table { table, .. } => self
-                .filtered
-                .lock()
-                .is_ok_and(|names| names.contains(&table.name)),
-            _ => false,
-        };
-        Box::pin(async move { Ok(filtered.then(Uuid::new_v4).into_iter().collect()) })
+        self.grants.policed(tx, caller, workspace_id, object)
+    }
+
+    fn protected<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        workspace_id: Uuid,
+        object: Object<'a>,
+    ) -> PolicedFuture<'a> {
+        self.grants.protected(tx, workspace_id, object)
     }
 }
 
@@ -230,7 +228,10 @@ impl World {
         store::create_schema(&mut tx, writer, &catalog, "sales", BTreeMap::new()).await?;
         tx.commit().await?;
 
-        let rules = Rules::default();
+        let rules = Rules {
+            rights: Arc::default(),
+            grants: GrantGate::new(db.store.clone()),
+        };
         rules.set(owner, ALL)?;
         rules.set(caller, ALL)?;
         let state = IcebergState::new(
@@ -261,6 +262,94 @@ impl World {
     async fn tx(&self) -> Result<TenantTx, Box<dyn Error>> {
         let (org, ws) = (self.subject.org_id, self.subject.workspace_id);
         Ok(self.db.store.workspace(org, ws).await?)
+    }
+
+    /// A team of `members`, which are made as people.
+    async fn team(&self, members: &[Uuid]) -> Result<Uuid, Box<dyn Error>> {
+        let (org, team) = (self.subject.org_id, Uuid::new_v4());
+        let mut tx = self.db.store.organization(org).await?;
+        sqlx::query(
+            "INSERT INTO principals (org_id, id, kind, name, name_key) \
+             VALUES ($1, $2, 'team', $2::text, $2::text)",
+        )
+        .bind(org)
+        .bind(team)
+        .execute(&mut *tx)
+        .await?;
+        for &member in members {
+            sqlx::query(
+                "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
+                 VALUES ($1, $2, 'person', $2::text, $2::text, $2::text || '@example.com', \
+                         $2::text || '@example.com')",
+            )
+            .bind(org)
+            .bind(member)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query(
+                "INSERT INTO team_members (org_id, team_id, principal_id) VALUES ($1, $2, $3)",
+            )
+            .bind(org)
+            .bind(team)
+            .bind(member)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(team)
+    }
+
+    /// A policy of `kind` on `table` through a tag on it, or on its `column` when that is not empty.
+    async fn policy(&self, table: Uuid, kind: &str, column: &str, except: &[Uuid]) -> TestResult {
+        let (org, ws) = (self.subject.org_id, self.subject.workspace_id);
+        let tag = Uuid::new_v4();
+        let mut tx = self.tx().await?;
+        sqlx::query(
+            "INSERT INTO tags (org_id, workspace_id, id, key, key_norm, owner_id, created_by) \
+             VALUES ($1, $2, $3, 'pii', 'pii', $3, $3)",
+        )
+        .bind(org)
+        .bind(ws)
+        .bind(tag)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO tag_policies (org_id, workspace_id, id, tag_id, kind, expression, except_team_ids, \
+                                       created_by) \
+             VALUES ($1, $2, $3, $3, $4, 'NULL', $5, $3)",
+        )
+        .bind(org)
+        .bind(ws)
+        .bind(tag)
+        .bind(kind)
+        .bind(except)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO tag_assignments (org_id, workspace_id, id, tag_id, object_type, object_id, column_name, \
+                                          assigned_by) \
+             VALUES ($1, $2, $3, $3, 'table', $4, $5, $3)",
+        )
+        .bind(org)
+        .bind(ws)
+        .bind(tag)
+        .bind(table.to_string())
+        .bind(column)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// The policies that apply when `who` reads `table`.
+    async fn applied(&self, who: Uuid, table: Uuid) -> Result<Vec<Uuid>, Box<dyn Error>> {
+        let path = [Node {
+            kind: NodeKind::Table,
+            id: table.to_string(),
+            owner: None,
+        }];
+        let mut tx = self.tx().await?;
+        Ok(applied(&mut tx, self.subject.workspace_id, who, &path).await?)
     }
 
     /// A table of the pipeline's owner, made for the engine's pipeline `of`.
@@ -524,21 +613,57 @@ async fn a_caller_outside_the_workspace_resolves_nothing() -> TestResult {
     Ok(())
 }
 
+/// The policies: a row filter on the table, and a mask on its column.
+const POLICIES: [(&str, &str); 2] = [("row_filter", ""), ("mask", "id")];
+
 #[tokio::test]
 async fn a_source_with_a_row_filter_or_a_column_mask_is_refused() -> TestResult {
-    let world = World::new().await?;
-    let raw = world.table("main.sales.raw", Uuid::new_v4()).await?;
-    let held = world
-        .resolve(vec![dataset("main.sales.out", &["main.sales.raw"])])
-        .await?;
-    world.rules.filter("raw")?;
-    let error = world.refused("main.sales.raw").await?;
-    assert_eq!(error.code(), ErrorCode::PermissionDenied);
-    assert_eq!(error.class(), Some(FILTERED));
-    // A filter that came between the check and the deploy.
-    assert_eq!(held.first().and_then(|s| s.table_id), Some(raw));
-    let error = refusal_of(world.hold(&held).await?)?;
-    assert_eq!(error.class(), Some(FILTERED));
+    for (kind, column) in POLICIES {
+        let world = World::new().await?;
+        let raw = world.table("main.sales.raw", Uuid::new_v4()).await?;
+        let held = world
+            .resolve(vec![dataset("main.sales.out", &["main.sales.raw"])])
+            .await?;
+        world.policy(raw, kind, column, &[]).await?;
+        let error = world.refused("main.sales.raw").await?;
+        assert_eq!(error.code(), ErrorCode::PermissionDenied, "{kind}");
+        assert_eq!(error.class(), Some(FILTERED), "{kind}");
+        // A policy that came between the check and the deploy.
+        assert_eq!(held.first().and_then(|s| s.table_id), Some(raw));
+        let error = refusal_of(world.hold(&held).await?)?;
+        assert_eq!(error.class(), Some(FILTERED), "{kind}");
+    }
+    Ok(())
+}
+
+/// The owner and the caller read the table as it is; the pipeline's copy would be open to others.
+#[tokio::test]
+async fn a_source_with_a_policy_is_refused_when_the_owner_and_the_caller_are_excepted() -> TestResult
+{
+    for (kind, column) in POLICIES {
+        let world = World::new().await?;
+        let raw = world.table("main.sales.raw", Uuid::new_v4()).await?;
+        let members = || vec![dataset("main.sales.out", &["main.sales.raw"])];
+        let held = world.resolve(members()).await?;
+        let (owner, caller) = (world.subject.owner, world.caller.principal_id);
+        let team = world.team(&[owner, caller]).await?;
+        world.policy(raw, kind, column, &[team]).await?;
+        for who in [owner, caller] {
+            assert!(world.applied(who, raw).await?.is_empty(), "{kind}");
+        }
+        assert_eq!(world.applied(Uuid::new_v4(), raw).await?.len(), 1, "{kind}");
+
+        let error = world.refused("main.sales.raw").await?;
+        assert_eq!(error.class(), Some(FILTERED), "{kind}");
+        let error = refusal_of(world.hold(&held).await?)?;
+        assert_eq!(error.class(), Some(FILTERED), "{kind}");
+        let mut tx = world.tx().await?;
+        let answer = world
+            .sources
+            .resolve_for_run(&mut tx, &world.subject, &run(members()))
+            .await;
+        assert_eq!(refusal_of(answer)?.class(), Some(FILTERED), "{kind}");
+    }
     Ok(())
 }
 
@@ -780,7 +905,7 @@ async fn the_rows_of_a_table_are_its_last_commits_for_who_may_read_all_of_it() -
     world.rules.set(me, Rights { read: false, ..ALL })?;
     assert_eq!(rows(&world.caller).await?, None, "no right to read");
     world.rules.set(me, ALL)?;
-    world.rules.filter("out")?;
+    world.policy(id, "row_filter", "", &[]).await?;
     assert_eq!(rows(&world.caller).await?, None, "a filter limits them");
     Ok(())
 }
