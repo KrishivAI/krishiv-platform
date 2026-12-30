@@ -13,7 +13,7 @@ addresses that the install, an admin or a user of the platform gave it.
 | Goes to | What sends it there |
 |---|---|
 | Database | The addresses in the files that `KRISHIV_DATABASE_APP_URL_FILE` and the other `KRISHIV_DATABASE_*_URL_FILE` settings name. The platform keeps its own data there. |
-| Object store | `KRISHIV_OBJECT_STORE_URL`. The files of volumes. A browser reaches the store at `KRISHIV_OBJECT_STORE_PUBLIC_URL`, if that is set. |
+| Object store | `KRISHIV_OBJECT_STORE_URL`. The files of volumes. A browser reaches the store at `KRISHIV_OBJECT_STORE_PUBLIC_URL`, if that is set. The program that serves a compute's notebooks reads a notebook with a signed address that `platformd` gives it. |
 | Computes | A compute that someone starts. The platform sends it statements and reads their results. A compute is a process beside the platform, or a Pod if the platform runs computes on Kubernetes. |
 | Identity provider | An admin adds an OpenID Connect provider ([Single sign-on](reference/identity/index.md#single-sign-on)). The platform asks it for its keys and exchanges sign-in codes. |
 | Token issuer | An admin adds a [trust rule](reference/identity/tokens.md#exchanging-a-workloads-token) to a service principal. When a workload exchanges a token of that issuer, the platform asks the issuer for its keys. A Kubernetes rule with pasted keys sends nothing. |

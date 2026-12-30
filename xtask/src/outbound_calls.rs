@@ -79,6 +79,10 @@ const PAGE: &str = "docs/privacy.md";
 /// Every file that opens connections.
 const OPENERS: &[(&str, To)] = &[
     (
+        "crates/krishiv-dataplane/src/files.rs",
+        To::Row("Object store"),
+    ),
+    (
         "crates/krishiv-platform-collector/src/post.rs",
         To::Row("The platform's own programs"),
     ),
