@@ -545,7 +545,10 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
         &["update_external_location"],
         EXTERNAL_LOCATION,
     ),
-    action("file.commit", &["complete_file_upload"]),
+    action(
+        "file.commit",
+        &["complete_file_upload", "commit_notebook_file"],
+    ),
     action("file.delete", &["delete_file"]),
     AuditAction {
         audited_read: true,

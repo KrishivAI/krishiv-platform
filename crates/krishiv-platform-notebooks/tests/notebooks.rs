@@ -17,10 +17,11 @@ use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry,
 use krishiv_platform_notebooks::routes::{entries, mount_notebooks};
 use krishiv_platform_notebooks::seams::{
     ComputeFacts, ComputePick, Computes, Contents, ContentsRead, FileFacts, Files, GitCopies,
-    Presented, SeamFuture, TicketClaims, TicketMint, TicketSubject,
+    Presented, Save, SaveHandle, SeamFuture, TicketClaims, TicketMint, TicketSubject, Upload,
+    UploadUrl,
 };
 use krishiv_platform_notebooks::{Notebooks, internal};
-use krishiv_platform_store::TenantTx;
+use krishiv_platform_store::{Store, TenantTx};
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::{
     ApiError, ErrorCode, FileId, GitCopyId, KernelId, NotebookSessionId, PersonId, PlatformId,
@@ -56,6 +57,10 @@ struct Around {
     presented: HashMap<String, Presented>,
     /// Each read URL handed out: who asked, the file and how long it lives.
     read: Vec<(Uuid, Uuid, u32)>,
+    /// Each save handle cut: its base, the editing generation and how long it lives.
+    cut: Vec<(Uuid, i64, u32)>,
+    /// Where a commit's transaction comes from.
+    store: Option<(Uuid, Store)>,
 }
 
 #[derive(Clone, Default)]
@@ -183,6 +188,56 @@ fn fake_key() -> Value {
 }
 
 impl Contents for Fakes {
+    fn cut_save<'a>(
+        &'a self,
+        _tx: &'a mut TenantTx,
+        _caller: &'a Caller,
+        save: Save<'a>,
+    ) -> SeamFuture<'a, SaveHandle> {
+        self.with(|around| around.cut.push((save.base, save.generation, save.seconds)));
+        Box::pin(async {
+            Ok(SaveHandle {
+                id: Uuid::new_v4(),
+                staging_key: "staging/one".to_owned(),
+            })
+        })
+    }
+
+    fn upload_url<'a>(
+        &'a self,
+        _caller: &'a Caller,
+        _workspace: Uuid,
+        _file: &'a FileFacts,
+        _handle: &'a SaveHandle,
+        _upload: Upload<'a>,
+    ) -> SeamFuture<'a, UploadUrl> {
+        Box::pin(async {
+            Ok(UploadUrl {
+                url: "https://bucket.example/upload".to_owned(),
+                headers: vec![("x-check".to_owned(), "sum".to_owned())],
+            })
+        })
+    }
+
+    fn commit_save<'a>(
+        &'a self,
+        _caller: &'a Caller,
+        workspace: Uuid,
+        _file: &'a FileFacts,
+        _handle: Uuid,
+    ) -> SeamFuture<'a, (TenantTx, Uuid)> {
+        let store = self.with(|around| around.store.clone());
+        Box::pin(async move {
+            let (org, store) =
+                store.ok_or_else(|| ApiError::new(ErrorCode::Internal, "no store"))?;
+            let tx = store
+                .workspace(org, workspace)
+                .await
+                .map_err(|_| ApiError::new(ErrorCode::Internal, "no transaction"))?;
+            Ok((tx, Uuid::nil()))
+        })
+    }
+
     fn read_url<'a>(
         &'a self,
         caller: &'a Caller,
@@ -313,6 +368,7 @@ async fn world() -> TestResult<World> {
     tx.commit().await?;
 
     let fakes = Fakes::default();
+    fakes.with(|around| around.store = Some((org, db.store.clone())));
     fakes.with(|around| {
         around
             .paths
@@ -460,9 +516,54 @@ impl World {
             workspace: self.ws,
             file,
             person,
+            generation: None,
         };
         self.fakes
             .with(|around| around.presented.insert(ticket.to_owned(), presented));
+    }
+
+    /// Gives `person` the edit of the notebook and a ticket the signer accepts as theirs.
+    async fn edits(&self, ticket: &str, person: Uuid) -> TestResult<i64> {
+        let (status, answer) = self.take_over(person).await?;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        let generation = self
+            .fakes
+            .with(|around| around.minted.last().and_then(|claims| claims.generation))
+            .ok_or("an edit ticket has a generation")?;
+        self.present(ticket, person, self.file);
+        self.fakes.with(|around| {
+            if let Some(presented) = around.presented.get_mut(ticket) {
+                presented.generation = Some(generation);
+            }
+        });
+        Ok(generation)
+    }
+
+    /// The relay posts `body` to the internal route `path`.
+    async fn relay(&self, path: &str, body: Value) -> TestResult<(StatusCode, Value)> {
+        let request = Request::post(format!("/internal/v1/{path}"))
+            .header("user-agent", "notebook-tests")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))?;
+        let response = self
+            .internal(Program::Dataplane, "relay")?
+            .oneshot(request)
+            .await?;
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), 1 << 16).await?;
+        Ok((status, serde_json::from_slice(&bytes)?))
+    }
+
+    async fn save(&self, ticket: &str, base: Uuid) -> TestResult<(StatusCode, Value)> {
+        let body = json!({
+            "file_id": self.file_id(),
+            "verb": "write",
+            "ticket": ticket,
+            "base_version": base.to_string(),
+            "size": 17,
+            "checksum_sha256": "sum",
+        });
+        self.relay("notebook-files:authorize", body).await
     }
 
     /// A live kernel of `person`'s session, as a start will write it.
@@ -539,6 +640,67 @@ async fn only_the_relay_reads_the_ticket_keys() -> TestResult {
     let router = world.internal(Program::Dataplane, "relay")?;
     let response = router.oneshot(asked()?).await?;
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_who_holds_the_edit_saves() -> TestResult {
+    let world = world().await?;
+    let (ann, bob, base) = (world.ann, world.bob, Uuid::new_v4());
+    let first = world.edits("anns", ann).await?;
+
+    let (status, answer) = world.save("anns", base).await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["url"], "https://bucket.example/upload");
+    assert_eq!(answer["headers"], json!([["x-check", "sum"]]));
+    text(&answer, "handle_id")?;
+    assert_eq!(world.fakes.with(|a| a.cut.clone()), [(base, first, 300)]);
+
+    // A ticket that only reads saves nothing.
+    world.present("reads", ann, world.file);
+    let (status, answer) = world.save("reads", base).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+
+    // Bob asks to take over: Ann gets one last save, on a short handle.
+    let (status, answer) = world.take_over(bob).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
+    let (status, answer) = world.save("anns", base).await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(world.fakes.with(|a| a.cut.last().map(|c| c.2)), Some(5));
+    let (status, answer) = world.save("anns", base).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+
+    // Once that save has ended the edit is Bob's, and Ann's ticket is of an old generation.
+    world.edits("bobs", bob).await?;
+    let (status, answer) = world.save("anns", base).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+    let (status, answer) = world.save("bobs", base).await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_commit_is_recorded_and_needs_the_right_to_write() -> TestResult {
+    let world = world().await?;
+    let ann = world.ann;
+    world.edits("anns", ann).await?;
+    let body = json!({
+        "file_id": world.file_id(),
+        "handle_id": Uuid::new_v4().to_string(),
+        "ticket": "anns",
+    });
+
+    let (status, answer) = world.relay("notebook-files:commit", body.clone()).await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["version"], Uuid::nil().to_string());
+    let recorded = world
+        .count("SELECT count(*) FROM audit_records WHERE action = 'file.commit'")
+        .await?;
+    assert_eq!(recorded, 1);
+
+    world.fakes.with(|around| around.readers.insert(ann));
+    let (status, answer) = world.relay("notebook-files:commit", body).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
     Ok(())
 }
 
