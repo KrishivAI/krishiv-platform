@@ -129,14 +129,16 @@ impl Pipelines {
                 .map_err(sql_error)?;
                 if let Some(run) = waiting {
                     let id: Uuid = run.try_get("id").map_err(sql_error)?;
-                    let job_run: Uuid = run.try_get("job_run_id").map_err(sql_error)?;
+                    let job_run: Option<Uuid> = run.try_get("job_run_id").map_err(sql_error)?;
                     let working = self.working()?;
                     cancel_waiting(tx, (by.caller.org_id, ws, id)).await?;
                     let subject = subject_of(by.caller.org_id, ws, &row);
-                    working
-                        .queue
-                        .cancel(tx, &by.caller, &subject, job_run)
-                        .await?;
+                    if let Some(job_run) = job_run {
+                        working
+                            .queue
+                            .cancel(tx, &by.caller, &subject, job_run)
+                            .await?;
+                    }
                     cancelled = Some(PipelineUpdateId::from_uuid(id).to_string());
                 }
             }
@@ -146,6 +148,17 @@ impl Pipelines {
                 .execute(&mut **tx)
                 .await
                 .map_err(sql_error)?;
+            if !paused {
+                // A person's start: what failed before no longer counts.
+                sqlx::query(
+            "UPDATE pipeline_leases SET failed_class = NULL, failed_at = NULL, restarts = '{}', \
+             failures_from = clock_timestamp() WHERE pipeline_id = $1",
+        )
+        .bind(row.id)
+        .execute(&mut **tx)
+        .await
+        .map_err(sql_error)?;
+            }
             let mut details = vec![("before", state.as_str())];
             if let Some(cancelled) = &cancelled {
                 details.push(("cancelled", cancelled));

@@ -26,7 +26,10 @@ its form only; what the SQL and Python files mean is the engine's to say when th
 - `src/graph.rs`: the graph of the live version, as the caller may see it.
 - `src/advance.rs`: carries a run out, one step for each time the job run's task asks.
 - `src/run_state.rs`: what a run is asked to compute, and what the engine's words about it mean.
+- `src/asks.rs`: the stored starts of a run: each has a number that only grows, and only the newest may commit.
 - `src/left.rs`: ends the runs whose job run is over and that nothing carries on.
+- `src/lease.rs`: which process carries on a continuous pipeline: claim, renew, give back, and the check in a write.
+- `src/supervisor.rs`: starts and carries on the runs of continuous pipelines, and starts them again after a failure.
 - `src/datasets.rs`: the rows of a pipeline's views and streaming tables, and the hold that keeps two runs off one.
 - `src/dataset_state.rs`: the one word a dataset's state is told in.
 - `src/dataset_pages.rs`: the routes that tell a dataset's state, refreshes and use, and who may read them.
@@ -41,6 +44,7 @@ its form only; what the SQL and Python files mean is the engine's to say when th
 - `tests/pipelines.rs`: the API over a real Postgres; `tests/common/mod.rs` is its set-up.
 - `tests/deploy.rs`: deploys and the sweeper, with a fake engine and catalog.
 - `tests/runs.rs`: runs over a real Postgres, with a scripted engine, job queue and lineage.
+  `tests/runs/asks.rs`: the stored starts; `tests/runs/supervisor.rs`: continuous pipelines.
 - `tests/stream_engine.rs`: the fake engine of continuous runs (`tests/common/stream_engine.rs`): lost answers, late starts, refusals, writer tokens, and whether two runs could have committed.
 - `tests/dataset_pages.rs`: the dataset routes, their rights and the daily count.
 

@@ -446,8 +446,9 @@ pub struct PipelineRun {
     /// `queued`, `waiting`, `initializing`, `resolving`, `running`, `completed`, `failed` or `cancelled`. More words
     /// may come.
     pub state: String,
-    /// What a run that waits is waiting for: `previous_run`, `compute_unreachable`, `deploying` or
-    /// `dataset_held`. More words may come.
+    /// What a run that waits is waiting for: `previous_run`, `compute_unreachable`, `start_unconfirmed`,
+    /// `engine_not_ready`, `start_refused`, `start_unanswered`, `deploying` or `dataset_held`. After `start_refused` and
+    /// `start_unanswered` the run is not started again: cancel it, and start another. More words may come.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub wait_reason: Option<String>,

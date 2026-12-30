@@ -338,6 +338,20 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'request_id) VALUES ({org}, {ws}, gen_random_uuid(), ''00000000-0000-4000-8000-000000001ba1'', '
          'gen_random_uuid(), ''manual'', gen_random_uuid(), gen_random_uuid())',
          'reason = ''renamed''', false, NULL, false, NULL),
+        ('update_asks', 'org_id', 'workspace',
+         'INSERT INTO update_asks (org_id, workspace_id, pipeline_id, update_id, request_id, token, compute_id, '
+         'compute_generation) VALUES ({org}, {ws}, ''00000000-0000-4000-8000-000000001ba1'', '
+         '''00000000-0000-4000-8000-000000001da1'', gen_random_uuid(), 9, gen_random_uuid(), 1)',
+         'outcome = ''renamed''', false, NULL, false, NULL),
+        -- A pipeline has one lease at most, so the lease is made with a pipeline of its own.
+        ('pipeline_leases', 'org_id', 'workspace',
+         'WITH n AS (SELECT gen_random_uuid() AS p, gen_random_uuid() AS v), v AS (INSERT INTO '
+         'pipeline_versions (org_id, workspace_id, id, pipeline_id, number, files, source, created_by) SELECT {org}, {ws}, v,'
+         ' p, 1, ''[]'', ''api'', p FROM n), p AS (INSERT INTO pipelines (org_id, workspace_id, id, name, name_key, '
+         'owner_principal, storage_uri, current_version_id, created_by) SELECT {org}, {ws}, p, ''tp3'', ''tp3'''
+         ', p, ''s3://t/'' || p, v, p FROM n) INSERT INTO pipeline_leases (org_id, workspace_id, pipeline_id) '
+         'SELECT {org}, {ws}, p FROM n',
+         'events_position = 2', false, NULL, false, NULL),
         ('table_refreshes', 'org_id', 'workspace',
          'INSERT INTO table_refreshes (org_id, workspace_id, update_id, dataset_name, state) '
          'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-000000001da1'', ''own'', ''queued'')',
@@ -1202,6 +1216,14 @@ BEGIN
                          request_id)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('upd_' || w), tap_tests.id('pl_' || w), gen_random_uuid(),
            'completed', 'manual', gen_random_uuid(), gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO update_asks (org_id, workspace_id, pipeline_id, update_id, request_id, token, compute_id,
+                             compute_generation, outcome, closed_at)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('pl_' || w), tap_tests.id('upd_' || w), gen_random_uuid(),
+           1, gen_random_uuid(), 1, 'ended', now()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO pipeline_leases (org_id, workspace_id, pipeline_id)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('pl_' || w)
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO table_refreshes (org_id, workspace_id, update_id, dataset_name, state)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('upd_' || w), 'd', 'completed'

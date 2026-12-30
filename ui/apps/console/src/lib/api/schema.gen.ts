@@ -11582,8 +11582,9 @@ export interface components {
        */
       version?: number;
       /**
-       * @description What a run that waits is waiting for: `previous_run`, `compute_unreachable` or `deploying`. More words may
-       *     come.
+       * @description What a run that waits is waiting for: `previous_run`, `compute_unreachable`, `start_unconfirmed`,
+       *     `engine_not_ready`, `start_refused`, `start_unanswered`, `deploying` or `dataset_held`. After `start_refused` and
+       *     `start_unanswered` the run is not started again: cancel it, and start another. More words may come.
        */
       wait_reason?: string;
     };

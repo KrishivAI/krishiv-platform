@@ -10,6 +10,8 @@ pub(super) const ROWS: &[(&str, &str)] = &tables![
     "dataset_sources",
     "check_results",
     "updates",
+    "update_asks",
+    "pipeline_leases",
     "table_refreshes",
     "pipeline_events",
     "pipeline_datasets",

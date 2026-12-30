@@ -47,6 +47,18 @@ use crate::{
 /// The class of a refusal where no engine can run a pipeline.
 pub const RUN_UNAVAILABLE: &str = "KRISHIV_PIPELINE_RUN_UNAVAILABLE";
 
+/// The class of a start that is refused because the pipeline runs without an end.
+pub const CONTINUOUS: &str = "KRISHIV_PIPELINE_CONTINUOUS";
+
+/// Whether the pipeline runs without an end, so that nothing but its supervisor starts it.
+pub(crate) async fn is_continuous(tx: &mut TenantTx, id: Uuid) -> Result<bool, ApiError> {
+    sqlx::query_scalar("SELECT mode = 'continuous' FROM pipelines WHERE id = $1")
+        .bind(id)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(sql_error)
+}
+
 /// The class of a refusal because the pipeline has a run that is not over.
 pub const RUN_ACTIVE: &str = "KRISHIV_PIPELINE_RUN_ACTIVE";
 /// The class of a full refresh that can lose rows and was not confirmed.
@@ -282,6 +294,13 @@ impl Pipelines {
         let working = self.working()?;
         let (version, plan) = live_plan(tx, row.id).await?;
         may_start(row)?;
+        if is_continuous(tx, row.id).await? {
+            return Err(
+                ApiError::new(ErrorCode::Conflict, "This pipeline runs continuously.")
+                    .with_class(CONTINUOUS, None)
+                    .with_hint("Pause and resume it to start it again."),
+            );
+        }
         let Start {
             trigger,
             asked: mut wanted,
@@ -308,8 +327,12 @@ impl Pipelines {
         .map_err(sql_error)?;
         // One whose job run is over will never start: joining it would lose this request.
         if let Some(left) = &waiting {
-            let job_run: Uuid = left.try_get("job_run_id").map_err(sql_error)?;
-            if let Some(end) = working.queue.ended(tx, job_run).await? {
+            let job_run: Option<Uuid> = left.try_get("job_run_id").map_err(sql_error)?;
+            let end = match job_run {
+                Some(job_run) => working.queue.ended(tx, job_run).await?,
+                None => None,
+            };
+            if let Some(end) = end {
                 let left: Uuid = left.try_get("id").map_err(sql_error)?;
                 end_unstarted(tx, left, &Ending::of_job(&end)).await?;
                 waiting = None;
@@ -435,7 +458,7 @@ impl Pipelines {
         for run in open {
             let id: Uuid = run.try_get("id").map_err(sql_error)?;
             let state: String = run.try_get("state").map_err(sql_error)?;
-            let job_run: Uuid = run.try_get("job_run_id").map_err(sql_error)?;
+            let job_run: Option<Uuid> = run.try_get("job_run_id").map_err(sql_error)?;
             let text = PipelineUpdateId::from_uuid(id).to_string();
             if matches!(state.as_str(), "queued" | "waiting") {
                 cancel_waiting(tx, (by.caller.org_id, ws, id)).await?;
@@ -450,10 +473,12 @@ impl Pipelines {
                 .map_err(sql_error)?;
                 stopped.stopping = Some(text);
             }
-            working
-                .queue
-                .cancel(tx, &by.caller, &subject, job_run)
-                .await?;
+            if let Some(job_run) = job_run {
+                working
+                    .queue
+                    .cancel(tx, &by.caller, &subject, job_run)
+                    .await?;
+            }
         }
         let details: Vec<(&str, &str)> = [
             ("cancelled", stopped.cancelled.as_deref()),

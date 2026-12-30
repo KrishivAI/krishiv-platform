@@ -56,7 +56,12 @@ export const reasonLabel = (values: { reason: string | number }): string => msg(
 export const fullRefresh = (values: { names: string | number }): string => msg("pipelines-runs", "fullRefresh", "Full refresh of {names}", values);
 export const waitPrevious = (): string => msg("pipelines-runs", "waitPrevious", "Waits for the run before it to end.");
 export const waitCompute = (): string => msg("pipelines-runs", "waitCompute", "Waits for the compute, which cannot be reached.");
+export const waitUnconfirmed = (): string => msg("pipelines-runs", "waitUnconfirmed", "Waits to learn whether the engine started the run.");
+export const waitEngineNotReady = (): string => msg("pipelines-runs", "waitEngineNotReady", "Waits for the engine to be ready. It is asked again soon.");
+export const waitStartRefused = (): string => msg("pipelines-runs", "waitStartRefused", "The engine refused to start the run 10 times in a row. Check the compute, then cancel this run and start another.");
+export const waitStartUnanswered = (): string => msg("pipelines-runs", "waitStartUnanswered", "The engine did not answer 5 starts of this run. Check the compute, then cancel this run and start another.");
 export const waitDeploying = (): string => msg("pipelines-runs", "waitDeploying", "Waits for a deployment to end.");
+export const waitDatasetHeld = (): string => msg("pipelines-runs", "waitDatasetHeld", "Waits for another run that refreshes the same view or table.");
 export const stateQueued = (): string => msg("pipelines-runs", "stateQueued", "Queued");
 export const stateWaiting = (): string => msg("pipelines-runs", "stateWaiting", "Waiting");
 export const stateInitializing = (): string => msg("pipelines-runs", "stateInitializing", "Starting");

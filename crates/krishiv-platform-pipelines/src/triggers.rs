@@ -33,7 +33,7 @@ use crate::{
     record::By,
     routes::SET_TRIGGERS,
     run_state::{Asked, asked_whole},
-    runs::Start,
+    runs::{Start, is_continuous},
     seams::Calendar,
 };
 
@@ -431,7 +431,9 @@ impl Pipelines {
         };
         let now = database_now(&mut tx).await?;
         // Nothing is said of a pipeline that is not to run: its page shows that it is paused.
-        let runs = row.engine_state.is_some() && may_start(&row).is_ok();
+        let runs = row.engine_state.is_some()
+            && may_start(&row).is_ok()
+            && !is_continuous(&mut tx, row.id).await?;
         let mut lost = None;
         let mut heard = false;
         let due = match &trigger {
