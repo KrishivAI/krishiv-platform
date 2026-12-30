@@ -278,21 +278,35 @@ test("versions of a job; an unknown job says so", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1, name: "No such job" })).toBeVisible();
 });
 
-test("a failed run: the error first, then the order of its tasks, then what the failed one wrote", async ({ page }) => {
+test("a failed run: the error and what to do first, then its steps, then what the chosen one wrote", async ({
+  page,
+}) => {
   await open(page, "/w/acme/jobs/daily_device_stats");
   await page.getByRole("link", { name: "See the run" }).click();
   await expect(page).toHaveURL(/\/w\/acme\/jobs\/job_daily_device_stats\/runs\/run_212$/);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Run run_212");
-  const failure = page.getByRole("region", { name: "extract failed" });
-  await expect(failure).toContainText("Division by zero in amount / units.");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Yesterday, 02:00");
+  const failure = page.getByRole("region", { name: "Division by zero in amount / units." });
+  await expect(failure).toContainText("In step extract, after 2 minutes.");
+  await expect(failure.getByRole("link", { name: "Open in the editor" })).toHaveAttribute(
+    "href",
+    "/w/acme/jobs/job_daily_device_stats/edit",
+  );
+  await expect(failure.getByRole("button", { name: "Repair" })).toBeVisible();
+  await failure.getByText("Details for support").click();
   await expect(failure).toContainText("DIVIDE_BY_ZERO");
+  await expect(failure).toContainText("run_212");
   await expect(failure.getByRole("link", { name: "Open the query" })).toHaveAttribute("href", "/w/acme/queries/q_8a02");
-  // The task that broke the run is chosen, never the task that only failed because of it.
-  const graph = page.getByRole("region", { name: "Order of the tasks" });
-  await expect(graph.getByRole("button", { name: /extract/ })).toHaveAttribute("aria-pressed", "true");
-  // Only one task ever started, so there is no timeline.
-  await expect(page.getByRole("list", { name: "When each task ran" })).toHaveCount(0);
+
+  // The step that broke the run, and the one that only did not run because of it.
+  const steps = page.getByRole("list", { name: "Steps" });
+  await expect(steps.getByRole("listitem")).toHaveCount(2);
+  await expect(steps.getByRole("listitem").first()).toContainText("Failed after 2 minutes");
+  await expect(steps.getByRole("listitem").last()).toContainText("Did not run");
   const task = page.getByRole("region", { name: "Task extract" });
+  await expect(task).toHaveCount(0);
+  await steps.getByRole("link", { name: "extract" }).click();
+  await expect(page).toHaveURL(/\?task=extract$/);
+  await expect(page.getByRole("heading", { name: "Task extract" })).toBeFocused();
   const last = task.getByRole("listitem").first();
   await expect(last).toContainText("Attempt 2");
   await expect(last).toContainText("DIVIDE_BY_ZERO");
@@ -312,24 +326,79 @@ test("a failed run: the error first, then the order of its tasks, then what the 
   await page.reload();
   await expect(log).toContainText("The table main.ops.readings does not exist.");
 
+  // The picture of the order opens on a press, and chooses a step too.
+  await page.getByText("Order and times").click();
+  const graph = page.getByRole("region", { name: "Order of the tasks" });
+  await expect(graph.getByRole("button", { name: /extract/ })).toHaveAttribute("aria-pressed", "true");
+  // Only one task ever started, so there is no timeline.
+  await expect(page.getByRole("list", { name: "When each task ran" })).toHaveCount(0);
   await graph.getByRole("button", { name: /aggregate/ }).click();
   await expect(page).toHaveURL(/\?task=aggregate$/);
   await expect(page.getByRole("region", { name: "Task aggregate" })).toContainText("Upstream failed");
   await expect(page.getByText("This task has not started, so it has no log.")).toBeVisible();
   await expect(task).toHaveCount(0);
-  // An ended run has no Cancel.
+  // An ended run has no Cancel, and one that failed is repaired, not run again.
   await expect(page.getByRole("button", { name: "Cancel run" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Run again" })).toHaveCount(0);
+});
+
+test("a failed run on a phone: its two buttons stay in reach, and Repair opens the same window", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, "/w/acme/jobs/daily_device_stats/runs/run_212");
+  await expect(page.getByRole("link", { name: "Open in the editor" })).toHaveCount(1);
+  await expect(page.getByRole("link", { name: "Open in the editor" })).toBeInViewport({ ratio: 1 });
+  const repair = page.getByRole("button", { name: "Repair", exact: true });
+  await expect(repair).toBeInViewport({ ratio: 1 });
+  await repair.click();
+  await expect(page.getByRole("dialog", { name: "Repair this run" })).toBeVisible();
+});
+
+test("beside a run: the job's runs with this one marked, and what it ran with", async ({ page }) => {
+  await open(page, "/w/acme/jobs/daily_device_stats/runs/run_212", {
+    [`GET ${WS}/runs/run_212`]: { json: fullRun(212, "failed", { parameters: { day: "2026-11-27" } }) },
+  });
+  const runs = page.getByRole("navigation", { name: "Runs of this job" });
+  await expect(runs.getByRole("link")).toHaveCount(2);
+  await expect(runs.locator('[aria-current="page"]')).toHaveAttribute("href", /\/runs\/run_212$/);
+  const details = page.locator(".jb-set");
+  await expect(details).toContainText("Started byschedule");
+  await expect(details).toContainText("4 minutes");
+  await expect(details).toContainText("day2026-11-27");
+  await expect(details).toContainText("run_212");
 });
 
 test("a run whose tasks all ran: the timeline has one line for each", async ({ page }) => {
   await open(page, "/w/acme/jobs/daily_device_stats/runs/run_211", {
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs/run_211": { json: fullRun(211, "succeeded") },
   });
+  await expect(page.getByText("Took 4 minutes 2 seconds.")).toBeVisible();
+  await page.getByText("Order and times").click();
   const lines = page.getByRole("list", { name: "When each task ran" }).getByRole("listitem");
   await expect(lines).toHaveCount(2);
   await expect(lines.first()).toContainText("extract");
   await expect(lines.last()).toContainText("aggregate");
   await fitsEverywhere(page, page.getByRole("main"));
+});
+
+test("Run again starts the job with the values this run had, and links to the new run", async ({ page }) => {
+  const parameters = { day: "2026-11-27" };
+  const stubs = await open(page, "/w/acme/jobs/daily_device_stats/runs/run_211", {
+    [`GET ${WS}/runs/run_211`]: { json: fullRun(211, "succeeded", { parameters }) },
+    [`POST ${WS}/jobs/job_daily_device_stats:run`]: [
+      { status: 503, json: { error: { code: "unavailable", message: "Try again." } } },
+      { status: 202, json: fullRun(215, "queued", { parameters, ended_at: null }) },
+    ],
+  });
+  const again = page.getByRole("button", { name: "Run again" });
+  await again.click();
+  await expect(page.getByText("The run could not start again")).toBeVisible();
+  await again.click();
+  const said = page.getByRole("status").filter({ hasText: "A new run is queued." });
+  await expect(said).toBeFocused();
+  await expect(said.getByRole("link", { name: "Open the new run" })).toHaveAttribute("href", /\/runs\/run_215$/);
+  await expect(page.getByText("The run could not start again")).toHaveCount(0);
+  const posts = stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith("/jobs/job_daily_device_stats:run"));
+  expect(posts.map((s) => s.request.postDataJSON())).toEqual([{ parameters }, { parameters }]);
 });
 
 test("jobs on one compute: the filter is in the address and sent to the server", async ({ page }) => {
@@ -438,7 +507,7 @@ test("rows another principal's attempt kept are refused in words", async ({ page
 
 test("the run page with its graph and log fits every screen size, light and dark", async ({ page }) => {
   test.setTimeout(120_000);
-  await open(page, "/w/acme/jobs/daily_device_stats/runs/run_212");
+  await open(page, "/w/acme/jobs/daily_device_stats/runs/run_212?task=extract");
   await expect(page.getByRole("region", { name: "Log of extract" }).getByRole("listitem")).toHaveCount(3);
   await fitsEverywhere(page, page.getByRole("main"));
 });
@@ -446,10 +515,10 @@ test("the run page with its graph and log fits every screen size, light and dark
 test("a run whose log cannot be read says so and tries again; the rest of the page stays", async ({ page }) => {
   const key = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs/run_212/logs";
   const overrides: Overrides = { [key]: { status: 503, json: { error: { code: "KRISHIV_UNAVAILABLE" } } } };
-  await open(page, "/w/acme/jobs/daily_device_stats/runs/run_212", overrides);
+  await open(page, "/w/acme/jobs/daily_device_stats/runs/run_212?task=extract", overrides);
   const again = page.getByRole("button", { name: /Retry|Try again/ });
   await expect(again).toBeVisible();
-  await expect(page.getByRole("region", { name: "Order of the tasks" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Task extract" })).toBeVisible();
   delete overrides[key];
   await again.click();
   await expect(page.getByRole("region", { name: "Log of extract" }).getByRole("listitem")).toHaveCount(3);
@@ -481,7 +550,7 @@ test("the log of a task that still runs: its pages, then the lines the server se
       return route.fulfill({ contentType: "text/event-stream", body });
     },
   );
-  await page.goto("/w/acme/jobs/daily_device_stats/runs/run_212");
+  await page.goto("/w/acme/jobs/daily_device_stats/runs/run_212?task=extract");
   await stubs.settled();
   const lines = page.getByRole("region", { name: "Log of extract" }).getByRole("listitem");
   await expect(lines).toHaveCount(3);
@@ -566,20 +635,19 @@ test("a run's cost: shown with its unit once the server sends one, 0 included, a
 }) => {
   const RUN = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs/run_212";
   const url = "/w/acme/jobs/daily_device_stats/runs/run_212";
-  const cost = page.locator(".k-facts > div").filter({ hasText: /^\s*Cost/ });
+  const cost = page.locator(".jb-set > div").filter({ hasText: /^\s*Cost/ });
   const overrides: Overrides = { [RUN]: { json: fullRun(212, "failed", { cost: 12_345 }) } };
   await open(page, url, overrides);
   await expect(cost).toContainText("12,345");
-  await page.getByRole("button", { name: "Help: Cost" }).click();
-  await expect(page.getByRole("dialog")).toContainText("in the smallest unit of your operator's currency");
+  await expect(cost).toContainText("in the smallest unit of your operator's currency");
   overrides[RUN] = { json: fullRun(212, "failed", { cost: 0 }) };
   await page.reload();
-  await expect(cost.locator("dd")).toHaveText("0");
+  await expect(cost.locator("dd").first()).toHaveText("0");
   // A size without a rate (null), and a server that has no such field: no figure rather than a wrong one.
   for (const none of [{ cost: null }, {}]) {
     overrides[RUN] = { json: fullRun(212, "failed", none) };
     await page.reload();
-    await expect(page.locator(".k-facts")).toContainText("Took");
+    await expect(page.locator(".jb-set")).toContainText("Took");
     await expect(cost).toHaveCount(0);
   }
 });
@@ -594,7 +662,7 @@ test("a running run: how long it has run, Cancel moves it to cancelling", async 
     "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs/run_213:cancel": { json: { ...running, state: "cancelling" } },
   });
   await expect(page.locator(".jb-detail-err")).toHaveCount(0);
-  await expect(page.locator(".k-facts")).toContainText("1 min 0 s");
+  await expect(page.locator(".jb-set")).toContainText("1 minute");
   await page.getByRole("button", { name: "Cancel run" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Cancel asked" })).toBeVisible();
   await expect(page.locator(".k-page-head")).toContainText("Cancelling");
@@ -623,11 +691,11 @@ test("Repair re-runs only failed tasks: the dialog lists them, the run is queued
   });
   await expect(page.getByRole("button", { name: "Replay from a task" })).toHaveCount(REPLAY_SERVED ? 1 : 0);
   await page.getByRole("button", { name: "Repair", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Repair run run_212" });
-  const list = dialog.getByRole("region", { name: "Tasks that will run" });
-  await expect(list.getByRole("listitem")).toHaveText([/^aggregate\s+Failed$/]);
+  const dialog = page.getByRole("dialog", { name: "Repair this run" });
+  const list = dialog.getByRole("region", { name: "Steps" });
+  await expect(list.getByRole("listitem")).toHaveText(["aggregate Runs again", "extract Stays as it is"]);
   await expect(dialog.getByRole("radio")).toHaveCount(0); // the job still has the run's version
-  await dialog.getByRole("button", { name: "Run 1 task" }).click();
+  await dialog.getByRole("button", { name: "Repair", exact: true }).click();
   await expect(dialog).toBeHidden();
   const status = page.getByRole("status").filter({ hasText: "Repair queued" });
   await expect(status).toContainText("repair pass 1");
@@ -666,12 +734,12 @@ test("Repair of a job changed since: either version, each with its own tasks; a 
     },
   });
   await page.getByRole("button", { name: "Repair", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Repair run run_212" });
-  const items = dialog.getByRole("region", { name: "Tasks that will run" }).getByRole("listitem");
-  await expect(items).toHaveText([/^extract\s+Failed$/, /^aggregate\s+Upstream failed$/, /^report\s+Not run yet$/]);
+  const dialog = page.getByRole("dialog", { name: "Repair this run" });
+  const items = dialog.getByRole("region", { name: "Steps" }).getByRole("listitem");
+  await expect(items).toHaveText(["extract Runs again", "aggregate Runs after it", "report Not run yet"]);
   await dialog.getByRole("radio", { name: "Version 3, the one this run started with" }).check();
   await expect(items).toHaveCount(2);
-  await dialog.getByRole("button", { name: "Run 2 tasks" }).click();
+  await dialog.getByRole("button", { name: "Repair", exact: true }).click();
   await expect(dialog).toContainText("The run was not repaired");
   await expect(dialog).toContainText("This run was repaired 20 times.");
   expect(posted(stubs, "/runs/run_212:repair")).toEqual([{ version: "original" }]);
@@ -698,12 +766,12 @@ test("Repair of a run already repaired with a newer version still offers the ver
     [`POST ${API}/runs/run_212:repair`]: { json: { ...repaired, job_version: 3, state: "queued", repair_pass: 2 } },
   });
   await page.getByRole("button", { name: "Repair", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Repair run run_212" });
-  const items = dialog.getByRole("region", { name: "Tasks that will run" }).getByRole("listitem");
+  const dialog = page.getByRole("dialog", { name: "Repair this run" });
+  const items = dialog.getByRole("region", { name: "Steps" }).getByRole("listitem");
   await expect(items).toHaveCount(3);
   await dialog.getByRole("radio", { name: "Version 3, the one this run started with" }).check();
   await expect(items).toHaveCount(2);
-  await dialog.getByRole("button", { name: "Run 2 tasks" }).click();
+  await dialog.getByRole("button", { name: "Repair", exact: true }).click();
   await expect(dialog).toBeHidden();
   expect(posted(stubs, "/runs/run_212:repair")).toEqual([{ version: "original" }]);
 });
@@ -722,8 +790,8 @@ test("Repair again after an answer that did not come sends the same key until it
       .filter((s) => s.method === "POST" && s.path === `${API}/runs/run_212:repair`)
       .map((s) => s.request.headers()["idempotency-key"]);
   await page.getByRole("button", { name: "Repair", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Repair run run_212" });
-  const go = dialog.getByRole("button", { name: "Run 2 tasks" });
+  const dialog = page.getByRole("dialog", { name: "Repair this run" });
+  const go = dialog.getByRole("button", { name: "Repair", exact: true });
   await go.click();
   await expect(dialog).toContainText("The run was not repaired");
   await expect.poll(() => keys().length).toBe(1);
@@ -749,14 +817,14 @@ test("Repair after a repair whose answer was lost, but which ran, is a new repai
     ],
   });
   await page.getByRole("button", { name: "Repair", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Repair run run_212" });
-  const go = dialog.getByRole("button", { name: "Run 2 tasks" });
+  const dialog = page.getByRole("dialog", { name: "Repair this run" });
+  const go = dialog.getByRole("button", { name: "Repair", exact: true });
   await go.click();
   await expect(dialog).toContainText("The run was not repaired");
   // Back to the tab a minute later: what is stale is read again.
   await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
   await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
-  await expect(page.getByText("Repair pass 1", { exact: true })).toBeAttached();
+  await expect(page.locator(".jb-set")).toContainText("1 time");
   await go.click();
   await expect(dialog).toBeHidden();
   const keys = stubs.sent
@@ -784,9 +852,9 @@ test("Repair refused for a statement that may still run: accepting it is asked f
 }) => {
   const stubs = await open(page, RUN_PAGE, { [`POST ${API}/runs/run_212:repair`]: SESSION_OPEN });
   await page.getByRole("button", { name: "Repair", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Repair run run_212" });
+  const dialog = page.getByRole("dialog", { name: "Repair this run" });
   const accept = dialog.getByRole("checkbox", { name: /^Repair without waiting/ });
-  const again = dialog.getByRole("button", { name: "Run 2 tasks" });
+  const again = dialog.getByRole("button", { name: "Repair", exact: true });
   await expect(again).toBeEnabled();
   await expect(accept).toHaveCount(0);
   await again.click();
@@ -829,9 +897,13 @@ test("A run that succeeded offers Repair only for tasks the job gained since", a
     },
   });
   await page.getByRole("button", { name: "Repair", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Repair run run_212" });
-  const list = dialog.getByRole("region", { name: "Tasks that will run" });
-  await expect(list.getByRole("listitem")).toHaveText([/^report\s+Not run yet$/]);
+  const dialog = page.getByRole("dialog", { name: "Repair this run" });
+  const list = dialog.getByRole("region", { name: "Steps" });
+  await expect(list.getByRole("listitem")).toHaveText([
+    "report Not run yet",
+    "extract Stays as it is",
+    "aggregate Stays as it is",
+  ]);
   await dialog.getByRole("radio", { name: "Version 3, the one this run started with" }).check();
   await expect(dialog.getByRole("button", { name: "Repair", exact: true })).toBeDisabled();
 });
@@ -844,7 +916,7 @@ test("The run of a deleted job: the dialogs say nothing can run again, without R
     },
   });
   for (const [button, title, action] of [
-    ["Repair", "Repair run run_212", "Repair"],
+    ["Repair", "Repair this run", "Repair"],
     ["Replay from a task", "Replay run run_212", "Start the replay"],
   ] as const) {
     if (button !== "Repair" && !REPLAY_SERVED) continue;
@@ -877,11 +949,11 @@ test("Replay from a task: what runs and what keeps its result, then a link to th
   await expect(dialog.getByRole("term")).toHaveText(["Runs", "Keeps its result from this run"]);
   await dialog.getByRole("button", { name: "Start the replay" }).click();
   await page.getByRole("link", { name: "Open run run_214" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toContainText("run_214");
+  await expect(page.locator(".jb-set")).toContainText("run_214");
   expect(posted(stubs, "/runs/run_212:replay")).toEqual([{ from_task: "aggregate" }]);
   // The new run names the one it replays, marks the kept result, and has nothing to repair.
   await expect(page.getByRole("link", { name: "run_212" })).toHaveAttribute("href", RUN_PAGE);
-  await page.getByRole("region", { name: "Tasks of this run" }).getByRole("button", { name: "extract" }).click();
+  await page.getByRole("list", { name: "Steps" }).getByRole("link", { name: "extract" }).click();
   await expect(page.getByRole("region", { name: "Task extract" })).toContainText("Result kept from the replayed run");
   await expect(page.getByRole("button", { name: "Repair", exact: true })).toHaveCount(0);
   await expect(page.getByText("Replay queued")).toHaveCount(0);
@@ -897,12 +969,12 @@ test("the open Repair and Replay dialogs fit every screen size, light and dark",
     [`POST ${API}/runs/run_212:repair`]: SESSION_OPEN,
   });
   await page.getByRole("button", { name: "Repair", exact: true }).click();
-  const repair = page.getByRole("dialog", { name: "Repair run run_212" });
+  const repair = page.getByRole("dialog", { name: "Repair this run" });
   await expect(repair.getByRole("radio")).toHaveCount(2);
   await expect(repair.getByRole("listitem")).toHaveCount(3);
   await fitsEverywhere(page, repair, { modal: true });
   // The longest form of the dialog: refused, with the acceptance to tick.
-  await repair.getByRole("button", { name: "Run 3 tasks" }).click();
+  await repair.getByRole("button", { name: "Repair", exact: true }).click();
   await expect(repair.getByRole("checkbox")).toBeVisible();
   await fitsEverywhere(page, repair, { modal: true });
   await repair.getByRole("button", { name: "Cancel" }).click();
@@ -1391,9 +1463,8 @@ test("when a run ends, its attempts are read once more, every page of them", asy
       json: second ? { items: [RUN_212_TASKS.items[1]] } : { items: [RUN_212_TASKS.items[0]], next_page_token: "p2" },
     });
   });
-  await page.goto("/w/acme/jobs/job_daily_device_stats/runs/run_213");
-  const graph = page.getByRole("region", { name: "Order of the tasks" });
-  await expect(graph.getByRole("button", { name: /extract/ })).toBeVisible();
+  await page.goto("/w/acme/jobs/job_daily_device_stats/runs/run_213?task=extract");
+  await expect(page.getByRole("list", { name: "Steps" }).getByRole("link", { name: "extract" })).toBeVisible();
   pages = true;
   overrides[`GET ${at}`] = { json: fullRun(213, "failed") };
   await page.clock.runFor(10_000);

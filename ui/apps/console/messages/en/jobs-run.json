@@ -1,5 +1,4 @@
 {
-  "taskFailed": "{task} failed",
   "openEditor": "Open in the editor",
   "failedQuery": "Open the query",
   "graphLabel": "Order of the tasks",
@@ -8,7 +7,6 @@
   "taskNotStarted": "Not started",
   "branchTrue": "true",
   "branchFalse": "false",
-  "timelineTitle": "Timeline",
   "timelineLabel": "When each task ran",
   "attemptCount": {
     "one": "{count} attempt",
@@ -45,5 +43,14 @@
   "outputNotKept": "This attempt kept no output.",
   "outputUnavailable": "There is no output: {reason}",
   "gridTitle": "Tasks in the last runs",
-  "gridLabel": "Each task in the last runs"
+  "gridLabel": "Each task in the last runs",
+  "stepFailed": "Step {task} failed",
+  "inStep": "In step {task}.",
+  "inStepAfter": "In step {task}, after {took}.",
+  "supportTitle": "Details for support",
+  "supportClass": "Error class",
+  "supportRun": "Run",
+  "supportStep": "Step",
+  "supportQuery": "Query",
+  "orderTitle": "Order and times"
 }

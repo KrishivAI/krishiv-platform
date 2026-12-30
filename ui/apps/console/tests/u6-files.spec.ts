@@ -6,18 +6,18 @@ import { MY_FILES_PAGE, SHARED_PAGE } from "./stubs";
 import { pageGates } from "./page-gates";
 
 pageGates([
-  { path: "/w/acme/files", ready: "Files", controls: 15, part: ".fp-places ul", overrides: MY_FILES_PAGE },
+  { path: "/w/acme/files", ready: "Files", controls: 16, part: ".fp-places ul", overrides: MY_FILES_PAGE },
   {
     path: "/w/acme/files/shared-with-me",
     ready: "Shared",
     // The link to the access requests is there once the server has them.
-    controls: ACCESS_REQUESTS_SERVED ? 18 : 17,
+    controls: ACCESS_REQUESTS_SERVED ? 19 : 18,
     overrides: SHARED_PAGE,
   },
   {
     path: "/w/acme/files/main/raw/landing",
     ready: "Files",
-    controls: ACCESS_REQUESTS_SERVED ? 27 : 26,
+    controls: ACCESS_REQUESTS_SERVED ? 28 : 27,
     part: ".fp-files input[type=file]",
     overrides: MY_FILES_PAGE,
   },

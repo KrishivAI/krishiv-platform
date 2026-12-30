@@ -102,8 +102,6 @@
   "runNotFoundTitle": "[Ñö šüçh rüñ ···]",
   "runNotFoundBody": "[Ît bélöñgš tö á délétéd jöb, ör ýöü çáññöt réád ît. ···················]",
   "runRepairPass": "[Répáîr pášš {n} ····]",
-  "runParamsTitle": "[Párámétérš ··]",
-  "runFireTime": "[Šçhédüléd för {time} ······]",
   "runStarted": "[Štártéd {time} ····]",
   "runTookLine": "[Töök {took} ···]",
   "runWaiting": "[Wáîtîñg: {reason} ·····]",
@@ -112,9 +110,7 @@
   "cancelFailed": "[Çöüld ñöt çáñçél thé rüñ ········]",
   "cancelAsked": "[Çáñçél áškéd; thé rüñ štöpš áftér îtš rüññîñg táškš áré štöppéd. ························]",
   "repairRun": "[Répáîr ·]",
-  "repairTitle": "[Répáîr rüñ {run} ·····]",
-  "repairBody": "[Rüñš théšé táškš ágáîñ îñ thîš rüñ. Thé öthér táškš kéép théîr réšültš. ···························]",
-  "repairTasksLabel": "[Táškš thát wîll rüñ ······]",
+  "repairTitle": "[Répáîr thîš rüñ ····]",
   "repairNothing": "[Évérý tášk öf thîš véršîöñ šüççéédéd: théré îš ñöthîñg tö répáîr. ························]",
   "repairNeverRan": "[Ñöt rüñ ýét ···]",
   "repairVersionLegend": "[Jöb véršîöñ ···]",
@@ -122,10 +118,6 @@
   "repairVersionOriginal": "[Véršîöñ {n}, thé öñé thîš rüñ štártéd wîth ···············]",
   "repairVersionGone": "[Véršîöñ {n} çáñ ñö löñgér bé réád. ············]",
   "rerunJobDeleted": "[Thîš rüñ'š jöb wáš délétéd, šö ñöthîñg çáñ bé rüñ ágáîñ. ·····················]",
-  "repairAction": {
-    "one": "[Rüñ {count} tášk ·····]",
-    "other": "[Rüñ {count} táškš ·····]"
-  },
   "repairFailed": "[Thé rüñ wáš ñöt répáîréd ········]",
   "repairAccept": "[Répáîr wîthöüt wáîtîñg (áççépt_üñfîñîšhéd). Thé éárlîér štátéméñt máý štîll fîñîšh, ñéxt tö thé répáîréd tášk. ··········································]",
   "repairQueued": "[Répáîr qüéüéd: thé táškš rüñ ágáîñ îñ répáîr pášš {n}. ····················]",
@@ -145,8 +137,6 @@
   "failureNoClass": "[Thé áttémpt fáîléd wîthöüt áñ érrör çlášš. ···············]",
   "taskTitle": "[Tášk {task} ···]",
   "attemptTitle": "[Åttémpt {n} ···]",
-  "attemptsLabel": "[Táškš öf thîš rüñ ·····]",
-  "attemptsTitle": "[Táškš ·]",
   "noAttempts": "[Ñö tášk háš štártéd ýét. ········]",
   "queryLink": "[Qüérý {n} ··]",
   "attemptPending": "[Péñdîñg ·]",
@@ -214,5 +204,21 @@
   "seeSteps": "[Štépš îñ détáîl ····]",
   "seeVersions": "[Véršîöñš áñd défîñîtîöñ ········]",
   "lastFailed": "[îtš lášt rüñ fáîléd ······]",
-  "runTitleFailed": "[Thé lášt rüñ fáîléd ······]"
+  "runTitleFailed": "[Thé lášt rüñ fáîléd ······]",
+  "factPlanned": "[Pláññéd för ···]",
+  "factRepaired": "[Répáîréd ··]",
+  "repairedTimes": {
+    "one": "[{count} tîmé ···]",
+    "other": "[{count} tîméš ····]"
+  },
+  "factRunId": "[Rüñ ·]",
+  "detailsTitle": "[Détáîlš ·]",
+  "runTookLead": "[Töök {took}. ···]",
+  "runAgain": "[Rüñ ágáîñ ··]",
+  "runAgainFailed": "[Thé rüñ çöüld ñöt štárt ágáîñ ··········]",
+  "runAgainQueued": "[Å ñéw rüñ îš qüéüéd. ······]",
+  "openRun": "[Öpéñ thé ñéw rüñ ·····]",
+  "repairRuns": "[Rüñš ágáîñ ··]",
+  "repairAfter": "[Rüñš áftér ît ····]",
+  "repairKeeps": "[Štáýš áš ît îš ····]"
 }

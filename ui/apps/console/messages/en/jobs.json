@@ -102,8 +102,6 @@
   "runNotFoundTitle": "No such run",
   "runNotFoundBody": "It belongs to a deleted job, or you cannot read it.",
   "runRepairPass": "Repair pass {n}",
-  "runParamsTitle": "Parameters",
-  "runFireTime": "Scheduled for {time}",
   "runStarted": "Started {time}",
   "runTookLine": "Took {took}",
   "runWaiting": "Waiting: {reason}",
@@ -112,9 +110,7 @@
   "cancelFailed": "Could not cancel the run",
   "cancelAsked": "Cancel asked; the run stops after its running tasks are stopped.",
   "repairRun": "Repair",
-  "repairTitle": "Repair run {run}",
-  "repairBody": "Runs these tasks again in this run. The other tasks keep their results.",
-  "repairTasksLabel": "Tasks that will run",
+  "repairTitle": "Repair this run",
   "repairNothing": "Every task of this version succeeded: there is nothing to repair.",
   "repairNeverRan": "Not run yet",
   "repairVersionLegend": "Job version",
@@ -122,10 +118,6 @@
   "repairVersionOriginal": "Version {n}, the one this run started with",
   "repairVersionGone": "Version {n} can no longer be read.",
   "rerunJobDeleted": "This run's job was deleted, so nothing can be run again.",
-  "repairAction": {
-    "one": "Run {count} task",
-    "other": "Run {count} tasks"
-  },
   "repairFailed": "The run was not repaired",
   "repairAccept": "Repair without waiting (accept_unfinished). The earlier statement may still finish, next to the repaired task.",
   "repairQueued": "Repair queued: the tasks run again in repair pass {n}.",
@@ -145,8 +137,6 @@
   "failureNoClass": "The attempt failed without an error class.",
   "taskTitle": "Task {task}",
   "attemptTitle": "Attempt {n}",
-  "attemptsLabel": "Tasks of this run",
-  "attemptsTitle": "Tasks",
   "noAttempts": "No task has started yet.",
   "queryLink": "Query {n}",
   "attemptPending": "Pending",
@@ -214,5 +204,21 @@
   "seeSteps": "Steps in detail",
   "seeVersions": "Versions and definition",
   "lastFailed": "its last run failed",
-  "runTitleFailed": "The last run failed"
+  "runTitleFailed": "The last run failed",
+  "factPlanned": "Planned for",
+  "factRepaired": "Repaired",
+  "repairedTimes": {
+    "one": "{count} time",
+    "other": "{count} times"
+  },
+  "factRunId": "Run",
+  "detailsTitle": "Details",
+  "runTookLead": "Took {took}.",
+  "runAgain": "Run again",
+  "runAgainFailed": "The run could not start again",
+  "runAgainQueued": "A new run is queued.",
+  "openRun": "Open the new run",
+  "repairRuns": "Runs again",
+  "repairAfter": "Runs after it",
+  "repairKeeps": "Stays as it is"
 }

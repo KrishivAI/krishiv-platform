@@ -2257,6 +2257,17 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
 .k-item div.end {
   position: relative;
 }
+/* On a phone the line takes the lines it needs: there is no window to make wider. */
+@media (max-width: 767px) {
+  .k-item .line {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+}
+/* A list in a dialog goes by the dialog's width, not by the page's. */
+dialog .k-list {
+  container-type: inline-size;
+}
 /* In a wide window the line stands beside the name, so that the eye does not cross an empty middle. */
 @container (min-width: 1500px) {
   .k-item .txt:has(.line) {

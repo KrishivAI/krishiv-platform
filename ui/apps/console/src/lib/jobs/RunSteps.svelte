@@ -1,10 +1,10 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- A run's tasks: their graph, or a list where they have no order, then the timeline, and the chosen task's log and
-     attempts. The address says which task and attempt are open. -->
+<!-- A run's steps, in their order, with how each went; the chosen one's attempts and log under them. The picture of
+     their order and the timeline open on a press. The address says which step and attempt are open. -->
 <script lang="ts">
-  import { MediaQuery } from "svelte/reactivity";
   import { goto } from "$app/navigation";
+  import { tick } from "svelte";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { createQuery } from "@tanstack/svelte-query";
@@ -13,12 +13,23 @@
   import * as t from "#lib/i18n/gen/jobs-run.ts";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import { locale } from "#lib/i18n/runtime.svelte.ts";
   import Graph from "#lib/ui/flow/Graph.svelte";
   import Timeline from "#lib/ui/flow/Timeline.svelte";
+  import ListRow from "#lib/ui/ListRow.svelte";
+  import { stateIcon } from "./state-icon.ts";
   import { attemptStateView, type Attempt, type Run } from "./model.ts";
   import { jobVersionQuery } from "./rerun.ts";
-  import { runTasks, shownTask } from "./run-tasks.ts";
-  import { parseRunView, runGraph, runViewSearch, shownAttempt, timelineRows, type RunView } from "./run-view.ts";
+  import { runTasks } from "./run-tasks.ts";
+  import {
+    attemptTook,
+    parseRunView,
+    runGraph,
+    runViewSearch,
+    shownAttempt,
+    timelineRows,
+    type RunView,
+  } from "./run-view.ts";
 
   type Props = {
     ws: string;
@@ -39,7 +50,7 @@
 
   const tasks = $derived(runTasks(attempts));
   const view = $derived(parseRunView(page.url.searchParams));
-  const task = $derived(shownTask(tasks, view.task));
+  const task = $derived(tasks.find((one) => one.key === view.task));
   const shown = $derived(task && shownAttempt(task, view));
   const failed = (a: Attempt) => attemptStateView(a.state).tone === "err";
 
@@ -58,63 +69,61 @@
       run: run.id,
     }) + runViewSearch(next);
 
-  const stacked = new MediaQuery("(max-width: 1023px)", false);
+  /** "31 seconds", "Failed after 11 seconds", "Did not run". A step kept back by a failed one did not go wrong itself. */
+  function wentText(key: string, word: string): string {
+    const latest = tasks.find((one) => one.key === key)?.latest;
+    if (!latest || latest.state === "upstream_failed") return over ? t.taskDidNotRun() : word;
+    const v = attemptStateView(latest.state);
+    const took = attemptTook(latest, locale());
+    if (took === undefined || v.busy) return v.word;
+    return v.tone === "ok" ? took : m.endedAfter({ state: v.word, took });
+  }
+  const steps = $derived(
+    graph.nodes.map((n) => {
+      const latest = tasks.find((one) => one.key === n.id)?.latest;
+      const kept = !latest || latest.state === "upstream_failed";
+      return {
+        key: n.id,
+        ...stateIcon(kept ? undefined : n.state),
+        line: wentText(n.id, n.state?.word ?? ""),
+        href: latest ? address({ task: n.id }) : undefined,
+      };
+    }),
+  );
+
+  let more = $state(false);
   let title: HTMLElement | undefined = $state();
-  /** Where the details are below the list, they take the focus, so that the choice is seen. */
+  /** The details are under the list, so they take the focus and the choice is seen. */
   async function choose(key: string) {
-    // A task that has not started has nothing to open.
+    // A step that has not started has nothing to open.
     if (!tasks.some((one) => one.key === key)) return;
     // eslint-disable-next-line svelte/no-navigation-without-resolve -- a resolved path with a query string
     await goto(address({ task: key }), { replace: true, reset: false });
-    if (stacked.current) title?.focus();
+    await tick();
+    title?.focus();
+  }
+  /** A plain press on a step's row; a new tab still opens its address. */
+  function pressed(e: MouseEvent) {
+    const link = (e.target as Element).closest("a");
+    if (!link || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const key = new URL(link.href).searchParams.get("task");
+    if (!key) return;
+    e.preventDefault();
+    void choose(key);
   }
 </script>
 
-{#snippet list()}
-  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-  <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.attemptsLabel()}>
-    <table class="k-grid k-grid--rows">
-      <thead>
-        <tr>
-          <th>{m.colTask()}</th>
-          <th>{m.colState()}</th>
-          <th>{m.colTook()}</th>
-        </tr>
-      </thead>
-      <tbody>
-        {#each tasks as one (one.key)}
-          {@const v = attemptStateView(one.latest.state)}
-          <tr class:jb-chosen={one.key === task?.key}>
-            <td class="lead">
-              <button class="jb-open" aria-current={one.key === task?.key} onclick={() => choose(one.key)}>
-                {one.key}
-              </button>
-            </td>
-            <td class="state"><span class={badgeClass(v.tone)}>{v.word}</span></td>
-            <td data-label={m.colTook()}>{span(one.latest.started_at, one.latest.ended_at)}</td>
-          </tr>
-        {/each}
-      </tbody>
-    </table>
-  </div>
-{/snippet}
-
-<div class="jb-run">
-  <div class="jb-run-order">
-    {#if version.isLoading}
-      <Loading lines={3} />
-    {:else if graph.edges.length > 0}
-      <Graph {...graph} label={t.graphLabel()} nodeHead={t.graphHead()} selected={task?.key} onselect={choose} />
-    {:else}
-      {@render list()}
-    {/if}
-    {#if rows.length > 1}
-      <section aria-labelledby="jb-timeline-title">
-        <h3 id="jb-timeline-title">{t.timelineTitle()}</h3>
-        <Timeline {rows} label={t.timelineLabel()} {now} />
-      </section>
-    {/if}
-  </div>
+<div class="jb-steps">
+  {#if version.isLoading}
+    <Loading lines={3} />
+  {:else}
+    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+    <ul class="k-list" aria-label={m.stepsTitle()} onclick={pressed}>
+      {#each steps as one (one.key)}
+        <ListRow icon={one.icon} tone={one.tone} name={one.key} href={one.href} line={one.line} />
+      {/each}
+    </ul>
+  {/if}
 
   {#if task}
     <section class="jb-detail" aria-labelledby="jb-detail-title">
@@ -192,5 +201,17 @@
         <p class="jb-quiet">{t.logNotStarted()}</p>
       {/if}
     </div>
+  {/if}
+
+  {#if graph.edges.length > 0 || rows.length > 1}
+    <details class="jb-order" bind:open={more}>
+      <summary>{t.orderTitle()}</summary>
+      {#if more}
+        {#if graph.edges.length > 0}
+          <Graph {...graph} label={t.graphLabel()} nodeHead={t.graphHead()} selected={task?.key} onselect={choose} />
+        {/if}
+        {#if rows.length > 1}<Timeline {rows} label={t.timelineLabel()} {now} />{/if}
+      {/if}
+    </details>
   {/if}
 </div>

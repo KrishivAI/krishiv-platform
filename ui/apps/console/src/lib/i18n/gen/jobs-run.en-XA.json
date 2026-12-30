@@ -1,5 +1,4 @@
 {
-  "taskFailed": "[{task} fáîléd ····]",
   "openEditor": "[Öpéñ îñ thé édîtör ······]",
   "failedQuery": "[Öpéñ thé qüérý ····]",
   "graphLabel": "[Ördér öf thé táškš ······]",
@@ -8,7 +7,6 @@
   "taskNotStarted": "[Ñöt štártéd ···]",
   "branchTrue": "[trüé ·]",
   "branchFalse": "[fálšé ·]",
-  "timelineTitle": "[Tîmélîñé ··]",
   "timelineLabel": "[Whéñ éáçh tášk ráñ ······]",
   "attemptCount": {
     "one": "[{count} áttémpt ····]",
@@ -45,5 +43,14 @@
   "outputNotKept": "[Thîš áttémpt képt ñö öütpüt. ··········]",
   "outputUnavailable": "[Théré îš ñö öütpüt: {reason} ··········]",
   "gridTitle": "[Táškš îñ thé lášt rüñš ·······]",
-  "gridLabel": "[Éáçh tášk îñ thé lášt rüñš ·········]"
+  "gridLabel": "[Éáçh tášk îñ thé lášt rüñš ·········]",
+  "stepFailed": "[Štép {task} fáîléd ······]",
+  "inStep": "[Îñ štép {task}. ····]",
+  "inStepAfter": "[Îñ štép {task}, áftér {took}. ··········]",
+  "supportTitle": "[Détáîlš för šüppört ······]",
+  "supportClass": "[Érrör çlášš ···]",
+  "supportRun": "[Rüñ ·]",
+  "supportStep": "[Štép ·]",
+  "supportQuery": "[Qüérý ·]",
+  "orderTitle": "[Ördér áñd tîméš ····]"
 }

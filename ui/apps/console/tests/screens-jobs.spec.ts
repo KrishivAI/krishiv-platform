@@ -62,7 +62,7 @@ pagePictures([
     part: ".cm-content",
   },
   { name: "job", path: "/w/acme/jobs/daily_device_stats", ready: "daily_device_stats", at: NOW },
-  { name: "run", path: "/w/acme/jobs/daily_device_stats/runs/run_212", ready: "Run run_212", at: NOW },
+  { name: "run", path: "/w/acme/jobs/daily_device_stats/runs/run_212", ready: "Yesterday, 02:00", at: NOW },
   {
     name: "job-compare",
     path: "/w/acme/jobs/daily_device_stats/compare?a=run_211&b=run_212",

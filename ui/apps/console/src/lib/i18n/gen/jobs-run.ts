@@ -6,7 +6,6 @@ import { msg, plural, register } from "../runtime.svelte";
 
 register("jobs-run", { "en-XA": () => import("./jobs-run.en-XA.json") });
 
-export const taskFailed = (values: { task: string | number }): string => msg("jobs-run", "taskFailed", "{task} failed", values);
 export const openEditor = (): string => msg("jobs-run", "openEditor", "Open in the editor");
 export const failedQuery = (): string => msg("jobs-run", "failedQuery", "Open the query");
 export const graphLabel = (): string => msg("jobs-run", "graphLabel", "Order of the tasks");
@@ -15,7 +14,6 @@ export const taskDidNotRun = (): string => msg("jobs-run", "taskDidNotRun", "Did
 export const taskNotStarted = (): string => msg("jobs-run", "taskNotStarted", "Not started");
 export const branchTrue = (): string => msg("jobs-run", "branchTrue", "true");
 export const branchFalse = (): string => msg("jobs-run", "branchFalse", "false");
-export const timelineTitle = (): string => msg("jobs-run", "timelineTitle", "Timeline");
 export const timelineLabel = (): string => msg("jobs-run", "timelineLabel", "When each task ran");
 export const attemptCount = (values: { count: number }): string => plural("jobs-run", "attemptCount", {"one":"{count} attempt","other":"{count} attempts"} as { other: string }, values);
 export const logTitle = (values: { task: string | number }): string => msg("jobs-run", "logTitle", "Log of {task}", values);
@@ -47,3 +45,12 @@ export const outputNotKept = (): string => msg("jobs-run", "outputNotKept", "Thi
 export const outputUnavailable = (values: { reason: string | number }): string => msg("jobs-run", "outputUnavailable", "There is no output: {reason}", values);
 export const gridTitle = (): string => msg("jobs-run", "gridTitle", "Tasks in the last runs");
 export const gridLabel = (): string => msg("jobs-run", "gridLabel", "Each task in the last runs");
+export const stepFailed = (values: { task: string | number }): string => msg("jobs-run", "stepFailed", "Step {task} failed", values);
+export const inStep = (values: { task: string | number }): string => msg("jobs-run", "inStep", "In step {task}.", values);
+export const inStepAfter = (values: { task: string | number; took: string | number }): string => msg("jobs-run", "inStepAfter", "In step {task}, after {took}.", values);
+export const supportTitle = (): string => msg("jobs-run", "supportTitle", "Details for support");
+export const supportClass = (): string => msg("jobs-run", "supportClass", "Error class");
+export const supportRun = (): string => msg("jobs-run", "supportRun", "Run");
+export const supportStep = (): string => msg("jobs-run", "supportStep", "Step");
+export const supportQuery = (): string => msg("jobs-run", "supportQuery", "Query");
+export const orderTitle = (): string => msg("jobs-run", "orderTitle", "Order and times");

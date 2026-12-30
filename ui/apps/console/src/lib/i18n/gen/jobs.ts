@@ -109,8 +109,6 @@ export const runPageTitle = (values: { run: string | number }): string => msg("j
 export const runNotFoundTitle = (): string => msg("jobs", "runNotFoundTitle", "No such run");
 export const runNotFoundBody = (): string => msg("jobs", "runNotFoundBody", "It belongs to a deleted job, or you cannot read it.");
 export const runRepairPass = (values: { n: string | number }): string => msg("jobs", "runRepairPass", "Repair pass {n}", values);
-export const runParamsTitle = (): string => msg("jobs", "runParamsTitle", "Parameters");
-export const runFireTime = (values: { time: string | number }): string => msg("jobs", "runFireTime", "Scheduled for {time}", values);
 export const runStarted = (values: { time: string | number }): string => msg("jobs", "runStarted", "Started {time}", values);
 export const runTookLine = (values: { took: string | number }): string => msg("jobs", "runTookLine", "Took {took}", values);
 export const runWaiting = (values: { reason: string | number }): string => msg("jobs", "runWaiting", "Waiting: {reason}", values);
@@ -119,9 +117,7 @@ export const compareRun = (): string => msg("jobs", "compareRun", "Compare with 
 export const cancelFailed = (): string => msg("jobs", "cancelFailed", "Could not cancel the run");
 export const cancelAsked = (): string => msg("jobs", "cancelAsked", "Cancel asked; the run stops after its running tasks are stopped.");
 export const repairRun = (): string => msg("jobs", "repairRun", "Repair");
-export const repairTitle = (values: { run: string | number }): string => msg("jobs", "repairTitle", "Repair run {run}", values);
-export const repairBody = (): string => msg("jobs", "repairBody", "Runs these tasks again in this run. The other tasks keep their results.");
-export const repairTasksLabel = (): string => msg("jobs", "repairTasksLabel", "Tasks that will run");
+export const repairTitle = (): string => msg("jobs", "repairTitle", "Repair this run");
 export const repairNothing = (): string => msg("jobs", "repairNothing", "Every task of this version succeeded: there is nothing to repair.");
 export const repairNeverRan = (): string => msg("jobs", "repairNeverRan", "Not run yet");
 export const repairVersionLegend = (): string => msg("jobs", "repairVersionLegend", "Job version");
@@ -129,7 +125,6 @@ export const repairVersionCurrent = (values: { n: string | number }): string => 
 export const repairVersionOriginal = (values: { n: string | number }): string => msg("jobs", "repairVersionOriginal", "Version {n}, the one this run started with", values);
 export const repairVersionGone = (values: { n: string | number }): string => msg("jobs", "repairVersionGone", "Version {n} can no longer be read.", values);
 export const rerunJobDeleted = (): string => msg("jobs", "rerunJobDeleted", "This run's job was deleted, so nothing can be run again.");
-export const repairAction = (values: { count: number }): string => plural("jobs", "repairAction", {"one":"Run {count} task","other":"Run {count} tasks"} as { other: string }, values);
 export const repairFailed = (): string => msg("jobs", "repairFailed", "The run was not repaired");
 export const repairAccept = (): string => msg("jobs", "repairAccept", "Repair without waiting (accept_unfinished). The earlier statement may still finish, next to the repaired task.");
 export const repairQueued = (values: { n: string | number }): string => msg("jobs", "repairQueued", "Repair queued: the tasks run again in repair pass {n}.", values);
@@ -149,8 +144,6 @@ export const attemptReplayed = (): string => msg("jobs", "attemptReplayed", "Res
 export const failureNoClass = (): string => msg("jobs", "failureNoClass", "The attempt failed without an error class.");
 export const taskTitle = (values: { task: string | number }): string => msg("jobs", "taskTitle", "Task {task}", values);
 export const attemptTitle = (values: { n: string | number }): string => msg("jobs", "attemptTitle", "Attempt {n}", values);
-export const attemptsLabel = (): string => msg("jobs", "attemptsLabel", "Tasks of this run");
-export const attemptsTitle = (): string => msg("jobs", "attemptsTitle", "Tasks");
 export const noAttempts = (): string => msg("jobs", "noAttempts", "No task has started yet.");
 export const queryLink = (values: { n: string | number }): string => msg("jobs", "queryLink", "Query {n}", values);
 export const attemptPending = (): string => msg("jobs", "attemptPending", "Pending");
@@ -216,3 +209,16 @@ export const seeSteps = (): string => msg("jobs", "seeSteps", "Steps in detail")
 export const seeVersions = (): string => msg("jobs", "seeVersions", "Versions and definition");
 export const lastFailed = (): string => msg("jobs", "lastFailed", "its last run failed");
 export const runTitleFailed = (): string => msg("jobs", "runTitleFailed", "The last run failed");
+export const factPlanned = (): string => msg("jobs", "factPlanned", "Planned for");
+export const factRepaired = (): string => msg("jobs", "factRepaired", "Repaired");
+export const repairedTimes = (values: { count: number }): string => plural("jobs", "repairedTimes", {"one":"{count} time","other":"{count} times"} as { other: string }, values);
+export const factRunId = (): string => msg("jobs", "factRunId", "Run");
+export const detailsTitle = (): string => msg("jobs", "detailsTitle", "Details");
+export const runTookLead = (values: { took: string | number }): string => msg("jobs", "runTookLead", "Took {took}.", values);
+export const runAgain = (): string => msg("jobs", "runAgain", "Run again");
+export const runAgainFailed = (): string => msg("jobs", "runAgainFailed", "The run could not start again");
+export const runAgainQueued = (): string => msg("jobs", "runAgainQueued", "A new run is queued.");
+export const openRun = (): string => msg("jobs", "openRun", "Open the new run");
+export const repairRuns = (): string => msg("jobs", "repairRuns", "Runs again");
+export const repairAfter = (): string => msg("jobs", "repairAfter", "Runs after it");
+export const repairKeeps = (): string => msg("jobs", "repairKeeps", "Stays as it is");

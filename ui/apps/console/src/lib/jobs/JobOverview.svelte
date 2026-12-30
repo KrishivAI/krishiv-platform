@@ -23,16 +23,15 @@
   } from "#lib/jobs/model.ts";
   import { runTasksQuery } from "#lib/jobs/queries.ts";
   import { runTasks } from "#lib/jobs/run-tasks.ts";
-  import { runGraph, runViewSearch } from "#lib/jobs/run-view.ts";
+  import { stateIcon } from "#lib/jobs/state-icon.ts";
+  import { attemptTook, runGraph, runViewSearch } from "#lib/jobs/run-view.ts";
   import { atText, dateText, longText, nameText } from "#lib/jobs/when.ts";
   import { LIVE_POLL_MS } from "#lib/queries/live.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Graph from "#lib/ui/flow/Graph.svelte";
   import type { GraphNode } from "#lib/ui/flow/graph.ts";
-  import type { State } from "#lib/ui/flow/state.ts";
   import Icon from "#lib/ui/Icon.svelte";
-  import type { IconName } from "#lib/ui/icons.ts";
   import ListRow from "#lib/ui/ListRow.svelte";
   import { px } from "#lib/sql/cssom.ts";
 
@@ -79,11 +78,7 @@
     ),
   );
 
-  const took = (a: Attempt) => {
-    const from = Date.parse(a.started_at ?? "");
-    const to = Date.parse(a.ended_at ?? "");
-    return Number.isFinite(from) && Number.isFinite(to) ? longText(Math.max(0, to - from), loc) : undefined;
-  };
+  const took = (a: Attempt) => attemptTook(a, loc);
   /** The steps, with how each went once the last run's are read. One that went well says how long it took. */
   const steps = $derived.by(() => {
     const read = last && attempts.data;
@@ -104,12 +99,6 @@
       }),
     };
   });
-
-  function icon(state: State | undefined): { icon: IconName; tone?: "err" | "warn" } {
-    if (state?.tone === "err") return { icon: "err", tone: "err" };
-    if (state?.tone === "warn") return { icon: "warn", tone: "warn" };
-    return { icon: state?.tone === "ok" ? "check" : "jobs" };
-  }
 
   const bars = $derived(runs.slice(0, BARS).toReversed());
   const longest = $derived(Math.max(1, ...bars.map((r) => runTook(r, now) ?? 0)));
@@ -153,7 +142,7 @@
   {#if phone.current}
     <ul class="k-list">
       {#each steps.nodes as n (n.id)}
-        <ListRow {...icon(n.state)} name={n.title} href={n.href} line={n.state?.word} />
+        <ListRow {...stateIcon(n.state)} name={n.title} href={n.href} line={n.state?.word} />
       {/each}
     </ul>
   {:else}
@@ -185,7 +174,7 @@
     <ul class="k-list" aria-label={m.runsLabel()}>
       {#each listed as r (r.id)}
         <ListRow
-          {...icon(runStateView(r.state))}
+          {...stateIcon(runStateView(r.state))}
           name={nameText(r.queued_at, now, loc) || r.id}
           href={href(r.id)}
           line={runLine(r)}
