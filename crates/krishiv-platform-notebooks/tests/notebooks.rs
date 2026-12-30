@@ -16,8 +16,8 @@ use krishiv_platform_api::internal::{InternalAuth, InternalCaller, Program, Prog
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
 use krishiv_platform_notebooks::routes::{entries, mount_notebooks};
 use krishiv_platform_notebooks::seams::{
-    ComputeFacts, ComputePick, Computes, Contents, FileFacts, Files, GitCopies, Presented,
-    SeamFuture, TicketClaims, TicketMint, TicketSubject,
+    ComputeFacts, ComputePick, Computes, Contents, ContentsRead, FileFacts, Files, GitCopies,
+    Presented, SeamFuture, TicketClaims, TicketMint, TicketSubject,
 };
 use krishiv_platform_notebooks::{Notebooks, internal};
 use krishiv_platform_store::TenantTx;
@@ -190,9 +190,17 @@ impl Contents for Fakes {
         file: &'a FileFacts,
         seconds: u32,
         _recorder: &'a Recorder,
-    ) -> SeamFuture<'a, String> {
+    ) -> SeamFuture<'a, ContentsRead> {
         self.with(|around| around.read.push((caller.principal_id, file.id, seconds)));
-        Box::pin(async { Ok("https://bucket.example/notebook".to_owned()) })
+        Box::pin(async {
+            Ok(ContentsRead {
+                url: "https://bucket.example/notebook".to_owned(),
+                size: 17,
+                version: "v1".to_owned(),
+                modified_at: "2026-12-30T00:00:00Z".to_owned(),
+                modified_by: None,
+            })
+        })
     }
 }
 
@@ -545,6 +553,10 @@ async fn a_ticket_reads_its_notebook_only_while_its_person_may() -> TestResult {
     let (status, answer) = world.read("relay", file, "anns").await?;
     assert_eq!(status, StatusCode::OK, "{answer}");
     assert_eq!(answer["url"], "https://bucket.example/notebook");
+    assert_eq!(answer["volume"], "main.default.notes");
+    assert_eq!(answer["path"], "a.ipynb");
+    assert_eq!(answer["version"], "v1");
+    assert_eq!(answer["size"], 17);
     assert_eq!(world.fakes.with(|a| a.read.clone()), [(ann, file, 300)]);
 
     for (role, ticket, expected) in [

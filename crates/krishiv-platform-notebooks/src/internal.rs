@@ -117,7 +117,7 @@ impl Notebooks {
         let mut tx = self.tx(&caller, workspace).await?;
         let facts = self.file(&mut tx, &caller, workspace, file).await?;
         tx.commit().await.map_err(store_error)?;
-        let url = self
+        let read = self
             .contents
             .read_url(
                 &caller,
@@ -127,8 +127,30 @@ impl Notebooks {
                 &recorder.by(caller),
             )
             .await?;
-        Ok(NotebookFileRead { url })
+        let (volume, path) = place(&facts.path).ok_or_else(|| {
+            ApiError::new(
+                ErrorCode::Internal,
+                "This did not finish. Try again. If it keeps happening, send the support id to your admin.",
+            )
+        })?;
+        Ok(NotebookFileRead {
+            url: read.url,
+            volume,
+            path,
+            size: read.size,
+            version: read.version,
+            modified_at: read.modified_at,
+            modified_by: read.modified_by,
+        })
     }
+}
+
+/// The volume's full name and the path in it, of `/Volumes/<catalog>/<schema>/<volume>/<path>`.
+fn place(full: &str) -> Option<(String, String)> {
+    let mut parts = full.strip_prefix("/Volumes/")?.splitn(4, '/');
+    let (catalog, schema, volume) = (parts.next()?, parts.next()?, parts.next()?);
+    let path = parts.next()?;
+    Some((format!("{catalog}.{schema}.{volume}"), path.to_owned()))
 }
 
 /// The entries [`mount`] mounts.

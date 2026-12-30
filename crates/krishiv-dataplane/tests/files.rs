@@ -1,0 +1,242 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! The relay's storage against a `platformd` and an object store that answer what a test tells them to.
+#![expect(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    reason = "tests"
+)]
+#![expect(dead_code, reason = "not all helpers are used here")]
+
+mod common;
+
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
+
+use krishiv_dataplane::files::PlatformdFiles;
+use krishiv_platform_kernel_relay::{
+    FilesError, NotebookFiles as _, ReadVersion, Ticket, VersionName,
+};
+use krishiv_platform_outbound::client::{tls_config, webpki_roots};
+use krishiv_platform_outbound::{Client, Dial, DialFuture, Limits, Resolve, ResolveFuture, Rules};
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::{TcpListener, TcpStream, UnixListener};
+
+use common::{claims, keys, token};
+
+const NOTEBOOK: &str = "{\"cells\":[]}";
+
+/// Every name is at one public address.
+#[derive(Debug)]
+struct Public;
+
+impl Resolve for Public {
+    fn resolve<'a>(&'a self, _host: &'a str, port: u16) -> ResolveFuture<'a> {
+        let address = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34)), port);
+        Box::pin(async move { Ok(vec![address]) })
+    }
+}
+
+/// Whatever is dialled, the fake store is reached.
+#[derive(Debug)]
+struct To(SocketAddr);
+
+impl Dial for To {
+    fn dial(&self, _addr: SocketAddr) -> DialFuture<'_> {
+        Box::pin(TcpStream::connect(self.0))
+    }
+}
+
+/// Reads until the request's head and the body it declares have arrived.
+async fn request(stream: &mut (impl tokio::io::AsyncRead + Unpin)) -> String {
+    let mut read = Vec::new();
+    let mut part = [0; 4096];
+    loop {
+        let n = stream.read(&mut part).await.unwrap();
+        read.extend_from_slice(&part[..n]);
+        let text = String::from_utf8_lossy(&read).into_owned();
+        if let Some((head, body)) = text.split_once("\r\n\r\n") {
+            let length = head
+                .lines()
+                .find_map(|l| {
+                    l.to_ascii_lowercase()
+                        .strip_prefix("content-length:")?
+                        .trim()
+                        .parse()
+                        .ok()
+                })
+                .unwrap_or(0);
+            if body.len() >= length || n == 0 {
+                return text;
+            }
+        }
+        assert!(n > 0, "the request ended early: {text}");
+    }
+}
+
+fn answer(status: &str, body: &str) -> String {
+    format!(
+        "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+/// What was asked of the two fakes.
+#[derive(Default)]
+struct Asked {
+    platformd: Vec<String>,
+    storage: Vec<String>,
+}
+
+struct World {
+    files: PlatformdFiles,
+    asked: Arc<Mutex<Asked>>,
+    socket: PathBuf,
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.socket);
+    }
+}
+
+/// A `platformd` that answers `status` and `body`, and a store that answers `stored`.
+async fn world(name: &str, status: &'static str, body: Value, stored: &'static str) -> World {
+    let asked = Arc::new(Mutex::new(Asked::default()));
+    let socket = std::env::temp_dir().join(format!("dp-files-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_file(&socket);
+    let platformd = UnixListener::bind(&socket).unwrap();
+    let store = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let store_address = store.local_addr().unwrap();
+    let log = Arc::clone(&asked);
+    tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = platformd.accept().await.unwrap();
+            let text = request(&mut stream).await;
+            log.lock().unwrap().platformd.push(text);
+            let _ = stream
+                .write_all(answer(status, &body.to_string()).as_bytes())
+                .await;
+        }
+    });
+    let log = Arc::clone(&asked);
+    tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = store.accept().await.unwrap();
+            let text = request(&mut stream).await;
+            log.lock().unwrap().storage.push(text);
+            let _ = stream.write_all(answer("200 OK", stored).as_bytes()).await;
+        }
+    });
+    let client = Client::with_parts(
+        Rules {
+            allow_http: true,
+            ..Rules::default()
+        },
+        Limits::default(),
+        Arc::new(Public),
+        Arc::new(To(store_address)),
+        tls_config(webpki_roots()).unwrap(),
+    );
+    World {
+        files: PlatformdFiles::with_client(socket.clone(), client),
+        asked,
+        socket,
+    }
+}
+
+fn found(size: usize) -> Value {
+    json!({
+        "url": "http://bucket.example/o?sig=secret",
+        "volume": "main.default.files", "path": "a.ipynb", "size": size, "version": "v7",
+        "modified_at": "2026-12-30T00:00:00Z", "modified_by": {"id": "p1", "name": "Ann"},
+    })
+}
+
+fn ticket() -> (String, Ticket) {
+    let now = SystemTime::now();
+    let text = token(&claims(now));
+    let ticket = keys().verify(&text, now).expect("a ticket");
+    (text, ticket)
+}
+
+#[tokio::test]
+async fn the_current_version_is_read_with_the_persons_ticket() {
+    let world = world("read", "200 OK", found(NOTEBOOK.len()), NOTEBOOK).await;
+    let (text, ticket) = ticket();
+    let opened = world
+        .files
+        .open(&ticket, &VersionName::Head, 1024)
+        .await
+        .expect("the notebook");
+    assert_eq!(opened.bytes, NOTEBOOK.as_bytes());
+    assert_eq!(opened.version, ReadVersion::Head { token: "v7".into() });
+    assert_eq!(opened.place.volume, "main.default.files");
+    assert_eq!(opened.place.written_by.expect("a writer").name, "Ann");
+
+    let asked = world.asked.lock().unwrap();
+    let request = &asked.platformd[0];
+    assert!(
+        request.starts_with("POST /internal/v1/notebook-files:authorize "),
+        "{request}"
+    );
+    let body: Value = serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(body["ticket"], text);
+    assert_eq!(body["verb"], "read");
+    assert_eq!(body["file_id"], opened.place.file_id);
+    // The store gets no credential of the person's or the program's.
+    let fetched = asked.storage[0].to_ascii_lowercase();
+    assert!(fetched.starts_with("get /o?sig=secret "), "{fetched}");
+    assert!(!fetched.contains("authorization") && !fetched.contains(&text.to_ascii_lowercase()));
+}
+
+#[tokio::test]
+async fn a_refusal_of_platformd_reads_nothing() {
+    for (name, status, expected) in [
+        ("forbidden", "403 Forbidden", FilesError::NotFound),
+        ("gone", "404 Not Found", FilesError::NotFound),
+        ("busy", "503 Service Unavailable", FilesError::Unavailable),
+    ] {
+        let world = world(name, status, json!({}), NOTEBOOK).await;
+        let (_, ticket) = ticket();
+        let refused = world.files.open(&ticket, &VersionName::Head, 1024).await;
+        assert_eq!(refused.expect_err(name), expected, "{name}");
+        assert!(world.asked.lock().unwrap().storage.is_empty(), "{name}");
+    }
+}
+
+#[tokio::test]
+async fn a_notebook_over_the_limit_is_not_fetched() {
+    let world = world("large", "200 OK", found(2048), NOTEBOOK).await;
+    let (_, ticket) = ticket();
+    let refused = world.files.open(&ticket, &VersionName::Head, 1024).await;
+    assert_eq!(
+        refused.expect_err("large"),
+        FilesError::TooLarge { bytes: 2048 }
+    );
+    assert!(world.asked.lock().unwrap().storage.is_empty());
+}
+
+#[tokio::test]
+async fn bytes_of_another_length_are_not_given_the_version() {
+    let world = world("changed", "200 OK", found(NOTEBOOK.len() + 1), NOTEBOOK).await;
+    let (_, ticket) = ticket();
+    let refused = world.files.open(&ticket, &VersionName::Head, 1024).await;
+    assert_eq!(refused.expect_err("changed"), FilesError::Unavailable);
+}
+
+#[tokio::test]
+async fn an_earlier_version_is_not_read_yet() {
+    let world = world("earlier", "200 OK", found(1), NOTEBOOK).await;
+    let (_, ticket) = ticket();
+    let refused = world
+        .files
+        .open(&ticket, &VersionName::Numbered(1), 1024)
+        .await;
+    assert_eq!(refused.expect_err("earlier"), FilesError::Unavailable);
+    assert!(world.asked.lock().unwrap().platformd.is_empty());
+}

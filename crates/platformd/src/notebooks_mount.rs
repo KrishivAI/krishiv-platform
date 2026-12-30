@@ -32,9 +32,10 @@ use krishiv_platform_identity::signer::{NotebookTicket, Signer};
 use krishiv_platform_kernel_relay::{KeyList, Subject, TicketKeys};
 use krishiv_platform_notebooks::Notebooks;
 use krishiv_platform_notebooks::seams::{
-    ComputeFacts, ComputePick, Computes, Contents, FileFacts, Files, Presented, SeamFuture,
-    TicketClaims, TicketMint, TicketSubject,
+    ComputeFacts, ComputePick, Computes, Contents, ContentsRead, FileFacts, Files, Presented,
+    SeamFuture, TicketClaims, TicketMint, TicketSubject,
 };
+use krishiv_platform_notebooks::shapes::NotebookWriter;
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{ApiError, ErrorCode, PlatformId as _, WorkspaceId};
@@ -89,7 +90,7 @@ impl<B: StorageBackend + 'static> Contents for VolumeContents<B> {
         file: &'a FileFacts,
         seconds: u32,
         recorder: &'a Recorder,
-    ) -> SeamFuture<'a, String> {
+    ) -> SeamFuture<'a, ContentsRead> {
         Box::pin(async move {
             let mut tx = self
                 .store
@@ -112,7 +113,18 @@ impl<B: StorageBackend + 'static> Contents for VolumeContents<B> {
             self.files
                 .download(*caller, workspace, file.volume, &path, seconds, recorder)
                 .await
-                .map(|read| read.url)
+                .map(|read| ContentsRead {
+                    url: read.url,
+                    size: read.file.size,
+                    version: read.file.version.to_string(),
+                    modified_at: read.file.modified_at,
+                    modified_by: read.file.modified_by.and_then(|who| {
+                        Some(NotebookWriter {
+                            id: who.id.to_string(),
+                            name: who.name?,
+                        })
+                    }),
+                })
         })
     }
 }

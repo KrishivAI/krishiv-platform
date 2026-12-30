@@ -13,7 +13,7 @@ use krishiv_platform_store::TenantTx;
 use krishiv_platform_types::{ApiError, ErrorCode};
 use uuid::Uuid;
 
-use crate::shapes::TicketRight;
+use crate::shapes::{NotebookWriter, TicketRight};
 
 /// The answer of a seam.
 pub type SeamFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, ApiError>> + Send + 'a>>;
@@ -60,6 +60,30 @@ pub trait Files: Send + Sync + 'static {
     ) -> SeamFuture<'a, bool>;
 }
 
+/// A file's current version and where its bytes are read.
+#[derive(Clone)]
+pub struct ContentsRead {
+    /// Reads the bytes with no credentials.
+    pub url: String,
+    /// The bytes of the version.
+    pub size: u64,
+    /// The version's token.
+    pub version: String,
+    /// When it was written (RFC 3339).
+    pub modified_at: String,
+    /// Who wrote it, when known.
+    pub modified_by: Option<NotebookWriter>,
+}
+
+/// The URL is a credential, so it is never printed.
+impl std::fmt::Debug for ContentsRead {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ContentsRead")
+            .field("version", &self.version)
+            .finish_non_exhaustive()
+    }
+}
+
 /// A file's bytes, as the storage holds them.
 pub trait Contents: Send + Sync + 'static {
     /// A URL that reads the file's current bytes for `seconds`, recorded as a download by `caller`. The caller of
@@ -71,7 +95,7 @@ pub trait Contents: Send + Sync + 'static {
         file: &'a FileFacts,
         seconds: u32,
         recorder: &'a Recorder,
-    ) -> SeamFuture<'a, String>;
+    ) -> SeamFuture<'a, ContentsRead>;
 }
 
 /// An install with no store for file bytes.
@@ -86,7 +110,7 @@ impl Contents for NoContents {
         _file: &'a FileFacts,
         _seconds: u32,
         _recorder: &'a Recorder,
-    ) -> SeamFuture<'a, String> {
+    ) -> SeamFuture<'a, ContentsRead> {
         Box::pin(async {
             Err(ApiError::new(
                 ErrorCode::NotReady,

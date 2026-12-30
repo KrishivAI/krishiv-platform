@@ -1,0 +1,1 @@
+- Changed: the notebook relay (`krishiv-dataplane`) opens a notebook's current version through `platformd`, when the install's storage gives read URLs (S3; not a local folder). Saving, earlier versions and stored outputs are not there yet. New key `allow_http_storage` for a test store, and `KRISHIV_EGRESS_PRIVATE_HOSTS` names a store on a private address.

@@ -21,13 +21,14 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use krishiv_dataplane::config::DataplaneConfig;
-use krishiv_dataplane::files::NotConnected;
+use krishiv_dataplane::files::PlatformdFiles;
 use krishiv_dataplane::server::Dataplane;
 use krishiv_notebook_format::CellId;
 use krishiv_platform_kernel_relay::{
     FilePlace, FilesError, FilesFuture, KernelOrder, NotebookFiles, OpenedFile, OutputStore,
     ReadVersion, Ticket, VersionName,
 };
+use krishiv_platform_outbound::{Client, Limits, Rules};
 use serde_json::json;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpStream, UnixListener};
@@ -290,7 +291,10 @@ async fn a_notebook_is_read_through_the_program() {
 
 #[tokio::test]
 async fn it_is_not_ready_before_it_has_the_keys() {
-    let program = Running::new(Arc::new(NotConnected), |_| {}).await;
+    // A storage whose `platformd` socket is not there.
+    let storage = Client::new(Rules::default(), Limits::default()).expect("a client");
+    let files = PlatformdFiles::with_client(PathBuf::from("/nonexistent/socket"), storage);
+    let program = Running::new(Arc::new(files), |_| {}).await;
     let probe = program.probe("/readyz").await;
     assert!(probe.starts_with("HTTP/1.1 503"), "{probe}");
     assert!(program.probe("/livez").await.starts_with("HTTP/1.1 200"));
@@ -298,7 +302,7 @@ async fn it_is_not_ready_before_it_has_the_keys() {
     assert!(!early.starts_with("HTTP/1.1 200"), "{early}");
 
     let program = program.with_keys().await;
-    // There is no storage yet, and the answer says so.
+    // The storage does not answer, and the answer says so.
     let answer = ask(program.relay, &get(1, "close")).await;
     assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
 }
