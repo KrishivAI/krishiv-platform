@@ -412,6 +412,8 @@ code {
   min-width: 0;
 }
 .k-section-in {
+  /* What is placed in it (text for screen readers) is cut off with it when it is shut, and does not widen the page. */
+  position: relative;
   height: 100%;
   overflow: auto;
   overscroll-behavior: contain;
@@ -616,7 +618,7 @@ code {
 }
 .k-page-head {
   display: flex;
-  align-items: flex-end;
+  align-items: flex-start;
   gap: var(--space-4);
   flex-wrap: wrap;
   margin-bottom: var(--space-6);
@@ -801,6 +803,11 @@ code {
     margin-left: 0;
     width: 100%;
   }
+  /* A menu alone stays beside the title. */
+  .k-page-head .actions:not(:has(> .k-btn)) {
+    margin-left: auto;
+    width: auto;
+  }
   .k-page-head .actions--bar {
     position: fixed;
     inset: auto 0 var(--bar-b);
@@ -814,6 +821,10 @@ code {
     flex: 1;
     justify-content: center;
     min-height: 44px;
+  }
+  .k-error .acts > .k-btn:only-child {
+    width: 100%;
+    justify-content: center;
   }
   /* The last lines of the page, and of the section under it, are not behind the bar. */
   .k-app:has(.actions--bar) {
@@ -2148,7 +2159,9 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
 .k-error > :not(.i) {
   grid-column: 2;
 }
-.k-error :is(h2, h3) {
+/* Doubled: another area's rule for the headings of its sections must not move this one from its icon. */
+.k-error.k-error > :is(h2, h3) {
+  margin: 0;
   font: 600 16px/22px var(--font-text);
 }
 .k-error p {
