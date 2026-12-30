@@ -361,6 +361,20 @@ fn exit_text(o: &Observed) -> String {
 }
 
 /// `text` with the member's last output behind it, when there is one.
+/// Why a member that answers ready was not taken as member `expected`; `None` when readiness is what it lacked.
+fn identity_refusal(seen: &Observed, expected: Uuid) -> Option<&'static str> {
+    if seen.state != ObservedState::Running {
+        return None;
+    }
+    match seen.reported_member {
+        Some(reported) if reported.0 == expected => None,
+        Some(_) => Some(": it answers ready with another member's id"),
+        None => Some(
+            ": it answers ready but reports no member id (check that its engine takes krishiv.server.memberId)",
+        ),
+    }
+}
+
 fn with_output(text: String, output: Option<&str>) -> String {
     match output {
         Some(output) if text.is_empty() => output.to_owned(),
@@ -1252,7 +1266,13 @@ where
         m: &MemberRow,
     ) -> Result<Step, StoreError> {
         let mut output = None;
+        let mut identity = None;
         if let Some(r) = &m.backend_ref {
+            // Before the stop: a member that was ready all along and was refused on its report says why.
+            let Some(before) = self.guarded(claim, self.backend.observe(r)).await? else {
+                return Ok(Step::Lost);
+            };
+            identity = before.ok().and_then(|o| identity_refusal(&o, m.id));
             let ended = async {
                 let _ = self.backend.stop(r, Duration::ZERO).await;
                 // What it wrote while it was not ready; a backend that cannot tell leaves the reason without it.
@@ -1290,7 +1310,11 @@ where
                 .await;
         }
         let message = with_output(
-            format!("not ready within {} s", self.policy.start_timeout.as_secs()),
+            format!(
+                "not ready within {} s{}",
+                self.policy.start_timeout.as_secs(),
+                identity.unwrap_or_default()
+            ),
             output.as_deref(),
         );
         self.commit_event(claim, snap, m, MemberEvent::StartTimedOut, None, &message)

@@ -129,67 +129,70 @@ impl Started {
         );
         let alerts = AlertChecks::new(self.store.clone(), Arc::new(log_alert_failure));
         // The file events a Trigger loop has still to read stay in the outbox.
-        for work in store_work_holding(vec![Arc::new(krishiv_platform_jobs::feed::FeedHold)])
-            .into_iter()
-            .chain(records::records_work(&self.store, &counters))
-            .chain([Arc::new(diagnoses) as _, Arc::new(alerts) as _])
-            .chain(krishiv_platform_api::housekeeping::api_work())
-            .chain([
-                Arc::new(UsageSplit::new(self.store.clone(), size_cores())) as _,
-                Arc::new(UsageLate::new(self.store.clone(), counters.clone())) as _,
-                Arc::new(UsageExpire::default()) as _,
-                Arc::new(ReportExpire::default()) as _,
-                Arc::new(AuditDigests::new(self.store.clone())) as _,
-                Arc::new(BudgetWatch::new(
-                    self.store.clone(),
-                    Sizes {
-                        cores: size_cores(),
-                        rates: size_rates(),
-                    },
-                )) as _,
-            ])
-            .chain(krishiv_platform_notebooks::housekeeping::notebook_work(
+        for work in store_work_holding(vec![
+            Arc::new(krishiv_platform_jobs::feed::FeedHold),
+            Arc::new(krishiv_platform_pipelines::PipelineFeedHold),
+        ])
+        .into_iter()
+        .chain(records::records_work(&self.store, &counters))
+        .chain([Arc::new(diagnoses) as _, Arc::new(alerts) as _])
+        .chain(krishiv_platform_api::housekeeping::api_work())
+        .chain([
+            Arc::new(UsageSplit::new(self.store.clone(), size_cores())) as _,
+            Arc::new(UsageLate::new(self.store.clone(), counters.clone())) as _,
+            Arc::new(UsageExpire::default()) as _,
+            Arc::new(ReportExpire::default()) as _,
+            Arc::new(AuditDigests::new(self.store.clone())) as _,
+            Arc::new(BudgetWatch::new(
                 self.store.clone(),
-            ))
-            .chain(krishiv_platform_access::expiry::access_work(&self.store))
-            .chain(krishiv_platform_catalog::quality::quality_work(&self.store))
-            .chain(krishiv_platform_catalog::proposals::expiry::proposal_work(
-                &self.store,
-            ))
-            .chain(krishiv_platform_catalog::maintenance::planner::maintenance_work(&self.store))
-            .chain(krishiv_platform_git::housekeeping::git_work(
-                self.store.clone(),
-            ))
-            // The statements' housekeeping asks the members with the statement routes' engine (HQ1-2b).
-            .chain(statements_work(Arc::new(EngineReattach::new(
-                self.engine.clone(),
-                self.store.clone(),
-            ))))
-            // The queries that a used-up budget stops, with the same engine.
-            .chain([Arc::new(BudgetStops::new(self.store.clone(), self.engine)) as _])
-            .chain([
-                Arc::new(crate::trash::trash_purge(self.purge_files, |held| {
-                    log("trash_purge_held", held)
-                })) as _,
-            ])
-            .chain(self.authority.as_ref().map(|a| a.renewal_work()))
-            .chain(self.root_keys.as_ref().map(|r| r.rotation_work()))
-            .chain(removal_work(
-                &self.store,
-                &(Arc::new(|held: &str| log("agent_removal_held", held)) as Held),
-            ))
-            .chain([Arc::new(BranchExpiry::new(self.store.clone())) as _])
-            .chain([Arc::new(WorkspacePurge::new(
-                Kinds {
-                    rows_only: &ROWS_ONLY_KINDS,
-                    hard: &HARD_KINDS,
+                Sizes {
+                    cores: size_cores(),
+                    rates: size_rates(),
                 },
-                krishiv_platform_records::hours::KEPT,
-                Arc::new(|held| log("workspace_purge_held", held)),
-            )) as _])
-            .chain([Arc::new(ChangesRemoval) as _])
-            .chain(wake_route::wakes_work())
-            .chain(self.extra_work)
+            )) as _,
+        ])
+        .chain(krishiv_platform_notebooks::housekeeping::notebook_work(
+            self.store.clone(),
+        ))
+        .chain(krishiv_platform_access::expiry::access_work(&self.store))
+        .chain(krishiv_platform_catalog::quality::quality_work(&self.store))
+        .chain(krishiv_platform_catalog::proposals::expiry::proposal_work(
+            &self.store,
+        ))
+        .chain(krishiv_platform_catalog::maintenance::planner::maintenance_work(&self.store))
+        .chain(krishiv_platform_git::housekeeping::git_work(
+            self.store.clone(),
+        ))
+        // The statements' housekeeping asks the members with the statement routes' engine (HQ1-2b).
+        .chain(statements_work(Arc::new(EngineReattach::new(
+            self.engine.clone(),
+            self.store.clone(),
+        ))))
+        // The queries that a used-up budget stops, with the same engine.
+        .chain([Arc::new(BudgetStops::new(self.store.clone(), self.engine)) as _])
+        .chain([
+            Arc::new(crate::trash::trash_purge(self.purge_files, |held| {
+                log("trash_purge_held", held)
+            })) as _,
+        ])
+        .chain(self.authority.as_ref().map(|a| a.renewal_work()))
+        .chain(self.root_keys.as_ref().map(|r| r.rotation_work()))
+        .chain(removal_work(
+            &self.store,
+            &(Arc::new(|held: &str| log("agent_removal_held", held)) as Held),
+        ))
+        .chain([Arc::new(BranchExpiry::new(self.store.clone())) as _])
+        .chain([Arc::new(WorkspacePurge::new(
+            Kinds {
+                rows_only: &ROWS_ONLY_KINDS,
+                hard: &HARD_KINDS,
+            },
+            krishiv_platform_records::hours::KEPT,
+            Arc::new(|held| log("workspace_purge_held", held)),
+        )) as _])
+        .chain([Arc::new(ChangesRemoval) as _])
+        .chain(wake_route::wakes_work())
+        .chain(self.extra_work)
         {
             loop_.register(work)?;
         }

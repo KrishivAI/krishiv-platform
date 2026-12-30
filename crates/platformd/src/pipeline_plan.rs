@@ -9,7 +9,7 @@
 use krishiv_platform_pipelines::seams::{
     DatasetClass, DatasetColumn, DatasetKind, Decision, Member,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 
 /// What a plan's message starts with.
@@ -46,6 +46,17 @@ pub(crate) struct DatasetPlan {
     pub(crate) connections: Option<Vec<String>>,
     /// Whether its stateful operators are those of the live version.
     pub(crate) operators_match: Option<bool>,
+    /// The fingerprint of the whole graph, the same in every plan of one check.
+    pub(crate) graph_fingerprint: Option<String>,
+    /// The live version the graph was compared with, the same in every plan of one check. `None`: not said;
+    /// `Some(None)`: nothing is live.
+    #[serde(default, deserialize_with = "said")]
+    pub(crate) compared_version: Option<Option<u64>>,
+}
+
+/// Keeps a `null` apart from a field that is not there.
+fn said<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Option<u64>>, D::Error> {
+    Option::deserialize(from).map(Some)
 }
 
 /// Why a plan makes no [`Member`].
@@ -116,6 +127,7 @@ impl DatasetPlan {
             reads,
             user_code,
             check_actions,
+            checks: Vec::new(),
             auto_cdc,
             connections,
         })
@@ -285,6 +297,16 @@ mod tests {
                 "connections",
             ]))
         );
+    }
+
+    #[test]
+    fn a_version_that_is_null_is_said_and_a_missing_one_is_not() {
+        let mut plan = whole();
+        assert_eq!(read(&plan).compared_version, None);
+        plan["compared_version"] = Value::Null;
+        assert_eq!(read(&plan).compared_version, Some(None));
+        plan["compared_version"] = json!(3);
+        assert_eq!(read(&plan).compared_version, Some(Some(3)));
     }
 
     #[test]

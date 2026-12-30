@@ -43,6 +43,8 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 #[derive(Default)]
 struct State {
+    /// Members that answer ready and report no member id.
+    reports_nobody: std::collections::HashSet<Uuid>,
     objects: HashMap<Uuid, ObservedState>,
     /// The members whose observation reports their log writer's loss.
     writer_lost: HashMap<Uuid, WriterLost>,
@@ -218,7 +220,7 @@ impl ComputeBackend for Fake {
             client_endpoints: ClientEndpoints::default(),
             ready_at: None,
             finished_at: None,
-            reported_member: Some(MemberId(id)),
+            reported_member: (!s.reports_nobody.contains(&id)).then_some(MemberId(id)),
             writer_lost: s.writer_lost.get(&id).copied(),
             last_output: s.last_output.clone(),
         })
@@ -1118,6 +1120,28 @@ async fn an_object_that_does_not_delete_is_orphaned_after_the_bound() -> TestRes
     let (word, message) = ev.last().ok_or("event")?;
     assert_eq!(word, "MemberObjectOrphaned");
     assert!(message.contains(&id.to_string()), "{message}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_ready_member_with_no_id_times_out_saying_so() -> TestResult {
+    let db = TestDb::new().await?;
+    let key = compute(&db, "p-noid", true).await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let exec = executor(&db, &fake, &clock, Policy::default());
+    pass(&exec, &clock, key, 1).await?;
+    pass(&exec, &clock, key, 2).await?;
+    let id = one(&members(&db, key).await?)?.0;
+    fake.state.lock().await.reports_nobody.insert(id);
+    fake.set(id, ObservedState::Running).await;
+    pass(&exec, &clock, key, 121).await?;
+    let ev = events(&db, key).await?;
+    assert!(
+        ev.iter().any(|(word, message)| word == "MemberFailed"
+            && message.contains("answers ready but reports no member id")),
+        "{ev:?}"
+    );
     Ok(())
 }
 

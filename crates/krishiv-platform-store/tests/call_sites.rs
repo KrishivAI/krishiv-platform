@@ -86,6 +86,16 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-pipelines/src/settle.rs",
         "AssertSqlSafe",
     ),
+    // The event triggers' reads of the outbox are built from the constant conditions `MATCHING` and `DUE` and the
+    // constant batch size; the ids and positions are bound `$n`, never statement text.
+    (
+        "crates/krishiv-platform-pipelines/src/feed.rs",
+        "AssertSqlSafe",
+    ),
+    (
+        "crates/krishiv-platform-pipelines/src/triggers.rs",
+        "AssertSqlSafe",
+    ),
     // The jobs among a list of ids leave out those that belong to a pipeline: the constant condition `OF_THE_USER`;
     // the ids are bound `$n`, never statement text.
     (
@@ -346,6 +356,12 @@ const ALLOWED: &[(&str, &str)] = &[
     // organization: three ids a row, no content; each is then settled in its own workspace's transaction.
     (
         "crates/krishiv-platform-pipelines/src/sweeper.rs",
+        ".cross_organization()",
+    ),
+    // The supervisor of continuous pipelines lists those that nobody carries on, in every organization: three ids a
+    // row, no content; each is then claimed and carried on in its own workspace's transactions.
+    (
+        "crates/krishiv-platform-pipelines/src/supervisor.rs",
         ".cross_organization()",
     ),
     // The trim of pipeline runs and their events finds the workspaces with any over 30 days old, in every organization:

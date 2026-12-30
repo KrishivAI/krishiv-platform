@@ -22,7 +22,7 @@ use krishiv_platform_api::{
 };
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_types::{
-    ApiError, ErrorCode, Page, PageSize, PipelineUpdateId, PlatformId as _,
+    ApiError, ComputeId, ErrorCode, Page, PageSize, PipelineUpdateId, PlatformId as _,
 };
 use serde_json::json;
 use sqlx::{Row as _, postgres::PgRow};
@@ -33,6 +33,7 @@ use crate::{
     api::{DatasetRefresh, PipelineRun, RunPipeline, StoppedRuns},
     checks::{after_of, bad_field, internal, object_body, principal, sql_error},
     deploy::{MAX_REASON, refused, subject_of},
+    measure,
     pause::may_start,
     pipelines::{PageQuery, Pipelines, Row, Target, Which, denied},
     plan::Planned,
@@ -45,6 +46,18 @@ use crate::{
 
 /// The class of a refusal where no engine can run a pipeline.
 pub const RUN_UNAVAILABLE: &str = "KRISHIV_PIPELINE_RUN_UNAVAILABLE";
+
+/// The class of a start that is refused because the pipeline runs without an end.
+pub const CONTINUOUS: &str = "KRISHIV_PIPELINE_CONTINUOUS";
+
+/// Whether the pipeline runs without an end, so that nothing but its supervisor starts it.
+pub(crate) async fn is_continuous(tx: &mut TenantTx, id: Uuid) -> Result<bool, ApiError> {
+    sqlx::query_scalar("SELECT mode = 'continuous' FROM pipelines WHERE id = $1")
+        .bind(id)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(sql_error)
+}
 
 /// The class of a refusal because the pipeline has a run that is not over.
 pub const RUN_ACTIVE: &str = "KRISHIV_PIPELINE_RUN_ACTIVE";
@@ -86,7 +99,13 @@ const RUN_SELECT: &str = "SELECT u.id, u.state, u.wait_reason, u.trigger_kind, u
      u.pipeline_version_id IS NOT NULL AS selected, c.kind, c.name, \
      (extract(epoch FROM u.queued_at) * 1000000)::bigint AS queued_us, \
      (extract(epoch FROM u.started_at) * 1000000)::bigint AS started_us, \
-     (extract(epoch FROM u.ended_at) * 1000000)::bigint AS ended_us \
+     (extract(epoch FROM u.ended_at) * 1000000)::bigint AS ended_us, u.job_run_id IS NULL AS continuous, \
+     CASE WHEN u.job_run_id IS NULL AND u.ended_at IS NULL THEN (SELECT count(*) FROM updates r \
+     WHERE r.org_id = u.org_id AND r.workspace_id = u.workspace_id AND r.pipeline_id = u.pipeline_id \
+     AND r.cause = 'restart' AND r.queued_at > now() - interval '1 hour') END AS restarts, \
+     CASE WHEN u.job_run_id IS NULL AND u.ended_at IS NULL THEN (SELECT a.compute_id FROM update_asks a \
+     WHERE a.org_id = u.org_id AND a.workspace_id = u.workspace_id AND a.pipeline_id = u.pipeline_id \
+     AND a.update_id = u.id ORDER BY a.token DESC LIMIT 1) END AS compute_id \
      FROM updates u LEFT JOIN principals c ON c.org_id = u.org_id AND c.id = u.requested_by \
      LEFT JOIN pipeline_versions v ON v.org_id = u.org_id AND v.workspace_id = u.workspace_id \
      AND v.id = u.pipeline_version_id WHERE u.pipeline_id = $1";
@@ -281,6 +300,13 @@ impl Pipelines {
         let working = self.working()?;
         let (version, plan) = live_plan(tx, row.id).await?;
         may_start(row)?;
+        if is_continuous(tx, row.id).await? {
+            return Err(
+                ApiError::new(ErrorCode::Conflict, "This pipeline runs continuously.")
+                    .with_class(CONTINUOUS, None)
+                    .with_hint("Pause and resume it to start it again."),
+            );
+        }
         let Start {
             trigger,
             asked: mut wanted,
@@ -307,8 +333,12 @@ impl Pipelines {
         .map_err(sql_error)?;
         // One whose job run is over will never start: joining it would lose this request.
         if let Some(left) = &waiting {
-            let job_run: Uuid = left.try_get("job_run_id").map_err(sql_error)?;
-            if let Some(end) = working.queue.ended(tx, job_run).await? {
+            let job_run: Option<Uuid> = left.try_get("job_run_id").map_err(sql_error)?;
+            let end = match job_run {
+                Some(job_run) => working.queue.ended(tx, job_run).await?,
+                None => None,
+            };
+            if let Some(end) = end {
                 let left: Uuid = left.try_get("id").map_err(sql_error)?;
                 end_unstarted(tx, left, &Ending::of_job(&end)).await?;
                 waiting = None;
@@ -434,7 +464,7 @@ impl Pipelines {
         for run in open {
             let id: Uuid = run.try_get("id").map_err(sql_error)?;
             let state: String = run.try_get("state").map_err(sql_error)?;
-            let job_run: Uuid = run.try_get("job_run_id").map_err(sql_error)?;
+            let job_run: Option<Uuid> = run.try_get("job_run_id").map_err(sql_error)?;
             let text = PipelineUpdateId::from_uuid(id).to_string();
             if matches!(state.as_str(), "queued" | "waiting") {
                 cancel_waiting(tx, (by.caller.org_id, ws, id)).await?;
@@ -449,10 +479,12 @@ impl Pipelines {
                 .map_err(sql_error)?;
                 stopped.stopping = Some(text);
             }
-            working
-                .queue
-                .cancel(tx, &by.caller, &subject, job_run)
-                .await?;
+            if let Some(job_run) = job_run {
+                working
+                    .queue
+                    .cancel(tx, &by.caller, &subject, job_run)
+                    .await?;
+            }
         }
         let details: Vec<(&str, &str)> = [
             ("cancelled", stopped.cancelled.as_deref()),
@@ -563,6 +595,9 @@ impl Pipelines {
         .fetch_all(&mut *tx)
         .await
         .map_err(sql_error)?;
+        let mut checks = measure::shown(&mut tx, id).await?;
+        checks.retain(|c| sight.sees(&c.dataset));
+        run.checks = Some(checks);
         tx.rollback().await.map_err(store_error)?;
         let mut seen = Vec::with_capacity(refreshes.len());
         for r in refreshes {
@@ -817,6 +852,17 @@ fn shown(row: &PgRow, sight: &Sight) -> Result<PipelineRun, ApiError> {
         id: PipelineUpdateId::from_uuid(row.try_get("id").map_err(sql_error)?).to_string(),
         state: row.try_get("state").map_err(sql_error)?,
         wait_reason: row.try_get("wait_reason").map_err(sql_error)?,
+        continuous: row.try_get("continuous").map_err(sql_error)?,
+        restarts_last_hour: row
+            .try_get::<Option<i64>, _>("restarts")
+            .map_err(sql_error)?
+            .map(u32::try_from)
+            .transpose()
+            .map_err(|_| internal("a value of a run has no stored form"))?,
+        compute_id: row
+            .try_get::<Option<Uuid>, _>("compute_id")
+            .map_err(sql_error)?
+            .map(|id| ComputeId::from_uuid(id).to_string()),
         trigger: row.try_get("trigger_kind").map_err(sql_error)?,
         requested_by: principal(
             requested_by,
@@ -845,6 +891,7 @@ fn shown(row: &PgRow, sight: &Sight) -> Result<PipelineRun, ApiError> {
         started_at: time(row, "started_us")?,
         ended_at: time(row, "ended_us")?,
         refreshes: None,
+        checks: None,
     })
 }
 

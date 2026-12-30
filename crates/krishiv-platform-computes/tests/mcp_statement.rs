@@ -646,6 +646,116 @@ async fn each_refusal_of_the_engine_is_told_apart_and_closes_the_row() -> TestRe
 }
 
 #[tokio::test]
+async fn a_failed_check_keeps_the_class_and_nothing_else_the_engine_said() -> TestResult {
+    let quoting = |class: &str| EngineFailure {
+        message: "Cannot cast 'alice@example.com' to INT".to_owned(),
+        start: Some(7),
+        stop: Some(9),
+        ..failure(class)
+    };
+    // Refused at the submit, while the result is read, found only by the closing steps, and an ordinary read.
+    for (label, check) in [
+        ("chk1", true),
+        ("chk2", true),
+        ("chk3", true),
+        ("chk4", false),
+    ] {
+        let class = "CAST_INVALID_INPUT";
+        // `chk3` reads no more than one row of a result that had already failed.
+        let pages = if label == "chk3" {
+            vec![PageRead::Page(page(0, 2, None))]
+        } else {
+            vec![
+                PageRead::Page(page(0, 2, Some("c1"))),
+                PageRead::Ended(class.to_owned()),
+            ]
+        };
+        let w = World::serving(label, pages).await?;
+        match label {
+            "chk2" => w.engine.script().progress = Some(Progress::Failed(quoting(class))),
+            "chk3" => {
+                let mut script = w.engine.script();
+                script.cancel = Some(CancelAnswer::AlreadyEnded);
+                script.progress = Some(Progress::Failed(quoting(class)));
+            }
+            _ => w.engine.script().submit = Some(Submitted::Refused(quoting(class))),
+        }
+        let max_rows = if label == "chk3" { 1 } else { 10 };
+        let mut statement = w.statement(max_rows, 1_000, AMPLE);
+        if check {
+            statement.read_for = ReadFor::Check;
+            // A check starts no compute, so this one is already asked to run.
+            let mut tx =
+                w.db.store
+                    .workspace(w.key.org_id, w.key.workspace_id)
+                    .await?;
+            sqlx::query(
+                "UPDATE computes SET desired_state = 'running' \
+                 WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+            )
+            .bind(w.key.org_id)
+            .bind(w.key.workspace_id)
+            .bind(w.key.compute_id)
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await?;
+        }
+        match w.run(statement).await {
+            Err(McpRefused::Engine(told)) => {
+                assert_eq!(told.message.is_empty(), check, "{label}");
+                assert_eq!(told.sqlstate.is_none(), check, "{label}");
+            }
+            answer => assert!(label == "chk3" && answer.is_ok(), "{label}: {answer:?}"),
+        }
+        for _ in 0..500 {
+            if !w.engine.script().released.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let mut tx =
+            w.db.store
+                .workspace(w.key.org_id, w.key.workspace_id)
+                .await?;
+        let (stored_class, error): (Option<String>, Option<String>) = sqlx::query_as(
+            "SELECT error_class, error::text FROM console_statements \
+                 WHERE org_id = $1 AND workspace_id = $2",
+        )
+        .bind(w.key.org_id)
+        .bind(w.key.workspace_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        assert_eq!(stored_class.as_deref(), Some(class), "{label}");
+        assert_eq!(error.is_none(), check, "{label}: {error:?}");
+        // Nor does the query record take a check's message.
+        let kept: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM query_errors WHERE org_id = $1 AND workspace_id = $2",
+        )
+        .bind(w.key.org_id)
+        .bind(w.key.workspace_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        assert_eq!(kept == 0, check, "{label}: {kept}");
+        let (id, principal): (Uuid, Uuid) = sqlx::query_as(
+            "SELECT id, owner_principal FROM console_statements \
+             WHERE org_id = $1 AND workspace_id = $2",
+        )
+        .bind(w.key.org_id)
+        .bind(w.key.workspace_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        let owner = Owner {
+            org_id: w.key.org_id,
+            workspace_id: w.key.workspace_id,
+            principal,
+        };
+        let row = statements::get(&w.db.store, &owner, id).await?;
+        assert!(row.is_some(), "{label}: the row reads back");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_statement_that_fails_while_it_is_read_answers_its_own_failure() -> TestResult {
     let w = World::serving(
         "mcp7",

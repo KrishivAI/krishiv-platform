@@ -21,10 +21,11 @@ use krishiv_platform_jobs::managed::{self, PipelineJob};
 use krishiv_platform_jobs::model::TaskKind;
 use krishiv_platform_jobs::outcome::Failure;
 use krishiv_platform_jobs::outside_task::{Look, Outside};
-use krishiv_platform_jobs::scheduler::Holder;
+use krishiv_platform_jobs::scheduler::{self, Holder};
 use krishiv_platform_pipelines::run_state::RunEnd;
 use krishiv_platform_pipelines::seams::{
-    DatasetRun, EngineRun, Generation, JobEnd, Queue, RunAsk, Runs, SeamFuture, Subject,
+    Answer, AttemptLease, DatasetRun, EngineRun, Found, Generation, Guard, JobEnd, Place, Queue,
+    RunAsk, Runs, SeamFuture, SentAsk, Subject,
 };
 use krishiv_platform_pipelines::{NOT_DEPLOYED, Pipelines, Progress, RUN_FAILED, RUN_UNAVAILABLE};
 use krishiv_platform_store::{Store, TenantTx};
@@ -67,11 +68,13 @@ impl Outside for PipelineTask {
         &'a self,
         holder: &'a Holder,
         run: Uuid,
+        lease: Option<&'a scheduler::AttemptLease>,
     ) -> RunnerFuture<'a, Result<Look, ApiError>> {
         Box::pin(async move {
+            let guard = lease.map_or(Guard::JobOver, attempt_guard);
             let progress = self
                 .0
-                .advance(holder.org_id, holder.workspace_id, run)
+                .advance(holder.org_id, holder.workspace_id, run, &guard)
                 .await?;
             Ok(look_of(progress))
         })
@@ -81,14 +84,27 @@ impl Outside for PipelineTask {
         &'a self,
         holder: &'a Holder,
         run: Uuid,
+        lease: Option<&'a scheduler::AttemptLease>,
         why: Option<&'a Failure>,
     ) -> RunnerFuture<'a, Result<(), ApiError>> {
-        let why = why.map(|f| (f.class.as_str(), f.message.as_str()));
-        Box::pin(
+        Box::pin(async move {
+            let why = why.map(|f| (f.class.as_str(), f.message.as_str()));
+            let guard = lease.map(attempt_guard);
             self.0
-                .cancel_run(holder.org_id, holder.workspace_id, run, why),
-        )
+                .cancel_run(holder.org_id, holder.workspace_id, run, guard.as_ref(), why)
+                .await
+        })
     }
+}
+
+/// The guard of the attempt that holds `lease`.
+fn attempt_guard(lease: &scheduler::AttemptLease) -> Guard {
+    Guard::Attempt(AttemptLease {
+        task_key: lease.attempt.task_key.clone(),
+        repair_pass: lease.attempt.repair_pass,
+        attempt: lease.attempt.attempt,
+        epoch: lease.epoch,
+    })
 }
 
 /// What the task shows of its run.
@@ -172,6 +188,31 @@ impl Queue for JobQueue {
             }))
         })
     }
+
+    fn holds<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        job_run: Uuid,
+        attempt: &'a AttemptLease,
+    ) -> SeamFuture<'a, bool> {
+        Box::pin(async move {
+            // The lock keeps the attempt from another process until the caller's transaction ends.
+            let held: Option<i32> = sqlx::query_scalar(
+                "SELECT 1 FROM task_attempts \
+                 WHERE run_id = $1 AND task_key = $2 AND repair_pass = $3 AND attempt = $4 AND lease_epoch = $5 \
+                   AND state IN ('running', 'waiting') FOR SHARE",
+            )
+            .bind(job_run)
+            .bind(&attempt.task_key)
+            .bind(i64::from(attempt.repair_pass))
+            .bind(i64::from(attempt.attempt))
+            .bind(attempt.epoch)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(sql_error)?;
+            Ok(held.is_some())
+        })
+    }
 }
 
 /// The runs in the engines of the computes.
@@ -184,6 +225,8 @@ pub(crate) struct EngineRuns {
 struct Live {
     member: AdminMember,
     generation: Generation,
+    /// It takes new runs.
+    takes_new: bool,
 }
 
 impl EngineRuns {
@@ -204,7 +247,8 @@ impl EngineRuns {
     async fn live(&self, subject: &Subject, compute: Uuid) -> Result<Vec<Live>, ApiError> {
         let mut tx = self.tx(subject).await?;
         let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "SELECT id, address, backend_ref, admin_trust, {MADE_US} AS made FROM compute_members \
+            "SELECT id, address, backend_ref, admin_trust, {MADE_US} AS made, \
+               (accepts_new AND state = 'running') AS takes_new FROM compute_members \
              WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND state IN ('running', 'draining') \
              ORDER BY accepts_new DESC, id DESC"
         )))
@@ -227,6 +271,7 @@ impl EngineRuns {
                         compute_id: compute,
                         number: row.try_get("made")?,
                     },
+                    takes_new: row.try_get("takes_new")?,
                 })
             })
             .collect::<Result<_, sqlx::Error>>()
@@ -247,20 +292,33 @@ impl EngineRuns {
             .ok_or_else(not_deployed)
     }
 
-    /// The compute the dispatcher gave the run that `ask` starts.
-    async fn compute_of(&self, subject: &Subject, ask: &RunAsk) -> Result<Uuid, ApiError> {
+    /// The compute of `update` and its generation that takes new runs: for a run of a job the compute the dispatcher
+    /// gave it, for one without a job the pipeline's own.
+    async fn placed(&self, subject: &Subject, update: Uuid) -> Result<Place, ApiError> {
         let mut tx = self.tx(subject).await?;
         let compute: Option<Option<Uuid>> = sqlx::query_scalar(
-            "SELECT r.compute_id FROM updates u JOIN runs r \
+            "SELECT CASE WHEN u.job_run_id IS NULL THEN p.compute_id ELSE r.compute_id END \
+             FROM updates u \
+             JOIN pipelines p ON p.org_id = u.org_id AND p.workspace_id = u.workspace_id AND p.id = u.pipeline_id \
+             LEFT JOIN runs r \
                ON r.org_id = u.org_id AND r.workspace_id = u.workspace_id AND r.id = u.job_run_id \
-             WHERE u.pipeline_id = $1 AND u.request_id = $2",
+             WHERE u.pipeline_id = $1 AND u.id = $2",
         )
         .bind(subject.pipeline_id)
-        .bind(ask.request_id)
+        .bind(update)
         .fetch_optional(&mut *tx)
         .await
         .map_err(sql_error)?;
-        compute.flatten().ok_or_else(no_engine)
+        drop(tx);
+        let compute_id = compute.flatten().ok_or_else(no_engine)?;
+        let live = self.live(subject, compute_id).await?;
+        Ok(Place {
+            compute_id,
+            number: live
+                .iter()
+                .find(|one| one.takes_new)
+                .map(|one| one.generation.number),
+        })
     }
 
     /// The engine that holds the run `run_id`: the member it started in, else another live one of its compute, which
@@ -268,7 +326,11 @@ impl EngineRuns {
     async fn holding(&self, subject: &Subject, run_id: &str) -> Result<Reached, ApiError> {
         let mut tx = self.tx(subject).await?;
         let row = sqlx::query(
-            "SELECT compute_id, compute_generation FROM updates WHERE pipeline_id = $1 AND engine_run_id = $2",
+            "SELECT compute_id, compute_generation FROM update_asks WHERE pipeline_id = $1 AND engine_run_id = $2 \
+             UNION ALL \
+             SELECT compute_id, compute_generation FROM updates \
+              WHERE pipeline_id = $1 AND engine_run_id = $2 AND compute_id IS NOT NULL \
+             LIMIT 1",
         )
         .bind(subject.pipeline_id)
         .bind(run_id)
@@ -301,25 +363,79 @@ impl EngineRuns {
         Err(no_engine())
     }
 
-    /// Starts what `ask` says, or finds the run an unanswered start left.
-    async fn begin(&self, subject: &Subject, ask: &RunAsk) -> Result<EngineRun, ApiError> {
-        let id = self.engine_id(subject).await?;
-        let compute = self.compute_of(subject, ask).await?;
-        let Reached { client, generation } = self.reach(self.live(subject, compute).await?).await?;
-        if !client.version().await.map_err(call_error)?.has_pipelines() {
-            return Err(unavailable());
+    /// The run that the unanswered start `ask` left. It never started only when the generation it was asked of is
+    /// stopped: a member that answers without the run may still be about to begin it. That is read before the engine's
+    /// runs are, so that no run can begin between the two.
+    async fn left(&self, subject: &Subject, ask: &SentAsk) -> Result<Found, ApiError> {
+        let stopped = self.is_stopped(subject, ask.generation).await?;
+        match self.look_for_left(subject, ask).await {
+            Ok(Some(run)) => Ok(Found::Run(Box::new(run))),
+            Ok(None) if stopped => Ok(Found::Never),
+            Ok(None) => Ok(Found::Open),
+            // Nothing of a stopped generation can commit any more, so its run need not be found.
+            Err(_) if stopped => Ok(Found::Never),
+            Err(error) => Err(error),
         }
-        // The engine does not keep `request_id`. A run of the platform that is at work is the one a start began whose
-        // answer was lost: the caller starts one only once the run before it is over.
+    }
+
+    /// The run that the start `ask` left, as a live member of its compute shows it.
+    async fn look_for_left(
+        &self,
+        subject: &Subject,
+        ask: &SentAsk,
+    ) -> Result<Option<EngineRun>, ApiError> {
+        let id = self.engine_id(subject).await?;
+        let mut live = self.live(subject, ask.generation.compute_id).await?;
+        live.sort_by_key(|one| one.generation != ask.generation);
+        let Reached { client, .. } = self.reach(live).await?;
         let newest = client
             .newest_pipeline_runs(&id, NEWEST)
             .await
             .map_err(call_error)?;
-        if let Some(run) = newest
-            .into_iter()
-            .find(|run| run.trigger == BY_PLATFORM && RunEnd::of_engine(&run.status).is_none())
+        let ids: Vec<&str> = newest.iter().map(|run| run.run_id.as_str()).collect();
+        let mut tx = self.tx(subject).await?;
+        let known: Vec<String> = sqlx::query_scalar(
+            "SELECT engine_run_id FROM updates WHERE pipeline_id = $1 AND engine_run_id = ANY($2) \
+             UNION \
+             SELECT engine_run_id FROM update_asks WHERE pipeline_id = $1 AND engine_run_id = ANY($2)",
+        )
+        .bind(subject.pipeline_id)
+        .bind(ids)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(sql_error)?;
+        drop(tx);
+        Ok(left_behind(newest, &known, ask.asked_us)
+            .map(|run| engine_run(run, Some(ask.generation), now_us())))
+    }
+
+    /// Makes sure that the engine can take the run `ask`, and gives the engine and its id of the pipeline. Nothing
+    /// here starts a run, so whatever fails, the ask left none.
+    async fn ready(
+        &self,
+        subject: &Subject,
+        ask: &RunAsk,
+    ) -> Result<(AdminClient, String), ApiError> {
+        let id = self.engine_id(subject).await?;
+        let mut live = self.live(subject, ask.generation.compute_id).await?;
+        // The ask is stored as one of this generation. A run in another could not be proven stopped by it.
+        live.retain(|one| one.generation == ask.generation);
+        let Reached { client, .. } = self.reach(live).await?;
+        if !client.version().await.map_err(call_error)?.has_pipelines() {
+            return Err(unavailable());
+        }
+        let newest = client
+            .newest_pipeline_runs(&id, NEWEST)
+            .await
+            .map_err(call_error)?;
+        if newest
+            .iter()
+            .any(|run| run.trigger == BY_PLATFORM && RunEnd::of_engine(&run.status).is_none())
         {
-            return Ok(engine_run(run, Some(generation), now_us()));
+            return Err(ApiError::new(
+                ErrorCode::Unavailable,
+                "The engine still works on another run of this pipeline.",
+            ));
         }
         let live = client
             .pipeline(&id)
@@ -342,38 +458,86 @@ impl EngineRuns {
             .with_class(NOT_DEPLOYED, None)
             .with_hint("Deploy the pipeline again, then run it."));
         }
-        let request_id = ask.request_id.to_string();
         // A cancelled run leaves the pipeline stopped, and a stopped one takes no run.
         if matches!(live.state.as_str(), "paused" | "stopped") {
             client
-                .resume_pipeline(&id, &request_id)
+                .resume_pipeline(&id, &ask.request_id.to_string())
                 .await
                 .map_err(call_error)?;
         }
-        let run_id = client
+        Ok((client, id))
+    }
+
+    /// Asks the engine once to start what `ask` says. An error is no answer: the run may be under way.
+    async fn begin(&self, subject: &Subject, ask: &RunAsk) -> Result<Answer, ApiError> {
+        let (client, id) = match self.ready(subject, ask).await {
+            Ok(ready) => ready,
+            Err(error) => return Ok(not_started(error)),
+        };
+        let started = client
             .run_pipeline(RunPipelineRequest {
                 pipeline_id: id.clone(),
                 refresh: ask.datasets.clone(),
                 full_refresh: ask.full_refresh.clone(),
                 full_refresh_all: false,
-                request_id,
+                request_id: ask.request_id.to_string(),
             })
-            .await
-            .map_err(call_error)?;
+            .await;
+        let run_id = match started {
+            Ok(run_id) => run_id,
+            Err(error) if refused_unlogged(&error) => return Ok(not_started(call_error(error))),
+            Err(error) => return Err(call_error(error)),
+        };
         // The run is under way whatever this read says: its id must reach the caller.
-        Ok(match client.pipeline_run(&id, &run_id).await {
-            Ok(Some(run)) => engine_run(run, Some(generation), now_us()),
+        let run = match client.pipeline_run(&id, &run_id).await {
+            Ok(Some(run)) => engine_run(run, Some(ask.generation), now_us()),
             Ok(None) | Err(_) => EngineRun {
                 run_id,
                 status: "queued".to_owned(),
                 run_as: None,
-                generation: Some(generation),
+                generation: Some(ask.generation),
                 error_class: None,
                 error_message: None,
                 datasets: Vec::new(),
             },
-        })
+        };
+        Ok(Answer::Run(Box::new(run)))
     }
+}
+
+/// The answer of an ask that certainly started nothing: one to ask again later, or a refusal.
+fn not_started(error: ApiError) -> Answer {
+    if error.status() >= 500 {
+        Answer::NotYet(error)
+    } else {
+        Answer::Refused(error)
+    }
+}
+
+/// Whether the engine refused a start before it wrote anything about it: it does not know the call or the pipeline.
+/// Any other error, a refusal's too, may come after the run is in its log.
+fn refused_unlogged(error: &CallError) -> bool {
+    matches!(error, CallError::Engine(e) if e.is_unknown_call() || e.is(NO_PIPELINE))
+}
+
+/// The run that a start without an answer left, of the engine's `newest` runs. `known` are the runs that a row of the
+/// pipeline already names, and `first_us` is when the engine was first asked. A run at work comes before one that is
+/// over.
+fn left_behind(newest: Vec<PipelineRun>, known: &[String], first_us: i64) -> Option<PipelineRun> {
+    let mut ours: Vec<PipelineRun> = newest
+        .into_iter()
+        .filter(|run| run.trigger == BY_PLATFORM && !known.contains(&run.run_id))
+        .filter(|run| {
+            RunEnd::of_engine(&run.status).is_none()
+                || run
+                    .started
+                    .as_ref()
+                    .is_some_and(|at| micros(at) >= first_us)
+        })
+        .collect();
+    // The sort keeps the engine's order among equals.
+    ours.sort_by_key(|run| RunEnd::of_engine(&run.status).is_some());
+    ours.into_iter().next()
 }
 
 /// An engine that can be asked.
@@ -383,8 +547,16 @@ struct Reached {
 }
 
 impl Runs for EngineRuns {
-    fn start<'a>(&'a self, subject: &'a Subject, ask: &'a RunAsk) -> SeamFuture<'a, EngineRun> {
+    fn place<'a>(&'a self, subject: &'a Subject, update: Uuid) -> SeamFuture<'a, Place> {
+        Box::pin(self.placed(subject, update))
+    }
+
+    fn start<'a>(&'a self, subject: &'a Subject, ask: &'a RunAsk) -> SeamFuture<'a, Answer> {
         Box::pin(self.begin(subject, ask))
+    }
+
+    fn find<'a>(&'a self, subject: &'a Subject, ask: &'a SentAsk) -> SeamFuture<'a, Found> {
+        Box::pin(self.left(subject, ask))
     }
 
     fn read<'a>(
@@ -578,6 +750,35 @@ mod tests {
             nanos: 5_000,
         };
         assert_eq!(times(run(Some(ended))), [Some(2_000_005), None, None]);
+    }
+
+    #[test]
+    fn a_start_without_an_answer_left_the_run_that_no_row_names() {
+        let run = |id: &str, trigger: &str, status: &str, second| PipelineRun {
+            run_id: id.to_owned(),
+            trigger: trigger.to_owned(),
+            status: status.to_owned(),
+            started: Some(Timestamp {
+                seconds: second,
+                nanos: 0,
+            }),
+            ..PipelineRun::default()
+        };
+        let left = |runs, known: &[&str]| {
+            let known: Vec<String> = known.iter().map(|id| (*id).to_owned()).collect();
+            left_behind(runs, &known, 5_000_000).map(|run| run.run_id)
+        };
+        // Its own end counts, as long as it began after the ask.
+        let ended = || run("new", BY_PLATFORM, "succeeded", 6);
+        assert_eq!(left(vec![ended()], &[]).as_deref(), Some("new"));
+        assert_eq!(left(vec![run("old", BY_PLATFORM, "failed", 4)], &[]), None);
+        // A run of another row or of somebody else is not it.
+        assert_eq!(left(vec![ended()], &["new"]), None);
+        assert_eq!(left(vec![run("x", "manual", "running", 6)], &[]), None);
+        // The one at work is it, also when the engine's clock is behind.
+        let going = run("going", BY_PLATFORM, "running", 4);
+        assert_eq!(left(vec![ended(), going], &[]).as_deref(), Some("going"));
+        assert_eq!(left(Vec::new(), &[]), None);
     }
 
     #[test]

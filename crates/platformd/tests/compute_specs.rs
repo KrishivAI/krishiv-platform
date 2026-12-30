@@ -84,6 +84,7 @@ fn specs(certificates: &ProgramCertificates, member_id: bool) -> PlatformSpecs {
             catalogs: false,
             access_check: false,
             statements: false,
+            pipelines: false,
         },
         SizeList::open_default(),
         certificates.clone(),
@@ -171,6 +172,7 @@ async fn a_member_asks_before_it_opens_a_session_only_with_the_flag() -> TestRes
                     catalogs: false,
                     access_check,
                     statements: false,
+                    pipelines: false,
                 },
                 SizeList::open_default(),
                 certificates.clone(),
@@ -234,6 +236,7 @@ async fn an_image_engine_makes_kubernetes_members_only() -> TestResult {
             catalogs: false,
             access_check: false,
             statements: false,
+            pipelines: false,
         },
         SizeList::open_default(),
         certificates()?,
@@ -266,6 +269,7 @@ async fn a_member_named_like_the_program_listener_gets_no_certificate() -> TestR
             catalogs: false,
             access_check: false,
             statements: false,
+            pipelines: false,
         },
         SizeList::open_default(),
         certificates()?,
@@ -699,6 +703,11 @@ async fn a_member_declares_its_workspaces_live_catalogs_in_its_managed_folder() 
         get("krishiv.io.local.allowedRoots"),
         Some(format!("{}/o/{org}/w/{ws}/", storage.display()).as_str())
     );
+    assert_eq!(
+        get("krishiv.pipeline.managedStorageRoot"),
+        None,
+        "an engine that is not said to take it refuses it at start"
+    );
     assert!(
         workspace_folder.is_dir(),
         "the engine refuses an allowed root that is not an existing folder: made before the spec names it"
@@ -759,6 +768,7 @@ async fn a_statement_member_exchanges_the_assertion_at_the_listener_and_reads_no
         catalogs: true,
         access_check: false,
         statements,
+        pipelines: statements,
     };
     let made = |statements| -> Result<PlatformSpecs, Box<dyn Error>> {
         Ok(PlatformSpecs::new(
@@ -804,6 +814,11 @@ async fn a_statement_member_exchanges_the_assertion_at_the_listener_and_reads_no
             .find(|(key, _)| key == k)
             .map(|(_, v)| v.as_str())
     };
+    // The folder that the pipeline routes keep the workspace's own pipelines in.
+    assert_eq!(
+        get("krishiv.pipeline.managedStorageRoot"),
+        Some(format!("file://{}/o/{org}/w/{ws}/_pipelines", storage.display()).as_str())
+    );
     let assertion = "krishiv.auth.impersonation.assertion";
     assert_eq!(
         get(&format!("{assertion}.issuer")),

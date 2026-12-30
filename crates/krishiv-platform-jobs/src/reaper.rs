@@ -34,7 +34,8 @@ use crate::executor::engine_session;
 use crate::model::{AttemptState, TaskKind, WaitReason};
 use crate::outcome::{self, End, Failure};
 use crate::scheduler::{
-    Actor, AttemptKey, Holder, LEASE, RUN_READY, STATEMENT_ENDED, attempt_key, event, stored,
+    Actor, AttemptKey, AttemptLease, Holder, LEASE, RUN_READY, STATEMENT_ENDED, attempt_key, event,
+    stored,
 };
 
 /// Lapsed attempts read at a time; a pass reads on until none is left or its slots are used.
@@ -60,6 +61,9 @@ pub struct Reaper<'a> {
 pub struct Work {
     /// The attempt.
     pub attempt: AttemptKey,
+    /// The lease under which the work is watched or stopped: the attempt's own, or that of the retry that waits for it.
+    /// `None` for an attempt that is over and has no retry waiting.
+    pub lease: Option<AttemptLease>,
     /// Its compute.
     pub compute_id: Option<Uuid>,
     /// Its engine session, unless the close is recorded already.
@@ -318,7 +322,7 @@ impl Reaper<'_> {
                     retry: key.clone(),
                     kind,
                     lease_epoch,
-                    work: work(&mut tx, holder, &earlier).await?,
+                    work: work(&mut tx, holder, &earlier, lease_of(key, lease_epoch)).await?,
                 }));
                 continue;
             }
@@ -332,7 +336,7 @@ impl Reaper<'_> {
                     compute_id: row.try_get("compute_id")?,
                     engine_session_id: row.try_get("engine_session_id")?,
                 },
-                work: work(&mut tx, holder, key).await?,
+                work: work(&mut tx, holder, key, lease_of(key, lease_epoch)).await?,
             });
         }
         tx.commit().await?;
@@ -399,7 +403,7 @@ impl Reaper<'_> {
         .bind(claim.holder.workspace_id)
         .fetch_one(&mut *tx)
         .await?;
-        let work = work(&mut tx, &claim.holder, key).await?;
+        let work = work(&mut tx, &claim.holder, key, lease_of(&retry, lease_epoch)).await?;
         tx.commit().await?;
         Ok(Gone::Retry(Box::new(Confirm {
             holder: claim.holder,
@@ -586,7 +590,12 @@ async fn statement_ended(
 }
 
 /// What the attempt left behind.
-async fn work(tx: &mut CrossOrgTx, holder: &Holder, key: &AttemptKey) -> Result<Work, StoreError> {
+async fn work(
+    tx: &mut CrossOrgTx,
+    holder: &Holder,
+    key: &AttemptKey,
+    lease: AttemptLease,
+) -> Result<Work, StoreError> {
     let row: PgRow = sqlx::query(
         "SELECT compute_id, CASE WHEN session_closed_at IS NULL THEN engine_session_id END AS open_session, \
                 engine_server_session_id, engine_member_id, query_ids, statement_index, executor_ref \
@@ -602,13 +611,25 @@ async fn work(tx: &mut CrossOrgTx, holder: &Holder, key: &AttemptKey) -> Result<
     .bind(holder.workspace_id)
     .fetch_one(&mut **tx)
     .await?;
-    work_of(key.clone(), &row)
+    work_of(key.clone(), Some(lease), &row)
+}
+
+fn lease_of(attempt: &AttemptKey, epoch: i64) -> AttemptLease {
+    AttemptLease {
+        attempt: attempt.clone(),
+        epoch,
+    }
 }
 
 /// The work of `attempt` from a row with its columns and the session's as `open_session`.
-pub(crate) fn work_of(attempt: AttemptKey, row: &PgRow) -> Result<Work, StoreError> {
+pub(crate) fn work_of(
+    attempt: AttemptKey,
+    lease: Option<AttemptLease>,
+    row: &PgRow,
+) -> Result<Work, StoreError> {
     Ok(Work {
         attempt,
+        lease,
         compute_id: row.try_get("compute_id")?,
         open_session: row.try_get("open_session")?,
         engine: engine_session(row)?,

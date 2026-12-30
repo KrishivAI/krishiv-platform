@@ -37,7 +37,7 @@ macro_rules! old_runs {
     () => {
         concat!(
             "FROM updates u WHERE u.ended_at < now() - make_interval(days => $1) \
-         AND (u.engine_run_id IS NULL OR u.settled_at IS NOT NULL) \
+         AND ((u.asked_at IS NULL AND u.engine_run_id IS NULL) OR u.settled_at IS NOT NULL) \
          AND EXISTS (SELECT FROM updates n WHERE n.org_id = u.org_id AND n.workspace_id = u.workspace_id \
              AND n.pipeline_id = u.pipeline_id AND (n.ended_at, n.id) > (u.ended_at, u.id)) \
          AND (u.state <> 'completed' OR NOT ",

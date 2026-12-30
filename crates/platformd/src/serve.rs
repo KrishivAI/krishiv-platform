@@ -115,6 +115,7 @@ use crate::job_container::SandboxSlot;
 use crate::job_loops::JobLoops;
 use crate::member_admin::InstallMembers;
 use crate::mounts::{self, PublicState};
+use crate::pipeline_checks::ComputeChecks;
 use crate::program_engine::{Assertions, ProgramEngine};
 use crate::result_shares::StatementShares;
 use crate::root_key::RootKeys;
@@ -481,6 +482,7 @@ fn routes(
     let (router, ingest) = parts::records_ingest(router, store, Arc::clone(records))?;
     // The views' lineage asks the engine for plans the same way ([`view_lineage`]).
     let view_lineage = ViewLineage::over(store, &statements, clock);
+    let checks = ComputeChecks::over(store, &statements, clock);
     let router = workspace_routes(router, store, &queries, signer, statements)?;
     let task_logs = VolumeLogs::open(store, volumes.as_ref());
     let log_retention = LogRetention::new(store, volumes.as_ref(), config.jobs.log_retention_days);
@@ -495,7 +497,8 @@ fn routes(
     // Runs need the job loops, so an installation without the compute loop has none.
     let engine_calls = config.computes.as_ref().and(computes.engine.as_ref());
     let pipelines =
-        crate::pipelines_mount::pipelines(store, config.storage_root.as_ref(), engine_calls);
+        crate::pipelines_mount::pipelines(store, config.storage_root.as_ref(), engine_calls)
+            .with_checker(Arc::new(checks));
     let engine_authority = config.computes.as_ref().and(authority.as_ref());
     let pipelines = match engine_authority {
         Some(authority) => {

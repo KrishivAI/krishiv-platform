@@ -652,6 +652,11 @@ const PIPELINES_WORKSPACE_ROWS: &str = "\
          u AS (INSERT INTO updates (org_id, workspace_id, id, pipeline_id, job_run_id, trigger_kind, requested_by, \
                                     request_id) \
                SELECT {org}, {ws}, pipeline, pipeline, gen_random_uuid(), 'manual', {p}, gen_random_uuid() FROM n), \
+         ua AS (INSERT INTO update_asks (org_id, workspace_id, pipeline_id, update_id, request_id, token, \
+                                         compute_id, compute_generation) \
+               SELECT {org}, {ws}, pipeline, pipeline, gen_random_uuid(), 1, gen_random_uuid(), 1 FROM n), \
+         pll AS (INSERT INTO pipeline_leases (org_id, workspace_id, pipeline_id) \
+               SELECT {org}, {ws}, pipeline FROM n), \
          t AS (INSERT INTO table_refreshes (org_id, workspace_id, update_id, dataset_name, state) \
                SELECT {org}, {ws}, pipeline, 'd', 'queued' FROM n), \
          d AS (INSERT INTO pipeline_datasets (org_id, workspace_id, id, pipeline_id, name, kind) \
@@ -660,6 +665,8 @@ const PIPELINES_WORKSPACE_ROWS: &str = "\
                SELECT {org}, {ws}, pipeline, pipeline FROM n), \
          y AS (INSERT INTO dataset_usage_daily (org_id, workspace_id, dataset_id, day) \
                SELECT {org}, {ws}, pipeline, current_date FROM n), \
+         k AS (INSERT INTO check_results (org_id, workspace_id, update_id, dataset_name, check_name, action, scope) \
+               SELECT {org}, {ws}, pipeline, 'd', 'c', 'warn', 'table' FROM n), \
          g AS (INSERT INTO pipeline_triggers (org_id, workspace_id, id, pipeline_id, kind, spec, created_by) \
                SELECT {org}, {ws}, gen_random_uuid(), pipeline, 'target_lag', '{}', {p} FROM n), \
          e AS (INSERT INTO pipeline_events (org_id, workspace_id, update_id, seq, kind, source) \
@@ -820,11 +827,14 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("pipeline_files", "org_id", "stored_at = now()"),
     ("dataset_sources", "org_id", "source_name = 'renamed'"),
     ("updates", "org_id", "reason = 'renamed'"),
+    ("update_asks", "org_id", "outcome = 'renamed'"),
+    ("pipeline_leases", "org_id", "events_position = 2"),
     ("table_refreshes", "org_id", "reason = 'renamed'"),
     ("pipeline_events", "org_id", "kind = 'renamed'"),
     ("pipeline_datasets", "org_id", "kind = 'renamed'"),
     ("dataset_holds", "org_id", "held_at = now()"),
     ("dataset_usage_daily", "org_id", "reads = 2"),
+    ("check_results", "org_id", "reason = 'renamed'"),
     ("pipeline_triggers", "org_id", "last_error = 'renamed'"),
     ("pipeline_storage_claims", "org_id", "claimed_at = now()"),
     ("backfills", "org_id", "max_concurrency = 1"),

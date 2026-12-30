@@ -70,6 +70,7 @@ use crate::mounts::iceberg_state;
 mod job_loops;
 mod load_route;
 mod loads;
+mod pipeline_checks;
 mod task_sessions;
 mod writes;
 
@@ -339,6 +340,11 @@ async fn start(
         ),
     ];
     for (key, value) in tls.into_iter().chain(trust).chain(settings) {
+        // The key of an object store is the server's own: it is given in the environment.
+        if key.starts_with("AWS_") {
+            command.env(key, value);
+            continue;
+        }
         // The backend's stand-ins: the client CA file and the member's token file.
         let value = if key.ends_with(".token") {
             token.clone()

@@ -43,11 +43,11 @@ use crate::program_engine::{RETRY_AFTER, tls_source};
 use crate::statement_access::DecisionStatements;
 
 /// The engine's record of the pipeline whose state is in one folder.
-const LIVE: &str = "SELECT CAST(pipeline_id AS STRING), CAST(deployment_version AS STRING), graph_fingerprint \
+pub(crate) const LIVE: &str = "SELECT CAST(pipeline_id AS STRING), CAST(deployment_version AS STRING), graph_fingerprint \
                     FROM system.pipelines WHERE storage = :storage";
 
 /// One record is expected; a second one shows that the answer is not about one pipeline.
-const LIVE_ROWS: Capture = Capture {
+pub(crate) const LIVE_ROWS: Capture = Capture {
     max_rows: 2,
     max_bytes: 64 * 1024,
 };
@@ -195,7 +195,7 @@ impl PipelineEngine {
             files: &definition.files,
         };
         let sessions = self.sessions().await?;
-        Err(refusal_of(sessions.check_graph(&session, graph).await))
+        dry_run_of(sessions.check_graph(&session, graph).await)
     }
 }
 
@@ -229,7 +229,7 @@ impl Engine for PipelineEngine {
 }
 
 /// The live version in the answer to [`LIVE`]. Only a whole answer without a row says that there is none.
-fn live_of(answer: EngineAnswer) -> Result<Option<Deployed>, ApiError> {
+pub(crate) fn live_of(answer: EngineAnswer) -> Result<Option<Deployed>, ApiError> {
     match answer {
         EngineAnswer::Captured(rows) if rows.rows.is_empty() && !rows.truncated => Ok(None),
         EngineAnswer::Captured(rows) => deployed(&rows)
@@ -262,9 +262,10 @@ fn deployed(rows: &Captured) -> Option<Deployed> {
     })
 }
 
-/// Why a check gives no [`DryRun`]: the files make no graph, no engine answered, or the plan lacks facts. The last holds
-/// for every plan until the engine says the graph's fingerprint.
-fn refusal_of(answer: GraphAnswer) -> ApiError {
+/// The check's [`DryRun`], or why there is none: the files make no graph, no engine answered, or the plans lack facts.
+///
+/// The graph is named by its fingerprint: the session that held it is closed, and the same files make the same one.
+pub(crate) fn dry_run_of(answer: GraphAnswer) -> Result<DryRun, ApiError> {
     let messages = match answer {
         GraphAnswer::Planned(messages) => messages,
         GraphAnswer::Refused {
@@ -272,27 +273,35 @@ fn refusal_of(answer: GraphAnswer) -> ApiError {
             message,
             file,
         } => {
-            return graph_refused(&[GraphProblem {
+            return Err(graph_refused(&[GraphProblem {
                 message,
                 class: Some(class),
                 file,
                 line: None,
                 column: None,
                 dataset: None,
-            }]);
+            }]));
         }
-        GraphAnswer::Gone | GraphAnswer::NoAnswer => return no_engine(),
+        GraphAnswer::Gone | GraphAnswer::NoAnswer => return Err(no_engine()),
     };
-    let mut unknown = BTreeSet::from(["fingerprint"]);
+    let mut unknown = BTreeSet::new();
     let mut problems = Vec::new();
+    let mut members = Vec::new();
+    // What every plan says of the whole graph.
+    let mut whole: Option<(Option<String>, Option<Option<u64>>)> = None;
     for message in &messages {
         let plan = match planned(message) {
             Ok(Some(plan)) => plan,
             Ok(None) => continue,
-            Err(_) => return unreadable("the engine's plan"),
+            Err(_) => return Err(unreadable("the engine's plan")),
         };
+        let fingerprint = plan.graph_fingerprint.clone().filter(|f| !f.is_empty());
+        let said = (fingerprint, plan.compared_version);
+        if whole.get_or_insert_with(|| said.clone()) != &said {
+            return Err(unreadable("the engine's plan"));
+        }
         match plan.member() {
-            Ok(_) => {}
+            Ok(member) => members.push(member),
             Err(NoMember::Unknown(facts)) => unknown.extend(facts),
             Err(NoMember::Column(path)) => problems.push(GraphProblem {
                 message: format!(
@@ -308,11 +317,28 @@ fn refusal_of(answer: GraphAnswer) -> ApiError {
         }
     }
     if !problems.is_empty() {
-        return graph_refused(&problems);
+        return Err(graph_refused(&problems));
+    }
+    let (fingerprint, compared) = whole.unwrap_or_default();
+    if fingerprint.is_none() {
+        unknown.insert("fingerprint");
+    }
+    if compared.is_none() {
+        unknown.insert("compared_version");
+    }
+    if let (Some(fingerprint), Some(compared_with), true) =
+        (fingerprint, compared, unknown.is_empty())
+    {
+        return Ok(DryRun {
+            graph: fingerprint.clone(),
+            fingerprint,
+            compared_with,
+            members,
+        });
     }
     let unknown: Vec<&str> = unknown.into_iter().collect();
     let facts = serde_json::Map::from_iter([("unknown".to_owned(), Value::from(unknown.clone()))]);
-    ApiError::new(
+    Err(ApiError::new(
         ErrorCode::Conflict,
         format!(
             "The pipeline's files make a graph, but the engine of this compute does not say everything a deploy \
@@ -321,7 +347,7 @@ fn refusal_of(answer: GraphAnswer) -> ApiError {
         ),
     )
     .with_class(DEPLOY_UNAVAILABLE, None)
-    .with_facts(facts)
+    .with_facts(facts))
 }
 
 /// What the engine refused, in its words.
@@ -411,7 +437,7 @@ mod tests {
 
     #[test]
     fn a_refused_graph_names_its_class_and_file() {
-        let error = refusal_of(GraphAnswer::Refused {
+        let error = dry_run_of(GraphAnswer::Refused {
             class: "PARSE_SYNTAX_ERROR".to_owned(),
             message: "Syntax error.".to_owned(),
             file: Some("transformations/a.sql".to_owned()),
@@ -424,45 +450,75 @@ mod tests {
             column: None,
             dataset: None,
         };
-        assert_eq!(error, graph_refused(&[problem]));
-        assert_eq!(refusal_of(GraphAnswer::NoAnswer).status(), 503);
-        assert_eq!(refusal_of(GraphAnswer::Gone).status(), 503);
+        assert_eq!(error, Err(graph_refused(&[problem])));
+        for none in [GraphAnswer::NoAnswer, GraphAnswer::Gone] {
+            assert_eq!(dry_run_of(none).map_err(|e| e.status()), Err(503));
+        }
+    }
+
+    /// The plan of one dataset, with `extra`.
+    fn plan(extra: Value) -> String {
+        let mut plan = json!({
+            "name": "main.sales.daily", "change": "added", "decision": null,
+            "refresh_reasons": [], "lints": [],
+            "schema": {"type": "struct", "fields": [
+                {"name": "id", "type": "long", "nullable": true, "metadata": {}},
+            ]},
+        });
+        if let (Some(plan), Value::Object(extra)) = (plan.as_object_mut(), extra) {
+            plan.extend(extra);
+        }
+        format!("Plan: {plan}")
+    }
+
+    /// The plan with every fact, of the graph `fingerprint`.
+    fn full(fingerprint: &str) -> String {
+        plan(json!({
+            "kind": "materialized_view", "reads": [], "user_code": false, "auto_cdc": false,
+            "check_actions": [], "connections": [], "graph_fingerprint": fingerprint, "compared_version": null,
+        }))
     }
 
     #[test]
     fn a_plan_that_leaves_out_facts_is_refused_with_their_names() {
-        let plan = |extra: Value| {
-            let mut plan = json!({
-                "name": "main.sales.daily", "change": "added", "decision": null,
-                "refresh_reasons": [], "lints": [],
-                "schema": {"type": "struct", "fields": [
-                    {"name": "id", "type": "long", "nullable": true, "metadata": {}},
-                ]},
-            });
-            if let (Some(plan), Value::Object(extra)) = (plan.as_object_mut(), extra) {
-                plan.extend(extra);
-            }
-            refusal_of(GraphAnswer::Planned(vec![
-                "Run is RUNNING.".to_owned(),
-                format!("Plan: {plan}"),
-            ]))
+        let refused = |plans: Vec<String>| {
+            let mut messages = vec!["Run is RUNNING.".to_owned()];
+            messages.extend(plans);
+            let e = dry_run_of(GraphAnswer::Planned(messages)).err();
+            e.map(|e| (e.class().map(str::to_owned), e.message().to_owned()))
         };
-        let bare = plan(json!({}));
-        assert_eq!(bare.class(), Some(DEPLOY_UNAVAILABLE));
-        assert!(
-            bare.message().contains("fingerprint, kind, reads"),
-            "{bare:?}"
+        let ends = |plans: Vec<String>, end: &str| {
+            let (class, message) = refused(plans).unwrap_or_default();
+            assert_eq!(class.as_deref(), Some(DEPLOY_UNAVAILABLE));
+            assert!(message.ends_with(end), "{message}");
+        };
+        ends(
+            vec![plan(json!({}))],
+            ": auto_cdc, check_actions, compared_version, connections, fingerprint, kind, reads, user_code.",
         );
-        let full = plan(json!({
-            "kind": "materialized_view", "reads": [], "user_code": false, "auto_cdc": false,
-            "check_actions": [], "connections": [],
-        }));
-        assert!(full.message().ends_with(": fingerprint."), "{full:?}");
+        // What engine 0.4.0 says.
+        ends(
+            vec![plan(json!({
+                "kind": "materialized_view", "reads": [], "graph_fingerprint": "abc", "compared_version": null,
+            }))],
+            ": auto_cdc, check_actions, connections, user_code.",
+        );
+        ends(vec![full("")], ": fingerprint.");
+        ends(Vec::new(), ": compared_version, fingerprint.");
+    }
+
+    #[test]
+    fn plans_with_every_fact_are_a_dry_run_of_one_graph() {
+        let run = dry_run_of(GraphAnswer::Planned(vec![full("abc")]));
+        let run = run.map(|r| (r.fingerprint, r.compared_with, r.members.len()));
+        assert_eq!(run, Ok(("abc".to_owned(), None, 1)));
+        let two = dry_run_of(GraphAnswer::Planned(vec![full("abc"), full("abd")]));
+        assert_eq!(two.map_err(|e| e.status()), Err(503));
     }
 
     #[test]
     fn a_plan_that_cannot_be_read_is_no_answer() {
-        let error = refusal_of(GraphAnswer::Planned(vec!["Plan: [".to_owned()]));
-        assert_eq!(error.status(), 503);
+        let answer = dry_run_of(GraphAnswer::Planned(vec!["Plan: [".to_owned()]));
+        assert_eq!(answer.map_err(|e| e.status()), Err(503));
     }
 }

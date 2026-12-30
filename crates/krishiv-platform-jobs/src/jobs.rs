@@ -737,6 +737,30 @@ impl Jobs {
             .await
     }
 
+    /// The id of the job `job` (an id or a name) of `ws` when `caller` may read it: what another module asks
+    /// before it lets a person follow the job.
+    ///
+    /// # Errors
+    /// The store failed.
+    pub async fn followable(
+        &self,
+        caller: &Caller,
+        ws: Uuid,
+        job: &str,
+    ) -> Result<Option<Uuid>, ApiError> {
+        let mut tx = self
+            .store
+            .workspace(caller.org_id, ws)
+            .await
+            .map_err(store_error)?;
+        let Some(row) = Self::find(&mut tx, job, false).await? else {
+            return Ok(None);
+        };
+        drop(tx);
+        let may = self.may(caller, "read", ws, row.owner, row.id).await?;
+        Ok(may.then_some(row.id))
+    }
+
     /// Whether `caller` may `verb` the job `job` of `owner`: the owner may, anyone else as [`Self::reach`] says.
     pub(crate) async fn may(
         &self,

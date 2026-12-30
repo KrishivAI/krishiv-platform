@@ -8,14 +8,15 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use krishiv_platform_access::decide::RoleCheck;
-use krishiv_platform_api::Caller;
 use krishiv_platform_api::lineage::NoCopies;
+use krishiv_platform_api::{Caller, Metrics};
 use krishiv_platform_catalog::iceberg::routes::IcebergState;
 use krishiv_platform_computes::compute_api::MemberAdmin;
 use krishiv_platform_jobs::cron::Schedule;
-use krishiv_platform_pipelines::Pipelines;
+use krishiv_platform_jobs::jobs::Jobs;
 use krishiv_platform_pipelines::seams::{Calendar, SeamFuture, Storage};
 use krishiv_platform_pipelines::storage::StorageUri;
+use krishiv_platform_pipelines::{Pipelines, Supervisor};
 use krishiv_platform_records::lineage::Lineage;
 use krishiv_platform_store::{Store, TenantTx};
 use krishiv_platform_types::clock::Clock;
@@ -24,12 +25,14 @@ use krishiv_platform_types::{ApiError, ErrorCode};
 use uuid::Uuid;
 
 use crate::install_authority::InstallAuthority;
+use crate::job_grants::HeldOnJobs;
 use crate::log_text::log_error;
 use crate::managed::StorageRoot;
 use crate::pipeline_engine::PipelineEngine;
 use crate::pipeline_runs::{EngineRuns, JobQueue};
 use crate::pipeline_sources::CatalogSources;
 use crate::pipeline_tables::CatalogTables;
+use crate::pipeline_watch::Followed;
 use crate::serve::log;
 
 /// How long the sweep waits between two looks.
@@ -40,6 +43,9 @@ const COUNT_EVERY: u32 = 15;
 
 /// How long the pass over the triggers waits between two looks.
 const TRIGGERS_EVERY: Duration = Duration::from_secs(15);
+
+/// How long the pass over the continuous pipelines waits between two looks.
+const SUPERVISE_EVERY: Duration = Duration::from_secs(5);
 
 /// How long a deploy may stand still before the sweep takes it up. One that runs holds its lock, whatever its age.
 const DEPLOY_IDLE: Duration = Duration::from_mins(2);
@@ -111,12 +117,38 @@ pub(crate) async fn sweep_deploys(pipelines: Pipelines, stop: impl Future<Output
             tokio::time::sleep(TRIGGERS_EVERY).await;
         }
     };
+    let continuous = async {
+        let mut supervisor = Supervisor::new(pipelines.clone());
+        loop {
+            match supervisor.pass().await {
+                Ok(news) => {
+                    for (pipeline, why) in &news {
+                        log("pipeline_supervised", &format!("{pipeline}: {why}"));
+                    }
+                }
+                Err(e) => log_error("pipeline_supervisor_pass_failed", None, &e),
+            }
+            tokio::time::sleep(SUPERVISE_EVERY).await;
+        }
+    };
     // Apart from the sweep, which waits for engines: a schedule does not.
     tokio::select! {
         () = &mut stop => {}
         () = work => {}
         () = triggers => {}
+        () = continuous => {}
     }
+}
+
+/// What the event triggers may follow. It reads jobs as the job routes do; it counts and runs nothing.
+pub(crate) fn followed(store: &Store) -> Followed {
+    let jobs = Jobs::new(
+        store.clone(),
+        Arc::new(RoleCheck::new(store.clone())),
+        Arc::new(Metrics::new()),
+    )
+    .with_grants(Arc::new(HeldOnJobs(store.clone())));
+    Followed::new(store.clone(), jobs)
 }
 
 /// Counts the use of the materialized views and streaming tables once.
@@ -143,6 +175,10 @@ pub(crate) fn pipelines(
         store.clone(),
         Arc::new(RoleCheck::new(store.clone())),
         Arc::new(ManagedFolders(root.map(|root| root.url().to_owned()))),
+    )
+    .with_events(
+        Arc::new(followed(store)),
+        Arc::new(crate::JobVolumes::new(store.clone())),
     );
     match members {
         Some(members) => pipelines.with_runs(
@@ -194,11 +230,16 @@ impl Calendar for JobCalendar {
 /// The installation's managed storage, by the address of its root; it ends in `/`.
 struct ManagedFolders(Option<String>);
 
+/// The folder of workspace `workspace`'s own pipelines under the storage root `root`, which ends in `/`.
+pub(crate) fn pipelines_folder(root: &str, org: Uuid, workspace: Uuid) -> String {
+    format!("{root}o/{org}/w/{workspace}/_pipelines")
+}
+
 impl Storage for ManagedFolders {
     fn managed(&self, org: Uuid, workspace: Uuid) -> Result<Option<StorageUri>, ApiError> {
         self.0
             .as_ref()
-            .map(|root| StorageUri::parse(&format!("{root}o/{org}/w/{workspace}/_pipelines")))
+            .map(|root| StorageUri::parse(&pipelines_folder(root, org, workspace)))
             .transpose()
             .map_err(|problem| {
                 ApiError::new(ErrorCode::Internal, "Something went wrong on our side.")
