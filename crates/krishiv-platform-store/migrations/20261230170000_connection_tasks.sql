@@ -33,6 +33,7 @@ CREATE TABLE connection_tasks (
     -- While queued: until when it waits. Once claimed: until when it may run.
     deadline timestamptz NOT NULL,
     released_at timestamptz,
+    ended_at timestamptz,
     created_by uuid NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (org_id, workspace_id, id),
@@ -40,7 +41,8 @@ CREATE TABLE connection_tasks (
     CHECK ((claimed_by IS NULL) = (claimed_at IS NULL)),
     CHECK (state <> 'claimed' OR claimed_at IS NOT NULL),
     CHECK (state <> 'queued' OR claimed_at IS NULL),
-    CHECK (released_at IS NULL OR claimed_at IS NOT NULL)
+    CHECK (released_at IS NULL OR claimed_at IS NOT NULL),
+    CHECK ((ended_at IS NOT NULL) = (state IN ('done', 'expired')))
 );
 CREATE INDEX connection_tasks_open ON connection_tasks (deadline) WHERE state IN ('queued', 'claimed');
 -- An instance of the data plane names a task by its id alone.

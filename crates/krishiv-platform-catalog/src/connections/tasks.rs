@@ -44,7 +44,8 @@ pub const BUSY: &str = "KRISHIV_CONNECTION_BUSY";
 /// The class of a task whose instance did not report its end.
 pub const LOST: &str = "KRISHIV_CONNECTION_TEST_LOST";
 
-/// The class of a task whose connection or secret is not the one it was made for any more.
+/// The class of a task whose connection was deleted, or whose secret is not the one it was made for any more. An
+/// edit of the connection ends no task: it runs with the options it was asked for.
 pub const CHANGED: &str = "KRISHIV_CONNECTION_CHANGED";
 
 /// The class of a task whose secret could not be opened.
@@ -226,6 +227,24 @@ async fn busy(
     .await
 }
 
+/// Whether another task of the connection had its place while the waiting task `at` was there. Asked of the task's own
+/// time and not of now: the other one may have ended since.
+async fn waited_behind(conn: &mut PgConnection, at: Place) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM connection_tasks t JOIN connection_tasks o ON o.org_id = t.org_id \
+         AND o.workspace_id = t.workspace_id AND o.connection_id = t.connection_id AND o.id <> t.id \
+         WHERE t.org_id = $1 AND t.workspace_id = $2 AND t.id = $3 AND o.claimed_at < t.deadline \
+         AND CASE WHEN o.state = 'done' THEN o.ended_at ELSE o.deadline + make_interval(secs => $4) END \
+             > t.created_at)",
+    )
+    .bind(at.tenant.org_id)
+    .bind(at.tenant.workspace_id)
+    .bind(at.id)
+    .bind(seconds(KEPT))
+    .fetch_one(&mut *conn)
+    .await
+}
+
 /// Gives a waiting task to `instance`. `false`: it is not to be had (any more).
 pub(super) async fn claim(store: &Store, at: Place, instance: &str) -> Result<bool, ApiError> {
     let Place { tenant, id } = at;
@@ -355,7 +374,7 @@ pub(super) enum End {
     Passed,
     /// Its instance reported a failure.
     Failed(Value),
-    /// Its connection or its secret is not the one it was made for any more.
+    /// Its connection was deleted, or its secret is not the one it was made for any more.
     Changed,
     /// Its secret could not be opened.
     SecretUnavailable,
@@ -387,20 +406,20 @@ impl End {
             Self::Changed => (
                 ErrorCode::Conflict,
                 CHANGED,
-                "The connection or its secret changed before the test ran.",
+                "The connection was deleted, or its secret changed, before the test ran.",
                 "Test the connection again.",
             ),
             Self::SecretUnavailable => (
                 ErrorCode::Unavailable,
                 SECRET_UNAVAILABLE,
                 "The connection's secret could not be opened.",
-                "Give the secret its value again, or ask the platform's administrator to look at `platformd`'s log.",
+                "Ask the platform's administrator to look at `platformd`'s log.",
             ),
             Self::Waited { busy: false } => (
                 ErrorCode::Unavailable,
                 NO_WORKER,
-                "The platform's data plane is not running.",
-                "Ask the platform's administrator to start `krishiv-dataplane` with the role `external`.",
+                "No data plane took the test in time.",
+                "This release has no part that runs tests yet.",
             ),
             Self::Waited { busy: true } => (
                 ErrorCode::NotReady,
@@ -434,7 +453,7 @@ pub(super) async fn end(
 ) -> Result<bool, ApiError> {
     let Place { tenant, id } = at;
     let ended = sqlx::query(
-        "UPDATE connection_tasks SET state = $4 \
+        "UPDATE connection_tasks SET state = $4, ended_at = clock_timestamp() \
          WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND state IN ('queued', 'claimed')",
     )
     .bind(tenant.org_id)
@@ -460,23 +479,23 @@ pub(super) async fn end(
     Ok(true)
 }
 
-/// Whether the task is claimed by `instance` still. The row is locked until the transaction ends.
+/// Whether the task is claimed by `instance` still, and if so whether its secret was given out. The row is locked until
+/// the transaction ends.
 pub(super) async fn hold(
     conn: &mut PgConnection,
     at: Place,
     instance: &str,
-) -> Result<bool, sqlx::Error> {
-    let found: Option<bool> = sqlx::query_scalar(
-        "SELECT deadline > clock_timestamp() FROM connection_tasks WHERE org_id = $1 AND workspace_id = $2 \
-         AND id = $3 AND state = 'claimed' AND claimed_by = $4 FOR UPDATE",
+) -> Result<Option<bool>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT released_at IS NOT NULL FROM connection_tasks WHERE org_id = $1 AND workspace_id = $2 \
+         AND id = $3 AND state = 'claimed' AND claimed_by = $4 AND deadline > clock_timestamp() FOR UPDATE",
     )
     .bind(at.tenant.org_id)
     .bind(at.tenant.workspace_id)
     .bind(at.id)
     .bind(instance)
     .fetch_optional(&mut *conn)
-    .await?;
-    Ok(found == Some(true))
+    .await
 }
 
 pub(super) async fn begin(store: &Store, tenant: Tenant) -> Result<TenantTx, ApiError> {
@@ -511,7 +530,7 @@ impl TaskExpiry {
         let Place { tenant, id } = at;
         let mut tx = begin(&self.store, tenant).await?;
         let row = sqlx::query(
-            "SELECT state, connection_id FROM connection_tasks WHERE org_id = $1 AND workspace_id = $2 AND id = $3 \
+            "SELECT state FROM connection_tasks WHERE org_id = $1 AND workspace_id = $2 AND id = $3 \
              AND state IN ('queued', 'claimed') AND deadline <= clock_timestamp() FOR UPDATE",
         )
         .bind(tenant.org_id)
@@ -523,9 +542,8 @@ impl TaskExpiry {
         let Some(row) = row else { return Ok(()) };
         let state: String = row.try_get("state").map_err(db_failed)?;
         let how = if state == "queued" {
-            let connection = row.try_get("connection_id").map_err(db_failed)?;
             End::Waited {
-                busy: busy(&mut tx, tenant, connection).await.map_err(db_failed)?,
+                busy: waited_behind(&mut tx, at).await.map_err(db_failed)?,
             }
         } else {
             End::Lost

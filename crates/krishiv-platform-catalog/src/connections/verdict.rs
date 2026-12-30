@@ -86,7 +86,7 @@ fn words(reason: &str) -> Option<(&'static str, &'static str)> {
         ),
         "auth_method_refused" => (
             "The server asks for the password in a way that the platform refuses.",
-            "Use `scram-sha-256` with at least 4096 rounds for this user, and set its password again.",
+            "Use `scram-sha-256` with 4096 to 100000 rounds for this user, and set its password again.",
         ),
         "database_missing" => (
             "The server has no database of this name.",
@@ -99,6 +99,10 @@ fn words(reason: &str) -> Option<(&'static str, &'static str)> {
         "cap_busy" => (
             "The connection's sessions are all in use.",
             "Try again, or raise `read.max_sessions`.",
+        ),
+        "worker_lost" => (
+            "The data plane stopped during the test.",
+            "Test the connection again.",
         ),
         "server_error" => (
             "The server refused the request.",

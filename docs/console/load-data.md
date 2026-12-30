@@ -330,7 +330,8 @@ If you do not see a connection that others use, ask its owner for `USE`.
 
 `POST /api/v1/w/{ws}/connections/{con}:test` asks the platform's data plane to sign in to the database and look at what
 the user may read. No table is read. A test without a body uses the connection as it is saved. To try changes before you
-save them, send them in the body, as `options` and `secret_refs`; nothing of the body is saved.
+save them, send them in the body, as `options` and `secret_refs`; nothing of the body is saved. The server in
+`read.replica_host` is not tested, so a test that succeeds says nothing about it.
 
 The answer is an operation. Ask for it until it has ended; its `progress` then lists each check with its result and,
 for one that failed, what to do about it:
@@ -344,16 +345,16 @@ for one that failed, what to do about it:
 | `read_tables` | The user may read at least one table |
 | `cdc_setup` | The server is set up for following changes. It only informs: a test succeeds without it |
 
-A test waits up to 10 seconds for the data plane and then runs for at most 30. One connection runs one test at a time,
-and two more may wait. A workspace may begin 10 tests a minute; past that the API answers `429`, and `Retry-After` says
-when to try again. A test that fails for another reason than a check has one of these classes:
+A test waits about 10 seconds for the data plane, 15 at most, and then runs for at most 30. One connection runs one
+test at a time, and two more may wait. A workspace may begin 10 tests a minute; past that the API answers `429`, and
+`Retry-After` says when to try again. A test that fails for another reason than a check has one of these classes:
 
 | Class | What it means | What to do |
 |---|---|---|
-| `KRISHIV_CONNECTION_NO_WORKER` | No data plane runs tests on this install | Ask the platform's administrator |
-| `KRISHIV_CONNECTION_BUSY` | Another test of the connection was still running | Test again when that one has ended |
-| `KRISHIV_CONNECTION_CHANGED` | The connection or its secret changed before the test ran | Test again |
-| `KRISHIV_CONNECTION_SECRET_UNAVAILABLE` | The secret could not be opened | Give the secret its value again, or ask the administrator |
+| `KRISHIV_CONNECTION_NO_WORKER` | No data plane took the test in time | Nothing in this release runs tests yet |
+| `KRISHIV_CONNECTION_BUSY` | Another test of the connection ran while this one waited | Test again when that one has ended |
+| `KRISHIV_CONNECTION_CHANGED` | The connection was deleted, or its secret changed, before the test ran | Test again |
+| `KRISHIV_CONNECTION_SECRET_UNAVAILABLE` | The secret could not be opened | Ask the platform's administrator |
 | `KRISHIV_CONNECTION_TEST_LOST` | The test did not end in time | Test again |
 
 The password goes to the data plane once for each test, and the audit log has a record of it

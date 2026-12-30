@@ -1687,8 +1687,32 @@
               }
             }
           },
+          "400": {
+            "description": "The report is none, or names a check, a reason or a SQLSTATE that is none.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
           "404": {
             "description": "The instance has no such task.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The test passed, but its secret was never given out.",
             "headers": {
               "X-Request-Id": {
                 "description": "The request's support id.",

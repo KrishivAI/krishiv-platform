@@ -11,7 +11,9 @@ use super::*;
 use axum::http::StatusCode;
 use jiff::Timestamp;
 use krishiv_platform_api::internal::{InternalAuth, InternalCaller, Program, ProgramCaller};
-use krishiv_platform_catalog::connections::external::{self, External};
+use krishiv_platform_catalog::connections::external::{
+    self, ConnectionSecrets, External, ValueFuture,
+};
 use krishiv_platform_catalog::connections::tasks::TaskExpiry;
 use krishiv_platform_secrets::file_root::create_root_key_file;
 use krishiv_platform_secrets::{Binding, SecretId, SecretValue, insert_secret, rotate_secret};
@@ -328,6 +330,129 @@ fn all_passed() -> Value {
 const END_DEADLINE: &str =
     "UPDATE connection_tasks SET deadline = now() - interval '1 second' WHERE id = $1";
 
+/// Ends the wait of a task made after another one was claimed.
+const END_NOW: &str = "UPDATE connection_tasks SET deadline = clock_timestamp() WHERE id = $1";
+
+/// Secrets that take a second to open.
+struct Slow(RootConnectionSecrets);
+
+impl ConnectionSecrets for Slow {
+    fn open(&self, org: Uuid, ws: Uuid, secret: Uuid, version: i64) -> ValueFuture<'_> {
+        Box::pin(async move {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            self.0.open(org, ws, secret, version).await
+        })
+    }
+}
+
+#[tokio::test]
+async fn the_time_that_opening_takes_is_not_given_again() -> TestResult {
+    let mut b = bench().await?;
+    let slow = Slow(RootConnectionSecrets::new(Some(Arc::clone(&b.keys))));
+    b.external = External::new(b.w.db.store.clone(), Arc::new(slow)).with_wait(Duration::ZERO);
+    let id = b.begun().await?;
+    assert_eq!(b.claim(ONE).await?, Some(id));
+    let (status, target) = b.resolve(id, ONE).await?;
+    assert_eq!(status, StatusCode::OK);
+    let left = target["expires_in_seconds"].as_f64().unwrap_or_default();
+    assert!(left > 0.0 && left <= 29.0, "{left}");
+    assert_eq!(
+        b.finish(id, ONE, all_passed()).await?,
+        StatusCode::NO_CONTENT
+    );
+
+    // A password that is open only after the deadline goes nowhere.
+    let id = b.begun().await?;
+    assert_eq!(b.claim(ONE).await?, Some(id));
+    b.edit(
+        "UPDATE connection_tasks SET deadline = clock_timestamp() + interval '900 milliseconds' WHERE id = $1",
+        id,
+    )
+    .await?;
+    let (status, body) = b.resolve(id, ONE).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert!(!body.to_string().contains(MARK));
+    assert_eq!(b.releases().await?, 2, "it was opened");
+    b.keep_house().await?;
+    b.assert_failed(id, "KRISHIV_CONNECTION_TEST_LOST").await
+}
+
+#[tokio::test]
+async fn a_test_that_waited_behind_another_says_so_after_that_one_ended() -> TestResult {
+    let b = bench().await?;
+    let first = b.begun().await?;
+    assert_eq!(b.claim(ONE).await?, Some(first));
+    let behind = b.begun().await?;
+    b.edit(END_NOW, behind).await?;
+    assert_eq!(b.resolve(first, ONE).await?.0, StatusCode::OK);
+    assert_eq!(
+        b.finish(first, ONE, all_passed()).await?,
+        StatusCode::NO_CONTENT
+    );
+    b.keep_house().await?;
+    b.assert_failed(behind, "KRISHIV_CONNECTION_BUSY").await?;
+
+    // One that was asked for after that waited behind none.
+    let alone = b.begun().await?;
+    b.edit(END_NOW, alone).await?;
+    b.keep_house().await?;
+    b.assert_failed(alone, "KRISHIV_CONNECTION_NO_WORKER").await
+}
+
+#[tokio::test]
+async fn a_report_that_cannot_be_is_refused() -> TestResult {
+    let b = bench().await?;
+    let id = b.begun().await?;
+    assert_eq!(b.claim(ONE).await?, Some(id));
+    let path = format!("tasks/{}:finish", OperationId::from_uuid(id));
+    for body in [
+        json!({"instance": ONE, "checks": [], MARK: 1}),
+        json!({"instance": ONE, "checks": [{"name": "reach", "result": MARK}]}),
+    ] {
+        let (status, told) = b.call(&path, &body).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{told}");
+        assert!(!told.to_string().contains(MARK), "{told}");
+    }
+    // It cannot have signed in without the password.
+    assert_eq!(b.finish(id, ONE, all_passed()).await?, StatusCode::CONFLICT);
+    assert_eq!(b.operation(id).await?.0, "running");
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_edit_of_the_connection_leaves_a_test_as_it_was_asked() -> TestResult {
+    let b = bench().await?;
+    let id = b.begun().await?;
+    let edit = json!({"options": {"host": "db2.example.com"}});
+    assert_eq!(b.w.patch(b.w.maker, &b.path, edit).await?.status, 200);
+    assert_eq!(b.claim(ONE).await?, Some(id));
+    let (status, target) = b.resolve(id, ONE).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(target["host"], "db.example.com");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_repeated_request_begins_one_test() -> TestResult {
+    let b = bench().await?;
+    let ws = WorkspaceId::from_uuid(b.w.ws);
+    let mut made = Vec::new();
+    for _ in 0..2 {
+        // Without a body and its type, as a client may send it.
+        let request = Request::post(format!("/api/v1/w/{ws}/{}:test", b.path))
+            .header("idempotency-key", "again")
+            .body(Body::empty())?;
+        let response = b.w.app(b.w.maker)?.oneshot(request).await?;
+        assert_eq!(response.status(), StatusCode::ACCEPTED);
+        let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 1 << 20).await?)?;
+        made.push(operation_of(&body["id"])?);
+    }
+    assert_eq!(made[0], made[1]);
+    let all = "SELECT count(*) FROM connection_tasks WHERE kind = $1";
+    assert_eq!(b.w.count(all, "test").await?, 1);
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_test_runs_from_the_request_to_its_checks() -> TestResult {
     let b = bench().await?;
@@ -424,6 +549,10 @@ async fn a_test_needs_use_and_changes_need_manage() -> TestResult {
 
     // Who manages it changes what it reads; the secret goes to another place only with READ on it.
     w.grant(other, "MANAGE", "", "connection", id).await?;
+    w.see_schema(other).await?;
+    let named = Some(json!({"secret_refs": {"password": "main.sales.live"}}));
+    let (refused, _) = status(named).await?;
+    assert!((400..404).contains(&refused), "{refused}: no READ on it");
     assert_eq!(status(host()).await?, (403, "permission_denied".into()));
     w.let_read(other, b.secret).await?;
     assert_eq!(status(host()).await?.0, 202);
@@ -471,6 +600,16 @@ async fn a_test_that_cannot_run_is_refused() -> TestResult {
     assert_eq!(made.status, 201, "{}", made.body);
     let told = b.test_of(maker, &path_of(&made.body)?, None).await?.answer;
     assert_eq!(code(&told), (400, "invalid_request"));
+
+    // One whose secret was never given.
+    let bare = b.connection("bare").await?;
+    b.edit(
+        "UPDATE connections SET secret_refs = '{}' WHERE id = $1",
+        uuid_of(&bare)?,
+    )
+    .await?;
+    let told = b.test_of(maker, &bare, None).await?.answer;
+    assert_eq!(code(&told), (409, "conflict"));
 
     // The secret of the first connection goes.
     let mut admin = b.w.db.connect_admin().await?;
@@ -600,6 +739,7 @@ async fn one_instance_has_a_task_and_a_connection_has_one_at_a_time() -> TestRes
     let told = b.test_of(b.w.maker, &elsewhere, None).await?.answer;
     let third = operation_of(&told.body["id"])?;
     assert_eq!(b.claim(ONE).await?, Some(third));
+    assert_eq!(b.resolve(first, holder).await?.0, StatusCode::OK);
     assert_eq!(
         b.finish(first, holder, all_passed()).await?,
         StatusCode::NO_CONTENT
@@ -699,7 +839,7 @@ async fn a_task_whose_time_is_up_ends() -> TestResult {
     assert_eq!(b.claim(ONE).await?, Some(lost));
     let behind = b.begun().await?;
     b.edit(END_DEADLINE, lost).await?;
-    b.edit(END_DEADLINE, behind).await?;
+    b.edit(END_NOW, behind).await?;
     b.keep_house().await?;
     b.assert_failed(lost, "KRISHIV_CONNECTION_TEST_LOST")
         .await?;

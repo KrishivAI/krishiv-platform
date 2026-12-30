@@ -163,7 +163,7 @@ pub(crate) const WS_USER: Credential = Credential::Needs {
     verb: "use",
     resource_kind: "workspace",
 };
-const USER: Credential = Credential::Needs {
+pub(crate) const USER: Credential = Credential::Needs {
     verb: "use",
     resource_kind: "connection",
 };

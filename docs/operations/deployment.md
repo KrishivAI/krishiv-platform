@@ -87,6 +87,8 @@ A program of the install that asks `platformd` for a certificate proves who it i
 | `krishiv-router` | `default` |
 | `krishiv-collector` | `default` |
 
+The role `external` is for tests of connections. No program of this release uses it yet.
+
 For example, `platformd admin init --no-link --program-secret krishiv-router:default:/etc/krishiv/router.secret`.
 
 A second run refuses a pair that already has a secret. Add `--rotate` to write a new one; the old one is still

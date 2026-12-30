@@ -10,6 +10,9 @@
 //!
 //! A task that is not there, has ended, is past its deadline or belongs to another instance answers `404` on both.
 //! Neither the password nor a body that holds it is logged, printed or stored here.
+//!
+//! What the person who asked for a task may do was checked when they asked. It is not asked again at the release, which
+//! comes at most a claim's wait and [`RUNS`] later; that person never sees the value.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -181,7 +184,12 @@ pub static FINISH: RouteEntry = RouteEntry::internal(
     request: Some(schema::<ExternalReport>),
     answers: &[
         Answer::empty(204, "The task has ended."),
+        Answer::empty(
+            400,
+            "The report is none, or names a check, a reason or a SQLSTATE that is none.",
+        ),
         Answer::empty(404, "The instance has no such task."),
+        Answer::empty(409, "The test passed, but its secret was never given out."),
     ],
 });
 
@@ -264,14 +272,23 @@ impl External {
                      passwords of all of them.",
                 ));
             };
+            let mut failed = None;
             for at in waiting {
-                if tasks::claim(&self.store, at, instance).await? {
-                    return Ok(Some(ExternalTask {
-                        task: OperationId::from_uuid(at.id),
-                        kind: "test".to_owned(),
-                        expires_in_seconds: RUNS.as_secs(),
-                    }));
+                match tasks::claim(&self.store, at, instance).await {
+                    Ok(true) => {
+                        return Ok(Some(ExternalTask {
+                            task: OperationId::from_uuid(at.id),
+                            kind: "test".to_owned(),
+                            expires_in_seconds: RUNS.as_secs(),
+                        }));
+                    }
+                    Ok(false) => {}
+                    // One task that cannot be claimed keeps none of the others.
+                    Err(e) => failed = failed.or(Some(e)),
                 }
+            }
+            if let Some(e) = failed {
+                return Err(e);
             }
             if Instant::now() + LOOK_EVERY >= until {
                 return Ok(None);
@@ -298,6 +315,8 @@ impl External {
     async fn resolve(&self, task: Uuid, instance: &str) -> Result<Zeroizing<Vec<u8>>, ApiError> {
         let at = self.held(task, instance).await?;
         let mut tx = tasks::begin(&self.store, at.tenant).await?;
+        // Before the database reads its clock, so what is left is never told too long.
+        let asked = Instant::now();
         let release = tasks::release(&mut tx, at, instance)
             .await
             .map_err(db_failed)?
@@ -316,8 +335,17 @@ impl External {
         });
         let connection = ConnectionId::from_uuid(row.id).to_string();
         let operation = OperationId::from_uuid(task).to_string();
+        let (secret, version) = (
+            release.secret.to_string(),
+            release.secret_version.to_string(),
+        );
         let on = Changed {
-            details: &[("operation", &operation), ("slot", &release.slot)],
+            details: &[
+                ("operation", &operation),
+                ("slot", &release.slot),
+                ("secret", &secret),
+                ("secret_version", &version),
+            ],
             ..changed(object(Some(&connection), Some(&row.name)), &[])
         };
         let action = if may_have { RELEASED } else { REFUSED };
@@ -339,8 +367,11 @@ impl External {
                 release.secret_version,
             )
             .await;
+        let left = release.seconds - asked.elapsed().as_secs_f64();
         match opened {
-            Ok(value) => match body_of(&release.options, &value, release.seconds) {
+            // The deadline passed while the value was opened; the housekeeping ends the task.
+            Ok(_) if left <= 0.0 => Err(ApiError::not_found()),
+            Ok(value) => match body_of(&release.options, &value, left) {
                 Some(body) => Ok(body),
                 None => {
                     self.give_up(at, End::SecretUnavailable).await?;
@@ -369,11 +400,16 @@ impl External {
         let names = Manifest::of(TESTED).map_or(&[][..], |manifest| manifest.checks);
         let verdict = judge(names, &report.checks)?;
         let mut tx = tasks::begin(&self.store, at.tenant).await?;
-        if !tasks::hold(&mut tx, at, &report.instance)
+        let released = tasks::hold(&mut tx, at, &report.instance)
             .await
             .map_err(db_failed)?
-        {
-            return Err(ApiError::not_found());
+            .ok_or_else(ApiError::not_found)?;
+        // Nothing signed in without the password.
+        if verdict.failure.is_none() && !released {
+            return Err(ApiError::new(
+                ErrorCode::Conflict,
+                "A test cannot pass before its secret was given out.",
+            ));
         }
         let how = verdict.failure.map_or(End::Passed, End::Failed);
         tasks::end(&mut tx, at, how, Some(&verdict.progress)).await?;
@@ -410,6 +446,16 @@ fn body_of(options: &Options, password: &[u8], seconds: f64) -> Option<Zeroizing
     let mut body = Zeroizing::new(Vec::with_capacity(room.checked_add(512)?));
     serde_json::to_writer(&mut *body, &target).ok()?;
     Some(body)
+}
+
+/// The report in a body. The refusal does not repeat what was sent: it may be what the customer's server said.
+fn report_of(body: &Bytes) -> Result<ExternalReport, ApiError> {
+    serde_json::from_slice(body).map_err(|_| {
+        field(
+            "body",
+            "It must be a JSON object with `instance` and `checks`, and nothing else.",
+        )
+    })
 }
 
 fn instance_of(text: &str) -> Result<&str, ApiError> {
@@ -468,7 +514,8 @@ where
         )?
         .mount(
             &FINISH,
-            move |Path(op): Path<String>, ApiJson(body): ApiJson<ExternalReport>| async move {
+            move |Path(op): Path<String>, body: Bytes| async move {
+                let body = report_of(&body).map_err(HttpError)?;
                 instance_of(&body.instance).map_err(HttpError)?;
                 let task = task_of(&op).map_err(HttpError)?;
                 finish.finish(task, &body).await.map_err(HttpError)?;

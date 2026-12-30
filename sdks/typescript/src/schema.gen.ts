@@ -2747,7 +2747,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Tests whether the connection reaches its database, signs in and may read, from the platform's data plane. It needs `USE` on the connection. A body tests changes that are not saved, which needs `MANAGE`, and `READ` on the secret when they send it to another place. The operation's `progress` lists each check with what to do about it. A workspace may begin 10 tests a minute. */
+        /** Tests whether the connection reaches its database, signs in and may read, from the platform's data plane. It needs `USE` on the connection. A body tests changes that are not saved, which needs `MANAGE`, and `READ` on the secret when they send it to another place. `read.replica_host` is not tested. The operation's `progress` has `checked_from` and `checks`: each with `name`, `result` (`passed`, `failed` or `not_run`) and, when it failed, `reason`, `fix` and perhaps `sqlstate`. A workspace may begin 10 tests a minute. */
         post: operations["test_connection"];
         delete?: never;
         options?: never;
@@ -24220,6 +24220,15 @@ export interface operations {
             };
             /** @description This kind of connection has no test yet, or a change cannot be used. */
             400: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The connection has no secret to sign in with, or its secret is gone. */
+            409: {
                 headers: {
                     /** @description The request's support id. */
                     "X-Request-Id"?: string;

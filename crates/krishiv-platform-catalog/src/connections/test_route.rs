@@ -28,7 +28,7 @@ use uuid::Uuid;
 use super::binding::BindingKind;
 use super::check::{self, Checked, SecretNames};
 use super::routes::{
-    Asked, ConnectionOptions, WS_USER, allowed, changed, connection_of, manifest_of, object,
+    Asked, ConnectionOptions, USER, allowed, changed, connection_of, manifest_of, object,
     put_secrets, reads_all, secrets,
 };
 use super::tasks::{self, NewTask, TEST};
@@ -63,7 +63,7 @@ pub struct TestConnection {
 pub static TEST_CONNECTION: RouteEntry = RouteEntry::new(
     Method::Post,
     "/api/v1/w/{ws}/connections/{con}:test",
-    WS_USER,
+    USER,
     Audit::Action(TEST),
 )
 .phase(2)
@@ -72,12 +72,15 @@ pub static TEST_CONNECTION: RouteEntry = RouteEntry::new(
     operation_id: "test_connection",
     summary: "Tests whether the connection reaches its database, signs in and may read, from the platform's data \
               plane. It needs `USE` on the connection. A body tests changes that are not saved, which needs `MANAGE`, \
-              and `READ` on the secret when they send it to another place. The operation's `progress` lists each \
-              check with what to do about it. A workspace may begin 10 tests a minute.",
+              and `READ` on the secret when they send it to another place. `read.replica_host` is not tested. The \
+              operation's `progress` has `checked_from` and `checks`: each with `name`, `result` (`passed`, `failed` \
+              or `not_run`) and, when it failed, `reason`, `fix` and perhaps `sqlstate`. A workspace may begin 10 \
+              tests a minute.",
     request: Some(schema::<TestConnection>),
     answers: &[
         Answer::json(202, "The test's operation.", schema::<Operation>),
         Answer::empty(400, "This kind of connection has no test yet, or a change cannot be used."),
+        Answer::empty(409, "The connection has no secret to sign in with, or its secret is gone."),
         Answer::empty(429, "Too many tests; `Retry-After` says when the next one may begin."),
     ],
 });
