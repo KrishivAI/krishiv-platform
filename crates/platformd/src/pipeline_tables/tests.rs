@@ -853,7 +853,7 @@ async fn a_datasets_table_is_made_once_as_the_owner() -> TestResult {
 }
 
 #[tokio::test]
-async fn a_copy_makes_its_schemas_once_and_never_takes_anothers() -> TestResult {
+async fn a_copy_makes_its_schemas_once_and_leaves_those_of_others() -> TestResult {
     use krishiv_platform_pipelines::pipelines::NAME_TAKEN;
     use krishiv_platform_pipelines::seams::CopyTargets;
 
