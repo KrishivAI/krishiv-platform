@@ -363,6 +363,16 @@ async fn s15_a_rate_in_the_file_prices_usage_runs_and_budgets() -> Step {
     .bind(run)
     .execute(&mut *tx)
     .await?;
+    // The day's sum of it, which the usage split keeps and the forecast reads.
+    sqlx::query(
+        "INSERT INTO usage_day_sums (org_id, workspace_id, dimension, value, day, compute_size, size_cores, \
+         quantity_us, final_us) \
+         VALUES ($1, $2, 'workspace', '', (now() AT TIME ZONE 'UTC')::date, 'M', 0, 1800000000, 1800000000)",
+    )
+    .bind(install.org)
+    .bind(install.workspace)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
 
     let get = async |uri: String| -> Result<Value, Box<dyn Error>> {
