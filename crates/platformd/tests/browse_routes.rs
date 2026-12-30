@@ -1617,6 +1617,47 @@ async fn an_alerts_events_name_it_only_to_who_may_read_the_alert() -> TestResult
             assert_eq!(event["subject_id"], alert.to_string(), "{event}");
         }
     }
+
+    // On one list, page by page, the reader sees their own alert and nothing of somebody else's.
+    let other = AlertId::from_uuid(Uuid::new_v4());
+    w.run(
+        "INSERT INTO alerts (org_id, workspace_id, id, name, document, run_as, query_id, query_document, \
+                             query_version, created_by) \
+         VALUES ($1, $2, $3, 'secret_plan', '{}', $3, $3, '{}', 1, $3)",
+        other.as_uuid(),
+    )
+    .await?;
+    w.run(
+        &format!(
+            "INSERT INTO alert_events (org_id, workspace_id, rule_id, rule_name, kind, fired_at, subject_kind, \
+                                       subject_id, figures) \
+             SELECT $1, $2, '{other}', name, 'chart', '2026-01-03T00:00:00Z', 'alert', '{other}', '{{}}' \
+             FROM alerts WHERE id = $3"
+        ),
+        other.as_uuid(),
+    )
+    .await?;
+    let mut names = Vec::new();
+    let mut path = "alert-events?page_size=1".to_owned();
+    loop {
+        let seen = w.ok(w.reader, &path).await?;
+        names.push(seen["items"][0]["rule_name"].clone());
+        let Some(token) = seen["next_page_token"].as_str() else {
+            break;
+        };
+        path = format!("alert-events?page_size=1&page_token={token}");
+    }
+    assert_eq!(
+        names,
+        [json!(null), json!("few_orders"), json!("few_orders")]
+    );
+    // An alert the reader may not read and one that does not exist give the same answer.
+    let unknown = AlertId::from_uuid(Uuid::new_v4());
+    let answer = |id: AlertId| format!("alert-events?page_size=1&rule={id}");
+    assert_eq!(
+        w.ok(w.reader, &answer(other)).await?,
+        w.ok(w.reader, &answer(unknown)).await?
+    );
     Ok(())
 }
 

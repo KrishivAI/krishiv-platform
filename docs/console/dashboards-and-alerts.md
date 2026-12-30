@@ -158,7 +158,8 @@ keeps the error class of a failed check and not the engine's message.
 
 The server keeps an event for each time an alert triggers. It opens when the state becomes Triggered and closes at the
 first check that finds the condition no longer holds. A check that ends in Error or No data leaves it open. A second kind
-of event is open while the person the alert runs as may not run it.
+of event is open while the person the alert runs as may not run it, or while the compute that its query names
+does not exist.
 
 Turning the alert off, or saving it with another query, parameters or condition, closes its events. Any save closes the
 second kind. Deleting the alert deletes them. A closed event is kept for 30 days.
