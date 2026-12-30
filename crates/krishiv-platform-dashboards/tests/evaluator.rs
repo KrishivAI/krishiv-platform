@@ -53,6 +53,7 @@ struct Statements {
     submitted: Mutex<Vec<AlertStatement>>,
     inserted: Mutex<Vec<Uuid>>,
     cancelled: Mutex<Vec<Uuid>>,
+    released: Mutex<Vec<Uuid>>,
     /// `None`: the store fails.
     progress: Mutex<Option<Progress>>,
     /// Runs once, before the next look answers.
@@ -113,6 +114,10 @@ impl AlertStatements for Statements {
     fn cancel(&self, _: Uuid, _: Uuid, id: StatementId) -> AlertStatementFuture<'_, ()> {
         self.cancelled.lock().unwrap().push(id.as_uuid());
         Box::pin(async { Ok(()) })
+    }
+
+    fn release(&self, _: Uuid, _: Uuid, id: StatementId) {
+        self.released.lock().unwrap().push(id.as_uuid());
     }
 }
 
@@ -319,6 +324,10 @@ impl Ws {
 
     fn cancelled(&self) -> Vec<Uuid> {
         self.statements.cancelled.lock().unwrap().clone()
+    }
+
+    fn released(&self) -> Vec<Uuid> {
+        self.statements.released.lock().unwrap().clone()
     }
 
     /// One pass of the housekeeping loop.
@@ -747,6 +756,21 @@ async fn an_evaluation_past_its_time_is_cancelled() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_statement_is_released_once_its_evaluation_is_kept() -> TestResult {
+    let ws = Ws::new().await?;
+    let id = ws.due("few_orders", &alert()).await;
+    ws.pass().await;
+    ws.progress(Progress::Running);
+    ws.pass().await;
+    assert!(ws.released().is_empty(), "it still runs");
+    ws.progress(rows(Some(3)));
+    ws.pass().await;
+    assert_eq!(ws.evaluations(id).await.len(), 1);
+    assert_eq!(ws.released(), [ws.submitted()[0].id.as_uuid()]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_statement_that_cannot_be_looked_at_keeps_its_claim() -> TestResult {
     let ws = Ws::new().await?;
     let id = ws.due("few_orders", &alert()).await;
@@ -755,6 +779,7 @@ async fn a_statement_that_cannot_be_looked_at_keeps_its_claim() -> TestResult {
     ws.pass().await;
     assert!(ws.standing(id).await.claimed);
     assert!(ws.evaluations(id).await.is_empty());
+    assert!(ws.released().is_empty());
     Ok(())
 }
 
@@ -835,6 +860,7 @@ async fn a_change_during_an_evaluation_drops_its_result() -> TestResult {
         ws.progress(rows(Some(3)));
         ws.pass().await;
         assert_eq!(ws.cancelled().last(), Some(&statement));
+        assert_eq!(ws.released().last(), Some(&statement));
         assert!(ws.standing(id).await.is("pending", false));
         assert!(ws.evaluations(id).await.is_empty());
     }
@@ -878,7 +904,7 @@ async fn an_alert_that_is_off_or_deleted_is_not_due() -> TestResult {
 }
 
 #[tokio::test]
-async fn a_save_or_a_switch_off_ends_the_firing() -> TestResult {
+async fn a_save_a_switch_off_or_a_delete_ends_the_firing() -> TestResult {
     let ws = Ws::new().await?;
     let id = ws.due("few_orders", &alert()).await;
     let document = stricter();
@@ -891,6 +917,16 @@ async fn a_save_or_a_switch_off_ends_the_firing() -> TestResult {
         ws.change(id, to).await;
         assert!(ws.standing(id).await.is("pending", false));
     }
+    let deleted = ws.due("deleted", &alert()).await;
+    ws.sql(
+        "UPDATE alert_states SET state = 'triggered', firing = true WHERE alert_id = $1",
+        deleted,
+    )
+    .await;
+    let mut tx = ws.tx().await;
+    assert!(alert_store::delete(&mut tx, ws.at, deleted, &etag(1)).await?);
+    tx.commit().await?;
+    assert!(ws.standing(deleted).await.is("pending", false));
     Ok(())
 }
 

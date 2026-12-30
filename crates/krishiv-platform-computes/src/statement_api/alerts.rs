@@ -17,7 +17,7 @@ use krishiv_platform_types::{ApiError, ErrorCode, PlatformId, StatementId};
 use uuid::Uuid;
 
 use super::StatementApi;
-use super::read::{Cancels, cancel_row, follow, live_row, not_succeeded};
+use super::read::{Cancels, cancel_row, follow, live_row, not_succeeded, place, release};
 use super::run::{RunText, go_on};
 use crate::home::DEFAULT_COMPUTE;
 use crate::statements::{self, EXPIRED, NewStatement, Origin, Owner, StatementState};
@@ -106,6 +106,22 @@ impl StatementApi {
             .await
             .map(drop)
     }
+
+    /// Only a succeeded statement still holds a session: every other end has released its own.
+    async fn release_at(&self, owner: &Owner, id: Uuid) -> Result<(), HttpError> {
+        let row = live_row(self, owner, id, &Origin::Alert).await?;
+        let Some(member_id) = row.member_id else {
+            return Ok(());
+        };
+        let (_, target) = place(self, owner, &row, Some(member_id)).await?;
+        let taken = statements::take_alert_session(&self.store, owner, id, member_id)
+            .await
+            .map_err(super::store_internal)?;
+        if let Some(target) = target.filter(|_| taken) {
+            release(self, &target).await;
+        }
+        Ok(())
+    }
 }
 
 impl AlertStatements for StatementApi {
@@ -187,9 +203,31 @@ impl AlertStatements for StatementApi {
             }
         })
     }
+
+    fn release(&self, org_id: Uuid, workspace_id: Uuid, id: StatementId) {
+        let api = self.clone();
+        // Detached: what it does not release, the housekeeping releases when the row expires.
+        tokio::spawn(async move {
+            let id = id.as_uuid();
+            let released = match api.alert_owner(org_id, workspace_id, id).await {
+                Ok(Some(owner)) => api.release_at(&owner, id).await,
+                Ok(None) => Ok(()),
+                Err(error) => Err(super::store_internal(error)),
+            };
+            if let Err(HttpError(error)) = released
+                && !ended(&error)
+            {
+                let cause = Cause::new("statement ")
+                    .plain(&id.to_string())
+                    .words(": ")
+                    .plain(error.class().unwrap_or(error.code().as_str()));
+                tracing::warn!(cause = %cause, "an alert's session was not released");
+            }
+        });
+    }
 }
 
-/// Whether a cancel found no live statement: it has expired, or its row is gone.
+/// Whether a cancel or a release found no live statement: it has expired, or its row is gone.
 fn ended(error: &ApiError) -> bool {
     matches!(error.code(), ErrorCode::NotFound) || error.class() == Some(EXPIRED)
 }

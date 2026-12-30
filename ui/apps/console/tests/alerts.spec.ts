@@ -111,7 +111,7 @@ test("an alert says its condition, what it runs, what that costs and how it went
   await expect(title(page, "Late orders")).toBeVisible();
   const condition = page.getByRole("region", { name: "Condition" });
   await expect(condition).toContainText("Triggers when the highest value of late is above 100.");
-  await expect(condition).toContainText("Every 5 minutes, not running yet");
+  await expect(condition).toContainText("Every 5 minutes");
   await expect(condition).toContainText("The condition has held for 10 minutes");
   await expect(condition).toContainText("A panel of sales");
   await expect(page.getByRole("region", { name: "Query", exact: true }).last()).toContainText("FROM sales.orders");
@@ -244,7 +244,7 @@ test("a new alert: what is missing is named, then it is made of the text the for
   await page.getByLabel("Evaluate every (minutes)").fill("5");
   const summary = page.getByRole("complementary", { name: "Summary" });
   await expect(summary).toContainText("Triggers when the first value of late is above 100.");
-  await expect(summary).toContainText("Every 5 minutes, not running yet");
+  await expect(summary).toContainText("Every 5 minutes");
   await expect(summary).toContainText("It runs as you, with your rights.");
 
   overrides[`POST ${WS}/alerts`] = refusal(409, "KRISHIV_OBJECT_NAME_TAKEN");

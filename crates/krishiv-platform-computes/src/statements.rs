@@ -928,7 +928,7 @@ pub(crate) async fn finish_in(
 /// Takes their sessions from the person's ended statements on `member_id`, all but the `keep` last used (by the
 /// result's life, which a page read extends): the rows lose their member, so a later read of such a result answers
 /// that it is no longer kept, and the caller releases the sessions returned. A row of one call (`mcp`, `lineage`) has
-/// released its session already and is not counted.
+/// released its session already and is not counted; nor is an `alert` row, whose session goes by [`take_alert_session`].
 ///
 /// # Errors
 /// The database.
@@ -944,7 +944,7 @@ pub(crate) async fn take_sessions_beyond(
          WHERE org_id = $1 AND workspace_id = $2 AND id IN ( \
              SELECT id FROM console_statements \
              WHERE org_id = $1 AND workspace_id = $2 AND owner_principal = $3 AND member_id = $4 \
-               AND state IN ('succeeded', 'failed') AND origin NOT IN ('mcp', 'lineage', 'check') \
+               AND state IN ('succeeded', 'failed') AND origin NOT IN ('mcp', 'lineage', 'check', 'alert') \
              ORDER BY expires_at DESC, id DESC OFFSET $5) \
            AND member_id = $4 \
          RETURNING id, session_id, operation_id, writes, engine_handle, \
@@ -959,6 +959,34 @@ pub(crate) async fn take_sessions_beyond(
     .await?;
     tx.commit().await?;
     Ok(taken)
+}
+
+/// Takes its session from the alert's succeeded statement `id` on `member_id`: the row loses its member, so its result
+/// is read no more, and the caller releases the session. `false` when it is taken already.
+///
+/// # Errors
+/// The database.
+pub(crate) async fn take_alert_session(
+    store: &Store,
+    owner: &Owner,
+    id: Uuid,
+    member_id: Uuid,
+) -> Result<bool, StoreError> {
+    let mut tx = store.workspace(owner.org_id, owner.workspace_id).await?;
+    let taken = sqlx::query(
+        "UPDATE console_statements SET member_id = NULL \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND owner_principal = $4 AND member_id = $5 \
+           AND state = 'succeeded' AND origin = 'alert'",
+    )
+    .bind(owner.org_id)
+    .bind(owner.workspace_id)
+    .bind(id)
+    .bind(owner.principal)
+    .bind(member_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(taken.rows_affected() == 1)
 }
 
 /// A statement whose session [`take_sessions_beyond`] took from it.

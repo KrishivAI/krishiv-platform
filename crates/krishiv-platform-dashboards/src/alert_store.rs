@@ -334,6 +334,8 @@ pub async fn delete(
     .bind(id)
     .execute(&mut *conn)
     .await?;
+    // A deleted alert does not fire.
+    back_to_pending(conn, at, id).await?;
     sqlx::query(
         "UPDATE alert_states SET next_due_at = NULL WHERE org_id = $1 AND workspace_id = $2 AND alert_id = $3",
     )

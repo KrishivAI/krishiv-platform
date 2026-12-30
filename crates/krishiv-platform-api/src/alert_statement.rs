@@ -95,4 +95,8 @@ pub trait AlertStatements: fmt::Debug + Send + Sync + 'static {
         workspace_id: Uuid,
         id: StatementId,
     ) -> AlertStatementFuture<'_, ()>;
+
+    /// Frees what an ended statement holds on its compute, once nobody will look at it again: its rows are gone. It
+    /// returns at once, and does nothing for a statement that has not ended. What it leaves goes when the row expires.
+    fn release(&self, org_id: Uuid, workspace_id: Uuid, id: StatementId);
 }

@@ -424,8 +424,9 @@ pub(super) async fn refuse(
     // The period from the stored document, which may be one that does not read.
     sqlx::query(
         "UPDATE alert_states s \
-         SET next_due_at = now() + LEAST(GREATEST(COALESCE((a.document->>'every_minutes')::int, 60), 1), 1440) \
-                                   * interval '1 minute' \
+         SET next_due_at = now() + interval '1 minute' * LEAST(GREATEST( \
+                CASE WHEN jsonb_typeof(a.document->'every_minutes') = 'number' \
+                     THEN (a.document->>'every_minutes')::numeric ELSE 60 END, 1), 1440)::int \
          FROM alerts a WHERE a.org_id = s.org_id AND a.workspace_id = s.workspace_id AND a.id = s.alert_id \
            AND s.org_id = $1 AND s.workspace_id = $2 AND s.alert_id = $3",
     )

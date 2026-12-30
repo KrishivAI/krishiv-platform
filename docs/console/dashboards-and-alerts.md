@@ -151,6 +151,9 @@ workspace has fewer than four checks under way. Before each check it asks whethe
 use the compute. If not, nothing runs, and the alert shows Error with `KRISHIV_ALERT_RUN_AS_REFUSED`. A check that takes
 longer than 15 minutes is stopped and shows Error with `KRISHIV_ALERT_TIMED_OUT`.
 
+The query of each check is in the query history, with its text, as a query of the person the alert runs as. The alert
+keeps the error class of a failed check and not the engine's message.
+
 ### Evaluate now
 
 **Evaluate now** runs the query once with your rights and shows the answer. It does not change the alert's state and is

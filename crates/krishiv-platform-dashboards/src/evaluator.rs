@@ -15,7 +15,8 @@
 //!
 //! **Collecting** compares the alert's version with the one that the claim is of. An alert that was saved, turned
 //! off or deleted meanwhile has its statement cancelled and its result dropped. An evaluation past 15 minutes is
-//! cancelled and is an `error` of the class [`KRISHIV_ALERT_TIMED_OUT`].
+//! cancelled and is an `error` of the class [`KRISHIV_ALERT_TIMED_OUT`]. A statement's session is released only after
+//! that is committed, so a process that ends in between loses no result.
 //!
 //! Nothing here stores or logs a row of a result, a query's text or an engine's message.
 
@@ -335,10 +336,16 @@ impl AlertEvaluator {
         let mut tx = self.begin(at).await?;
         let kept = rows::record(&mut tx, at, claim, ended).await?;
         tx.commit().await?;
+        self.release(at, claim);
         if let Some(state) = kept {
             self.metrics.alert_evaluated(state.word());
         }
         Ok(Collected::Ended)
+    }
+
+    fn release(&self, at: (Uuid, Uuid), claim: &Claim) {
+        let id = StatementId::from_uuid(claim.statement_id);
+        self.statements.release(at.0, at.1, id);
     }
 
     /// Cancels the statement of an alert that is no longer the one it was started for, and frees the alert.
@@ -356,6 +363,7 @@ impl AlertEvaluator {
         let mut tx = self.begin(at).await?;
         rows::clear(&mut tx, at, claim).await?;
         tx.commit().await?;
+        self.release(at, claim);
         Ok(Collected::Ended)
     }
 

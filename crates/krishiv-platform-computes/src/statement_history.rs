@@ -57,7 +57,8 @@ pub(crate) async fn keep_error(store: &Store, owner: &Owner, id: Uuid, failure: 
     }
 }
 
-/// One row under the query's key, for an open statement of `owner` that reached a member.
+/// One row under the query's key, for an open statement of `owner` that reached a member. Not for a `lineage`, `check`
+/// or `alert` row: nobody waits for an alert's answer, and its message can quote a value.
 async fn insert_error(
     store: &Store,
     owner: &Owner,
@@ -73,7 +74,8 @@ async fn insert_error(
              $5, $6 \
          FROM console_statements \
          WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND owner_principal = $4 \
-           AND state IN ('pending', 'running') AND member_id IS NOT NULL AND origin NOT IN ('lineage', 'check')",
+           AND state IN ('pending', 'running') AND member_id IS NOT NULL \
+           AND origin NOT IN ('lineage', 'check', 'alert')",
     )
     .bind(owner.org_id)
     .bind(owner.workspace_id)

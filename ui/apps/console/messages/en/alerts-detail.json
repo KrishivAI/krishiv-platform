@@ -35,7 +35,7 @@
   "testLte": "is {value} or less",
   "testEq": "equals {value}",
   "testNe": "is anything but {value}",
-  "every": "Every {duration}, not running yet",
+  "every": "Every {duration}",
   "holdNone": "The first evaluation that meets the condition",
   "holdFor": "The condition has held for {duration}",
   "noDataStays": "The state is No data",
