@@ -16,6 +16,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use krishiv_dataplane::files::PlatformdFiles;
 use krishiv_platform_kernel_relay::{
     FilesError, NotebookFiles as _, ReadVersion, Ticket, VersionName,
@@ -23,6 +25,7 @@ use krishiv_platform_kernel_relay::{
 use krishiv_platform_outbound::client::{tls_config, webpki_roots};
 use krishiv_platform_outbound::{Client, Dial, DialFuture, Limits, Resolve, ResolveFuture, Rules};
 use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream, UnixListener};
 
@@ -106,6 +109,11 @@ impl Drop for World {
 
 /// A `platformd` that answers `status` and `body`, and a store that answers `stored`.
 async fn world(name: &str, status: &'static str, body: Value, stored: &'static str) -> World {
+    in_turn(name, vec![(status, body)], stored).await
+}
+
+/// As [`world`], with a `platformd` that gives each answer once, in order, and then the last one again.
+async fn in_turn(name: &str, answers: Vec<(&'static str, Value)>, stored: &'static str) -> World {
     let asked = Arc::new(Mutex::new(Asked::default()));
     let socket = std::env::temp_dir().join(format!("dp-files-{name}-{}", std::process::id()));
     let _ = std::fs::remove_file(&socket);
@@ -114,7 +122,8 @@ async fn world(name: &str, status: &'static str, body: Value, stored: &'static s
     let store_address = store.local_addr().unwrap();
     let log = Arc::clone(&asked);
     tokio::spawn(async move {
-        loop {
+        for at in 0..=usize::MAX {
+            let (status, body) = &answers[at.min(answers.len() - 1)];
             let (mut stream, _) = platformd.accept().await.unwrap();
             let text = request(&mut stream).await;
             log.lock().unwrap().platformd.push(text);
@@ -239,4 +248,105 @@ async fn an_earlier_version_is_not_read_yet() {
         .await;
     assert_eq!(refused.expect_err("earlier"), FilesError::Unavailable);
     assert!(world.asked.lock().unwrap().platformd.is_empty());
+}
+
+fn upload() -> Value {
+    json!({
+        "url": "http://bucket.example/s?sig=secret",
+        "headers": [["content-length", "12"], ["if-none-match", "*"], ["x-amz-checksum-sha256", "c3Vt"]],
+        "handle_id": "h1",
+    })
+}
+
+fn sent(request: &str) -> Value {
+    serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap()
+}
+
+#[tokio::test]
+async fn a_save_is_authorized_uploaded_and_committed() {
+    let answers = vec![("200 OK", upload()), ("200 OK", json!({ "version": "v8" }))];
+    let world = in_turn("save", answers, "").await;
+    let (text, ticket) = ticket();
+    let token = world
+        .files
+        .save(&ticket, "v7", NOTEBOOK.as_bytes().to_vec())
+        .await
+        .expect("saved");
+    assert_eq!(token, "v8");
+
+    let asked = world.asked.lock().unwrap();
+    let authorize = sent(&asked.platformd[0]);
+    assert_eq!(authorize["verb"], "write");
+    assert_eq!(authorize["ticket"], text);
+    assert_eq!(authorize["base_version"], "v7");
+    assert_eq!(authorize["size"], NOTEBOOK.len());
+    let digest = STANDARD.encode(Sha256::digest(NOTEBOOK));
+    assert_eq!(authorize["checksum_sha256"], digest);
+    assert!(
+        asked.platformd[1].starts_with("POST /internal/v1/notebook-files:commit "),
+        "{}",
+        asked.platformd[1]
+    );
+    let commit = sent(&asked.platformd[1]);
+    assert_eq!(commit["handle_id"], "h1");
+    assert_eq!(commit["file_id"], authorize["file_id"]);
+
+    let put = &asked.storage[0];
+    let lower = put.to_ascii_lowercase();
+    assert!(lower.starts_with("put /s?sig=secret "), "{put}");
+    assert!(lower.contains("if-none-match: *"), "{put}");
+    assert!(lower.contains("x-amz-checksum-sha256: c3vt"), "{put}");
+    assert_eq!(lower.matches("content-length:").count(), 1, "{put}");
+    assert!(put.ends_with(NOTEBOOK), "{put}");
+    assert!(!lower.contains("authorization") && !put.contains(&text));
+}
+
+#[tokio::test]
+async fn a_refused_save_uploads_nothing() {
+    let conflict = |class: &str| json!({ "error": { "class": class } });
+    for (name, status, body, expected) in [
+        (
+            "stale",
+            "409 Conflict",
+            conflict("KRISHIV_NOTEBOOK_CHANGED"),
+            FilesError::Changed { by: None, at: None },
+        ),
+        (
+            "taken",
+            "409 Conflict",
+            conflict("KRISHIV_NOTEBOOK_BEING_EDITED"),
+            FilesError::BeingEdited,
+        ),
+        (
+            "ended",
+            "409 Conflict",
+            conflict("KRISHIV_FILE_HANDLE_ENDED"),
+            FilesError::Unavailable,
+        ),
+        ("readonly", "403 Forbidden", json!({}), FilesError::NotFound),
+    ] {
+        let world = world(name, status, body, "").await;
+        let (_, ticket) = ticket();
+        let refused = world.files.save(&ticket, "v7", b"{}".to_vec()).await;
+        assert_eq!(refused.expect_err(name), expected, "{name}");
+        assert!(world.asked.lock().unwrap().storage.is_empty(), "{name}");
+    }
+}
+
+#[tokio::test]
+async fn a_save_that_is_not_committed_has_no_version() {
+    let answers = vec![
+        ("200 OK", upload()),
+        (
+            "409 Conflict",
+            json!({ "error": { "class": "KRISHIV_NOTEBOOK_CHANGED" } }),
+        ),
+    ];
+    let world = in_turn("lost", answers, "").await;
+    let (_, ticket) = ticket();
+    let refused = world.files.save(&ticket, "v7", b"{}".to_vec()).await;
+    assert_eq!(
+        refused.expect_err("lost"),
+        FilesError::Changed { by: None, at: None }
+    );
 }
