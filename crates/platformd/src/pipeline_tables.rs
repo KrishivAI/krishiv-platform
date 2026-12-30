@@ -4,14 +4,6 @@
 //! `catalog.schema.table`, and that is the name of its table.
 //! `serve` gives it to the pipelines together with their `Engine` and `Sources`.
 
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "PL-DEPLOY: serve wires it once the pipelines have their Engine and Sources"
-    )
-)]
-
 use krishiv_platform_api::{Caller, store_error};
 use krishiv_platform_catalog::iceberg::empty_table::{
     Column, Member as TableMember, Place, create_empty_table, is_member_table,
