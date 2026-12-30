@@ -1658,6 +1658,17 @@ impl World {
         Ok((outcome, applied))
     }
 
+    /// The policies on `table`, whoever is excepted.
+    async fn reaching(&self, table: usize) -> Result<Vec<Uuid>, Box<dyn Error>> {
+        let path = [Node {
+            kind: Kind::Table,
+            id: self.table(table),
+            owner: None,
+        }];
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        Ok(read::reaching(&mut tx, self.ws, &path).await?)
+    }
+
     async fn tag_table(&self, table: usize, tag: &str, body: Value) -> TestResult {
         let (status, answer) = self.put(self.admin, table, tag, body).await?;
         assert_eq!(status, StatusCode::OK, "{answer}");
@@ -1850,6 +1861,9 @@ async fn a_tags_policies_apply_to_what_carries_it_but_not_to_the_teams_left_out(
     assert!(column_masks.is_empty());
     assert_eq!(w.outcome(w.sp, 0).await?, (Outcome::Allow, vec![]));
     assert_eq!(w.outcome(w.admin, 1).await?, (Outcome::Allow, vec![]));
+    // The policy is on the table for a copy of it, whoever is excepted.
+    assert_eq!(w.reaching(0).await?, [filter]);
+    assert!(w.reaching(1).await?.is_empty());
 
     // Two masks on one column refuse the read, and both are named.
     let pii = w.made("pii", &[]).await?;
