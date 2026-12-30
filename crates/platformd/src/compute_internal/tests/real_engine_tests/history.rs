@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! OT-4: a statement that fails is one row of the query history, whether the engine refuses it before it runs or it
+//! A statement that fails is one row of the query history, whether the engine refuses it before it runs or it
 //! fails while it runs. The platform writes the row at the statement's end and the engine's events find it by the
 //! operation id the platform sent; an engine that records a refused statement under an id of its own makes a second.
 
@@ -118,7 +118,7 @@ async fn a_failed_statement_is_one_row_of_the_history() -> TestResult {
     let mut sent = Vec::new();
     // Refused by the parser, refused by the analysis, failed while it ran.
     for text in [
-        "SELEC 1",
+        "SELECT 1 +",
         "SELECT missing_column",
         "SELECT assert_true(false)",
     ] {
