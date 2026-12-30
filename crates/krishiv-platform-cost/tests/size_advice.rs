@@ -597,13 +597,16 @@ async fn there_is_no_advice_when_the_figures_do_not_tell_it() -> TestResult {
         (
             "a query still runs",
             "INSERT INTO query_live (org_id, workspace_id, compute_id, session_id, query_id, member_id, state, \
-             started_at) VALUES ($1, $2, $3::uuid::text, 's', 'live', 'm-0', 'running', now())",
+             started_at, seq) VALUES ($1, $2, $3::uuid::text, 's', 'live', 'm-0', 'running', now(), 1)",
         ),
         (
             "a pipeline ran on it",
             "WITH p AS (INSERT INTO pipelines (org_id, workspace_id, id, name, name_key, owner_principal, storage_uri, \
                                                current_version_id, created_by) \
-                        VALUES ($1, $2, $3, 'p', 'p', $3, 's3://p', $3, $3) RETURNING id) \
+                        VALUES ($1, $2, $3, 'p', 'p', $3, 's3://p', $3, $3) RETURNING id), \
+                  v AS (INSERT INTO pipeline_versions (org_id, workspace_id, id, pipeline_id, number, files, source, \
+                                                       created_by) \
+                        SELECT $1, $2, $3, id, 1, '[]', 'api', $3 FROM p) \
              INSERT INTO updates (org_id, workspace_id, id, pipeline_id, job_run_id, trigger_kind, requested_by, \
                                   request_id, compute_id, state, started_at, ended_at, settled_at) \
              SELECT $1, $2, $3, id, $3, 'manual', $3, $3, $3, 'completed', now(), now(), now() FROM p",
