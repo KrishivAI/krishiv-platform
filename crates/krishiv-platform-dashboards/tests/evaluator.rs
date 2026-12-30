@@ -58,6 +58,11 @@ struct Statements {
     progress: Mutex<Option<Progress>>,
     /// Runs once, before the next look answers.
     during_look: Mutex<Option<Hook>>,
+    /// Runs once, in the next start's transaction: after the claim and before the commit.
+    during_insert: Mutex<Option<Hook>>,
+    looks: Mutex<usize>,
+    /// The looks asked for before each submit.
+    looks_before: Mutex<Vec<usize>>,
     /// The statements that no look answers about.
     stuck: Mutex<Vec<Uuid>>,
     no_compute: bool,
@@ -90,14 +95,23 @@ impl AlertStatements for Statements {
         statement: &'a AlertStatement,
     ) -> AlertStatementFuture<'a, ()> {
         self.inserted.lock().unwrap().push(statement.id.as_uuid());
-        Box::pin(async { Ok(()) })
+        let hook = self.during_insert.lock().unwrap().take();
+        Box::pin(async move {
+            if let Some(hook) = hook {
+                hook.await;
+            }
+            Ok(())
+        })
     }
 
     fn submit(&self, statement: AlertStatement) {
+        let looks = *self.looks.lock().unwrap();
+        self.looks_before.lock().unwrap().push(looks);
         self.submitted.lock().unwrap().push(statement);
     }
 
     fn look(&self, _: Uuid, _: Uuid, id: StatementId) -> AlertStatementFuture<'_, Progress> {
+        *self.looks.lock().unwrap() += 1;
         let stuck = self.stuck.lock().unwrap().contains(&id.as_uuid());
         Box::pin(async move {
             if stuck {
@@ -195,6 +209,31 @@ async fn change(store: &Store, at: (Uuid, Uuid), id: Uuid, change: AlertChange<'
 }
 
 /// A workspace with the saved query `orders` at version 1, and an evaluator.
+/// A workspace of the organization with the saved query `orders`; the query's id.
+async fn workspace(store: &Store, at: (Uuid, Uuid), ana: Uuid) -> Result<Uuid, Box<dyn Error>> {
+    let mut tx = store.organization(at.0).await?;
+    sqlx::query("INSERT INTO endpoint_labels (region, label) VALUES ('local', $1)")
+        .bind(at.1.to_string())
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region, state) \
+         VALUES ($1, $2, $3, $3, $3, 'local', 'active')",
+    )
+    .bind(at.0)
+    .bind(at.1)
+    .bind(at.1.to_string())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let mut tx = store.workspace(at.0, at.1).await?;
+    let query = store::create(&mut tx, at, "orders", &query("SELECT 1 AS n"), ana, None)
+        .await?
+        .id;
+    tx.commit().await?;
+    Ok(query)
+}
+
 struct Ws {
     db: TestDb,
     at: (Uuid, Uuid),
@@ -219,19 +258,6 @@ impl Ws {
             .bind(at.0)
             .execute(&mut *tx)
             .await?;
-        sqlx::query("INSERT INTO endpoint_labels (region, label) VALUES ('local', $1)")
-            .bind(at.1.to_string())
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query(
-            "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region, state) \
-             VALUES ($1, $2, $3, $3, $3, 'local', 'active')",
-        )
-        .bind(at.0)
-        .bind(at.1)
-        .bind(at.1.to_string())
-        .execute(&mut *tx)
-        .await?;
         let ana = Uuid::new_v4();
         sqlx::query(
             "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
@@ -242,11 +268,7 @@ impl Ws {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
-        let mut tx = db.store.workspace(at.0, at.1).await?;
-        let query = store::create(&mut tx, at, "orders", &query("SELECT 1 AS n"), ana, None)
-            .await?
-            .id;
-        tx.commit().await?;
+        let query = workspace(&db.store, at, ana).await?;
         let statements = Arc::new(statements);
         let run_as = Arc::new(Asked {
             answer: Mutex::new(Answer::Yes),
@@ -802,6 +824,92 @@ async fn a_statement_that_cannot_be_looked_at_keeps_its_claim() -> TestResult {
     assert!(ws.standing(id).await.claimed);
     assert!(ws.evaluations(id).await.is_empty());
     assert!(ws.released().is_empty());
+    Ok(())
+}
+
+/// As many workspaces as a pass handles at a time, each with a statement that does not answer, and one more.
+#[tokio::test]
+async fn what_is_due_starts_before_any_statement_is_looked_at() -> TestResult {
+    let mut ws = Ws::new().await?;
+    for _ in 0..4 {
+        ws.due("slow", &alert()).await;
+        ws.pass().await;
+        ws.at.1 = Uuid::new_v4();
+        workspace(&ws.db.store, ws.at, ws.ana).await?;
+        ws.progress(Progress::Running);
+    }
+    *ws.statements.stuck.lock().unwrap() = ws.submitted().iter().map(|s| s.id.as_uuid()).collect();
+    *ws.statements.looks.lock().unwrap() = 0;
+    ws.due("quick", &alert()).await;
+    ws.pass().await;
+    assert_eq!(ws.submitted().len(), 5);
+    assert_eq!(ws.statements.looks_before.lock().unwrap()[4], 0);
+    assert_eq!(*ws.statements.looks.lock().unwrap(), 4);
+    Ok(())
+}
+
+/// A pass that is about to commit the fourth evaluation while another one counts.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_passes_at_once_stay_within_four() -> TestResult {
+    let ws = Ws::new().await?;
+    for n in 0..3 {
+        ws.due(&format!("alert_{n}"), &alert()).await;
+    }
+    ws.pass().await;
+    ws.progress(Progress::Running);
+    // The second pass takes `earlier` first, so only the count is between the two.
+    let earlier = ws.due("earlier", &alert()).await;
+    let later = ws.due("later", &alert()).await;
+    ws.sql(
+        "UPDATE alert_states SET next_due_at = now() + interval '1 hour' WHERE alert_id = $1",
+        earlier,
+    )
+    .await;
+    let (store, evaluator) = (ws.db.store.clone(), ws.evaluator.clone());
+    let (at, statements) = (ws.at, Arc::clone(&ws.statements));
+    let second = Arc::new(Mutex::new(None));
+    let kept = Arc::clone(&second);
+    *ws.statements.during_insert.lock().unwrap() = Some(Box::pin(async move {
+        let mut tx = store.workspace(at.0, at.1).await.unwrap();
+        sqlx::query(
+            "UPDATE alert_states SET next_due_at = now() - interval '1 hour' WHERE alert_id = $1",
+        )
+        .bind(earlier)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let of = store.clone();
+        *kept.lock().unwrap() = Some(tokio::spawn(async move {
+            let mut tx = of.cross_organization().await.unwrap();
+            evaluator.run(&mut tx, Timestamp::now()).await.unwrap();
+            tx.commit().await.unwrap();
+        }));
+        // Until the second pass waits for the lock, or has started a statement without it.
+        let mut there = false;
+        for _ in 0..500 {
+            let mut tx = store.workspace(at.0, at.1).await.unwrap();
+            let waits: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT FROM pg_locks WHERE locktype = 'advisory' AND NOT granted \
+                 AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))",
+            )
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+            there = waits || statements.inserted.lock().unwrap().len() > 4;
+            if there {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert!(there, "the second pass did not get to its count");
+    }));
+    ws.pass().await;
+    let second = second.lock().unwrap().take().ok_or("no second pass")?;
+    second.await?;
+    assert_eq!(ws.submitted().len(), 4);
+    assert!(ws.standing(later).await.claimed);
+    assert!(!ws.standing(earlier).await.claimed);
     Ok(())
 }
 

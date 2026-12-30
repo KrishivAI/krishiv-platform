@@ -2,7 +2,8 @@
 // Copyright 2026 Krishiv AI
 //! The alerts' handlers, with the rules of `routes`: a caller has every verb on an alert they made and otherwise what
 //! they hold on the kind; one they may not read is absent. A saved alert is evaluated on its schedule by
-//! [`AlertEvaluator`](crate::evaluator::AlertEvaluator); `:evaluate` is a trial that stores nothing.
+//! [`AlertEvaluator`](crate::evaluator::AlertEvaluator); `:evaluate` is a trial: it keeps no
+//! evaluation and leaves the alert's state as it is. The audit log has its call.
 //!
 //! Whoever saves a document becomes the principal the alert runs as. So the saver must be able to read the saved query
 //! at every save, also when the alert already read it.

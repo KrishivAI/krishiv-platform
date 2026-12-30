@@ -8,8 +8,7 @@ SET lock_timeout = '5s';
 ALTER TABLE alert_states ADD COLUMN firing boolean NOT NULL DEFAULT false;
 -- For the alert evaluator's count of the alerts that fire (T12 DB1-c), taken at every pass over the whole install: the
 -- cross-organization role reads this one yes or no besides which alerts are due or running, and still no state,
--- number, document or statement.
-CREATE INDEX alert_states_firing ON alert_states (alert_id) WHERE firing;
+-- number, document or statement. The count's index is in 20261230160020.
 GRANT SELECT (firing) ON alert_states TO krishiv_platform_xorg;
 
 -- A statement that an alert's evaluation started, owned by the alert's run-as principal. It only reads. The constraints

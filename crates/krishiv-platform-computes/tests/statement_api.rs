@@ -3199,6 +3199,17 @@ impl World {
         )
     }
 
+    /// Waits until no task of `api` is left: each holds a clone, so the engine's count is back at `idle`.
+    async fn quiet(&self, idle: usize) -> TestResult {
+        for _ in 0..500 {
+            if Arc::strong_count(&self.engine) <= idle {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        Err("a detached task did not end".into())
+    }
+
     async fn look(
         &self,
         api: &StatementApi,
@@ -3228,6 +3239,7 @@ async fn an_alerts_statement_runs_to_its_rows_and_no_person_reads_it() -> TestRe
     let w = World::new("stmtapialert").await?;
     serving(&w).await?;
     let api = w.alerts();
+    let idle = Arc::strong_count(&w.engine);
     {
         let mut script = w.engine.script();
         script.progress = Some(Progress::Succeeded { row_count: None });
@@ -3279,13 +3291,7 @@ async fn an_alerts_statement_runs_to_its_rows_and_no_person_reads_it() -> TestRe
         api.release(w.key.org_id, w.key.workspace_id, id);
         api.release(w.key.org_id, w.key.workspace_id, own);
     }
-    for _ in 0..500 {
-        if w.engine.script().released.len() > before {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    w.quiet(idle).await?;
     let released: Vec<_> = w.engine.script().released[before..]
         .iter()
         .map(|target| target.session_id)
@@ -3300,6 +3306,7 @@ async fn an_alerts_statement_runs_to_its_rows_and_no_person_reads_it() -> TestRe
 async fn an_alerts_row_lives_and_dies_with_the_callers_transaction() -> TestResult {
     let w = World::new("stmtapialerttx").await?;
     let api = w.alerts();
+    let idle = Arc::strong_count(&w.engine);
     let mut tx =
         w.db.store
             .workspace(w.key.org_id, w.key.workspace_id)
@@ -3323,7 +3330,7 @@ async fn an_alerts_row_lives_and_dies_with_the_callers_transaction() -> TestResu
     ));
     // Nothing is submitted for a row that is not there.
     api.submit(statement);
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    w.quiet(idle).await?;
     assert!(w.engine.script().submitted.is_empty());
     Ok(())
 }

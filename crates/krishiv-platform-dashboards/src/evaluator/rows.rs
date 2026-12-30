@@ -20,7 +20,7 @@ use crate::alert_events::{self, Subject};
 use crate::alert_store::AlertCopy;
 use crate::judge::{self, Finding, Rows, Standing, State};
 
-/// The workspaces of one pass, the longest waiting first; more than these wait for the next pass.
+/// The workspaces that a pass starts alerts in, and those it collects in; more than these wait for the next pass.
 const WORKSPACES: i64 = 1000;
 /// The evaluations kept of an alert.
 const KEPT: i64 = 1000;
@@ -68,12 +68,26 @@ pub(super) enum Ended {
     Failed(String),
 }
 
-/// The workspaces with an alert that is due or being evaluated.
-pub(super) async fn workspaces(tx: &mut CrossOrgTx) -> Result<Vec<(Uuid, Uuid)>, StoreError> {
+/// The workspaces with an alert that is due and not being evaluated, the longest due first.
+pub(super) async fn due_workspaces(tx: &mut CrossOrgTx) -> Result<Vec<(Uuid, Uuid)>, StoreError> {
     Ok(sqlx::query_as(
         "SELECT org_id, workspace_id FROM alert_states \
-         WHERE started_at IS NOT NULL OR next_due_at <= now() \
-         GROUP BY org_id, workspace_id ORDER BY min(LEAST(started_at, next_due_at)) LIMIT $1",
+         WHERE started_at IS NULL AND next_due_at <= now() \
+         GROUP BY org_id, workspace_id ORDER BY min(next_due_at) LIMIT $1",
+    )
+    .bind(WORKSPACES)
+    .fetch_all(&mut **tx)
+    .await?)
+}
+
+/// The workspaces with an evaluation under way. In a random order: one whose statements give no answer stays in the
+/// list, and by age it would be before the others at every pass.
+pub(super) async fn running_workspaces(
+    tx: &mut CrossOrgTx,
+) -> Result<Vec<(Uuid, Uuid)>, StoreError> {
+    Ok(sqlx::query_as(
+        "SELECT org_id, workspace_id FROM alert_states WHERE started_at IS NOT NULL \
+         GROUP BY org_id, workspace_id ORDER BY random() LIMIT $1",
     )
     .bind(WORKSPACES)
     .fetch_all(&mut **tx)
@@ -179,6 +193,14 @@ pub(super) async fn claim(
     every_minutes: u32,
     most: i64,
 ) -> Result<Option<Duration>, StoreError> {
+    // Until the transaction ends, no other pass counts the workspace's evaluations: a pass that outlived its lease can
+    // overlap the next one. A statement of its own, so the count below sees what the one before committed.
+    sqlx::query(
+        "SELECT pg_advisory_xact_lock(hashtextextended('alert_evaluations:' || $1::text, 0))",
+    )
+    .bind(at.1)
+    .execute(&mut **tx)
+    .await?;
     let late: Option<i64> = sqlx::query_scalar(
         "UPDATE alert_states SET statement_id = $4, started_at = now(), alert_version = $5, \
                 next_due_at = now() + $6 * interval '1 minute' \
