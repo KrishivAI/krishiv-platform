@@ -155,6 +155,99 @@ pub const MAX_SECRET_FILE_COUNT: usize = 64;
 /// How many hosts one ingest may name. They are kept with the sandbox and go to the egress proxy.
 pub const MAX_SOURCE_HOSTS: usize = 64;
 
+/// How many files one request may put into a task's home.
+pub const MAX_FILE_COUNT: usize = 32;
+
+/// The most the files a request puts into a task's home may hold together. A larger or deeper tree comes as one
+/// archive, which the task's own command unpacks.
+pub const MAX_FILES: usize = 32 * 1024 * 1024;
+
+/// How many files of a task one request may have kept.
+pub const MAX_RESULT_COUNT: usize = 8;
+
+/// The largest file of a task that is kept.
+pub const MAX_RESULT: u64 = 32 * 1024 * 1024;
+
+/// The most the kept files of one task may hold together, by the sizes the request names.
+pub const MAX_RESULTS: u64 = 64 * 1024 * 1024;
+
+/// Why a text is not a [`HomePath`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "a path in the home is relative and at most {max} bytes, without a backslash, control characters, and empty, `.` \
+     and `..` parts",
+    max = HomePath::MAX_LEN
+)]
+pub struct HomePathError;
+
+/// Where a file is in a sandbox, below its home. It names no place outside.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct HomePath(String);
+
+impl HomePath {
+    /// The longest path, in bytes.
+    pub const MAX_LEN: usize = 512;
+
+    /// The path as text.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// Whether `other` is a file in a folder of this name, so that not both can be there.
+    #[must_use]
+    pub fn is_folder_of(&self, other: &Self) -> bool {
+        other
+            .0
+            .strip_prefix(&self.0)
+            .is_some_and(|rest| rest.starts_with('/'))
+    }
+}
+
+impl TryFrom<String> for HomePath {
+    type Error = HomePathError;
+
+    fn try_from(text: String) -> Result<Self, HomePathError> {
+        let ok = text.len() <= Self::MAX_LEN
+            && !text.chars().any(|c| c.is_control() || c == '\\')
+            && text.split('/').all(|part| !matches!(part, "" | "." | ".."));
+        if ok {
+            Ok(Self(text))
+        } else {
+            Err(HomePathError)
+        }
+    }
+}
+
+impl std::str::FromStr for HomePath {
+    type Err = HomePathError;
+
+    fn from_str(text: &str) -> Result<Self, HomePathError> {
+        Self::try_from(text.to_owned())
+    }
+}
+
+/// The content of a file for a task's home. Its `Debug` shows the length only: it is the customer's.
+#[derive(Clone, PartialEq, Eq, Default)]
+pub struct InputFile(pub Vec<u8>);
+
+impl fmt::Debug for InputFile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} bytes", self.0.len())
+    }
+}
+
+/// A file of a task that is kept when its command has ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResultFile {
+    /// Where the task's command writes it.
+    pub path: HomePath,
+    /// The name it is kept under. Each result of a request has its own.
+    pub name: FileName,
+    /// The most bytes it may have; a larger one is not kept.
+    pub max_size: u64,
+}
+
 /// A request for a sandbox.
 #[derive(Debug, Clone)]
 pub struct CreateSandbox {
@@ -187,6 +280,14 @@ pub struct CreateSandbox {
     /// backend, row or log sees them. A name of [`FileName::PLATFORM`] is refused, and so is more than
     /// [`MAX_SECRET_FILES`] or [`MAX_SECRET_FILE_COUNT`].
     pub secret_files: BTreeMap<FileName, Secret>,
+    /// Files put into the sandbox's home before its command starts, for a job's task only. **Never a secret**: the code
+    /// may change them and what it starts may read them. At most [`MAX_FILE_COUNT`], and [`MAX_FILES`] together.
+    pub files: BTreeMap<HomePath, InputFile>,
+    /// Files of a job's task that are kept with its log when its command has ended, whatever its exit code. One that is
+    /// not there is no failure, and neither is one that cannot be kept. What is kept is there once the sandbox is
+    /// [`SandboxState::Destroyed`], not before. The task's code decides what is in them. At most [`MAX_RESULT_COUNT`], of
+    /// [`MAX_RESULT`] each and [`MAX_RESULTS`] together. A sandbox that is stopped, or lost, keeps none.
+    pub results: Vec<ResultFile>,
     /// A task's timeout. The profile's hard limit caps it.
     pub deadline: Option<Duration>,
 }
@@ -402,6 +503,8 @@ mod tests {
             env: BTreeMap::new(),
             mounts: Vec::new(),
             secret_files: BTreeMap::from([("db".parse()?, Secret::new("hunter2"))]),
+            files: BTreeMap::from([("in/a.txt".parse()?, InputFile(b"hunter2".to_vec()))]),
+            results: Vec::new(),
             deadline: Some(Duration::from_secs(60)),
         };
         assert!(!format!("{request:?}").contains("hunter2"));
@@ -439,6 +542,33 @@ mod tests {
             files,
             remove: Vec::new(),
         }))?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_home_path_names_nothing_outside_the_home() {
+        for path in ["a", ".profile", "target/run results.json", "a/..b/c.", "ü"] {
+            assert_eq!(
+                path.parse::<HomePath>().as_ref().map(HomePath::as_str),
+                Ok(path)
+            );
+        }
+        let long = "a".repeat(HomePath::MAX_LEN + 1);
+        for path in [
+            "", "/", "/a", "a/", "a//b", ".", "..", "./a", "a/./b", "../a", "a/../b", "a/..",
+            "a\\b", "a\0b", "a\nb", &long,
+        ] {
+            assert_eq!(path.parse::<HomePath>(), Err(HomePathError), "{path:?}");
+        }
+    }
+
+    #[test]
+    fn a_folder_is_told_from_a_name_that_starts_alike() -> Result<(), HomePathError> {
+        let folder: HomePath = "a/b".parse()?;
+        assert!(folder.is_folder_of(&"a/b/c".parse()?));
+        for other in ["a/b", "a/bc", "a", "b/a/b/c"] {
+            assert!(!folder.is_folder_of(&other.parse()?), "{other}");
+        }
         Ok(())
     }
 

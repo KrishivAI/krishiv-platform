@@ -11,6 +11,7 @@ use krishiv_platform_catalog::volumes::create::create_workspace_volumes;
 use krishiv_platform_jobs::scheduler::AttemptKey;
 use krishiv_platform_store::queue::housekeeping::{Step, Work};
 use krishiv_platform_testkit::TestDb;
+use krishiv_platform_types::{JobId, OrgId, RunId, SandboxId, WorkspaceId};
 use uuid::Uuid;
 
 use super::retention::LogRetention;
@@ -173,6 +174,47 @@ async fn a_log_lies_in_the_workspaces_own_volume_and_no_chunk_is_written_twice()
     hidden_volumes(&db, two).await?;
     assert!(logs.chunks(&foreign).await?.is_empty());
     assert!(logs.read(&foreign, 0).await.is_err());
+    Ok(())
+}
+
+/// What a sandbox left goes beside the log of the attempt that asked for the sandbox, once.
+#[tokio::test]
+async fn a_result_lies_beside_the_log_of_its_attempt_and_is_written_once() -> TestResult {
+    let db = TestDb::new().await?;
+    let root = tempfile::tempdir()?;
+    let logs = VolumeLogs {
+        store: db.store.clone(),
+        files: Files::Folder(FolderBackend::new(root.path())),
+        folders: Mutex::default(),
+        told: AtomicBool::new(false),
+    };
+    let writer = workspace(&db).await?;
+    let log = key(writer, 1);
+    let sandbox = SandboxKey {
+        org: OrgId::from_uuid(writer.org_id),
+        workspace: WorkspaceId::from_uuid(writer.workspace_id),
+        id: SandboxId::from_uuid(Uuid::now_v7()),
+    };
+    let by = RequestedBy::Run {
+        job: JobId::from_uuid(Uuid::nil()),
+        run: RunId::from_uuid(log.attempt.run_id),
+        task: log.attempt.task_key.clone(),
+        repair_pass: log.attempt.repair_pass,
+        attempt: log.attempt.attempt,
+    };
+    let name = "run_results.json".parse()?;
+    let keep = |content: &[u8]| logs.keep(sandbox, &by, &name, content.to_vec());
+
+    assert!(keep(b"early").await.is_err(), "no volumes yet");
+    let folder = hidden_volumes(&db, writer).await?;
+    keep(b"first").await?;
+    keep(b"second").await?;
+    let stored = root.path().join(format!(
+        "{folder}jobs/{}/load/0-1/result-run_results.json",
+        log.attempt.run_id
+    ));
+    assert_eq!(std::fs::read(stored)?, b"first");
+    assert!(logs.chunks(&log).await?.is_empty(), "it is no chunk");
     Ok(())
 }
 

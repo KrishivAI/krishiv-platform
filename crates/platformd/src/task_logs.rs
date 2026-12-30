@@ -7,18 +7,25 @@
 //! created, so two copies of `platformd` cannot overwrite each other's lines. A workspace whose hidden volumes are
 //! not made yet has no logs: its reads are empty and its writes fail, which never fails a task. [`retention`] deletes
 //! the logs of old runs.
+//!
+//! The files a task leaves ([`Results`]) lie beside the chunks as `result-<name>`, and go with them.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use krishiv_platform_api::sandboxes::{RequestedBy, SandboxKey};
 use krishiv_platform_catalog::volumes::hidden::WORKSPACE_SCHEMA;
 use krishiv_platform_ext::storage::folder::FolderBackend;
 use krishiv_platform_ext::storage::{ObjectEntry, Prefix, S3Store, StorageBackend, StorageError};
-use krishiv_platform_jobs::scheduler::Holder;
+use krishiv_platform_jobs::scheduler::{AttemptKey, Holder};
 use krishiv_platform_jobs::task_log::{Chunk, LogFuture, LogKey, LogStore, LogStoreError, Wrote};
+use krishiv_platform_sandboxes::seams::{Results, ResultsUnavailable, SeamFuture};
 use krishiv_platform_store::Store;
+use krishiv_platform_types::PlatformId as _;
+use krishiv_platform_types::log::Cause;
+use krishiv_sandbox_protocol::FileName;
 
 use crate::log_text::log_error;
 use crate::s3_transport::StoreTransport;
@@ -35,6 +42,8 @@ const READ_BYTES: u64 = 1 << 20;
 const OUTPUT_BYTES: u64 = 8 << 20;
 /// The name of an attempt's output in its log's folder.
 const OUTPUT: &str = "output.json";
+/// What the name of a kept file starts with, so that it is never the name of a chunk or of the output.
+const RESULT: &str = "result-";
 /// The digits of a chunk's name: every `u64`, so the names sort as the offsets do.
 const DIGITS: usize = 20;
 /// The volumes remembered before the memory starts anew.
@@ -89,7 +98,7 @@ pub(crate) struct VolumeLogs {
 
 impl VolumeLogs {
     /// The logs in `volumes`; `None` for an install with no store for its volumes.
-    pub(crate) fn open(store: &Store, volumes: Option<&VolumeStore>) -> Option<Arc<dyn LogStore>> {
+    pub(crate) fn open(store: &Store, volumes: Option<&VolumeStore>) -> Option<Arc<Self>> {
         let files = Files::of(volumes?);
         Some(Arc::new(Self {
             store: store.clone(),
@@ -257,6 +266,66 @@ impl LogStore for VolumeLogs {
             }
         })
     }
+}
+
+/// The files a task leaves: written once, by the sandbox manager.
+impl Results for VolumeLogs {
+    fn keep<'a>(
+        &'a self,
+        sandbox: SandboxKey,
+        requested_by: &'a RequestedBy,
+        name: &'a FileName,
+        content: Vec<u8>,
+    ) -> SeamFuture<'a, (), ResultsUnavailable> {
+        Box::pin(async move {
+            let unavailable = |why: &'static str| ResultsUnavailable(Cause::new(why));
+            let key = log_key(sandbox, requested_by)
+                .ok_or_else(|| unavailable("the sandbox is not of a task"))?;
+            let folder = self
+                .folder(&key)
+                .await
+                .map_err(|_| unavailable("its volume was not found out"))?
+                .ok_or_else(|| unavailable("the workspace has no volume for it"))?;
+            let path = format!("{folder}{RESULT}{}", name.as_str());
+            match self.put(&path, content).await {
+                Ok(()) | Err(StorageError::AlreadyExists { .. }) => Ok(()),
+                Err(e) => {
+                    // This says why in the log.
+                    failed("task_result_write", &key, &e);
+                    Err(unavailable("its volume did not take it"))
+                }
+            }
+        })
+    }
+}
+
+/// The log of the attempt `requested_by` names; `None` when it names none.
+fn log_key(sandbox: SandboxKey, requested_by: &RequestedBy) -> Option<LogKey> {
+    let (run_id, task_key, repair_pass, attempt) = match requested_by {
+        RequestedBy::Run {
+            run,
+            task,
+            repair_pass,
+            attempt,
+            ..
+        } => (*run, task, *repair_pass, *attempt),
+        RequestedBy::Route { attempt: of, .. } => (of.run, &of.task, of.repair_pass, of.attempt),
+        RequestedBy::Notebook(_)
+        | RequestedBy::GitOperation { .. }
+        | RequestedBy::Ingest { .. } => return None,
+    };
+    Some(LogKey {
+        holder: Holder {
+            org_id: sandbox.org.as_uuid(),
+            workspace_id: sandbox.workspace.as_uuid(),
+        },
+        attempt: AttemptKey {
+            run_id: run_id.as_uuid(),
+            task_key: task_key.clone(),
+            repair_pass,
+            attempt,
+        },
+    })
 }
 
 fn chunk_path(folder: &str, start: u64) -> String {

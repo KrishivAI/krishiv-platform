@@ -234,8 +234,10 @@ impl Inner {
         let mut last = Cause::new("agent: no answer");
         let tries = async {
             let mut bootstrap = true;
+            let mut sent = 0;
             loop {
-                match self.try_identity(row, sandbox, work, bootstrap).await {
+                let tried = self.try_identity(row, sandbox, work, bootstrap, &mut sent);
+                match tried.await {
                     Ok(renew_at) => return Ok(renew_at),
                     Err(TryError::Refused) => return Err(NoIdentity::Refused),
                     // The agent took the bootstrap credential before, and its answer was lost: it knows the control
@@ -271,6 +273,7 @@ impl Inner {
         sandbox: &SandboxRef,
         work: &Work,
         bootstrap: bool,
+        sent: &mut usize,
     ) -> Result<Timestamp, TryError> {
         let control = self.parts.control_key.credential(row.key.id);
         let credential = if bootstrap {
@@ -285,6 +288,10 @@ impl Inner {
             .parts
             .agents
             .connect(&sandbox.channel, row.key.id, credential)
+            .await
+            .map_err(TryError::Agent)?;
+        // Before the identity files, which let the code start.
+        self.put_files(row, sandbox, work, sent)
             .await
             .map_err(TryError::Agent)?;
         // After the connection, so that the files are fresh and the owner's access is checked as late as can be.

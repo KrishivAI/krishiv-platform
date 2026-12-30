@@ -477,9 +477,10 @@ impl Agent {
     }
 
     /// Takes a place for one operation of the data channel. It is given back when the returned value is dropped.
-    pub(crate) fn begin(self: &Arc<Self>) -> Result<Operation, Refusal> {
+    /// `early` is an operation that may come before the identity.
+    pub(crate) fn begin(self: &Arc<Self>, early: bool) -> Result<Operation, Refusal> {
         self.not_stopping()?;
-        if self.state.borrow().phase == Phase::Waiting {
+        if !early && self.state.borrow().phase == Phase::Waiting {
             return Err(refusal(
                 RefusalCode::NotReady,
                 "the sandbox has no identity yet",

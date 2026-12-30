@@ -533,6 +533,7 @@ fn spec(config: &DockerConfig) -> SandboxSpec {
         egress: Egress::DenyAll,
         in_cell_endpoints: Vec::new(),
         ingress_from: Some(IngressRole::KernelRelay),
+        manager_files: false,
         bootstrap: BootstrapCredential::new("the-bootstrap-credential".to_owned()),
         idle_limit: Some(Duration::from_secs(3_600)),
         hard_limit_at: Timestamp::from_second(hard_limit).unwrap_or(Timestamp::MAX),
@@ -814,6 +815,45 @@ async fn a_link_in_the_image_under_a_mount_or_an_own_path_is_refused() {
         );
         assert!(fake.is_empty(), "nothing is left for {link}");
         assert!(fake.state().uploads.is_empty(), "no key reached {link}");
+    }
+}
+
+/// The manager reaches the data channel of a task whose files it moves, and of no other sandbox.
+#[tokio::test]
+async fn only_a_task_with_files_lets_the_manager_at_its_data_channel() {
+    let fake = engine();
+    let mut config = config();
+    let relay = "spiffe://install/relay";
+    config.callers.data = Some(relay.to_owned());
+    let backend = open(&fake, &config).await;
+    let manager = config.callers.control.clone();
+    for (manager_files, ingress_from, data) in [
+        (true, None, Some(manager)),
+        (false, None, None),
+        (
+            false,
+            Some(IngressRole::KernelRelay),
+            Some(relay.to_owned()),
+        ),
+    ] {
+        let mut spec = spec(&config);
+        spec.profile = if ingress_from.is_some() {
+            Profile::Session
+        } else {
+            Profile::Task
+        };
+        spec.command = ingress_from.is_none().then(|| vec!["true".to_owned()]);
+        spec.ingress_from = ingress_from;
+        spec.manager_files = manager_files;
+        backend.create(&spec).await.expect("a sandbox");
+        let name = format!("krishiv-sbx-{}", spec.id.as_uuid().simple());
+        let files = fake.state().uploads.get(&name).cloned().expect("an upload");
+        let files = String::from_utf8_lossy(&files).into_owned();
+        let shown = data.map_or("null".to_owned(), |data| format!("\"{data}\""));
+        assert!(
+            files.contains(&format!("\"data\":{shown}")),
+            "{manager_files}: {files}"
+        );
     }
 }
 

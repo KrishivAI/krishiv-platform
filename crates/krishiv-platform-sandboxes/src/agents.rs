@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The manager's side of an agent's control channel: a Unix socket, or TCP with TLS 1.3 and a certificate on both sides.
+//! The manager's side of an agent's channels: a Unix socket, or TCP with TLS 1.3 and a certificate on both sides.
 //!
 //! Over TCP nothing is sent before the listener has shown the key that is derived for this sandbox. What an agent
 //! answers is not trusted: a message of its own is left out of every error, and one answer is read per request.
@@ -10,11 +10,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::Timestamp;
+use krishiv_platform_api::sandboxes::HomePath;
 use krishiv_platform_sandbox_backend::Endpoint;
 use krishiv_platform_types::SandboxId;
 use krishiv_sandbox_protocol::{
-    ControlReply, ControlRequest, Credential, Open, PutIdentity, RefusalCode, SetDeadline, Status,
-    Stop, VERSION, decode, encode,
+    Bytes, ChannelFrame, ControlReply, ControlRequest, Credential, DataReply, DataRequest, GetFile,
+    Open, OpenData, PutFile, PutIdentity, RefusalCode, SetDeadline, Status, Stop, VERSION, decode,
+    encode,
 };
 use rustls::ClientConfig;
 use rustls::client::{ResolvesClientCert, Resumption};
@@ -26,7 +28,13 @@ use tokio_rustls::TlsConnector;
 use crate::credential::ControlKey;
 use crate::seams::{Agent, AgentError, Agents, SeamFuture};
 
-/// Opens the control channels of real agents.
+/// How much of a file goes in one frame.
+const PIECE: usize = 64 * 1024;
+
+/// The permission bits of a file that is put in: the code may read and change it.
+const MODE: u32 = 0o644;
+
+/// Opens the channels of real agents.
 pub struct ControlChannels {
     key: ControlKey,
     caller: Option<Arc<dyn ResolvesClientCert>>,
@@ -86,6 +94,26 @@ impl ControlChannels {
     }
 }
 
+impl ControlChannels {
+    /// Opens a data channel. It takes no credential: who may connect is all there is.
+    async fn data(&self, channel: &Endpoint, sandbox: SandboxId) -> Result<Data, AgentError> {
+        let mut data = Data {
+            stream: self.open(channel, sandbox).await?,
+            read: Vec::new(),
+        };
+        let open = OpenData {
+            version: VERSION,
+            sandbox: sandbox.to_string(),
+        };
+        data.send(&DataRequest::Open(open)).await?;
+        match data.next().await? {
+            DataReply::Opened(opened) if opened.version == VERSION => Ok(data),
+            DataReply::Opened(_) => Err(unavailable("it speaks another version")),
+            other => Err(not_data(&other)),
+        }
+    }
+}
+
 impl fmt::Debug for ControlChannels {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ControlChannels").finish_non_exhaustive()
@@ -119,6 +147,26 @@ impl Agents for ControlChannels {
             }
         })
     }
+
+    fn put_file<'a>(
+        &'a self,
+        channel: &'a Endpoint,
+        sandbox: SandboxId,
+        path: &'a HomePath,
+        content: &'a [u8],
+    ) -> SeamFuture<'a, (), AgentError> {
+        Box::pin(async move { self.data(channel, sandbox).await?.put(path, content).await })
+    }
+
+    fn get_file<'a>(
+        &'a self,
+        channel: &'a Endpoint,
+        sandbox: SandboxId,
+        path: &'a HomePath,
+        max_size: u64,
+    ) -> SeamFuture<'a, Option<Vec<u8>>, AgentError> {
+        Box::pin(async move { self.data(channel, sandbox).await?.get(path, max_size).await })
+    }
 }
 
 trait Stream: AsyncRead + AsyncWrite + Send + Unpin {}
@@ -144,26 +192,9 @@ impl Control {
         self.waiting = true;
         self.stream.write_all(&bytes).await.map_err(unreached)?;
         self.stream.flush().await.map_err(unreached)?;
-        let reply = self.next().await?;
+        let reply = frame(&mut *self.stream, &mut self.read).await?;
         self.waiting = false;
         Ok(reply)
-    }
-
-    async fn next(&mut self) -> Result<ControlReply, AgentError> {
-        let mut buffer = [0; 8192];
-        loop {
-            // The reason can quote what the agent sent, so it is not passed on.
-            let frame = decode(&self.read).map_err(|_| unavailable("its answer is no frame"))?;
-            if let Some((reply, len)) = frame {
-                self.read.drain(..len);
-                return Ok(reply);
-            }
-            let n = self.stream.read(&mut buffer).await.map_err(unreached)?;
-            if n == 0 {
-                return Err(unavailable("it closed the connection"));
-            }
-            self.read.extend(buffer.iter().take(n));
-        }
     }
 
     async fn done(&mut self, request: ControlRequest) -> Result<(), AgentError> {
@@ -201,6 +232,97 @@ impl Agent for Control {
     }
 }
 
+/// An open data channel, good for one operation.
+struct Data {
+    stream: Box<dyn Stream>,
+    /// As in [`Control`].
+    read: Vec<u8>,
+}
+
+impl Data {
+    async fn send(&mut self, request: &DataRequest) -> Result<(), AgentError> {
+        let bytes = encode(request).map_err(|_| unavailable("the request is too large"))?;
+        self.stream.write_all(&bytes).await.map_err(unreached)?;
+        self.stream.flush().await.map_err(unreached)
+    }
+
+    async fn next(&mut self) -> Result<DataReply, AgentError> {
+        frame(&mut *self.stream, &mut self.read).await
+    }
+
+    async fn put(&mut self, path: &HomePath, content: &[u8]) -> Result<(), AgentError> {
+        let sent = self.send_file(path, content).await;
+        // An agent that refuses the file does so before it has all of it, and closes. Its answer says more than the
+        // failed write.
+        match (self.next().await, sent) {
+            (Ok(DataReply::Done), Ok(())) => Ok(()),
+            (Ok(other), _) => Err(not_data(&other)),
+            (Err(_), Err(e)) | (Err(e), Ok(())) => Err(e),
+        }
+    }
+
+    async fn send_file(&mut self, path: &HomePath, content: &[u8]) -> Result<(), AgentError> {
+        self.send(&DataRequest::Put(PutFile {
+            path: path.as_str().to_owned(),
+            size: u64::try_from(content.len()).unwrap_or(u64::MAX),
+            mode: MODE,
+        }))
+        .await?;
+        for piece in content.chunks(PIECE) {
+            self.send(&DataRequest::Chunk(Bytes(piece.to_vec())))
+                .await?;
+        }
+        self.send(&DataRequest::End).await
+    }
+
+    async fn get(&mut self, path: &HomePath, max_size: u64) -> Result<Option<Vec<u8>>, AgentError> {
+        self.send(&DataRequest::Get(GetFile {
+            path: path.as_str().to_owned(),
+            max_size,
+        }))
+        .await?;
+        let max = usize::try_from(max_size).unwrap_or(usize::MAX);
+        let mut content = Vec::new();
+        loop {
+            match self.next().await? {
+                DataReply::Chunk(Bytes(piece)) => {
+                    // The agent is not trusted to keep to the size.
+                    if piece.len() > max.saturating_sub(content.len()) {
+                        return Err(unavailable("it sends more than was asked for"));
+                    }
+                    content.extend(piece);
+                }
+                DataReply::Done => return Ok(Some(content)),
+                DataReply::Refused(refusal) if refusal.code == RefusalCode::NotFound => {
+                    return Ok(None);
+                }
+                other => return Err(not_data(&other)),
+            }
+        }
+    }
+}
+
+/// Reads the next frame. `read` holds what came after the last one.
+async fn frame<F: ChannelFrame>(
+    stream: &mut dyn Stream,
+    read: &mut Vec<u8>,
+) -> Result<F, AgentError> {
+    let mut buffer = [0; 8192];
+    loop {
+        // The reason can quote what the agent sent, so it is not passed on.
+        let frame = decode(read).map_err(|_| unavailable("its answer is no frame"))?;
+        if let Some((frame, len)) = frame {
+            read.drain(..len);
+            return Ok(frame);
+        }
+        let n = stream.read(&mut buffer).await.map_err(unreached)?;
+        if n == 0 {
+            return Err(unavailable("it closed the connection"));
+        }
+        read.extend(buffer.iter().take(n));
+    }
+}
+
 fn unavailable(why: &str) -> AgentError {
     AgentError::Unavailable(why.to_owned())
 }
@@ -217,6 +339,17 @@ fn unexpected(reply: &ControlReply) -> AgentError {
             AgentError::NotAllowed
         }
         ControlReply::Refused(refusal) => {
+            AgentError::Unavailable(format!("it refused: {:?}", refusal.code))
+        }
+        _ => unavailable("its answer is to another request"),
+    }
+}
+
+/// An answer on the data channel that is no success. There is no credential to refuse there, so a refusal is never
+/// [`AgentError::NotAllowed`].
+fn not_data(reply: &DataReply) -> AgentError {
+    match reply {
+        DataReply::Refused(refusal) => {
             AgentError::Unavailable(format!("it refused: {:?}", refusal.code))
         }
         _ => unavailable("its answer is to another request"),

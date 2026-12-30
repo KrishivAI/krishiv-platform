@@ -185,11 +185,12 @@ pub(crate) fn agent_config(
             key: identity.key,
             client_ca: config.callers.ca.clone(),
             control: config.callers.control.clone(),
-            data: config
-                .callers
-                .data
-                .clone()
-                .filter(|_| spec.ingress_from.is_some()),
+            // Never both: a spec with an ingress role is a session, and `manager_files` is for tasks.
+            data: if spec.ingress_from.is_some() {
+                config.callers.data.clone()
+            } else {
+                spec.manager_files.then(|| config.callers.control.clone())
+            },
             local_callers: false,
         },
         identity_dir: own("identity"),

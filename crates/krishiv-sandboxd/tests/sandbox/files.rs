@@ -141,9 +141,67 @@ fn a_link_does_not_lead_out_of_the_sandbox() {
 }
 
 #[test]
-fn a_path_must_be_absolute() {
+fn a_relative_path_is_one_in_the_home() {
     let sandbox = Sandbox::ready();
-    assert_eq!(get(&sandbox, "home/data", 1), Err(RefusalCode::Invalid));
+    let done = Some(DataReply::Done);
+    assert_eq!(put(&sandbox, "a/b/data", 3, &[b"new"]), done);
+    assert_eq!(put(&sandbox, "a/b/more", 4, &[b"more"]), done);
+    assert_eq!(put(&sandbox, "top", 3, &[b"top"]), done);
+    assert_eq!(sandbox.sh("cat a/b/data a/b/more top").ok(), "newmoretop");
+    assert_eq!(get(&sandbox, "a/b/data", 3), Ok(b"new".to_vec()));
+    assert_eq!(get(&sandbox, "a/none", 3), Err(RefusalCode::NotFound));
+    // An absolute path makes no folder.
+    let absent = sandbox.text("home/none/data");
+    refused(put(&sandbox, &absent, 1, &[b"x"]), RefusalCode::NotFound);
+}
+
+#[test]
+fn a_relative_path_only_goes_down() {
+    let sandbox = Sandbox::ready();
+    for path in [
+        "",
+        ".",
+        "..",
+        "../outside/secret",
+        "a/../../outside/secret",
+        "a//b",
+        "a/",
+        "./a",
+        "a\0b",
+    ] {
+        let refusal = Err(RefusalCode::Invalid);
+        assert_eq!(get(&sandbox, path, 100), refusal, "{path:?}");
+        refused(put(&sandbox, path, 1, &[b"x"]), RefusalCode::Invalid);
+    }
+    symlink(sandbox.path("outside"), sandbox.path("home/folder")).unwrap();
+    for path in ["folder/secret", "folder/new/file"] {
+        refused(put(&sandbox, path, 1, &[b"x"]), RefusalCode::Invalid);
+    }
+    assert!(!sandbox.path("outside/new").exists());
+}
+
+#[test]
+fn a_folder_is_listed_by_its_absolute_path_only() {
+    let sandbox = Sandbox::ready();
+    let mut connection = sandbox.data();
+    connection.send(&DataRequest::List(ListFiles {
+        path: "folder".to_owned(),
+        max_entries: 1,
+    }));
+    refused(connection.next(), RefusalCode::Invalid);
+}
+
+/// The command of a task starts with the identity, so its files come before.
+#[test]
+fn a_file_goes_in_before_the_identity_and_nothing_comes_out() {
+    let sandbox = Sandbox::start(|_| ());
+    assert_eq!(
+        put(&sandbox, "in/data", 3, &[b"new"]),
+        Some(DataReply::Done)
+    );
+    assert_eq!(get(&sandbox, "in/data", 3), Err(RefusalCode::NotReady));
+    sandbox.first_control().give_identity();
+    assert_eq!(get(&sandbox, "in/data", 3), Ok(b"new".to_vec()));
 }
 
 /// The helper process of an operation that has begun.

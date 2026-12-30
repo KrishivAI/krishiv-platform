@@ -96,13 +96,13 @@ pub async fn insert(
         r#"INSERT INTO sandboxes (org_id, workspace_id, id, profile, owner_principal_id, requested_by, compute_id,
                cpu_millis, memory_bytes, disk_bytes, network_policy, state_since, lease_until, last_activity_at,
                idle_limit_s, hard_limit_at, hard_limit_is_deadline, check_at, claim_owner, claim_until, claim_epoch,
-               created_at, updated_at)
+               created_at, updated_at, results)
            VALUES ($1, $2, $3, $4, $5, $6::text::jsonb, $7, $8, $9, $10, $11::text::jsonb,
                to_timestamp($12::bigint / 1000000.0), to_timestamp($13::bigint / 1000000.0),
                to_timestamp($12::bigint / 1000000.0), $14, to_timestamp($15::bigint / 1000000.0), $16,
                to_timestamp($12::bigint / 1000000.0), $17,
                to_timestamp(($12::bigint + $18::bigint) / 1000000.0), 1,
-               to_timestamp($12::bigint / 1000000.0), to_timestamp($12::bigint / 1000000.0))
+               to_timestamp($12::bigint / 1000000.0), to_timestamp($12::bigint / 1000000.0), $19::text::jsonb)
            ON CONFLICT DO NOTHING"#,
         key.org.as_uuid(),
         key.workspace.as_uuid(),
@@ -122,6 +122,7 @@ pub async fn insert(
         new.deadline,
         new.manager,
         micros(CLAIM)?,
+        row::results(&request.results).to_string(),
     )
     .execute(&mut *tx)
     .await?

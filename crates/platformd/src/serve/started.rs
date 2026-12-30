@@ -20,7 +20,6 @@ use krishiv_platform_mcp::spool::Spool;
 use krishiv_platform_records::serve::IngestService;
 use krishiv_platform_store::Store;
 use krishiv_platform_store::queue::housekeeping::Work;
-use krishiv_platform_types::clock::Clock;
 use tokio::net::{TcpListener, UnixListener};
 
 use super::probe::Ready;
@@ -30,7 +29,7 @@ use crate::job_container::SandboxSlot;
 use crate::job_loops::JobLoops;
 use crate::programs_tls::ProgramsTls;
 use crate::root_key::RootKeys;
-use crate::sandbox_loop::SandboxSettings;
+use crate::sandbox_loop::Setup;
 use crate::view_lineage::ViewLineage;
 use crate::volume_files::VolumeCopies;
 
@@ -71,8 +70,8 @@ pub struct Started {
     /// Where the compute loop puts the signer for the public listener's compute token route, the MCP clients' token
     /// route and the notebook tickets.
     pub(super) signer: TokenSignerSlot,
-    /// The sandbox manager's settings and clock; `run` starts it only with an authority.
-    pub(super) sandbox_manager: Option<(SandboxSettings, Arc<dyn Clock>)>,
+    /// The sandbox manager's settings, clock and place for results; `run` starts it only with an authority.
+    pub(super) sandbox_manager: Option<Setup>,
     /// Where the started sandbox manager is put, for the job loops.
     pub(super) sandbox_slot: SandboxSlot,
     /// The compute loop's part of `[admission]`.

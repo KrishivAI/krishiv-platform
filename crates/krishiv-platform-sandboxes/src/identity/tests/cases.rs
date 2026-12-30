@@ -118,6 +118,7 @@ fn row(by: &RequestedBy, backend: &str) -> Row {
         deadline: false,
         created_at: NOW,
         operation: None,
+        results: Vec::new(),
     }
 }
 

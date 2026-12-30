@@ -213,6 +213,8 @@ impl TaskLaunch for Fake {
                 env: std::collections::BTreeMap::new(),
                 mounts: Vec::new(),
                 secret_files: std::collections::BTreeMap::new(),
+                files: std::collections::BTreeMap::new(),
+                results: Vec::new(),
             })
         })
     }

@@ -332,9 +332,13 @@ impl fmt::Debug for Exec {
 }
 
 /// Write one file: its bytes follow in [`DataRequest::Chunk`] frames, then [`DataRequest::End`].
+///
+/// The one operation that the agent also takes before the identity files, so that what a task's command reads is there
+/// when it starts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PutFile {
-    /// The absolute path in the sandbox.
+    /// The absolute path in the sandbox, or a path below its home, without empty parts, `.` and `..`. The folders a path
+    /// below the home lacks are made.
     pub path: String,
     /// The size. Fewer or more bytes before the end is an error, and the file is not replaced.
     pub size: u64,
@@ -345,7 +349,7 @@ pub struct PutFile {
 /// Read one file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GetFile {
-    /// The absolute path in the sandbox.
+    /// The absolute path in the sandbox, or a path below its home, as in [`PutFile`].
     pub path: String,
     /// The most bytes to send; a larger file is [`RefusalCode::TooLarge`].
     pub max_size: u64,

@@ -175,7 +175,12 @@ impl Drop for Replacement {
 
 fn put(channel: &mut Channel, request: &PutFile) -> Result<(), Refusal> {
     let write = |e: io::Error| failed("the file cannot be written", &e);
-    let mut new = Replacement::new(Path::new(&request.path)).map_err(write)?;
+    let path = Path::new(&request.path);
+    // The home, where this process started, is empty at first: the caller cannot make a folder in it.
+    if let (true, Some(folder)) = (path.is_relative(), path.parent()) {
+        std::fs::create_dir_all(folder).map_err(write)?;
+    }
+    let mut new = Replacement::new(path).map_err(write)?;
     let mut left = request.size;
     loop {
         match channel.next::<DataRequest>()? {

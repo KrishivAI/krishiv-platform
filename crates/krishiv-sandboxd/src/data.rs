@@ -98,8 +98,9 @@ async fn operation(
     let request = tokio::time::timeout(REQUEST, reader.next()).await;
     let request = request
         .map_err(|_| refusal(RefusalCode::Timeout, "no operation was asked for in time"))??;
-    // Counts as activity until this function returns.
-    let _operation = agent.begin()?;
+    // A task's files have to be there before its command starts, and the identity starts it. A put runs nothing that a
+    // user wrote. Counts as activity until this function returns.
+    let _operation = agent.begin(matches!(request, DataRequest::Put(_)))?;
     match request {
         DataRequest::Exec(exec) => run(agent, reader, writer, exec).await,
         DataRequest::Put(put) => files::put(agent, reader, writer, put).await,
