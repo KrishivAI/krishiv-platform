@@ -31,6 +31,10 @@ pub(crate) mod retention;
 const SYSTEM_LOGS: &str = "__system_logs";
 /// The most bytes one chunk is read with; the writer's chunks are smaller.
 const READ_BYTES: u64 = 1 << 20;
+/// The most bytes an attempt's output is read with: its rows are at most 1 MiB, its column names come on top.
+const OUTPUT_BYTES: u64 = 8 << 20;
+/// The name of an attempt's output in its log's folder.
+const OUTPUT: &str = "output.json";
 /// The digits of a chunk's name: every `u64`, so the names sort as the offsets do.
 const DIGITS: usize = 20;
 /// The volumes remembered before the memory starts anew.
@@ -157,11 +161,11 @@ impl VolumeLogs {
         }
     }
 
-    async fn get(&self, path: &str) -> Result<Vec<u8>, StorageError> {
+    async fn get(&self, path: &str, most: u64) -> Result<Vec<u8>, StorageError> {
         let path = Prefix::key(path)?;
         match &self.files {
-            Files::Bucket(store) => store.read(&path, READ_BYTES).await,
-            Files::Folder(backend) => backend.read(&path, READ_BYTES).await,
+            Files::Bucket(store) => store.read(&path, most).await,
+            Files::Folder(backend) => backend.read(&path, most).await,
         }
     }
 
@@ -203,7 +207,7 @@ impl LogStore for VolumeLogs {
             let Some(folder) = self.folder(key).await? else {
                 return Err(LogStoreError(no_volume()));
             };
-            self.get(&chunk_path(&folder, start))
+            self.get(&chunk_path(&folder, start), READ_BYTES)
                 .await
                 .map_err(|e| failed("task_log_read", key, &e))
         })
@@ -224,6 +228,32 @@ impl LogStore for VolumeLogs {
                 Ok(()) => Ok(Wrote::Written),
                 Err(StorageError::AlreadyExists { .. }) => Ok(Wrote::Exists),
                 Err(e) => Err(failed("task_log_write", key, &e)),
+            }
+        })
+    }
+
+    fn write_output<'a>(&'a self, key: &'a LogKey, body: Vec<u8>) -> LogFuture<'a, Wrote> {
+        Box::pin(async move {
+            let Some(folder) = self.folder(key).await? else {
+                return Err(LogStoreError(no_volume()));
+            };
+            match self.put(&format!("{folder}{OUTPUT}"), body).await {
+                Ok(()) => Ok(Wrote::Written),
+                Err(StorageError::AlreadyExists { .. }) => Ok(Wrote::Exists),
+                Err(e) => Err(failed("task_output_write", key, &e)),
+            }
+        })
+    }
+
+    fn read_output<'a>(&'a self, key: &'a LogKey) -> LogFuture<'a, Option<Vec<u8>>> {
+        Box::pin(async move {
+            let Some(folder) = self.folder(key).await? else {
+                return Ok(None);
+            };
+            match self.get(&format!("{folder}{OUTPUT}"), OUTPUT_BYTES).await {
+                Ok(body) => Ok(Some(body)),
+                Err(StorageError::NotFound { .. }) => Ok(None),
+                Err(e) => Err(failed("task_output_read", key, &e)),
             }
         })
     }

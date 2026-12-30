@@ -541,7 +541,7 @@ impl Sweeper<'_> {
                     workspace_id: row.try_get("workspace_id")?,
                 },
                 kind,
-                work: work_of(attempt_key(&row)?, &row)?,
+                work: work_of(attempt_key(&row)?, None, &row)?,
             });
         }
         Ok(owed)

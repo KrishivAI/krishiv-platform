@@ -13,13 +13,15 @@
 # GitHub counts a skipped job as a passed required check (a failed `changes` leaves `security-review` skipped), and `gates-ready` reads the
 # results and refuses that. Checks that need code not written yet (migrations, rls, isolation, audit-coverage, authz-generated,
 # metrics-and-logs, budgets, rules, sqlx-offline, generated, engine-pins, docs site) join this file with the PR that brings that code; the
-# list of who adds which is in the pull request that added them. A pull request runs clippy and the unit tests only; the integration
-# tests run in the merge queue and nightly, except on a release pull request (`TEST_TARGETS` in `rust`).
+# list of who adds which is in the pull request that added them. A pull request runs clippy, the unit tests and the `openapi` test only; the
+# integration tests run in the merge queue and nightly, and on a release pull request (`rust-tests`, in four shards).
 # Essential PR checks: every pull request runs changes, rust, secrets, private-terms, pr-policy, semgrep, osv, machete, openapi, generated and
 # gates-ready; workflow-lint, text-lint and ui (ui.yml, called below) only when their paths changed; security-review only on a release pull
-# request (base `release/*` or the label `release`). rust-docs, the ui e2e (Playwright) and kubernetes (kubernetes.yml: the kind smoke test
-# and the chart install, only when their paths changed) run in the merge queue and nightly only, and on a ready pull request into
-# `release/*`, which has no queue (owner, 2026-12-26). gates-ready requires each of them where it runs.
+# request (base `release/*` or the label `release`). rust-docs and the ui e2e (Playwright) run in the merge queue and nightly only, and on a ready
+# pull request into `release/*`, which has no queue (owner, 2026-12-26). kubernetes (kubernetes.yml: the chart install
+# on kind) runs on a ready pull request that changes the chart or the Kubernetes backend, on a push to main and nightly, never in the queue; osv and
+# semgrep run in the queue only when the group changed what they read (owner, 2026-12-27). gates-ready requires each where it runs.
+# console-on-engine runs, and is required, in the merge queue only.
 # Celesto CI trial (a prepaid credit): the 11 light jobs (changes, machete, text-lint, workflow-lint,
 # semgrep, secrets, osv, pr-policy, openapi, generated, gates-ready) of a trusted run (a pull request from a branch
 # of this repository, a push, the merge queue) go to a Celesto microVM (`celesto-memory`, 2 vCPU, 8 GB; xtask
@@ -90,9 +92,16 @@ jobs:
       e2e: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft != true && startsWith(github.base_ref, 'release/') }}
       # rust-docs runs: where the ui e2e does.
       docs: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft != true && startsWith(github.base_ref, 'release/') }}
-      # The kind smoke test and the chart install run: where the ui e2e does, when a path they depend on changed
-      # (.github/scripts/k8s-paths.sh); nightly always.
+      # The chart install on kind runs: on a ready pull request that changes the chart or the Kubernetes backend
+      # (.github/scripts/k8s-paths.sh), and nightly; not in the merge queue. kubernetes-main.yml runs it on a push to main.
       kubernetes: ${{ steps.filter.outputs.kubernetes }}
+      # osv and semgrep run: always but in the merge queue, where each pull request ran them already; there only when the
+      # group changed a file they read (.github/scripts/queue-paths.sh).
+      osv: ${{ steps.filter.outputs.osv }}
+      semgrep: ${{ steps.filter.outputs.semgrep }}
+      # The integration tests run (`rust-tests`): in the merge queue and nightly, and on a ready release pull request (base
+      # `release/*`, or the label `release`), which has no queue behind it.
+      integration: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft != true && (startsWith(github.base_ref, 'release/') || contains(github.event.pull_request.labels.*.name, 'release')) }}
       # The crates a pull request tests (`cargo xtask changes`, xtask/src/test_scope.rs): the changed crates and
       # every crate that depends on them, space-separated; empty is the whole workspace.
       packages: ${{ steps.filter.outputs.packages }}
@@ -115,33 +124,34 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           EVENT: ${{ github.event_name }}
           QUEUE_BASE: ${{ github.event.merge_group.base_ref }}
-          # `true` on a ready pull request into a release branch, which has no merge queue.
-          RELEASE_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft != true && startsWith(github.base_ref, 'release/') }}
+          READY_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft != true }}
         # A merge-queue run takes every job, as in the engine: a group's `base_sha` is the entry
         # before it in the queue, not main, so a path filter there would skip `rust` for a group whose last PR is
         # docs-only while the PRs under it changed Rust (review of cd8de3b). `pipefail`: a refused or failed `cargo
         # xtask changes` (a build cap, a disk guard) fails the step instead of passing with no outputs through `tee`.
-        # The exceptions are `ui` and `kubernetes`: in the queue they are judged against the merge base with the queue's target branch,
-        # which holds every pull request of the group and of the groups ahead of it (a superset, so batching cannot
-        # hide such a change). Nightly (`workflow_call` from a schedule) runs them always.
+        # The exceptions are `ui`, `osv` and `semgrep`: in the queue they are judged against the merge base with the queue's target
+        # branch, which holds every pull request of the group and of the groups ahead of it (a superset, so batching cannot
+        # hide such a change). Nightly (`workflow_call` from a schedule) runs them always, and `kubernetes`.
         run: |
           set -o pipefail
+          repeat=$(printf 'osv=true\nsemgrep=true')
           if [ "$EVENT" = pull_request ]; then
             base=$(.github/scripts/pr-base.sh "$HEAD_SHA")
             .github/scripts/xtask.sh changes --base "$base" | tee -a "$GITHUB_OUTPUT"
             kubernetes=false
-            if [ "$RELEASE_PR" = true ]; then kubernetes=$(.github/scripts/k8s-paths.sh "$base"); fi
+            if [ "$READY_PR" = true ]; then kubernetes=$(.github/scripts/k8s-paths.sh "$base"); fi
           else
             ui=true
             kubernetes=true
             if [ "$EVENT" = merge_group ]; then
               from=$(git merge-base "origin/${QUEUE_BASE#refs/heads/}" HEAD)
               ui=$(.github/scripts/xtask.sh changes --base "$from" | sed -n 's/^ui=//p')
-              kubernetes=$(.github/scripts/k8s-paths.sh "$from")
+              kubernetes=false
+              repeat=$(.github/scripts/queue-paths.sh "$from")
             fi
             printf 'rust=true\nui=%s\nworkflows=true\ntext=true\npackages=\n' "$ui" | tee -a "$GITHUB_OUTPUT"
           fi
-          echo "kubernetes=$kubernetes" | tee -a "$GITHUB_OUTPUT"
+          printf 'kubernetes=%s\n%s\n' "$kubernetes" "$repeat" | tee -a "$GITHUB_OUTPUT"
 
   rust:
     needs: changes
@@ -159,10 +169,10 @@ jobs:
       SQLX_OFFLINE: "true"
       # The services, the tests and the sqlx check run: everywhere but on a draft pull request.
       RUN_TESTS: ${{ needs.changes.outputs.heavy == 'true' }}
-      # A pull request builds and runs the unit tests only (the tests in a crate's `src/`); the merge queue, which
-      # every change to `main` goes through, and nightly run everything. A release pull request (base `release/*`,
-      # or the label `release`) has no queue behind it, so it keeps the integration tests.
-      TEST_TARGETS: ${{ github.event_name == 'pull_request' && !startsWith(github.base_ref, 'release/') && !contains(github.event.pull_request.labels.*.name, 'release') && '--lib --bins' || '' }}
+      # What the tests of a pull request build: the unit tests (the tests in a crate's `src/`) and `openapi`, which
+      # needs no service and fails when `openapi.json` is stale after the merge with main. Where `integration` is true,
+      # `rust-tests` runs every test and this job none: it makes only the test template, whose roles the sqlx check needs.
+      TEST_TARGETS: ${{ needs.changes.outputs.integration == 'true' && '-p krishiv-platform-testkit --lib' || '--workspace --lib --bins --test openapi' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -184,35 +194,13 @@ jobs:
         # 60-second limit). Made by the run's first test instead, it holds the harness's lock while it migrates and
         # the tests waiting on the lock timed out on a loaded runner before their own work began.
         run: >-
-          cargo nextest run --workspace --all-features --locked $TEST_TARGETS --no-tests=fail
+          cargo nextest run $TEST_TARGETS --all-features --locked --no-tests=fail
           -E 'package(krishiv-platform-testkit) and test(=tests::the_template_of_this_migration_set_is_made)'
-      - name: docker backends' test images
-        # Only the two `docker` test binaries use them, and a pull request does not run those (the `tests` step).
-        # The sandbox image holds the built agent, so its test builds it; only its base image is pulled here.
-        if: github.event_name != 'pull_request' && env.RUN_TESTS == 'true'
-        # Built before the timed run: the first build on a runner pulls the base image, and the engine tests build
-        # under one lock with their 60 seconds running. Afterwards their own build is all cache hits. A stuck build
-        # ends here with its output, not as six silent timeouts.
-        timeout-minutes: 10
-        run: |
-          docker build -t krishiv-test-engine:cm-t13 crates/krishiv-platform-compute-docker/tests/engine
-          docker pull "$(sed -n 's/^FROM //p' crates/krishiv-platform-sandbox-docker/tests/docker/image/Dockerfile)"
-      - name: tests
-        if: env.RUN_TESTS == 'true'
-        # nextest's ci profile fails a test over 60 seconds (.config/nextest.toml). The local backends' tests run in the next
-        # step, with a delegated cgroup for its cgroup form. A pull request runs the unit tests only (`TEST_TARGETS`);
-        # the integration tests run in the merge queue and nightly. A release pull request runs them too, without the
-        # slow database and compute binaries below (the slowest three tenant-isolation and row-security ones among
-        # them). A name there that matches no binary fails the run, so a renamed binary cannot leave the list silently.
+      - name: unit tests
+        if: env.RUN_TESTS == 'true' && needs.changes.outputs.integration != 'true'
+        # nextest's ci profile fails a test over 60 seconds (.config/nextest.toml). A pull request runs the tests in each
+        # crate's `src/` and the `openapi` test (`TEST_TARGETS`); `rust-tests` runs everything where `integration` is true.
         env:
-          PR_FILTER: >-
-            not (binary_id(krishiv-platform-store::tenancy)
-            | binary_id(krishiv-platform-store::catalog_check)
-            | binary_id(krishiv-platform-store::records_denials)
-            | binary_id(krishiv-platform-computes::pass)
-            | binary_id(krishiv-platform-computes::statement_api)
-            | binary_id(krishiv-platform-compute-docker::docker)
-            | binary_id(krishiv-platform-sandbox-docker::docker))
           # The PR/queue split, while `split` is on: a pull request also tests only the crates `changes` scoped
           # (the changed crates and their dependents, or the whole workspace for a path outside every crate); the
           # merge queue and nightly test everything.
@@ -220,34 +208,14 @@ jobs:
           SPLIT: ${{ needs.changes.outputs.split }}
         run: |
           filter='all()'
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            # The list names integration-test binaries, which a unit-test run does not build.
-            [ -n "$TEST_TARGETS" ] || filter="$PR_FILTER"
-            if [ "$SPLIT" = true ] && [ -n "$PACKAGES" ]; then
-              read -ra pkgs <<<"$PACKAGES"
-              scope=$(printf 'package(%s) | ' "${pkgs[@]}")
-              filter="($filter) and (${scope% | })"
-            fi
-          fi
-          if [ -z "$TEST_TARGETS" ]; then
-            filter="($filter) and not (binary_id(krishiv-platform-computes::local) or binary_id(krishiv-platform-sandbox-local::sandbox))"
+          if [ "$SPLIT" = true ] && [ -n "$PACKAGES" ]; then
+            read -ra pkgs <<<"$PACKAGES"
+            scope=$(printf 'package(%s) | ' "${pkgs[@]}")
+            filter="(${scope% | })"
           fi
           echo "test filter: $filter $TEST_TARGETS"
           read -ra targets <<<"$TEST_TARGETS"
-          cargo nextest run --workspace --all-features --locked "${targets[@]}" --profile ci --no-tests=pass -E "$filter"
-      - name: cgroup-form tests
-        # The local backends' tests (computes and sandboxes) in a transient user service with Delegate=yes, so the
-        # cgroup form (the processes platformd signals) is tested; under CI a missing subtree fails them. A pull
-        # request whose test scope leaves out both crates skips them (the split above).
-        if: >-
-          env.RUN_TESTS == 'true' && env.TEST_TARGETS == '' &&
-          (needs.changes.outputs.split != 'true' || needs.changes.outputs.packages == '' ||
-          contains(format(' {0} ', needs.changes.outputs.packages), ' krishiv-platform-computes ') ||
-          contains(format(' {0} ', needs.changes.outputs.packages), ' krishiv-platform-sandbox-local '))
-        run: >-
-          .github/scripts/with-test-cgroup.sh
-          cargo nextest run --workspace --all-features --locked --profile ci --no-tests=fail
-          -E 'binary_id(krishiv-platform-computes::local) or binary_id(krishiv-platform-sandbox-local::sandbox)'
+          cargo nextest run "${targets[@]}" --all-features --locked --profile ci --no-tests=pass -E "$filter"
       - name: sqlx offline data is current
         if: env.RUN_TESTS == 'true'
         # A database of its own, migrated by plain sqlx as the migration owner (the roles exist: the tests made
@@ -263,6 +231,120 @@ jobs:
           url="postgres://krishiv_platform_owner:krishiv-platform-test@127.0.0.1:${PG_PORT}/krishiv_sqlx_check"
           DATABASE_URL="$url" sqlx migrate run --source crates/krishiv-platform-store/migrations
           DATABASE_URL="$url" cargo sqlx prepare --workspace --check -- --all-targets --all-features --locked
+      - name: remove the Postgres container and its image
+        if: always()
+        run: |
+          if [ -n "${PG_CONTAINER:-}" ]; then docker rm -f "$PG_CONTAINER" >/dev/null 2>&1 || true; fi
+          if [ -n "${PG_IMAGE:-}" ]; then docker image rm "$PG_IMAGE" >/dev/null 2>&1 || true; fi
+      - name: remove the MinIO container
+        if: always()
+        run: if [ -n "${MINIO_CONTAINER:-}" ]; then docker rm -f "$MINIO_CONTAINER" >/dev/null 2>&1 || true; fi
+      - name: remove the Keycloak container
+        if: always()
+        run: if [ -n "${KEYCLOAK_CONTAINER:-}" ]; then docker rm -f "$KEYCLOAK_CONTAINER" >/dev/null 2>&1 || true; fi
+
+  rust-tests:
+    # Every test, integration tests included, in four shards, where `integration` is true: the merge queue, nightly and a
+    # release pull request. In one job they took 38 minutes (2026-12-27). Each shard builds the test binaries itself (about
+    # 10 minutes, as long as passing an archive of them on would take) and has its own Postgres, MinIO and Keycloak.
+    needs: changes
+    if: needs.changes.outputs.rust == 'true' && needs.changes.outputs.integration == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 45
+    strategy:
+      # Every shard's failures in one run.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    env:
+      RUSTFLAGS: -D warnings
+      SQLX_OFFLINE: "true"
+      # No debug information: less to compile and link; a panic still names its file and line.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          tools: nextest
+      - name: Postgres, MinIO and Keycloak for the database, storage and sign-in tests (TN0-1, PF0-8, ST-T3, ID1-4)
+        uses: ./.github/actions/test-services
+      - name: test template
+        # As in `rust`; over the whole workspace, so this step also builds every test binary, outside the timed run.
+        run: >-
+          cargo nextest run --workspace --all-features --locked --no-tests=fail
+          -E 'package(krishiv-platform-testkit) and test(=tests::the_template_of_this_migration_set_is_made)'
+      - name: docker backends' test images
+        # Only the two `docker` test binaries use them, and a pull request does not run those (the `tests` step).
+        # The sandbox image holds the built agent, so its test builds it; only its base image is pulled here.
+        if: github.event_name != 'pull_request'
+        # Built before the timed run: the first build on a runner pulls the base image, and the engine tests build
+        # under one lock with their 60 seconds running. Afterwards their own build is all cache hits. A stuck build
+        # ends here with its output, not as six silent timeouts.
+        timeout-minutes: 10
+        run: |
+          docker build -t krishiv-test-engine:cm-t13 crates/krishiv-platform-compute-docker/tests/engine
+          docker pull "$(sed -n 's/^FROM //p' crates/krishiv-platform-sandbox-docker/tests/docker/image/Dockerfile)"
+      - name: tests
+        id: tests
+        # nextest's ci profile fails a test over 60 seconds (.config/nextest.toml). The local backends' tests run in the next
+        # step, with a delegated cgroup for its cgroup form. A release pull request leaves out the slow database and
+        # compute binaries below (the slowest three tenant-isolation and row-security ones among them). A name there that
+        # matches no binary fails the run, so a renamed binary cannot leave the list silently.
+        env:
+          PR_FILTER: >-
+            not (binary_id(krishiv-platform-store::tenancy)
+            | binary_id(krishiv-platform-store::catalog_check)
+            | binary_id(krishiv-platform-store::records_denials)
+            | binary_id(krishiv-platform-computes::pass)
+            | binary_id(krishiv-platform-computes::statement_api)
+            | binary_id(krishiv-platform-compute-docker::docker)
+            | binary_id(krishiv-platform-sandbox-docker::docker))
+          # As in the `unit tests` step of `rust`.
+          PACKAGES: ${{ needs.changes.outputs.packages }}
+          SPLIT: ${{ needs.changes.outputs.split }}
+          PARTITION: slice:${{ matrix.shard }}/${{ strategy.job-total }}
+        run: |
+          filter='all()'
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            filter="$PR_FILTER"
+            if [ "$SPLIT" = true ] && [ -n "$PACKAGES" ]; then
+              read -ra pkgs <<<"$PACKAGES"
+              scope=$(printf 'package(%s) | ' "${pkgs[@]}")
+              filter="($filter) and (${scope% | })"
+            fi
+          fi
+          filter="($filter) and not (binary_id(krishiv-platform-computes::local) or binary_id(krishiv-platform-sandbox-local::sandbox))"
+          echo "test filter: $filter, partition $PARTITION"
+          cargo nextest run --workspace --all-features --locked --profile ci --no-tests=pass --partition "$PARTITION" -E "$filter"
+      - name: which pull request regenerates openapi.json
+        if: failure() && steps.tests.outcome == 'failure' && github.event_name == 'merge_group'
+        # Each pull request can be current with main and the group still stale: the test names the operations and schemas
+        # that differ, and this names the group's pull requests that touched the documents.
+        env:
+          QUEUE_BASE: ${{ github.event.merge_group.base_ref }}
+        run: |
+          from=$(git merge-base "origin/${QUEUE_BASE#refs/heads/}" HEAD)
+          echo "If openapi_json_is_current or the_internal_document_is_current failed above, one of these must merge main,"
+          echo "regenerate and push (.github/scripts/sync-main.sh does it): the last one listed in the first group that fails."
+          git log --first-parent --format='%h %s' "$from..HEAD" -- openapi.json openapi.internal.json
+      - name: cgroup-form tests
+        # The local backends' tests (computes and sandboxes) in a transient user service with Delegate=yes, so the
+        # cgroup form (the processes platformd signals) is tested; under CI a missing subtree fails them. A pull
+        # request whose test scope leaves out both crates skips them (the split above). One shard runs them all.
+        if: >-
+          matrix.shard == 1 &&
+          (needs.changes.outputs.split != 'true' || needs.changes.outputs.packages == '' ||
+          contains(format(' {0} ', needs.changes.outputs.packages), ' krishiv-platform-computes ') ||
+          contains(format(' {0} ', needs.changes.outputs.packages), ' krishiv-platform-sandbox-local '))
+        run: >-
+          .github/scripts/with-test-cgroup.sh
+          cargo nextest run --workspace --all-features --locked --profile ci --no-tests=fail
+          -E 'binary_id(krishiv-platform-computes::local) or binary_id(krishiv-platform-sandbox-local::sandbox)'
       - name: remove the Postgres container and its image
         if: always()
         run: |
@@ -454,7 +536,7 @@ jobs:
           node-version-file: ui/.node-version
       - name: markdownlint
         # renovate: datasource=npm depName=markdownlint-cli2
-        run: npx --yes markdownlint-cli2@0.24.2
+        run: npx --yes markdownlint-cli2@0.25.0
 
   workflow-lint:
     needs: changes
@@ -480,8 +562,8 @@ jobs:
 
   semgrep:
     needs: changes
-    # Every pull request (essential PR checks), and the queue.
-    if: needs.changes.outputs.heavy == 'true'
+    # Every pull request (essential PR checks) and nightly; the queue when the group changed a file it reads.
+    if: needs.changes.outputs.heavy == 'true' && needs.changes.outputs.semgrep == 'true'
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.KRISHIV_CELESTO != 'off' && contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) && 'celesto-memory' || 'ubuntu-latest' }}
     permissions:
       contents: read
@@ -504,7 +586,7 @@ jobs:
           # --python 3.13: the runner's default can be a free-threaded 3.14t, where semgrep's ruamel-yaml-clib
           # does not build.
           # renovate: datasource=pypi depName=semgrep
-          uvx --python 3.13 semgrep@1.189.0 scan --metrics=off --error --disable-version-check \
+          uvx --python 3.13 semgrep@1.190.0 scan --metrics=off --error --disable-version-check \
             $(for d in */; do printf -- '--config %s ' "${d%/}"; done) \
             --exclude target --exclude node_modules --exclude '*.gen.ts' "$GITHUB_WORKSPACE"
 
@@ -546,7 +628,7 @@ jobs:
       - name: Harden the runner (audit egress)
         # Only on a GitHub-hosted runner (a fork's PR); vps2 has no harden-runner agent.
         if: runner.environment == 'github-hosted'
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -627,7 +709,7 @@ jobs:
     steps:
       - name: Harden the runner (audit egress)
         if: runner.environment == 'github-hosted'
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -659,11 +741,11 @@ jobs:
 
   osv:
     needs: changes
-    # osv-scanner on a PR that changes a lock file; the merge queue and nightly scan every lock file
-    # (PR/queue split), as does the weekly run in security.yml. A new advisory for a dependency already on main then
-    # fails every merge group: the platform lead clears it (a fix, or an ignore with its reason and date in
+    # osv-scanner on a PR that changes a lock file; nightly scans every lock file, as do the weekly run in security.yml
+    # and a merge group that changed one or osv-scanner.toml. A new advisory for a dependency already on main then
+    # fails nightly, and those groups: the platform lead clears it (a fix, or an ignore with its reason and date in
     # osv-scanner.toml), as for any red run. Not on a draft (`heavy`).
-    if: needs.changes.outputs.heavy == 'true'
+    if: needs.changes.outputs.heavy == 'true' && needs.changes.outputs.osv == 'true'
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.KRISHIV_CELESTO != 'off' && contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) && 'celesto-memory' || 'ubuntu-latest' }}
     permissions:
       contents: read
@@ -754,6 +836,55 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: .github/scripts/xtask.sh migrations --base "$BASE_SHA"
+
+  # The built console on a real platformd and the pinned engine: setup link, passkey, sign-in, a query. The browser
+  # tests of ui.yml answer the console's calls with stubs, so only this job sees the two disagree. In the queue only:
+  # it builds platformd and the console, and takes the engine's signed image.
+  console-on-engine:
+    if: github.event_name == 'merge_group'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: never
+      SQLX_OFFLINE: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          tools: nextest
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: ui/package.json
+          dest: ${{ runner.temp }}/setup-pnpm
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: ui/.node-version
+      - name: Postgres
+        uses: ./.github/actions/test-services
+      - name: The pinned engine (signature checked)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/pinned-engine.sh
+      - name: Build the console
+        working-directory: ui/apps/console
+        run: pnpm install --frozen-lockfile && pnpm build
+      - name: A new install answers a query in the browser
+        run: >-
+          cargo nextest run -p platformd --all-features --locked --run-ignored only --no-tests=fail --no-capture
+          -E 'test(=a_new_install_answers_a_query_in_the_browser)'
+      - name: Keep what the browser saw
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: console-on-engine
+          path: ui/apps/console/test-results/engine
+          if-no-files-found: ignore
+          retention-days: 7
 
   security-review:
     needs: changes
@@ -866,7 +997,8 @@ jobs:
       contents: read
 
   kubernetes:
-    # The kind smoke test and the chart install (kubernetes.yml), in the merge queue when their paths changed and nightly.
+    # The chart install on kind (kubernetes.yml), on a ready pull request that changes the chart or the Kubernetes
+    # backend, and nightly. Not in the merge queue: kubernetes-main.yml runs it on a push to main.
     needs: changes
     if: needs.changes.outputs.kubernetes == 'true'
     uses: ./.github/workflows/kubernetes.yml
@@ -874,7 +1006,7 @@ jobs:
       contents: read
 
   gates-ready:
-    needs: [changes, rust, rust-docs, openapi, generated, machete, text-lint, workflow-lint, semgrep, secrets, private-terms, public-scrub, osv, pr-policy-result, migrations-queue, security-review, ui, kubernetes]
+    needs: [changes, rust, rust-tests, rust-docs, openapi, generated, machete, text-lint, workflow-lint, semgrep, secrets, private-terms, public-scrub, osv, pr-policy-result, migrations-queue, console-on-engine, security-review, ui, kubernetes]
     if: ${{ !cancelled() }}
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.KRISHIV_CELESTO != 'off' && contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) && 'celesto-memory' || 'ubuntu-latest' }}
     permissions: {}
@@ -895,13 +1027,14 @@ jobs:
         # judged each PR's own head before it could enter the queue. That does not hold for a check against the base, so
         # `migrations-queue` repeats the migration rules in the queue, nor for a title, body or label edited since, so
         # `pr-policy-result` reads each PR's verdict again there. The full
-        # forms of `rust`, `private-terms` and `osv` must pass in the queue instead. rust-docs (when `rust` ran)
-        # must pass wherever `docs` is true, the ui e2e (when `ui` ran) wherever `e2e` is true, and `kubernetes` when
-        # its paths changed: in the queue, nightly and on a ready pull request into `release/*`.
+        # forms of `rust` and `private-terms` must pass in the queue instead. rust-docs and rust-tests (when `rust` ran)
+        # must pass wherever `docs` and `integration` are true, the ui e2e (when `ui` ran) wherever `e2e` is true, and
+        # `kubernetes`, `osv` and `semgrep` wherever their outputs are: a skip of those in the queue is accepted only
+        # when `changes` said so.
         run: |
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           [ "$(echo "$NEEDS" | jq -r '.changes.result')" = success ] || { echo "::error::changes did not pass"; exit 1; }
-          for out in rust ui heavy e2e docs kubernetes workflows text; do
+          for out in rust ui heavy e2e docs integration kubernetes osv semgrep workflows text; do
             case "$(echo "$NEEDS" | jq -r --arg o "$out" '.changes.outputs[$o] // empty')" in
               true | false) ;;
               *) echo "::error::changes passed without a $out= output"; exit 1 ;;
@@ -927,15 +1060,19 @@ jobs:
             [ "$RELEASE_PR" = true ] && jobs="$jobs security-review"
           else
             # The jobs a pull request leaves to the queue must run there.
-            jobs="rust openapi generated semgrep private-terms osv machete"
+            jobs="rust openapi generated private-terms machete"
             [ "$EVENT" = merge_group ] && jobs="$jobs migrations-queue pr-policy-result"
+            [ "$EVENT" = merge_group ] && jobs="$jobs console-on-engine"
           fi
           docs=$(echo "$NEEDS" | jq -r '.changes.outputs.docs')
           if [ "$docs" = true ]; then
             [ "$rust" = true ] && jobs="$jobs rust-docs"
           fi
+          if [ "$(echo "$NEEDS" | jq -r '.changes.outputs.integration')" = true ]; then
+            [ "$rust" = true ] && jobs="$jobs rust-tests"
+          fi
           # Path-scoped jobs run when their paths changed (always outside a pull request).
-          for pair in workflows:workflow-lint text:text-lint ui:ui kubernetes:kubernetes; do
+          for pair in workflows:workflow-lint text:text-lint ui:ui kubernetes:kubernetes osv:osv semgrep:semgrep; do
             [ "$(echo "$NEEDS" | jq -r --arg o "${pair%%:*}" '.changes.outputs[$o]')" = true ] && jobs="$jobs ${pair#*:}"
           done
           for job in $jobs; do

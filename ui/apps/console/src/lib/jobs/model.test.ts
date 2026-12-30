@@ -57,10 +57,17 @@ describe("run states", () => {
 
 describe("the list", () => {
   it("keeps the failing filter in the address", () => {
-    expect(parseJobFilters(new URLSearchParams("failing=1"))).toEqual({ failing: true });
-    expect(parseJobFilters(new URLSearchParams(""))).toEqual({ failing: false });
-    expect(jobFilterSearch({ failing: true })).toBe("?failing=1");
-    expect(jobFilterSearch({ failing: false })).toBe("");
+    expect(parseJobFilters(new URLSearchParams("failing=1"))).toEqual({ q: "", failing: true, compute: "" });
+    expect(parseJobFilters(new URLSearchParams(""))).toEqual({ q: "", failing: false, compute: "" });
+    expect(jobFilterSearch({ q: "", failing: true, compute: "" })).toBe("?failing=1");
+    expect(jobFilterSearch({ q: " ", failing: false, compute: "" })).toBe("");
+    expect(parseJobFilters(new URLSearchParams("q= daily "))).toEqual({ q: "daily", failing: false, compute: "" });
+    expect(jobFilterSearch({ q: "daily load", failing: true, compute: "" })).toBe("?q=daily+load&failing=1");
+  });
+  it("keeps the compute filter in the address", () => {
+    const f = { q: "", failing: false, compute: "shared:analytics" };
+    expect(jobFilterSearch(f)).toBe("?compute=shared%3Aanalytics");
+    expect(parseJobFilters(new URLSearchParams(jobFilterSearch(f)))).toEqual(f);
   });
   it("names a principal by its name, else its id", () => {
     expect(principalText({ kind: "person", id: "usr_1", name: "Asha" })).toBe("Asha");
@@ -164,6 +171,7 @@ describe("a run's attempts", () => {
   });
   it("says why a run waits, and shows a newer reason as sent", () => {
     expect(waitReasonText("overlap")).toBe("the previous run");
+    expect(waitReasonText("dataset_held")).toBe("another run that refreshes the same view or table");
     expect(waitReasonText("new_reason")).toBe("new_reason");
   });
   it("shows first the earliest task whose last attempt failed, never an upstream-failed one", () => {
@@ -179,5 +187,12 @@ describe("a run's attempts", () => {
     // A repair pass that succeeded hides the failures of the pass before it.
     expect(firstFailure([attempt("x", 1, "failed"), attempt("x", 1, "succeeded", { repair_pass: 1 })])).toBeUndefined();
     expect(firstFailure([])).toBeUndefined();
+  });
+  it("shows no failure of an older pass when the run's own pass is asked for", () => {
+    const before = [attempt("x", 1, "failed")];
+    expect(firstFailure(before, 0)).toMatchObject({ task_key: "x" });
+    // The run ended in pass 1, and its attempts were read before that pass began.
+    expect(firstFailure(before, 1)).toBeUndefined();
+    expect(firstFailure([], 1)).toBeUndefined();
   });
 });

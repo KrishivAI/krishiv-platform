@@ -56,15 +56,25 @@ export function runStateView(text: string): { state: RunState; word: string; ton
   }
 }
 
-/** The list's filters, in the address (U4): `failing=1`. */
-export type JobFilters = { failing: boolean };
+/** The list's filters, in the address (U4): `q=` the start of a name, `failing=1`, `compute=` as a definition
+ *  names it (`auto`, `shared:<name>`, `job:<size>`; "" for any). */
+export type JobFilters = { q: string; failing: boolean; compute: string };
 
 export function parseJobFilters(params: Pick<URLSearchParams, "get">): JobFilters {
-  return { failing: params.get("failing") === "1" };
+  return {
+    q: (params.get("q") ?? "").trim(),
+    failing: params.get("failing") === "1",
+    compute: params.get("compute") ?? "",
+  };
 }
 
 export function jobFilterSearch(f: JobFilters): string {
-  return f.failing ? "?failing=1" : "";
+  const out = new URLSearchParams();
+  if (f.q.trim()) out.set("q", f.q.trim());
+  if (f.failing) out.set("failing", "1");
+  if (f.compute) out.set("compute", f.compute);
+  const text = out.toString();
+  return text ? `?${text}` : "";
 }
 
 /** A job's runs for the strip: at most 10, newest first, as the server sends them. */
@@ -199,18 +209,20 @@ export function waitReasonText(reason: string): string {
     upstream: m.waitUpstream,
     approval: m.waitApproval,
     compute_unreachable: m.waitComputeUnreachable,
+    dataset_held: m.waitDatasetHeld,
   };
   return words[reason]?.() ?? reason;
 }
 
 /**
- * The failure to show first ("failure first"): in the run's newest repair pass, the last
+ * The failure to show first ("failure first"): in the given repair pass, else the newest that has attempts, the last
  * attempt of the first task whose last attempt failed, timed out or was lost. An upstream-failed task is a
  * consequence, never the cause.
  */
-export function firstFailure(attempts: readonly Attempt[]): Attempt | undefined {
-  if (attempts.length === 0) return undefined;
-  const pass = Math.max(...attempts.map((a) => a.repair_pass));
+export function firstFailure(
+  attempts: readonly Attempt[],
+  pass = Math.max(...attempts.map((a) => a.repair_pass)),
+): Attempt | undefined {
   const last = new Map<string, Attempt>();
   for (const a of attempts) {
     if (a.repair_pass !== pass) continue;

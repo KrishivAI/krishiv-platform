@@ -295,6 +295,8 @@ ids! {
     ContextItemId => "ctx", "context item";
     /// A connection to an external system.
     ConnectionId => "con", "connection";
+    /// A replication slot of a connection, recorded so that it can be watched.
+    CdcSlotId => "slot", "replication slot";
     /// A storage credential: the cloud identity that reaches a customer's storage.
     StorageCredentialId => "scr", "storage credential";
     /// An external location: a folder of a customer's storage.
@@ -313,6 +315,8 @@ ids! {
     PipelineId => "pl", "pipeline";
     /// One kept version of a pipeline.
     PipelineVersionId => "plv", "pipeline version";
+    /// A run of a pipeline.
+    PipelineUpdateId => "plu", "pipeline run";
     /// A catalog.
     CatalogId => "cat", "catalog";
     /// A table.
@@ -327,6 +331,8 @@ ids! {
     WebhookId => "whk", "webhook";
     /// A statement of the temporary statement routes (the prefix is ours, HQ1-1).
     StatementId => "stmt", "statement";
+    /// A shared query result (the prefix is ours).
+    ResultShareId => "rsh", "result share";
     /// A compute (the prefix is ours, CM-T11).
     ComputeId => "cmp", "compute";
     /// A budget of a workspace (CO-1; the prefix is ours).
@@ -361,10 +367,20 @@ ids! {
     TagAssignmentId => "tga", "tag assignment";
     /// A compute policy of a workspace. The prefix is ours.
     ComputePolicyId => "cpl", "compute policy";
+    /// A token a registered compute reports its queries with. The prefix is ours.
+    ReportTokenId => "crt", "report token";
     /// A backfill of a job.
     BackfillId => "bf", "backfill";
     /// A mask or row filter of a governed tag (ID2-4; the prefix is ours).
     TagPolicyId => "tgp", "tag policy";
+    /// A person's copy of a Git repository.
+    GitCopyId => "gcp", "git copy";
+    /// One operation on a Git copy.
+    GitOperationId => "gop", "git operation";
+    /// A person's request for verbs on an object. The prefix is ours.
+    AccessRequestId => "arq", "access request";
+    /// A notice to a person. The prefix is ours.
+    NoticeId => "ntc", "notice";
 }
 
 #[cfg(test)]

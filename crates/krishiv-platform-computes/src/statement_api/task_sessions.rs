@@ -44,10 +44,15 @@ use super::definite::wrote_nothing;
 use super::session_mode::{
     ENGINE_NOT_READ_ONLY, ENGINE_NOT_READ_ONLY_MESSAGE, NOT_BY_NAME, groups,
 };
+use super::task_output::Collector;
 use super::{RunDecision, StatementAccess};
 use crate::claims::ComputeKey;
 use crate::member::{MemberState, StateReason};
 use crate::statements::serving_member;
+
+mod graph;
+
+pub use graph::{GraphAnswer, GraphText};
 
 /// The class of a query whose compute ended while it ran.
 pub const TASK_COMPUTE_GONE: &str = "KRISHIV_JOB_COMPUTE_GONE";
@@ -159,6 +164,8 @@ fn ids<'a>(
         // An attempt has no signed assertion: on a member that asks for one, its catalog calls are refused.
         assertion: None,
         observed,
+        // A job runs without a request that waits for it.
+        traceparent: None,
     }
 }
 
@@ -298,7 +305,13 @@ impl ConnectSessions {
 
     /// The operation to its end: `next` first, then attached again after its last response as often as needed. The
     /// caller bounds it by dropping it.
-    async fn to_end(&self, call: &Call<'_>, operation_id: &str, mut next: Next) -> Ended {
+    async fn to_end(
+        &self,
+        call: &Call<'_>,
+        operation_id: &str,
+        mut next: Next,
+        mut kept: Option<&mut Collector>,
+    ) -> Ended {
         let ids = call.ids(operation_id);
         let (mut last, mut query): (Option<String>, bool) = (None, false);
         loop {
@@ -343,6 +356,10 @@ impl ConnectSessions {
                     match stream.message().await {
                         Ok(Some(response)) => {
                             query |= is_query(&response);
+                            if let Some(kept) = kept.as_deref_mut() {
+                                kept.take(response.schema.as_ref(), response.arrow_batch)
+                                    .await;
+                            }
                             if response.result_complete.is_some() {
                                 return Ended::Complete { query };
                             }
@@ -419,8 +436,12 @@ impl ConnectSessions {
         } else {
             Next::Command
         };
-        match self.to_end(&call, statement.query_id, first).await {
-            Ended::Complete { query: false } => EngineAnswer::Done,
+        match self.to_end(&call, statement.query_id, first, None).await {
+            // A command's rows are not read, as for a statement of the statement API: it keeps no columns.
+            Ended::Complete { query: false } => match statement.capture {
+                Some(_) => EngineAnswer::Captured(Box::default()),
+                None => EngineAnswer::Done,
+            },
             Ended::Complete { query: true } => self.query(&call, statement).await,
             Ended::NotSent(refused) => Self::not_sent(refused),
             Ended::Engine(_, e) if session_unknown(&e) => EngineAnswer::SessionNotOpen,
@@ -451,8 +472,11 @@ impl ConnectSessions {
             Next::Query
         };
         let (class, message) = loop {
-            match self.to_end(call, &operation, next).await {
-                Ended::Complete { .. } => return EngineAnswer::Done,
+            let mut kept = statement.capture.map(Collector::new);
+            match self.to_end(call, &operation, next, kept.as_mut()).await {
+                Ended::Complete { .. } => {
+                    return kept.map_or(EngineAnswer::Done, Collector::answer);
+                }
                 // It never reached the engine. Sending it again is safe: it writes nothing.
                 Ended::Engine(_, e) if e.is("INVALID_HANDLE.OPERATION_NOT_FOUND") => {
                     sleep(AGAIN).await;

@@ -3,7 +3,7 @@
 [project]
 name = "krishiv-kernel-bridge"
 version = "0.0.0"
-description = "The kernel bridge of the Krishiv platform's kernel image."
+description = "The kernel bridge of the Krishiv Data Platform's kernel image."
 requires-python = ">=3.13,<3.14"
 # Its own environment, run with `python3 -I`: nothing here is visible to the person's kernel.
 # jupyter_client stays below 8.10, which adds typing_extensions (PSF-2.0, not on the licence list).

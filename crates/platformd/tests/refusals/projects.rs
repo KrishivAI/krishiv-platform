@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 //! Projects, their bundles and deployments.
 
-use krishiv_platform_types::{PlatformId as _, ProjectDeploymentId};
+use krishiv_platform_types::{PlatformId as _, ProjectDeploymentId, ProjectPlanId};
 use serde_json::{Value, json};
 
 use crate::{Area, TestResult, World};
@@ -16,6 +16,8 @@ pub(crate) const AREA: Area = Area {
 
 /// See [`Area::answers`].
 const ANSWERS: &[(&str, [u16; 4])] = &[
+    ("cancel_project_deployment", [404, 404, 404, 409]),
+    ("create_project_deployment", [404, 404, 404, 409]),
     ("get_project_deployment", [404, 404, 404, 200]),
     ("get_project_deployment_bundle", [404, 404, 404, 200]),
     ("get_project_target", [404, 404, 404, 200]),
@@ -82,6 +84,10 @@ fn body(_: &World, operation: &str) -> Option<Value> {
         "plan_project_deployment" => json!({
             "bundle": format!("sha256:{}", "11".repeat(32)), "params": {}, "resources": [],
         }),
+        // A plan that is not there: the right is checked before it is looked for.
+        "create_project_deployment" => {
+            json!({"plan": ProjectPlanId::from_uuid(Default::default()).to_string()})
+        }
         _ => return None,
     })
 }

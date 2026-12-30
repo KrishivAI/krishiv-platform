@@ -4,6 +4,7 @@
 import { api, body, ifMatch } from "#lib/api/client.ts";
 import type { TagAssignment, TagAssignmentBody, Target } from "./assign.ts";
 import type { NewTag, Tag, TagPatch } from "./model.ts";
+import type { NewTagPolicy, TagPolicy } from "./policies.ts";
 
 const PAGE = 100;
 
@@ -88,4 +89,27 @@ export async function unassignTag(ws: string, tag: string, on: Target, column?: 
   await api.DELETE("/api/v1/w/{ws}/objects/{type}/{id}/tags/{tag}", {
     params: { path: place(ws, tag, on), query: { column } },
   });
+}
+
+/** Under `policy`, the subject of the `policy.*` topics the section watches. */
+export const policiesKey = (ws: string, tag: string) => ["w", ws, "policy", tag] as const;
+
+export const policiesQuery = (ws: string, tag: string) => ({
+  queryKey: policiesKey(ws, tag),
+  initialPageParam: undefined as string | undefined,
+  getNextPageParam: (last: { next_page_token?: string }) => last.next_page_token,
+  queryFn: async ({ pageParam }: { pageParam: string | undefined }) =>
+    body(
+      await api.GET("/api/v1/w/{ws}/tags/{tag}/policies", {
+        params: { path: { ws, tag }, query: { page_size: PAGE, page_token: pageParam } },
+      }),
+    ),
+});
+
+export async function createPolicy(ws: string, tag: string, policy: NewTagPolicy): Promise<TagPolicy> {
+  return body(await api.POST("/api/v1/w/{ws}/tags/{tag}/policies", { params: { path: { ws, tag } }, body: policy }));
+}
+
+export async function deletePolicy(ws: string, tag: string, id: string): Promise<void> {
+  await api.DELETE("/api/v1/w/{ws}/tags/{tag}/policies/{id}", { params: { path: { ws, tag, id } } });
 }

@@ -4,7 +4,7 @@
 // reads: one when the page opens, one for each press, and none from anything else.
 import { expect, test, type Page } from "@playwright/test";
 import { AUDIT_FIRST, AUDIT_SECOND, PRIYA } from "./stubs-audit";
-import { AUDIT_OVERRIDES, NOW, stubApi, type Overrides } from "./stubs";
+import { AUDIT_OVERRIDES, CAPABILITIES, NOW, stubApi, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 const LENA = "usr_01jde6x3rgf8xsrbaebxn7q35b";
@@ -133,6 +133,25 @@ test("Show more asks for the next page of the same search", async ({ page }) => 
   expect(second).toEqual({ ...first, page_token: "more" });
 });
 
+test("a person's name leads to their access, in the table and in a record", async ({ page }) => {
+  await open(page);
+  const href = `/w/acme/access/${PRIYA.id}`;
+  const denied = rows(page).filter({ hasText: "table.read" });
+  await expect(denied.getByRole("link", { name: "Priya Shah" })).toHaveAttribute("href", href);
+  await denied.getByRole("link", { name: /^Open the record table\.read/ }).click();
+  const dialog = page.getByRole("dialog", { name: "table.read" });
+  await expect(dialog.getByRole("link", { name: "Priya Shah" })).toHaveAttribute("href", href);
+});
+
+test("without the Access page a person's name is no link", async ({ page }) => {
+  const pages = [...CAPABILITIES.pages.filter((p) => p !== "access"), "audit"];
+  const { stubs } = await open(page, "", { [`GET ${WS}/me/capabilities`]: { json: { ...CAPABILITIES, pages } } });
+  await stubs.idle();
+  const denied = rows(page).filter({ hasText: "table.read" });
+  await expect(denied).toContainText("Priya Shah");
+  await expect(denied.getByRole("link", { name: "Priya Shah" })).toHaveCount(0);
+});
+
 test("one record: its facts, how it was decided, and its object's history", async ({ page }) => {
   const { stubs, reads } = await open(page);
   await table(page)
@@ -226,6 +245,17 @@ test("a record that is not there leaves the list as it is and says so", async ({
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
+test("a role set on a team names the team, in the list and in the record", async ({ page }) => {
+  const team = "team_01jde6x3rgf8xsrbaebxn7q36c";
+  const entry = { ...AUDIT_FIRST[0]!, action: "role_binding.set", object: { kind: "principal", id: team } };
+  await open(page, "", { [`GET ${WS}/audit`]: { json: { items: [entry] } } });
+  const row = rows(page).filter({ hasText: "role_binding.set" });
+  await expect(row).toContainText("analytics");
+  await expect(row).not.toContainText(team);
+  await row.getByRole("link", { name: /^Open the record role_binding\.set/ }).click();
+  await expect(page.getByRole("dialog", { name: "role_binding.set" })).toContainText(`principal · analytics · ${team}`);
+});
+
 test("what the page is about is said on a press", async ({ page }) => {
   await open(page);
   const help = page.getByText("Reading another person's records is itself recorded.");
@@ -240,6 +270,10 @@ test("on a phone each record is a short row, and nothing scrolls sideways", asyn
   await expect(rows(page).nth(1)).toBeVisible();
   const box = (await rows(page).nth(1).boundingBox())!;
   expect(box.height).toBeLessThanOrEqual(80);
+  // The row names the person as text; the opened record has the link.
+  const denied = rows(page).filter({ hasText: "table.read" });
+  await expect(denied).toContainText("Priya Shah");
+  await expect(denied.getByRole("link", { name: "Priya Shah" })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
 });
 

@@ -3,7 +3,8 @@
 //! An in-process Spark Connect server over the same messages, for tests (feature `fake`; never in a product
 //! build). The SQL text picks the behaviour: `SELEX 1` (and schema `refused`) is refused (`PARSE_SYNTAX_ERROR`,
 //! position 0..4 by `FetchErrorDetails`, after one in a view's text), `NO INFO` answers a status without `ErrorInfo`, `RUNNING` stays running until
-//! interrupted, `FAIL LATER` is accepted and fails (a reattach ends with `DIVIDE_BY_ZERO`), `CUT` cuts its first
+//! interrupted, `FAIL LATER` is accepted and fails (a reattach ends with `DIVIDE_BY_ZERO`), `CANCELLED LATE` the same
+//! with `OPERATION_CANCELED` (a cancel that met the statement's end), `CUT` cuts its first
 //! stream after one response, `SLOW` answers its first response after [`SLOW`] (and is cancelled when the call is
 //! dropped before it), `READ PATH` (and the catalog or schema `readonly`) is refused as a read-only session refuses, ``USE `lake`.`sales` `` as of a
 //! declared catalog (and ``USE SCHEMA `unsupported` `` the same), `LONG ERROR` is refused without `errorClass`, `BIG` sends a 5 MiB batch; anything else succeeds with two batches and `result_complete`. A repeat of a held
@@ -15,6 +16,8 @@
 //! the running operations. `ListSessions` and `KillSession` read and change [`State::admin_sessions`], two sessions
 //! a page. `ListResourceGroups` answers [`State::resource_groups`], two a page too, and refuses a page token it did
 //! not give.
+
+pub mod flight;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::convert::Infallible;
@@ -28,15 +31,16 @@ use std::time::{Duration, Instant};
 use crate::client::{ACT_AS_GROUPS, ACT_AS_TOKEN, ACT_AS_USER, APPLIED, NO_PATHS, READ_ONLY};
 use crate::codec::ProstCodec;
 use crate::proto::{
-    AdminQuery, AdminSession, Any, ArrowBatch, ConfigRequest, ConfigResponse, ERROR_INFO_TYPE_URL,
-    ErrorDetails, ErrorInfo, ExecutePlanRequest, ExecutePlanResponse, FetchErrorDetailsRequest,
-    FetchErrorDetailsResponse, GetReadinessRequest, GetReadinessResponse,
-    GetResourceGroupConfigRequest, GetResourceGroupConfigResponse, GetStatusRequest,
-    GetStatusResponse, GetVersionRequest, GetVersionResponse, InterruptRequest, InterruptResponse,
-    KillSessionRequest, KillSessionResponse, ListQueriesRequest, ListQueriesResponse,
-    ListResourceGroupsRequest, ListResourceGroupsResponse, ListSessionsRequest,
-    ListSessionsResponse, OPERATION_STATE_CANCELLED, OPERATION_STATE_FAILED,
-    OPERATION_STATE_RUNNING, OPERATION_STATE_SUCCEEDED, OperationStatus, Plan, QueryContext,
+    AdminQuery, AdminSession, Any, ArrowBatch, ConfigRequest, ConfigResponse,
+    CreateDataflowGraphResult, ERROR_INFO_TYPE_URL, ErrorDetails, ErrorInfo, ExecutePlanRequest,
+    ExecutePlanResponse, FetchErrorDetailsRequest, FetchErrorDetailsResponse, GetReadinessRequest,
+    GetReadinessResponse, GetResourceGroupConfigRequest, GetResourceGroupConfigResponse,
+    GetStatusRequest, GetStatusResponse, GetVersionRequest, GetVersionResponse, InterruptRequest,
+    InterruptResponse, KillSessionRequest, KillSessionResponse, ListQueriesRequest,
+    ListQueriesResponse, ListResourceGroupsRequest, ListResourceGroupsResponse,
+    ListSessionsRequest, ListSessionsResponse, OPERATION_STATE_CANCELLED, OPERATION_STATE_FAILED,
+    OPERATION_STATE_RUNNING, OPERATION_STATE_SUCCEEDED, OperationStatus, PipelineCommand,
+    PipelineCommandResult, PipelineEvent, PipelineEventResult, Plan, QueryContext,
     ReattachExecuteRequest, Relation, ReleaseExecuteRequest, ReleaseExecuteResponse,
     ReleaseSessionRequest, ReleaseSessionResponse, ReplaceResourceGroupConfigRequest,
     ReplaceResourceGroupConfigResponse, ResourceGroup, ResultComplete, RpcStatus, SparkThrowable,
@@ -123,6 +127,10 @@ pub struct State {
     pub ops: HashMap<String, Op>,
     /// `(user_id, client_type, reattachable)` of every ExecutePlan.
     pub executes: Vec<(String, Option<String>, bool)>,
+    /// The `traceparent` of each execute, in the same order.
+    pub traces: Vec<Option<String>>,
+    /// The `traceparent` of every call that names who it acts for, in the order they came.
+    pub all_traces: Vec<Option<String>>,
     /// The sessions it holds.
     pub sessions: HashSet<String>,
     /// The engine's own id of each session, made when it is first needed.
@@ -166,6 +174,15 @@ pub struct State {
     pub relations: Vec<crate::proto::Sql>,
     /// The plan of every `ExecutePlan` that carries neither a text nor a catalog call: a table load's.
     pub loads: Vec<Plan>,
+    /// Every pipeline command, in order. Each graph gets the id `graph-1`.
+    pub pipelines: Vec<PipelineCommand>,
+    /// The event messages a `StartRun` sends.
+    pub pipeline_events: Vec<String>,
+    /// A pipeline command is refused with this class: a definition by its file's path, a `StartRun` (after its
+    /// events) by the empty path.
+    pub refuse_pipeline: HashMap<String, String>,
+    /// The stream of a `StartRun` is cut after its events.
+    pub cut_pipeline: bool,
     /// `last_response_id` of every reattach.
     pub reattaches: Vec<Option<String>>,
     /// A reattach after this response id is taken and never answered, as a stalled engine's.
@@ -180,6 +197,60 @@ pub struct State {
     pub resource_groups: Vec<ResourceGroup>,
     /// The admin service never answers `ListSessions`, as a stalled engine's.
     pub stalled_sessions: bool,
+}
+
+impl State {
+    /// The stream a pipeline command is answered with. As the engine's, it ends without a `ResultComplete`.
+    fn pipeline(
+        &mut self,
+        op: &str,
+        own: &str,
+        command: PipelineCommand,
+    ) -> Vec<Result<ExecutePlanResponse, Status>> {
+        let bare = || ExecutePlanResponse {
+            result_complete: None,
+            server_side_session_id: own.to_owned(),
+            ..response(op, "p1", None)
+        };
+        let mut items = Vec::new();
+        let mut path = None;
+        if command.create_dataflow_graph.is_some() {
+            items.push(Ok(ExecutePlanResponse {
+                pipeline_command_result: Some(PipelineCommandResult {
+                    create_dataflow_graph_result: Some(CreateDataflowGraphResult {
+                        dataflow_graph_id: Some("graph-1".to_owned()),
+                    }),
+                }),
+                ..bare()
+            }));
+        } else if let Some(file) = &command.define_sql_graph_elements {
+            path = file.sql_file_path.clone();
+        } else if command.start_run.is_some() {
+            path = Some(String::new());
+            items.extend(self.pipeline_events.iter().map(|message| {
+                Ok(ExecutePlanResponse {
+                    pipeline_event_result: Some(PipelineEventResult {
+                        event: Some(PipelineEvent {
+                            message: Some(message.clone()),
+                        }),
+                    }),
+                    ..bare()
+                })
+            }));
+            if self.cut_pipeline {
+                items.push(Err(Status::unavailable("stream cut")));
+            }
+        }
+        if let Some(class) = path.and_then(|path| self.refuse_pipeline.get(&path)) {
+            items.push(Err(engine_error(
+                class,
+                "42000",
+                "refused\n== SQL ==\nthe text",
+            )));
+        }
+        self.pipelines.push(command);
+        items
+    }
 }
 
 /// What the fake's admin service answers.
@@ -344,6 +415,7 @@ fn response(op: &str, id: &str, rows: Option<i64>) -> ExecutePlanResponse {
         result_complete: rows.is_none().then_some(ResultComplete {}),
         sql_command_result: None,
         schema: None,
+        ..ExecutePlanResponse::default()
     }
 }
 
@@ -351,6 +423,12 @@ fn response(op: &str, id: &str, rows: Option<i64>) -> ExecutePlanResponse {
 fn identity(metadata: &MetadataMap) -> Option<String> {
     let one = |name: &str| metadata.get(name).and_then(|v| v.to_str().ok());
     Some(format!("{}|{}", one(ACT_AS_USER)?, one(ACT_AS_GROUPS)?))
+}
+
+/// The `traceparent` a call carries.
+fn sent_trace<T>(request: &Request<T>) -> Option<String> {
+    let sent = request.metadata().get("traceparent")?;
+    sent.to_str().ok().map(str::to_owned)
 }
 
 impl Fake {
@@ -366,6 +444,7 @@ impl Fake {
         };
         let mut st = self.lock();
         st.identities.push(identity.clone());
+        st.all_traces.push(sent_trace(request));
         if !releases && st.released_sessions.iter().any(|s| s == session) {
             return Err(engine_error(
                 "INVALID_HANDLE.SESSION_CLOSED",
@@ -426,6 +505,14 @@ impl Fake {
         st.sessions.insert(r.session_id.clone());
         let own = st.server_id(&r.session_id);
         let plan = r.plan.unwrap_or_default();
+        if let Some(command) = plan
+            .command
+            .as_ref()
+            .and_then(|c| c.pipeline_command.clone())
+        {
+            let items = st.pipeline(&op, &own, command);
+            return Ok(Box::pin(tokio_stream::iter(items)));
+        }
         let command = plan.command.as_ref().and_then(|c| c.sql_command.as_ref());
         let is_command = command.is_some();
         let root = command
@@ -546,6 +633,10 @@ impl Fake {
             "FAIL LATER" => (
                 OPERATION_STATE_FAILED,
                 Some(("DIVIDE_BY_ZERO".to_owned(), "22012".to_owned())),
+            ),
+            "CANCELLED LATE" => (
+                OPERATION_STATE_FAILED,
+                Some(("OPERATION_CANCELED".to_owned(), "HY008".to_owned())),
             ),
             _ => (OPERATION_STATE_SUCCEEDED, None),
         };
@@ -722,6 +813,7 @@ impl ServerStreamingService<ExecutePlanRequest> for ExecuteSvc {
         let admitted = fake.admit(&request, &request.get_ref().session_id, false);
         if admitted.is_ok() {
             fake.bind(&request, &request.get_ref().session_id);
+            fake.lock().traces.push(sent_trace(&request));
         }
         let request = request.into_inner();
         let slow = request

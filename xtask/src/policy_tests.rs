@@ -1063,12 +1063,14 @@ fn the_queue_and_nightly_need_the_heavy_jobs() {
         .and_then(|(_, rest)| rest.split_once("\n          fi\n"))
         .map(|(branch, _)| branch)
         .unwrap_or_default();
-    let jobs = r#"jobs="rust openapi generated semgrep private-terms osv machete""#;
+    let jobs = r#"jobs="rust openapi generated private-terms machete""#;
     let base_relative =
         r#"[ "$EVENT" = merge_group ] && jobs="$jobs migrations-queue pr-policy-result""#;
-    let expected = format!("{jobs}\n            {base_relative}");
+    let console = r#"[ "$EVENT" = merge_group ] && jobs="$jobs console-on-engine""#;
+    let expected = format!("{jobs}\n            {base_relative}\n            {console}");
     assert!(queue.trim_end().ends_with(&expected), "{queue}");
     // The queue's migration rules run against the queue's base, and the gate waits for them.
+    assert!(gates.contains("migrations-queue, console-on-engine,"));
     let job = job_of(CI, "migrations-queue");
     for line in [
         "if: github.event_name == 'merge_group'",
@@ -1091,15 +1093,18 @@ fn the_console_e2e_runs_in_the_queue_and_not_on_a_pull_request() {
     let ui = include_str!("../../.github/workflows/ui.yml");
     assert!(job_of(ui, "e2e").contains("    if: inputs.e2e\n"));
     let gates = job_of(CI, "gates-ready");
-    assert!(gates.contains("for out in rust ui heavy e2e docs kubernetes workflows text; do"));
+    assert!(gates.contains(
+        "for out in rust ui heavy e2e docs integration kubernetes osv semgrep workflows text; do"
+    ));
     let needed = r#"if [ "$(echo "$NEEDS" | jq -r '.changes.outputs.e2e')" = true ] && [ "$(echo "$NEEDS" | jq -r '.changes.outputs.ui')" = true ]; then"#;
     assert!(gates.contains(needed));
 }
 
-/// rust-docs and the Kubernetes tests leave pull requests the same way (owner, 2026-12-26): skipped there, and a skip
-/// or a failure in the queue fails the gate.
+/// rust-docs leaves pull requests the same way (owner, 2026-12-26). The Kubernetes tests leave the queue (owner,
+/// 2026-12-27): they run on a ready pull request that changes the chart or the Kubernetes backend, on a push to main and
+/// nightly.
 #[test]
-fn rust_docs_and_the_kubernetes_tests_run_in_the_queue_and_not_on_a_pull_request() {
+fn rust_docs_run_in_the_queue_and_the_kubernetes_tests_outside_it() {
     let docs = "      docs: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft != true && startsWith(github.base_ref, 'release/') }}\n";
     assert!(CI.contains(docs));
     let rust_docs = job_of(CI, "rust-docs");
@@ -1107,9 +1112,10 @@ fn rust_docs_and_the_kubernetes_tests_run_in_the_queue_and_not_on_a_pull_request
     let changes = job_of(CI, "changes");
     for line in [
         "            kubernetes=false\n",
-        r#"if [ "$RELEASE_PR" = true ]; then kubernetes=$(.github/scripts/k8s-paths.sh "$base"); fi"#,
-        r#"kubernetes=$(.github/scripts/k8s-paths.sh "$from")"#,
-        r#"echo "kubernetes=$kubernetes" | tee -a "$GITHUB_OUTPUT""#,
+        "            kubernetes=true\n",
+        "              kubernetes=false\n",
+        r#"if [ "$READY_PR" = true ]; then kubernetes=$(.github/scripts/k8s-paths.sh "$base"); fi"#,
+        r#"printf 'kubernetes=%s\n%s\n' "$kubernetes" "$repeat" | tee -a "$GITHUB_OUTPUT""#,
     ] {
         assert!(changes.contains(line), "{line}");
     }
@@ -1118,6 +1124,9 @@ fn rust_docs_and_the_kubernetes_tests_run_in_the_queue_and_not_on_a_pull_request
     assert!(kubernetes.contains("    uses: ./.github/workflows/kubernetes.yml\n"));
     let called = include_str!("../../.github/workflows/kubernetes.yml");
     assert!(!called.contains("pull_request"));
+    let main = include_str!("../../.github/workflows/kubernetes-main.yml");
+    assert!(main.contains("on:\n  push:\n    branches: [main]\n"));
+    assert!(job_of(main, "kubernetes").contains("    uses: ./.github/workflows/kubernetes.yml\n"));
     let gates = job_of(CI, "gates-ready");
     let needs = gates.lines().find(|l| l.starts_with("    needs: ["));
     let needs = needs.unwrap_or_default();
@@ -1125,9 +1134,45 @@ fn rust_docs_and_the_kubernetes_tests_run_in_the_queue_and_not_on_a_pull_request
     for line in [
         r#"if [ "$docs" = true ]; then"#,
         r#"[ "$rust" = true ] && jobs="$jobs rust-docs""#,
-        "for pair in workflows:workflow-lint text:text-lint ui:ui kubernetes:kubernetes; do",
+        "for pair in workflows:workflow-lint text:text-lint ui:ui kubernetes:kubernetes osv:osv semgrep:semgrep; do",
     ] {
         assert!(gates.contains(line), "{line}");
+    }
+}
+
+/// The integration tests run in shards in the queue, nightly and on a release pull request, and the gate waits for them; a
+/// pull request runs the `openapi` test, so a stale `openapi.json` fails before the queue.
+#[test]
+fn the_integration_tests_run_in_shards_and_the_gate_needs_them() {
+    let release = "startsWith(github.base_ref, 'release/') || contains(github.event.pull_request.labels.*.name, 'release')";
+    let ready = "github.event.pull_request.draft != true";
+    let switch = format!(
+        "      integration: ${{{{ github.event_name != 'pull_request' || {ready} && ({release}) }}}}\n"
+    );
+    assert!(CI.contains(&switch));
+    let tests = job_of(CI, "rust-tests");
+    assert!(tests.contains("needs.changes.outputs.integration == 'true'"));
+    assert!(tests.contains("PARTITION: slice:${{ matrix.shard }}/${{ strategy.job-total }}\n"));
+    assert!(tests.contains(r#"--partition "$PARTITION""#));
+    let rust = job_of(CI, "rust");
+    assert!(rust.contains("needs.changes.outputs.integration != 'true'"));
+    assert!(rust.contains("'--workspace --lib --bins --test openapi'"));
+    let gates = job_of(CI, "gates-ready");
+    assert!(gates.contains(" rust-tests,"));
+    assert!(gates.contains("jq -r '.changes.outputs.integration')\" = true ]; then"));
+    assert!(gates.contains(r#"[ "$rust" = true ] && jobs="$jobs rust-tests""#));
+}
+
+/// In the queue, osv and semgrep run only when the group changed a file they read (owner, 2026-12-27): each pull
+/// request ran them already. Everywhere else they run.
+#[test]
+fn osv_and_semgrep_skip_in_the_queue_only_when_their_files_did_not_change() {
+    let changes = job_of(CI, "changes");
+    assert!(changes.contains(r#"repeat=$(printf 'osv=true\nsemgrep=true')"#));
+    assert!(changes.contains(r#"repeat=$(.github/scripts/queue-paths.sh "$from")"#));
+    for job in ["osv", "semgrep"] {
+        let when = format!("needs.changes.outputs.{job} == 'true'\n");
+        assert!(job_of(CI, job).contains(&when), "{job}");
     }
 }
 
@@ -1146,13 +1191,20 @@ fn a_failed_run_on_main_is_reported() {
     let nightly = include_str!("../../.github/workflows/nightly.yml");
     let on_push = "    if: failure() && github.event_name == 'push'\n";
     let on_schedule = "    if: failure() && github.event_name == 'schedule'\n";
-    for (workflow, when) in [(codspeed, on_push), (nightly, on_schedule)] {
+    let kubernetes = include_str!("../../.github/workflows/kubernetes-main.yml");
+    for (workflow, when) in [
+        (codspeed, on_push),
+        (kubernetes, on_push),
+        (nightly, on_schedule),
+    ] {
         let report = job_of(workflow, "report");
         assert!(report.contains(when), "{when}");
         // Quoted: the text holds ": ", and GitHub refuses the whole file when it is a plain scalar.
         assert!(report.contains("run: '.github/scripts/report-failure.sh \""));
     }
-    assert!(job_of(nightly, "report").contains("    needs: [ci, real-engine]\n"));
+    assert!(job_of(nightly, "report").contains(
+        "    needs: [ci, sandbox-docker, real-engine, catalog-conformance, mcp-clients]\n"
+    ));
     assert!(job_of(codspeed, "benchmarks").contains("    if: needs.scope.outputs.run == 'true'\n"));
 }
 

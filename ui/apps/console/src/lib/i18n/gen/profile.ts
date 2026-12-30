@@ -75,7 +75,7 @@ export const colOpened = (): string => msg("profile", "colOpened", "Signed in");
 export const colLastSeen = (): string => msg("profile", "colLastSeen", "Last active");
 export const thisBrowser = (): string => msg("profile", "thisBrowser", "This browser");
 export const signOut = (): string => msg("profile", "signOut", "Sign out");
-export const signOutName = (values: { client: string | number; address: string | number }): string => msg("profile", "signOutName", "Sign out {client} at {address}", values);
+export const sessionName = (values: { client: string | number; address: string | number }): string => msg("profile", "sessionName", "{client} at {address}", values);
 export const signedOut = (values: { client: string | number; address: string | number }): string => msg("profile", "signedOut", "{client} at {address} signed out.", values);
 export const signOutFailed = (values: { client: string | number; reason: string | number }): string => msg("profile", "signOutFailed", "{client} was not signed out. {reason}", values);
 export const signOutEverywhere = (): string => msg("profile", "signOutEverywhere", "Sign out everywhere");
@@ -110,3 +110,4 @@ export const passwordWrong = (): string => msg("profile", "passwordWrong", "That
 export const passwordOff = (): string => msg("profile", "passwordOff", "Your organization signs in without passwords.");
 export const passwordChanged = (): string => msg("profile", "passwordChanged", "Your password is changed. Your other browsers and “krishiv login” are signed out.");
 export const passwordFailed = (values: { reason: string | number }): string => msg("profile", "passwordFailed", "Your password was not changed. {reason}", values);
+export const myUsage = (): string => msg("profile", "myUsage", "See your usage");

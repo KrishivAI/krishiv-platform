@@ -33,6 +33,7 @@
     initial,
     label,
     readOnly = false,
+    plain = false,
     onRun,
     onChange,
     onSelection,
@@ -40,6 +41,8 @@
     initial: string;
     label: string;
     readOnly?: boolean;
+    /** Text that is not SQL: no SQL colours and no word list. */
+    plain?: boolean;
     onRun?: () => void;
     onChange?: (text: string) => void;
     /** Whether some text is selected now (Run becomes "Run selection"). */
@@ -172,7 +175,7 @@
 
   $effect(() => {
     const v = view;
-    if (!v) return;
+    if (!v || untrack(() => plain)) return;
     let live = true;
     void import("./assist.ts").then((a) => {
       if (live) v.dispatch({ effects: language.reconfigure(a.sqlSupport()) });

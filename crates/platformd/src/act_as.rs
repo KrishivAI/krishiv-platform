@@ -31,6 +31,14 @@
 //! the same principal has other open work on the member. So a repair waits until the old session is closed. A job's
 //! attempt has no signed assertion yet, so on a `statement` member its catalog calls are refused.
 //!
+//! A run of a pipeline counts the same way, on the `member_token` path only, while it is `resolving` or `running`: the
+//! principal is the one its job's run acts as, and it may write. The member is the one the run started in. Until the
+//! start has answered, the run names no member, so any live member of the run's compute counts.
+//!
+//! An open check of a pipeline counts too, on the `member_token` path only, for the principal its session acts as on
+//! the member that holds it. It only reads. It counts until the check ends, or until its time is over when the program
+//! that ran it stopped.
+//!
 //! The header is read **only** here: the public listener's authenticator never looks at it.
 //!
 //! **Mounted** by [`crate::compute_internal`] under its Iceberg root (J6-E4), behind the listener's token check,
@@ -46,11 +54,13 @@ use axum::response::Response;
 use krishiv_platform_api::internal::{InternalCaller, TokenKind};
 use krishiv_platform_api::{Caller, CapScope, TokenCap};
 use krishiv_platform_catalog::iceberg::error::IcebergError;
+use krishiv_platform_catalog::iceberg::metric_views;
 use krishiv_platform_catalog::iceberg::routes::{IcebergState, routes};
 use krishiv_platform_computes::customer_code::ActAsPath;
 use krishiv_platform_store::Store;
 use uuid::Uuid;
 
+use crate::pipeline_runs::made_us;
 use crate::statement_exchange::open_statement;
 
 /// The header that names the acting principal (the engine client's `ACT_AS_USER`).
@@ -63,6 +73,11 @@ const MEMBER_TOKEN_ONLY: &str = "the catalog takes a member's compute or stateme
 /// [`crate::mounts::iceberg_state`]), behind [`act_as`].
 pub(crate) fn iceberg_internal(state: IcebergState) -> Router {
     routes(state.clone()).layer(middleware::from_fn_with_state(state, act_as))
+}
+
+/// The metric view routes for the compute-internal listener, behind [`act_as`] as the Iceberg routes are.
+pub(crate) fn metric_views_internal(state: IcebergState) -> Router {
+    metric_views::routes(state.clone()).layer(middleware::from_fn_with_state(state, act_as))
 }
 
 /// The layer: refuses (through the routes' own answer, so a `5xx` writes its cause under the support id and the
@@ -147,6 +162,19 @@ async fn acting(
                      ON r.org_id = a.org_id AND r.workspace_id = a.workspace_id AND r.id = a.run_id \
                      WHERE a.engine_member_id = $1 AND r.run_as_principal = $2 AND a.workspace_id = $3 \
                      AND a.state = 'running' AND a.session_closed_at IS NULL \
+                     UNION ALL \
+                     SELECT true FROM updates u JOIN runs r \
+                     ON r.org_id = u.org_id AND r.workspace_id = u.workspace_id AND r.id = u.job_run_id \
+                     JOIN compute_members m \
+                     ON m.org_id = r.org_id AND m.workspace_id = r.workspace_id AND m.compute_id = r.compute_id \
+                     WHERE m.id = $1 AND r.run_as_principal = $2 AND u.workspace_id = $3 \
+                     AND u.state IN ('resolving', 'running') AND m.state IN ('running', 'draining') \
+                     AND (u.compute_generation IS NULL OR u.compute_generation = ",
+                made_us!("m."),
+                ") \
+                     UNION ALL \
+                     SELECT false FROM pipeline_checks \
+                     WHERE member_id = $1 AND principal = $2 AND workspace_id = $3 AND expires_at > now() \
                  ) open"
             ))
             .bind(token.holder_id)
@@ -636,6 +664,147 @@ mod tests {
         assert_eq!(scope(w.member, w.asha).await, Some(CapScope::Write));
         member_row(&w, w.member, "statement").await?;
         assert_eq!(scope(w.member, w.asha).await, None, "a statement member");
+        Ok(())
+    }
+
+    /// A run of a pipeline opens the catalog to the principal its job's run acts as, on its member, until it is over.
+    #[tokio::test]
+    async fn a_pipeline_run_acts_as_its_runs_principal_on_its_member_until_it_ends()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let w = world(&[]).await?;
+        member_row(&w, w.member, "member_token").await?;
+        let other = Uuid::new_v4();
+        member_row(&w, other, "member_token").await?;
+        let (run, pipeline, version) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+        sqlx::query(
+            "INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, \
+             trigger_kind, run_as_principal, compute_id) \
+             VALUES ($1, $2, $3, $3, 'j', $3, 'running', 'manual', $4, $5)",
+        )
+        .bind(w.org)
+        .bind(w.ws)
+        .bind(run)
+        .bind(w.asha)
+        .bind(w.compute)
+        .execute(&mut *tx)
+        .await?;
+        // The pipeline's current version is checked at commit.
+        sqlx::query(
+            "INSERT INTO pipelines (org_id, workspace_id, id, name, name_key, owner_principal, \
+             created_by, storage_uri, current_version_id) \
+             VALUES ($1, $2, $3, 'p', 'p', $4, $4, 's3://b/p', $5)",
+        )
+        .bind(w.org)
+        .bind(w.ws)
+        .bind(pipeline)
+        .bind(w.asha)
+        .bind(version)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO pipeline_versions (org_id, workspace_id, id, pipeline_id, number, files, \
+             source, created_by) VALUES ($1, $2, $3, $4, 1, '[]', 'api', $5)",
+        )
+        .bind(w.org)
+        .bind(w.ws)
+        .bind(version)
+        .bind(pipeline)
+        .bind(w.asha)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO updates (org_id, workspace_id, id, pipeline_id, job_run_id, state, \
+             trigger_kind, requested_by, request_id) \
+             VALUES ($1, $2, $3, $4, $5, 'resolving', 'manual', $6, $3)",
+        )
+        .bind(w.org)
+        .bind(w.ws)
+        .bind(Uuid::new_v4())
+        .bind(pipeline)
+        .bind(run)
+        .bind(w.asha)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let scope = async |member: Uuid, who: Uuid| {
+            let caller = token(&w, TokenKind::Compute, member);
+            acting(&w.db.store, Some(&caller), &headers(&[&who.to_string()]))
+                .await
+                .ok()
+                .map(|(_, cap)| cap.scope)
+        };
+        let set = async |change: &'static str| -> Result<(), Box<dyn std::error::Error>> {
+            let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+            let done = sqlx::query(change).bind(w.member).execute(&mut *tx).await?;
+            assert_eq!(done.rows_affected(), 1);
+            tx.commit().await?;
+            Ok(())
+        };
+        // The start has not answered: the run names no member yet.
+        assert_eq!(scope(w.member, w.asha).await, Some(CapScope::Write));
+        assert_eq!(scope(w.member, other).await, None, "another principal");
+        set(
+            "UPDATE updates u SET state = 'running', compute_id = m.compute_id, \
+             compute_generation = (extract(epoch FROM m.created_at) * 1000000)::bigint \
+             FROM compute_members m WHERE m.id = $1",
+        )
+        .await?;
+        assert_eq!(scope(w.member, w.asha).await, Some(CapScope::Write));
+        assert_eq!(scope(other, w.asha).await, None, "another member");
+        set("UPDATE updates SET state = 'completed', ended_at = now() \
+             WHERE compute_id = (SELECT compute_id FROM compute_members WHERE id = $1)")
+        .await?;
+        assert_eq!(scope(w.member, w.asha).await, None, "the run is over");
+        Ok(())
+    }
+
+    /// An open check opens the catalog to its principal on its member, to read only, until it ends or expires.
+    #[tokio::test]
+    async fn a_check_of_a_pipeline_reads_as_its_principal_until_it_ends()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let w = world(&[]).await?;
+        member_row(&w, w.member, "member_token").await?;
+        let other = Uuid::new_v4();
+        member_row(&w, other, "member_token").await?;
+        let scope = async |member: Uuid, who: Uuid| {
+            let caller = token(&w, TokenKind::Compute, member);
+            acting(&w.db.store, Some(&caller), &headers(&[&who.to_string()]))
+                .await
+                .ok()
+                .map(|(_, cap)| cap.scope)
+        };
+        let set = async |change: &'static str| -> Result<(), Box<dyn std::error::Error>> {
+            let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+            let done = sqlx::query(change).bind(w.member).execute(&mut *tx).await?;
+            assert_eq!(done.rows_affected(), 1);
+            tx.commit().await?;
+            Ok(())
+        };
+        assert_eq!(scope(w.member, w.asha).await, None, "no check");
+        let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+        sqlx::query(
+            "INSERT INTO pipeline_checks (org_id, workspace_id, id, member_id, principal, expires_at) \
+             VALUES ($1, $2, $3, $4, $5, now() + interval '2 minutes')",
+        )
+        .bind(w.org)
+        .bind(w.ws)
+        .bind(Uuid::new_v4())
+        .bind(w.member)
+        .bind(w.asha)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        assert_eq!(scope(w.member, w.asha).await, Some(CapScope::Read));
+        assert_eq!(scope(w.member, other).await, None, "another principal");
+        assert_eq!(scope(other, w.asha).await, None, "another member");
+        set("UPDATE pipeline_checks SET expires_at = now() WHERE member_id = $1").await?;
+        assert_eq!(scope(w.member, w.asha).await, None, "its time is over");
+        set("UPDATE pipeline_checks SET expires_at = now() + interval '2 minutes' WHERE member_id = $1")
+            .await?;
+        assert_eq!(scope(w.member, w.asha).await, Some(CapScope::Read));
+        set("DELETE FROM pipeline_checks WHERE member_id = $1").await?;
+        assert_eq!(scope(w.member, w.asha).await, None, "the check is over");
         Ok(())
     }
 

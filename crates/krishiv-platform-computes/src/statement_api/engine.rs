@@ -9,20 +9,34 @@
 //! a replace's switch the endpoint would reach a member that never saw the operation.
 //!
 //! **The engine's message** (`EngineFailure::message`) is answered to the statement's owner while the member
-//! holds the result and is **never stored**; the row keeps the class, the SQLSTATE and the position
-//! ([`crate::statements::ErrorDetail`]).
+//! holds the result. The statement's row never holds it: it keeps the class, the SQLSTATE and the position
+//! ([`crate::statements::ErrorDetail`]). `query_errors` keeps it for the query record, which answers it to that
+//! owner alone (`crate::statement_history::keep_error`).
 
 use std::time::{Duration, SystemTime};
 
+use arrow_array::RecordBatch;
+use krishiv_platform_api::TraceContext;
+use krishiv_platform_engine_client::flight::Named;
 use krishiv_platform_engine_client::load::LoadPlan;
 use krishiv_platform_engine_client::{Parameters, SessionMode};
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_types::log::Cause;
 use serde_json::Value;
+use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use super::rows::ResultTypes;
-use crate::statements::{ErrorDetail, Sqlstate};
+use super::session_mode::OPERATION_CANCELED;
+use crate::statements::{End, ErrorDetail, Sqlstate};
+
+use super::connect;
+
+mod page;
+mod submit;
+
+pub use page::{CONSOLE_PAGE, Column, Page, PageLimits, PageRead};
+pub use submit::{EngineFailure, Progress, StatementSigner, Submission, Submitted};
 
 /// A submit's edge: a repeat submits only while the resubmit window has more left than this. Not the end of the
 /// wait for the answer: the submit's task takes a later one too, and a row it has not answered by the window's end
@@ -91,209 +105,6 @@ impl ActAs {
     }
 }
 
-/// Signs a statement's act-as assertion (`design/platform-c6-act-as-statement.md`).
-pub trait StatementSigner: Send + Sync {
-    /// The assertion member `member_id` takes for `principal` in `groups` acting for `act_as`; `None` when none can
-    /// be signed now (no key yet, or the listener is not bound). The call then carries no token and the member's
-    /// catalogs refuse it: a statement never reads as the member.
-    fn assertion(
-        &self,
-        member_id: Uuid,
-        principal: Uuid,
-        groups: &[&str],
-        act_as: ActAs,
-    ) -> Option<String>;
-}
-
-/// One statement to submit. Its `Debug` leaves the text out (the text is never logged: it can hold literals).
-#[derive(Clone, PartialEq)]
-pub struct Submission {
-    /// Where, under which ids, and for whom.
-    pub target: Target,
-    /// The statement.
-    pub text: String,
-    /// The session's current catalog, if the request named one.
-    pub catalog: Option<String>,
-    /// The session's current schema, if the request named one.
-    pub schema: Option<String>,
-    /// The statement's parameters, checked (their `Debug` shows names and types, never values).
-    pub parameters: Parameters,
-}
-
-impl std::fmt::Debug for Submission {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Submission")
-            .field("target", &self.target)
-            .field("text_len", &self.text.len())
-            .field("catalog", &self.catalog)
-            .field("schema", &self.schema)
-            .field("parameters", &self.parameters)
-            .finish()
-    }
-}
-
-/// An error the engine answered for a statement. Its `Debug` leaves the message out.
-#[derive(Clone, PartialEq, Eq)]
-pub struct EngineFailure {
-    /// The engine's error class (Spark's or `KRISHIV_*`).
-    pub class: String,
-    /// Its SQLSTATE, when the engine sent one.
-    pub sqlstate: Option<Sqlstate>,
-    /// The error's first byte in the statement's text, when the engine names one (0-based, UTF-8: the engine's
-    /// unit).
-    pub start: Option<u32>,
-    /// Its last byte.
-    pub stop: Option<u32>,
-    /// The engine's message: answered, never stored.
-    pub message: String,
-}
-
-impl std::fmt::Debug for EngineFailure {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("EngineFailure")
-            .field("class", &self.class)
-            .field("sqlstate", &self.sqlstate)
-            .field("start", &self.start)
-            .field("stop", &self.stop)
-            .field("message_len", &self.message.len())
-            .finish()
-    }
-}
-
-impl EngineFailure {
-    /// What the row keeps of it: the class's SQLSTATE and the position, never the message.
-    #[must_use]
-    pub fn detail(&self) -> ErrorDetail {
-        ErrorDetail::Engine {
-            sqlstate: self.sqlstate,
-            start: self.start,
-            stop: self.stop,
-        }
-    }
-}
-
-/// The engine's answer to a submit.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Submitted {
-    /// The engine took the operation, or attached a repeat of it to the one it has (it may already have ended: [`StatementEngine::progress`] says).
-    Accepted {
-        /// The engine's handle, if it gives one.
-        engine_handle: Option<String>,
-    },
-    /// The session knows the operation id (`INVALID_HANDLE.OPERATION_ALREADY_EXISTS`): an earlier submit reached
-    /// it. The route reattaches and follows it.
-    Known,
-    /// The session ran the operation and released it (`INVALID_HANDLE.OPERATION_ABANDONED`): it may have
-    /// committed, so the row ends `KRISHIV_STATEMENT_OUTCOME_UNKNOWN`.
-    Abandoned,
-    /// The engine refused the statement before running it (a parse or analysis error, a missing grant).
-    Refused(EngineFailure),
-}
-
-/// Where an operation is, as the engine answers.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Progress {
-    /// Still running.
-    Running,
-    /// Ended with a result.
-    Succeeded {
-        /// Rows in the result, when the engine knows.
-        row_count: Option<u64>,
-    },
-    /// Ended with an error.
-    Failed(EngineFailure),
-    /// Cancelled.
-    Cancelled,
-    /// The session does not know the operation (never reached it, or released it): the end is unknown.
-    Unknown,
-}
-
-/// A page's bounds, the console's: stated in the answer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PageLimits {
-    /// Rows a page holds at most.
-    pub rows: u32,
-    /// Bytes a page holds at most; a single row over it is a page of its own (`oversized_row`).
-    pub bytes: u64,
-    /// A row over this is never sent (`KRISHIV_STATEMENT_ROW_TOO_LARGE`).
-    pub row_bytes: u64,
-    /// How long one read waits for a running statement's rows before it answers with those it has; an engine may
-    /// wait less ([`PAGE_WAIT`](super::PAGE_WAIT)).
-    pub wait: Duration,
-}
-
-/// The console's page bounds: 10,000 rows or 16 MiB, a single row up to 64 MiB.
-pub const CONSOLE_PAGE: PageLimits = PageLimits {
-    rows: 10_000,
-    bytes: 16 << 20,
-    row_bytes: 64 << 20,
-    wait: super::connect::PAGE_WAIT,
-};
-
-/// One result column.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Column {
-    /// The column's name.
-    pub name: String,
-    /// The Spark SQL type name (`bigint`, `decimal(10,2)`).
-    pub type_name: String,
-    /// Whether it may hold NULL.
-    pub nullable: bool,
-}
-
-/// One page of a result, as JSON values (decimals, dates, times and timestamps as the engine's strings, nested
-/// values as JSON text), cut on a row boundary by the client. Its `Debug` leaves the rows out (rows are never
-/// logged, rule 5).
-#[derive(Clone, PartialEq)]
-pub struct Page {
-    /// The columns.
-    pub columns: Vec<Column>,
-    /// The rows, values in column order.
-    pub rows: Vec<Vec<Value>>,
-    /// The engine's cursor of the next page; `None` after the last.
-    pub next_cursor: Option<String>,
-    /// This page is one row over [`PageLimits::bytes`].
-    pub oversized_row: bool,
-    /// The result's types, when this page read the result's schema (the first page): kept for the later pages.
-    pub types: Option<ResultTypes>,
-}
-
-impl std::fmt::Debug for Page {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Page")
-            .field("columns", &self.columns)
-            .field("rows", &self.rows.len())
-            .field("next_cursor", &self.next_cursor.is_some())
-            .field("oversized_row", &self.oversized_row)
-            .field("types", &self.types.is_some())
-            .finish()
-    }
-}
-
-/// The engine's answer to a page read.
-#[derive(Debug, Clone, PartialEq)]
-pub enum PageRead {
-    /// The page.
-    Page(Page),
-    /// The next row is over [`PageLimits::row_bytes`].
-    RowTooLarge {
-        /// The row's size.
-        bytes: u64,
-    },
-    /// The member no longer holds the result (released, or the cursor is past its end).
-    Gone,
-    /// The operation lives but no longer holds the page's start: pages are read forward, and only the last one
-    /// can be read again.
-    PositionGone,
-    /// The page's rows hold a type, or a value of one, the page does not show: the text names the type, never a
-    /// value.
-    NotShown(String),
-    /// The result's stream ended with an error of the operation's own (it failed or was cancelled while its pages
-    /// were read): ask the operation's end, as the state route does. The text is the error's class, for the log
-    /// of a `503` when the engine still says the operation runs.
-    Ended(String),
-}
-
 /// The engine's answer to a cancel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CancelAnswer {
@@ -310,6 +121,24 @@ pub enum CancelAnswer {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("the member's engine did not answer: {}", .0.as_str())]
 pub struct NoAnswer(pub Cause);
+
+/// What [`StatementEngine::agent_query`] answered.
+#[derive(Debug)]
+pub enum Queried {
+    /// The whole result was handed over; `cut` when it stopped at the caller's bytes.
+    Rows {
+        /// There is more than was handed over.
+        cut: bool,
+    },
+    /// The engine refused the statement, or did not confirm that its session only reads.
+    Refused(EngineFailure),
+    /// Not even the result's schema fits the caller's bytes.
+    TooLarge,
+}
+
+/// An [`StatementEngine::agent_query`] not yet sent: nothing happens until it is polled, and dropping it ends the
+/// statement, whatever it handed over before.
+pub type AgentQuery<'a> = BoxFuture<'a, Result<Queried, NoAnswer>>;
 
 /// A member's engine, as the statement routes call it. Every call but the submits is bounded by its caller.
 pub trait StatementEngine: Send + Sync {
@@ -357,6 +186,22 @@ pub trait StatementEngine: Send + Sync {
 
     /// Cancels the operation.
     fn cancel<'a>(&'a self, target: &'a Target) -> BoxFuture<'a, Result<CancelAnswer, NoAnswer>>;
+
+    /// One read-only statement of a person's agent over the member's Flight SQL, as `who`, its result bounded by
+    /// `max_bytes` and handed to `messages` as it arrives: whole messages of one Arrow IPC stream, the schema first,
+    /// without its end marker. Not bounded in time. `None`: this client has no Flight SQL, and the statement is submitted as
+    /// any other. The member takes `who` from the platform's MCP server only, and no statement assertion with it.
+    fn agent_query<'a>(
+        &'a self,
+        _member_id: Uuid,
+        _address: &'a str,
+        _who: Named<'a>,
+        _sql: &'a str,
+        _max_bytes: usize,
+        _messages: mpsc::Sender<Vec<u8>>,
+    ) -> Option<AgentQuery<'a>> {
+        None
+    }
 }
 
 /// A submit in a task of its own: a caller that stops waiting must not drop the call (see `connect`'s "submit").

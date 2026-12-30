@@ -12,6 +12,7 @@ pub mod internal;
 mod mask;
 pub mod proposals;
 pub mod protocol;
+mod rate;
 mod redact;
 /// The secret matcher, shared with the project deployments (which refuse a secret-looking parameter).
 pub use krishiv_platform_types::secret_match as secret;
@@ -30,6 +31,6 @@ pub use proposals::{McpProposals, ProposeRequest};
 pub use reads::{McpReads, Read, ReadAnswer, ReadRequest};
 pub use server::McpService;
 pub use setup::{AgentClient, McpAddress, SetupError, SetupStep};
-pub use statement::{StatementRequest, StatementRoute, StatementText};
+pub use statement::{StatementForm, StatementRequest, StatementRoute, StatementText};
 pub use token::{DataTools, TokenRefused, TokenVerifier, VerifiedToken, mcp_audience};
 pub use vocabulary::Vocabulary;

@@ -1658,6 +1658,17 @@ impl World {
         Ok((outcome, applied))
     }
 
+    /// The policies on `table`, whoever is excepted.
+    async fn reaching(&self, table: usize) -> Result<Vec<Uuid>, Box<dyn Error>> {
+        let path = [Node {
+            kind: Kind::Table,
+            id: self.table(table),
+            owner: None,
+        }];
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        Ok(read::reaching(&mut tx, self.ws, &path).await?)
+    }
+
     async fn tag_table(&self, table: usize, tag: &str, body: Value) -> TestResult {
         let (status, answer) = self.put(self.admin, table, tag, body).await?;
         assert_eq!(status, StatusCode::OK, "{answer}");
@@ -1850,6 +1861,9 @@ async fn a_tags_policies_apply_to_what_carries_it_but_not_to_the_teams_left_out(
     assert!(column_masks.is_empty());
     assert_eq!(w.outcome(w.sp, 0).await?, (Outcome::Allow, vec![]));
     assert_eq!(w.outcome(w.admin, 1).await?, (Outcome::Allow, vec![]));
+    // The policy is on the table for a copy of it, whoever is excepted.
+    assert_eq!(w.reaching(0).await?, [filter]);
+    assert!(w.reaching(1).await?.is_empty());
 
     // Two masks on one column refuse the read, and both are named.
     let pii = w.made("pii", &[]).await?;
@@ -2103,5 +2117,184 @@ async fn the_reserved_tag_is_not_made_changed_assigned_or_given_a_policy() -> Te
         assert_eq!(status, StatusCode::CONFLICT, "{answer}");
         assert_eq!(class(&answer), "KRISHIV_TAG_RESERVED");
     }
+    Ok(())
+}
+
+impl World {
+    /// Dataset rows that say a pipeline copied `table`: by its id, or by `path` when one is given.
+    async fn copied(&self, table: usize, path: Option<&str>, retired: bool) -> TestResult {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        sqlx::query(
+            "INSERT INTO dataset_sources (org_id, workspace_id, id, pipeline_id, dataset_id, dataset_name, \
+                                          source_table_id, source_name, source_path, version, retired_at) \
+             VALUES ($1, $2, gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'd', $3, 's', $4, 1, \
+                     CASE WHEN $5 THEN now() END)",
+        )
+        .bind(self.org)
+        .bind(self.ws)
+        .bind(path.is_none().then_some(self.tables[table]))
+        .bind(path)
+        .bind(retired)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Asserts that `sent` is the refusal, and that it says `datasets`.
+    fn refused_for(sent: (StatusCode, Value), datasets: &str) {
+        assert_eq!(sent.0, StatusCode::CONFLICT, "{}", sent.1);
+        assert_eq!(
+            class(&sent.1),
+            "KRISHIV_POLICY_HAS_DEPENDENT_DATASETS",
+            "{}",
+            sent.1
+        );
+        assert!(sent.1.to_string().contains(datasets), "{}", sent.1);
+    }
+}
+
+const FILTER: &str = "region = 'eu'";
+
+#[tokio::test]
+async fn a_policy_is_refused_while_datasets_hold_rows_of_a_table_it_reaches() -> TestResult {
+    let w = world().await?;
+    let tag = w.made("region", &["eu", "us"]).await?;
+    w.tag_table(0, &tag, json!({"value": "eu"})).await?;
+    w.copied(0, None, false).await?;
+    // A source that is no longer read still has its rows in the dataset.
+    w.copied(0, None, true).await?;
+    let filter = |value: &str| json!({"value": value, "kind": "row_filter", "expression": FILTER});
+    let sent = w.add_policy(w.admin, &tag, filter("eu")).await?;
+    World::refused_for(sent, "2 pipeline datasets hold");
+    // Nothing is left of it, and the refusal is on record.
+    assert_eq!(
+        texts(&w, "SELECT id::text FROM tag_policies").await?.len(),
+        0
+    );
+    let refusals = texts(
+        &w,
+        "SELECT outcome FROM audit_records WHERE action = 'policy.create'",
+    )
+    .await?;
+    assert_eq!(refusals.len(), 1, "{refusals:?}");
+    // The table does not carry the other value, and a mask is for columns.
+    w.policy(&tag, filter("us")).await?;
+    w.policy(
+        &tag,
+        json!({"value": "eu", "kind": "mask", "expression": "NULL"}),
+    )
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_tag_with_a_policy_is_refused_on_a_table_that_datasets_copied() -> TestResult {
+    let w = world().await?;
+    let tag = w.made("region", &["eu", "us"]).await?;
+    w.policy(
+        &tag,
+        json!({"value": "eu", "kind": "row_filter", "expression": FILTER}),
+    )
+    .await?;
+    w.copied(0, None, false).await?;
+    let sent = w.put(w.admin, 0, &tag, json!({"value": "eu"})).await?;
+    World::refused_for(sent, "1 pipeline dataset holds");
+    assert_eq!(w.assigned(w.admin, &tag, 10).await?, vec![]);
+    // The other value has no policy; changing it to the one that has is refused and changes nothing.
+    w.tag_table(0, &tag, json!({"value": "us"})).await?;
+    let sent = w.put(w.admin, 0, &tag, json!({"value": "eu"})).await?;
+    World::refused_for(sent, "1 pipeline dataset holds");
+    assert_eq!(
+        texts(&w, "SELECT value FROM tag_assignments").await?,
+        vec!["us"]
+    );
+    // A filter is not for a column. The table that nothing copied takes the tag.
+    w.tag_table(0, &tag, json!({"column": "r", "value": "eu"}))
+        .await?;
+    w.tag_table(1, &tag, json!({"value": "eu"})).await?;
+    // A mask is for a column.
+    let pii = w.made("pii", &[]).await?;
+    w.policy(&pii, json!({"kind": "mask", "expression": "NULL"}))
+        .await?;
+    w.tag_table(0, &pii, json!({})).await?;
+    let sent = w.put(w.admin, 0, &pii, json!({"column": "mail"})).await?;
+    World::refused_for(sent, "1 pipeline dataset holds");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_source_read_by_its_path_counts_at_above_and_below_the_tables_location() -> TestResult {
+    let w = world().await?;
+    exec(
+        &w.db,
+        w.org,
+        Some(w.ws),
+        "INSERT INTO tables (org_id, workspace_id, object_id, format, location, managed, created_by) \
+         VALUES ($1, $2, $3, 'iceberg', 's3://b/lake/t1/', true, $5), \
+                ($1, $2, $4, 'iceberg', 's3://b/lake/t2', true, $5)",
+        &[w.org, w.ws, w.tables[0], w.tables[1], w.admin],
+    )
+    .await?;
+    let tag = w.made("region", &[]).await?;
+    w.policy(&tag, json!({"kind": "row_filter", "expression": FILTER}))
+        .await?;
+    // A folder whose name only starts the same is another folder.
+    w.copied(0, Some("s3://b/lake/t10"), false).await?;
+    w.tag_table(0, &tag, json!({})).await?;
+    let uri = w.on("table", &w.table(0), &tag);
+    let (status, answer) = w.send(w.admin, "DELETE", &uri, None).await?;
+    assert!(status.is_success(), "{answer}");
+    for (n, path) in ["s3://b/lake/t1", "s3://b/lake/t1/data/p=1", "s3://b/lake/"]
+        .into_iter()
+        .enumerate()
+    {
+        w.copied(0, Some(path), false).await?;
+        let sent = w.put(w.admin, 0, &tag, json!({})).await?;
+        World::refused_for(sent, &format!("{} pipeline dataset", n + 1));
+    }
+    // The last path is above the second table too.
+    let sent = w.put(w.admin, 1, &tag, json!({})).await?;
+    World::refused_for(sent, "1 pipeline dataset holds");
+    Ok(())
+}
+
+#[tokio::test]
+async fn taking_a_tag_off_is_refused_when_the_schemas_value_then_filters_a_copied_table()
+-> TestResult {
+    let w = world().await?;
+    let tag = w.made("region", &["eu", "us"]).await?;
+    w.policy(
+        &tag,
+        json!({"value": "eu", "kind": "row_filter", "expression": FILTER}),
+    )
+    .await?;
+    w.tag_table(0, &tag, json!({"value": "us"})).await?;
+    w.tag_table(1, &tag, json!({"value": "us"})).await?;
+    exec(
+        &w.db,
+        w.org,
+        Some(w.ws),
+        "INSERT INTO tag_assignments (org_id, workspace_id, id, tag_id, object_type, object_id, value, assigned_by) \
+         SELECT $1, $2, gen_random_uuid(), t.id, 'schema', s.id::text, 'eu', $3 FROM tags t, schemas s",
+        &[w.org, w.ws, w.admin],
+    )
+    .await?;
+    w.copied(0, None, false).await?;
+    let uri = w.on("table", &w.table(0), &tag);
+    let sent = w.send(w.admin, "DELETE", &uri, None).await?;
+    World::refused_for(sent, "1 pipeline dataset holds");
+    // Nothing copied the other table.
+    let uri = w.on("table", &w.table(1), &tag);
+    let (status, answer) = w.send(w.admin, "DELETE", &uri, None).await?;
+    assert!(status.is_success(), "{answer}");
+    assert_eq!(
+        texts(
+            &w,
+            "SELECT object_type || ' ' || value FROM tag_assignments ORDER BY 1"
+        )
+        .await?,
+        vec!["schema eu", "table us"]
+    );
     Ok(())
 }

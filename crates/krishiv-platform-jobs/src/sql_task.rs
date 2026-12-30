@@ -31,7 +31,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use krishiv_platform_api::task_session::{
-    EngineAnswer, OpenAnswer, TaskSession, TaskSessions, TaskStatement,
+    Capture, EngineAnswer, OpenAnswer, TaskSession, TaskSessions, TaskStatement,
 };
 use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_telemetry::metrics::Metrics;
@@ -45,6 +45,7 @@ use crate::held::{Held, Stop};
 use crate::loops::{RunnerFuture, TaskRunner};
 use crate::model::TaskKind;
 use crate::outcome::{End, Failure};
+use crate::output::Output;
 use crate::reaper::Work;
 use crate::scheduler::{Holder, LEASE, RENEW_EVERY};
 use crate::task_log::{Line, LogKey, LogStore, TaskLog};
@@ -57,6 +58,12 @@ pub const OUTCOME_UNKNOWN: &str = "KRISHIV_JOB_STATEMENT_OUTCOME_UNKNOWN";
 pub const TASK_TIMEOUT: &str = "KRISHIV_JOB_TASK_TIMEOUT";
 /// An attempt's timeout when its task names none.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(3600);
+
+/// What is kept of the last statement's result when the task asks for it.
+const CAPTURE: Capture = Capture {
+    max_rows: 100,
+    max_bytes: 1 << 20,
+};
 
 /// How often and how long an attempt is held.
 #[derive(Debug, Clone, Copy)]
@@ -323,6 +330,8 @@ impl Attempt<'_> {
                 error_class: None,
             };
             self.log.line(&line);
+            let last = index + 1 == started.statements.len();
+            let capture = (last && started.capture_result).then_some(CAPTURE);
             let answer = self
                 .engine(
                     || {
@@ -331,6 +340,7 @@ impl Attempt<'_> {
                             sql,
                             parameters: &started.parameters,
                             follow: sent.swap(true, Ordering::Relaxed),
+                            capture,
                         };
                         sessions.run(&session, text)
                     },
@@ -338,12 +348,10 @@ impl Attempt<'_> {
                 )
                 .await?;
             self.in_flight = None;
-            match answer {
-                EngineAnswer::Done => self.log.line(&Line {
-                    message: "the statement finished",
-                    sql: None,
-                    ..line
-                }),
+            let output = match answer {
+                EngineAnswer::Done => None,
+                EngineAnswer::Captured(kept) => Some(Output::Captured(*kept)),
+                EngineAnswer::NotCaptured(reason) => Some(Output::Unavailable { reason }),
                 EngineAnswer::Failed { class, message } => {
                     let failed = Statement {
                         error_class: Some(class.clone()),
@@ -364,8 +372,16 @@ impl Attempt<'_> {
                 EngineAnswer::SessionNotOpen | EngineAnswer::NoAnswer => {
                     return Err(lost(index + 1, index).into());
                 }
+            };
+            self.log.line(&Line {
+                message: "the statement finished",
+                sql: None,
+                ..line
+            });
+            if let Some(output) = output {
+                self.keep(output, started.run_as).await?;
             }
-            if index + 1 == started.statements.len() {
+            if last {
                 return Err(Stop::End(End::Succeeded, Some(statement)));
             }
             match self
@@ -378,6 +394,26 @@ impl Attempt<'_> {
             }
         }
         Err(End::Succeeded.into())
+    }
+
+    /// Stores the attempt's output, before the commit that ends it. What cannot be stored is not tried again: the
+    /// attempt ends by its statement, and the output is then not there.
+    async fn keep(&mut self, output: Output, run_as: Uuid) -> Result<(), Stop> {
+        let Some(logs) = self.task.logs else {
+            return Ok(());
+        };
+        let key = LogKey {
+            holder: self.claim.holder,
+            attempt: self.claim.attempt.clone(),
+        };
+        let limit = self.task.timing.close;
+        let body = output.stored(run_as);
+        // The store logs what failed.
+        let _ = self
+            .held
+            .renewing(timeout(limit, logs.write_output(&key, body)))
+            .await?;
+        Ok(())
     }
 
     /// An engine call, made again while `silent` says that it got no answer.

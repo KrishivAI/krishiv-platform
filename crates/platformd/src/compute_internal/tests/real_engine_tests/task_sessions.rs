@@ -32,10 +32,10 @@ const INSERT: &str = "INSERT INTO lab.n.t VALUES (1)";
 const SETTLE: Duration = Duration::from_secs(3);
 
 /// A lab with one running attempt of a job that acts as ben, who has no other open statement.
-struct Task {
-    lab: Lab,
-    sessions: ConnectSessions,
-    session: TaskSession,
+pub(super) struct Task {
+    pub(super) lab: Lab,
+    pub(super) sessions: ConnectSessions,
+    pub(super) session: TaskSession,
     /// Cuts every connection to the member.
     cut: Arc<Notify>,
 }
@@ -62,7 +62,7 @@ async fn proxy(to: SocketAddr, cut: Arc<Notify>) -> Result<SocketAddr, Box<dyn E
 }
 
 impl Task {
-    async fn new() -> Result<Self, Box<dyn Error>> {
+    pub(super) async fn new() -> Result<Self, Box<dyn Error>> {
         let (lab, ben) = lab_with_a_writer().await?;
         let cut = Arc::new(Notify::new());
         let address = proxy(lab.server.address, Arc::clone(&cut)).await?;
@@ -141,7 +141,7 @@ impl Task {
     }
 
     /// Opens the session and stores what the engine calls it, as the executor does.
-    async fn open(&mut self) -> TestResult {
+    pub(super) async fn open(&mut self) -> TestResult {
         let engine = match self.sessions.open(&self.session).await {
             OpenAnswer::Open(engine) => engine,
             other => return Err(format!("{other:?}\n{}", self.lab.log()).into()),
@@ -167,7 +167,7 @@ impl Task {
     }
 
     /// The attempt is over, and its session is not confirmed closed.
-    async fn end_attempt(&self) -> TestResult {
+    pub(super) async fn end_attempt(&self) -> TestResult {
         let mut tx = self
             .lab
             .db
@@ -182,7 +182,7 @@ impl Task {
     }
 
     /// Kills the engine and starts it again as the same member, with `extra` settings.
-    async fn restart(&mut self, extra: &[(&str, &str)]) -> TestResult {
+    pub(super) async fn restart(&mut self, extra: &[(&str, &str)]) -> TestResult {
         self.lab.server.child.kill()?;
         tokio::time::timeout(LONG, async {
             while self.lab.server.child.try_wait()?.is_none() {
@@ -232,6 +232,7 @@ impl Task {
             sql,
             parameters,
             follow,
+            capture: None,
         };
         Ok(tokio::time::timeout(LONG, self.sessions.run(&self.session, statement)).await?)
     }

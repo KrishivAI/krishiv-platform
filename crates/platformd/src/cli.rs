@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The `platformd` words (`serve`, `migrate`, `backup-worker`, `backup`, `restore`, `init`, `probe`, `status`,
-//! `setup`, `upgrade-check`, `purge`), run over the [`Extensions`](crate::ext::Extensions) an edition's binary links
-//! ([`run`]).
+//! The `platformd` words (`serve`, `migrate`, `backup-worker`, `backup`, `restore`, `init`, `admin root-key add`,
+//! `probe`, `status`, `setup`, `upgrade-check`, `purge`), run over the [`Extensions`](crate::ext::Extensions) an
+//! edition's binary links ([`run`]).
 
 use std::io::Write as _;
 use std::process::ExitCode;
 
 use crate::ext::Extensions;
+use crate::program_secret;
 use crate::serve::{ServeConfig, start_with};
 
 /// Runs the word typed on the command line over `ext`: what `platformd` does, with the extensions its edition links.
@@ -53,6 +54,12 @@ pub async fn run(ext: Extensions) -> ExitCode {
         Some(word @ ("backup-worker" | "backup")) => backup(word, rest).await,
         Some("restore") => restore(rest).await,
         Some("init") => init_main(name, rest.to_vec()).await,
+        Some("admin") if rest.first().is_some_and(|w| w == "program-secret") => {
+            program_secret_main(name, &rest[1..]).await
+        }
+        Some("admin") if rest.first().is_some_and(|word| word == "root-key") => {
+            root_key(rest.get(1..).unwrap_or_default())
+        }
         Some("probe") => probe(rest).await,
         Some("status") => status(rest).await,
         Some("setup") => setup(rest).await,
@@ -62,7 +69,7 @@ pub async fn run(ext: Extensions) -> ExitCode {
         Some(other) => {
             let _ = writeln!(
                 std::io::stderr().lock(),
-                "platformd: unknown command `{other}` (serve, migrate, backup-worker, backup now | init | kit | role-sql, restore, init or admin init, probe --ready, status --json, setup --open | --print, upgrade-check, purge held | release, doctor [--json], --version)"
+                "platformd: unknown command `{other}` (serve, migrate, backup-worker, backup now | init | kit | role-sql, restore, init or admin init, admin root-key add <file>, admin program-secret list | remove, probe --ready, status --json, setup --open | --print, upgrade-check, purge held | release, doctor [--json], --version)"
             );
             ExitCode::from(2)
         }
@@ -300,6 +307,31 @@ async fn doctor(words: &[String]) -> ExitCode {
     ExitCode::from(report.exit_code())
 }
 
+/// `admin program-secret list | remove <program>:<role>`.
+async fn program_secret_main(name: &str, words: &[String]) -> ExitCode {
+    let command = match program_secret::parse_admin(words) {
+        Ok(command) => command,
+        Err(e) => {
+            let _ = writeln!(std::io::stderr().lock(), "{name}: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    let env = |key: &str| std::env::var(key).ok();
+    let result = match crate::config::init_store(&env) {
+        Ok((store, _)) => program_secret::admin(&store, &command, &mut std::io::stdout().lock())
+            .await
+            .map_err(|e| e.to_string()),
+        Err(e) => Err(e.to_string()),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            let _ = writeln!(std::io::stderr().lock(), "{name}: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 /// `init [--recover] [--print-link | --no-link] [--region] [--cell]`: exit 0 once the transaction commits, 1 on a
 /// failure, 2 on a usage error.
 async fn init_main(name: &str, words: Vec<String>) -> ExitCode {
@@ -311,20 +343,52 @@ async fn init_main(name: &str, words: Vec<String>) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let env = |name: &str| std::env::var(name).ok();
-    let result = match crate::config::init_store(&env) {
-        Ok((store, console)) => {
-            let mut stdout = std::io::stdout().lock();
-            let mut stderr = std::io::stderr().lock();
-            let ran = init::run(&store, &args, &console, &mut stdout, &mut stderr).await;
-            ran.and_then(|()| Ok(stdout.flush()?))
-        }
-        Err(e) => Err(e),
-    };
-    match result {
+    match init_run(&args).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             let _ = writeln!(std::io::stderr().lock(), "{name}: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `init`: the root key's file first, when one is configured and none is there, so a failure to make it leaves no
+/// setup link behind. What it made goes to standard error; standard output stays the link's.
+async fn init_run(args: &crate::init::InitArgs) -> Result<(), crate::init::InitError> {
+    let env = |name: &str| std::env::var(name).ok();
+    let (store, console) = crate::config::init_store(&env)?;
+    if let Some(made) = crate::root_key::make_first(&store, env).await? {
+        writeln!(std::io::stderr().lock(), "{made}")?;
+    }
+    let mut stdout = std::io::stdout().lock();
+    let mut stderr = std::io::stderr().lock();
+    crate::init::run(&store, args, &console, &mut stdout, &mut stderr).await?;
+    Ok(stdout.flush()?)
+}
+
+/// `admin root-key add <file>`.
+fn root_key(args: &[String]) -> ExitCode {
+    use crate::root_key::{RootKeyFiles, USAGE, add};
+    let [verb, file] = args else {
+        let _ = writeln!(std::io::stderr().lock(), "{USAGE}");
+        return ExitCode::from(2);
+    };
+    if verb != "add" || file.is_empty() || file.starts_with('-') {
+        let _ = writeln!(std::io::stderr().lock(), "{USAGE}");
+        return ExitCode::from(2);
+    }
+    let done = RootKeyFiles::from_vars(|name| std::env::var(name).ok()).and_then(|files| {
+        add(
+            std::path::Path::new(file),
+            files.as_ref(),
+            &mut std::io::stdout().lock(),
+        )
+        .map_err(|e| e.to_string())
+    });
+    match done {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            let _ = writeln!(std::io::stderr().lock(), "admin root-key add: {e}");
             ExitCode::FAILURE
         }
     }
@@ -504,7 +568,8 @@ async fn setup(args: &[String]) -> ExitCode {
     }
 }
 
-/// `init --print-link`'s link, or `None` when it failed. Its other lines and its causes are discarded: the link
+/// `init --print-link`'s link, or `None` when it failed. Its other lines are discarded, and its causes but the root
+/// key file's: the link
 /// goes to the opener's argv and nowhere else.
 async fn print_link(var: &impl Fn(&str) -> Option<String>) -> Option<String> {
     use crate::init::{self, InitArgs, LinkOutput};
@@ -514,7 +579,20 @@ async fn print_link(var: &impl Fn(&str) -> Option<String>) -> Option<String> {
         output: LinkOutput::PrintLink,
         region: None,
         cell: None,
+        secrets: Vec::new(),
+        replace: krishiv_platform_store::program_secret::Replace::Never,
     };
+    // The one failure that is said: without the root key's file every later start fails too.
+    match crate::root_key::make_first(&store, var).await {
+        Ok(None) => {}
+        Ok(Some(made)) => {
+            let _ = writeln!(std::io::stderr().lock(), "{made}");
+        }
+        Err(e) => {
+            let _ = writeln!(std::io::stderr().lock(), "{e}");
+            return None;
+        }
+    }
     let mut link = Vec::new();
     init::run(&store, &args, &console, &mut link, &mut std::io::sink())
         .await

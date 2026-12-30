@@ -216,7 +216,7 @@
   min-height: 0;
 }
 .db-text {
-  max-width: 70ch;
+  max-width: var(--w-text);
   overflow-wrap: anywhere;
 }
 .db-text > :first-child {

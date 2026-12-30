@@ -12,7 +12,8 @@ import type { components } from "#lib/api/schema.gen.ts";
 import type { Tone } from "#lib/computes/state.ts";
 import * as m from "#lib/i18n/gen/onboarding.ts";
 import { runStateView, type Run } from "#lib/jobs/model.ts";
-import { listText, stateView, type QueryRecord } from "#lib/queries/model.ts";
+import { stateView, type QueryRecord } from "#lib/queries/model.ts";
+import { listText } from "#lib/queries/words.ts";
 
 export type HomeBody = components["schemas"]["HomeBody"];
 export type RecentItem = components["schemas"]["RecentItem"];

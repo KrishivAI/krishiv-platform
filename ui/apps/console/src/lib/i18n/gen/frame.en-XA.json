@@ -24,6 +24,7 @@
   "groupBuild": "[Büîld ·]",
   "groupOperate": "[Öpéráté ·]",
   "groupManage": "[Máñágé ·]",
+  "groupPeople": "[Péöplé áñd áççéšš ·····]",
   "groupData": "[Dátá ·]",
   "groupRun": "[Rüñ ·]",
   "workspaceChoose": "[{ws}. Çháñgé wörkšpáçé ·······]",
@@ -31,10 +32,11 @@
     "one": "[{count} réqüéšt wáîtîñg ········]",
     "other": "[{count} réqüéštš wáîtîñg ········]"
   },
-  "help": "[Hélp ·]",
+  "waitingMore": "[{count} ör möré réqüéštš wáîtîñg ···········]",
+  "docs": "[Döçš ·]",
   "helpNotices": "[Öpéñ šöürçé ñötîçéš ······]",
   "helpSetup": "[Šét üp wîth ýöür ágéñt ·······]",
-  "helpVersions": "[Krîšhîv Plátförm {platform}, ÅPÎ {api} ··············]",
+  "helpVersions": "[Krîšhîv Dátá Plátförm {platform}, ÅPÎ {api} ················]",
   "theme": "[Thémé ·]",
   "themeSystem": "[Šýštém ·]",
   "themeLight": "[Lîght ·]",
@@ -58,6 +60,7 @@
   "menuMonitoring": "[Héálth ·]",
   "menuActivity": "[Åçtîvîtý ··]",
   "menuAccess": "[Åççéšš ·]",
+  "menuRequests": "[Réqüéštš ··]",
   "menuApprovals": "[Réqüéštš ··]",
   "menuAudit": "[Åüdît ·]",
   "menuUsage": "[Üšágé ·]",
@@ -70,10 +73,11 @@
   "crumbs": "[Bréádçrümb ··]",
   "viewPeople": "[Péöplé ·]",
   "viewGroups": "[Gröüpš ·]",
-  "viewRequests": "[Réqüéštš ··]",
+  "viewRequests": "[Åççéšš réqüéštš ····]",
   "viewReach": "[Whö çáñ réáçh whát ······]",
   "homeMorning": "[Gööd mörñîñg, {name} ······]",
   "homeAfternoon": "[Gööd áftérñööñ, {name} ·······]",
   "homeEvening": "[Gööd évéñîñg, {name} ······]",
-  "homeNewQuery": "[Ñéw qüérý ··]"
+  "homeNewQuery": "[Ñéw qüérý ··]",
+  "homeLoadData": "[Löád dátá ··]"
 }

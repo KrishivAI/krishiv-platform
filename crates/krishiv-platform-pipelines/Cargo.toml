@@ -1,6 +1,6 @@
 [package]
 name = "krishiv-platform-pipelines"
-description = "The pipelines module of the Krishiv platform: pipelines, their versions, files and storage folders"
+description = "The pipelines module of the Krishiv Data Platform: pipelines, their versions, files and storage folders"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -23,7 +23,7 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 sqlx = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["rt"] }
+tokio = { workspace = true, features = ["macros", "rt", "time"] }
 utoipa = { workspace = true }
 uuid = { workspace = true, features = ["serde", "v7"] }
 

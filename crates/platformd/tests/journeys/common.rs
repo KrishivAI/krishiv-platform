@@ -180,6 +180,7 @@ fn local_computes(
             catalogs: false,
             access_check: false,
             statements: false,
+            pipelines: false,
         },
         local: LocalConfig {
             root: base.join("computes"),
@@ -330,8 +331,10 @@ impl Install {
             mcp_spool_dir: None,
             compute_internal: None,
             programs_tls,
+            router: None,
             sandboxes: None,
             authority_dir: files.as_ref().map(|files| files.0.join("authority")),
+            root_key: None,
             computes,
             storage_root,
             samples_dir: None,

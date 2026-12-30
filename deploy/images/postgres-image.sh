@@ -215,7 +215,7 @@ for arch in "$@"; do
       config: (.config | .Env |= map(select(startswith("GOSU_") | not)) | .Labels = {
         "io.krishiv.base.image": $b,
         "org.opencontainers.image.title": "postgres",
-        "org.opencontainers.image.description": "PostgreSQL for the Krishiv platform: the official image without the packages the server does not need",
+        "org.opencontainers.image.description": "PostgreSQL for the Krishiv Data Platform: the official image without the packages the server does not need",
         "org.opencontainers.image.source": "https://github.com/KrishivAI/krishiv-platform",
         "org.opencontainers.image.version": $v,
         "org.opencontainers.image.revision": $r}),

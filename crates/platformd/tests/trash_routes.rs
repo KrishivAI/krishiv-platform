@@ -254,7 +254,11 @@ impl World {
         .bind(self.ws)
         .bind(self.schema)
         .bind(kind)
-        .bind(if kind == "registered_model" { "model" } else { "relation" })
+        .bind(match kind {
+            "registered_model" => "model",
+            "volume" => "volume",
+            _ => "relation",
+        })
         .bind(name)
         .bind(owner)
         .fetch_one(&mut *tx)
@@ -1337,5 +1341,112 @@ async fn drops_undrops_purges_and_the_sweeper_never_deadlock() -> TestResult {
     .fetch_one(&mut admin)
     .await?;
     assert_eq!(deadlocks, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_folder_of_a_volume_takes_grants_under_its_normalised_prefix() -> TestResult {
+    let w = world().await?;
+    let volume = w.object("volume", "v", w.owner).await?;
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query(
+        "INSERT INTO volumes (org_id, workspace_id, object_id, kind, location, versions, created_by) \
+         VALUES ($1, $2, $3, 'managed', 'w/v/1/', true, $4)",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(volume)
+    .bind(w.owner)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    w.enter(w.owner).await?;
+    w.enter(w.other).await?;
+    let folder = format!("volume_path/{volume}/in/a");
+
+    // With and without the last `/`, one folder.
+    for object in [folder.clone(), format!("{folder}/")] {
+        assert_eq!(
+            w.change_grant("POST", w.owner, &object, w.other).await?,
+            200,
+            "{object}"
+        );
+    }
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT object_type, object_id FROM grants WHERE object_type = 'volume_path'",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    assert_eq!(
+        rows,
+        [("volume_path".to_owned(), format!("{volume}/in/a/"))]
+    );
+    let (status, shared) = w.read(w.other, "shared?direction=with_me").await?;
+    assert_eq!(status, 200);
+    assert!(shared.to_string().contains("v/in/a/"), "{shared}");
+
+    for (bad, class) in [
+        ("", "KRISHIV_FILE_PATH_INVALID"),
+        ("in//a", "KRISHIV_FILE_PATH_INVALID"),
+        (&"a".repeat(513), "KRISHIV_FILE_PATH_INVALID"),
+        ("in/../a", "KRISHIV_NAME_RESERVED"),
+        (".versions/x", "KRISHIV_NAME_RESERVED"),
+        (".staging/", "KRISHIV_NAME_RESERVED"),
+    ] {
+        let object = format!("volume_path/{volume}/{bad}");
+        let (status, body) = w.read(w.owner, &format!("grants?object={object}")).await?;
+        assert_eq!(status, 400, "{bad:?}: {body}");
+        assert!(body.to_string().contains(class), "{bad:?}: {body}");
+    }
+    for absent in [
+        format!("volume_path/{}/in/", Uuid::new_v4()),
+        "volume_path/v/in/".to_owned(),
+        format!("volume_path/{}/in/", w.catalog),
+    ] {
+        assert_eq!(
+            w.change_grant("POST", w.owner, &absent, w.other).await?,
+            404,
+            "{absent}"
+        );
+    }
+
+    let (status, listed) = w.read(w.owner, &format!("grants?object={folder}")).await?;
+    assert_eq!(status, 200, "{listed}");
+    assert!(
+        listed
+            .to_string()
+            .contains(&PersonId::from_uuid(w.other).to_string()),
+        "{listed}"
+    );
+
+    // Paths are compared byte for byte: a composed and a decomposed `é` are two folders.
+    for accent in ["\u{e9}", "e\u{301}"] {
+        let object = format!("volume_path/{volume}/{accent}");
+        assert_eq!(
+            w.change_grant("POST", w.owner, &object, w.other).await?,
+            200
+        );
+    }
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let folders: i64 = sqlx::query_scalar(
+        "SELECT count(DISTINCT object_id) FROM grants WHERE object_type = 'volume_path'",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    assert_eq!(folders, 3);
+
+    // In the trash it is absent, but for a revoke.
+    w.drop_object(volume, w.owner).await?;
+    assert_eq!(
+        w.change_grant("POST", w.owner, &folder, w.other).await?,
+        404
+    );
+    assert_eq!(
+        w.change_grant("DELETE", w.owner, &folder, w.other).await?,
+        204
+    );
     Ok(())
 }

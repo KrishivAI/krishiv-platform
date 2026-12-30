@@ -13,7 +13,7 @@ pub(crate) const AREA: Area = Area {
     operations: &OPERATIONS,
     without_allowed: &WITHOUT_ALLOWED,
     without_failed: &WITHOUT_FAILED,
-    elsewhere: &[],
+    elsewhere: &[&ELSEWHERE],
 };
 
 #[test]
@@ -26,18 +26,22 @@ fn each_operation_leaves_its_records() -> TestResult {
 }
 
 /// The served operations of the area that record and need a caller, by name.
-const OPERATIONS: [&str; 16] = [
+const OPERATIONS: [&str; 20] = [
     "cancel_operation",
     "cancel_statement",
     "close_compute_session",
     "create_compute",
     "create_compute_policy",
+    "create_compute_report_token",
     "create_compute_token",
     "create_statement_token",
     "delete_compute",
     "delete_compute_policy",
+    "get_statement_result",
+    "put_network_allowlist",
     "resize_compute",
     "restart_compute",
+    "revoke_compute_report_token",
     "run_statement",
     "start_compute",
     "stop_compute",
@@ -45,22 +49,29 @@ const OPERATIONS: [&str; 16] = [
     "update_compute_policy",
 ];
 
+/// Its record is held by the computes crate's `network_allowlist` tests.
+const ELSEWHERE: [&str; 1] = ["put_network_allowlist"];
+
 /// No allowed call here: they need an operation that can be cancelled, a running compute and a loaded signer. The
 /// tests of their crates make them.
-const WITHOUT_ALLOWED: [&str; 5] = [
+const WITHOUT_ALLOWED: [&str; 6] = [
     "cancel_operation",
     "close_compute_session",
     "create_compute_token",
     "create_statement_token",
+    // A download needs a finished statement, so a running compute; the computes crate's tests download one.
+    "get_statement_result",
     "restart_compute",
 ];
 
 /// No failing call here, and why.
-const WITHOUT_FAILED: [&str; 2] = [
+const WITHOUT_FAILED: [&str; 3] = [
     // Fails for an expired statement (`410`) and a compute that does not answer (`503`): the computes crate's tests.
     "cancel_statement",
     // `404` for a compute that is not there and `503` without a signer; else only an error of ours.
     "create_compute_token",
+    // Fails for a result that is gone or too large: the computes crate's tests.
+    "get_statement_result",
 ];
 
 /// Computes, a statement and an operation.
@@ -104,7 +115,8 @@ async fn walk(run: &mut Run<'_>, home: &str) -> TestResult {
         with("", json!({"compute": "etl", "text": "SELECT 1"})),
     )
     .await?;
-    let statement = json!({"compute": "bi", "text": "SELECT 1"});
+    // No engine runs it here, so a wait for its end would only take its 10 seconds.
+    let statement = json!({"compute": "bi", "text": "SELECT 1", "wait_timeout": 0});
     let statement = run.made("run_statement", with("", statement)).await?;
     run.made("cancel_statement", to(&text(&statement, "id")?))
         .await?;
@@ -117,6 +129,17 @@ async fn walk(run: &mut Run<'_>, home: &str) -> TestResult {
     register(run.w).await?;
     // A registered server's statements are its own, so no statement token: `409 KRISHIV_STATEMENTS_UNAVAILABLE`.
     run.fails_with(409, "create_statement_token", to(&text(&theirs, "id")?))
+        .await?;
+    let token = run
+        .made("create_compute_report_token", with("theirs", json!({})))
+        .await?;
+    let id = text(&token["token"], "id")?;
+    run.made("revoke_compute_report_token", to(&format!("theirs/{id}")))
+        .await?;
+    // The platform reads its own computes' records itself, so they have no such token.
+    run.fails_with(409, "revoke_compute_report_token", to(&format!("etl/{id}")))
+        .await?;
+    run.fails_with(409, "create_compute_report_token", with("etl", json!({})))
         .await?;
     run.fails("start_compute", to("theirs")).await?;
     run.fails("stop_compute", to("theirs")).await?;

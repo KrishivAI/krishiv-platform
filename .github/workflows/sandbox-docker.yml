@@ -2,8 +2,9 @@
 # Copyright 2026 Krishiv AI
 # The `docker` sandbox backend on an engine that can hold every limit it promises: gVisor (`runsc`) as a runtime, and
 # volumes on XFS with project quotas, which is what Docker's `size` option for a volume needs. Both change the
-# machine's Docker engine, so this is GitHub-hosted only and never runs on vps2's shared runners. The same tests run
-# in `ci.yml` with the engine as it is.
+# machine's Docker engine, so this is GitHub-hosted only and never runs on vps2's shared runners. The merge queue runs
+# the same tests in `ci.yml` with the engine as it is; the nightly run calls this workflow, because its other jobs are
+# on vps2, whose rootless Docker the backend refuses.
 # Not a required check: GitHub's image brings its own engine version, and a pull request of another crate has no use
 # for it.
 # A draft pull request skips the job; marking it ready for review starts it.
@@ -30,12 +31,14 @@ on:
       - crates/krishiv-sandboxd/**
       - .github/workflows/sandbox-docker.yml
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: sandbox-docker-${{ github.ref }}
+  # With the event: a push to main must not cancel the nightly run's call.
+  group: sandbox-docker-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -50,7 +53,7 @@ jobs:
       CARGO_TERM_COLOR: never
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

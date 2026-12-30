@@ -9,7 +9,8 @@
   import { createQuery } from "@tanstack/svelte-query";
   import { chooseCompute, storedChoice } from "#lib/computes/current.svelte.ts";
   import { pickCompute } from "#lib/computes/picker.ts";
-  import { computeSizesQuery, defaultComputeQuery, usableComputesQuery } from "#lib/computes/queries.ts";
+  import { defaultComputeQuery, usableComputesQuery } from "#lib/computes/queries.ts";
+  import { computeSizesQuery } from "#lib/computes/sizes.ts";
   import { price, stateView } from "#lib/computes/state.ts";
   import Dropdown from "#lib/frame/Dropdown.svelte";
   import * as m from "#lib/i18n/gen/compute-state.ts";
@@ -38,8 +39,9 @@
 
 {#if current}
   <Dropdown label={m.pickerLabel({ name: current.name, meta: meta(current) })} buttonClass="k-compute">
-    {#snippet button()}<span class={dot(stateView(current.state).tone)} aria-hidden="true"
-      ></span>{current.name}&#32;<span class="meta">
+    {#snippet button()}<span class={dot(stateView(current.state).tone)} aria-hidden="true"></span><span class="name">
+        {current.name}
+      </span>&#32;<span class="meta">
         {buttonMeta(current)}
       </span><Icon name="cd" small />{/snippet}
     {#snippet items(close)}

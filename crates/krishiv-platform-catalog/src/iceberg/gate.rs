@@ -79,6 +79,17 @@ pub enum Object<'a> {
         /// The view.
         view: &'a ViewRow,
     },
+    /// A metric view.
+    MetricView {
+        /// Its catalog.
+        catalog: &'a CatalogRow,
+        /// Its schema.
+        schema: &'a SchemaRow,
+        /// Its object id.
+        id: uuid::Uuid,
+        /// Its owner.
+        owner_id: uuid::Uuid,
+    },
 }
 
 /// Which rows a list below one object reads ([`View::children`]). It may be too wide, never too narrow: the list
@@ -150,6 +161,15 @@ pub trait Gate: Send + Sync {
         &'a self,
         tx: &'a mut TenantTx,
         caller: &'a Caller,
+        workspace_id: Uuid,
+        object: Object<'a>,
+    ) -> PolicedFuture<'a>;
+
+    /// The row filters and column masks on the object, whoever reads it: also those that except the caller's teams.
+    /// For a copy of the object, which has none of them.
+    fn protected<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
         workspace_id: Uuid,
         object: Object<'a>,
     ) -> PolicedFuture<'a>;

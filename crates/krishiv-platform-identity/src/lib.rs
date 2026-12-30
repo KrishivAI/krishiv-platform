@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! Krishiv Platform identity module (O3). Today its route table and the request and answer types (SH1-1: shapes
+//! Krishiv Data Platform identity module (O3). Today its route table and the request and answer types (SH1-1: shapes
 //! before handlers): sign-in and sign-out ([`auth`]), the caller's own ([`me`]), the organization admin's
 //! ([`org`]), a workspace's members, picker, tokens and tickets ([`workspace`]), and the tenancy routes of
 //! phase 1 ([`tenancy`], `tenancy.md` section 7). The handlers come with ID1-1 to ID1-5 and TN1-1; each mounts
 //! by its entry here.
 
 mod common;
+mod notice_routes;
 
 pub mod accept;
 pub mod agent;
@@ -38,6 +39,7 @@ pub mod oidc_sign_in;
 pub mod opaque;
 pub mod org;
 pub mod org_setting_routes;
+pub mod overview;
 pub mod own;
 pub mod passkey_routes;
 pub mod password_change;
@@ -47,6 +49,7 @@ pub mod person;
 pub mod picker;
 mod principal_state;
 pub mod profile;
+pub mod recovery_routes;
 pub mod routes;
 pub mod sandbox_key;
 pub mod secret_ref;
@@ -64,6 +67,7 @@ pub mod throttle;
 pub mod time_zone_names;
 pub mod token;
 pub mod token_exchange;
+pub mod totp_routes;
 pub mod trust_rule;
 pub mod trust_rule_routes;
 pub mod verifier;

@@ -2,6 +2,8 @@
 // Copyright 2026 Krishiv AI
 //! Unit tests of `serve.rs` and the modules of `serve/`.
 
+use std::path::PathBuf;
+
 use krishiv_platform_api::console::Console;
 use krishiv_platform_api::forwarded::Forwarded;
 use krishiv_platform_outbound::Egress;
@@ -9,6 +11,7 @@ use krishiv_platform_outbound::Egress;
 use super::super::listeners::{browser_origin, forwarded, published_on_loopback};
 use super::super::sign_in::rp_id;
 use super::super::*;
+use crate::managed::STORAGE_ROOT;
 
 /// The document's reserved workspace names are the names the server refuses: the ones reserved for every
 /// resource, and the catalog's.
@@ -486,6 +489,55 @@ fn config_with(
     Ok(read?)
 }
 
+/// A database file whose URL does not parse stops the start with the variable and the path; the text, which may hold a
+/// password, is in neither the message nor the `Debug` output.
+#[test]
+fn a_database_file_with_a_broken_url_is_named_and_never_quoted()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("url");
+    std::fs::write(&file, "postgres://u:hunter2@[db.example/krishiv\n")?;
+    let path = file.display().to_string();
+    let refused = database_url(|_| Some(path.clone()), APP_URL_FILE);
+    let Err(ServeError::Config(text)) = &refused else {
+        return Err("a broken URL was read as one".into());
+    };
+    assert!(
+        text.starts_with(&format!("{APP_URL_FILE}: {path} ")),
+        "{text}"
+    );
+    for shown in [text.clone(), format!("{refused:?}")] {
+        assert!(!shown.contains("hunter2"), "{shown}");
+    }
+    Ok(())
+}
+
+/// An empty value is unset, as a shell's `KRISHIV_CONSOLE_DIR=` means: not a directory named "".
+#[test]
+fn an_empty_path_variable_is_unset() -> Result<(), Box<dyn std::error::Error>> {
+    let paths = |value: &str| -> Result<_, Box<dyn std::error::Error>> {
+        let config = config_with(&[
+            (CONSOLE_DIR, value),
+            (LISTEN_PROGRAMS, value),
+            (SAMPLES_DIR, value),
+            (MCP_SPOOL_DIR, value),
+        ])??;
+        Ok([
+            config.console_dir,
+            config.programs_socket,
+            config.samples_dir,
+            config.mcp_spool_dir,
+        ])
+    };
+    assert_eq!(paths("")?, [None, None, None, None]);
+    let given = Some(std::path::PathBuf::from("/srv/krishiv"));
+    assert_eq!(
+        paths("/srv/krishiv")?,
+        [given.clone(), given.clone(), given.clone(), given]
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn the_sign_in_routes_get_the_outbound_oidc_client() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -623,5 +675,59 @@ async fn members_that_ask_without_a_listener_refuse_the_start()
         "{:?}",
         started.as_ref().err()
     );
+    Ok(())
+}
+
+#[test]
+fn the_router_settings_come_from_the_environment() -> Result<(), Box<dyn std::error::Error>> {
+    let own = rustix::process::geteuid().as_raw();
+    let other = own.wrapping_add(1).to_string();
+    let (other, own) = (other.as_str(), own.to_string());
+    let unset = config_with(&[(ROUTER_DOMAIN, "")])??;
+    assert_eq!(unset.router, None);
+    let tls_only = config_with(&[(ROUTER_DOMAIN, "krishiv.test")])??;
+    assert_eq!(
+        tls_only.router,
+        Some(RouterSettings {
+            domain: "krishiv.test".to_owned(),
+            socket_uid: None,
+        })
+    );
+    let both = config_with(&[
+        (ROUTER_DOMAIN, "krishiv.test"),
+        (LISTEN_PROGRAMS, "/run/krishiv/internal.sock"),
+        (PROGRAMS_ROUTER_UID, other),
+    ])??;
+    assert_eq!(both.router.and_then(|r| r.socket_uid), other.parse().ok());
+    for refused in [
+        &[(PROGRAMS_ROUTER_UID, "router")][..],
+        &[
+            (ROUTER_DOMAIN, "krishiv.test"),
+            (LISTEN_PROGRAMS, "/run/krishiv/internal.sock"),
+            (PROGRAMS_ROUTER_UID, own.as_str()),
+        ],
+        &[(PROGRAMS_ROUTER_UID, other)],
+        &[
+            (ROUTER_DOMAIN, "krishiv.test"),
+            (PROGRAMS_ROUTER_UID, other),
+        ],
+        &[
+            (LISTEN_PROGRAMS, "/run/krishiv/internal.sock"),
+            (PROGRAMS_ROUTER_UID, other),
+        ],
+    ] {
+        let config = config_with(refused)?;
+        assert!(
+            matches!(&config, Err(ServeError::Config(text)) if text.contains(PROGRAMS_ROUTER_UID)),
+            "{refused:?}: {config:?}"
+        );
+    }
+    for domain in ["Krishiv.test", "krishiv.test.", " krishiv.test"] {
+        let config = config_with(&[(ROUTER_DOMAIN, domain)])?;
+        assert!(
+            matches!(&config, Err(ServeError::Config(text)) if text.contains(ROUTER_DOMAIN)),
+            "{domain:?}: {config:?}"
+        );
+    }
     Ok(())
 }

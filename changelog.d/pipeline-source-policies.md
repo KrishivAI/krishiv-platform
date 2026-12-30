@@ -1,0 +1,1 @@
+- Internal: a pipeline source is checked for row filters and column masks on the table itself, whichever teams a policy excepts.

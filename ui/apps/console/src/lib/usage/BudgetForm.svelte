@@ -12,14 +12,17 @@
   import { teamsQuery } from "#lib/teams/query.ts";
   import Icon from "#lib/ui/Icon.svelte";
   import {
+    amountOf,
     type Budget,
     budgetsQuery,
+    budgetStatusQuery,
     changeBudget,
     createBudget,
     createOf,
     type Draft,
     draftOf,
     type Field,
+    mayStop,
     patchOf,
     problems,
     refusal,
@@ -56,6 +59,15 @@
     queryFn: async () => body(await api.GET("/api/v1/org/cost-tags")),
     enabled: !budget && d.kind === "tag",
   }));
+  const stoppable = $derived(mayStop(base ? base.scope.kind : d.kind));
+  const status = createQuery(() => ({
+    ...budgetStatusQuery(ws, base?.id ?? ""),
+    enabled: !!base && stoppable && d.stops,
+  }));
+  // Ticked on a budget that is used up already, it stops queries from now on: said before it is saved.
+  const usedUp = $derived(
+    !!base && stoppable && d.stops && (status.data?.spent ?? -1) >= (amountOf(d.amount) ?? Infinity),
+  );
   const metered = $derived((computes.data?.items ?? []).filter((c) => c.backend !== "registered" && c.kind !== "job"));
   const tagKeys = $derived([...(tags.data?.keys.map((k) => k.key) ?? []), ...(tags.data?.built_in ?? [])]);
   const reason = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
@@ -65,7 +77,7 @@
 
   const save = createMutation(() => ({
     mutationFn: (sent: Draft) =>
-      base ? changeBudget(ws, base.id, base.version, patchOf(sent)) : createBudget(ws, createOf(sent)),
+      base ? changeBudget(ws, base.id, base.version, patchOf(sent, base.scope.kind)) : createBudget(ws, createOf(sent)),
     onSuccess: async () => {
       await client.invalidateQueries({ queryKey: usageKeys.budgets(ws) });
       onclose();
@@ -109,7 +121,7 @@
   {#if wrong[field]}<p class="k-field-msg" id="{id}-{field}-e">{wrong[field]}</p>{/if}
 {/snippet}
 
-<form class="k-panel bu-form" bind:this={form} onsubmit={submit} aria-labelledby="{id}-f" novalidate>
+<form class="k-panel bu-form k-measure" bind:this={form} onsubmit={submit} aria-labelledby="{id}-f" novalidate>
   <h2 id="{id}-f">{base ? m.editTitle({ name: base.name }) : m.newBudget()}</h2>
   {#if refused}
     <div class="k-callout k-callout--warn" role="alert">
@@ -143,9 +155,12 @@
   {:else}
     <div class="k-field">
       <label for="{id}-kind">{m.scope()}</label>
-      <select id="{id}-kind" class="k-select" bind:value={d.kind} aria-describedby="{id}-kind-h">
-        {#each SCOPES as k (k)}<option value={k}>{names[k]()}</option>{/each}
-      </select>
+      <span class="k-select-wrap">
+        <select id="{id}-kind" class="k-select" bind:value={d.kind} aria-describedby="{id}-kind-h">
+          {#each SCOPES as k (k)}<option value={k}>{names[k]()}</option>{/each}
+        </select>
+        <Icon name="cd" small />
+      </span>
       <p class="help" id="{id}-kind-h">{m.scopeHelp()}</p>
     </div>
     {#if listError}
@@ -154,47 +169,56 @@
     {#if d.kind === "team"}
       <div class={["k-field", wrong.scope && "k-field--error"]}>
         <label for="{id}-team">{m.team()}</label>
-        <select
-          id="{id}-team"
-          class="k-select"
-          bind:value={d.team}
-          aria-invalid={wrong.scope ? "true" : undefined}
-          aria-describedby={wrong.scope ? `${id}-scope-e` : undefined}
-        >
-          <option value="">{m.choose()}</option>
-          {#each teams.data ?? [] as t (t.id)}<option value={t.id}>{t.name}</option>{/each}
-        </select>
+        <span class="k-select-wrap">
+          <select
+            id="{id}-team"
+            class="k-select"
+            bind:value={d.team}
+            aria-invalid={wrong.scope ? "true" : undefined}
+            aria-describedby={wrong.scope ? `${id}-scope-e` : undefined}
+          >
+            <option value="">{m.choose()}</option>
+            {#each teams.data ?? [] as t (t.id)}<option value={t.id}>{t.name}</option>{/each}
+          </select>
+          <Icon name="cd" small />
+        </span>
         {@render problem("scope")}
       </div>
     {:else if d.kind === "compute"}
       <div class={["k-field", wrong.scope && "k-field--error"]}>
         <label for="{id}-compute">{m.compute()}</label>
-        <select
-          id="{id}-compute"
-          class="k-select"
-          bind:value={d.compute}
-          aria-invalid={wrong.scope ? "true" : undefined}
-          aria-describedby={wrong.scope ? `${id}-scope-e ${id}-compute-h` : `${id}-compute-h`}
-        >
-          <option value="">{m.choose()}</option>
-          {#each metered as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
-        </select>
+        <span class="k-select-wrap">
+          <select
+            id="{id}-compute"
+            class="k-select"
+            bind:value={d.compute}
+            aria-invalid={wrong.scope ? "true" : undefined}
+            aria-describedby={wrong.scope ? `${id}-scope-e ${id}-compute-h` : `${id}-compute-h`}
+          >
+            <option value="">{m.choose()}</option>
+            {#each metered as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
+          </select>
+          <Icon name="cd" small />
+        </span>
         <p class="help" id="{id}-compute-h">{m.computeHelp()}</p>
         {@render problem("scope")}
       </div>
     {:else if d.kind === "tag"}
       <div class={["k-field", wrong.scope && "k-field--error"]}>
         <label for="{id}-key">{m.tagKey()}</label>
-        <select
-          id="{id}-key"
-          class="k-select"
-          bind:value={d.tagKey}
-          aria-invalid={wrong.scope && !d.tagKey ? "true" : undefined}
-          aria-describedby={wrong.scope ? `${id}-scope-e` : undefined}
-        >
-          <option value="">{m.choose()}</option>
-          {#each tagKeys as k (k)}<option value={k}>{k}</option>{/each}
-        </select>
+        <span class="k-select-wrap">
+          <select
+            id="{id}-key"
+            class="k-select"
+            bind:value={d.tagKey}
+            aria-invalid={wrong.scope && !d.tagKey ? "true" : undefined}
+            aria-describedby={wrong.scope ? `${id}-scope-e` : undefined}
+          >
+            <option value="">{m.choose()}</option>
+            {#each tagKeys as k (k)}<option value={k}>{k}</option>{/each}
+          </select>
+          <Icon name="cd" small />
+        </span>
       </div>
       <div class={["k-field", wrong.scope && "k-field--error"]}>
         <label for="{id}-value">{m.tagValue()}</label>
@@ -212,15 +236,18 @@
     {/if}
     <div class="k-field">
       <label for="{id}-unit">{m.unit()}</label>
-      <select
-        id="{id}-unit"
-        class="k-select"
-        bind:value={d.unit}
-        aria-describedby={d.unit === "cost" ? `${id}-unit-h` : undefined}
-      >
-        <option value="core_hours">{m.unitCoreHours()}</option>
-        <option value="cost">{m.unitCost()}</option>
-      </select>
+      <span class="k-select-wrap">
+        <select
+          id="{id}-unit"
+          class="k-select"
+          bind:value={d.unit}
+          aria-describedby={d.unit === "cost" ? `${id}-unit-h` : undefined}
+        >
+          <option value="core_hours">{m.unitCoreHours()}</option>
+          <option value="cost">{m.unitCost()}</option>
+        </select>
+        <Icon name="cd" small />
+      </span>
       {#if d.unit === "cost"}<p class="help" id="{id}-unit-h">{m.unitCostHelp()}</p>{/if}
     </div>
   {/if}
@@ -254,6 +281,19 @@
   </div>
   <label class="k-check"><input type="checkbox" bind:checked={d.forecast} /> {m.forecast()}</label>
   <label class="k-check"><input type="checkbox" bind:checked={d.anomaly} /> {m.anomaly()}</label>
+  {#if stoppable}
+    <label class="k-check">
+      <input type="checkbox" bind:checked={d.stops} aria-describedby="{id}-stops-h" />
+      {m.stops()}
+    </label>
+    <p class="help" id="{id}-stops-h">{m.stopsHelp()}</p>
+    {#if usedUp}
+      <div class="k-callout k-callout--warn" role="alert">
+        <Icon name="warn" />
+        <div><p>{m.stopsNow()}</p></div>
+      </div>
+    {/if}
+  {/if}
 
   <div class="bu-acts">
     <button class="k-btn k-btn--primary" disabled={save.isPending}>

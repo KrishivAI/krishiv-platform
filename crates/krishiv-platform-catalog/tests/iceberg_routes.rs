@@ -90,6 +90,9 @@ impl View for Fixed {
                 schema,
                 view,
             } => vec![&catalog.name, &schema.name, &view.name],
+            Object::MetricView {
+                catalog, schema, ..
+            } => vec![&catalog.name, &schema.name],
         };
         names.iter().all(|n| !self.hidden.contains(n.as_str()))
     }
@@ -116,6 +119,11 @@ impl Gate for Fixed {
         _: Uuid,
         _: Object<'a>,
     ) -> PolicedFuture<'a> {
+        let ids = self.policed.clone();
+        Box::pin(async move { Ok(ids) })
+    }
+
+    fn protected<'a>(&'a self, _: &'a mut TenantTx, _: Uuid, _: Object<'a>) -> PolicedFuture<'a> {
         let ids = self.policed.clone();
         Box::pin(async move { Ok(ids) })
     }
@@ -3852,4 +3860,33 @@ async fn a_callers_commit_names_no_ref_of_a_branch() -> TestResult {
         assert_eq!(body["error"]["details"]["ref"], json!(name));
     }
     t.unchanged(&[]).await
+}
+
+#[tokio::test]
+async fn a_persons_own_schema_is_not_dropped() -> TestResult {
+    let w = Ws::new().await?;
+    let app = w.app(Fixed {
+        verbs: all_verbs(),
+        ..Fixed::default()
+    });
+    let base = format!("/iceberg/v1/{}/namespaces", w.prefix());
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        &base,
+        Some(json!({"namespace": ["mine"]})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query("UPDATE schemas SET personal_of = owner_id WHERE name_key = 'mine'")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let (status, body) = call(&app, Method::DELETE, &format!("{base}/mine"), None).await?;
+    assert_eq!(
+        (status, kind(&body)),
+        (StatusCode::FORBIDDEN, "ForbiddenException")
+    );
+    Ok(())
 }

@@ -71,7 +71,7 @@
   "colLastSeen": "Last active",
   "thisBrowser": "This browser",
   "signOut": "Sign out",
-  "signOutName": "Sign out {client} at {address}",
+  "sessionName": "{client} at {address}",
   "signedOut": "{client} at {address} signed out.",
   "signOutFailed": "{client} was not signed out. {reason}",
   "signOutEverywhere": "Sign out everywhere",
@@ -105,5 +105,6 @@
   "passwordWrong": "That is not your current password.",
   "passwordOff": "Your organization signs in without passwords.",
   "passwordChanged": "Your password is changed. Your other browsers and “krishiv login” are signed out.",
-  "passwordFailed": "Your password was not changed. {reason}"
+  "passwordFailed": "Your password was not changed. {reason}",
+  "myUsage": "See your usage"
 }

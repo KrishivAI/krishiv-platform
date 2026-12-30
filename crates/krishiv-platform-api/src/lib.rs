@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! Krishiv Platform API frame (`api.md` sections 1 to 3): the route table as data, mounting handlers only by
+//! Krishiv Data Platform API frame (`api.md` sections 1 to 3): the route table as data, mounting handlers only by
 //! entry, the one `:verb` helper, the support id and the one error shape on every answer, the `Origin` check of a
 //! cookie session, the body limit and the request deadline, `If-Match` and `ETag`, `GET /api/v1/version` and `GET
 //! /api/v1/audit/actions`, the count and duration of every answer the frame writes (a refusal of the
@@ -27,6 +27,7 @@ pub mod housekeeping;
 pub mod idempotency;
 pub mod limits;
 pub mod lineage;
+pub mod member_step;
 pub mod onboarding;
 pub mod operation;
 pub mod operation_routes;

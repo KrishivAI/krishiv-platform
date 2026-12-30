@@ -69,6 +69,10 @@ impl Gate for Open {
     ) -> PolicedFuture<'a> {
         Box::pin(async { Ok(Vec::new()) })
     }
+
+    fn protected<'a>(&'a self, _: &'a mut TenantTx, _: Uuid, _: Object<'a>) -> PolicedFuture<'a> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
 }
 
 /// The commit path's other side in memory: metadata files by address, every recheck clear, no quota or owner.

@@ -44,11 +44,11 @@ fn fresh() -> Uuid {
 /// A program of the `examples` folder, which cargo builds beside this test.
 fn program(name: &str) -> Result<PathBuf> {
     let test = std::env::current_exe()?;
-    let built = test
-        .parent()
-        .and_then(Path::parent)
-        .ok_or("the test is not in a target folder")?;
-    Ok(built.join("examples").join(name))
+    // The test is in `deps`, or from Cargo 1.100 in `build/<package>/<hash>/out`; examples are in the profile folder.
+    test.ancestors()
+        .map(|folder| folder.join("examples").join(name))
+        .find(|program| program.is_file())
+        .ok_or_else(|| format!("no example program {name} above {}", test.display()).into())
 }
 
 /// A delegated subtree of one test, emptied and removed when the test ends.

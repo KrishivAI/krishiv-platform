@@ -1,0 +1,1 @@
+- Changed: the product is now called Krishiv Data Platform, and its engine Krishiv Data Engine, in the console, docs and API titles. Package, image and command names are unchanged.

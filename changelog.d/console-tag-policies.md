@@ -1,0 +1,1 @@
+- Added: a tag's page in the console shows its row filters and column masks, and creates and deletes them.
