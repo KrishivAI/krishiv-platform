@@ -102,7 +102,9 @@ test.describe("the organization's settings", () => {
     });
   }
 
-  test("the user menu leads to the settings of the organization, for organization administrators only", async ({ page }) => {
+  test("the user menu leads to the settings of the organization, for organization administrators only", async ({
+    page,
+  }) => {
     const overrides: Overrides = {};
     const stubs = await stubApi(page, overrides);
     const entry = page.getByRole("menuitem", { name: "Settings", exact: true });

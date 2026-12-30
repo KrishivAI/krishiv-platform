@@ -180,7 +180,7 @@
     {:else}
       {whoText(e)}
     {/if}
-    {#if e.actor}<span class="au-quiet">{m.through({ name: partyName(e.actor) })}</span>{/if}
+    {#if e.actor}<span class="au-quiet au-through">{m.through({ name: partyName(e.actor) })}</span>{/if}
   </span>
 {/snippet}
 
