@@ -143,6 +143,26 @@ for euros) and does not name the currency yet; the API's answers do, in `currenc
 changing a rate changes past figures too. A figure that used a size with no rate has no cost. Without rates the pages
 show hours only, and a budget can only be in core hours.
 
+### Advice on compute sizes
+
+`GET /api/v1/w/{ws}/usage/size-advice` names the computes that look too small or too large for the queries of the last
+14 full days, in UTC. Only workspace admins can ask. It changes nothing: you decide, and you change the size yourself.
+
+| Advice | When |
+|---|---|
+| The next larger size | On at least 3 of the days, a query spilled to disk or was stopped because it ran out of memory |
+| The next smaller size | No query spilled, ran out of memory or waited 1 second or longer for its turn, and the queries that ran together would use at most 70% of the smaller size's memory and CPU |
+
+- Each advice has the figures behind it. With a [cost rate](../reference/settings.md#cost-rates) for both sizes it also
+  says what the change saves at most, or costs, in 30 days. A smaller compute can take longer for the same work.
+- A compute that is not in the answer has no advice. That does not mean that its size is right.
+- There is no advice for a compute with fewer than 100 queries or queries on fewer than 5 days, with figures missing
+  for more than 5% of its queries, that had another size in those days, or that ran a pipeline. The same goes for
+  registered and serverless computes, the computes of job runs, and a workspace that keeps its query history for less
+  than 14 days.
+- The advice counts the memory that the engine reports for a query. Python functions run in processes of their own, and
+  what they use may not be in that figure: check a compute that runs many of them before you make it smaller.
+
 ## Budgets
 
 **Budgets**, on the Usage page, sets an amount for each calendar month (UTC) and shows how much of it is used. A budget
