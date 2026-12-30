@@ -74,7 +74,7 @@ test("jobs with their last runs; find the ones failing this week", async ({ page
       (s) => s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs" && s.request.url().includes("failing=true"),
     ),
   ).toBe(true);
-  await page.getByLabel("Last run failed").uncheck();
+  await page.getByLabel("Last run failed").click();
   await expect(page).toHaveURL(/\/w\/acme\/jobs$/);
   await expect(grid).toContainText("orders_rollup");
 });
