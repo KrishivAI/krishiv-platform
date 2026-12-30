@@ -87,6 +87,11 @@ impl Gate for Holds {
         let policies = self.1.lock().map(|held| held.clone()).unwrap_or_default();
         Box::pin(async move { Ok(policies) })
     }
+
+    fn protected<'a>(&'a self, _: &'a mut TenantTx, _: Uuid, _: Object<'a>) -> PolicedFuture<'a> {
+        let policies = self.1.lock().map(|held| held.clone()).unwrap_or_default();
+        Box::pin(async move { Ok(policies) })
+    }
 }
 
 fn all_verbs() -> Vec<Verb> {

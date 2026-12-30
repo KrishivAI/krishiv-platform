@@ -25,10 +25,10 @@ use crate::proto::{
     CONTEXT_TYPE_SQL, Catalog, Command, ConfigGetOption, ConfigOperation, ConfigRequest,
     ConfigResponse, ERROR_INFO_TYPE_URL, ErrorInfo, ExecutePlanRequest, ExecutePlanResponse,
     FetchErrorDetailsRequest, FetchErrorDetailsResponse, GetStatusRequest, GetStatusResponse,
-    INTERRUPT_TYPE_OPERATION_ID, InterruptRequest, InterruptResponse, OperationStatusRequest, Plan,
-    ReattachExecuteRequest, ReattachOptions, Relation, ReleaseAll, ReleaseExecuteRequest,
-    ReleaseExecuteResponse, ReleaseSessionRequest, ReleaseSessionResponse, ReleaseUntil,
-    RequestOption, RpcStatus, SetCurrentCatalog, SqlCommand, UserContext,
+    INTERRUPT_TYPE_OPERATION_ID, InterruptRequest, InterruptResponse, OperationStatusRequest,
+    PipelineCommand, Plan, ReattachExecuteRequest, ReattachOptions, Relation, ReleaseAll,
+    ReleaseExecuteRequest, ReleaseExecuteResponse, ReleaseSessionRequest, ReleaseSessionResponse,
+    ReleaseUntil, RequestOption, RpcStatus, SetCurrentCatalog, SqlCommand, UserContext,
 };
 
 /// The `client_type` every request names.
@@ -571,12 +571,36 @@ impl EngineClient {
             root: None,
             command: Some(Command {
                 write_operation_v2: None,
+                pipeline_command: None,
                 sql_command: Some(SqlCommand {
                     input: Some(sql_relation(sql, parameters)),
                 }),
             }),
         };
         self.execute(ids, plan, true, tags).await
+    }
+
+    /// `ExecutePlan` of one pipeline command (a graph's definition or its dry run), not reattachable. It holds the
+    /// text of the pipeline's files, so it never goes into a session that reads by path.
+    ///
+    /// # Errors
+    /// [`CallError::OtherSession`] for such a session, the engine's refusal of the call, or no answer.
+    pub async fn execute_pipeline(
+        &self,
+        ids: Ids<'_>,
+        command: PipelineCommand,
+    ) -> Result<Streaming<ExecutePlanResponse>, CallError> {
+        if !ids.mode.takes_text() {
+            return Err(CallError::OtherSession);
+        }
+        let plan = Plan {
+            root: None,
+            command: Some(Command {
+                pipeline_command: Some(command),
+                ..Command::default()
+            }),
+        };
+        self.execute(ids, plan, false, &[]).await
     }
 
     /// `ExecutePlan` of a query with `parameters`, reattachable: the second half of [`EngineClient::execute_command`].
