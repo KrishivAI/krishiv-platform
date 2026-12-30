@@ -512,7 +512,7 @@ mod tests {
         let run = dry_run_of(GraphAnswer::Planned(vec![full("abc")]));
         let run = run.map(|r| (r.fingerprint, r.compared_with, r.members.len()));
         assert_eq!(run, Ok(("abc".to_owned(), None, 1)));
-        let two = dry_run_of(GraphAnswer::Planned(vec![full("abc"), full("abd")]));
+        let two = dry_run_of(GraphAnswer::Planned(vec![full("abc"), full("xyz")]));
         assert_eq!(two.map_err(|e| e.status()), Err(503));
     }
 

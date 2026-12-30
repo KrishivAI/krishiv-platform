@@ -161,7 +161,10 @@ async fn a_check_plans_as_its_caller_with_the_state_in_the_managed_folder() -> T
         &storage,
         &[
             GOOD[0],
-            ("b.sql", "CREATE MATERIALIZED VIEW total AS SELEC 1"),
+            (
+                "b.sql",
+                "CREATE MATERIALIZED VIEW total AS SELECT FROM WHERE",
+            ),
         ],
     )
     .await?;
