@@ -81,7 +81,7 @@ test("a viewer sees no Stop and no Start (hidden means absent)", async ({ page }
   await expect(page.getByRole("button", { name: /^(Stop|Start)$/ })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "More actions: etl-m" })).toHaveCount(0);
   await tabOf(page, "Settings").click();
-  await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+  await expect(page.getByRole("main").getByRole("heading", { name: "Settings" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Edit settings" })).toHaveCount(0);
 });
 

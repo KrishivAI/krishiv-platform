@@ -2,10 +2,6 @@
 /* Copyright 2026 Krishiv AI */
 /* The SQL editor's layout (wireframe sql-editor.html; its pages.css `.sqlx` names; the wireframe's file tabs are
    `.sqlx-ftab` here, `.sqlx-tab` being the result tabs). */
-/* The lines reach the edges, also beside an open section (whose margin rule in ui.css is the stronger one). */
-.k-app .k-page--full:has(> .sqlx) {
-  padding: 0;
-}
 .sqlx {
   display: flex;
   min-width: 0;

@@ -11,13 +11,7 @@ test("the menu shows only what the capability report names and this build has a 
   await stubs.settled();
   const nav = page.getByRole("navigation", { name: "Workspace" });
   // The report also names jobs and pipelines, whose pages wait for the server or the engine: no entry.
-  await expect(nav.getByRole("link")).toHaveText([
-    "Home",
-    "Data",
-    "SQL",
-    "Activity",
-    "Settings",
-  ]);
+  await expect(nav.getByRole("link")).toHaveText(["Home", "Data", "SQL", "Activity", "Settings"]);
   await expect(nav.getByRole("link", { name: "Home" })).toHaveAttribute("aria-current", "page");
 });
 

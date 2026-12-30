@@ -401,13 +401,18 @@ code {
 .k-more {
   display: none;
 }
-/* The sections beside the page. */
+/* The sections beside the page. The border stands in the section, over the 1px column beside it, and stays usable when
+   the section is shut. */
 .k-section {
   position: sticky;
   top: var(--topbar-h);
+  z-index: 2;
   align-self: start;
   height: calc(100dvh - var(--topbar-h));
   min-width: 0;
+}
+.k-section-in {
+  height: 100%;
   overflow: auto;
   overscroll-behavior: contain;
   padding: 0 var(--space-2) var(--space-4);
@@ -417,10 +422,14 @@ code {
 }
 .k-section--right {
   grid-area: right;
+}
+.k-section--right > .k-section-in {
   padding-inline: var(--space-4);
 }
 .k-section.shut {
   visibility: hidden;
+}
+.k-section.shut > .k-section-in {
   padding-inline: 0;
 }
 .k-section-head {
@@ -429,27 +438,27 @@ code {
   justify-content: space-between;
   min-height: 48px;
 }
-.k-section--left > .k-section-head {
+.k-section--left .k-section-head {
   padding-inline: var(--space-2);
 }
 .k-section-head h2 {
   font: 600 14px/20px var(--font-text);
 }
 .k-split {
-  position: sticky;
-  top: var(--topbar-h);
-  z-index: 2;
-  align-self: start;
-  height: calc(100dvh - var(--topbar-h));
+  position: absolute;
+  inset-block: 0;
+  z-index: 1;
+  width: 1px;
+  visibility: visible;
   background: var(--border);
   cursor: col-resize;
   touch-action: none;
 }
 .k-split--left {
-  grid-area: ls;
+  right: -1px;
 }
 .k-split--right {
-  grid-area: rs;
+  left: -1px;
 }
 /* The line is thin, the place to take hold of it is not. */
 .k-split::after {
@@ -506,7 +515,7 @@ code {
   margin-inline: auto;
   padding: var(--space-6) var(--space-8) var(--space-12);
 }
-.k-app:is([data-left], [data-right]) .k-page {
+.k-app:is([data-left], [data-right]) .k-page:not(.k-page--full) {
   padding: var(--space-4) var(--space-6) var(--space-8);
 }
 .k-app .k-page--full {
@@ -730,8 +739,11 @@ code {
   .k-section--phone {
     position: static;
     height: auto;
-    padding: 0 var(--space-4) var(--space-4);
     visibility: visible;
+  }
+  .k-section--phone > .k-section-in {
+    height: auto;
+    padding: 0 var(--space-4) var(--space-4);
   }
   .k-nav {
     position: fixed;
@@ -779,7 +791,7 @@ code {
     display: none;
   }
   .k-page,
-  .k-app:is([data-left], [data-right]) .k-page {
+  .k-app:is([data-left], [data-right]) .k-page:not(.k-page--full) {
     padding: var(--space-4);
   }
   .k-page-head {
@@ -788,6 +800,24 @@ code {
   .k-page-head .actions {
     margin-left: 0;
     width: 100%;
+  }
+  .k-page-head .actions--bar {
+    position: fixed;
+    inset: auto 0 var(--bar-b);
+    z-index: var(--z-sticky);
+    flex-wrap: nowrap;
+    padding: var(--space-3) var(--space-4);
+    border-top: 1px solid var(--border);
+    background: var(--bg);
+  }
+  .k-page-head .actions--bar > .k-btn {
+    flex: 1;
+    justify-content: center;
+    min-height: 44px;
+  }
+  /* The last lines of the page, and of the section under it, are not behind the bar. */
+  .k-app:has(.actions--bar) {
+    padding-bottom: calc(68px + var(--bar-b));
   }
   .k-part {
     margin-top: var(--space-6);
