@@ -634,7 +634,8 @@ impl Jobs {
                 .await?;
             id
         };
-        let run = Self::find_run(tx, run_id)
+        let run = self
+            .find_run(tx, run_id)
             .await?
             .ok_or_else(|| internal("the run just inserted is not found"))?;
         let location = format!("/api/v1/w/{}/runs/{}", WorkspaceId::from_uuid(ws), run.id);
@@ -647,7 +648,12 @@ impl Jobs {
         Ok(answer)
     }
 
-    pub(crate) async fn find_run(tx: &mut TenantTx, run: Uuid) -> Result<Option<Run>, ApiError> {
+    /// The run as a change answers it: with the operator's currency, and without its cost.
+    pub(crate) async fn find_run(
+        &self,
+        tx: &mut TenantTx,
+        run: Uuid,
+    ) -> Result<Option<Run>, ApiError> {
         let text = format!("{RUN_SELECT} WHERE r.id = $1");
         let found = sqlx::query(sqlx::AssertSqlSafe(text))
             .bind(run)
@@ -656,7 +662,12 @@ impl Jobs {
             .map_err(sql_error)?;
         found
             .as_ref()
-            .map(|r| run_of(r).map(|(run, _)| run))
+            .map(|r| {
+                run_of(r).map(|(run, _)| Run {
+                    currency: self.currency,
+                    ..run
+                })
+            })
             .transpose()
     }
 
@@ -798,7 +809,8 @@ impl Jobs {
         let (cancelled, end) = outcome::cancel(tx, &holder(caller, ws), actor(caller), id)
             .await
             .map_err(store_error)?;
-        let run = Self::find_run(tx, id)
+        let run = self
+            .find_run(tx, id)
             .await?
             .ok_or_else(|| internal("the run just cancelled is not found"))?;
         if cancelled {
