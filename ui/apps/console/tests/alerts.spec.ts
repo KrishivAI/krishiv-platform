@@ -76,9 +76,9 @@ test("a person who may not create alerts is offered none, and the form's page sa
   await expect(create(page)).toHaveCount(0);
 });
 
-test("every alert page says that alerts are not checked on a schedule yet", async ({ page }) => {
+test("every alert page says that alerts send no messages yet", async ({ page }) => {
   await open(page, "/w/acme/alerts");
-  const said = page.getByText("Alerts are not checked on a schedule yet. Open one to evaluate it.");
+  const said = page.getByText("Alerts do not send messages yet. Open one to see its state.");
   for (const path of ["/w/acme/alerts", "/w/acme/alerts/new", LATE_PAGE, `${LATE_PAGE}/edit`]) {
     await page.goto(path);
     await expect(said, path).toBeVisible();
@@ -178,7 +178,7 @@ test("turning off and on names the version read, and somebody else's change is r
   await page.getByRole("button", { name: "Turn off" }).click();
   await expect(
     page.getByText(
-      "This alert is off. Once alerts are checked on a schedule, this one is left out until you turn it on.",
+      "This alert is off, so it is not checked until you turn it on.",
     ),
   ).toBeVisible();
   expect(bodies("PATCH", ONE)).toEqual([{ enabled: false }]);

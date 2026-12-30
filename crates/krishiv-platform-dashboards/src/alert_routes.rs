@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! The alerts' handlers, with the rules of `routes`: a caller has every verb on an alert they made and otherwise what
-//! they hold on the kind; one they may not read is absent. Nothing evaluates a saved alert on its schedule yet, only `:evaluate`
-//! does.
+//! they hold on the kind; one they may not read is absent. A saved alert is evaluated on its schedule by
+//! [`AlertEvaluator`](crate::evaluator::AlertEvaluator); `:evaluate` is a trial that stores nothing.
 //!
 //! Whoever saves a document becomes the principal the alert runs as. So the saver must be able to read the saved query
 //! at every save, also when the alert already read it.

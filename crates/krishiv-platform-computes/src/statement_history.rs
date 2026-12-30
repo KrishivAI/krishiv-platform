@@ -131,8 +131,8 @@ fn history_state(state: &str) -> Option<&'static str> {
 fn source(origin: &str) -> &'static str {
     match origin {
         "mcp" => "agent",
-        // A table load, or the platform's look at a view: no client of the list ran it.
-        "load" | "lineage" | "check" => "other",
+        // A table load, an alert's evaluation, or the platform's look at a view: no client of the list ran it.
+        "load" | "alert" | "lineage" | "check" => "other",
         _ => "sql_editor",
     }
 }
@@ -322,6 +322,7 @@ mod tests {
         assert_eq!(source("console"), "sql_editor");
         assert_eq!(source("load"), "other");
         assert_eq!(source("lineage"), "other");
+        assert_eq!(source("alert"), "other");
         assert_eq!(source("mcp"), "agent");
     }
 }
