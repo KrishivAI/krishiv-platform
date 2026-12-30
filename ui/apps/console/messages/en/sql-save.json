@@ -27,7 +27,6 @@
   "onCompute": "{result} on {compute}",
   "showRows": "Rows",
   "history": "History",
-  "closeHistory": "Close the history",
   "historyNone": "You ran no query in the last week.",
   "historyFailed": "The history did not load.",
   "cancelledRun": "Cancelled"

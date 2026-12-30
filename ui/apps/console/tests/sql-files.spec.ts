@@ -96,9 +96,9 @@ async function openEditor(page: Page, path: string, files: Record<string, Stored
 }
 
 const tablist = (page: Page) => page.getByRole("tablist", { name: "Open queries" });
-const fileName = (page: Page) => tablist(page).getByRole("tab", { selected: true }).locator(".nm");
+const fileName = (page: Page) => page.getByRole("heading", { level: 1 });
 const tabNames = (page: Page) => tablist(page).getByRole("tab").locator(".nm");
-const saved = (page: Page) => page.getByRole("toolbar", { name: "Query actions" }).getByRole("status");
+const saved = (page: Page) => page.locator(".sqlx-saved");
 
 test("a file opens through the data plane with a ticket and no cookie, and an edit saves 2 s later", async ({
   page,
@@ -107,7 +107,7 @@ test("a file opens through the data plane with a ticket and no cookie, and an ed
     "q/late devices.sql": { text: "SELECT region FROM samples.fleet.devices", token: "t1" },
   });
   await expect(fs.editor).toContainText("SELECT region FROM samples.fleet.devices");
-  await expect(saved(page)).toHaveText("Saved");
+  await expect(saved(page)).toHaveText("Saved in My files");
   await expect(fileName(page)).toHaveText("late devices.sql");
   expect(fs.tickets[0]).toMatchObject({ kind: "files", volume: "me.files", path: "q/late devices.sql", mode: "read" });
   expect(fs.tickets[0]?.cookie).toContain("krishiv_session=s1");
@@ -120,7 +120,7 @@ test("a file opens through the data plane with a ticket and no cookie, and an ed
   await page.keyboard.press("ControlOrMeta+End");
   await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1));
   await page.keyboard.insertText(" LIMIT 5");
-  await expect(saved(page)).toHaveText("Not saved yet");
+  await expect(saved(page)).toHaveText("Not saved");
   await page.clock.runFor(1_999);
   await page.waitForTimeout(200);
   expect(fs.puts).toHaveLength(0);
@@ -135,7 +135,7 @@ test("a file opens through the data plane with a ticket and no cookie, and an ed
   expect(put?.headers["authorization"]).toBe("Ticket tk-2");
   expect(put?.headers["cookie"]).toBeUndefined();
   expect(fs.tickets[1]).toMatchObject({ path: "q/late devices.sql", mode: "write" });
-  await expect(saved(page)).toHaveText("Saved");
+  await expect(saved(page)).toHaveText("Saved in My files");
 
   // The next write sends the token the last one answered.
   await page.keyboard.insertText(";");
@@ -157,7 +157,7 @@ test("an untouched new query is never saved; a typed one becomes the first free 
     ["Untitled.sql", "*", undefined],
     ["Untitled 2.sql", "*", undefined],
   ]);
-  await expect(saved(page)).toHaveText("Saved");
+  await expect(saved(page)).toHaveText("Saved in My files");
   await expect(fileName(page)).toHaveText("Untitled 2.sql");
   expect(fs.reads).toEqual([]); // the address followed the save; nothing was opened again
   await expect(fs.editor).toContainText("SELECT 42");
@@ -185,7 +185,7 @@ test("a table's Query opens a new query with the table, past the remembered tab,
 
 test("a file saved by someone else since stops the saving; Save mine as a copy keeps both", async ({ page }) => {
   const fs = await openEditor(page, "/w/acme/sql/late.sql", { "late.sql": { text: "SELECT 1", token: "t1" } });
-  await expect(saved(page)).toHaveText("Saved");
+  await expect(saved(page)).toHaveText("Saved in My files");
   fs.refuse.add("late.sql");
   await fs.editor.click();
   await page.keyboard.press("ControlOrMeta+End");
@@ -204,13 +204,13 @@ test("a file saved by someone else since stops the saving; Save mine as a copy k
   expect(fs.puts[1]).toMatchObject({ path: "late (copy).sql", text: "SELECT 1 + 1 + 2" });
   expect(fs.puts[1]?.headers["if-none-match"]).toBe("*");
   await expect(alert).toBeHidden();
-  await expect(saved(page)).toHaveText("Saved");
+  await expect(saved(page)).toHaveText("Saved in My files");
 });
 
 test("Open their version replaces the text with the file's and saving goes on from its token", async ({ page }) => {
   const files = { "late.sql": { text: "SELECT 1", token: "t1" } };
   const fs = await openEditor(page, "/w/acme/sql/late.sql", files);
-  await expect(saved(page)).toHaveText("Saved");
+  await expect(saved(page)).toHaveText("Saved in My files");
   files["late.sql"] = { text: "SELECT 'theirs'", token: "t9" }; // someone else saves
   await fs.editor.click();
   await page.keyboard.press("ControlOrMeta+End");
@@ -220,7 +220,7 @@ test("Open their version replaces the text with the file's and saving goes on fr
   await alert.getByRole("button", { name: "Open their version" }).click();
   await expect(fs.editor).toContainText("SELECT 'theirs'");
   await expect(alert).toBeHidden();
-  await expect(saved(page)).toHaveText("Saved");
+  await expect(saved(page)).toHaveText("Saved in My files");
   await expect(fs.editor).toBeFocused(); // the button is gone; the focus goes back to the text
   await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.insertText(";");
@@ -237,7 +237,7 @@ test("a file whose text is not written keeps its tab: it moves on once a save go
     "b.sql": { text: "SELECT 'b'", token: "tb" },
   });
   await page.goto("/w/acme/sql/a.sql");
-  await expect(saved(page)).toHaveText("Saved");
+  await expect(saved(page)).toHaveText("Saved in My files");
   const stuck = page.getByRole("alert").filter({ hasText: "Not saved, so this tab stays" });
 
   // A failed save: the move is refused and says why; the typing stays in the editor.
@@ -262,7 +262,7 @@ test("a file whose text is not written keeps its tab: it moves on once a save go
   await expect(fs.editor).toContainText("SELECT 1 + 1");
 
   // Typing then a move at once: the move waits for the write, then goes.
-  await expect(saved(page)).toHaveText("Saved");
+  await expect(saved(page)).toHaveText("Saved in My files");
   await fs.editor.click();
   await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.insertText(" + 2");
@@ -274,7 +274,7 @@ test("a file whose text is not written keeps its tab: it moves on once a save go
   await tablist(page).getByRole("tab", { name: "a.sql" }).click();
   // "Saved" alone may still be b.sql's: a.sql's text says it is open (the editor is read-only until then).
   await expect(fs.editor).toContainText("SELECT 1 + 1 + 2");
-  await expect(saved(page)).toHaveText("Saved");
+  await expect(saved(page)).toHaveText("Saved in My files");
   fs.refuse.add("a.sql");
   await fs.editor.click();
   await page.keyboard.press("ControlOrMeta+End");
@@ -293,7 +293,7 @@ test("a file whose text is not written keeps its tab: it moves on once a save go
 test("coming back to a new query whose first save is still on its way saves it once", async ({ page }) => {
   const fs = await openEditor(page, "/w/acme/sql/a.sql", { "a.sql": { text: "SELECT 'a'", token: "ta" } });
   await expect(fs.editor).toContainText("SELECT 'a'");
-  await page.getByRole("button", { name: "New query tab" }).click();
+  await page.getByRole("complementary", { name: "Tables" }).getByRole("link", { name: "New query" }).click();
   await expect(page).toHaveURL(/\/w\/acme\/sql$/);
   const release = fs.hold();
   await fs.editor.click();
@@ -364,7 +364,7 @@ test("undo starts over when another file opens: Ctrl Z in b.sql leaves b's text"
     "b.sql": { text: "SELECT 'b'", token: "tb" },
   });
   await page.goto("/w/acme/sql/a.sql");
-  await expect(saved(page)).toHaveText("Saved");
+  await expect(saved(page)).toHaveText("Saved in My files");
   // Deleting at the end: undoing it inserts at the end, a place the next file's text also has.
   await fs.editor.click();
   await page.keyboard.press("ControlOrMeta+End");
@@ -382,7 +382,7 @@ test("undo starts over when another file opens: Ctrl Z in b.sql leaves b's text"
 
 test("leaving the console with typing not yet saved asks first", async ({ page }) => {
   const fs = await openEditor(page, "/w/acme/sql/late.sql", { "late.sql": { text: "SELECT 1", token: "t1" } });
-  await expect(saved(page)).toHaveText("Saved");
+  await expect(saved(page)).toHaveText("Saved in My files");
   await fs.editor.click();
   await page.keyboard.insertText("x");
   let asked = false;
@@ -424,22 +424,23 @@ test("file tabs: each opened file gets a tab, a close goes to the neighbour, and
 
   // Closing another tab keeps the open one.
   await tablist(page).getByRole("tab", { name: "c.sql" }).locator(".x").click();
-  await expect(tabNames(page)).toHaveText(["b.sql"]);
+  await expect(tablist(page)).toBeHidden(); // one open file is named by the heading alone
+  await expect(fileName(page)).toHaveText("b.sql");
   await expect(page).toHaveURL(/\/w\/acme\/sql\/b\.sql$/);
 
-  // The newest closed tab comes back first: the button, then Alt Shift T.
-  await page.getByRole("button", { name: "Reopen closed tab" }).click();
+  // The newest closed tab comes back first: Alt Shift T, also with one file open, then the button.
+  await page.keyboard.press("Alt+Shift+T");
   await expect(page).toHaveURL(/\/w\/acme\/sql\/c\.sql$/);
   await expect(fs.editor).toContainText("SELECT 'c'");
-  await page.keyboard.press("Alt+Shift+T");
+  await page.getByRole("button", { name: "Reopen closed tab" }).click();
   await expect(page).toHaveURL(/\/w\/acme\/sql\/a\.sql$/);
   await expect(tabNames(page)).toHaveText(["b.sql", "c.sql", "a.sql"]);
   await expect(page.getByRole("button", { name: "Reopen closed tab" })).toBeHidden();
 
   // Closing the last tab leaves a new query.
-  for (const name of ["b.sql", "c.sql", "a.sql"]) await tablist(page).getByRole("tab", { name }).locator(".x").click();
-  await expect(page).toHaveURL(/\/w\/acme\/sql$/);
-  await expect(tabNames(page)).toHaveText(["New query"]);
+  for (const name of ["b.sql", "c.sql"]) await tablist(page).getByRole("tab", { name }).locator(".x").click();
+  await expect(tablist(page)).toBeHidden();
+  await expect(fileName(page)).toHaveText("a.sql");
   expect(fs.puts).toEqual([]); // nothing was typed, so nothing was written
 });
 
@@ -475,7 +476,7 @@ test("file tabs: a new query's tab takes its file's name in place, and the tabs 
 }) => {
   const fs = await openEditor(page, "/w/acme/sql/a.sql", { "a.sql": { text: "SELECT 'a'", token: "ta" } });
   await expect(fs.editor).toContainText("SELECT 'a'");
-  await page.getByRole("button", { name: "New query tab" }).click();
+  await page.getByRole("complementary", { name: "Tables" }).getByRole("link", { name: "New query" }).click();
   await expect(page).toHaveURL(/\/w\/acme\/sql$/);
   await expect(tabNames(page)).toHaveText(["a.sql", "New query"]);
   await fs.editor.click();
@@ -500,7 +501,7 @@ test("leaving the SQL page while a new query's first save is on its way, and com
 }) => {
   const fs = await openEditor(page, "/w/acme/sql/a.sql", { "a.sql": { text: "SELECT 'a'", token: "ta" } });
   await expect(fs.editor).toContainText("SELECT 'a'");
-  await page.getByRole("button", { name: "New query tab" }).click();
+  await page.getByRole("complementary", { name: "Tables" }).getByRole("link", { name: "New query" }).click();
   await expect(page).toHaveURL(/\/w\/acme\/sql$/);
   const release = fs.hold();
   await fs.editor.click();
@@ -526,7 +527,7 @@ test("coming back on a file's address while a new query's first save is on its w
 }) => {
   const fs = await openEditor(page, "/w/acme/sql/a.sql", { "a.sql": { text: "SELECT 'a'", token: "ta" } });
   await expect(fs.editor).toContainText("SELECT 'a'");
-  await page.getByRole("button", { name: "New query tab" }).click();
+  await page.getByRole("complementary", { name: "Tables" }).getByRole("link", { name: "New query" }).click();
   await expect(page).toHaveURL(/\/w\/acme\/sql$/);
   fs.slow.ms = 2_000;
   await fs.editor.click();
@@ -552,7 +553,7 @@ test("another workspace while a new query's first save is on its way, and back: 
 }) => {
   const fs = await openEditor(page, "/w/acme/sql/a.sql", { "a.sql": { text: "SELECT 'a'", token: "ta" } });
   await expect(fs.editor).toContainText("SELECT 'a'");
-  await page.getByRole("button", { name: "New query tab" }).click();
+  await page.getByRole("complementary", { name: "Tables" }).getByRole("link", { name: "New query" }).click();
   await expect(page).toHaveURL(/\/w\/acme\/sql$/);
   fs.slow.ms = 2_000;
   await fs.editor.click();
@@ -577,7 +578,7 @@ test("a held move whose write is slow says so, then goes once the write is throu
     "b.sql": { text: "SELECT 'b'", token: "tb" },
   });
   await page.goto("/w/acme/sql/a.sql");
-  await expect(saved(page)).toHaveText("Saved");
+  await expect(saved(page)).toHaveText("Saved in My files");
   fs.slow.ms = 3_000;
   await fs.editor.click();
   await page.keyboard.press("ControlOrMeta+End");
@@ -603,7 +604,7 @@ test("Back held by a write on its way goes back once written, and Forward still 
   await expect(page).toHaveURL(/\/w\/acme\/sql\/b\.sql$/);
   // "Saved" alone may still be a.sql's: b.sql's text says it is open (the editor is read-only until then).
   await expect(fs.editor).toContainText("SELECT 'b'");
-  await expect(saved(page)).toHaveText("Saved");
+  await expect(saved(page)).toHaveText("Saved in My files");
   fs.slow.ms = 2_000;
   await fs.editor.click();
   await page.keyboard.press("ControlOrMeta+End");
@@ -633,7 +634,7 @@ test("closing a conflicted tab holds it; Leave without saving closes it and writ
     "b.sql": { text: "SELECT 'b'", token: "tb" },
   });
   await page.goto("/w/acme/sql/a.sql");
-  await expect(saved(page)).toHaveText("Saved");
+  await expect(saved(page)).toHaveText("Saved in My files");
   fs.refuse.add("a.sql");
   await fs.editor.click();
   await page.keyboard.press("ControlOrMeta+End");
@@ -738,7 +739,7 @@ test("Schedule starts a new job with the file's name and text", async ({ page })
 
 test("Schedule takes the text as typed: the move waits for the save", async ({ page }) => {
   const fs = await openEditor(page, "/w/acme/sql/a.sql", { "a.sql": { text: "SELECT 1", token: "t1" } });
-  await expect(saved(page)).toHaveText("Saved");
+  await expect(saved(page)).toHaveText("Saved in My files");
   await fs.editor.click();
   await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.insertText(" + 1");
@@ -749,13 +750,13 @@ test("Schedule takes the text as typed: the move waits for the save", async ({ p
 
 test("opening the menu writes the text, so Schedule in a new tab starts from it", async ({ page }) => {
   const fs = await openEditor(page, "/w/acme/sql/a.sql", { "a.sql": { text: "SELECT 1", token: "t1" } });
-  await expect(saved(page)).toHaveText("Saved");
+  await expect(saved(page)).toHaveText("Saved in My files");
   await fs.editor.click();
   await page.keyboard.press("ControlOrMeta+End");
   // The clock stands still: the write after 2 s without a keystroke never comes.
   await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1));
   await page.keyboard.insertText(" + 1");
-  await expect(saved(page)).toHaveText("Not saved yet");
+  await expect(saved(page)).toHaveText("Not saved");
   await page.getByRole("button", { name: "More actions: a.sql" }).click();
   const schedule = page.getByRole("menuitem", { name: "Schedule" });
   await expect(schedule).toBeVisible();
@@ -772,7 +773,7 @@ test("Schedule has no address to open while the text is not written, and Enter w
   page,
 }) => {
   const fs = await openEditor(page, "/w/acme/sql/a.sql", { "a.sql": { text: "SELECT 1", token: "t1" } });
-  await expect(saved(page)).toHaveText("Saved");
+  await expect(saved(page)).toHaveText("Saved in My files");
   await fs.editor.click();
   await page.keyboard.press("ControlOrMeta+End");
   const write = fs.hold();

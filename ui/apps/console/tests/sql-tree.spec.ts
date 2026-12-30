@@ -43,11 +43,11 @@ test("without a catalog the tree says who to ask", async ({ page }) => {
   await fitsEverywhere(page, note, { from: 1024 });
 });
 
-test("under 1024 px the catalog is a drawer: it opens from its button, and Insert closes it", async ({ page }) => {
-  await page.setViewportSize({ width: 768, height: 1024 });
+test("on a phone the tables are a drawer: it opens from its button, and Insert closes it", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
   await open(page);
-  const button = page.getByRole("button", { name: "Catalog", exact: true });
-  const drawer = page.getByRole("dialog", { name: "Catalog" });
+  const button = page.getByRole("button", { name: "Tables", exact: true });
+  const drawer = page.getByRole("dialog", { name: "Tables" });
   // It never opens by itself.
   await expect(button).toBeVisible();
   await expect(drawer).toHaveCount(0);
@@ -74,7 +74,7 @@ test("under 1024 px the catalog is a drawer: it opens from its button, and Inser
   await expect(drawer).toBeVisible();
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(drawer).toHaveCount(0);
-  await expect(page.getByRole("complementary", { name: "Catalog" })).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "Tables" })).toBeVisible();
 });
 
 test("Share the query says what the other person gets, then copies the text", async ({ page }) => {

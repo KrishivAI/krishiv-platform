@@ -1,18 +1,14 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 /* Copyright 2026 Krishiv AI */
 /* The SQL editor's layout (wireframe sql-editor.html; its pages.css `.sqlx` names; the wireframe's file tabs are
-   `.sqlx-ftab` here, `.sqlx-tab` being the result tabs). `.sqlx-side` is the catalog tree. */
+   `.sqlx-ftab` here, `.sqlx-tab` being the result tabs). */
+/* The lines reach the edges, also beside an open section (whose margin rule in ui.css is the stronger one). */
+.k-app .k-page--full:has(> .sqlx) {
+  padding: 0;
+}
 .sqlx {
   display: flex;
   min-width: 0;
-}
-.sqlx-side {
-  flex: none;
-  width: 260px;
-  max-height: calc(100dvh - var(--topbar-h));
-  overflow: auto;
-  border-right: 1px solid var(--border);
-  padding: 4px 4px 12px;
 }
 .sqlx-side-h {
   display: flex;
@@ -24,7 +20,7 @@
   font-weight: 600;
   font-size: 13px;
 }
-/* Under 1024 px the catalog opens from the side, over the page. */
+/* On a phone the tables and the history open from the side, over the page. */
 .sqlx-drawer {
   width: min(360px, 90vw);
   max-width: none;
@@ -58,7 +54,7 @@
   flex: 1;
   flex-direction: column;
   min-width: 0;
-  min-height: calc(100dvh - var(--topbar-h));
+  min-height: calc(100dvh - var(--topbar-h) - var(--bar-b));
 }
 .sqlx-ftabs {
   display: flex;
@@ -178,12 +174,12 @@
 /* On a phone the actions are where the thumb is. */
 .sqlx-foot {
   position: sticky;
-  bottom: 0;
+  bottom: var(--bar-b);
   z-index: var(--z-sticky);
   display: flex;
   gap: var(--space-2);
   margin-top: auto;
-  padding: var(--space-2) var(--space-4) max(var(--space-2), env(safe-area-inset-bottom));
+  padding: var(--space-2) var(--space-4);
   border-top: 1px solid var(--border);
   background: var(--bg);
 }
@@ -222,13 +218,8 @@
   color: var(--muted);
   font-size: 13px;
 }
-.sqlx-hist {
-  flex: none;
-  width: 280px;
-  max-height: calc(100dvh - var(--topbar-h));
-  overflow: auto;
-  padding: 4px 4px 12px;
-  border-left: 1px solid var(--border);
+.sqlx-hist:focus {
+  outline: none;
 }
 .sqlx-hist-i {
   display: grid;
@@ -259,18 +250,6 @@
   color: var(--muted);
   font-size: 13px;
 }
-/* Beside the editor there is no room for it: it lies over the page, at its right. */
-@media (max-width: 1023px) {
-  .sqlx-hist {
-    position: fixed;
-    inset: 0 0 0 auto;
-    z-index: var(--z-drawer);
-    width: min(360px, 90vw);
-    max-height: none;
-    background: var(--bg);
-    box-shadow: var(--shadow-pop);
-  }
-}
 @media (max-width: 767px) {
   .sqlx-h,
   .sqlx-strip {
@@ -278,10 +257,6 @@
   }
   .sqlx-tagrow {
     padding: var(--space-2) var(--space-4);
-  }
-  /* The lines and the bar reach both edges of a phone. */
-  .k-page--full:has(> .sqlx) {
-    padding: 0;
   }
 }
 .sqlx-split {
@@ -350,9 +325,10 @@
   margin: 0 var(--space-6);
   border: 0;
   border-radius: 0;
+  background: none;
   flex: 1;
   min-height: 200px;
-  max-height: max(320px, calc(100dvh - var(--topbar-h) - 38dvh - 120px));
+  max-height: max(320px, calc(100dvh - var(--topbar-h) - var(--bar-b) - 38dvh - 120px));
 }
 .sqlx-grid {
   table-layout: fixed;
@@ -361,6 +337,7 @@
   font-size: 13px;
 }
 .sqlx-grid thead th {
+  background: var(--bg);
   height: 40px;
   border-bottom-color: var(--border);
   font-weight: 400;

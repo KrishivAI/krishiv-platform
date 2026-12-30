@@ -116,11 +116,9 @@ export const kindMcpService = (): string => msg("sql", "kindMcpService", "MCP se
 export const kindSpace = (): string => msg("sql", "kindSpace", "space");
 export const kindSecret = (): string => msg("sql", "kindSecret", "secret");
 export const showCatalog = (): string => msg("sql", "showCatalog", "Tables");
-export const hideCatalog = (): string => msg("sql", "hideCatalog", "Hide");
 export const errorClass = (values: { class: string | number }): string => msg("sql", "errorClass", "Error class {class}", values);
 export const errorClassSqlstate = (values: { class: string | number; sqlstate: string | number }): string => msg("sql", "errorClassSqlstate", "Error class {class}, SQLSTATE {sqlstate}", values);
 export const shareResults = (): string => msg("sql", "shareResults", "Share results");
-export const closeCatalog = (): string => msg("sql", "closeCatalog", "Close the tables");
 export const shareQuery = (): string => msg("sql", "shareQuery", "Share the query");
 export const shareBody = (): string => msg("sql", "shareBody", "The other person gets this text, not your result. They run it with their own access and may see other rows.");
 export const shareText = (): string => msg("sql", "shareText", "The query they get");

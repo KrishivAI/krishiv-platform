@@ -34,7 +34,6 @@ export const runsOn = (): string => msg("sql-save", "runsOn", "Runs on");
 export const onCompute = (values: { result: string | number; compute: string | number }): string => msg("sql-save", "onCompute", "{result} on {compute}", values);
 export const showRows = (): string => msg("sql-save", "showRows", "Rows");
 export const history = (): string => msg("sql-save", "history", "History");
-export const closeHistory = (): string => msg("sql-save", "closeHistory", "Close the history");
 export const historyNone = (): string => msg("sql-save", "historyNone", "You ran no query in the last week.");
 export const historyFailed = (): string => msg("sql-save", "historyFailed", "The history did not load.");
 export const cancelledRun = (): string => msg("sql-save", "cancelledRun", "Cancelled");

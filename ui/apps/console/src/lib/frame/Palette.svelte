@@ -68,7 +68,7 @@
   // No word when it does not load: nothing on the page needs it.
   const showKeys = () =>
     void loadPart(() => import("./key-list.ts")).then(
-      (k) => k.showKeyList(kinds.length > 0),
+      (k) => k.showKeyList(),
       () => {},
     );
 

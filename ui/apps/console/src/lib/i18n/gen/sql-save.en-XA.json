@@ -27,7 +27,6 @@
   "onCompute": "[{result} öñ {compute} ·······]",
   "showRows": "[Röwš ·]",
   "history": "[Hîštörý ·]",
-  "closeHistory": "[Çlöšé thé hîštörý ·····]",
   "historyNone": "[Yöü ráñ ñö qüérý îñ thé lášt wéék. ············]",
   "historyFailed": "[Thé hîštörý dîd ñöt löád. ········]",
   "cancelledRun": "[Çáñçélléd ··]"

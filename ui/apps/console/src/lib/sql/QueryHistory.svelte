@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- "History", at the right: the queries this person ran in the last week, newest first. A row shows the query's result
+<!-- What stands under "History": the queries this person ran in the last week, newest first. A row shows the query's result
      while it is kept; when it is not, the row offers the text, which opens as a new file (the record's text is masked,
      so it is never run from here). Loaded when it is first opened. -->
 <script lang="ts">
@@ -14,7 +14,6 @@
   import { stateView, type QueryRecord } from "#lib/queries/model.ts";
   import { listText } from "#lib/queries/words.ts";
   import { meQuery } from "#lib/session.ts";
-  import Icon from "#lib/ui/Icon.svelte";
   import { recentQuery } from "./last.ts";
   import { statementQuery } from "./queries.ts";
 
@@ -23,14 +22,12 @@
     busy,
     onshow,
     ontext,
-    onclose,
   }: {
     ws: string;
     /** A query runs now: its result keeps the panel. */
     busy: boolean;
     onshow: (statement: string, record: QueryRecord) => void;
     ontext: (record: QueryRecord) => Promise<void>;
-    onclose: () => void;
   } = $props();
 
   const client = useQueryClient();
@@ -68,19 +65,7 @@
   };
 </script>
 
-<aside class="sqlx-hist" aria-label={s.history()}>
-  <div class="sqlx-side-h">
-    <h2>{s.history()}</h2>
-    <button
-      type="button"
-      class="k-btn k-btn--sm k-btn--icon k-btn--ghost"
-      aria-label={s.closeHistory()}
-      onclick={onclose}
-      {@attach (b: HTMLButtonElement) => b.focus()}
-    >
-      <Icon name="x" small />
-    </button>
-  </div>
+<div class="sqlx-hist" tabindex="-1" {@attach (el: HTMLElement) => el.focus()}>
   {#if recent.isError || me.isError}
     <p class="sqlx-qs-n">
       <span role="alert">{s.historyFailed()}</span>
@@ -108,4 +93,4 @@
       </li>
     {/each}
   </ul>
-</aside>
+</div>

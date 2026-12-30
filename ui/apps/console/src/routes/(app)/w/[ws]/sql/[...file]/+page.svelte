@@ -16,7 +16,8 @@
      tabs over the page hold the files and saved queries (and the new query); the list and the tab that showed are remembered per workspace, so `/w/{ws}/sql`
      opens that tab again; a closed tab comes back with the reopen button or Alt Shift T. `?line=` (and `column=`) puts
      the cursor there once the file is open. "…" shares the text of the query, tags it and shows
-     the person's last queries. Under 1024 px the tables are a drawer; on a phone the actions are a bar at the bottom. -->
+     the person's last queries. The tables are the frame's left section and the
+     history its right one; on a phone both open over the page, and the actions are a bar at the bottom. -->
 <script module lang="ts">
   // The new query's autosave per workspace while it has no file yet, kept beside `drafts`: a first save still in
   // flight when the person leaves the page (or the workspace) and comes back must not be followed by a second
@@ -44,8 +45,11 @@
   import { badgeClass, COMPUTE_STOPPED, stoppedRun } from "#lib/computes/model.ts";
   import { pickCompute } from "#lib/computes/picker.ts";
   import { defaultComputeQuery, usableComputesQuery } from "#lib/computes/queries.ts";
+  import { layout } from "#lib/frame/section-layout.svelte.ts";
+  import { showSection } from "#lib/frame/sections.svelte.ts";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
+  import * as sectionWords from "#lib/i18n/gen/sections.ts";
   import * as q from "#lib/i18n/gen/sql-save.ts";
   import * as m from "#lib/i18n/gen/sql.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
@@ -79,7 +83,7 @@
   import FileTabs from "#lib/sql/FileTabs.svelte";
   import { closeTab, DRAFT, openTab, parseTabs, pushClosed, renameTab, reopen, storeTabs } from "#lib/sql/tabs.ts";
   import { workspaceIdQuery } from "#lib/session.ts";
-  import { rememberSqlSide, rememberSqlTabs, sqlSideOpen, sqlTabs } from "#lib/prefs.ts";
+  import { rememberSqlTabs, sqlTabs } from "#lib/prefs.ts";
   import CatalogTree from "#lib/catalog/CatalogTree.svelte";
   import type { QueryRecord } from "#lib/queries/model.ts";
   import { nameOfTitle, savedQueryIo, savedQueryName, savedQueryPath, titleOf } from "#lib/sql/saved-query.ts";
@@ -108,33 +112,36 @@
   const noCompute = $derived(usable.isSuccess && !wsDefault.isPending && compute === null);
 
   let editor = $state<SqlEditor>();
-  // The catalog side: a tree row's name goes in at the cursor; open or closed is remembered. Under 1024 px it is a
-  // drawer over the page, which only its button opens.
   const starter = () => (touch() ? m.starterTouch() : m.starter());
-  const narrow = new MediaQuery("(max-width: 1023px)");
   const phone = new MediaQuery("(max-width: 767px)");
-  let side = $state(sqlSideOpen(false));
-  let drawerOpen = $state(false);
+  // The tables stand in the frame's left section, where a row's name goes in at the cursor, and the history in its
+  // right one. A phone has no room for either: each opens over the page.
+  let historyOpen = $state(false);
+  let shown = $state<"tables" | "history">();
   let drawer = $state<HTMLDialogElement>();
+  showSection("left", () => (phone.current ? undefined : { label: m.catalogTreeLabel(), body: browse }));
+  showSection("right", () => (historyOpen && !phone.current ? { label: q.history(), body: past } : undefined));
   $effect(() => {
-    if (drawerOpen) drawer?.showModal();
+    if (shown) drawer?.showModal();
   });
   $effect(() => {
-    if (!narrow.current) drawerOpen = false;
+    if (!phone.current) shown = undefined;
   });
+  function showHistory(): void {
+    if (phone.current) {
+      shown = "history";
+      return;
+    }
+    historyOpen = true;
+    // The person may have closed the right section on another page.
+    void tick().then(() => {
+      if (layout.width.right === 0) layout.toggle("right");
+    });
+  }
   // Closed first: the closing gives the focus back to the button, and the editor takes it from there.
-  function insertFromDrawer(text: string): void {
+  function insert(text: string): void {
     drawer?.close();
     editor?.insert(text);
-  }
-  let showSide = $state<HTMLButtonElement>();
-  let hideSide = $state<HTMLButtonElement>();
-  // The button pressed goes away with the side it toggled: the focus moves to the one that replaces it.
-  async function toggleSide(): Promise<void> {
-    side = !side;
-    rememberSqlSide(side);
-    await tick();
-    (side ? hideSide : showSide)?.focus();
   }
   let hasSelection = $state(false);
 
@@ -223,7 +230,6 @@
   }
 
   let tagOpen = $state(false);
-  let historyOpen = $state(false);
   let view = $state<ResultView>("rows");
   let tabs = $state<string[]>([]);
   let closed = $state<string[]>([]);
@@ -855,24 +861,31 @@
   });
 </script>
 
-{#snippet browse(insert: (text: string) => void, leave?: () => void)}
+{#snippet browse()}
   <CatalogTree {ws} onInsert={insert} />
   <!-- Loaded after the tables. When its code does not load, the tables stay as they are. -->
   {#await loadPart(() => import("#lib/sql/SavedQueries.svelte")) then { default: SavedQueries }}
-    <SavedQueries {ws} active={file} onleave={leave} />
+    <SavedQueries {ws} active={file} onleave={() => drawer?.close()} />
   {:catch}{/await}
 {/snippet}
 
-{#snippet tables()}
-  {#if narrow.current}
-    <button type="button" class="k-btn" aria-haspopup="dialog" onclick={() => (drawerOpen = true)}>
-      {#if !phone.current}<Icon name="table" small />{/if}{m.showCatalog()}
-    </button>
-  {:else if !side}
-    <button type="button" class="k-btn" aria-expanded="false" bind:this={showSide} onclick={toggleSide}>
-      <Icon name="table" small />{m.showCatalog()}
-    </button>
-  {/if}
+{#snippet past()}
+  <Lazy load={() => import("#lib/sql/QueryHistory.svelte")}>
+    {#snippet children(QueryHistory)}
+      <QueryHistory
+        {ws}
+        {busy}
+        onshow={(id, record) => {
+          drawer?.close();
+          showLast(id, record);
+        }}
+        ontext={async (record) => {
+          await openText(record);
+          drawer?.close();
+        }}
+      />
+    {/snippet}
+  </Lazy>
 {/snippet}
 
 {#snippet schedule()}
@@ -941,7 +954,7 @@
         role="menuitem"
         onclick={() => {
           close();
-          historyOpen = true;
+          showHistory();
         }}
       >
         {q.history()}
@@ -953,42 +966,21 @@
 <svelte:head><title>{m.title()} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 <div class="k-page k-page--full">
   <div class="sqlx">
-    {#if side && !narrow.current}
-      <aside class="sqlx-side" aria-label={m.catalogTreeLabel()}>
-        <div class="sqlx-side-h">
-          <h2>{m.catalogTreeLabel()}</h2>
-          <button
-            type="button"
-            class="k-btn k-btn--sm k-btn--ghost"
-            aria-expanded="true"
-            bind:this={hideSide}
-            onclick={toggleSide}
-          >
-            {m.hideCatalog()}
-          </button>
-        </div>
-        {@render browse((text) => editor?.insert(text))}
-      </aside>
-    {/if}
-    {#if drawerOpen}
-      <dialog
-        bind:this={drawer}
-        class="sqlx-drawer"
-        aria-label={m.catalogTreeLabel()}
-        onclose={() => (drawerOpen = false)}
-      >
+    {#if shown}
+      {@const label = shown === "tables" ? m.catalogTreeLabel() : q.history()}
+      <dialog bind:this={drawer} class="sqlx-drawer" aria-label={label} onclose={() => (shown = undefined)}>
         <header>
-          <h2>{m.catalogTreeLabel()}</h2>
+          <h2>{label}</h2>
           <button
             type="button"
             class="k-btn k-btn--icon k-btn--ghost"
-            aria-label={m.closeCatalog()}
+            aria-label={sectionWords.close()}
             onclick={() => drawer?.close()}
           >
             <Icon name="x" />
           </button>
         </header>
-        {@render browse(insertFromDrawer, () => drawer?.close())}
+        {#if shown === "tables"}{@render browse()}{:else}{@render past()}{/if}
       </dialog>
     {/if}
     <section class="sqlx-work" aria-label={m.title()}>
@@ -1023,7 +1015,6 @@
           {@render more()}
         {:else}
           <div class="sqlx-bar" role="toolbar" aria-label={m.toolbar()}>
-            {@render tables()}
             {#if !noCompute}<ComputePicker {ws} compact />{/if}
             {#if !fileBlocked && !isSaved}
               <button type="button" class="k-btn" aria-haspopup="dialog" onclick={() => ask("save")}>{q.save()}</button>
@@ -1228,28 +1219,14 @@
       </div>
       {#if phone.current}
         <div class="sqlx-foot" role="toolbar" aria-label={m.toolbar()}>
-          {@render tables()}
+          <button type="button" class="k-btn" aria-haspopup="dialog" onclick={() => (shown = "tables")}>
+            {m.showCatalog()}
+          </button>
           {@render schedule()}
           {@render runButton()}
         </div>
       {/if}
     </section>
-    {#if historyOpen}
-      <Lazy load={() => import("#lib/sql/QueryHistory.svelte")}>
-        {#snippet children(QueryHistory)}
-          <QueryHistory
-            {ws}
-            {busy}
-            onshow={(id, record) => {
-              if (narrow.current) historyOpen = false;
-              showLast(id, record);
-            }}
-            ontext={openText}
-            onclose={() => (historyOpen = false)}
-          />
-        {/snippet}
-      </Lazy>
-    {/if}
   </div>
 </div>
 

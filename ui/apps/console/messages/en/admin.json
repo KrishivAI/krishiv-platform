@@ -1,12 +1,8 @@
 {
-  "title": "Admin · {organization}",
-  "backToWorkspace": "Back to {ws}",
   "overview": "Overview",
-  "titleWorkspace": "Admin · {ws}",
   "sideWorkspace": "Workspace",
   "sideInstallation": "Installation",
   "sides": "What the page is about",
-  "backToOnlyWorkspace": "Back to the workspace",
   "people": "People",
   "teams": "Teams",
   "servicePrincipals": "Service principals",
@@ -17,5 +13,6 @@
   "quotas": "Quotas",
   "flags": "Feature flags",
   "audit": "Audit",
-  "system": "System health"
+  "system": "System health",
+  "general": "General"
 }

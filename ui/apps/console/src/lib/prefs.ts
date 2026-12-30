@@ -3,7 +3,7 @@
 // The only module that touches browser storage (ESLint refuses it elsewhere). It holds layout state and nothing
 // secret: the last workspace, the compute chosen in each workspace's picker, the SQL editor's open tabs in each
 // workspace (file paths, never a query's text), the level last given in the Share dialog for each kind of object, the
-// columns chosen in each table, the one-reload flag of a missing chunk, and the workspaces whose setup page Home already
+// columns chosen in each table, the widths of the page's sections, the one-reload flag of a missing chunk, and the workspaces whose setup page Home already
 // opened since the last sign-in.
 // Storage may be off (a private window, a policy), so every call survives an exception.
 
@@ -11,9 +11,9 @@ const LAST_WORKSPACE = "krishiv.lastWorkspace";
 const CHUNK_RELOADED = "krishiv.chunkReloaded";
 const COMPUTE = "krishiv.compute.";
 const SQL_TABS = "krishiv.sqlTabs.";
-const SQL_SIDE = "krishiv.sqlSide";
 const SHARE_LEVEL = "krishiv.shareLevel.";
 const COLUMNS = "krishiv.columns.";
+const SECTIONS = "krishiv.sections";
 const SETUP_SHOWN = "krishiv.setupShown";
 
 function read(store: () => Storage, key: string): string | null {
@@ -45,6 +45,15 @@ export function rememberWorkspace(name: string): void {
   write(local, LAST_WORKSPACE, name);
 }
 
+/** The widths of the sections beside a page, as stored (`frame/section-size.svelte.ts` writes and parses it). */
+export function sectionWidths(): string | null {
+  return read(local, SECTIONS);
+}
+
+export function rememberSectionWidths(stored: string): void {
+  write(local, SECTIONS, stored);
+}
+
 /** The compute the person chose in the frame's picker for workspace `ws`, by name. */
 export function chosenCompute(ws: string): string | null {
   return read(local, COMPUTE + ws);
@@ -61,19 +70,6 @@ export function sqlTabs(ws: string): string | null {
 
 export function rememberSqlTabs(ws: string, stored: string): void {
   write(local, SQL_TABS + ws, stored);
-}
-
-/**
- * Whether the SQL editor's catalog side is shown: the person's last choice, else open on a wide screen and closed on a
- * phone (`narrow`), where the open side sits above the editor.
- */
-export function sqlSideOpen(narrow: boolean): boolean {
-  const v = read(local, SQL_SIDE);
-  return v === null ? !narrow : v !== "closed";
-}
-
-export function rememberSqlSide(open: boolean): void {
-  write(local, SQL_SIDE, open ? "open" : "closed");
 }
 
 /** The level the person last gave in the Share dialog on an object of `kind`. */

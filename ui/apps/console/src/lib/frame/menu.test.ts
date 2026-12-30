@@ -11,6 +11,7 @@ import {
   flatPages,
   keyRootOf,
   newKinds,
+  ON_PHONE,
   shownMenu,
   WORKSPACE_MENU,
   WORKSPACE_PAGES,
@@ -29,28 +30,36 @@ describe("the workspace menu", () => {
     expect(newKinds(undefined)).toEqual([]);
   });
   it("opens an entry of several pages on the first one the person may see, and leaves it out without any", () => {
-    const activity = (ids: string[]) => shownMenu(ids).find((e) => e.id === "activity");
+    const activity = (ids: string[]) => shownMenu(ids, false).find((e) => e.id === "activity");
     expect(activity(["queries", "alerts"])?.path).toBe("/queries");
     expect(activity(["monitoring", "alerts"])?.path).toBe("/alerts");
     expect(activity(["monitoring", "alerts"])?.pages?.map((p) => p.id)).toEqual(["alerts", "monitoring"]);
     expect(activity(["home"])).toBeUndefined();
-    expect(shownMenu(["approvals"], false).map((e) => [e.id, e.path])).toEqual([["requests", "/approvals"]]);
+    expect(shownMenu(["approvals"], false).map((e) => [e.id, e.path])).toEqual([["activity", "/approvals"]]);
   });
-  it("gives everybody the requests outside Admin, once they are served", () => {
+  it("gives everybody the requests under Activity, once they are served", () => {
     const find = (ids: string[], id: string, served = true) => shownMenu(ids, served).find((e) => e.id === id);
-    expect(find(["home"], "requests")?.path).toBe("/access?tab=requests");
-    expect(find(["home", "approvals"], "requests")?.pages?.map((p) => p.id)).toEqual(["requests", "approvals"]);
+    expect(find(["home"], "activity")?.path).toBe("/access?tab=requests");
+    expect(find(["home", "queries"], "activity")?.path).toBe("/queries");
+    expect(find(["home", "approvals"], "activity")?.pages?.map((p) => p.id)).toEqual(["requests", "approvals"]);
     expect(find(["home", "access"], "admin")?.pages?.map((p) => p.id)).toEqual(["access"]);
-    expect(find(["home", "access"], "requests")?.path).toBe("/access?tab=requests");
-    expect(find(["home"], "requests", false)).toBeUndefined();
-    expect(find([], "requests")).toBeUndefined();
-    expect(currentEntry("/w/acme/access", workspaceBase("acme"), shownMenu(["home"], true))).toBe("requests");
+    expect(find(["home"], "activity", false)).toBeUndefined();
+    expect(find([], "activity")).toBeUndefined();
+    expect(currentEntry("/w/acme/access", workspaceBase("acme"), shownMenu(["home"], true))).toBe("activity");
   });
-  it("shows Admin to the people who have one of its pages, and to nobody else", () => {
+  it("shows Settings to the people who have one of its pages, and to nobody else", () => {
     const admin = (ids: string[], org = false) => shownMenu(ids, false, org).find((e) => e.id === "admin");
-    for (const id of ["access", "usage", "audit", "settings"]) expect(admin(["home", id])?.path, id).toBe(`/${id}`);
-    expect(admin(["home", "sql", "approvals", "computes"])).toBeUndefined();
+    for (const id of ["access", "usage", "audit", "settings", "computes"])
+      expect(admin(["home", id])?.path, id).toBe(`/${id}`);
+    expect(admin(["home", "sql", "approvals"])).toBeUndefined();
     expect(admin(["home"], true)?.root).toBe("/org");
+  });
+  it("has the entries of a phone's bar in the menu", () => {
+    for (const id of ON_PHONE)
+      expect(
+        WORKSPACE_MENU.some((e) => e.id === id),
+        id,
+      ).toBe(true);
   });
   it("marks the entry a path is under", () => {
     const base = workspaceBase("acme");
@@ -59,13 +68,15 @@ describe("the workspace menu", () => {
     expect(currentEntry("/w/acme/sql/f1", base, WORKSPACE_MENU)).toBe("sql");
     for (const page of ["queries/q1", "alerts/new", "monitoring"])
       expect(currentEntry(`/w/acme/${page}`, base, WORKSPACE_MENU), page).toBe("activity");
-    expect(currentEntry("/w/acme/approvals/p1", base, WORKSPACE_MENU)).toBe("requests");
-    for (const page of ["access", "usage/budgets", "audit", "settings/tags"])
+    expect(currentEntry("/w/acme/approvals/p1", base, WORKSPACE_MENU)).toBe("activity");
+    for (const page of ["access", "usage/budgets", "audit", "settings/tags", "computes/new"])
       expect(currentEntry(`/w/acme/${page}`, base, WORKSPACE_MENU), page).toBe("admin");
     const at = (search: string, entries = WORKSPACE_MENU) => currentEntry("/w/acme/access", base, entries, search);
-    expect(at("?tab=requests")).toBe("requests");
+    expect(at("?tab=requests")).toBe("activity");
     expect(at("?tab=people")).toBe("admin");
-    expect(at("", shownMenu(["home"], true))).toBe("requests");
+    expect(at("", shownMenu(["home"], true))).toBe("activity");
+    for (const page of ["catalog/main", "files"])
+      expect(currentEntry(`/w/acme/${page}`, base, WORKSPACE_MENU), page).toBe("data");
     expect(currentEntry("/w/acme/projects", base, WORKSPACE_MENU)).toBe("jobs");
     expect(currentEntry("/w/acme/sqlx", base, WORKSPACE_MENU)).toBeUndefined();
     expect(currentEntry("/w/other/sql", base, WORKSPACE_MENU)).toBeUndefined();
@@ -86,17 +97,7 @@ describe("entries without a page in this build", () => {
 
   it("are hidden even when the capability report names them", () => {
     const all = flatPages(WORKSPACE_MENU).map((e) => e.id);
-    expect(shownMenu(all).map((e) => e.id)).toEqual([
-      "home",
-      "catalog",
-      "sql",
-      "dashboards",
-      "files",
-      "activity",
-      "computes",
-      "requests",
-      "admin",
-    ]);
+    expect(shownMenu(all).map((e) => e.id)).toEqual(["home", "data", "sql", "dashboards", "activity", "admin"]);
     const created = newEntries(newKinds([...NEW_MENU.map((e) => e.create), "unknown"])).map((e) => e.path);
     expect(created.filter((p) => p !== "/catalog/__new-table")).toEqual([
       "/sql",
