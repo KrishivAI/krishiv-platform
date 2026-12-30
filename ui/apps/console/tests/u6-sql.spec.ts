@@ -3,4 +3,4 @@
 // The page gates of the SQL editor: see `page-gates.ts`.
 import { pageGates } from "./page-gates";
 
-pageGates([{ path: "/w/acme/sql", ready: "SQL editor", controls: 24 }]);
+pageGates([{ path: "/w/acme/sql", ready: "SQL editor", controls: 25 }]);
