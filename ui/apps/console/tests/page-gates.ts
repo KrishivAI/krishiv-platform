@@ -261,7 +261,10 @@ export function pageGates(pages: GatedPage[]): void {
                     el instanceof HTMLInputElement &&
                     (el.type === "radio" || el.type === "checkbox" || el.type === "file")
                       ? (el.closest("label") ?? el)
-                      : el;
+                      : // A list's row leads to its thing wherever it is pressed (ListRow).
+                        el.matches(".k-item--link .name")
+                        ? (el.closest(".k-item") ?? el)
+                        : el;
                   const r = box.getBoundingClientRect();
                   if (r.width < min || r.height < min)
                     out.push(`${el.tagName} "${el.textContent?.trim()}" ${r.width}x${r.height}`);

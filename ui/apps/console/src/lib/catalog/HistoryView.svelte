@@ -100,7 +100,7 @@
 {:else if commitItems.length === 0 && !commits.hasNextPage}
   <Empty title={m.historyNone()} body="" icon="db" />
 {:else}
-  <ul class="k-list" aria-label={m.tabHistory()}>
+  <ul class="k-list h-commits" aria-label={m.tabHistory()}>
     {#each commitItems as c, i (c.id)}
       {#snippet restore()}
         <button class="k-btn k-btn--sm" type="button" onclick={() => askRestore(c)}>{m.restore()}</button>
@@ -145,6 +145,11 @@
 </Confirm>
 
 <style>
+  /* When and by whom is never cut. */
+  .h-commits :global(.line) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
   .o-stats {
     margin-top: var(--space-8);
   }

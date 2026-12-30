@@ -17,6 +17,7 @@ pub mod api;
 pub mod diff;
 pub mod document;
 pub mod evaluate;
+pub mod evaluator;
 pub mod judge;
 pub mod kinds;
 pub mod routes;

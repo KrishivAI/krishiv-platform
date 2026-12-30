@@ -35,7 +35,7 @@ describe("conditionText", () => {
 
 describe("the schedule", () => {
   it("says how often and how long", () => {
-    expect(everyText(60)).toBe("Every 1 hour, not running yet");
+    expect(everyText(60)).toBe("Every 1 hour");
     expect(holdText(0)).toBe("The first evaluation that meets the condition");
     expect(holdText(600)).toBe("The condition has held for 10 minutes");
     expect(holdText(90, "en")).toMatch(/held for 1\D+30/);

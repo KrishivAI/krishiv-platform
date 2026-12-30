@@ -63,6 +63,8 @@
   // A failure belongs to the answer it was asked on, as an opened step does.
   const failedOpen = $derived(openFailed?.on === answer ? openFailed : undefined);
   let selfEdges = $state(false);
+  // Kept here: a read that fails takes the picture away, and it comes back as it was left.
+  let wholeOpen = $state(false);
   let picked = $state<string>();
 
   const whole = $derived(first.data && merge(first.data, [...steps.values()]));
@@ -182,12 +184,12 @@
 
     {#if USED_BY_SERVED}<UsedBy {ws} node={id} {dayText} {targets} of={object.full_name} />{/if}
 
-    <details>
+    <details bind:open={wholeOpen}>
       <summary>
         <h2>{m.wholePicture()}</h2>
         <Icon name="cd" small />
       </summary>
-      <div class="l-view">
+      <div class="l-whole">
         <!-- The answer does not say whether it left out copies, so they can always be asked for. -->
         <div class="l-toggles" aria-busy={first.isPlaceholderData}>
           {#if hasSelf}
@@ -359,12 +361,14 @@
 
 <style>
   .l-view,
+  .l-whole,
   .l-check {
     display: grid;
     gap: var(--space-3);
     min-width: 0;
   }
-  .l-view {
+  .l-view,
+  .l-whole {
     gap: var(--space-4);
   }
   .l-view > section {

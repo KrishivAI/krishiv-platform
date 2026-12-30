@@ -195,7 +195,8 @@
     o
       ? [
           ...measured,
-          { label: m.factUpdated(), value: updatedAgo },
+          // A table's or a view's is in the line under its name, and in full below these.
+          ...(plain ? [] : [{ label: m.factUpdated(), value: updatedAgo }]),
           { label: m.factOwner(), value: ownerText(owner, o.owner) },
           ...(reads.isSuccess ? [{ label: m.factYouCan(), value: reads.data ? m.canRead() : m.canSee() }] : []),
         ]

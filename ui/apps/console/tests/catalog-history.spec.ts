@@ -2,6 +2,7 @@
 // Copyright 2026 Krishiv AI
 // A table's History and Health tabs.
 import { expect, test, type Page } from "@playwright/test";
+import { WS_MEMBERS } from "./stubs";
 import { HEALTH, TABLE_HEALTH, TABLE_HEALTH_API } from "./table-health";
 import { open, at, fromMenu, tab, factOf, ORDER_PAGE, LOOKUP, COMMITS } from "./catalog-page";
 
@@ -16,6 +17,9 @@ test.describe("Catalog explorer and object pages", () => {
     const stubs = await open(page, ORDER_PAGE, {
       ...LOOKUP,
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tables/tbl_order/commits": { json: COMMITS },
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/members": {
+        json: { items: WS_MEMBERS.items.map((x) => (x.name === "Asha Rao" ? { ...x, id: "usr_asha" } : x)) },
+      },
     });
     await tab(page, "History").click();
     await expect(page).toHaveURL(/\?tab=history$/);
@@ -65,7 +69,11 @@ test.describe("Catalog explorer and object pages", () => {
 
   test("History: when the data last changed, rows, size, the trend, and what each commit changed", async ({ page }) => {
     const items = [stat(12, { operation: "replace", added_records: 0, deleted_records: 0 }), stat(11)];
-    await open(page, `${ORDER_PAGE}?tab=history`, historyWith({ json: { items } }));
+    const [compacted, ...before] = COMMITS.items;
+    await open(page, `${ORDER_PAGE}?tab=history`, {
+      ...historyWith({ json: { items } }),
+      [`GET ${TABLE_API}/commits`]: { json: { items: [{ ...compacted, operation: "replace" }, ...before] } },
+    });
     const facts = page.getByRole("region", { name: "Freshness and size" });
     await expect(facts.locator("dt")).toHaveText(["Last data change"]);
     // The compaction is newer and brought no data.

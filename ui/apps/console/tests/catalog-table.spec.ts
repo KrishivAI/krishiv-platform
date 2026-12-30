@@ -143,7 +143,11 @@ test.describe("Catalog explorer and object pages", () => {
   });
 
   test("a table's head: the way back, Query with the table, and the rest in one menu", async ({ page }) => {
-    await open(page, ORDER_PAGE, LOOKUP);
+    // This reader may share the table.
+    await open(page, ORDER_PAGE, {
+      ...LOOKUP,
+      "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access:explain": { json: { allowed: true, chain: [] } },
+    });
     const main = page.getByRole("main");
     await expect(main.getByRole("link", { name: "sales", exact: true })).toHaveAttribute(
       "href",

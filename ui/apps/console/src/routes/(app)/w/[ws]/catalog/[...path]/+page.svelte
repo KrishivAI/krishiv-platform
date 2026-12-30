@@ -346,10 +346,6 @@
   .o-bar {
     display: none;
   }
-  /* The actions stand beside the name, not beside the line under it. */
-  .o-plain :global(.k-page-head) {
-    align-items: flex-start;
-  }
   @media (max-width: 767px) {
     /* The last lines are not behind the bar. */
     .o-plain:has(.o-bar) {
