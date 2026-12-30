@@ -10,6 +10,7 @@ use jiff::Timestamp;
 use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_api::lineage::NoCopies;
 use krishiv_platform_api::{Caller, Metrics};
+use krishiv_platform_catalog::iceberg::routes::IcebergState;
 use krishiv_platform_computes::compute_api::MemberAdmin;
 use krishiv_platform_jobs::cron::Schedule;
 use krishiv_platform_jobs::jobs::Jobs;
@@ -18,14 +19,19 @@ use krishiv_platform_pipelines::storage::StorageUri;
 use krishiv_platform_pipelines::{Pipelines, Supervisor};
 use krishiv_platform_records::lineage::Lineage;
 use krishiv_platform_store::{Store, TenantTx};
+use krishiv_platform_types::clock::Clock;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ErrorCode};
 use uuid::Uuid;
 
+use crate::install_authority::InstallAuthority;
 use crate::job_grants::HeldOnJobs;
 use crate::log_text::log_error;
 use crate::managed::StorageRoot;
+use crate::pipeline_engine::PipelineEngine;
 use crate::pipeline_runs::{EngineRuns, JobQueue};
+use crate::pipeline_sources::CatalogSources;
+use crate::pipeline_tables::CatalogTables;
 use crate::pipeline_watch::Followed;
 use crate::serve::log;
 
@@ -186,6 +192,26 @@ pub(crate) fn pipelines(
     .with_calendar(Arc::new(JobCalendar))
 }
 
+/// `pipelines` with the engines of the computes to check and deploy with, and the catalog of `state` for their sources
+/// and tables.
+pub(crate) fn with_engine(
+    pipelines: Pipelines,
+    store: &Store,
+    clock: &Arc<dyn Clock>,
+    authority: &Arc<InstallAuthority>,
+    state: &IcebergState,
+) -> Pipelines {
+    pipelines.with_deploy(
+        Arc::new(PipelineEngine::new(
+            store.clone(),
+            Arc::clone(clock),
+            Arc::clone(authority),
+        )),
+        Arc::new(CatalogSources::new(state.clone())),
+        Arc::new(CatalogTables::new(store.clone(), state.clone())),
+    )
+}
+
 /// The schedules of pipelines, read as those of jobs are.
 struct JobCalendar;
 
@@ -204,11 +230,16 @@ impl Calendar for JobCalendar {
 /// The installation's managed storage, by the address of its root; it ends in `/`.
 struct ManagedFolders(Option<String>);
 
+/// The folder of workspace `workspace`'s own pipelines under the storage root `root`, which ends in `/`.
+pub(crate) fn pipelines_folder(root: &str, org: Uuid, workspace: Uuid) -> String {
+    format!("{root}o/{org}/w/{workspace}/_pipelines")
+}
+
 impl Storage for ManagedFolders {
     fn managed(&self, org: Uuid, workspace: Uuid) -> Result<Option<StorageUri>, ApiError> {
         self.0
             .as_ref()
-            .map(|root| StorageUri::parse(&format!("{root}o/{org}/w/{workspace}/_pipelines")))
+            .map(|root| StorageUri::parse(&pipelines_folder(root, org, workspace)))
             .transpose()
             .map_err(|problem| {
                 ApiError::new(ErrorCode::Internal, "Something went wrong on our side.")

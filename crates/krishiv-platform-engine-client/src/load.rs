@@ -344,6 +344,7 @@ pub fn append(
             command: Some(Command {
                 write_operation_v2: Some(write),
                 sql_command: None,
+                pipeline_command: None,
             }),
         },
     })

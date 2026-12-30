@@ -40,8 +40,21 @@ const NEWEST: i32 = 10;
 /// How the engine names a run that the platform started for the pipeline's owner.
 const BY_PLATFORM: &str = "admin";
 
-/// The time a member's row was made, in microseconds: the number of the generation it is.
-const MADE_US: &str = "(extract(epoch FROM created_at) * 1000000)::bigint";
+/// The time a member's row was made, in microseconds: the number of the generation it is. The argument qualifies the
+/// column where a query joins other tables that have one of the same name.
+macro_rules! made_us {
+    ($row:literal) => {
+        concat!(
+            "(extract(epoch FROM ",
+            $row,
+            "created_at) * 1000000)::bigint"
+        )
+    };
+}
+pub(crate) use made_us;
+
+/// [`made_us`] in a query of `compute_members` alone.
+const MADE_US: &str = made_us!("");
 
 /// The task of a pipeline's job.
 pub(crate) struct PipelineTask(pub Pipelines);
@@ -674,7 +687,7 @@ fn call_error(error: CallError) -> ApiError {
 }
 
 /// No engine that could be asked now.
-fn no_engine() -> ApiError {
+pub(crate) fn no_engine() -> ApiError {
     ApiError::new(
         ErrorCode::Unavailable,
         "The pipeline's compute does not answer.",
@@ -682,7 +695,7 @@ fn no_engine() -> ApiError {
 }
 
 /// The engine of the run's compute has no pipelines.
-fn unavailable() -> ApiError {
+pub(crate) fn unavailable() -> ApiError {
     ApiError::new(
         ErrorCode::Conflict,
         "The engine of this compute cannot run pipelines.",
@@ -699,7 +712,7 @@ fn not_deployed() -> ApiError {
 }
 
 /// A failed statement of this program's own.
-fn sql_error(error: sqlx::Error) -> ApiError {
+pub(crate) fn sql_error(error: sqlx::Error) -> ApiError {
     store_error(error.into())
 }
 

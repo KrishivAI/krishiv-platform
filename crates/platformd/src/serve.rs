@@ -486,15 +486,30 @@ fn routes(
     let router = workspace_routes(router, store, &queries, signer, statements)?;
     let task_logs = VolumeLogs::open(store, volumes.as_ref());
     let log_retention = LogRetention::new(store, volumes.as_ref(), config.jobs.log_retention_days);
+    let ManagedStorage {
+        commits,
+        bundle,
+        health: storage_health,
+    } = ManagedStorage::open(config, store)?;
+    let browse = crate::trash::browse_routes(store.clone(), Arc::clone(&commits));
+    let iceberg_state = mounts::iceberg_state(store.clone(), commits);
+    let branch_work = branch_work(&iceberg_state);
     // Runs need the job loops, so an installation without the compute loop has none.
     let engine_calls = config.computes.as_ref().and(computes.engine.as_ref());
     let pipelines =
         crate::pipelines_mount::pipelines(store, config.storage_root.as_ref(), engine_calls)
             .with_checker(Arc::new(checks));
+    let engine_authority = config.computes.as_ref().and(authority.as_ref());
+    let pipelines = match engine_authority {
+        Some(authority) => {
+            crate::pipelines_mount::with_engine(pipelines, store, clock, authority, &iceberg_state)
+        }
+        None => pipelines,
+    };
     let sandbox_slot = SandboxSlot::default();
     let job_loops = job_loops(
         store,
-        config.computes.as_ref().and(authority.as_ref()),
+        engine_authority,
         computes,
         clock,
         metrics,
@@ -507,14 +522,6 @@ fn routes(
     );
     let (router, run_logs) = features::jobs::mount(router, store, metrics, task_logs)?;
     let router = features::jobs::mount_pipelines(router, &pipelines)?;
-    let ManagedStorage {
-        commits,
-        bundle,
-        health: storage_health,
-    } = ManagedStorage::open(config, store)?;
-    let browse = crate::trash::browse_routes(store.clone(), Arc::clone(&commits));
-    let iceberg_state = mounts::iceberg_state(store.clone(), commits);
-    let branch_work = branch_work(&iceberg_state);
     Ok(Box::new(Routed {
         router,
         access,
