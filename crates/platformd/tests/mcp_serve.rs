@@ -146,6 +146,7 @@ fn config(
                 catalogs: false,
                 access_check: false,
                 statements: false,
+                pipelines: false,
             },
             local: LocalConfig {
                 root: base.join("computes"),

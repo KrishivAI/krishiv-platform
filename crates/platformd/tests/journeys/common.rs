@@ -181,6 +181,7 @@ fn local_computes(
             catalogs: false,
             access_check: false,
             statements: false,
+            pipelines: false,
         },
         local: LocalConfig {
             root: base.join("computes"),
