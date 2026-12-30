@@ -6,7 +6,7 @@
 //   showSection("left", () => ({ label: m.jobs(), body: tree }));   // `tree`: a snippet of the page
 //
 // On a phone there is no left section; the right one stands under the page where it says `phone`.
-import { type Snippet, untrack } from "svelte";
+import type { Snippet } from "svelte";
 
 export type Side = "left" | "right";
 
@@ -23,15 +23,18 @@ class Sections {
   right = $state.raw<SectionOf>();
 }
 export const sections = new Sections();
+/** Whose section each side has. Not state: a cleanup reads a state as it was before the change that runs it. */
+const owner: Partial<Record<Side, object>> = {};
 
 /** Shows a section as long as the component that calls this is there; `of` may answer nothing. */
 export function showSection(side: Side, of: () => SectionOf | undefined): void {
   $effect.pre(() => {
-    const own = of();
-    sections[side] = own;
+    const me = {};
+    owner[side] = me;
+    sections[side] = of();
     // The next page may have put its own there already.
     return () => {
-      if (untrack(() => sections[side]) === own) sections[side] = undefined;
+      if (owner[side] === me) sections[side] = undefined;
     };
   });
 }

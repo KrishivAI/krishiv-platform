@@ -33,6 +33,8 @@
   }
   function up() {
     if (!from) return;
+    // Dragged shut it opens again as wide as it was, not at the least width it had on the way.
+    if (width === 0) layout.shut(side, from.width);
     from = undefined;
     layout.keep();
   }

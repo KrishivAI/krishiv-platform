@@ -20,6 +20,12 @@ class SectionLayout {
     this.#layout = resized(this.#layout, side, to, this.most(side));
     if (keep) this.keep();
   }
+  /** Closed, and `width` wide when it is opened again. */
+  shut(side: Side, width: number): void {
+    if (width === 0) return;
+    const { width: all, open } = this.#layout;
+    this.#layout = { width: { ...all, [side]: width }, open: { ...open, [side]: false } };
+  }
   keep(): void {
     rememberSectionWidths(JSON.stringify(this.#layout));
   }
