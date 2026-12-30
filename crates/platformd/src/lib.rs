@@ -54,6 +54,8 @@ mod mounts;
 mod notebooks_mount;
 pub mod object_store;
 mod pipeline_checks;
+mod pipeline_engine;
+mod pipeline_plan;
 mod pipeline_runs;
 mod pipeline_sources;
 mod pipeline_tables;

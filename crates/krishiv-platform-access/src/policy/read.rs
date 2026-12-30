@@ -11,7 +11,7 @@ use uuid::Uuid;
 use crate::decision::Node;
 use crate::grant_read::teams_of;
 use crate::policy::expression::Kind;
-use crate::policy::{Carried, On, Outcome, Policy, applying, combine};
+use crate::policy::{Applied, Carried, On, Outcome, Policy, applying, combine};
 use krishiv_platform_store::{StoreError, TenantTx};
 
 /// `(id, tag, value, kind, expression, except_team_ids)`.
@@ -57,11 +57,27 @@ pub async fn applied(
     path: &[Node],
 ) -> Result<Vec<Uuid>, StoreError> {
     let f = facts(tx, workspace, principal, path).await?;
-    let ids: BTreeSet<Uuid> = applying(&f.carried, &f.policies, &f.teams)
-        .iter()
-        .map(|a| a.policy.id)
-        .collect();
-    Ok(ids.into_iter().collect())
+    Ok(ids(&applying(&f.carried, &f.policies, &f.teams)))
+}
+
+/// The ids of the policies that reach the last object of `path`, in order, whatever teams they except: none when
+/// everyone reads the object as it is. For a copy of the object, which carries no policy and which others read.
+///
+/// # Errors
+/// As [`decide`].
+pub async fn reaching(
+    tx: &mut TenantTx,
+    workspace: Uuid,
+    path: &[Node],
+) -> Result<Vec<Uuid>, StoreError> {
+    let (carried, policies) = policies(tx, workspace, path).await?;
+    Ok(ids(&applying(&carried, &policies, &BTreeSet::new())))
+}
+
+/// The policies' ids, each once, in order.
+fn ids(applied: &[Applied<'_>]) -> Vec<Uuid> {
+    let ids: BTreeSet<Uuid> = applied.iter().map(|a| a.policy.id).collect();
+    ids.into_iter().collect()
 }
 
 async fn facts(
@@ -70,35 +86,10 @@ async fn facts(
     principal: Uuid,
     path: &[Node],
 ) -> Result<Facts, StoreError> {
-    let carried = carried(tx, workspace, path).await?;
-    if carried.is_empty() {
+    let (carried, policies) = policies(tx, workspace, path).await?;
+    if policies.is_empty() {
         return Ok(Facts::default());
     }
-    let tags: Vec<Uuid> = carried.iter().map(|c| c.tag).collect();
-    let rows: Vec<PolicyRow> = sqlx::query_as(
-        "SELECT id, tag_id, value, kind, expression, except_team_ids FROM tag_policies \
-         WHERE workspace_id = $1 AND tag_id = ANY($2) ORDER BY created_at, id",
-    )
-    .bind(workspace)
-    .bind(&tags)
-    .fetch_all(&mut **tx)
-    .await?;
-    if rows.is_empty() {
-        return Ok(Facts::default());
-    }
-    let policies = rows
-        .into_iter()
-        .map(|(id, tag, value, kind, expression, except_teams)| {
-            Ok(Policy {
-                id,
-                tag,
-                value,
-                kind: kind_of(&kind)?,
-                expression,
-                except_teams,
-            })
-        })
-        .collect::<Result<Vec<_>, StoreError>>()?;
     let teams = teams_of(tx, principal).await?;
     let groups: Vec<String> = sqlx::query_scalar(
         "SELECT name FROM principals WHERE id = ANY($1) AND kind = 'team' ORDER BY name, id",
@@ -112,6 +103,41 @@ async fn facts(
         teams: teams.into_iter().collect(),
         groups,
     })
+}
+
+/// The tags on `path`, and the policies of those tags.
+async fn policies(
+    tx: &mut TenantTx,
+    workspace: Uuid,
+    path: &[Node],
+) -> Result<(Vec<Carried>, Vec<Policy>), StoreError> {
+    let carried = carried(tx, workspace, path).await?;
+    if carried.is_empty() {
+        return Ok((carried, Vec::new()));
+    }
+    let tags: Vec<Uuid> = carried.iter().map(|c| c.tag).collect();
+    let rows: Vec<PolicyRow> = sqlx::query_as(
+        "SELECT id, tag_id, value, kind, expression, except_team_ids FROM tag_policies \
+         WHERE workspace_id = $1 AND tag_id = ANY($2) ORDER BY created_at, id",
+    )
+    .bind(workspace)
+    .bind(&tags)
+    .fetch_all(&mut **tx)
+    .await?;
+    let policies = rows
+        .into_iter()
+        .map(|(id, tag, value, kind, expression, except_teams)| {
+            Ok(Policy {
+                id,
+                tag,
+                value,
+                kind: kind_of(&kind)?,
+                expression,
+                except_teams,
+            })
+        })
+        .collect::<Result<Vec<_>, StoreError>>()?;
+    Ok((carried, policies))
 }
 
 /// The kind a row of `tag_policies` names.

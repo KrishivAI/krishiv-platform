@@ -636,8 +636,8 @@ const JOBS_WORKSPACE_ROWS: &str = "\
     SELECT {org}, {ws}, id, 1, 'run.state' FROM r";
 
 /// One row of every table of the pipelines module: a pipeline with its version, a file, its folder, a
-/// dataset's source, a trigger, a run with what it did and its first event, and a dataset with its hold and its use of
-/// a day, owned by `{p}`.
+/// dataset's source, a trigger, a run with what it did and its first event, a dataset with its hold and its use of
+/// a day, and an open check, owned by `{p}`.
 const PIPELINES_WORKSPACE_ROWS: &str = "\
     WITH n AS (SELECT gen_random_uuid() AS pipeline, gen_random_uuid() AS version), \
          p AS (INSERT INTO pipelines (org_id, workspace_id, id, name, name_key, owner_principal, storage_uri, \
@@ -672,7 +672,9 @@ const PIPELINES_WORKSPACE_ROWS: &str = "\
          g AS (INSERT INTO pipeline_triggers (org_id, workspace_id, id, pipeline_id, kind, spec, created_by) \
                SELECT {org}, {ws}, gen_random_uuid(), pipeline, 'target_lag', '{}', {p} FROM n), \
          e AS (INSERT INTO pipeline_events (org_id, workspace_id, update_id, seq, kind, source) \
-               SELECT {org}, {ws}, pipeline, 1, 'update.state', 'platform' FROM n) \
+               SELECT {org}, {ws}, pipeline, 1, 'update.state', 'platform' FROM n), \
+         c AS (INSERT INTO pipeline_checks (org_id, workspace_id, id, member_id, principal, expires_at) \
+               SELECT {org}, {ws}, pipeline, gen_random_uuid(), {p}, now() FROM n) \
     INSERT INTO pipeline_storage_claims (org_id, storage_uri, pipeline_workspace_id, pipeline_id) \
     SELECT {org}, 's3://b/' || pipeline, {ws}, pipeline FROM n";
 
@@ -823,6 +825,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("ingest_loads", "org_id", "mode = 'renamed'"),
     ("pipelines", "org_id", "version = 2"),
     ("pipeline_versions", "org_id", "source = 'renamed'"),
+    ("pipeline_checks", "org_id", "expires_at = now()"),
     ("pipeline_files", "org_id", "stored_at = now()"),
     ("dataset_sources", "org_id", "source_name = 'renamed'"),
     ("updates", "org_id", "reason = 'renamed'"),

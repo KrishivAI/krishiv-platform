@@ -78,6 +78,10 @@ pub const COMPUTE_ID_KEY: &str = "krishiv.compute.id";
 /// session may change.
 pub const RESULT_CACHE_KEY: &str = "krishiv.resultCache.enabled";
 
+/// The folder of the workspace's own pipelines: a member's engine lets a caller keep a pipeline's state in a direct
+/// child of it, and nowhere else without a grant on the path.
+pub const MANAGED_PIPELINES_KEY: &str = "krishiv.pipeline.managedStorageRoot";
+
 /// The engine every member runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemberEngine {
@@ -96,6 +100,8 @@ pub struct MemberEngine {
     /// Whether it takes the signed-assertion and delegated catalog settings (built with `oidc`; design C-6): a new
     /// member with catalogs then takes the statement path ([`ActAsPath::Statement`]).
     pub statements: bool,
+    /// Whether it takes [`MANAGED_PIPELINES_KEY`] (0.4.0 or later); an older engine refuses it at start.
+    pub pipelines: bool,
 }
 
 impl MemberEngine {
@@ -274,7 +280,15 @@ impl PlatformSpecs {
                 ),
             );
         }
-        Ok(made.settings)
+        let mut settings = made.settings;
+        if self.engine.pipelines {
+            let root = format!("file://{}/", wiring.storage_folder.display());
+            settings.push((
+                MANAGED_PIPELINES_KEY.to_owned(),
+                crate::pipelines_mount::pipelines_folder(&root, key.org_id, key.workspace_id),
+            ));
+        }
+        Ok(settings)
     }
 
     fn authority(&self) -> Arc<Authority> {
