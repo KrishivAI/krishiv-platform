@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 mod sandbox;
 
@@ -523,6 +523,38 @@ pub static COMPUTE_ORPHAN_FAILURES: MetricDef = MetricDef {
            why.",
 };
 
+/// Alert evaluations that were kept.
+pub static ALERT_EVALUATIONS: MetricDef = MetricDef {
+    name: "krishiv_platform_dashboards_alert_evaluations_total",
+    kind: MetricKind::Counter,
+    labels: &[Label::Result],
+    help: "Evaluations of alerts on saved queries, counted by the copy that recorded them; `result` is the alert's \
+           state after it: `ok` (the condition does not hold, or not for long enough yet), `triggered`, `no_data` or \
+           `error` (the query failed, or the alert may not run it). One whose alert changed meanwhile is not in it.",
+};
+
+/// How late alert evaluations started.
+pub static ALERT_START_DELAY: MetricDef = MetricDef {
+    name: "krishiv_platform_dashboards_alert_start_delay_seconds",
+    kind: MetricKind::Histogram,
+    labels: &[],
+    help: "Seconds from the time an alert was due to the start of its evaluation. The evaluator looks every 10 \
+           seconds, so up to 10 is usual. An alert that may not run starts nothing and is not in it.",
+};
+
+/// The alerts that fire.
+pub static ALERTS_FIRING: MetricDef = MetricDef {
+    name: "krishiv_platform_dashboards_alerts_firing",
+    kind: MetricKind::Gauge,
+    labels: &[],
+    help: "Alerts of the install that triggered and whose condition no evaluation has seen end. One copy of \
+           `platformd` evaluates at a time and reports the whole install's number; a copy that has not evaluated \
+           for a minute reports none. During a change of copies two may report it: take the maximum, not the sum.",
+};
+
+/// How long [`ALERTS_FIRING`] is reported after it was counted.
+const FIRING_HOLDS: Duration = Duration::from_secs(60);
+
 /// Every metric, in the order the text and the reference show them.
 pub static CATALOGUE: &[&MetricDef] = &[
     &HTTP_REQUESTS,
@@ -564,6 +596,9 @@ pub static CATALOGUE: &[&MetricDef] = &[
     &COMPUTE_GROUP_ERRORS,
     &COMPUTE_ORPHANS,
     &COMPUTE_ORPHAN_FAILURES,
+    &ALERT_EVALUATIONS,
+    &ALERT_START_DELAY,
+    &ALERTS_FIRING,
 ];
 
 /// The method and the code of a series, under its route template (a matched path the router names, so never a
@@ -680,6 +715,7 @@ pub struct Metrics {
     orphan_failures: Mutex<BTreeMap<&'static str, u64>>,
     /// By reason.
     access_refused: Mutex<BTreeMap<&'static str, u64>>,
+    alerts: Mutex<Alerts>,
 }
 
 /// The downloads of results, by format.
@@ -697,6 +733,16 @@ struct AutoCounts {
     /// By reason.
     held: BTreeMap<&'static str, u64>,
     failed: u64,
+}
+
+/// The series of the alerts' evaluator.
+#[derive(Debug, Clone, Default)]
+struct Alerts {
+    /// By the state after the evaluation.
+    evaluations: BTreeMap<&'static str, u64>,
+    start_delay: Distribution,
+    /// The number, and when it was counted.
+    firing: Option<(u64, Instant)>,
 }
 
 /// The install authority's series.
@@ -723,6 +769,25 @@ impl Metrics {
         self.authority
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn alerts(&self) -> MutexGuard<'_, Alerts> {
+        self.alerts.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Counts an alert's evaluation that was kept, by the state after it.
+    pub fn alert_evaluated(&self, state: &'static str) {
+        *self.alerts().evaluations.entry(state).or_default() += 1;
+    }
+
+    /// Counts the start of an alert's evaluation, `late` after the alert was due.
+    pub fn alert_started(&self, late: Duration) {
+        self.alerts().start_delay.observe(late.as_secs_f64());
+    }
+
+    /// Sets how many alerts of the install fire now.
+    pub fn alerts_firing(&self, count: u64) {
+        self.alerts().firing = Some((count, Instant::now()));
     }
 
     /// Counts a failed renewal of the install authority, by why it failed.
@@ -1098,7 +1163,30 @@ impl Metrics {
                 line(&mut out, def.name, &labels, &count.to_string());
             }
         }
+        self.render_alerts(&mut out);
         out
+    }
+
+    fn render_alerts(&self, out: &mut String) {
+        let alerts = self.alerts().clone();
+        if !alerts.evaluations.is_empty() {
+            let def = &ALERT_EVALUATIONS;
+            header(out, def);
+            for (state, count) in &alerts.evaluations {
+                let labels = label_text(def.labels, &[state]);
+                line(out, def.name, &labels, &count.to_string());
+            }
+        }
+        if alerts.start_delay.count > 0 {
+            let series = std::iter::once(([], &alerts.start_delay));
+            histogram(out, &ALERT_START_DELAY, series);
+        }
+        if let Some((count, counted)) = alerts.firing
+            && counted.elapsed() < FIRING_HOLDS
+        {
+            header(out, &ALERTS_FIRING);
+            line(out, ALERTS_FIRING.name, "", &count.to_string());
+        }
     }
 
     fn render_requests(&self, out: &mut String) {
@@ -1557,6 +1645,38 @@ mod tests {
             "{}",
             metrics.render()
         );
+    }
+
+    #[test]
+    fn the_alert_series_render_and_an_old_firing_number_does_not() {
+        let metrics = Metrics::new();
+        metrics.alert_evaluated("ok");
+        metrics.alert_evaluated("ok");
+        metrics.alert_evaluated("error");
+        metrics.alert_started(Duration::from_secs(7));
+        metrics.alerts_firing(3);
+        let text = metrics.render();
+        for want in [
+            "krishiv_platform_dashboards_alert_evaluations_total{result=\"ok\"} 2",
+            "krishiv_platform_dashboards_alert_evaluations_total{result=\"error\"} 1",
+            "# TYPE krishiv_platform_dashboards_alert_start_delay_seconds histogram",
+            "krishiv_platform_dashboards_alert_start_delay_seconds_bucket{le=\"5\"} 0",
+            "krishiv_platform_dashboards_alert_start_delay_seconds_bucket{le=\"10\"} 1",
+            "krishiv_platform_dashboards_alert_start_delay_seconds_bucket{le=\"+Inf\"} 1",
+            "krishiv_platform_dashboards_alert_start_delay_seconds_sum 7",
+            "krishiv_platform_dashboards_alert_start_delay_seconds_count 1",
+            "# TYPE krishiv_platform_dashboards_alerts_firing gauge",
+            "krishiv_platform_dashboards_alerts_firing 3",
+        ] {
+            assert!(text.lines().any(|line| line == want), "{want} in {text}");
+        }
+        // Another copy evaluates now: this one's number is not the install's any more.
+        let Some(past) = Instant::now().checked_sub(FIRING_HOLDS) else {
+            return;
+        };
+        metrics.alerts().firing = Some((3, past));
+        let text = metrics.render();
+        assert!(!text.contains("alerts_firing"), "{text}");
     }
 
     #[test]
