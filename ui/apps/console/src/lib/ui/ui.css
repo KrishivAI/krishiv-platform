@@ -815,6 +815,10 @@ code {
     justify-content: center;
     min-height: 44px;
   }
+  .k-error .acts > .k-btn:only-child {
+    width: 100%;
+    justify-content: center;
+  }
   /* The last lines of the page, and of the section under it, are not behind the bar. */
   .k-app:has(.actions--bar) {
     padding-bottom: calc(68px + var(--bar-b));
@@ -2148,7 +2152,9 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
 .k-error > :not(.i) {
   grid-column: 2;
 }
-.k-error :is(h2, h3) {
+/* Doubled: another area's rule for the headings of its sections must not move this one from its icon. */
+.k-error.k-error > :is(h2, h3) {
+  margin: 0;
   font: 600 16px/22px var(--font-text);
 }
 .k-error p {
