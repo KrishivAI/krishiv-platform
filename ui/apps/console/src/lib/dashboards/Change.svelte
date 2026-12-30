@@ -1,0 +1,454 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Copyright 2026 Krishiv AI -->
+<!-- A dashboard being arranged: panels are dragged or moved one place, made wider at their right edge, removed and
+     added. Nothing is sent until Done, which saves one version; a save that meets a newer one takes the other
+     person's changes in and asks for one more look. Filters, SQL and the compute are on the page behind the link. -->
+<script lang="ts">
+  import { tick, untrack } from "svelte";
+  import { beforeNavigate, goto } from "$app/navigation";
+  import { resolve } from "$app/paths";
+  import { createQuery, useQueryClient } from "@tanstack/svelte-query";
+  import { MediaQuery } from "svelte/reactivity";
+  import { ApiError } from "#lib/api/client.ts";
+  import Confirm from "#lib/computes/Confirm.svelte";
+  import { storedChoice } from "#lib/computes/current.svelte.ts";
+  import { pickCompute } from "#lib/computes/picker.ts";
+  import { defaultComputeQuery, usableComputesQuery } from "#lib/computes/queries.ts";
+  import * as e from "#lib/i18n/gen/dashboards-edit.ts";
+  import * as m from "#lib/i18n/gen/dashboards.ts";
+  import Empty from "#lib/states/Empty.svelte";
+  import ErrorState from "#lib/states/ErrorState.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
+  import { withValues } from "./bind.ts";
+  import { problems } from "./check.ts";
+  import type { Choices } from "./choices.ts";
+  import {
+    GRID_COLUMNS,
+    hasRows,
+    readDashboard,
+    type DashboardObject,
+    type Panel,
+    type PanelRun,
+    type Source,
+    type Viz,
+  } from "./document.ts";
+  import { Drafts } from "./drafts.svelte.ts";
+  import { savedQueryQuery, saveDashboard } from "./edit-queries.ts";
+  import { panelsOf, same, type Raw } from "./edit.ts";
+  import * as flow from "./flow.ts";
+  import { merge } from "./merge.ts";
+  import NewChart from "./NewChart.svelte";
+  import NewText from "./NewText.svelte";
+  import { problemText } from "./problem-text.ts";
+  import { dashboardQuery } from "./queries.ts";
+  import Tile from "./Tile.svelte";
+
+  let {
+    ws,
+    object,
+    choices,
+    parts,
+    now,
+    retry,
+    back,
+    onSaved,
+  }: {
+    ws: string;
+    /** As it was when the change began. */
+    object: DashboardObject;
+    /** The period and the variables the page shows. */
+    choices: Choices;
+    /** The runs of the saved panels. */
+    parts: ReadonlyMap<string, PanelRun>;
+    now: number;
+    retry: () => void;
+    /** The page to come back to. */
+    back: string;
+    onSaved: () => Promise<void>;
+  } = $props();
+
+  const client = useQueryClient();
+  const uid = $props.id();
+  const first = untrack(() => object);
+  const id = first.id;
+  let saved = $state.raw({ doc: first.document as Raw, version: first.version });
+  let doc = $state.raw<Raw>(first.document as Raw);
+  let adding = $state<"chart" | "text" | null>(null);
+  let said = $state("");
+  let saving = $state(false);
+  let failed = $state.raw<unknown>(null);
+  let clashes = $state.raw<readonly string[] | null>(null);
+  let checked = $state(false);
+
+  const d = $derived(readDashboard(doc));
+  const dirty = $derived(!same(doc, saved.doc));
+  const title = $derived(d.title || first.name);
+  const wrong = $derived(checked ? problems(doc) : []);
+  const denied = $derived(failed instanceof ApiError && failed.status === 403);
+  const nameOf = (p: Panel) => p.title || m.untitled();
+  /** Removed here and still stored: each can come back. */
+  const removed = $derived(readDashboard(saved.doc).panels.filter((p) => !d.panels.some((one) => one.id === p.id)));
+
+  // ---- The rows of a panel that is not saved yet ----
+  const usable = createQuery(() => usableComputesQuery(ws));
+  const wsDefault = createQuery(() => defaultComputeQuery(ws));
+  const compute = $derived(d.compute ?? pickCompute(usable.data?.items ?? [], storedChoice(ws), wsDefault.data)?.name);
+  const drafts = new Drafts(
+    untrack(() => ws),
+    async (name) => withValues((await client.fetchQuery(savedQueryQuery(ws, name))).document, d, choices, Date.now()),
+  );
+  const draftOf = (source: Source) => (compute ? drafts.of(source, compute) : undefined);
+  const start = (source: Source) => {
+    if (compute) void drafts.start(source, compute);
+  };
+  /** The query chosen before the computes were known. */
+  let waiting = $state.raw<Source | null>(null);
+  $effect(() => {
+    if (!compute || !waiting) return;
+    const source = waiting;
+    waiting = null;
+    untrack(() => start(source));
+  });
+  function runOf(p: Panel): PanelRun | undefined {
+    const part = parts.get(p.id);
+    if (part) return part;
+    const draft = draftOf(p.source);
+    return draft?.state === "ran" ? { panel: p.id, ...draft.run } : undefined;
+  }
+
+  // ---- Arranging ----
+  const wide = new MediaQuery("(min-width: 1100px)");
+  const focus = (field: string) => tick().then(() => document.getElementById(field)?.focus());
+  const buttonId = (what: string, panel: string) => `${uid}-${what}-${panel}`;
+
+  function change(next: Raw) {
+    doc = next;
+    checked = false;
+  }
+  function move(p: Panel, by: -1 | 1) {
+    const to = d.panels.indexOf(p) + by;
+    change(flow.moveTo(doc, p.id, to));
+    said = e.placeSaid({ title: nameOf(p), n: to + 1, of: d.panels.length });
+    // The pressed button keeps the focus; at the end of the order it cannot be pressed again, so its other does.
+    const end = by < 0 ? to === 0 : to === d.panels.length - 1;
+    void focus(buttonId(by < 0 !== end ? "up" : "down", p.id));
+  }
+  function remove(p: Panel) {
+    const at = d.panels.indexOf(p);
+    change(flow.without(doc, p.id));
+    const next = d.panels[at] ?? d.panels[at - 1];
+    void focus(next ? buttonId("remove", next.id) : `${uid}-new`);
+  }
+  async function shown(panel: string) {
+    await tick();
+    document.getElementById(`panel-${panel}`)?.closest(".db-panel")?.scrollIntoView({ block: "nearest" });
+  }
+  function add(panel: { title: string; source: Source; viz: Viz }) {
+    const made = flow.appendNew(
+      doc,
+      panel,
+      panelsOf(saved.doc).map((p) => p.id),
+    );
+    adding = null;
+    if (!made) {
+      checked = true;
+      return;
+    }
+    change(made.doc);
+    void shown(made.id);
+  }
+  function putBack(p: Panel) {
+    const raw = panelsOf(saved.doc).find((one) => one.id === p.id);
+    const next = raw && flow.append(doc, raw);
+    if (!next) return;
+    change(next);
+    void shown(p.id);
+    void focus(`${uid}-new`);
+  }
+
+  let grid = $state<HTMLElement>();
+  let held = $state.raw<{ id: string; what: "move" | "width" } | null>(null);
+  const panelAt = (element: Element | null | undefined) =>
+    element?.closest(".db-panel")?.getAttribute("aria-labelledby")?.slice("panel-".length);
+
+  function grab(event: PointerEvent) {
+    const on = event.target as Element;
+    if (!wide.current || event.button !== 0 || on.closest("button")) return;
+    const what = on.closest(".db-width") ? "width" : on.closest(".db-panel-head") ? "move" : null;
+    const which = panelAt(on);
+    if (!what || !which) return;
+    event.preventDefault();
+    if (what === "width") (on.closest(".db-width") as HTMLElement).focus();
+    // The grid holds the pointer: the panel under it moves in the page, and would lose it.
+    grid?.setPointerCapture(event.pointerId);
+    held = { id: which, what };
+  }
+  function pull(event: PointerEvent) {
+    if (!held || !grid) return;
+    const own = document.getElementById(`panel-${held.id}`)?.closest(".db-panel");
+    if (!own) return;
+    if (held.what === "width") {
+      const gap = parseFloat(getComputedStyle(grid).columnGap) || 0;
+      const column = (grid.clientWidth + gap) / GRID_COLUMNS;
+      doc = flow.setWidth(doc, held.id, (event.clientX - own.getBoundingClientRect().left + gap) / column);
+      return;
+    }
+    const over = document
+      .elementsFromPoint(event.clientX, event.clientY)
+      .map((one) => one.closest(".db-panel"))
+      .find((one) => one && one !== own && grid?.contains(one));
+    const from = d.panels.findIndex((p) => p.id === held?.id);
+    const at = d.panels.findIndex((p) => p.id === panelAt(over));
+    if (!over || at < 0) return;
+    const box = over.getBoundingClientRect();
+    // Beside each other the pointer's place from the left decides, under each other its place from the top.
+    const beside = box.width < grid.clientWidth * 0.8;
+    const past = beside ? event.clientX > box.left + box.width / 2 : event.clientY > box.top + box.height / 2;
+    const to = flow.dropAt(from, at, past);
+    if (to !== from) change(flow.moveTo(doc, held.id, to));
+  }
+  function widthKey(event: KeyboardEvent, p: Panel) {
+    const by = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+    if (!by) return;
+    event.preventDefault();
+    change(flow.setWidth(doc, p.id, p.grid.w + by));
+  }
+
+  function reset() {
+    change(saved.doc);
+    failed = null;
+    clashes = null;
+  }
+
+  // ---- Saving ----
+  function keep(next: DashboardObject) {
+    saved = { doc: next.document as Raw, version: next.version };
+    client.setQueryData(dashboardQuery(ws, id).queryKey, next);
+  }
+  async function done() {
+    if (saving) return;
+    failed = null;
+    clashes = null;
+    if (dirty) {
+      checked = problems(doc).length > 0;
+      if (checked) return;
+      saving = true;
+      try {
+        const next = await saveDashboard(ws, id, saved.version, doc);
+        keep(next);
+        doc = next.document as Raw;
+        await onSaved();
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 412) await takeIn();
+        else failed = error;
+        return;
+      } finally {
+        saving = false;
+      }
+    }
+    passing = true;
+    // eslint-disable-next-line svelte/no-navigation-without-resolve -- the page's own address, from the page
+    await goto(back, { replace: true, reset: false });
+  }
+  /** Somebody saved meanwhile: their version with the changes made here on top, to be looked at and saved again. */
+  async function takeIn() {
+    try {
+      const theirs = await client.fetchQuery({ ...dashboardQuery(ws, id), staleTime: 0 });
+      const both = merge(saved.doc, doc, theirs.document as Raw);
+      doc = both.doc;
+      clashes = both.clashes.map((c) => c.name);
+      keep(theirs);
+    } catch (error) {
+      failed = error;
+    }
+  }
+
+  // ---- Leaving ----
+  let asking = $state(false);
+  let target: URL | null = null;
+  let passing = false;
+  beforeNavigate(({ willUnload, cancel, to }) => {
+    if (passing || !dirty) return;
+    cancel();
+    if (willUnload || !to) return;
+    target = to.url;
+    asking = true;
+  });
+  function leave() {
+    asking = false;
+    if (!target) return;
+    passing = true;
+    // eslint-disable-next-line svelte/no-navigation-without-resolve -- the move the person started, let through
+    void goto(target);
+  }
+
+  const FORMS: Readonly<Record<Viz["type"], () => string>> = {
+    number: e.formOne,
+    line: e.formLine,
+    bar: e.formBar,
+    table: e.formTable,
+    text: e.textRow,
+    unknown: m.unknownTitle,
+  };
+</script>
+
+{#snippet row(name: string, body: string, press: () => void)}
+  <li>
+    <div><b>{name}</b><span>{body}</span></div>
+    <button
+      type="button"
+      class="k-btn k-btn--ghost k-btn--icon"
+      aria-label={e.addNamed({ title: name })}
+      onclick={press}
+    >
+      <Icon name="plus" small />
+    </button>
+  </li>
+{/snippet}
+
+<PageHead {title} back={{ href: resolve("/(app)/w/[ws]/dashboards", { ws }), label: m.title() }}>
+  {#snippet actions()}
+    <button type="button" class="k-btn k-btn--ghost" disabled={!dirty || saving} onclick={reset}>{e.reset()}</button>
+    <button type="button" class="k-btn k-btn--primary" disabled={saving} onclick={done}>
+      {saving ? e.saving() : e.done()}
+    </button>
+  {/snippet}
+</PageHead>
+
+{#if denied}
+  <div class="k-callout k-callout--warn stack" role="alert"><b>{e.deniedTitle()}</b><span>{e.denied()}</span></div>
+{:else if failed}
+  <ErrorState error={failed} title={e.saveFailed()} onRetry={done} />
+{/if}
+{#if clashes}
+  <div class="k-callout k-callout--warn stack" role="alert">
+    <b>{e.clashTitle()}</b>
+    <span>{clashes.length ? e.clashBody({ names: clashes.join(", ") }) : e.clashNone()}</span>
+  </div>
+{/if}
+{#if wrong.length}
+  <div class="k-callout k-callout--warn stack" role="alert">
+    <b>{e.problemsTitle()}</b>
+    <ul>
+      {#each wrong as p, i (i)}<li>{problemText(p, d)}</li>{/each}
+    </ul>
+  </div>
+{/if}
+<span class="sr-only" aria-live="polite">{said}</span>
+
+<div class="db-arrange">
+  {#if d.panels.length === 0}
+    <Empty title={m.noPanelsTitle()} body={e.emptyChange()} icon="dash" />
+  {:else}
+    <div
+      class="db-flow db-flow--change"
+      role="presentation"
+      bind:this={grid}
+      onpointerdown={grab}
+      onpointermove={pull}
+      onpointerup={() => (held = null)}
+      onpointercancel={() => (held = null)}
+    >
+      {#each d.panels as p, i (p.id)}
+        {#snippet tools()}
+          <span class="db-dots" aria-hidden="true"><Icon name="dots" small /></span>
+          <span class="db-tools">
+            <button
+              type="button"
+              class="k-btn k-btn--ghost k-btn--icon db-step"
+              id={buttonId("up", p.id)}
+              aria-label={e.moveEarlier({ title: nameOf(p) })}
+              disabled={i === 0}
+              onclick={() => move(p, -1)}
+            >
+              <Icon name="up" small />
+            </button>
+            <button
+              type="button"
+              class="k-btn k-btn--ghost k-btn--icon db-step"
+              id={buttonId("down", p.id)}
+              aria-label={e.moveLater({ title: nameOf(p) })}
+              disabled={i === d.panels.length - 1}
+              onclick={() => move(p, 1)}
+            >
+              <Icon name="cd" small />
+            </button>
+            <button
+              type="button"
+              class="k-btn k-btn--ghost k-btn--icon"
+              id={buttonId("remove", p.id)}
+              aria-label={e.removeNamed({ title: nameOf(p) })}
+              onclick={() => remove(p)}
+            >
+              <Icon name="x" small />
+            </button>
+          </span>
+        {/snippet}
+        {#snippet corner()}
+          <!-- A separator that is moved is a widget, and has its value. -->
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+          <div
+            class="db-width"
+            role="separator"
+            tabindex="0"
+            aria-orientation="vertical"
+            aria-label={e.widthOf({ title: nameOf(p) })}
+            aria-valuemin={flow.LEAST_WIDTH}
+            aria-valuemax={GRID_COLUMNS}
+            aria-valuenow={p.grid.w}
+            onkeydown={(event) => widthKey(event, p)}
+          ></div>
+        {/snippet}
+        <Tile
+          {ws}
+          panel={p}
+          run={runOf(p)}
+          hint={hasRows(p) && !runOf(p) && !compute && !usable.isPending ? e.hintNoCompute() : undefined}
+          renewing={false}
+          {now}
+          retry={() => (parts.has(p.id) ? retry() : start(p.source))}
+          chosen={held?.id === p.id}
+          {tools}
+          {corner}
+          flow
+          still
+        />
+      {/each}
+    </div>
+  {/if}
+  <aside class="db-add" aria-labelledby="{uid}-add">
+    <h2 id="{uid}-add">{e.addTo()}</h2>
+    <ul>
+      {#each removed as p (p.id)}{@render row(nameOf(p), FORMS[p.viz.type](), () => putBack(p))}{/each}
+      {@render row(e.textRow(), e.textRowBody(), () => (adding = "text"))}
+    </ul>
+    <button type="button" class="k-btn" id="{uid}-new" onclick={() => (adding = "chart")}>{e.newFromQuery()}</button>
+    <a href={resolve("/(app)/w/[ws]/dashboards/[dashboard]/edit", { ws, dashboard: id })}>{e.moreSettings()}</a>
+  </aside>
+</div>
+
+{#if adding === "chart"}
+  <NewChart
+    {ws}
+    {now}
+    {draftOf}
+    noCompute={!compute && !usable.isPending}
+    start={(source) => (compute ? start(source) : (waiting = source))}
+    {add}
+    close={() => (adding = null)}
+  />
+{:else if adding === "text"}
+  <NewText {add} close={() => (adding = null)} />
+{/if}
+
+<Confirm
+  bind:open={asking}
+  title={e.leaveTitle()}
+  action={e.leaveAction()}
+  dismiss={e.leaveStay()}
+  danger
+  onconfirm={leave}
+>
+  <p>{e.leaveBody()}</p>
+</Confirm>

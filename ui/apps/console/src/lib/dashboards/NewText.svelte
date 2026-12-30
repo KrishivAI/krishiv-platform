@@ -1,0 +1,55 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Copyright 2026 Krishiv AI -->
+<!-- "New text": a heading and the note under it. -->
+<script lang="ts">
+  import * as e from "#lib/i18n/gen/dashboards-edit.ts";
+  import FormDialog from "#lib/ui/FormDialog.svelte";
+  import type { Source, Viz } from "./document.ts";
+
+  let { add, close }: { add: (panel: { title: string; source: Source; viz: Viz }) => void; close: () => void } =
+    $props();
+
+  const uid = $props.id();
+  let title = $state("");
+  let text = $state("");
+  let sent = $state(false);
+  const noTitle = $derived(sent && title.trim() === "");
+  const noText = $derived(sent && text.trim() === "");
+</script>
+
+<FormDialog
+  open
+  title={e.newText()}
+  action={e.add()}
+  onclose={close}
+  onsubmit={() => {
+    sent = true;
+    if (title.trim() && text.trim())
+      add({ title: title.trim(), source: { type: "none" }, viz: { type: "text", markdown: text } });
+  }}
+>
+  <div class="k-field" class:k-field--error={noTitle}>
+    <label class="k-label" for="{uid}-name">{e.nameLabel()}</label>
+    <input
+      class="k-input"
+      id="{uid}-name"
+      autocomplete="off"
+      maxlength="200"
+      aria-invalid={noTitle}
+      bind:value={title}
+    />
+    {#if noTitle}<span class="k-field-msg" role="alert">{e.needName()}</span>{/if}
+  </div>
+  <div class="k-field" class:k-field--error={noText}>
+    <label class="k-label" for="{uid}-text">{e.textLabel()}</label>
+    <textarea
+      class="k-textarea"
+      id="{uid}-text"
+      rows="5"
+      aria-describedby="{uid}-help"
+      aria-invalid={noText}
+      bind:value={text}></textarea>
+    <span class="help" id="{uid}-help">{e.textHelp()}</span>
+    {#if noText}<span class="k-field-msg" role="alert">{e.needText()}</span>{/if}
+  </div>
+</FormDialog>

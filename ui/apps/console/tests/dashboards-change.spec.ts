@@ -1,0 +1,242 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+// A dashboard being arranged in place: order and width with the buttons, the keys and the pointer, a chart from a saved
+// query, a text, one saved version at Done, and a save that is refused, late or left out.
+import { expect, test, type Page } from "@playwright/test";
+import { ALL_RIGHTS, DOCUMENT, editPage, MEERA, SALES, SALES_PAGE, WS } from "./dashboards-stubs";
+import { NOW, stubApi, type Overrides } from "./stubs";
+import { fitsEverywhere } from "./widths";
+
+const ONE = `${WS}/dashboards/${SALES}`;
+const CHANGE = `${SALES_PAGE}?change=1`;
+type Panel = { id: string; title: string; grid: { x: number; y: number; w: number }; source: object; viz: object };
+type Doc = { title: string; panels: Panel[] };
+
+const held = (version: number, document: object) => ({
+  id: SALES,
+  name: "sales",
+  created_by: MEERA,
+  created_at: NOW,
+  updated_at: NOW,
+  version,
+  privileges: ALL_RIGHTS,
+  document,
+});
+
+/** Opens the change mode on a server that keeps what it is sent. */
+async function open(page: Page, overrides: Overrides = editPage(), path = CHANGE) {
+  await page.clock.setFixedTime(new Date(NOW));
+  const stubs = await stubApi(page, overrides);
+  let version = 3;
+  await page.route(`**${ONE}`, (route) => {
+    if (route.request().method() === "PATCH" && !overrides[`PATCH ${ONE}`]) {
+      const { document } = route.request().postDataJSON() as { document: object };
+      version += 1;
+      overrides[`GET ${ONE}`] = { json: held(version, document) };
+      return route.fulfill({ json: held(version, document) });
+    }
+    return route.fallback();
+  });
+  const sent: { match: string | undefined; document: Doc }[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "PATCH" && new URL(r.url()).pathname === ONE)
+      sent.push({ match: r.headers()["if-match"], document: (r.postDataJSON() as { document: Doc }).document });
+  });
+  await page.goto(path);
+  await stubs.settled();
+  return { stubs, sent };
+}
+const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+const order = (page: Page) => page.locator(".db-flow--change .db-panel h2");
+const width = (page: Page, title: string) => page.getByRole("separator", { name: `Width of ${title}`, exact: true });
+/** The panels as a reader meets them: row by row, from the left. */
+const read = (doc: Doc | undefined) =>
+  [...(doc?.panels ?? [])].sort((a, b) => a.grid.y - b.grid.y || a.grid.x - b.grid.x).map((p) => p.id);
+
+test("Change arranges the dashboard in place, and Done without a change saves nothing", async ({ page }) => {
+  const { sent } = await open(page, editPage(), `${SALES_PAGE}?range=last_24h`);
+  await page.getByRole("link", { name: "Change", exact: true }).click();
+  await expect(page).toHaveURL(/range=last_24h&change=1$/);
+  await expect(order(page)).toHaveCount(DOCUMENT.panels.length);
+  await expect(button(page, "Reset")).toBeDisabled();
+  await button(page, "Done").click();
+  // The period chosen before is still chosen.
+  await expect(page).toHaveURL(`${SALES_PAGE}?range=last_24h`);
+  expect(sent).toEqual([]);
+});
+
+test("a panel moves by its buttons, the focus stays, and Done saves one version", async ({ page }) => {
+  const { sent } = await open(page);
+  await button(page, "Move earlier: Revenue").focus();
+  await page.keyboard.press("Enter");
+  await expect(order(page).first()).toHaveText("Revenue");
+  await expect(page.getByText("Revenue: 1 of 7")).toBeAttached();
+  // The first panel cannot go further: the focus is on the button that still works.
+  await expect(button(page, "Move earlier: Revenue")).toBeDisabled();
+  await expect(button(page, "Move later: Revenue")).toBeFocused();
+  await width(page, "Late orders").focus();
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
+  await expect(width(page, "Late orders")).toHaveAttribute("aria-valuenow", "6");
+  await expect(width(page, "Late orders")).toBeFocused();
+  expect(sent).toEqual([]);
+  await button(page, "Done").click();
+  await expect(page).toHaveURL(SALES_PAGE);
+  expect(sent).toHaveLength(1);
+  expect(sent[0]?.match).toMatch(/^"?3"?$/);
+  expect(read(sent[0]?.document).slice(0, 2)).toEqual(["revenue", "orders"]);
+  expect(sent[0]?.document.panels.find((p) => p.id === "late")?.grid.w).toBe(6);
+  await expect(page.locator(".db-flow .db-panel h2").first()).toHaveText("Revenue");
+});
+
+test("a removed panel can be put back, and Reset undoes everything", async ({ page }) => {
+  const { sent } = await open(page);
+  await button(page, "Remove: Margin").click();
+  await button(page, "Remove: About").click();
+  await expect(order(page)).toHaveCount(5);
+  await expect(button(page, "Remove: Orders by day")).toBeFocused();
+  await button(page, "Add Margin").click();
+  await expect(order(page).last()).toHaveText("Margin");
+  await button(page, "Reset").click();
+  await expect(order(page)).toHaveText(DOCUMENT.panels.map((p) => p.title));
+  await expect(button(page, "Reset")).toBeDisabled();
+  await button(page, "Remove: About").click();
+  await button(page, "Done").click();
+  await expect(page).toHaveURL(SALES_PAGE);
+  expect(read(sent[0]?.document)).not.toContain("about");
+  expect(sent[0]?.document.panels).toHaveLength(6);
+});
+
+test("the pointer drags a panel by its head and its edge", async ({ page }) => {
+  await open(page);
+  const head = (title: string) => page.getByRole("region", { name: title, exact: true }).locator(".db-panel-head");
+  const from = await head("Orders").boundingBox();
+  const to = await page.getByRole("region", { name: "Revenue", exact: true }).boundingBox();
+  if (!from || !to) throw new Error("a panel is not on the page");
+  await page.mouse.move(from.x + 40, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x + to.width - 10, to.y + 20, { steps: 8 });
+  await page.mouse.up();
+  await expect(order(page)).toHaveText(["Revenue", "Orders", ...DOCUMENT.panels.slice(2).map((p) => p.title)]);
+
+  const edge = await width(page, "Orders by day").boundingBox();
+  const grid = await page.locator(".db-flow--change").boundingBox();
+  if (!edge || !grid) throw new Error("the edge is not on the page");
+  const y = edge.y + edge.height / 2;
+  await page.mouse.move(edge.x + edge.width / 2, y);
+  await page.mouse.down();
+  await page.mouse.move(edge.x - grid.width / 6, y, { steps: 8 });
+  await page.mouse.up();
+  await expect(width(page, "Orders by day")).toHaveAttribute("aria-valuenow", "6");
+});
+
+test("a chart from a saved query shows its rows first, and is on the dashboard after Done", async ({ page }) => {
+  test.setTimeout(120_000);
+  const { stubs, sent } = await open(page);
+  await button(page, "New chart from a query").click();
+  const dialog = page.getByRole("dialog", { name: "New chart" });
+  await dialog.getByRole("button", { name: "Add" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("Choose a query.");
+  await dialog.getByLabel("Query").selectOption({ label: "Late orders by customer" });
+  await expect(dialog.getByLabel("Name")).toHaveValue("Late orders by customer");
+  // Bars of the first number that is not an id, by customer.
+  await expect(dialog.getByRole("group", { name: /bar chart, 3 bars/ })).toContainText("Lindqvist AB");
+  await fitsEverywhere(page, dialog, { modal: true });
+  const ran = stubs.sent.filter((s) => s.path === `${WS}/statements` && s.request.method() === "POST");
+  expect(ran.map((s) => s.request.postDataJSON() as object)).toMatchObject([
+    { text: "SELECT * FROM late", compute: "bi" },
+  ]);
+  await dialog.getByLabel("Name").fill("Who waits");
+  await dialog.getByRole("button", { name: "Add" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(order(page).last()).toHaveText("Who waits");
+  await button(page, "Done").click();
+  await expect(page).toHaveURL(SALES_PAGE);
+  await expect(page.getByRole("region", { name: "Who waits", exact: true })).toBeVisible();
+  expect(sent).toHaveLength(1);
+  expect(sent[0]?.document.panels.at(-1)).toMatchObject({
+    title: "Who waits",
+    source: { type: "saved_query", name: "late_orders_by_customer" },
+    viz: { type: "bar", x: "customer", y: ["days_late"] },
+  });
+});
+
+test("a text is added with its heading", async ({ page }) => {
+  const { sent } = await open(page);
+  await button(page, "Add Text").click();
+  const dialog = page.getByRole("dialog", { name: "New text" });
+  await dialog.getByRole("button", { name: "Add" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText(["Give it a name.", "Write the text."]);
+  await dialog.getByLabel("Name").fill("Read me");
+  await dialog.getByLabel("Text").fill("Counted at **midnight**.");
+  await dialog.getByRole("button", { name: "Add" }).click();
+  await expect(page.getByRole("region", { name: "Read me", exact: true }).locator("strong")).toHaveText("midnight");
+  await button(page, "Done").click();
+  await expect.poll(() => sent.length).toBe(1);
+  expect(sent[0]?.document.panels.at(-1)).toMatchObject({
+    source: { type: "none" },
+    viz: { type: "text", markdown: "Counted at **midnight**." },
+  });
+});
+
+test("somebody else saved first: both changes are kept, and Done saves against theirs", async ({ page }) => {
+  const overrides = editPage();
+  const { sent } = await open(page, overrides);
+  await button(page, "Remove: About").click();
+  const theirs = DOCUMENT.panels.map((p) => (p.id === "orders" ? { ...p, title: "Paid orders" } : p));
+  overrides[`PATCH ${ONE}`] = { status: 412, json: { error: { code: "PRECONDITION_FAILED", message: "stale" } } };
+  overrides[`GET ${ONE}`] = { json: held(5, { ...DOCUMENT, panels: theirs }) };
+  await button(page, "Done").click();
+  await expect(page.getByRole("alert").filter({ hasText: "Somebody else saved this dashboard" })).toBeVisible();
+  await expect(order(page).first()).toHaveText("Paid orders");
+  await expect(order(page)).toHaveCount(6);
+  delete overrides[`PATCH ${ONE}`];
+  await button(page, "Done").click();
+  await expect(page).toHaveURL(SALES_PAGE);
+  expect(sent.at(-1)?.match).toMatch(/^"?5"?$/);
+  expect(read(sent.at(-1)?.document)).not.toContain("about");
+});
+
+test("a save that is refused says so and keeps the changes", async ({ page }) => {
+  await open(page, {
+    ...editPage(),
+    [`PATCH ${ONE}`]: { status: 403, json: { error: { code: "PERMISSION_DENIED", message: "no" } } },
+  });
+  await button(page, "Remove: About").click();
+  await button(page, "Done").click();
+  await expect(page.getByRole("alert").filter({ hasText: "You cannot change this dashboard" })).toBeVisible();
+  await expect(order(page)).toHaveCount(6);
+});
+
+test("leaving with unsaved changes asks first", async ({ page }) => {
+  const { sent } = await open(page);
+  await button(page, "Remove: About").click();
+  const back = page.getByRole("main").getByRole("link", { name: "Dashboards", exact: true });
+  await back.click();
+  const ask = page.getByRole("dialog", { name: "Leave without saving?" });
+  await ask.getByRole("button", { name: "Keep editing" }).click();
+  await expect(page).toHaveURL(CHANGE);
+  await expect(order(page)).toHaveCount(6);
+  await back.click();
+  await ask.getByRole("button", { name: "Leave without saving" }).click();
+  await expect(page).toHaveURL("/w/acme/dashboards");
+  expect(sent).toEqual([]);
+});
+
+test("a reader's address with the change mode shows the dashboard", async ({ page }) => {
+  const reader = editPage();
+  reader[`GET ${ONE}`] = { json: { ...held(3, DOCUMENT), privileges: ["READ"] } };
+  await open(page, reader);
+  await expect(page.getByRole("heading", { level: 1, name: "Sales" })).toBeVisible();
+  await expect(button(page, "Done")).toHaveCount(0);
+});
+
+test("a phone arranges with the buttons, without a sideways scroll", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { sent } = await open(page);
+  await button(page, "Move later: Orders").click();
+  await expect(order(page).first()).toHaveText("Revenue");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await button(page, "Done").click();
+  await expect.poll(() => sent.length).toBe(1);
+});

@@ -108,6 +108,9 @@ describe("another form", () => {
       x: "day",
       y: ["amount"],
     });
+    const ids = [{ name: "order_id", type: "bigint", nullable: false }, ...columns];
+    expect(vizAs("number", { type: "table" }, ids)).toEqual({ type: "number", value: "total" });
+    expect(vizAs("number", { type: "table" }, ids.slice(0, 1))).toEqual({ type: "number", value: "order_id" });
     expect(vizAs("number", { type: "line", x: "day", y: ["a", "b"] }, columns)).toEqual({ type: "number", value: "a" });
     expect(vizAs("bar", { type: "table" }, [])).toEqual({ type: "bar", x: "", y: [] });
   });

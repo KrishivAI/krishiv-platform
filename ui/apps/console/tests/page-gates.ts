@@ -257,11 +257,14 @@ export function pageGates(pages: GatedPage[]): void {
                 )) {
                   if (!el.checkVisibility({ visibilityProperty: true })) continue; // a closed dialog or drawer
                   // A radio, checkbox or file input inside its label is pressed through the label: that is its target.
+                  // A row's link covers its whole row (`.k-row-link::after`): the row is the target.
+                  const row = el.matches(".k-row-link") ? el.offsetParent : null;
                   const box =
-                    el instanceof HTMLInputElement &&
+                    row ??
+                    (el instanceof HTMLInputElement &&
                     (el.type === "radio" || el.type === "checkbox" || el.type === "file")
                       ? (el.closest("label") ?? el)
-                      : el;
+                      : el);
                   const r = box.getBoundingClientRect();
                   if (r.width < min || r.height < min)
                     out.push(`${el.tagName} "${el.textContent?.trim()}" ${r.width}x${r.height}`);
@@ -309,6 +312,8 @@ export function pageGates(pages: GatedPage[]): void {
         return (
           els
             .filter((e) => (e.shadowRoot || e.tabIndex >= 0) && !e.hasAttribute("disabled") && e.checkVisibility())
+            // What is inert takes no focus (a dashboard's panels while it is being changed).
+            .filter((e) => !e.closest("[inert]"))
             // A radio group is one stop: its checked radio (arrow keys move inside it).
             .filter(
               (e) =>

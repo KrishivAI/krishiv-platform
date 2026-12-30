@@ -15,14 +15,16 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import BarChart from "./BarChart.svelte";
+  import ColumnChart from "./ColumnChart.svelte";
   import { hasRows, type Panel, type PanelRun } from "./document.ts";
   import LineChart from "./LineChart.svelte";
   import NumberTile from "./NumberTile.svelte";
   import PanelTable from "./PanelTable.svelte";
   import { placed } from "./placed.ts";
   import { panelRowsQuery, panelStatementQuery } from "./queries.ts";
-  import { chartData, MAX_BARS, MOST, numberData } from "./rows.ts";
+  import { chartData, isTime, MAX_BARS, MOST, numberData } from "./rows.ts";
   import { notAllowed } from "./text.ts";
 
   let {
@@ -35,6 +37,8 @@
     tools,
     corner,
     chosen = false,
+    flow = false,
+    still = false,
     hint,
   }: {
     ws: string;
@@ -51,6 +55,10 @@
     corner?: Snippet;
     /** While editing: this panel's settings are open. */
     chosen?: boolean;
+    /** In a grid of widths (`.db-flow`): what one does with the panel is in a menu, and nothing stands under it. */
+    flow?: boolean;
+    /** Its rows are only looked at: the dashboard is being arranged. */
+    still?: boolean;
     /** Said in place of the rows while there is no run to wait for. */
     hint?: string | undefined;
   } = $props();
@@ -85,6 +93,13 @@
       <strong>{head}</strong>
       {#if body}<p>{body}</p>{/if}
       {#if cls}<code>{cls}</code>{/if}
+      {#if flow && id}
+        <p>
+          <a href={resolve("/(app)/w/[ws]/queries/[id]", { ws, id })} aria-label={m.openQueryOf({ title })}>
+            {m.openQuery()}
+          </a>
+        </p>
+      {/if}
     </div>
   </div>
 {/snippet}
@@ -100,6 +115,27 @@
     <h2 id={headId}>{title}</h2>
     {#if tools}
       {@render tools()}
+    {:else if flow}
+      {#if id && hasRows(panel)}
+        <MoreMenu name={title}>
+          {#snippet items(close)}
+            {#if chart && rows.data && !failure}
+              <button
+                role="menuitem"
+                onclick={() => {
+                  table = !table;
+                  close();
+                }}
+              >
+                <Icon name={table ? "usage" : "table"} small />{table ? m.showChart() : m.showTable()}
+              </button>
+            {/if}
+            <a role="menuitem" href={resolve("/(app)/w/[ws]/queries/[id]", { ws, id })} onclick={close}>
+              <Icon name="code" small />{m.openQuery()}
+            </a>
+          {/snippet}
+        </MoreMenu>
+      {/if}
     {:else if chart && rows.data && !failure}
       <button
         class="k-btn k-btn--ghost k-btn--sm k-btn--icon"
@@ -112,7 +148,11 @@
       </button>
     {/if}
   </header>
-  <div class={["db-body", dim && "db-body--old"]} aria-busy={hasRows(panel) && !rows.data && !failure && !hint}>
+  <div
+    class={["db-body", dim && "db-body--old"]}
+    inert={still}
+    aria-busy={hasRows(panel) && !rows.data && !failure && !hint}
+  >
     {#if panel.viz.type === "text"}
       <div class="db-text"><Markdown blocks={markdown(panel.viz.markdown)} /></div>
     {:else if panel.viz.type === "unknown" || panel.source.type === "unknown"}
@@ -148,7 +188,12 @@
     {:else if panel.viz.type === "table" || table}
       <PanelTable rows={rows.data} {title} />
     {:else}
-      {@const d = chartData(rows.data, panel.viz.x, panel.viz.y, panel.viz.type === "line")}
+      {@const d = chartData(
+        rows.data,
+        panel.viz.x,
+        panel.viz.y,
+        panel.viz.type === "line" || isTime(rows.data.columns, panel.viz.x),
+      )}
       {#if "missing" in d}
         {@render note(m.failedTitle(), m.noColumn({ column: d.missing }))}
       {:else if panel.viz.type === "line"}
@@ -156,14 +201,21 @@
         {#if rows.data.more}
           <p class="db-note">{m.firstRows({ shown: new Intl.NumberFormat(locale()).format(rows.data.rows.length) })}</p>
         {/if}
+      {:else if d.axis === "time"}
+        <ColumnChart data={d} {title} />
+        {#if rows.data.more}
+          <p class="db-note">{m.firstRows({ shown: new Intl.NumberFormat(locale()).format(rows.data.rows.length) })}</p>
+        {/if}
       {:else}
-        <BarChart data={d} {title} />
-        {#if rows.data.more}<p class="db-note">{m.firstRows({ shown: MAX_BARS })}</p>{/if}
+        <BarChart data={d} {title} lined={flow} />
+        {#if rows.data.more || rows.data.rows.length > MAX_BARS}<p class="db-note">
+            {m.firstRows({ shown: MAX_BARS })}
+          </p>{/if}
       {/if}
       {#if !("missing" in d) && d.hidden > 0}<p class="db-note">{m.firstSeries({ hidden: d.hidden })}</p>{/if}
     {/if}
   </div>
-  {#if id && hasRows(panel)}
+  {#if id && hasRows(panel) && !flow}
     <footer class="db-foot">
       {#if at}<span>{m.asOf({ time: startedText(at, now, locale()) })}</span>{/if}
       <a href={resolve("/(app)/w/[ws]/queries/[id]", { ws, id })} aria-label={m.openQueryOf({ title })}>

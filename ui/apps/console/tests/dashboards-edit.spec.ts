@@ -45,40 +45,47 @@ const save = (page: Page) => page.getByRole("button", { name: "Save", exact: tru
 const settings = (page: Page) => page.getByRole("complementary", { name: "Dashboard settings" });
 const panel = (page: Page) => page.getByRole("complementary", { name: "Panel settings" });
 
-test("a new dashboard: the name follows the title, one in use is said, and it opens in the editor", async ({
+test("a new dashboard asks for its name only, takes the next free one, and opens ready to be arranged", async ({
   page,
 }) => {
+  const overrides = editPage({ title: "Weekly sales", panels: [], variables: [] });
   const create = `POST ${WS}/dashboards`;
-  const overrides: Overrides = {
-    ...editPage({ title: "Weekly sales", panels: [], variables: [] }),
-    [create]: { status: 409, json: { error: { code: "CONFLICT", message: "in use" } } },
-  };
   const { stubs } = await open(page, overrides, "/w/acme/dashboards");
-  await page.getByRole("button", { name: "New dashboard" }).click();
-  const dialog = page.getByRole("dialog");
+  // The server holds `weekly_sales` already.
+  await page.route(`**${WS}/dashboards`, (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const { name, document } = route.request().postDataJSON() as { name: string; document: object };
+    overrides[create] =
+      name === "weekly_sales"
+        ? { status: 409, json: { error: { code: "CONFLICT", message: "in use" } } }
+        : { status: 201, json: { ...held(1, document), name } };
+    return route.fallback();
+  });
+  await page.getByRole("main").getByRole("button", { name: "New", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "New dashboard" });
   await fitsEverywhere(page, dialog, { modal: true });
-  await dialog.getByLabel("Title").fill("Weekly sales");
-  await expect(dialog.getByLabel("Name")).toHaveValue("weekly_sales");
-  await dialog.getByRole("button", { name: "Create dashboard" }).click();
-  await expect(dialog.getByText("A dashboard with this name exists. Choose another name.")).toBeVisible();
-
-  overrides[create] = { status: 201, json: held(1, { ...DOCUMENT, title: "Weekly sales", panels: [], variables: [] }) };
-  await dialog.getByLabel("Name").fill("weekly_sales_2");
-  await dialog.getByRole("button", { name: "Create dashboard" }).click();
-  await expect(page).toHaveURL(`${SALES_PAGE}/edit`);
-  await expect(page.getByRole("heading", { level: 1, name: "Edit Weekly sales" })).toBeVisible();
-  await expect(page.getByText("Nothing on this dashboard yet")).toBeVisible();
-  const sent = stubs.sent.filter((s) => s.path === `${WS}/dashboards` && s.request.method() === "POST").at(-1);
-  expect(sent?.request.headers()["idempotency-key"]).toMatch(/^[0-9a-f-]{36}$/);
-  expect(sent?.request.postDataJSON()).toMatchObject({
-    name: "weekly_sales_2",
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("Give it a name.");
+  await dialog.getByLabel("Name").fill("Weekly sales");
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(page).toHaveURL(`${SALES_PAGE}?change=1`);
+  await expect(page.getByRole("heading", { level: 1, name: "Weekly sales" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "New chart from a query" })).toBeVisible();
+  const sent = stubs.sent.filter((s) => s.path === `${WS}/dashboards` && s.request.method() === "POST");
+  expect(sent.map((s) => (s.request.postDataJSON() as { name: string }).name)).toEqual([
+    "weekly_sales",
+    "weekly_sales_2",
+  ]);
+  expect(sent.at(-1)?.request.headers()["idempotency-key"]).toMatch(/^[0-9a-f-]{36}$/);
+  expect(sent.at(-1)?.request.postDataJSON()).toMatchObject({
     document: { version: 1, title: "Weekly sales", panels: [] },
   });
 });
 
-test("the view has a link to the editor, and Done goes back", async ({ page }) => {
+test("the change mode has a link to the editor, and Done goes back", async ({ page }) => {
   await open(page, editPage(), SALES_PAGE);
-  await page.getByRole("link", { name: "Edit", exact: true }).click();
+  await page.getByRole("link", { name: "Change", exact: true }).click();
+  await page.getByRole("link", { name: "Filters, SQL and compute" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Edit Sales" })).toBeVisible();
   await expect(save(page)).toBeDisabled();
   await page.getByRole("link", { name: "Done" }).click();
@@ -90,7 +97,7 @@ test("a reader gets no way into the editor, and its address says why", async ({ 
   reader[`GET ${ONE}`] = { json: { ...held(3, DOCUMENT), privileges: ["READ"] } };
   await open(page, reader, SALES_PAGE);
   await expect(page.getByRole("heading", { level: 1, name: "Sales" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Edit", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Change", exact: true })).toHaveCount(0);
   await page.goto(`${SALES_PAGE}/edit`);
   await expect(page.getByText("You cannot change this dashboard")).toBeVisible();
   await expect(save(page)).toHaveCount(0);
@@ -299,10 +306,10 @@ test("after staying with unsaved changes, resting the pointer on a link whose pa
 test("the form of a new dashboard does not load: the list stays, and a reload brings the form", async ({ page }) => {
   const chunks = await refuseNewChunks(page);
   await open(page, editPage(), "/w/acme/dashboards");
-  const rows = page.getByRole("region", { name: "List of dashboards" }).locator("tbody tr");
+  const rows = page.getByRole("list", { name: "Dashboards" }).getByRole("listitem");
   await expect(rows).not.toHaveCount(0);
   chunks.failing = true;
-  await page.getByRole("button", { name: "New dashboard" }).click();
+  await page.getByRole("main").getByRole("button", { name: "New", exact: true }).click();
   await expect(page.getByRole("heading", NOT_LOADED)).toBeInViewport();
   expect(chunks.refused).toBeGreaterThan(0);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Dashboards");
@@ -310,8 +317,8 @@ test("the form of a new dashboard does not load: the list stays, and a reload br
   chunks.failing = false;
   await page.getByRole("button", { name: "Reload", exact: true }).click();
   await expect(page.getByRole("heading", NOT_LOADED)).toHaveCount(0);
-  await page.getByRole("button", { name: "New dashboard" }).click();
-  await expect(page.getByRole("dialog").getByLabel("Title")).toBeVisible();
+  await page.getByRole("main").getByRole("button", { name: "New", exact: true }).click();
+  await expect(page.getByRole("dialog").getByLabel("Name")).toBeVisible();
 });
 
 test("a phone is sent to the view", async ({ page }) => {

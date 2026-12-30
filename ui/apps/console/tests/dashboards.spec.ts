@@ -3,6 +3,7 @@
 // DB2-1: the list of dashboards and the view page: every form of panel, a broken panel beside working ones, no compute
 // to run on, the phone's order, the choices in the address, and a chart read with the keyboard.
 import { expect, test, type Page } from "@playwright/test";
+import { ALERTS, alertPages } from "./alerts-stubs";
 import { NOT_LOADED, refuseChunkWith } from "./chunks";
 import { BROKEN, DASHBOARDS, DOCUMENT, MINE, panelState, SALES, SALES_PAGE, salesPage, WS } from "./dashboards-stubs";
 import { CAPABILITIES, NOW, stubApi, type Overrides } from "./stubs";
@@ -18,16 +19,21 @@ async function open(page: Page, path: string, overrides: Overrides = salesPage()
   return { stubs, runs };
 }
 const tile = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
+const rowsOf = (page: Page) => page.getByRole("list", { name: "Dashboards" }).getByRole("listitem");
+const period = (page: Page) => page.getByRole("combobox", { name: "Period" });
+/** Presses an item of the "…" menu of the page or of a panel. */
+async function choose(page: Page, of: string, item: string) {
+  await page.getByRole("button", { name: `More actions: ${of}`, exact: true }).click();
+  await page.getByRole("menuitem", { name: item }).click();
+}
 const filters = (page: Page) => page.getByRole("group", { name: "Choose what the dashboard shows" });
 
 test("the menu opens the list, and the list a dashboard", async ({ page }) => {
   await open(page, "/w/acme");
   await page.getByRole("navigation").getByRole("link", { name: "Dashboards" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Dashboards" })).toBeVisible();
-  const rows = page.getByRole("region", { name: "List of dashboards" }).locator("tbody tr");
-  await expect(rows).toHaveText([/^Sales\s*Meera Shah/, /^Nightly load\s*You/]);
-  await page.getByLabel("About dashboards").click();
-  await expect(page.getByText("are read with your rights")).toBeVisible();
+  const rows = rowsOf(page);
+  await expect(rows).toHaveText([/^\s*Sales\s*Changed .*Meera Shah$/, /^\s*Nightly load\s*Changed .*You$/]);
   await rows.getByRole("link", { name: "Sales" }).click();
   await expect(page).toHaveURL(SALES_PAGE);
   await expect(page.getByRole("heading", { level: 1, name: "Sales" })).toBeVisible();
@@ -36,13 +42,13 @@ test("the menu opens the list, and the list a dashboard", async ({ page }) => {
 test("the table's code does not load: the page stays, and a reload brings the list", async ({ page }) => {
   // Every list page has its table through the same `LazyTable.svelte`.
   const chunks = await refuseChunkWith(page, "k-table-bar");
-  await open(page, "/w/acme/dashboards");
+  await open(page, "/w/acme/alerts", alertPages());
   await expect(page.getByRole("heading", NOT_LOADED)).toBeVisible();
   expect(chunks.refused).toBeGreaterThan(0);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Dashboards");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Activity");
   chunks.failing = false;
   await page.getByRole("button", { name: "Reload", exact: true }).click();
-  await expect(page.getByRole("region", { name: "List of dashboards" }).locator("tbody tr")).toHaveCount(2);
+  await expect(page.getByRole("region", { name: "List of alerts" }).locator("tbody tr")).toHaveCount(ALERTS.length);
   await expect(page.getByRole("heading", NOT_LOADED)).toHaveCount(0);
 });
 
@@ -53,10 +59,10 @@ test("the list keeps only the caller's own, and says when there are none", async
   });
   await expect(page.getByText("No dashboards yet")).toBeVisible();
   await page.goto("/w/acme/dashboards?owner=me");
-  await expect(page.getByText("No match")).toBeVisible();
+  await expect(page.getByText("You have no dashboards")).toBeVisible();
   const last = stubs.sent.filter((s) => s.path === `${WS}/dashboards`).at(-1);
   expect(new URL(last?.request.url() ?? "").searchParams.get("created_by")).toBe("me");
-  await page.getByRole("button", { name: "Clear filters" }).click();
+  await page.getByRole("button", { name: "Show all" }).click();
   await expect(page).toHaveURL("/w/acme/dashboards");
 });
 
@@ -68,7 +74,23 @@ test("only a person who may create dashboards is offered one", async ({ page }) 
     [`GET ${WS}/me/capabilities`]: { json: { ...CAPABILITIES, verbs, pages } },
   });
   await expect(page.getByRole("link", { name: "Sales" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "New dashboard" })).toHaveCount(0);
+  await expect(page.getByRole("main").getByRole("button", { name: /^New/ })).toHaveCount(0);
+});
+
+test("finding looks through the pages that are not shown yet, and says when nothing matches", async ({ page }) => {
+  await open(page, "/w/acme/dashboards", {
+    ...salesPage(),
+    [`GET ${WS}/dashboards`]: { json: { items: [DASHBOARDS.items[0]], next_page_token: "t2" } },
+  });
+  await page.route(`**${WS}/dashboards?*page_token=t2*`, (route) => route.fulfill({ json: { items: [MINE] } }));
+  await expect(rowsOf(page)).toHaveCount(1);
+  const find = page.getByRole("searchbox", { name: "Find a dashboard" });
+  await find.fill("night");
+  await expect(rowsOf(page)).toHaveText([/Nightly load/]);
+  await find.fill("nothing like it");
+  await expect(page.getByText("No dashboard matches")).toBeVisible();
+  await find.fill("");
+  await expect(rowsOf(page)).toHaveCount(2);
 });
 
 test("a longer list goes on from its token", async ({ page }) => {
@@ -76,7 +98,7 @@ test("a longer list goes on from its token", async ({ page }) => {
     ...salesPage(),
     [`GET ${WS}/dashboards`]: { json: { items: [DASHBOARDS.items[0]], next_page_token: "t2" } },
   });
-  await expect(page.getByText("1 row shown")).toBeVisible();
+  await expect(rowsOf(page)).toHaveCount(1);
   await page.route(`**${WS}/dashboards?*page_token=t2*`, (route) => route.fulfill({ json: { items: [MINE] } }));
   await page.getByRole("button", { name: "Show more" }).click();
   await expect(page.getByRole("link", { name: "Nightly load" })).toBeVisible();
@@ -181,9 +203,9 @@ test("the choices are in the address and go to the run", async ({ page }) => {
   await expect(filters(page).getByRole("combobox", { name: "Region" })).toHaveValue("EU");
   expect(runs().at(-1)).toEqual({ variables: { region: "EU" } });
 
-  await page.getByRole("button", { name: "Last 24 h" }).click();
+  await period(page).selectOption({ label: "Last 24 h" });
   await expect(page).toHaveURL(/range=last_24h/);
-  await expect(page.getByRole("button", { name: "Last 24 h" })).toHaveAttribute("aria-pressed", "true");
+  await expect(period(page)).toHaveValue("last_24h");
   await expect.poll(() => runs().at(-1)).toEqual({ variables: { region: "EU" }, time_range: "last_24h" });
 
   await filters(page).getByRole("combobox", { name: "Region" }).selectOption("All");
@@ -191,18 +213,22 @@ test("the choices are in the address and go to the run", async ({ page }) => {
   await filters(page).getByRole("textbox", { name: "Shop" }).press("Enter");
   await expect.poll(() => runs().at(-1)).toEqual({ variables: { shop: "Köln 1" }, time_range: "last_24h" });
 
-  await page.getByRole("button", { name: "Last 7 days" }).click();
+  await period(page).selectOption({ label: "Last 7 days" });
   await expect(page).toHaveURL(/\?v\.shop=K%C3%B6ln(\+|%20)1$/);
 });
 
 test("a custom range needs its end after its start", async ({ page }) => {
   const { runs } = await open(page, SALES_PAGE);
-  await page.getByRole("button", { name: "Custom" }).click();
+  await period(page).selectOption({ label: "Custom…" });
+  // Until another one is applied, the period in force stays the one shown.
+  await expect(period(page)).toHaveValue("last_7d");
   const apply = page.getByRole("button", { name: "Apply" });
   await page.getByLabel("From").fill("2026-11-02T00:00");
   await page.getByLabel("To", { exact: true }).fill("2026-11-01T00:00");
   await expect(page.getByRole("alert")).toHaveText("The end must be after the start.");
-  await expect(apply).toBeDisabled();
+  await apply.click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  expect(runs()).toHaveLength(1);
   await page.getByLabel("To", { exact: true }).fill("2026-11-03T00:00");
   await apply.click();
   await expect(page).toHaveURL(/range=2026-11-0/);
@@ -214,7 +240,7 @@ test("a custom range needs its end after its start", async ({ page }) => {
 test("Refresh runs the panels again", async ({ page }) => {
   const { stubs, runs } = await open(page, SALES_PAGE);
   await expect(tile(page, "Orders")).toContainText("1,284");
-  await page.getByRole("button", { name: "Refresh" }).click();
+  await choose(page, "Sales", "Refresh");
   await expect.poll(() => runs().length).toBe(2);
   // Each run has a key of its own.
   const keys = stubs.sent.filter((s) => s.path === RUN).map((s) => s.request.headers()["idempotency-key"]);
@@ -234,9 +260,10 @@ test("the arrow keys read a chart, and its rows are a table away", async ({ page
   await page.keyboard.press("Escape");
   await expect(chart.locator("[aria-live]")).toHaveText("");
 
-  await panel.getByRole("button", { name: "Show as a table: Orders by day" }).click();
+  await choose(page, "Orders by day", "Show as a table");
   await expect(panel.getByRole("cell", { name: "142" })).toBeVisible();
-  await panel.getByRole("button", { name: "Show as a chart: Orders by day" }).click();
+  await choose(page, "Orders by day", "Show as a chart");
+  await expect(chart).toBeVisible();
 
   const bars = tile(page, "Revenue by region").getByRole("group", { name: /bar chart, 4 bars/ });
   await bars.focus();
@@ -264,6 +291,8 @@ test("on a phone the numbers come first and the panels stack", async ({ page }) 
 test("a dashboard with nothing on it runs nothing", async ({ page }) => {
   const { runs } = await open(page, SALES_PAGE, salesPage({ panels: [], variables: [], time_range: null }));
   await expect(page.getByText("Nothing on it yet")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Refresh" })).toHaveCount(0);
+  await page.getByRole("button", { name: "More actions: Sales" }).click();
+  await expect(page.getByRole("menuitem", { name: "History" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Refresh" })).toHaveCount(0);
   expect(runs()).toEqual([]);
 });

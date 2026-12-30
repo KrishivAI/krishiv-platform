@@ -182,11 +182,12 @@ export type Form = "number" | "line" | "bar" | "table";
 /**
  * A panel's fields for another form. What both forms have is carried over (a number's value is a chart's first
  * series); what is missing is guessed from the result's columns: the first that is not a number across, the first
- * number up.
+ * number up that is not an id.
  */
 export function vizAs(form: Form, from: Viz, columns: readonly Column[]): Viz {
   if (form === "table") return { type: "table" };
-  const number = columns.find((c) => isNumeric(c.type))?.name ?? "";
+  const numbers = columns.filter((c) => isNumeric(c.type));
+  const number = (numbers.find((c) => !/(^|_)id$/i.test(c.name)) ?? numbers[0])?.name ?? "";
   const other = columns.find((c) => !isNumeric(c.type))?.name ?? columns.find((c) => c.name !== number)?.name ?? "";
   const up = from.type === "number" ? [from.value] : from.type === "line" || from.type === "bar" ? from.y : [];
   const y = up.filter((name) => name !== "");

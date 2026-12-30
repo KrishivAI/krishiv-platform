@@ -1,0 +1,160 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Copyright 2026 Krishiv AI -->
+<!-- "New chart": a saved query, how to show it and its name, with its rows below. The columns are chosen from the
+     result: the first that is not a number across, the first number up. -->
+<script lang="ts">
+  import { createQuery } from "@tanstack/svelte-query";
+  import * as e from "#lib/i18n/gen/dashboards-edit.ts";
+  import ErrorState from "#lib/states/ErrorState.svelte";
+  import FormDialog from "#lib/ui/FormDialog.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
+  import type { Panel, Source, Viz } from "./document.ts";
+  import type { Draft } from "./drafts.svelte.ts";
+  import { savedQueriesQuery } from "./edit-queries.ts";
+  import { SIZES, vizAs, type Form } from "./edit.ts";
+  import { panelRowsQuery, panelStatementQuery } from "./queries.ts";
+  import { MOST } from "./rows.ts";
+  import Tile from "./Tile.svelte";
+
+  let {
+    ws,
+    now,
+    draftOf,
+    noCompute,
+    start,
+    add,
+    close,
+  }: {
+    ws: string;
+    now: number;
+    /** The run of a query that is not saved yet. */
+    draftOf: (source: Source) => Draft | undefined;
+    /** No compute can run it. */
+    noCompute: boolean;
+    start: (source: Source) => void;
+    add: (panel: { title: string; source: Source; viz: Viz }) => void;
+    close: () => void;
+  } = $props();
+
+  const uid = $props.id();
+  const queries = createQuery(() => savedQueriesQuery(ws));
+  let name = $state("");
+  let form = $state<Form>("bar");
+  /** As typed; null follows the query's title. */
+  let typed = $state<string | null>(null);
+  let sent = $state(false);
+
+  const query = $derived(queries.data?.find((q) => q.name === name));
+  const title = $derived(typed ?? (query ? query.title || query.name : ""));
+  const source = $derived<Source>({ type: "saved_query", name });
+  const draft = $derived(name === "" ? undefined : draftOf(source));
+  const run = $derived(draft?.state === "ran" ? { panel: "new", ...draft.run } : undefined);
+  const id = $derived(run?.statement_id ?? undefined);
+  const statement = createQuery(() => panelStatementQuery(ws, id));
+  const rows = createQuery(() => panelRowsQuery(ws, id, MOST[form], statement.data?.state === "succeeded"));
+  const columns = $derived(rows.isPlaceholderData ? undefined : rows.data?.columns);
+  const viz = $derived(vizAs(form, { type: "table" }, columns ?? []));
+  const drawn = $derived(
+    viz.type === "table" ||
+      (viz.type === "number" && viz.value !== "") ||
+      ((viz.type === "bar" || viz.type === "line") && viz.x !== "" && viz.y.length > 0),
+  );
+  const failed = $derived(
+    run?.error_class ||
+      statement.isError ||
+      rows.isError ||
+      statement.data?.state === "failed" ||
+      statement.data?.state === "cancelled",
+  );
+  /** What is said in place of the rows. */
+  const hint = $derived.by(() => {
+    if (name === "") return e.previewEmpty();
+    if (noCompute) return e.hintNoCompute();
+    if (draft?.state === "parameters") return e.needValue();
+    return columns && !drawn ? e.needNumbers() : undefined;
+  });
+  /** Why it cannot be added yet. */
+  const wrong = $derived.by(() => {
+    if (name === "") return e.needQuery();
+    if (title.trim() === "") return e.needName();
+    if (draft?.state === "parameters") return e.needValue();
+    if (drawn) return "";
+    if (columns) return e.needNumbers();
+    return failed || noCompute ? e.needRows() : e.needWait();
+  });
+  const panel = $derived<Panel>({ id: "new", title, grid: { x: 0, y: 0, ...SIZES[form], w: 12 }, source, viz });
+
+  function pick(next: string) {
+    name = next;
+    sent = false;
+    if (!draftOf({ type: "saved_query", name: next })) start({ type: "saved_query", name: next });
+  }
+
+  const FORMS: readonly [Form, () => string][] = [
+    ["bar", e.formBar],
+    ["line", e.formLine],
+    ["table", e.formTable],
+    ["number", e.formOne],
+  ];
+</script>
+
+<FormDialog
+  open
+  title={e.newChart()}
+  action={e.add()}
+  onclose={close}
+  onsubmit={() => {
+    sent = true;
+    if (wrong === "") add({ title: title.trim(), source, viz });
+  }}
+>
+  {#snippet notice()}{#if sent && wrong}<p class="k-field-msg db-wrong" role="alert">{wrong}</p>{/if}{/snippet}
+  <div class="k-field">
+    <label class="k-label" for="{uid}-query">{e.chartQuery()}</label>
+    <span class="k-select-wrap">
+      <select
+        class="k-select"
+        id="{uid}-query"
+        value={name}
+        aria-invalid={sent && name === ""}
+        disabled={!queries.data}
+        onchange={(event) => pick(event.currentTarget.value)}
+      >
+        {#if name === ""}<option value="">{e.chooseQuery()}</option>{/if}
+        {#each queries.data ?? [] as q (q.name)}<option value={q.name}>{q.title || q.name}</option>{/each}
+      </select>
+      <Icon name="cd" small />
+    </span>
+    {#if queries.data?.length === 0}<span class="help">{e.noQueriesYet()}</span>{/if}
+  </div>
+  {#if queries.isError}<ErrorState error={queries.error} onRetry={() => queries.refetch()} />{/if}
+  <div class="db-pair">
+    <div class="k-field">
+      <label class="k-label" for="{uid}-form">{e.formLabel()}</label>
+      <span class="k-select-wrap">
+        <select class="k-select" id="{uid}-form" bind:value={form}>
+          {#each FORMS as [value, label] (value)}<option {value}>{label()}</option>{/each}
+        </select>
+        <Icon name="cd" small />
+      </span>
+    </div>
+    <div class="k-field">
+      <label class="k-label" for="{uid}-name">{e.nameLabel()}</label>
+      <input
+        class="k-input"
+        id="{uid}-name"
+        autocomplete="off"
+        maxlength="200"
+        aria-invalid={sent && name !== "" && title.trim() === ""}
+        value={title}
+        oninput={(event) => (typed = event.currentTarget.value)}
+      />
+    </div>
+  </div>
+  <div class="db-preview" role="group" aria-labelledby="{uid}-preview">
+    <span class="k-label" id="{uid}-preview">{e.previewLabel()}</span>
+    <div class="db-flow">
+      <Tile {ws} {panel} {run} {hint} renewing={false} {now} retry={() => start(source)} flow />
+    </div>
+  </div>
+</FormDialog>

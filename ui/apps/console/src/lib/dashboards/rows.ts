@@ -12,8 +12,8 @@ export const MAX_SERIES = 8;
 /** Bars a chart draws; more cannot be read. */
 export const MAX_BARS = 50;
 
-/** The most rows each form reads: a number its two, a bar chart its bars, a table what the page draws. */
-export const MOST = { number: 2, bar: MAX_BARS, line: 5_000, table: 200, text: 0, unknown: 0 } as const;
+/** The most rows each form reads: a number its two, a bar chart its bars over time, a table what the page draws. */
+export const MOST = { number: 2, bar: 400, line: 5_000, table: 200, text: 0, unknown: 0 } as const;
 
 /** A value as a number; the engine sends 64-bit integers and decimals as text. Null for anything else. */
 export function numberOf(cell: Cell): number | null {
@@ -64,6 +64,10 @@ export function change(now: number, before: number): { way: "up" | "down" | "sam
   const by = now - before;
   return { way: by > 0 ? "up" : by < 0 ? "down" : "same", share: before === 0 ? null : by / Math.abs(before), by };
 }
+
+/** Whether a column holds dates or times: bars over it stand upright in its order. */
+export const isTime = (columns: readonly Column[], name: string): boolean =>
+  /^(date|timestamp)/i.test(columns[columnIndex(columns, name)]?.type ?? "");
 
 export type Axis = "time" | "number" | "name";
 export type Series = { name: string; values: (number | null)[] };

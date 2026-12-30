@@ -5,7 +5,7 @@
 import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
 import type { components, paths } from "#lib/api/schema.gen.ts";
 import type { DashboardObject } from "./document.ts";
-import type { Raw } from "./edit.ts";
+import { blankDocument, nameOf, type Raw } from "./edit.ts";
 
 type Schemas = components["schemas"];
 export type SavedQuerySummary = Schemas["ObjectSummary"];
@@ -17,6 +17,22 @@ const sent = (doc: Raw) => doc as unknown as Sent;
 
 export const createDashboard = async (ws: string, name: string, doc: Raw): Promise<DashboardObject> =>
   body(await api.POST("/api/v1/w/{ws}/dashboards", { params: { path: { ws } }, body: { name, document: sent(doc) } }));
+
+/** How many names are tried for a new dashboard before the server's refusal is shown. */
+const TRIES = 20;
+
+/** Creates an empty dashboard from its title. The server also wants a name of its own kind: where the one made from
+ * the title is taken, the next one is tried. */
+export async function createNamed(ws: string, title: string): Promise<DashboardObject> {
+  const base = nameOf(title).slice(0, 60) || "dashboard";
+  for (let n = 1; ; n += 1) {
+    try {
+      return await createDashboard(ws, n === 1 ? base : `${base}_${n}`, blankDocument(title));
+    } catch (error) {
+      if (n >= TRIES || !(error instanceof ApiError && error.status === 409)) throw error;
+    }
+  }
+}
 
 /** Saves the whole document; refused with 412 when somebody saved after `version`. */
 export const saveDashboard = async (

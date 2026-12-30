@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { problems } from "./check.ts";
 import { readDashboard } from "./document.ts";
 import { blankDocument, MAX_PANELS, type Raw } from "./edit.ts";
-import { append, dropAt, fills, inOrder, moveTo, setWidth, without } from "./flow.ts";
+import { appendNew, dropAt, fills, inOrder, moveTo, setWidth, without } from "./flow.ts";
 
 const panel = (id: string, x: number, y: number, w = 6, h = 4, more: Raw = {}): Raw => ({
   id,
@@ -68,7 +68,7 @@ describe("adding and removing", () => {
   });
 
   it("adds at the end, beside the last when there is room", () => {
-    const added = append(without(three, "b"), {
+    const added = appendNew(without(three, "b"), {
       title: "Note",
       source: { type: "none" },
       viz: { type: "text", markdown: "x" },
@@ -78,7 +78,7 @@ describe("adding and removing", () => {
 
   it("stops at the server's number of panels", () => {
     const full = doc(Array.from({ length: MAX_PANELS }, (_, i) => panel(`p${i}`, 0, i, 12, 1)));
-    expect(append(full, { title: "x", source: { type: "none" }, viz: { type: "text", markdown: "x" } })).toBeNull();
+    expect(appendNew(full, { title: "x", source: { type: "none" }, viz: { type: "text", markdown: "x" } })).toBeNull();
   });
 
   it("keeps the fields it does not know, and heights that cannot be laid out stay as they are", () => {
@@ -88,6 +88,6 @@ describe("adding and removing", () => {
     ]);
     expect(inOrder(moveTo(d, "a", 1))[1]).toMatchObject({ note: "kept", grid: { x: 6, pinned: true } });
     const tall = doc([panel("a", 0, 0, 12, 600), panel("b", 0, 600, 12, 400)]);
-    expect(append(tall, { title: "x", source: { type: "none" }, viz: { type: "table" } })).toBeNull();
+    expect(appendNew(tall, { title: "x", source: { type: "none" }, viz: { type: "table" } })).toBeNull();
   });
 });

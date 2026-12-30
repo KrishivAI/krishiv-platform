@@ -37,6 +37,7 @@
   import EditTile from "./EditTile.svelte";
   import { merge } from "./merge.ts";
   import PanelSettings from "./PanelSettings.svelte";
+  import { problemText } from "./problem-text.ts";
   import { dashboardQuery, dashboardsKey, runQuery } from "./queries.ts";
   import { noCompute } from "./text.ts";
 
@@ -235,32 +236,6 @@
   }
 
   // ---- Saving ----
-  const WHAT: Record<Problem["what"], () => string> = {
-    title: e.problemTitle,
-    panels: e.problemPanels,
-    variables: e.problemVariables,
-    range: e.problemRange,
-    query: e.problemQuery,
-    sql: e.problemSql,
-    value: e.problemValue,
-    across: e.problemAcross,
-    series: e.problemSeries,
-    place: e.problemPlace,
-    name: e.problemName,
-    taken: e.problemTaken,
-    reserved: e.problemReserved,
-    values: e.problemValues,
-    default: e.problemDefault,
-  };
-  function told(p: Problem): string {
-    const problem = WHAT[p.what]();
-    if (p.panel !== undefined) {
-      const of = d.panels.find((one) => one.id === p.panel)?.title;
-      return e.goToPanel({ title: of || m.untitled(), problem });
-    }
-    if (p.variable !== undefined) return e.goToFilter({ n: p.variable + 1, problem });
-    return e.problemOnly({ problem });
-  }
   function goTo(p: Problem) {
     choose(p.panel ?? null);
     void focus(
@@ -337,7 +312,7 @@
     <nav class="k-crumbs" aria-label={e.crumbs()}>
       <a href={resolve("/(app)/w/[ws]/dashboards", { ws })}>{m.title()}</a>
       <a href={resolve("/(app)/w/[ws]/dashboards/[dashboard]", { ws, dashboard: id })}>{savedD.title || first.name}</a>
-      <span>{m.edit()}</span>
+      <span>{m.change()}</span>
     </nav>
     <h1>{e.editTitle({ title })}</h1>
     <p class="sub" role="status">{dirty ? e.unsaved() : justSaved ? e.savedNow() : ""}</p>
@@ -367,7 +342,7 @@
     <b>{e.problemsTitle()}</b>
     <ul class="de-problems">
       {#each wrong as p, i (i)}
-        <li><button type="button" class="de-link" onclick={() => goTo(p)}>{told(p)}</button></li>
+        <li><button type="button" class="de-link" onclick={() => goTo(p)}>{problemText(p, d)}</button></li>
       {/each}
     </ul>
   </div>

@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- A dashboard, `/w/{ws}/dashboards/{dashboard}`: its panels in their grid, read with the viewer's rights on their
-     compute, for the time range and the variables in the address. View only: the editor is a page of its own. -->
+<!-- A dashboard, `/w/{ws}/dashboards/{dashboard}`: its panels one after another, read with the viewer's rights on
+     their compute, for the period and the variables in the address. `?change=1` arranges them; filters, SQL panels and
+     the compute are changed on a page of their own. -->
 <script lang="ts">
   import "#lib/dashboards/dashboards.css";
   import { goto } from "$app/navigation";
@@ -12,7 +13,10 @@
   import { ApiError } from "#lib/api/client.ts";
   import { choiceSearch, readChoices, runBody, type Choices } from "#lib/dashboards/choices.ts";
   import { hasRows, phoneOrder, readDashboard } from "#lib/dashboards/document.ts";
+  import { fills, WIDE_COLUMNS } from "#lib/dashboards/flow.ts";
   import Filters from "#lib/dashboards/Filters.svelte";
+  import PageMenu from "#lib/dashboards/PageMenu.svelte";
+  import Period from "#lib/dashboards/Period.svelte";
   import { dashboardQuery, dashboardsKey, runQuery } from "#lib/dashboards/queries.ts";
   import { isMe, noCompute, refreshText } from "#lib/dashboards/text.ts";
   import Tile from "#lib/dashboards/Tile.svelte";
@@ -29,7 +33,7 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
-  import Icon from "#lib/ui/Icon.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   const ws = $derived(page.params.ws ?? "");
   const id = $derived(page.params.dashboard ?? "");
@@ -61,7 +65,7 @@
   const history = $derived(page.url.searchParams.has("history"));
   /** The version whose row is open in the panel. */
   const opened = $derived(Number(page.url.searchParams.get("version")) || undefined);
-  let historyButton = $state<HTMLButtonElement>();
+  let menu = $state<PageMenu>();
   const historyPanel = () => import("#lib/dashboards/History.svelte");
   /** The dashboard was restored, or somebody else saved it: the panels run again when its version is another. */
   async function saved() {
@@ -70,7 +74,7 @@
   }
   function closeHistory() {
     open(choices, false);
-    historyButton?.focus();
+    menu?.focus();
   }
   $effect(() => {
     const timer = setInterval(() => (now = Date.now()), 60_000);
@@ -83,13 +87,23 @@
     let search = choiceSearch(c, d);
     if (withHistory) search += `${search ? "&" : "?"}history=1${number ? `&version=${number}` : ""}`;
     // eslint-disable-next-line svelte/no-navigation-without-resolve -- the same page with its own query string
-    void goto(resolve("/(app)/w/[ws]/dashboards/[dashboard]", { ws, dashboard: id }) + search, {
+    void goto(home + search, {
       replace: true,
       reset: false,
     });
   }
 
-  const copyLink = () => import("#lib/share/CopyLink.svelte");
+  /** The address the browser would not copy. */
+  let uncopied = $state("");
+  const uid = $props.id();
+
+  const mayChange = $derived(object.data !== undefined && may(object.data, "WRITE"));
+  const changing = $derived(mayChange && page.url.searchParams.has("change"));
+  const changePart = () => import("#lib/dashboards/Change.svelte");
+  const home = $derived(resolve("/(app)/w/[ws]/dashboards/[dashboard]", { ws, dashboard: id }));
+  const range = $derived(choices.range ?? d?.time_range ?? null);
+  /** What the address says besides `change`, so that Done comes back to the same period. */
+  const search = $derived(d ? choiceSearch(choices, d) : "");
 </script>
 
 {#snippet toList()}<a class="k-btn" href={resolve("/(app)/w/[ws]/dashboards", { ws })}>{m.backToList()}</a>{/snippet}
@@ -105,49 +119,50 @@
   {:else if !object.data || !d}
     <h1 class="sr-only">{m.title()}</h1>
     <ErrorState error={object.error} onRetry={() => object.refetch()} />
-  {:else}
-    <div class="k-page-head">
-      <div>
-        <h1>{title}</h1>
-        <p class="sub">
-          {d.compute ? m.runsOn({ compute: d.compute }) : m.runsOnDefault()}
-          {isMe(object.data.created_by, me.data?.id)
-            ? m.ownedByYou()
-            : m.ownedBy({ owner: object.data.created_by.name })}
-          {#if run.data && !run.isPlaceholderData}
-            {m.updatedAt({ time: startedText(new Date(run.dataUpdatedAt).toISOString(), now, locale()) })}
+  {:else if changing}
+    <Lazy load={changePart} loading={Loading}>
+      {#snippet children(Change)}
+        {#key id}
+          {#if object.data}
+            <Change
+              {ws}
+              object={object.data}
+              {choices}
+              {parts}
+              {now}
+              retry={() => run.refetch()}
+              back={home + search}
+              onSaved={saved}
+            />
           {/if}
-          {#if every}{every}.{/if}
-        </p>
-      </div>
-      <div class="actions">
-        <Lazy load={copyLink}>
-          {#snippet children(CopyLink)}
-            <CopyLink />
-          {/snippet}
-        </Lazy>
-        {#if d.panels.some(hasRows)}
-          <button class="k-btn" disabled={run.isFetching} onclick={() => run.refetch()}>
-            <Icon name="refresh" small />{m.refresh()}
-          </button>
+        {/key}
+      {/snippet}
+    </Lazy>
+  {:else}
+    <PageHead {title} back={{ href: resolve("/(app)/w/[ws]/dashboards", { ws }), label: m.title() }}>
+      {#snippet actions()}
+        {#if d.time_range !== null && range !== null}
+          <Period own={d.time_range} {range} choose={(r) => open({ ...choices, range: r }, history, opened)} />
         {/if}
-        <button
-          bind:this={historyButton}
-          class="k-btn"
-          aria-expanded={history}
-          aria-controls={history ? "db-history" : undefined}
-          onclick={() => open(choices, !history)}
-        >
-          {m.history()}
-        </button>
-        <!-- A phone reads dashboards; it has no room to place panels. -->
-        {#if !phone.current && may(object.data, "WRITE")}
-          <a class="k-btn" href={resolve("/(app)/w/[ws]/dashboards/[dashboard]/edit", { ws, dashboard: id })}>
-            {m.edit()}
-          </a>
+        {#if mayChange}
+          <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- the same page with its own query string -->
+          <a class="k-btn" href={`${home}${search}${search ? "&" : "?"}change=1`}>{m.change()}</a>
         {/if}
+        <PageMenu
+          bind:this={menu}
+          {title}
+          refresh={d.panels.some(hasRows) ? (run.isFetching ? null : () => void run.refetch()) : undefined}
+          history={() => open(choices, !history)}
+          uncopied={(address) => (uncopied = address)}
+        />
+      {/snippet}
+    </PageHead>
+    {#if uncopied}
+      <div class="k-field" role="alert">
+        <label for="{uid}-link">{m.copyFailed()}</label>
+        <input id="{uid}-link" class="k-input" readonly value={uncopied} onfocus={(e) => e.currentTarget.select()} />
       </div>
-    </div>
+    {/if}
     {#if history}
       {#key id}
         <Lazy load={historyPanel}>
@@ -158,7 +173,7 @@
               dashboard={id}
               version={object.data?.version ?? 0}
               {opened}
-              mayRestore={object.data !== undefined && may(object.data, "WRITE")}
+              mayRestore={mayChange}
               {d}
               onOpen={(number) => open(choices, true, number)}
               onSaved={saved}
@@ -176,19 +191,38 @@
     {:else}
       {#if run.isError}<ErrorState error={run.error} onRetry={() => run.refetch()} />{/if}
       {#if !run.isError || run.data}
-        <div class="db-grid">
-          {#each panels as p (`${id}/${p.id}`)}
-            <Tile
-              {ws}
-              panel={p}
-              run={parts.get(p.id)}
-              renewing={run.isFetching && run.data !== undefined}
-              {now}
-              retry={() => run.refetch()}
-            />
-          {/each}
+        <div class="db-wide">
+          <div
+            class={[
+              "db-flow",
+              fills(
+                d.panels.map((p) => p.grid.w),
+                WIDE_COLUMNS,
+              ) && "db-flow--18",
+            ]}
+          >
+            {#each panels as p (`${id}/${p.id}`)}
+              <Tile
+                {ws}
+                panel={p}
+                run={parts.get(p.id)}
+                renewing={run.isFetching && run.data !== undefined}
+                {now}
+                retry={() => run.refetch()}
+                flow
+              />
+            {/each}
+          </div>
         </div>
       {/if}
     {/if}
+    <p class="db-about">
+      {d.compute ? m.runsOn({ compute: d.compute }) : m.runsOnDefault()}
+      {isMe(object.data.created_by, me.data?.id) ? m.ownedByYou() : m.ownedBy({ owner: object.data.created_by.name })}
+      {#if run.data && !run.isPlaceholderData}
+        {m.updatedAt({ time: startedText(new Date(run.dataUpdatedAt).toISOString(), now, locale()) })}
+      {/if}
+      {#if every}{every}.{/if}
+    </p>
   {/if}
 </div>

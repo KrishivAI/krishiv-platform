@@ -4,7 +4,7 @@
 // server keeps cells (x, y, w, h); every change here lays all panels out again, so that the order read from the
 // cells is the order shown. A document nobody changed keeps its cells. Like `edit.ts` it works on the stored
 // document and returns a new one, and fields this console does not know stay.
-import { GRID_COLUMNS, readGrid, readViz, type Source, type Viz } from "./document.ts";
+import { GRID_COLUMNS, readGrid, type Source, type Viz } from "./document.ts";
 import { freeName, MAX_PANELS, MAX_ROWS, panelsOf, same, SIZES, type Raw } from "./edit.ts";
 
 /** The narrowest a person can make a panel: a quarter of the page. */
@@ -72,13 +72,23 @@ export const without = (doc: Raw, id: string): Raw =>
     inOrder(doc).filter((p) => p.id !== id),
   );
 
-/** The document with one more panel at the end, and the panel's id. Null when it has as many as the server takes. */
-export function append(doc: Raw, panel: { title: string; source: Source; viz: Viz }): { doc: Raw; id: string } | null {
+/** The document with a panel at the end as it was stored, under its own id. Null when there is no room. */
+export function append(doc: Raw, panel: Raw): Raw | null {
   const panels = inOrder(doc);
-  if (panels.length >= MAX_PANELS) return null;
-  const id = freeName("panel", idsOf(panels));
-  const next = laidOut(doc, [...panels, { id, ...panel, grid: { x: 0, y: 0, ...SIZES[panel.viz.type] } }]);
-  return next === doc ? null : { doc: next, id };
+  if (panels.length >= MAX_PANELS || idsOf(panels).includes(panel.id)) return null;
+  const next = laidOut(doc, [...panels, panel]);
+  return next === doc ? null : next;
+}
+
+/** The same with a new panel, and its id. `taken`: ids that are not in the document but may come back. */
+export function appendNew(
+  doc: Raw,
+  panel: { title: string; source: Source; viz: Viz },
+  taken: readonly unknown[] = [],
+): { doc: Raw; id: string } | null {
+  const id = freeName("panel", [...idsOf(inOrder(doc)), ...taken]);
+  const next = append(doc, { id, ...panel, grid: { x: 0, y: 0, ...SIZES[panel.viz.type] } });
+  return next && { doc: next, id };
 }
 
 /** Whether these widths fill every row of `columns` to its end: only then is a wider grid without a hole. */
@@ -99,6 +109,3 @@ export function dropAt(from: number, over: number, past: boolean): number {
   const to = past ? over + 1 : over;
   return to > from ? to - 1 : to;
 }
-
-/** What a panel shows, for the words of a list. */
-export const formOf = (panel: Raw): Viz["type"] => readViz(panel.viz).type;
