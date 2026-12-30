@@ -318,6 +318,8 @@ async fn fill(f: &Fixture, ws: Uuid, table: bool) -> TestResult {
          pll AS (INSERT INTO pipeline_leases (org_id, workspace_id, pipeline_id) VALUES ($1, $2, $3)), \
          t AS (INSERT INTO table_refreshes (org_id, workspace_id, update_id, dataset_name, state) \
          VALUES ($1, $2, $3, 'd', 'queued')), \
+         chk AS (INSERT INTO pipeline_checks (org_id, workspace_id, id, member_id, principal, expires_at) \
+         VALUES ($1, $2, gen_random_uuid(), gen_random_uuid(), $4, now())), \
          c AS (INSERT INTO check_results (org_id, workspace_id, update_id, dataset_name, check_name, action, \
          scope, reason) VALUES ($1, $2, $3, 'd', 'c', 'warn', 'table', 'r')), \
          d AS (INSERT INTO pipeline_datasets (org_id, workspace_id, id, pipeline_id, name, kind) \
@@ -409,6 +411,7 @@ async fn a_due_workspace_loses_its_rows_and_one_in_grace_does_not() -> TestResul
         "catalogs",
         "pipelines",
         "pipeline_versions",
+        "pipeline_checks",
         "pipeline_files",
         "dataset_sources",
         "updates",
