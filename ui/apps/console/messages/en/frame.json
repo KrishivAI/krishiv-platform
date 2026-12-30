@@ -68,10 +68,5 @@
   "viewPeople": "People",
   "viewGroups": "Groups",
   "viewRequests": "Access requests",
-  "viewReach": "Who can reach what",
-  "homeMorning": "Good morning, {name}",
-  "homeAfternoon": "Good afternoon, {name}",
-  "homeEvening": "Good evening, {name}",
-  "homeNewQuery": "New query",
-  "homeLoadData": "Load data"
+  "viewReach": "Who can reach what"
 }

@@ -61,7 +61,7 @@
 }
 
 /* ---------- The choices ---------- */
-.k-page.db-page {
+.k-page--full.db-page {
   padding: var(--space-6);
 }
 .db-filters {
@@ -229,7 +229,7 @@
   gap: 6px;
   min-width: 0;
 }
-.db-page .key {
+:is(.db-page, .db-flow) .key {
   flex: none;
   width: 12px;
   height: 3px;
@@ -338,7 +338,7 @@
   }
 }
 @media (max-width: 767px) {
-  .k-page.db-page {
+  .k-page--full.db-page {
     padding: var(--space-4);
   }
   .db-panel-head {
@@ -404,7 +404,7 @@
 .db-flow .s8 {
   --c: var(--chart-6);
 }
-.db-flow > .db-panel {
+.db-flow .db-panel {
   position: relative;
   grid-area: auto / auto / auto / span var(--w);
   max-height: none;
@@ -673,71 +673,7 @@
     forced-color-adjust: none;
   }
 }
-/* ---------- Rows with lines: the list of dashboards, and Home's lists ---------- */
-.db-rows {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.db-row {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-height: 56px;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--border);
-}
-.db-row:has(.k-row-link:hover) {
-  background: var(--row-hover);
-}
-.db-row > svg {
-  flex: none;
-  color: var(--muted);
-}
-.db-row > svg.warn {
-  color: var(--warn);
-}
-.db-row .what {
-  flex: 1;
-  min-width: 0;
-}
-.db-row .what > * {
-  display: block;
-  overflow-wrap: anywhere;
-}
-.db-row .k-row-link {
-  color: var(--text);
-  text-decoration: none;
-}
-.db-row .sub,
-.db-row .end {
-  color: var(--muted);
-}
-.db-row .end {
-  flex: none;
-  max-width: 45%;
-  text-align: end;
-}
-.db-row .k-btn {
-  position: relative;
-}
-@media (max-width: 767px) {
-  /* The whole row is the link's target, so the link's own line need not be 44 px high. */
-  .db-row .what > .k-row-link {
-    min-height: 0;
-  }
-  .db-find .k-check {
-    display: inline-flex;
-    align-items: center;
-    min-height: 44px;
-  }
-  /* One short button has room beside the title. */
-  .k-page:has(> .db-find) > .k-page-head .actions {
-    width: auto;
-    margin-left: auto;
-  }
-}
+/* ---------- The list of dashboards ---------- */
 .db-find {
   display: flex;
   align-items: center;
@@ -751,20 +687,18 @@
 .db-list {
   container-type: inline-size;
 }
-.db-list .db-row {
-  min-height: 66px;
-}
-.db-list .k-row-link {
-  font-weight: 600;
-}
 .db-list > .k-btn {
   margin-top: 16px;
 }
-/* A wide window has the second line beside the name, so that the eye does not cross an empty row. */
-@container (min-width: 1500px) {
-  .db-list .what {
-    display: grid;
-    grid-template-columns: 40cqi 1fr;
-    align-items: baseline;
+@media (max-width: 767px) {
+  .db-find .k-check {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+  /* One short button has room beside the title. */
+  .k-page:has(> .db-find) > .k-page-head .actions {
+    width: auto;
+    margin-left: auto;
   }
 }

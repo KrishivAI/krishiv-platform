@@ -73,8 +73,3 @@ export const viewPeople = (): string => msg("frame", "viewPeople", "People");
 export const viewGroups = (): string => msg("frame", "viewGroups", "Groups");
 export const viewRequests = (): string => msg("frame", "viewRequests", "Access requests");
 export const viewReach = (): string => msg("frame", "viewReach", "Who can reach what");
-export const homeMorning = (values: { name: string | number }): string => msg("frame", "homeMorning", "Good morning, {name}", values);
-export const homeAfternoon = (values: { name: string | number }): string => msg("frame", "homeAfternoon", "Good afternoon, {name}", values);
-export const homeEvening = (values: { name: string | number }): string => msg("frame", "homeEvening", "Good evening, {name}", values);
-export const homeNewQuery = (): string => msg("frame", "homeNewQuery", "New query");
-export const homeLoadData = (): string => msg("frame", "homeLoadData", "Load data");

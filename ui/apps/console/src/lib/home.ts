@@ -1,25 +1,30 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// Home's data: what needs the caller first (their firing alerts and failed runs), what they last worked on (served
-// `GET …/home`) and what runs now. Home's answer knows a query or a run by its id alone, so the query and run lists give
-// the names and the pages' addresses.
+// Home's data: what needs the caller first (their firing alerts, failed runs and requests to decide), what they last
+// worked on (served `GET …/home`, which goes back an hour, and their own queries before that), what runs now and next,
+// two charts of a dashboard, and whether there is a table to work with at all. Home's answer knows a query or a run by
+// its id alone, so the query and run lists give the names and the pages' addresses.
 import type { AlertObject } from "#lib/alerts/document.ts";
 import { readAlert } from "#lib/alerts/document.ts";
-import { alertView } from "#lib/alerts/state.ts";
 import { conditionText } from "#lib/alerts/text.ts";
 import { api, body } from "#lib/api/client.ts";
 import type { components } from "#lib/api/schema.gen.ts";
-import type { Tone } from "#lib/computes/state.ts";
+import { readDashboard, type Dashboard, type Panel } from "#lib/dashboards/document.ts";
+import { dashboardsKey } from "#lib/dashboards/queries.ts";
 import * as m from "#lib/i18n/gen/onboarding.ts";
-import { runStateView, type Run } from "#lib/jobs/model.ts";
+import { firstFires, runState, runStateView, type JobFire, type Run } from "#lib/jobs/model.ts";
 import { stateView, type QueryRecord } from "#lib/queries/model.ts";
 import { listText } from "#lib/queries/words.ts";
+import type { AccessRequest } from "#lib/requests/queries.ts";
+import { askedLevel } from "#lib/share/levels.ts";
+import { levelWord } from "#lib/share/words.ts";
+import type { IconName } from "#lib/ui/icons.ts";
 
 export type HomeBody = components["schemas"]["HomeBody"];
 export type RecentItem = components["schemas"]["RecentItem"];
 
 /** The rows a panel of Home shows; the lists have the rest. */
-export const ROWS_SHOWN = 5;
+export const ROWS_SHOWN = 4;
 const RUNS_POLL_MS = 10_000;
 
 export const homeQuery = (ws: string) => ({
@@ -70,14 +75,16 @@ export function agoText(iso: string, now: number, locale?: string): string {
 }
 
 export type Target =
-  { kind: "alert"; alert: string } | { kind: "run"; job: string; run: string } | { kind: "query"; query: string };
+  | { kind: "alert"; alert: string }
+  | { kind: "run"; job: string; run: string }
+  | { kind: "query"; query: string }
+  | { kind: "requests" };
 
-/** A row of "Needs attention". `target` is absent when the lists do not know the item's page. */
+/** A row of "Needs you". `target` is absent when the lists do not know the item's page. */
 export type AttentionRow = {
   id: string;
   what: string;
-  word: string;
-  tone: Tone;
+  /** Empty when the row's name says it all. */
   why: string;
   at: string;
   target?: Target;
@@ -99,7 +106,6 @@ export function attentionRows(
       return {
         id: a.id,
         what: m.homeAlert({ name: a.name }),
-        ...alertView(a),
         why: condition ? conditionText(condition, locale) : "",
         at: a.state_since,
         target: { kind: "alert", alert: a.id },
@@ -110,12 +116,10 @@ export function attentionRows(
     ...firing,
     ...failed.map((item): AttentionRow => {
       const run = runs.find((r) => r.id === item.id);
-      const { word, tone } = runStateView(item.state);
+      const late = runState(item.state) === "timed_out";
       return {
         id: item.id,
-        what: run ? m.homeRun({ job: run.job_name }) : m.homeKindRun(),
-        word,
-        tone,
+        what: run ? (late ? m.homeRunTimedOut : m.homeRunFailed)({ job: run.job_name }) : m.homeRunFailedUnnamed(),
         why: "",
         at: item.at,
         ...(run && { target: runTarget(run) }),
@@ -124,34 +128,96 @@ export function attentionRows(
   ];
 }
 
+/** What somebody asks this person for, newest first. */
+export const requestRows = (open: readonly AccessRequest[]): AttentionRow[] =>
+  open
+    .map((r): AttentionRow => {
+      const level = askedLevel(r.object, r.verbs);
+      const [who, name] = [r.requester.name ?? r.requester.id, r.name];
+      return {
+        id: r.id,
+        what:
+          level === "view"
+            ? m.homeAsksRead({ who, name })
+            : level
+              ? m.homeAsksLevel({ who, name, level: levelWord(level) })
+              : m.homeAsks({ who, name }),
+        why: "",
+        at: r.created_at,
+        target: { kind: "requests" },
+      };
+    })
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+
 const KIND: Record<RecentItem["kind"], () => string> = {
   query: m.homeKindQuery,
   notebook: m.homeKindNotebook,
   run: m.homeKindRun,
 };
 
+const KIND_ICON: Record<RecentItem["kind"], IconName> = { query: "code", notebook: "file", run: "jobs" };
+
 /** A row of "Continue". The kind stands in for a name the lists do not know. */
-export type RecentRow = { id: string; title: string; kind: string; at: string; target?: Target };
+export type RecentRow = { id: string; title: string; kind: string; icon: IconName; at: string; target?: Target };
+
+/** A query's first line; a leading comment is often its name, so without the dashes. */
+const nameOf = (text?: string | null) => listText(text ?? "").replace(/^--+\s*/, "");
 
 export function recentRow(item: RecentItem, queries: readonly QueryRecord[]): RecentRow {
   const record = item.kind === "query" ? queries.find((q) => q.statement_id === item.id) : undefined;
   const kind = (KIND[item.kind] as (() => string) | undefined)?.() ?? item.kind;
-  const name = listText(record?.statement_text ?? "");
+  const name = nameOf(record?.statement_text);
   return {
     id: item.id,
     title: name || kind,
     kind,
+    icon: (KIND_ICON[item.kind] as IconName | undefined) ?? "file",
     at: item.at,
     ...(record && { target: { kind: "query" as const, query: record.id } }),
   };
+}
+
+/** Statements that are no work of the person's: those of a dashboard's charts, by their id or their text. */
+export type Skipped = { ids: ReadonlySet<string>; texts: ReadonlySet<string> };
+
+/**
+ * What the person last worked on, newest first: Home's own answer, then their earlier queries. The same text run again
+ * is one row; a query without a record has no name and no page, so it is left out unless none has one.
+ */
+export function continueRows(
+  recent: readonly RecentItem[],
+  queries: readonly QueryRecord[],
+  skipped: Skipped,
+): RecentRow[] {
+  const known = new Set(recent.map((r) => r.id));
+  const byId = new Map(queries.map((q) => [q.statement_id, q]));
+  const earlier = queries.flatMap((q): RecentItem[] => {
+    const id = q.statement_id;
+    if (!id || known.has(id) || q.phase === "live" || q.job_run_id) return [];
+    const at = q.submitted_at ?? q.started_at;
+    return at ? [{ kind: "query", id, state: q.state, at }] : [];
+  });
+  const texts = new Set<string>();
+  return [...recent, ...earlier]
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
+    .filter((item) => {
+      if (skipped.ids.has(item.id)) return false;
+      const text = item.kind === "query" ? byId.get(item.id)?.statement_text?.trim() : undefined;
+      if (!text) return item.kind !== "query" || queries.length === 0;
+      if (skipped.texts.has(text) || texts.has(text)) return false;
+      texts.add(text);
+      return true;
+    })
+    .slice(0, ROWS_SHOWN)
+    .map((item) => recentRow(item, queries));
 }
 
 /** A row of "Running now"; `since` is absent until it starts. */
 export type RunningRow = {
   id: string;
   title: string;
+  icon: IconName;
   word: string;
-  tone: Tone;
   on: string;
   since?: string;
   target: Target;
@@ -162,12 +228,11 @@ export function runningRows(queries: readonly QueryRecord[], runs: readonly Run[
   const shown = new Set(runs.map((r) => r.id));
   return [
     ...runs.map((run): RunningRow => {
-      const { word, tone } = runStateView(run.state);
       return {
         id: run.id,
         title: run.job_name,
-        word,
-        tone,
+        icon: "jobs",
+        word: runStateView(run.state).word,
         on: "",
         ...(run.started_at && { since: run.started_at }),
         target: runTarget(run),
@@ -176,12 +241,11 @@ export function runningRows(queries: readonly QueryRecord[], runs: readonly Run[
     ...queries
       .filter((q) => !q.job_run_id || !shown.has(q.job_run_id))
       .map((q): RunningRow => {
-        const { word, tone } = stateView(q.state);
         return {
           id: q.id,
-          title: listText(q.statement_text ?? "") || m.homeKindQuery(),
-          word,
-          tone,
+          title: nameOf(q.statement_text ?? "") || m.homeKindQuery(),
+          icon: "code",
+          word: stateView(q.state).word,
           on: q.compute_name ?? "",
           ...(q.started_at && { since: q.started_at }),
           target: { kind: "query", query: q.id },
@@ -190,6 +254,117 @@ export function runningRows(queries: readonly QueryRecord[], runs: readonly Run[
   ];
 }
 
-/** Whether a first step is known to be done. The server does not see every way to do one, so no step is ever "to do". */
-export const stepDone = (home: HomeBody | undefined, step: string): boolean =>
-  home?.first_steps.steps.some((s) => s.step === step && s.at != null) ?? false;
+/** The jobs that run next, soonest first; a paused one does not. */
+export const nextFires = (fires: readonly JobFire[], now: number): JobFire[] =>
+  [...firstFires(fires.filter((f) => !f.paused && Date.parse(f.fire_time) > now)).values()].slice(0, ROWS_SHOWN);
+
+/** `tomorrow, 05:40`; a later day by its date. The day is the one of the person's own time zone. */
+export function soonText(iso: string, now: number, locale?: string, timeZone?: string): string {
+  const at = Date.parse(iso);
+  if (!Number.isFinite(at)) return iso;
+  const dayOf = (t: number) => Date.parse(new Intl.DateTimeFormat("en-CA", { timeZone }).format(t));
+  const days = Math.round((dayOf(at) - dayOf(now)) / 86_400_000);
+  const day =
+    days === 0 || days === 1
+      ? new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(days, "day")
+      : new Intl.DateTimeFormat(locale, { weekday: "short", day: "numeric", month: "short", timeZone }).format(at);
+  const time = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", timeZone }).format(at);
+  return m.homeAt({ day, time });
+}
+
+/** `none`: the person sees no schema. `empty`: schemas, and no table in them. */
+export type Holds = "none" | "empty" | "some";
+const TABLES: ReadonlySet<string> = new Set(["table", "view", "metric_view", "materialized_view", "streaming_table"]);
+const MOST_CATALOGS = 5;
+const MOST_SCHEMAS = 10;
+
+/**
+ * Whether the person can open a table. No read says so, so the catalogs are walked until the first one; where there is
+ * more to walk than a new workspace has, it is not new. Read once a visit: the first day stays on the page while its
+ * sample data loads.
+ */
+export const holdsQuery = (ws: string) => ({
+  // Not under `home`, which other changes read again.
+  queryKey: ["w", ws, "home-data"],
+  queryFn: async (): Promise<Holds> => {
+    const query = { page_size: "100" };
+    const catalogs = body(await api.GET("/api/v1/w/{ws}/catalogs", { params: { path: { ws }, query } }));
+    const own = catalogs.items.filter((c) => c.kind !== "system");
+    // A foreign catalog is somebody's database: its tables are not in these lists.
+    if (own.some((c) => c.kind !== "managed") || own.length > MOST_CATALOGS || catalogs.next_page_token) return "some";
+    const levels = await Promise.all(
+      own.map(async (c) =>
+        body(await api.GET("/api/v1/w/{ws}/catalogs/{cat}/schemas", { params: { path: { ws, cat: c.id }, query } })),
+      ),
+    );
+    const schemas = levels.flatMap((l) => l.items);
+    if (schemas.length > MOST_SCHEMAS || levels.some((l) => l.next_page_token)) return "some";
+    for (const s of schemas) {
+      const path = { ws, sch: s.id };
+      const objects = body(await api.GET("/api/v1/w/{ws}/schemas/{sch}/objects", { params: { path, query } }));
+      if (objects.next_page_token || objects.items.some((o) => TABLES.has(o.kind))) return "some";
+    }
+    return schemas.length > 0 ? "empty" : "none";
+  },
+  staleTime: Infinity,
+  gcTime: 0,
+  refetchOnWindowFocus: false,
+  refetchOnReconnect: false,
+});
+
+/** A dashboard as Home needs it: up to two of its charts. */
+export type HomeBoard = { id: string; version: number; board: Dashboard; charts: Panel[] };
+const BOARDS_READ = 3;
+export const CHARTS_SHOWN = 2;
+
+/** The dashboards changed last; Home shows the charts of the first that has any. */
+export const homeBoardsQuery = (ws: string, enabled: boolean) => ({
+  queryKey: [...dashboardsKey(ws), "home"],
+  queryFn: async (): Promise<HomeBoard[]> => {
+    const list = body(
+      await api.GET("/api/v1/w/{ws}/dashboards", { params: { path: { ws }, query: { page_size: BOARDS_READ } } }),
+    );
+    const read = await Promise.allSettled(
+      list.items.slice(0, BOARDS_READ).map(async ({ id }) => {
+        const path = { ws, dashboard: id };
+        const object = body(await api.GET("/api/v1/w/{ws}/dashboards/{dashboard}", { params: { path } }));
+        const board = readDashboard(object.document);
+        return { id, version: object.version, board, charts: chartsOf(board.panels) };
+      }),
+    );
+    // One that went away, or that cannot be read, is not Home's to explain.
+    return read.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+  },
+  enabled,
+  staleTime: 5 * 60_000,
+  retry: false,
+});
+
+/** A dashboard's first charts, in the order they are read. */
+export const chartsOf = (panels: readonly Panel[]): Panel[] =>
+  panels
+    .filter((p) => (p.viz.type === "line" || p.viz.type === "bar") && p.source.type !== "none")
+    .sort((a, b) => a.grid.y - b.grid.y || a.grid.x - b.grid.x)
+    .slice(0, CHARTS_SHOWN);
+
+/** The statements in these dashboards' panels, as their runs write them. */
+export const boardTexts = (boards: readonly HomeBoard[]): Set<string> =>
+  new Set(
+    boards.flatMap(({ board }) => board.panels.flatMap((p) => (p.source.type === "sql" ? [p.source.sql.trim()] : []))),
+  );
+
+/**
+ * How many columns each part takes, of 12 and in a very wide window of 18, so that every row is full: "Needs you" takes
+ * a row, or two thirds of the wide one; the others share theirs, and what is left over at the end is wider.
+ */
+export function partWidths(needs: boolean, others: number): { of12: number; of18: number }[] {
+  const beside = needs && others > 0 ? 1 : 0;
+  const rest = (others - beside) % 3;
+  return [
+    ...(needs ? [{ of12: 12, of18: beside ? 12 : 18 }] : []),
+    ...Array.from({ length: others }, (_, i) => ({
+      of12: others % 2 === 1 && i === others - 1 ? 12 : 6,
+      of18: rest > 0 && i >= others - rest ? 18 / rest : 6,
+    })),
+  ];
+}

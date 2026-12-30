@@ -2,9 +2,23 @@
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
 import type { AlertObject } from "./alerts/document";
-import { agoText, attentionRows, recentRow, runningRows, stepDone, type HomeBody, type RecentItem } from "./home";
-import type { Run } from "./jobs/model";
+import type { Panel } from "./dashboards/document";
+import {
+  agoText,
+  attentionRows,
+  chartsOf,
+  continueRows,
+  nextFires,
+  partWidths,
+  recentRow,
+  requestRows,
+  runningRows,
+  soonText,
+  type RecentItem,
+} from "./home";
+import type { JobFire, Run } from "./jobs/model";
 import type { QueryRecord } from "./queries/model";
+import type { AccessRequest } from "./requests/queries";
 
 const AT = "2026-11-28T17:40:40Z";
 const item = (more: Partial<RecentItem> = {}): RecentItem => ({
@@ -28,8 +42,9 @@ describe("recentRow", () => {
   it("takes the text and the page of the query the statement ran", () => {
     expect(recentRow(item(), [record])).toEqual({
       id: "stmt_1",
-      title: "-- Late devices",
+      title: "Late devices",
       kind: "Query",
+      icon: "code",
       at: AT,
       target: { kind: "query", query: "k1" },
     });
@@ -43,6 +58,7 @@ describe("recentRow", () => {
       id: "stmt_2",
       title: "Query",
       kind: "Query",
+      icon: "code",
       at: AT,
     });
     expect(recentRow(item({ kind: "run" }), [record])).toMatchObject({ title: "Job run", kind: "Job run" });
@@ -63,8 +79,8 @@ describe("attentionRows", () => {
       [item({ kind: "run", id: "run_1", state: "failed" }), item({ kind: "run", id: "run_9", state: "failed" })],
       [run],
     );
-    expect(rows.map((r) => r.what)).toEqual(["Alert: new", "Alert: old", "Job run: daily", "Job run"]);
-    expect(rows[2]).toMatchObject({ word: "Failed", tone: "err", target: { kind: "run", job: "job_1", run: "run_1" } });
+    expect(rows.map((r) => r.what)).toEqual(["Alert: new", "Alert: old", "daily failed", "A job run failed"]);
+    expect(rows[2]).toMatchObject({ why: "", target: { kind: "run", job: "job_1", run: "run_1" } });
     expect(rows[3]?.target).toBeUndefined();
   });
 });
@@ -77,7 +93,7 @@ describe("runningRows", () => {
   });
   it("has the compute of a query and no start before it starts", () => {
     const [row] = runningRows([{ ...record, state: "queued", started_at: null } as QueryRecord], []);
-    expect(row).toMatchObject({ title: "-- Late devices", word: "Queued", on: "default" });
+    expect(row).toMatchObject({ title: "Late devices", word: "Queued", on: "default" });
     expect(row).not.toHaveProperty("since");
   });
 });
@@ -100,18 +116,126 @@ describe("agoText", () => {
   });
 });
 
-describe("stepDone", () => {
-  it("is true only for a step with a time", () => {
-    const steps = [
-      { step: "mcp_connected", at: "2026-11-20T09:00:00Z" },
-      { step: "data_connected", at: null },
-    ];
-    const home = { first_steps: { done: 1, total: 3, steps } } as HomeBody;
-    expect(["mcp_connected", "data_connected", "first_query"].map((s) => stepDone(home, s))).toEqual([
-      true,
-      false,
-      false,
+describe("requestRows", () => {
+  it("says who asks for what, newest first", () => {
+    const ask = (id: string, verbs: string[], created_at: string) =>
+      ({
+        id,
+        name: "market.trades",
+        object: "table/tbl_1",
+        verbs,
+        requester: { id: "u_2", kind: "user", name: "Mira Sand" },
+        created_at,
+      }) as unknown as AccessRequest;
+    const rows = requestRows([ask("a", ["READ"], "2026-11-28T10:00:00Z"), ask("b", ["READ", "WRITE"], AT)]);
+    expect(rows.map((r) => [r.id, r.what])).toEqual([
+      ["b", "Mira Sand asks for “Can edit” on market.trades"],
+      ["a", "Mira Sand asks to read market.trades"],
     ]);
-    expect(stepDone(undefined, "mcp_connected")).toBe(false);
+    expect(rows[0]?.target).toEqual({ kind: "requests" });
+  });
+});
+
+describe("continueRows", () => {
+  const none = { ids: new Set<string>(), texts: new Set<string>() };
+  const query = (n: number, text: string, submitted_at: string, more: object = {}) =>
+    ({
+      id: `k${n}`,
+      statement_id: `stmt_${n}`,
+      statement_text: text,
+      state: "finished",
+      phase: "past",
+      submitted_at,
+      ...more,
+    }) as unknown as QueryRecord;
+  it("goes on with the person's earlier queries, the same text once", () => {
+    const rows = continueRows(
+      [item({ id: "nb_1", kind: "notebook" }), item({ id: "stmt_1" })],
+      [
+        query(1, "SELECT 1", AT),
+        query(2, " SELECT 1\n", "2026-11-28T10:00:00Z"),
+        query(3, "SELECT 3", "2026-11-28T09:00:00Z"),
+        query(4, "SELECT 4", "2026-11-28T08:00:00Z", { phase: "live" }),
+        query(5, "SELECT 5", "2026-11-28T07:00:00Z", { job_run_id: "run_1" }),
+      ],
+      none,
+    );
+    expect(rows.map((r) => r.id)).toEqual(["nb_1", "stmt_1", "stmt_3"]);
+  });
+  it("leaves out what a dashboard ran, by its statement or its text", () => {
+    const rows = continueRows(
+      [item({ id: "stmt_1" }), item({ id: "stmt_8" }), item({ id: "stmt_9" })],
+      [query(1, "SELECT total\n", AT)],
+      { ids: new Set(["stmt_8"]), texts: new Set(["SELECT total"]) },
+    );
+    // Nor one without a record: it has no name and no page.
+    expect(rows).toEqual([]);
+  });
+  it("has four rows at most", () => {
+    const many = Array.from({ length: 9 }, (_, i) => item({ id: `stmt_${i + 20}` }));
+    expect(continueRows(many, [], none)).toHaveLength(4);
+  });
+});
+
+describe("nextFires", () => {
+  it("has each job once, without the paused ones and those that have passed", () => {
+    const fire = (job_id: string, fire_time: string, paused = false) => ({ job_id, fire_time, paused }) as JobFire;
+    const fires = [
+      fire("past", "2026-11-28T17:00:00Z"),
+      fire("a", "2026-11-28T18:00:00Z"),
+      fire("off", "2026-11-28T18:30:00Z", true),
+      fire("a", "2026-11-28T19:00:00Z"),
+      fire("b", "2026-11-29T02:00:00Z"),
+    ];
+    expect(nextFires(fires, Date.parse(AT)).map((f) => [f.job_id, f.fire_time])).toEqual([
+      ["a", "2026-11-28T18:00:00Z"],
+      ["b", "2026-11-29T02:00:00Z"],
+    ]);
+  });
+});
+
+describe("soonText", () => {
+  const now = Date.parse(AT);
+  it("names the day in the person's own time zone", () => {
+    expect(soonText("2026-11-28T18:00:00Z", now, "en-GB", "UTC")).toBe("today, 18:00");
+    expect(soonText("2026-11-29T02:00:00Z", now, "en-GB", "UTC")).toBe("tomorrow, 02:00");
+    expect(soonText("2026-11-28T18:40:00Z", now, "en-GB", "Asia/Kolkata")).toBe("tomorrow, 00:10");
+    expect(soonText("2026-12-02T05:40:00Z", now, "en-GB", "UTC")).toMatch(/^Wed.* 2 Dec, 05:40$/);
+  });
+});
+
+describe("chartsOf", () => {
+  it("has the first two charts as they are read", () => {
+    const panel = (id: string, type: string, x: number, y: number, source = "sql") =>
+      ({ id, viz: { type }, source: { type: source }, grid: { x, y, w: 6, h: 6 } }) as unknown as Panel;
+    const panels = [
+      panel("low", "bar", 0, 9),
+      panel("right", "line", 6, 2),
+      panel("number", "number", 0, 0),
+      panel("left", "bar", 0, 2),
+    ];
+    expect(chartsOf(panels).map((p) => p.id)).toEqual(["left", "right"]);
+  });
+});
+
+describe("partWidths", () => {
+  it("fills every row, whatever parts there are", () => {
+    for (const needs of [false, true]) {
+      for (let others = 0; others <= 6; others++) {
+        const widths = partWidths(needs, others);
+        expect(widths).toHaveLength(others + (needs ? 1 : 0));
+        for (const [of, columns] of [
+          ["of12", 12],
+          ["of18", 18],
+        ] as const) {
+          let left: number = columns;
+          for (const w of widths) {
+            expect(w[of], `${needs} ${others} ${of}`).toBeLessThanOrEqual(left);
+            left = left - w[of] || columns;
+          }
+          expect(left, `${needs} ${others} ${of}`).toBe(columns);
+        }
+      }
+    }
   });
 });

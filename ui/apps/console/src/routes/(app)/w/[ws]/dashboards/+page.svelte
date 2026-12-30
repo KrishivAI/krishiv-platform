@@ -21,6 +21,7 @@
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import ListRow from "#lib/ui/ListRow.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
 
   const ws = $derived(page.params.ws ?? "");
@@ -35,7 +36,7 @@
   /** The form is loaded the first time it is asked for, and stays. */
   let asked = $state(false);
   const form = () => import("#lib/dashboards/NewDashboard.svelte");
-  // "+ New" opens the form here. The address then loses the parameter, so a reload does not open it again.
+  // The search's "New dashboard" opens the form here. The address then loses the parameter, so a reload does not open it again.
   $effect(() => {
     if (!canCreate || page.url.searchParams.get("new") !== "dashboard") return;
     creating = asked = true;
@@ -87,18 +88,15 @@
   {/if}
   {#if shown?.length}
     <div class="db-list">
-      <ul class="db-rows" aria-label={m.listLabel()} aria-busy={list.isPlaceholderData}>
+      <ul class="k-list" aria-label={m.listLabel()} aria-busy={list.isPlaceholderData}>
         {#each shown as d (d.id)}
-          <li class="db-row">
-            <Icon name="dash" />
-            <span class="what">
-              <a class="k-row-link" href={resolve("/(app)/w/[ws]/dashboards/[dashboard]", { ws, dashboard: d.id })}>
-                {d.title || d.name}
-              </a>
-              <span class="sub">{m.changed({ time: ago(d.updated_at, locale(), now) })}</span>
-            </span>
-            <span class="end">{isMe(d.created_by, me.data?.id) ? m.you() : d.created_by.name}</span>
-          </li>
+          <ListRow
+            icon="dash"
+            name={d.title || d.name}
+            href={resolve("/(app)/w/[ws]/dashboards/[dashboard]", { ws, dashboard: d.id })}
+            line={m.changed({ time: ago(d.updated_at, locale(), now) })}
+            end={isMe(d.created_by, me.data?.id) ? m.you() : d.created_by.name}
+          />
         {/each}
       </ul>
       {#if !words && list.hasNextPage}

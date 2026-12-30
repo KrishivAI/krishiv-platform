@@ -39,7 +39,8 @@
   const ticks = $derived.by((): { x: number; text: string }[] => {
     if (count === 0) return [];
     if (data.axis === "time") {
-      const times = timeTicks(first, last, room);
+      // No finer than the points: a value per day has days on its axis, however wide it is.
+      const times = timeTicks(first, last, Math.min(room, Math.max(2, count)));
       return times.map((t) => ({ x: xOf(t), text: timeTick(t, times, locale()) }));
     }
     if (data.axis === "number") {

@@ -40,6 +40,7 @@
     flow = false,
     still = false,
     hint,
+    href,
   }: {
     ws: string;
     panel: Panel;
@@ -61,6 +62,8 @@
     still?: boolean;
     /** Said in place of the rows while there is no run to wait for. */
     hint?: string | undefined;
+    /** On another page than its dashboard: where the title leads. What one does with the panel is done there. */
+    href?: string | undefined;
   } = $props();
 
   const id = $derived(run?.statement_id ?? undefined);
@@ -112,11 +115,15 @@
   {@attach placed(panel.grid)}
 >
   <header class="db-panel-head">
-    <h2 id={headId}>{title}</h2>
+    <!-- eslint-disable svelte/no-navigation-without-resolve -- the caller resolves the address -->
+    <h2 id={headId}>
+      {#if href}<a {href}>{title}</a>{:else}{title}{/if}
+    </h2>
+    <!-- eslint-enable svelte/no-navigation-without-resolve -->
     {#if tools}
       {@render tools()}
     {:else if flow}
-      {#if id && hasRows(panel)}
+      {#if id && hasRows(panel) && !href}
         <MoreMenu name={title}>
           {#snippet items(close)}
             {#if chart && rows.data && !failure}

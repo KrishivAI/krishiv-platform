@@ -109,7 +109,7 @@
 {#snippet toList()}<a class="k-btn" href={resolve("/(app)/w/[ws]/dashboards", { ws })}>{m.backToList()}</a>{/snippet}
 
 <svelte:head><title>{d ? title : m.title()} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
-<div class="k-page k-page--full db-page">
+<div class="k-page db-page">
   {#if object.isPending}
     <Loading lines={5} />
   {:else if offer}

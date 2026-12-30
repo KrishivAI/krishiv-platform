@@ -294,7 +294,7 @@ test("after staying with unsaved changes, resting the pointer on a link whose pa
     if (r.resourceType() === "document") documents.push(new URL(r.url()).pathname);
   });
   chunks.failing = true;
-  await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Computes" }).hover();
+  await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Activity" }).hover();
   await expect.poll(() => chunks.refused).toBeGreaterThan(0);
   // A load from the server would start at once: long enough to see one.
   await page.waitForTimeout(500);

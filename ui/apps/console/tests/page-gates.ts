@@ -257,8 +257,8 @@ export function pageGates(pages: GatedPage[]): void {
                 )) {
                   if (!el.checkVisibility({ visibilityProperty: true })) continue; // a closed dialog or drawer
                   // A radio, checkbox or file input inside its label is pressed through the label: that is its target.
-                  // A row's link covers its whole row (`.k-row-link::after`): the row is the target.
-                  const row = el.matches(".k-row-link") ? el.offsetParent : null;
+                  // A row's link covers its whole row (its `::after`): the row is the target.
+                  const row = el.matches(".k-row-link, .k-item--link .name") ? el.offsetParent : null;
                   const box =
                     row ??
                     (el instanceof HTMLInputElement &&
