@@ -15,7 +15,7 @@ use uuid::Uuid;
 use crate::api::PipelinePrincipal;
 
 /// The most characters of a pipeline's name, as for a job's.
-const MAX_NAME_CHARS: usize = 128;
+pub(crate) const MAX_NAME_CHARS: usize = 128;
 
 /// The class of a pipeline that does not exist, or that the caller may not see.
 pub const NOT_FOUND: &str = "KRISHIV_PIPELINE_NOT_FOUND";

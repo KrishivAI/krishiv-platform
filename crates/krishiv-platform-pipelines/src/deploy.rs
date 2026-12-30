@@ -27,6 +27,7 @@ use uuid::Uuid;
 
 use crate::api::DeployPipeline;
 use crate::checks::{bad_field, internal, not_found, sql_error};
+use crate::copies::touch;
 use crate::pipelines::{
     Pipelines, Row, Target, VERSION_SELECT, Which, denied, next_number, not_by_project, version_of,
 };
@@ -799,7 +800,7 @@ pub(crate) async fn go_live(
     .execute(&mut **tx)
     .await
     .map_err(sql_error)?;
-    Ok(())
+    touch(tx, subject.pipeline_id).await
 }
 
 async fn standing_version(tx: &mut TenantTx, id: Uuid) -> Result<Version, ApiError> {

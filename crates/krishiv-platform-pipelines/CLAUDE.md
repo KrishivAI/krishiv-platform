@@ -2,8 +2,8 @@
 
 Layer 3 module crate: pipelines as records of a workspace, their files, versions, storage folders and rights. No edge
 to another layer-3 crate: where a pipeline may keep its state comes through the trait in `seams.rs`, given when
-`platformd` is composed. The tables are the store's migrations `pipelines_core` and
-`pipelines_deploy`.
+`platformd` is composed. The tables are the store's migrations `pipelines_core`,
+`pipelines_deploy` and `pipeline_copies`.
 
 The crate never runs Python and never reads the engine's state. It checks the project file (`spark-pipeline.yml`) for
 its form only; what the SQL and Python files mean is the engine's to say when the pipeline is deployed.
@@ -20,7 +20,10 @@ its form only; what the SQL and Python files mean is the engine's to say when th
 - `src/deploy.rs`: the five steps of a deploy and `:resume-deploy`.
 - `src/settle.rs`: what became of an open deploy, from the engine's live version.
 - `src/sweeper.rs`: ends the deploys whose process is gone.
-- `src/seams.rs`: what the crate asks of other modules: storage, the engine, sources and tables.
+- `src/copies/`: copies of a pipeline. `mod.rs`: the list, and how long a copy lasts; `names.rs`: the names of a copy
+  and its schemas; `record.rs`: the row of a copy, and its schemas on a deletion and a restore; `end.rs`: ends the
+  copies past their date.
+- `src/seams.rs`: what the crate asks of other modules: storage, the engine, sources and tables, the schemas of copies.
 - `src/rewrite/`: the definition of a pipeline's copy, from the registered graph. `mod.rs`: the commands and what each
   dataset reads; `plan.rs`: one flow's plan; `text.rs`: SQL text and the trait of its parser; `names.rs`: what a name
   means; `shape.rs`: the plan's messages field by field, where a field that is not listed is refused; `wire.rs`:
@@ -29,6 +32,7 @@ its form only; what the SQL and Python files mean is the engine's to say when th
 - `src/record.rs`: who did what, for the audit trail.
 - `tests/pipelines.rs`: the API over a real Postgres; `tests/common/mod.rs` is its set-up.
 - `tests/deploy.rs`: deploys and the sweeper, with a fake engine and catalog.
+- `tests/copies.rs`: who sees a copy, how long it lasts and how it ends.
 
 ## Rules
 - A version never changes after it is saved. A file is kept once per workspace, by the SHA-256 of its bytes.
@@ -40,3 +44,7 @@ its form only; what the SQL and Python files mean is the engine's to say when th
 - A deletion takes the deploy lock too, so it is refused while a deploy runs.
 - The engine is asked to deploy only after step 2 is written, and never by the sweeper or by a resume.
 - A deploy whose outcome cannot be proved is `diverged`: a person decides, the platform does not guess.
+- The schemas of a copy go and come back with its pipeline, in the same transaction. Only schemas whose `copy_of` is
+  that copy are ever dropped, and a restore takes back only those that went with it.
+- A copy ends 14 days after its last update, and never later than 90 days after it was made. An update never shortens
+  what a person extended.

@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! What the pipeline routes ask of the installation: the folder a workspace's own pipelines keep their state in, and
-//! the loop that sweeps their deploys.
+//! What the pipeline routes ask of the installation: the folder a workspace's own pipelines keep their state in, the
+//! catalog's trash for the schemas of their copies, and the loop that sweeps their deploys and ends old copies.
 
 use std::sync::Arc;
 use std::time::Duration;
 
+use jiff::Timestamp;
 use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_api::Caller;
+use krishiv_platform_catalog::trash::OPEN_EDITION_PERIOD;
+use krishiv_platform_catalog::{Trash, TrashError};
 use krishiv_platform_pipelines::Pipelines;
-use krishiv_platform_pipelines::seams::{SeamFuture, Storage};
+use krishiv_platform_pipelines::seams::{CopySchemas, SeamFuture, Storage};
 use krishiv_platform_pipelines::storage::StorageUri;
 use krishiv_platform_store::{Store, TenantTx};
 use krishiv_platform_types::log::Cause;
@@ -26,7 +29,7 @@ const SWEEP_EVERY: Duration = Duration::from_mins(1);
 /// How long a deploy may stand still before the sweep takes it up. One that runs holds its lock, whatever its age.
 const DEPLOY_IDLE: Duration = Duration::from_mins(2);
 
-/// Sweeps the pipelines' deploys until `stop`.
+/// Sweeps the pipelines' deploys and ends the copies past their date, until `stop`.
 pub(crate) async fn sweep_deploys(pipelines: Pipelines, stop: impl Future<Output = ()> + Send) {
     tokio::pin!(stop);
     let work = async {
@@ -45,12 +48,31 @@ pub(crate) async fn sweep_deploys(pipelines: Pipelines, stop: impl Future<Output
                 }
                 Err(e) => log_error("pipeline_deploy_sweep_failed", None, &e),
             }
+            end_copies(&pipelines).await;
             tokio::time::sleep(SWEEP_EVERY).await;
         }
     };
     tokio::select! {
         () = &mut stop => {}
         () = work => {}
+    }
+}
+
+/// One look for copies past their date.
+async fn end_copies(pipelines: &Pipelines) {
+    match pipelines.sweep_copies().await {
+        Ok(swept) => {
+            if !swept.ended.is_empty() {
+                log(
+                    "pipeline_copies_ended",
+                    &format!("ended {}", swept.ended.len()),
+                );
+            }
+            for (copy, why) in &swept.skipped {
+                log("pipeline_copy_not_ended", &format!("{copy}: {why}"));
+            }
+        }
+        Err(e) => log_error("pipeline_copy_sweep_failed", None, &e),
     }
 }
 
@@ -61,6 +83,114 @@ pub(crate) fn pipelines(store: &Store, root: Option<&StorageRoot>) -> Pipelines 
         Arc::new(RoleCheck::new(store.clone())),
         Arc::new(ManagedFolders(root.map(|root| root.url().to_owned()))),
     )
+    .with_copies(Arc::new(CatalogCopies(Trash::default())))
+}
+
+/// The schemas of copies, in the catalog and its trash.
+///
+/// Every time is the transaction's own, so the schemas of a copy and its pipeline are deleted at the same moment. That
+/// moment tells the schemas that went with the copy from one a person dropped before.
+struct CatalogCopies(Trash);
+
+impl CopySchemas for CatalogCopies {
+    fn drop<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        copy: Uuid,
+        by: Uuid,
+    ) -> SeamFuture<'a, Vec<String>> {
+        Box::pin(async move {
+            let now = transaction_time(tx).await?;
+            let schemas: Vec<(Uuid, String)> = sqlx::query_as(
+                "SELECT id, name FROM schemas WHERE copy_of = $1 AND deleted_at IS NULL ORDER BY id",
+            )
+            .bind(copy)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(|e| schema_refused(e.into()))?;
+            let mut names = Vec::with_capacity(schemas.len());
+            for (id, name) in schemas {
+                self.0
+                    .drop_schema(&mut *tx, id, true, by, now, OPEN_EDITION_PERIOD)
+                    .await
+                    .map_err(schema_refused)?;
+                names.push(name);
+            }
+            Ok(names)
+        })
+    }
+
+    fn restore<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        copy: Uuid,
+        deleted_us: i64,
+    ) -> SeamFuture<'a, Vec<String>> {
+        Box::pin(async move {
+            let now = transaction_time(tx).await?;
+            let schemas: Vec<(Uuid, String)> = sqlx::query_as(
+                "SELECT id, name FROM schemas WHERE copy_of = $1 AND purge_after > now() \
+                 AND (extract(epoch FROM deleted_at) * 1000000)::bigint = $2 ORDER BY id",
+            )
+            .bind(copy)
+            .bind(deleted_us)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(|e| schema_refused(e.into()))?;
+            let mut names = Vec::with_capacity(schemas.len());
+            for (id, name) in schemas {
+                self.0
+                    .undrop_schema(&mut *tx, id, None, now)
+                    .await
+                    .map_err(schema_refused)?;
+                names.push(name);
+            }
+            Ok(names)
+        })
+    }
+}
+
+/// The time every `now()` of the transaction gives.
+async fn transaction_time(tx: &mut TenantTx) -> Result<Timestamp, ApiError> {
+    let us: i64 = sqlx::query_scalar("SELECT (extract(epoch FROM now()) * 1000000)::bigint")
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(|e| schema_refused(e.into()))?;
+    Timestamp::from_microsecond(us)
+        .map_err(|e| internal(Cause::new("the time of a transaction ").cause(&e.into())))
+}
+
+/// The answer to a copy whose schemas cannot go to the trash or come back.
+fn schema_refused(e: TrashError) -> ApiError {
+    match e {
+        TrashError::NotFound => ApiError::new(
+            ErrorCode::NotReady,
+            "A schema of the copy is no longer where it was. Try again.",
+        ),
+        TrashError::NotEmpty(_) | TrashError::Conflict(_) => ApiError::new(
+            ErrorCode::Conflict,
+            "A schema of the copy cannot come back: its name is taken.",
+        )
+        .with_hint("Rename the schema that has the name, then try again."),
+        TrashError::ParentInTrash(parent) => ApiError::new(
+            ErrorCode::NotReady,
+            format!("The {parent} of the copy's schemas is in the trash."),
+        )
+        .with_hint(format!("Undrop the {parent} first.")),
+        TrashError::OverLimit {
+            parent,
+            what,
+            limit,
+        } => ApiError::new(
+            ErrorCode::QuotaExceeded,
+            format!("With the copy's schemas the {parent} would hold more than {limit} {what}."),
+        ),
+        TrashError::Store(e) => internal(Cause::new("the schemas of a copy ").cause(&e.into())),
+    }
+}
+
+fn internal(cause: Cause) -> ApiError {
+    ApiError::new(ErrorCode::Internal, "Something went wrong on our side.").with_cause(cause)
 }
 
 /// The installation's managed storage, by the address of its root; it ends in `/`.
@@ -87,5 +217,155 @@ impl Storage for ManagedFolders {
         _folder: &'a StorageUri,
     ) -> SeamFuture<'a, bool> {
         Box::pin(async { Ok(false) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error;
+
+    use krishiv_platform_testkit::TestDb;
+
+    use super::*;
+
+    type Fallible<T = ()> = Result<T, Box<dyn Error>>;
+
+    /// A workspace with one catalog.
+    struct Place {
+        db: TestDb,
+        org: Uuid,
+        ws: Uuid,
+        owner: Uuid,
+        catalog: Uuid,
+    }
+
+    impl Place {
+        async fn make() -> Fallible<Self> {
+            let db = TestDb::new().await?;
+            let (org, ws, owner) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+            let mut tx = db.store.organization(org).await?;
+            sqlx::query("INSERT INTO organizations (id, name, name_key) VALUES ($1, 'o', 'o')")
+                .bind(org)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("INSERT INTO endpoint_labels (region, label) VALUES ('local', $1)")
+                .bind(ws.to_string())
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query(
+                "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region) \
+                 VALUES ($1, $2, 'a', 'a', $2::text, 'local')",
+            )
+            .bind(org)
+            .bind(ws)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query(
+                "INSERT INTO principals (org_id, id, kind, name, name_key) VALUES ($1, $2, 'service', 'p', 'p')",
+            )
+            .bind(org)
+            .bind(owner)
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            let mut tx = db.store.workspace(org, ws).await?;
+            let catalog = sqlx::query_scalar(
+                "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
+                 VALUES ($1, $2, gen_random_uuid(), 'main', 'main', 'managed', $3, $3) RETURNING id",
+            )
+            .bind(org)
+            .bind(ws)
+            .bind(owner)
+            .fetch_one(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            Ok(Self {
+                db,
+                org,
+                ws,
+                owner,
+                catalog,
+            })
+        }
+
+        async fn schema(&self, name: &str, copy: Option<Uuid>) -> Fallible {
+            let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+            sqlx::query(
+                "INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, created_by, \
+                                      copy_of) \
+                 VALUES ($1, $2, gen_random_uuid(), $3, $4, $4, $5, $5, $6)",
+            )
+            .bind(self.org)
+            .bind(self.ws)
+            .bind(self.catalog)
+            .bind(name)
+            .bind(self.owner)
+            .bind(copy)
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            Ok(())
+        }
+
+        /// Drops the live schemas of `copy`: their names, sorted, and when.
+        async fn dropped(&self, copy: Uuid) -> Fallible<(Vec<String>, i64)> {
+            let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+            let mut names = CatalogCopies(Trash::default())
+                .drop(&mut tx, copy, self.owner)
+                .await?;
+            let at = transaction_time(&mut tx).await?.as_microsecond();
+            tx.commit().await?;
+            names.sort();
+            Ok((names, at))
+        }
+
+        async fn restored(&self, copy: Uuid, deleted_us: i64) -> Fallible<Vec<String>> {
+            let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+            let mut names = CatalogCopies(Trash::default())
+                .restore(&mut tx, copy, deleted_us)
+                .await?;
+            tx.commit().await?;
+            names.sort();
+            Ok(names)
+        }
+
+        async fn live(&self) -> Fallible<Vec<String>> {
+            let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+            Ok(sqlx::query_scalar(
+                "SELECT name FROM schemas WHERE deleted_at IS NULL ORDER BY name",
+            )
+            .fetch_all(&mut *tx)
+            .await?)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_copy_takes_only_its_own_schemas_and_brings_back_what_went_with_it() -> Fallible {
+        let place = Place::make().await?;
+        let (copy, other) = (Uuid::new_v4(), Uuid::new_v4());
+        place.schema("sales", None).await?;
+        place.schema("sales_lena", Some(other)).await?;
+        place.schema("early", Some(copy)).await?;
+        let (names, earlier) = place.dropped(copy).await?;
+        assert_eq!(names, ["early"]);
+
+        place.schema("raw_ravi", Some(copy)).await?;
+        place.schema("sales_ravi", Some(copy)).await?;
+        let (names, at) = place.dropped(copy).await?;
+        assert_eq!(names, ["raw_ravi", "sales_ravi"]);
+        assert!(earlier < at);
+        assert_eq!(place.live().await?, ["sales", "sales_lena"]);
+
+        assert_eq!(place.restored(other, at).await?, Vec::<String>::new());
+        assert_eq!(
+            place.restored(copy, at).await?,
+            ["raw_ravi", "sales_ravi"],
+            "a schema that was dropped before the copy stays in the trash"
+        );
+        assert_eq!(
+            place.live().await?,
+            ["raw_ravi", "sales", "sales_lena", "sales_ravi"]
+        );
+        Ok(())
     }
 }

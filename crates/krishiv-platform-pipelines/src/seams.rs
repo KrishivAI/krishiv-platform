@@ -335,3 +335,28 @@ pub trait Tables: Send + Sync + 'static {
         member: &'a Member,
     ) -> SeamFuture<'a, Uuid>;
 }
+
+/// The schemas a copy writes to. Each has the copy's id in `schemas.copy_of`, and only those are ever touched: a schema
+/// that merely has the name of one is somebody's own.
+pub trait CopySchemas: Send + Sync + 'static {
+    /// Drops the schemas of `copy` with everything in them, as `by`, at the time of the transaction, and answers their
+    /// names.
+    fn drop<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        copy: Uuid,
+        by: Uuid,
+    ) -> SeamFuture<'a, Vec<String>>;
+
+    /// Brings back the schemas of `copy` that were dropped with it at `deleted_us`, in microseconds, and answers their
+    /// names. One already past its time in the trash stays gone.
+    ///
+    /// # Errors
+    /// A `Conflict` when another schema has the name by now, `NotReady` when its catalog is in the trash.
+    fn restore<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        copy: Uuid,
+        deleted_us: i64,
+    ) -> SeamFuture<'a, Vec<String>>;
+}

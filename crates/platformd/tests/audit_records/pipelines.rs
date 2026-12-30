@@ -9,9 +9,11 @@ use super::{Area, Run, TestResult, leaves_its_records, stale, text, to, with};
 pub(crate) const AREA: Area = Area {
     name: "pipelines",
     operations: &OPERATIONS,
-    // No engine is joined to this installation: the module's `tests/deploy.rs` has the allowed calls.
+    // No engine is joined to this installation: the module's `tests/deploy.rs` has the allowed calls, and its
+    // `tests/copies.rs` those on a copy.
     without_allowed: &[
         "deploy_pipeline",
+        "extend_pipeline_copy",
         "resume_pipeline_deploy",
         "validate_pipeline",
     ],
@@ -25,10 +27,11 @@ fn each_operation_leaves_its_records() -> TestResult {
 }
 
 /// The served operations of the area that record and need a caller, by name.
-const OPERATIONS: [&str; 7] = [
+const OPERATIONS: [&str; 8] = [
     "create_pipeline",
     "delete_pipeline",
     "deploy_pipeline",
+    "extend_pipeline_copy",
     "resume_pipeline_deploy",
     "undelete_pipeline",
     "update_pipeline",
@@ -56,6 +59,7 @@ async fn walk(run: &mut Run<'_>) -> TestResult {
         .await?;
     run.fails_with(409, "resume_pipeline_deploy", to(&id))
         .await?;
+    run.fails_with(409, "extend_pipeline_copy", to(&id)).await?;
     run.fails("delete_pipeline", stale(&id, Value::Null))
         .await?;
     run.made("delete_pipeline", to(&id)).await?;

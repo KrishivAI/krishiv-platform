@@ -8,6 +8,7 @@
 
 pub mod api;
 mod checks;
+mod copies;
 mod deploy;
 pub mod pipelines;
 mod plan;
@@ -23,6 +24,7 @@ mod sweeper;
 use krishiv_platform_store::owned::OwnedKind;
 
 pub use checks::NOT_FOUND;
+pub use copies::{COPY_OF_COPY, Ended, MAX_COPIES, NOT_DEPLOYED};
 pub use deploy::{DEPLOY_RUNNING, DEPLOY_UNAVAILABLE, NO_OPEN_DEPLOY, VERSION_DIVERGED};
 pub use pipelines::Pipelines;
 pub use plan::{

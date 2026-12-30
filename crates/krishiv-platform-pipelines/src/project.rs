@@ -253,6 +253,37 @@ pub fn with_storage(files: &mut Files, storage: &StorageUri) -> Result<(), ApiEr
     }
 }
 
+/// Puts `storage` in the place of the folder that the project file names, for files that another pipeline has.
+///
+/// # Errors
+/// The project file has the key in a form that cannot be replaced, or is not valid.
+pub(crate) fn move_storage(files: &mut Files, storage: &StorageUri) -> Result<(), ApiError> {
+    if let Some(text) = files.get_mut(PROJECT_FILE) {
+        let mut kept = String::with_capacity(text.len());
+        let mut inside = false;
+        for line in text.split_inclusive('\n') {
+            // The value of a key at the start of a line goes on in the lines below that start with a space.
+            inside = match line.chars().next() {
+                Some(' ' | '\t' | '\n' | '\r') => inside,
+                _ => is_storage_key(line),
+            };
+            if !inside {
+                kept.push_str(line);
+            }
+        }
+        *text = kept;
+    }
+    with_storage(files, storage)
+}
+
+/// Whether `line` starts with the key `storage`, plain or in quotes.
+fn is_storage_key(line: &str) -> bool {
+    ["storage", "\"storage\"", "'storage'"]
+        .iter()
+        .filter_map(|key| line.strip_prefix(key))
+        .any(|rest| rest.trim_start().starts_with(':'))
+}
+
 /// One problem of a project.
 pub(crate) fn wrong(field: &str, problem: &str) -> ApiError {
     invalid(
@@ -329,6 +360,30 @@ mod tests {
             assert!(files[PROJECT_FILE].starts_with(text));
         }
         assert!(with_storage(&mut project("{name: a}"), &storage()).is_err());
+    }
+
+    #[test]
+    fn the_storage_of_another_pipeline_is_replaced() {
+        for text in [
+            "name: a\nstorage: s3://b/old\ncatalog: main\n",
+            "name: a\n\"storage\" : 's3://b/old'\ncatalog: main",
+            "storage: >-\n  s3://b/old\n\nname: a\ncatalog: main\n",
+            "name: a\ncatalog: main\n",
+        ] {
+            let mut files = project(text);
+            move_storage(&mut files, &storage()).unwrap();
+            assert_eq!(checked_project(&files).unwrap(), Some(storage()), "{text}");
+            let now = &files[PROJECT_FILE];
+            assert!(!now.contains("old"), "{now}");
+            assert!(
+                now.contains("name: a\n") && now.contains("catalog: main"),
+                "{now}"
+            );
+        }
+        // One line for all keys: refused, and never two folders.
+        assert!(
+            move_storage(&mut project("{name: a, storage: s3://b/old}\n"), &storage()).is_err()
+        );
     }
 
     #[test]

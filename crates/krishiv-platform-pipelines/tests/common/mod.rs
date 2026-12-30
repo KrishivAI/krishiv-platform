@@ -3,7 +3,7 @@
 //! A workspace with the pipelines routes over it, and people who call them.
 
 use std::error::Error;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
@@ -12,7 +12,9 @@ use krishiv_platform_api::access::{AccessCheck, CheckFuture, HoldsCheck, HoldsFu
 use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
-use krishiv_platform_pipelines::seams::{Engine, SeamFuture, Sources, Storage, Tables};
+use krishiv_platform_pipelines::seams::{
+    CopySchemas, Engine, SeamFuture, Sources, Storage, Tables,
+};
 use krishiv_platform_pipelines::storage::StorageUri;
 use krishiv_platform_pipelines::{Pipelines, entries, mount};
 use krishiv_platform_store::TenantTx;
@@ -83,6 +85,44 @@ impl Storage for Folders {
         folder: &'a StorageUri,
     ) -> SeamFuture<'a, bool> {
         Box::pin(async move { Ok(folder.as_str().starts_with("s3://team/")) })
+    }
+}
+
+/// The schemas of copies: each has one, `scratch`, and every call is kept.
+#[derive(Debug, Default)]
+pub(crate) struct Scratch(Mutex<Vec<(&'static str, Uuid)>>);
+
+impl Scratch {
+    fn note(&self, what: &'static str, copy: Uuid) -> Vec<String> {
+        if let Ok(mut calls) = self.0.lock() {
+            calls.push((what, copy));
+        }
+        vec!["main.scratch".to_owned()]
+    }
+
+    /// What was asked so far.
+    pub(crate) fn calls(&self) -> Vec<(&'static str, Uuid)> {
+        self.0.lock().map(|calls| calls.clone()).unwrap_or_default()
+    }
+}
+
+impl CopySchemas for Scratch {
+    fn drop<'a>(
+        &'a self,
+        _tx: &'a mut TenantTx,
+        copy: Uuid,
+        _by: Uuid,
+    ) -> SeamFuture<'a, Vec<String>> {
+        Box::pin(async move { Ok(self.note("drop", copy)) })
+    }
+
+    fn restore<'a>(
+        &'a self,
+        _tx: &'a mut TenantTx,
+        copy: Uuid,
+        _deleted_us: i64,
+    ) -> SeamFuture<'a, Vec<String>> {
+        Box::pin(async move { Ok(self.note("restore", copy)) })
     }
 }
 
@@ -188,6 +228,7 @@ pub(crate) struct Setup {
     pub(crate) most_stored: Option<i64>,
     pub(crate) keys: Option<Idempotency>,
     pub(crate) deploys: Option<Deploys>,
+    pub(crate) copies: Option<Arc<Scratch>>,
 }
 
 impl Default for Setup {
@@ -198,6 +239,7 @@ impl Default for Setup {
             most_stored: None,
             keys: None,
             deploys: None,
+            copies: None,
         }
     }
 }
@@ -216,6 +258,9 @@ pub(crate) fn pipelines(db: &TestDb, setup: &Setup) -> Pipelines {
     }
     if let Some((engine, sources, tables)) = &setup.deploys {
         pipelines = pipelines.with_deploy(engine.clone(), sources.clone(), tables.clone());
+    }
+    if let Some(copies) = &setup.copies {
+        pipelines = pipelines.with_copies(copies.clone());
     }
     pipelines
 }

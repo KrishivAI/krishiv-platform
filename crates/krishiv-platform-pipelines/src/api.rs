@@ -90,8 +90,47 @@ pub struct Pipeline {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub deleted_at: Option<String>,
+    /// What it is a copy of: only on a copy.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub copy: Option<PipelineCopy>,
     /// The version of this record, for `If-Match`. It is not the version of the files.
     pub version: u64,
+}
+
+/// What makes a pipeline a copy of another.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct PipelineCopy {
+    /// The pipeline it was made from, `pl_…`.
+    pub of: String,
+    /// `per_user` for a person's own copy, `per_pr` for the copy of a pull request.
+    pub kind: String,
+    /// The number of the pull request: only on a `per_pr` copy.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub pr: Option<u32>,
+    /// How much of the production data it reads: absent when it reads all of it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub sampled: Option<PipelineSample>,
+    /// When it was last deployed or changed, RFC 3339 in UTC.
+    pub last_update_at: String,
+    /// When it is deleted with its schemas, RFC 3339 in UTC.
+    pub expires_at: String,
+}
+
+/// The part of the production data that a copy reads.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PipelineSample {
+    /// The share of the rows of each input, in percent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false, value_type = Option<f64>)]
+    pub percent: Option<serde_json::Number>,
+    /// Only the rows from this time on, RFC 3339.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub since: Option<String>,
 }
 
 /// One version of a pipeline's files. It never changes once saved.

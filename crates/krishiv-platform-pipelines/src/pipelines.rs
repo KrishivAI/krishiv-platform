@@ -39,13 +39,14 @@ use crate::checks::{
     NOT_FOUND, after_of, bad_field, internal, name_key, not_found, object_body, path_key,
     principal, principal_uuid, sql_error,
 };
+use crate::copies::{CopyRow, touch};
 use crate::deploy::Deploys;
 use crate::project::{
     Files, LIMIT_EXCEEDED, checked_files, checked_project, starter, with_storage, wrong,
 };
 use crate::record::By;
 use crate::routes::{CREATE, DELETE, PATCH, UNDELETE};
-use crate::seams::Storage;
+use crate::seams::{CopySchemas, Storage};
 use crate::storage::StorageUri;
 
 /// The class of a name that another pipeline of the workspace has.
@@ -62,11 +63,14 @@ pub const MAX_PIPELINES: i64 = 500;
 pub const MAX_STORED_BYTES: i64 = 512 * 1024 * 1024;
 const MAX_DESCRIPTION: usize = 1_024;
 
-const ROW_SELECT: &str = "SELECT p.id, p.name, p.description, p.managed_by, p.storage_uri, p.owner_principal, \
+pub(crate) const ROW_SELECT: &str = "SELECT p.id, p.name, p.description, p.managed_by, p.storage_uri, p.owner_principal, \
      o.kind AS owner_kind, o.name AS owner_name, p.current_version_id, v.number, p.version, \
      (extract(epoch FROM p.created_at) * 1000000)::bigint AS created_us, \
      (extract(epoch FROM p.updated_at) * 1000000)::bigint AS updated_us, \
-     (extract(epoch FROM p.deleted_at) * 1000000)::bigint AS deleted_us \
+     (extract(epoch FROM p.deleted_at) * 1000000)::bigint AS deleted_us, \
+     p.copy_of, p.copy_kind, p.pr_ref, p.base_version, p.sampled, \
+     (extract(epoch FROM p.last_update_at) * 1000000)::bigint AS last_update_us, \
+     (extract(epoch FROM p.expires_at) * 1000000)::bigint AS expires_us \
      FROM pipelines p \
      JOIN pipeline_versions v ON v.org_id = p.org_id AND v.workspace_id = p.workspace_id AND v.id = p.current_version_id \
      LEFT JOIN principals o ON o.org_id = p.org_id AND o.id = p.owner_principal";
@@ -104,8 +108,8 @@ pub(crate) struct ListQuery {
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PageQuery {
-    page_size: Option<u32>,
-    page_token: Option<PageToken>,
+    pub(crate) page_size: Option<u32>,
+    pub(crate) page_token: Option<PageToken>,
 }
 
 /// One pipeline as the database has it.
@@ -124,10 +128,11 @@ pub(crate) struct Row {
     pub(crate) created_us: i64,
     pub(crate) updated_us: i64,
     pub(crate) deleted_us: Option<i64>,
+    pub(crate) copy: Option<CopyRow>,
 }
 
 impl Row {
-    fn of(row: &PgRow) -> Result<Self, sqlx::Error> {
+    pub(crate) fn of(row: &PgRow) -> Result<Self, sqlx::Error> {
         Ok(Self {
             id: row.try_get("id")?,
             name: row.try_get("name")?,
@@ -143,10 +148,11 @@ impl Row {
             created_us: row.try_get("created_us")?,
             updated_us: row.try_get("updated_us")?,
             deleted_us: row.try_get("deleted_us")?,
+            copy: CopyRow::of(row)?,
         })
     }
 
-    fn answer(self) -> Result<Pipeline, ApiError> {
+    pub(crate) fn answer(self) -> Result<Pipeline, ApiError> {
         let owner = principal(self.owner, self.owner_kind.as_deref(), self.owner_name);
         Ok(Pipeline {
             id: PipelineId::from_uuid(self.id).to_string(),
@@ -160,6 +166,7 @@ impl Row {
             created_at: time_text(self.created_us)?,
             updated_at: time_text(self.updated_us)?,
             deleted_at: self.deleted_us.map(time_text).transpose()?,
+            copy: self.copy.map(CopyRow::answer).transpose()?,
             version: record_version(self.version)?,
         })
     }
@@ -211,10 +218,12 @@ impl Target {
 pub struct Pipelines {
     pub(crate) store: Store,
     holds: Arc<dyn HoldsCheck>,
-    storage: Arc<dyn Storage>,
+    pub(crate) storage: Arc<dyn Storage>,
     most_stored: i64,
     /// Absent where no engine can be asked: a deploy is then refused.
     pub(crate) deploys: Option<Deploys>,
+    /// Absent where no catalog can be asked: a copy can then not be deleted or brought back.
+    pub(crate) copy_schemas: Option<Arc<dyn CopySchemas>>,
 }
 
 impl fmt::Debug for Pipelines {
@@ -233,7 +242,15 @@ impl Pipelines {
             storage,
             most_stored: MAX_STORED_BYTES,
             deploys: None,
+            copy_schemas: None,
         }
+    }
+
+    /// The same with `schemas` to drop and bring back the schemas of copies.
+    #[must_use]
+    pub fn with_copies(mut self, schemas: Arc<dyn CopySchemas>) -> Self {
+        self.copy_schemas = Some(schemas);
+        self
     }
 
     /// The same with at most `bytes` of files in a workspace, in place of [`MAX_STORED_BYTES`].
@@ -414,7 +431,7 @@ impl Pipelines {
     /// Makes `folder` the pipeline's, unless it is, holds or lies in the folder of another of the organization. The
     /// refusal names that pipeline to its owner and, with `reads_all`, to a caller who may read every pipeline of the
     /// workspace.
-    async fn claim(
+    pub(crate) async fn claim(
         &self,
         tx: &mut TenantTx,
         caller: &Caller,
@@ -464,7 +481,7 @@ impl Pipelines {
     }
 
     /// Saves `files` as the version `number` of `pipeline`, under the workspace's lock.
-    async fn save(
+    pub(crate) async fn save(
         &self,
         tx: &mut TenantTx,
         caller: &Caller,
@@ -717,6 +734,7 @@ impl Pipelines {
         .execute(&mut **tx)
         .await
         .map_err(|e| taken(e, name.unwrap_or(&row.name)))?;
+        touch(tx, row.id).await?;
         let (old_number, new_number) = (row.number.to_string(), current.1.to_string());
         let mut changes = Vec::new();
         let mut change = |field, before, after| {
@@ -804,7 +822,14 @@ impl Pipelines {
         .execute(&mut **tx)
         .await
         .map_err(sql_error)?;
-        by.pipeline(tx, &DELETE, (row.id, &row.name), &[], &[])
+        if row.copy.is_none() {
+            return by
+                .pipeline(tx, &DELETE, (row.id, &row.name), &[], &[])
+                .await;
+        }
+        let schemas = self.drop_schemas(tx, row.id, caller.principal_id).await?;
+        let details = [("schemas", schemas.as_str())];
+        by.pipeline(tx, &DELETE, (row.id, &row.name), &[], &details)
             .await
     }
 
@@ -846,10 +871,13 @@ impl Pipelines {
         if !self.may(caller, "manage", ws, row.owner).await? {
             return Err(denied("Restoring this pipeline needs MANAGE on it."));
         }
-        if row.deleted_us.is_some() {
+        if let Some(deleted_us) = row.deleted_us {
             not_by_project(&row)?;
             lock(tx, "pipelines.workspace", ws).await?;
             room_for_one(tx).await?;
+            if row.copy.is_some() {
+                self.copy_returns(tx, &row, deleted_us).await?;
+            }
             sqlx::query(
                 "UPDATE pipelines SET deleted_at = NULL, deleted_by = NULL, version = version + 1, updated_at = now() \
                  WHERE id = $1",
@@ -1035,7 +1063,7 @@ pub(crate) async fn by_id(tx: &mut TenantTx, id: Uuid) -> Result<Row, ApiError> 
 }
 
 /// Waits for the lock `what` of `id` until the transaction ends.
-async fn lock(tx: &mut TenantTx, what: &str, id: Uuid) -> Result<(), ApiError> {
+pub(crate) async fn lock(tx: &mut TenantTx, what: &str, id: Uuid) -> Result<(), ApiError> {
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1 || ':' || $2::text, 0))")
         .bind(what)
         .bind(id)
@@ -1045,7 +1073,7 @@ async fn lock(tx: &mut TenantTx, what: &str, id: Uuid) -> Result<(), ApiError> {
     Ok(())
 }
 
-async fn room_for_one(tx: &mut TenantTx) -> Result<(), ApiError> {
+pub(crate) async fn room_for_one(tx: &mut TenantTx) -> Result<(), ApiError> {
     let live: i64 = sqlx::query_scalar("SELECT count(*) FROM pipelines WHERE deleted_at IS NULL")
         .fetch_one(&mut **tx)
         .await
@@ -1188,13 +1216,13 @@ async fn off_thread<T: Send + 'static>(
 }
 
 /// Files with the list that a version keeps of them, in the same order.
-struct Hashed {
+pub(crate) struct Hashed {
     files: Files,
     kept: Vec<Kept>,
 }
 
 impl Hashed {
-    async fn of(files: Files) -> Result<Self, ApiError> {
+    pub(crate) async fn of(files: Files) -> Result<Self, ApiError> {
         off_thread(move || {
             let kept = kept(&files);
             Ok(Self { files, kept })
@@ -1239,12 +1267,12 @@ pub(crate) fn number_of(number: i32) -> Result<u32, ApiError> {
     u32::try_from(number).map_err(|_| internal("a stored number is out of range"))
 }
 
-fn record_version(version: i64) -> Result<u64, ApiError> {
+pub(crate) fn record_version(version: i64) -> Result<u64, ApiError> {
     u64::try_from(version).map_err(|_| internal("a stored number is out of range"))
 }
 
 /// The answer of a `POST`, kept for a retry under its key.
-fn stored(
+pub(crate) fn stored(
     status: StatusCode,
     pipeline: &Pipeline,
     ws: Uuid,
@@ -1291,7 +1319,7 @@ fn claimed(name: Option<&str>, deleted: bool) -> ApiError {
 }
 
 /// The error of a write that found `name` taken, or the database's own.
-fn taken(error: sqlx::Error, name: &str) -> ApiError {
+pub(crate) fn taken(error: sqlx::Error, name: &str) -> ApiError {
     if error
         .as_database_error()
         .is_some_and(|d| d.constraint() == Some("pipelines_live_name"))
