@@ -471,3 +471,87 @@ async fn until(it: &Running, asked: &str) -> Fallible {
     }
     Err(format!("never {asked}: {:?}", it.asked().await?).into())
 }
+
+/// A continuous pipeline whose `orders` has two checks, after a run that committed it and ended.
+async fn ended_with_checks(reader: &Reader) -> Fallible<(Running, PipelineLease)> {
+    let it = checked(reader).await?;
+    it.sql("UPDATE pipelines SET mode = 'continuous'").await?;
+    let lease = claim(&it).await?;
+    at_work(&it, &lease).await?;
+    ends(&it, &lease, "SUCCEEDED").await?;
+    assert_eq!(measured(&it).await?, ["pending"]);
+    assert!(reader.script().asked.is_empty());
+    Ok((it, lease))
+}
+
+/// How far the checks of the first run are, and then what is stored of each.
+async fn measured(it: &Running) -> Fallible<Vec<String>> {
+    let mut all = it
+        .texts("SELECT checks_state FROM updates WHERE checks_state IS NOT NULL ORDER BY queued_at LIMIT 1")
+        .await?;
+    all.extend(
+        it.texts(
+            "SELECT concat_ws(' ', check_name, passed, failed, reason) FROM check_results ORDER BY check_name",
+        )
+        .await?,
+    );
+    Ok(all)
+}
+
+#[tokio::test]
+async fn the_checks_of_a_run_that_ended_are_measured_before_the_next_one_begins() -> Fallible {
+    let reader = Reader::answering(&[Ok(vec![5, 0, 2])]);
+    let (it, lease) = ended_with_checks(&reader).await?;
+    // The wait before the restart is over, and the checks still come first.
+    it.sql("UPDATE updates SET ended_at = ended_at - interval '10 seconds'")
+        .await?;
+    assert_eq!(step(&it, &lease).await?, Carried::Working);
+    let counts = ["done", "known 3 2", "positive 5 0"];
+    assert_eq!(measured(&it).await?, counts);
+    assert_eq!(runs(&it).await?, ["manual failed"]);
+
+    at_work(&it, &lease).await?;
+    assert_eq!(runs(&it).await?, ["manual failed", "restart running"]);
+    assert_eq!(measured(&it).await?, counts);
+    assert_eq!(reader.script().asked.len(), 1, "counted once");
+    Ok(())
+}
+
+#[tokio::test]
+async fn checks_that_cannot_be_measured_do_not_hold_the_next_run_back_for_long() -> Fallible {
+    let reader = Reader::answering(&[Ok(vec![5, 0, 0])]);
+    let (it, lease) = ended_with_checks(&reader).await?;
+    it.sql("UPDATE updates SET ended_at = ended_at - interval '3 minutes'")
+        .await?;
+    step(&it, &lease).await?;
+    let late = ["done", "known timeout", "positive timeout"];
+    assert_eq!(measured(&it).await?, late);
+    assert!(reader.script().asked.is_empty());
+    step(&it, &lease).await?;
+    assert_eq!(runs(&it).await?, ["manual failed", "restart queued"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_new_supervisor_measures_the_checks_of_a_pipeline_that_is_not_to_run_any_more() -> Fallible
+{
+    let reader = Reader::answering(&[Ok(vec![5, 0, 0])]);
+    let (it, _gone) = ended_with_checks(&reader).await?;
+    // Longer ago than a restart would wait for: nothing waits here.
+    it.sql("UPDATE updates SET ended_at = ended_at - interval '3 minutes'")
+        .await?;
+    it.sql("UPDATE pipelines SET engine_state = 'paused'")
+        .await?;
+    expire(&it).await?;
+    let mut next = Supervisor::new(it.pipelines.clone());
+    next.pass().await.map_err(|e| e.message().to_owned())?;
+    let counts = ["done", "known 5 0", "positive 5 0"];
+    for _ in 0..100 {
+        if measured(&it).await? == counts {
+            assert_eq!(runs(&it).await?, ["manual failed"]);
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    Err(format!("not measured: {:?}", measured(&it).await?).into())
+}
