@@ -91,7 +91,7 @@
   }
   h2 {
     margin: 0;
-    font-size: var(--t-section);
+    font: var(--t-section);
   }
   .u-note {
     margin: 0;

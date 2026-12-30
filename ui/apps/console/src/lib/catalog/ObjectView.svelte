@@ -560,6 +560,9 @@
     margin: 0;
     overflow-wrap: anywhere;
   }
+  .o-comment-text.o-about {
+    margin-bottom: var(--space-4);
+  }
   .o-comment {
     display: grid;
     gap: var(--space-2);

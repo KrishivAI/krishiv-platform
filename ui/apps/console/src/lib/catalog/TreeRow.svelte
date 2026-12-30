@@ -73,7 +73,7 @@
   role="treeitem"
   aria-level={level}
   aria-expanded={children === undefined ? undefined : open}
-  aria-selected={href === undefined ? tree.active === key : here}
+  aria-selected={href === undefined ? tree.chosen === key : here}
   tabindex={tree.active === key ? 0 : -1}
   data-key={key}
   data-insert={insert}
@@ -84,7 +84,7 @@
   <div
     class="k-tree-item"
     onclick={(e) => {
-      tree.active = key;
+      tree.active = tree.chosen = key;
       if (children !== undefined && !(e.target as Element).closest("a")) tree.toggle(key);
     }}
     ondblclick={href === undefined ? () => onInsert?.(insert) : undefined}
@@ -102,7 +102,7 @@
     {#if note}<span class="note" title={noteTitle}>{note}</span>{/if}
     {#if type}<span class="ty">{type}</span>{/if}
     {#if kind}<span class="ty ty--word">{kind}</span>{/if}
-    {#if href === undefined && tree.active === key}
+    {#if href === undefined && tree.chosen === key}
       <!-- For a pointer: the keyboard inserts with Enter on the row, so Tab does not stop here. -->
       <button
         type="button"

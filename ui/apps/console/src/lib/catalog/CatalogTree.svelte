@@ -125,7 +125,7 @@
       // eslint-disable-next-line svelte/no-navigation-without-resolve -- addressOf writes a resolved address
       else await goto(li.dataset.href, { reset: false });
     }
-    tree.active = key;
+    tree.active = tree.chosen = key;
     await tick();
     rowOf(key)?.focus();
   }

@@ -108,7 +108,7 @@
 
   // Without a style of its own CodeMirror falls back to colours chosen for a white page.
   const highlight = HighlightStyle.define([
-    { tag: tags.keyword, color: "var(--syn-kw)", fontWeight: "600" },
+    { tag: tags.keyword, color: "var(--syn-kw)" },
     { tag: [tags.string, tags.special(tags.string)], color: "var(--syn-str)" },
     { tag: [tags.number, tags.bool, tags.null], color: "var(--syn-num)" },
     { tag: [tags.function(tags.variableName), tags.standard(tags.name)], color: "var(--syn-fn)" },

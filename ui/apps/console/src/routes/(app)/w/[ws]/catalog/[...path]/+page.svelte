@@ -346,10 +346,17 @@
   .o-bar {
     display: none;
   }
+  /* The actions stand beside the name, not beside the line under it. */
+  .o-plain :global(.k-page-head) {
+    align-items: flex-start;
+  }
   @media (max-width: 767px) {
+    /* The last lines are not behind the bar. */
+    .o-plain:has(.o-bar) {
+      padding-bottom: 92px;
+    }
     .o-plain :global(.k-page-head) {
       flex-wrap: nowrap;
-      align-items: flex-start;
     }
     .o-plain :global(.k-page-title) {
       flex: 1;
@@ -361,14 +368,19 @@
       display: none;
     }
     .o-bar {
-      position: sticky;
-      bottom: var(--bar-b);
-      z-index: 1;
+      position: fixed;
+      inset: auto 0 var(--bar-b);
+      z-index: var(--z-sticky);
       display: grid;
-      margin: var(--space-6) calc(-1 * var(--space-4)) 0;
       padding: var(--space-3) var(--space-4);
       border-top: 1px solid var(--border);
       background: var(--bg);
+    }
+  }
+  /* All five tabs in one row, none cut. */
+  @media (max-width: 479px) {
+    .o-plain :global(.k-tabs .k-tab) {
+      padding: 0 7px;
     }
   }
 </style>

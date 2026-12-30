@@ -367,9 +367,14 @@
   .l-view {
     gap: var(--space-4);
   }
+  .l-view > section {
+    display: grid;
+    gap: var(--space-3);
+    min-width: 0;
+  }
   .l-view h2 {
     margin: 0;
-    font-size: var(--t-section);
+    font: var(--t-section);
   }
   summary {
     display: flex;
