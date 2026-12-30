@@ -1,5 +1,5 @@
 ---
-description: "The TypeScript SDK of Krishiv Platform: build it from a checkout, sign in with a token, start a compute, and handle errors, paging and long work."
+description: "The TypeScript SDK of Krishiv Data Platform: build it from a checkout, sign in with a token, start a compute, and handle errors, paging and long work."
 ---
 
 # TypeScript SDK
@@ -144,6 +144,7 @@ your own key and send the same request with the same key again: the server runs 
 
 ```typescript
 const key = crypto.randomUUID();
+// Needs an install with the enterprise features: without them a second workspace answers 409.
 await client.POST("/api/v1/org/workspaces", {
   params: { header: { "Idempotency-Key": key } },
   body: { name: "reports" },

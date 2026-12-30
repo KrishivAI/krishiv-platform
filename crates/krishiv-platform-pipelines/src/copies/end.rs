@@ -59,7 +59,7 @@ impl Pipelines {
 
     /// Ends one copy, unless a deploy of it runs.
     async fn end_copy(&self, org: Uuid, ws: Uuid, id: Uuid) -> Result<bool, ApiError> {
-        let Some(mut lock) = self.deploy_lock(id).await? else {
+        let Some(lock) = self.deploy_lock(id).await? else {
             return Ok(false);
         };
         let done = self.end_locked(org, ws, id).await;

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
+import type { QueryClient } from "@tanstack/svelte-query";
 import { describe, expect, it } from "vitest";
 import { TABLE_LOADS_SERVED } from "#lib/catalog/served.ts";
 import { readdirSync } from "node:fs";
@@ -15,13 +16,13 @@ import {
   WORKSPACE_PAGES,
   workspaceBase,
 } from "./menu";
-import { NEW_MENU, newEntries, newPath, takenBy } from "./new";
+import { NEW_MENU, newEntries, newPath, originOf, takenBy } from "./new";
 import { ORG_MENU, orgLabel } from "./admin";
 
 describe("the workspace menu", () => {
   it("shows only what the capability report names, in menu order (X8)", () => {
-    const ids = shownMenu(["audit", "home", "sql", "unknown-entry"]).map((e) => e.id);
-    expect(ids).toEqual(["home", "sql", "audit"]);
+    const ids = shownMenu(["audit", "home", "sql", "unknown-entry"], false).map((e) => e.id);
+    expect(ids).toEqual(["home", "sql", "admin"]);
   });
   it("shows nothing before the report arrives", () => {
     expect(shownMenu([])).toEqual([]);
@@ -33,7 +34,23 @@ describe("the workspace menu", () => {
     expect(activity(["monitoring", "alerts"])?.path).toBe("/alerts");
     expect(activity(["monitoring", "alerts"])?.pages?.map((p) => p.id)).toEqual(["alerts", "monitoring"]);
     expect(activity(["home"])).toBeUndefined();
-    expect(shownMenu(["approvals"]).map((e) => [e.id, e.path])).toEqual([["access", "/approvals"]]);
+    expect(shownMenu(["approvals"], false).map((e) => [e.id, e.path])).toEqual([["requests", "/approvals"]]);
+  });
+  it("gives everybody the requests outside Admin, once they are served", () => {
+    const find = (ids: string[], id: string, served = true) => shownMenu(ids, served).find((e) => e.id === id);
+    expect(find(["home"], "requests")?.path).toBe("/access?tab=requests");
+    expect(find(["home", "approvals"], "requests")?.pages?.map((p) => p.id)).toEqual(["requests", "approvals"]);
+    expect(find(["home", "access"], "admin")?.pages?.map((p) => p.id)).toEqual(["access"]);
+    expect(find(["home", "access"], "requests")?.path).toBe("/access?tab=requests");
+    expect(find(["home"], "requests", false)).toBeUndefined();
+    expect(find([], "requests")).toBeUndefined();
+    expect(currentEntry("/w/acme/access", workspaceBase("acme"), shownMenu(["home"], true))).toBe("requests");
+  });
+  it("shows Admin to the people who have one of its pages, and to nobody else", () => {
+    const admin = (ids: string[], org = false) => shownMenu(ids, false, org).find((e) => e.id === "admin");
+    for (const id of ["access", "usage", "audit", "settings"]) expect(admin(["home", id])?.path, id).toBe(`/${id}`);
+    expect(admin(["home", "sql", "approvals", "computes"])).toBeUndefined();
+    expect(admin(["home"], true)?.root).toBe("/org");
   });
   it("marks the entry a path is under", () => {
     const base = workspaceBase("acme");
@@ -42,7 +59,13 @@ describe("the workspace menu", () => {
     expect(currentEntry("/w/acme/sql/f1", base, WORKSPACE_MENU)).toBe("sql");
     for (const page of ["queries/q1", "alerts/new", "monitoring"])
       expect(currentEntry(`/w/acme/${page}`, base, WORKSPACE_MENU), page).toBe("activity");
-    expect(currentEntry("/w/acme/approvals/p1", base, WORKSPACE_MENU)).toBe("access");
+    expect(currentEntry("/w/acme/approvals/p1", base, WORKSPACE_MENU)).toBe("requests");
+    for (const page of ["access", "usage/budgets", "audit", "settings/tags"])
+      expect(currentEntry(`/w/acme/${page}`, base, WORKSPACE_MENU), page).toBe("admin");
+    const at = (search: string, entries = WORKSPACE_MENU) => currentEntry("/w/acme/access", base, entries, search);
+    expect(at("?tab=requests")).toBe("requests");
+    expect(at("?tab=people")).toBe("admin");
+    expect(at("", shownMenu(["home"], true))).toBe("requests");
     expect(currentEntry("/w/acme/projects", base, WORKSPACE_MENU)).toBe("jobs");
     expect(currentEntry("/w/acme/sqlx", base, WORKSPACE_MENU)).toBeUndefined();
     expect(currentEntry("/w/other/sql", base, WORKSPACE_MENU)).toBeUndefined();
@@ -68,17 +91,17 @@ describe("entries without a page in this build", () => {
       "catalog",
       "sql",
       "dashboards",
+      "files",
       "activity",
       "computes",
-      "access",
-      "usage",
-      "audit",
-      "settings",
+      "requests",
+      "admin",
     ]);
     const created = newEntries(newKinds([...NEW_MENU.map((e) => e.create), "unknown"])).map((e) => e.path);
     expect(created.filter((p) => p !== "/catalog/__new-table")).toEqual([
       "/sql",
       "/dashboards?new=dashboard",
+      "/catalog?new=catalog",
       "/catalog/__connect",
       "/alerts/new",
       "/computes/new",
@@ -88,11 +111,12 @@ describe("entries without a page in this build", () => {
   });
 
   // The entries that stay hidden although their pages are here. Jobs: the pinned engine cannot run a job's SQL task;
-  // row CN-E1, which moves the pin, removes it. Files: no server route makes a volume yet, so the page would be empty.
-  const HIDDEN_UNTIL_SERVED = ["jobs", "files"];
+  // row CN-E1, which moves the pin, removes it. Pipelines: the same engine cannot check or deploy one.
+  const HIDDEN_UNTIL_SERVED = ["jobs", "pipelines"];
 
   it("are exactly the ones whose route is missing, and those the server cannot fill yet", () => {
-    for (const e of flatPages(WORKSPACE_MENU)) {
+    // Requests are a tab of the Access page, not a page of their own.
+    for (const e of flatPages(WORKSPACE_MENU).filter((e) => e.id !== "requests")) {
       const page = e.path === "" || pages.has(e.path.slice(1));
       expect(WORKSPACE_PAGES.has(e.id), e.id).toBe(page && !HIDDEN_UNTIL_SERVED.includes(e.id));
     }
@@ -112,6 +136,24 @@ describe("+ New from an open object", () => {
     expect(takenBy(entry("table"), { into })).toBe(into);
     expect(newPath(entry("table"), { into })).toBe(`/catalog/__new-table?into=${encodeURIComponent(into)}`);
   });
+  it("starts from the open table, and from its schema when the object is no table", () => {
+    const at = (path: string, kind?: string) =>
+      originOf(
+        { getQueryData: () => (kind ? { items: [{ kind }] } : undefined) } as unknown as QueryClient,
+        "acme",
+        new URL(path, "https://console.test"),
+      );
+    const table = "/w/acme/catalog/main/sales/orders";
+    expect(at(table, "table")).toEqual({ from: "main.sales.orders", into: "main.sales" });
+    expect(at(table, "view")).toEqual({ from: "main.sales.orders", into: "main.sales" });
+    expect(at(table, "volume")).toEqual({ into: "main.sales" });
+    expect(at(table)).toEqual({ into: "main.sales" });
+    expect(at("/w/acme/catalog/main/sales", "schema")).toEqual({ into: "main.sales" });
+    expect(at("/w/acme/catalog/main", "catalog")).toEqual({});
+    expect(at("/w/acme/catalog/__new-table")).toEqual({});
+    expect(at("/w/acme/sql")).toEqual({});
+    expect(newPath(entry("query"), at(table, "table"))).toBe("/sql?from=main.sales.orders");
+  });
   it("leaves the address alone when nothing is open, or the page takes nothing", () => {
     expect(newPath(entry("table"), {})).toBe("/catalog/__new-table");
     expect(newPath(entry("compute"), { into: "main.sales" })).toBe("/computes/new");
@@ -124,11 +166,11 @@ describe("the organization menu", () => {
     for (const { id } of ORG_MENU) expect(orgLabel(id)).not.toBe(id);
   });
 
-  it("marks the entry a path is under, and none at the organization root", () => {
+  it("marks the entry a path is under, and Overview at the organization root", () => {
     expect(currentEntry("/org/people", "/org", ORG_MENU)).toBe("people");
     expect(currentEntry("/org/people/p1", "/org", ORG_MENU)).toBe("people");
     expect(currentEntry("/org/service-principals/sp1/tokens", "/org", ORG_MENU)).toBe("service-principals");
-    expect(currentEntry("/org", "/org", ORG_MENU)).toBeUndefined();
+    expect(currentEntry("/org", "/org", ORG_MENU)).toBe("overview");
     expect(currentEntry("/organization/people", "/org", ORG_MENU)).toBeUndefined();
     expect(currentEntry("/me", "/org", ORG_MENU)).toBeUndefined();
   });
@@ -137,7 +179,7 @@ describe("the organization menu", () => {
 describe("the stream of an area", () => {
   it("is the workspace's, the organization's or the person's, each under its own key root", () => {
     expect(keyRootOf({ kind: "workspace", ws: "me" })).toEqual(["w", "me"]);
-    expect(keyRootOf({ kind: "org", menu: ORG_MENU, label: orgLabel })).toEqual(["org"]);
+    expect(keyRootOf({ kind: "org" })).toEqual(["org"]);
     expect(keyRootOf({ kind: "me" })).toEqual(["me"]);
   });
 });

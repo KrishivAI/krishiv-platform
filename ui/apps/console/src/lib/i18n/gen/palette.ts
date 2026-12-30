@@ -11,6 +11,17 @@ export const paletteCommands = (): string => msg("palette", "paletteCommands", "
 export const paletteEmpty = (values: { q: string | number }): string => msg("palette", "paletteEmpty", "Nothing you can see matches “{q}”.", values);
 export const paletteHint = (): string => msg("palette", "paletteHint", "↑ ↓ to move, Enter to open, Esc to close");
 export const paletteGo = (values: { page: string | number }): string => msg("palette", "paletteGo", "Go to {page}", values);
+export const paletteNewQuery = (): string => msg("palette", "paletteNewQuery", "New query");
+export const paletteNewNotebook = (): string => msg("palette", "paletteNewNotebook", "New notebook");
+export const paletteNewDashboard = (): string => msg("palette", "paletteNewDashboard", "New dashboard");
+export const paletteNewFile = (): string => msg("palette", "paletteNewFile", "New file");
+export const paletteNewCatalog = (): string => msg("palette", "paletteNewCatalog", "New catalog");
+export const paletteNewConnection = (): string => msg("palette", "paletteNewConnection", "New connection");
+export const paletteNewJob = (): string => msg("palette", "paletteNewJob", "New job");
+export const paletteNewPipeline = (): string => msg("palette", "paletteNewPipeline", "New pipeline");
+export const paletteNewAlert = (): string => msg("palette", "paletteNewAlert", "New alert");
+export const paletteNewCompute = (): string => msg("palette", "paletteNewCompute", "New compute");
+export const paletteKeys = (): string => msg("palette", "paletteKeys", "Keyboard shortcuts");
 export const paletteTheme = (values: { theme: string | number }): string => msg("palette", "paletteTheme", "Theme: {theme}", values);
 export const paletteRecent = (): string => msg("palette", "paletteRecent", "Recent");
 export const palettePages = (): string => msg("palette", "palettePages", "Pages");

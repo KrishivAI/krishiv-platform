@@ -16,7 +16,8 @@
   import EndField from "./EndField.svelte";
   import { endText } from "./ends.ts";
   import { directRow, type Ending, writeGrant } from "./grants.ts";
-  import { membersQuery, type ObjectGrants, VERBS } from "./model.ts";
+  import { membersQuery } from "./members.ts";
+  import { type ObjectGrants, VERBS } from "./model.ts";
   import { objectRef, objectWord, verbWord } from "./objects.ts";
 
   let {
@@ -115,7 +116,7 @@
       {#snippet control(at)}
         <span class="k-select-wrap">
           <select class="k-select" {...at} bind:value={verb}>
-            {#each VERBS as v (v)}<option value={v}>{v}</option>{/each}
+            {#each VERBS as v (v)}<option value={v}>{verbWord(v)}</option>{/each}
           </select><Icon name="cd" small />
         </span>
       {/snippet}

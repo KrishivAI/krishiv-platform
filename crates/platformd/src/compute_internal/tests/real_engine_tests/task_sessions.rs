@@ -232,6 +232,7 @@ impl Task {
             sql,
             parameters,
             follow,
+            capture: None,
         };
         Ok(tokio::time::timeout(LONG, self.sessions.run(&self.session, statement)).await?)
     }

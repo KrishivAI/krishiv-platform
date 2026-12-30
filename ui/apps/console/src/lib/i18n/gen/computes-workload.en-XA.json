@@ -1,0 +1,23 @@
+{
+  "workloadLabel": "[Réšöürçé gröüpš ····]",
+  "workloadIntro": "[Thé réšöürçé gröüpš qüérîéš áré ádmîttéd thröügh. Å gröüp'š ñümbérš îñçlüdé îtš šübgröüpš'. ···································]",
+  "workloadNote": "[Rüññîñg áñd Qüéüéd šhöw thé gröüp'š çöüñt áñd îtš lîmît; á çöüñt îñ böld îš át thé lîmît. ··································]",
+  "workloadStopped": "[Ît îš štöppéd, šö ñö qüérîéš áré ádmîttéd. ···············]",
+  "workloadEmptyTitle": "[Ñö réšöürçé gröüpš ······]",
+  "workloadEmptyBody": "[Évérý qüérý îš ádmîttéd áš ît árrîvéš. Åñ éñgîñé štártéd wîth krîšhîv.wörklöád.réšöürçéGröüpš.fîlé ádmîtš qüérîéš bý gröüp, áñd îtš gröüpš áré lîštéd héré. ····························································]",
+  "colGroup": "[Gröüp ·]",
+  "colClass": "[Çlášš ·]",
+  "colScheduling": "[Šçhédülîñg ··]",
+  "colRunning": "[Rüññîñg ·]",
+  "colQueued": "[Qüéüéd ·]",
+  "colMemoryInUse": "[Mémörý îñ üšé ····]",
+  "colPerQuery": "[Pér qüérý ··]",
+  "colScanned": "[Šçáññéd ·]",
+  "policyFair": "[Fáîr, wéîght {weight} ·······]",
+  "policyPriority": "[Bý prîörîtý, {priority} ········]",
+  "usedOf": "[{used} / {limit} ·····]",
+  "atLimit": "[át thé lîmît ···]",
+  "groupRemoved": "[Rémövéd ·]",
+  "scanUntil": "[üñtîl {time} ···]",
+  "roundedUp": "[{value} ör möré ····]"
+}

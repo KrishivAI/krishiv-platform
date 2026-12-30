@@ -5,7 +5,7 @@
 //!
 //! No problem that this module reports quotes a value: a person can paste a password into the wrong field.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::Ipv6Addr;
 
 use krishiv_platform_types::{ApiError, FieldProblem};
@@ -46,6 +46,9 @@ pub struct SecretSlot {
     pub name: &'static str,
     /// Whether a connection must have a secret here.
     pub required: bool,
+    /// Whether it signs in as the role that follows changes, which only an update that follows changes may have (see
+    /// [`super::binding`]).
+    pub follows_changes: bool,
 }
 
 /// One option of a kind.
@@ -77,6 +80,8 @@ pub enum OptionKind {
     Flag,
     /// Always `true`: a client may say so, and may not say otherwise.
     AlwaysOn,
+    /// A list of `host:port` servers, with commas between them.
+    Servers,
 }
 
 /// What an option that is not set means.
@@ -116,6 +121,33 @@ const fn moving(name: &'static str, kind: OptionKind, unset: Unset) -> OptionFie
 const MAX_PG_NAME: usize = 255;
 pub(super) const MAX_HOST: usize = 253;
 const MAX_ROWS: i64 = 1_000_000_000_000;
+/// How many brokers one connection may name: a client needs only a few to find the rest.
+pub(super) const MAX_SERVERS: usize = 16;
+
+/// A Kafka cluster, always over TLS with a SASL login.
+///
+/// Provisional: the engine exports no Kafka manifest yet, and the design names no fields.
+pub static KAFKA: Manifest = Manifest {
+    kind: "kafka",
+    version: 1,
+    options: &[
+        moving("bootstrap_servers", OptionKind::Servers, Unset::Required),
+        moving(
+            "sasl_mechanism",
+            OptionKind::Choice(&["SCRAM-SHA-512", "SCRAM-SHA-256", "PLAIN"]),
+            Unset::Word("SCRAM-SHA-512"),
+        ),
+        option("user", OptionKind::Text(MAX_PG_NAME), Unset::Required),
+    ],
+    secrets: &[SecretSlot {
+        name: "password",
+        required: true,
+        follows_changes: false,
+    }],
+    modes: &["append"],
+    checks: &["reach", "tls", "login"],
+    open: &["bootstrap_servers"],
+};
 
 /// PostgreSQL, and the databases that speak its protocol.
 pub static POSTGRES: Manifest = Manifest {
@@ -168,12 +200,14 @@ pub static POSTGRES: Manifest = Manifest {
         SecretSlot {
             name: "password",
             required: true,
+            follows_changes: false,
         },
         // The password of the role that follows changes. That role may drop any replication slot of the server, so it
         // is never the one that queries and batch loads sign in with.
         SecretSlot {
             name: "replication_password",
             required: false,
+            follows_changes: true,
         },
     ],
     modes: &["full", "append", "merge", "cdc"],
@@ -189,7 +223,7 @@ pub static POSTGRES: Manifest = Manifest {
 };
 
 /// The kinds of this release.
-static MANIFESTS: &[&Manifest] = &[&POSTGRES];
+static MANIFESTS: &[&Manifest] = &[&KAFKA, &POSTGRES];
 
 /// The manifests of this release, in the order of their kinds.
 #[must_use]
@@ -324,7 +358,8 @@ impl Manifest {
             .any(|f| f.moves_secret && f.value(old) != f.value(new))
     }
 
-    /// Which database the options name: the host, the port and the database. Two ways to write one host are one.
+    /// Which server the options name: the brokers, or the host, the port and the database.
+    /// Two ways to write one host are one.
     #[must_use]
     pub fn address(&self, set: &Options) -> String {
         let value = |name| {
@@ -332,6 +367,9 @@ impl Manifest {
             field.map_or(Value::Null, |f| f.value(set))
         };
         let text = |value: Value| value.as_str().unwrap_or_default().to_owned();
+        if let Some(field) = self.options.iter().find(|f| f.kind == OptionKind::Servers) {
+            return format!("address:{}", text(field.value(set)));
+        }
         let (host, database) = (text(value("host")), text(value("database")));
         format!("address:{host}:{}/{database}", value("port"))
     }
@@ -361,6 +399,12 @@ impl OptionKind {
                 host.map(Value::String).ok_or_else(|| {
                     "It must be a host name or an IP address, with no scheme, user or port."
                         .to_owned()
+                })
+            }
+            Self::Servers => {
+                let servers = value.as_str().and_then(canonical_servers);
+                servers.map(Value::String).ok_or_else(|| {
+                    format!("It must be 1 to {MAX_SERVERS} servers as host:port, with commas between them.")
                 })
             }
             Self::Text(max) => match value.as_str() {
@@ -413,6 +457,23 @@ fn canonical_host(host: &str) -> Option<String> {
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
     };
     (name.len() <= MAX_HOST && name.split('.').all(label)).then(|| name.to_ascii_lowercase())
+}
+
+/// The servers in one spelling: sorted, each once. An IPv6 address needs its brackets.
+fn canonical_servers(list: &str) -> Option<String> {
+    let server = |written: &str| {
+        let (host, port) = written.trim().rsplit_once(':')?;
+        let port: u16 = port.parse().ok().filter(|port| *port > 0)?;
+        let bracketed = host.starts_with('[');
+        let host = canonical_host(host)?;
+        match (host.contains(':'), bracketed) {
+            (true, true) => Some(format!("[{host}]:{port}")),
+            (true, false) => None,
+            (false, _) => Some(format!("{host}:{port}")),
+        }
+    };
+    let servers: BTreeSet<String> = list.split(',').map(server).collect::<Option<_>>()?;
+    (servers.len() <= MAX_SERVERS).then(|| Vec::from_iter(servers).join(","))
 }
 
 fn problem(field: &str, problem: &str) -> FieldProblem {
@@ -811,6 +872,25 @@ mod tests {
 
     #[test]
     fn every_kind_is_found_and_names_its_own_fields() {
+        let brokers = |list: &str| canonical_servers(list);
+        assert_eq!(
+            brokers(" B.example.com.:9092,a:9093, b.example.com:9092, [0:0::1]:9092"),
+            Some("[::1]:9092,a:9093,b.example.com:9092".to_owned())
+        );
+        for refused in [
+            "", "a", "a:0", "a:65536", "a:9092,", "::1:9092", "[a]:9092", "u@a:9092",
+        ] {
+            assert_eq!(brokers(refused), None, "{refused}");
+        }
+        let many: Vec<_> = (0..=MAX_SERVERS).map(|i| format!("b{i}:9092")).collect();
+        assert_eq!(brokers(&many.join(",")), None);
+        // A broker added to the list is another address: the password would go to it.
+        let named = |list| {
+            let set = Options::from_iter([("bootstrap_servers".to_owned(), Value::from(list))]);
+            KAFKA.address(&set)
+        };
+        assert_ne!(named("a:9092"), named("a:9092,b:9092"));
+
         for manifest in manifests() {
             assert_eq!(Manifest::of(manifest.kind), Some(*manifest));
             assert!(manifest.version >= 1);

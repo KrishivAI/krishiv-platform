@@ -55,6 +55,7 @@ use krishiv_platform_api::{ApiJson, HttpError};
 use krishiv_platform_store::records::audit::{
     AuditRecord, Object, Outcome as RecordOutcome, RecordTable, write_record,
 };
+use krishiv_platform_store::ways_in;
 use krishiv_platform_types::{
     ApiError, ErrorCode, OidcProviderId, OrgId, PlatformId as _, SupportId,
 };
@@ -67,7 +68,7 @@ use crate::credential::passkey::OIDC_ONLY;
 use crate::credential::random_bytes;
 pub use crate::org::ProviderCheck;
 use crate::routes::{AuthApi, Caller, action, commit, field, internal, store_failure};
-use crate::sign_in::{self, PASSWORD_METHOD};
+use crate::sign_in::PASSWORD_METHOD;
 
 /// The cookie that ties a sign-in to the browser that began it (section 6, the callback row).
 pub const COOKIE: &str = "__Host-krishiv_oidc";
@@ -390,6 +391,7 @@ pub(crate) async fn methods(State(api): State<AuthApi>) -> Result<Response, Http
         None => SignInMethods {
             password: true,
             passkey: api.passkeys().is_some(),
+            authenticator_app: api.seed_sealer().is_some(),
             oidc: Vec::new(),
             device: true,
         },
@@ -399,7 +401,8 @@ pub(crate) async fn methods(State(api): State<AuthApi>) -> Result<Response, Http
                 .organization(identity.org_id)
                 .await
                 .map_err(|e| store_failure(&e))?;
-            let answer = sign_in_methods(&mut tx, identity.org_id, api.passkeys().is_some())
+            let (passkeys, apps) = (api.passkeys().is_some(), api.seed_sealer().is_some());
+            let answer = sign_in_methods(&mut tx, identity.org_id, passkeys, apps)
                 .await
                 .map_err(|_| internal("the sign-in methods did not load"))?;
             commit(tx).await?;
@@ -412,7 +415,7 @@ pub(crate) async fn methods(State(api): State<AuthApi>) -> Result<Response, Http
 /// The organization's sign-in methods as `/auth/methods` answers them, read in `conn`'s organization
 /// transaction: by `sign_in.methods` (section 6a rule 3) and the enabled providers, by name then id. `passkeys`
 /// is whether the install has a relying party: one whose console address makes none answers `503` on the
-/// passkey routes, so no button.
+/// passkey routes, so no button. `apps` is whether it can seal an authenticator app's seed.
 ///
 /// # Errors
 /// The database.
@@ -420,8 +423,9 @@ pub(crate) async fn sign_in_methods(
     conn: &mut sqlx::PgConnection,
     org_id: Uuid,
     passkeys: bool,
+    apps: bool,
 ) -> Result<SignInMethods, sqlx::Error> {
-    let method = sign_in::methods(conn, org_id).await?;
+    let (method, allowed) = ways_in::policy(conn, org_id).await?;
     let rows: Vec<(Uuid, String)> = sqlx::query_as(
         "SELECT id, name FROM oidc_providers WHERE org_id = $1 AND enabled ORDER BY name, id LIMIT $2",
     )
@@ -438,7 +442,8 @@ pub(crate) async fn sign_in_methods(
         .collect();
     Ok(SignInMethods {
         password: method == PASSWORD_METHOD,
-        passkey: method != OIDC_ONLY && passkeys,
+        passkey: method != OIDC_ONLY && passkeys && allowed.passkey,
+        authenticator_app: method == PASSWORD_METHOD && apps && allowed.totp,
         oidc,
         device: true,
     })

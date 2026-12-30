@@ -1,0 +1,10 @@
+{
+  "newNotebook": "Notebook",
+  "newFile": "File",
+  "newPipeline": "Pipeline",
+  "newTable": "Load data",
+  "newIngest": "Load data",
+  "newCatalog": "Catalog",
+  "newConnection": "Connection",
+  "startsFrom": "Starts from {object}"
+}

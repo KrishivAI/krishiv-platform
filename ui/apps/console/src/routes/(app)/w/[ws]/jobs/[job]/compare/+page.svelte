@@ -16,6 +16,7 @@
   import { page } from "$app/state";
   import { createInfiniteQuery, createQuery } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as cm from "#lib/i18n/gen/jobs-compare.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
@@ -29,6 +30,7 @@
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
 
@@ -154,6 +156,7 @@
         {#if !value}<option value="" disabled>{cm.choose()}</option>{/if}
         {#each options as run (run)}<option value={run}>{optionText(run)}</option>{/each}
       </select>
+      <Icon name="cd" small />
     </span>
   </div>
 {/snippet}
@@ -182,7 +185,7 @@
   </MoreMenu>
 {/snippet}
 
-<svelte:head><title>{cm.title()} · {name} · {ws} · {frame.productName()}</title></svelte:head>
+<svelte:head><title>{cm.title()} · {name} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 <div class="k-page">
   <PageHead
     title={cm.title()}

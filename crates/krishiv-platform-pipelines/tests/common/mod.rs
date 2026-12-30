@@ -11,9 +11,11 @@ use axum::{Extension, Router};
 use krishiv_platform_api::access::{AccessCheck, CheckFuture, HoldsCheck, HoldsFuture};
 use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::idempotency::Idempotency;
+use krishiv_platform_api::lineage::LineageSink;
+use krishiv_platform_api::volumes::VolumeReader;
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
 use krishiv_platform_pipelines::seams::{
-    CopySchemas, Engine, SeamFuture, Sources, Storage, Tables,
+    Calendar, CopySchemas, Engine, Queue, Runs, SeamFuture, Sources, Storage, Tables, Watch,
 };
 use krishiv_platform_pipelines::storage::StorageUri;
 use krishiv_platform_pipelines::{Pipelines, entries, mount};
@@ -221,6 +223,9 @@ impl Workspace {
 /// What a deploy asks: the engine, the sources and the tables.
 pub(crate) type Deploys = (Arc<dyn Engine>, Arc<dyn Sources>, Arc<dyn Tables>);
 
+/// The compute, the job queue and the lineage records behind the runs of a test.
+pub(crate) type Working = (Arc<dyn Runs>, Arc<dyn Queue>, Arc<dyn LineageSink>);
+
 /// How the routes are put together for one caller.
 pub(crate) struct Setup {
     pub(crate) holds: &'static [&'static str],
@@ -229,6 +234,9 @@ pub(crate) struct Setup {
     pub(crate) keys: Option<Idempotency>,
     pub(crate) deploys: Option<Deploys>,
     pub(crate) copies: Option<Arc<Scratch>>,
+    pub(crate) runs: Option<Working>,
+    pub(crate) calendar: Option<Arc<dyn Calendar>>,
+    pub(crate) events: Option<(Arc<dyn Watch>, Arc<dyn VolumeReader>)>,
 }
 
 impl Default for Setup {
@@ -240,6 +248,9 @@ impl Default for Setup {
             keys: None,
             deploys: None,
             copies: None,
+            runs: None,
+            calendar: None,
+            events: None,
         }
     }
 }
@@ -261,6 +272,15 @@ pub(crate) fn pipelines(db: &TestDb, setup: &Setup) -> Pipelines {
     }
     if let Some(copies) = &setup.copies {
         pipelines = pipelines.with_copies(copies.clone());
+    }
+    if let Some((runs, queue, lineage)) = &setup.runs {
+        pipelines = pipelines.with_runs(runs.clone(), queue.clone(), lineage.clone());
+    }
+    if let Some(calendar) = &setup.calendar {
+        pipelines = pipelines.with_calendar(calendar.clone());
+    }
+    if let Some((watch, volumes)) = &setup.events {
+        pipelines = pipelines.with_events(watch.clone(), volumes.clone());
     }
     pipelines
 }

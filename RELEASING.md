@@ -1,4 +1,4 @@
-# Releasing the Krishiv platform
+# Releasing Krishiv Data Platform
 
 Phase-0 and TA6.24 in practice. **Nothing is published yet.** Two workflows: `release-bundle.yml`, the dry run, is
 inert: started by hand, it builds the release files from one commit and keeps them as a workflow artifact.
@@ -11,8 +11,8 @@ making anything in a registry public) is always the owner's action.
 - The platform has its own numbers, semantic versioning from `0.1.0`; the engine's numbers are separate.
   A tag is `v<version>`. The version lives once, in `[workspace.package]` of `Cargo.toml`, and every crate takes it
   with `version.workspace = true`. Between releases it carries `-dev` (`0.1.0-dev`).
-  `version` and `appVersion` in `charts/krishiv/Chart.yaml` and `version` in `charts/krishiv-crds/Chart.yaml` change
-  with it, in the same commit. A test compares them with it; `appVersion` is the default image tag.
+  `version` and `appVersion` in `charts/krishiv/Chart.yaml` change with it, in the same commit. A test compares them
+  with it; `appVersion` is the default image tag.
 - A 0.x minor does not break `/api/v1` either, from the first release anybody outside installs.
 - No release can be skipped on upgrade (OD5): each minor names the one release it upgrades from.
 
@@ -61,7 +61,7 @@ and `changelog-fold` alike): fold them into the section and delete them. A relea
 | `changelog` | No `[VERSION]` section in `CHANGELOG.md` and no fragment; both a section and fragments; a fragment it cannot read; migrations changed since `previous_minor` without upgrade notes (an `Upgrade` fragment, or text under the section's `### Upgrade notes`) |
 | `workflow` | `release-bundle.yml` breaks the structural rule: another trigger than `workflow_dispatch`, no top-level `permissions: {}`, a permission other than `read`/`none`, a runner other than the release runner `ubuntu-latest` (`${{ matrix.runner }}` only with listed `runner:` values), an action outside the list or not pinned by a full commit SHA, a secret, the job token anywhere but `GH_TOKEN: ${{ github.token }}`, the whole `github` context in an expression, or a YAML form the rule does not read (a tab, a flow `{...}`/`[...]` other than `{}` and `on: [...]`, an anchor, alias, tag or merge key, a line that is not `key: value` or a list item); or it or the bundle script has a publishing, tagging or signing command on a line that is not a comment |
 | `uat` | A journey of `release/uat.toml` has no result (`pass`, or a dated exception of the owner); the file names another release, misses a journey or cannot be read. A pre-release VERSION needs no results: the journeys are walked on it |
-| `gates` | Of HEAD's `gates-ready` check runs made by GitHub Actions, only those of a `.github/workflows/ci.yml` run on HEAD from the default branch's merge queue count (a push's run has the light checks only; its check run, a `pull_request` run's and another workflow's are skipped: it neither passes nor fails the check); it fails when none counts, when the newest that counts has not completed with success, or when it is not that run's passing `gates-ready` job of the run's current attempt (a check run's id is its job's id). Read again after the jobs: a newer counting check run, a newer attempt of the run or a newer counting `ci.yml` run on HEAD (a rerun whose `gates-ready` has no check run yet) fails it with "run release-check again". Every list is read a page at a time. With `gh api`; the workflow passes the read-only job token with `checks: read` and `actions: read` |
+| `gates` | Of HEAD's `gates-ready` check runs made by GitHub Actions, only those of a `.github/workflows/ci.yml` run on HEAD from the default branch's merge queue count (a `pull_request` run's check run and another workflow's are skipped: it neither passes nor fails the check); it fails when none counts, when the newest that counts has not completed with success, or when it is not that run's passing `gates-ready` job of the run's current attempt (a check run's id is its job's id). Read again after the jobs: a newer counting check run, a newer attempt of the run or a newer counting `ci.yml` run on HEAD (a rerun whose `gates-ready` has no check run yet) fails it with "run release-check again". Every list is read a page at a time. With `gh api`; the workflow passes the read-only job token with `checks: read` and `actions: read` |
 | `tag` | `v<VERSION>` exists already |
 
 ## The dry run
@@ -132,8 +132,8 @@ runner's disk and time limits. Rehearse with a `release-bundle` dispatch and an 
 ## The release's images
 
 The compose form names three images, every one by digest (`cargo xtask install-bundle` refuses a tag). The release
-also builds seven it does not name, compute, the egress proxy, the sandbox probe, the dataplane, the collector, the
-operator and the router:
+also builds six it does not name, compute, the egress proxy, the sandbox probe, the dataplane, the collector and the
+router:
 
 - **platformd** `ghcr.io/krishivai/platformd`: `release.yml`'s `images` job assembles it with crane from the two
   release archives' `platformd` and `krishiv-logwriter` (`deploy/images/platformd-image.sh`: distroless `cc-debian12` at the engine image's
@@ -147,8 +147,8 @@ operator and the router:
   attestation beside it. A new GHCR package is private: the owner makes it public after publishing the draft. The
   tags are pushed before the scans and `sign`, so a tag run that fails after `images` leaves unsigned images under
   the version tags (in the private package; compose.yml names digests, never tags): delete them, or let the rerun
-  of the tag replace them. The same holds for the compute, egress-proxy, sandbox-probe, dataplane, collector,
-  operator and router images below, each in its own package: delete their version tags too.
+  of the tag replace them. The same holds for the compute, egress-proxy, sandbox-probe, dataplane, collector
+  and router images below, each in its own package: delete their version tags too.
 - **the engine** `ghcr.io/krishivai/krishiv`, not named by compose.yml: the engine release in `engine-version.toml`,
   resolved to its digest and accepted only with the attestation the engine's `publish-docker.yml` pushed for that tag.
   The release does not change or retag it.
@@ -185,10 +185,6 @@ operator and the router:
   on the same base (`deploy/images/program-image.sh collector`), at `/usr/local/bin/krishiv-collector`; it is the
   records sidecar of a member pod. Scanned, signed and attested as platformd's is (a new, private GHCR package, made
   public by the owner with platformd's).
-- **operator** `ghcr.io/krishivai/operator`, not named by compose.yml but by the Helm chart (`images.registry` and
-  `images.tag`): the two release archives' `krishiv-operator` on the same base
-  (`deploy/images/program-image.sh operator`), at `/usr/local/bin/krishiv-operator`. Scanned, signed and attested as
-  platformd's is (a new, private GHCR package, made public by the owner with platformd's).
 - **router** `ghcr.io/krishivai/router`, not named by compose.yml: the two release archives' `krishiv-router` on the
   same base (`deploy/images/program-image.sh router`), at `/usr/local/bin/krishiv-router`. Scanned, signed and attested
   as platformd's is (a new, private GHCR package, made public by the owner with platformd's).
@@ -208,7 +204,7 @@ https://github.com/KrishivAI/krishiv-platform/.github/workflows/release.yml@refs
 digest).
 
 **Image scans.** The `images` job scans the images we build (platformd, compute, egress proxy, sandbox probe, dataplane,
-collector, operator, router, postgres) strictly, for amd64 and arm64: any
+collector, router, postgres) strictly, for amd64 and arm64: any
 HIGH or CRITICAL with a fix fails, and there is no exception list. The third-party images the compose form only
 references (`deploy/images/third-party.toml`: minio) are scanned for both architectures too. The release
 fails on a HIGH or CRITICAL finding that the newer image of the tag the pin follows (`<name>_track`) no longer has
@@ -222,7 +218,7 @@ draft's notes as "Known issues in third-party images" (`.github/scripts/third-pa
 
 Released Linux binaries use no glibc symbol newer than **2.36**, so they run on a host with glibc 2.36 or newer
 (Debian 12, Ubuntu 24.04, RHEL 10 and later). The
-build container is `rust:1.99.1-bookworm` (glibc 2.36), and `.github/scripts/glibc-floor.sh` fails the build when a
+build container is `rust:1.100.1-bookworm` (glibc 2.36), and `.github/scripts/glibc-floor.sh` fails the build when a
 binary names a `GLIBC_` symbol version above the floor. Raising the floor is a reviewed change to this line, the
 image and the two calls.
 

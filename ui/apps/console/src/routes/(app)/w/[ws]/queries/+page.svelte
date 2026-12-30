@@ -13,6 +13,7 @@
   import { page } from "$app/state";
   import { createInfiniteQuery, createQuery, keepPreviousData, useQueryClient } from "@tanstack/svelte-query";
   import { computesQuery } from "#lib/computes/queries.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/queries.ts";
   import {
@@ -24,6 +25,7 @@
     parseFilters,
     showsFinished,
     showsLive,
+    REPORTERS,
     SOURCES,
     sourceWord,
     STATES,
@@ -46,6 +48,7 @@
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import FilterRow from "#lib/ui/FilterRow.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
 
   const ws = $derived(page.params.ws ?? "");
   const caps = createQuery(() => capabilitiesQuery(ws));
@@ -125,72 +128,105 @@
 
   // The lists wait on the capabilities and on `/me`: a failed read of either is the page's failed read.
   // An unserved capability report (404) is not a failure: the lists are read without it.
+  // A person's name leads to their page in Access when the viewer may open it.
+  const people = $derived(isNotServed(caps.error) || (caps.data?.menu.includes("access") ?? false));
   const failedRead = $derived(caps.isError && !isNotServed(caps.error) ? caps : me.isError ? me : undefined);
 </script>
 
-<svelte:head><title>{m.title()} · {ws} · {frame.productName()}</title></svelte:head>
+<svelte:head><title>{m.title()} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 <div class="k-page">
   <AreaHead
     {ws}
     entry="activity"
     current="queries"
     title={m.title()}
-    lead={canEveryone ? m.introMonitor({ ws }) : m.introOwn({ ws })}
-    help={canEveryone ? m.rules() : undefined}
+    help={`${canEveryone ? m.rules() : m.rulesOwn()} ${m.columnsHelp()}`}
   />
 
   <FilterRow label={m.filtersLabel()} set={filtersSet}>
     {#if canEveryone}
       <label class="k-filter">
         <span>{m.filterPerson()}</span>
-        <select
-          class="k-select"
-          value={filters.person}
-          onchange={(e) => setFilter("person", e.currentTarget.value === "everyone" ? "everyone" : "me")}
-        >
-          <option value="me">{m.personMe()}</option>
-          <option value="everyone">{m.personEveryone()}</option>
-        </select>
+        <span class="k-select-wrap">
+          <select
+            class="k-select"
+            value={filters.person}
+            disabled={filters.reported === "compute"}
+            onchange={(e) => setFilter("person", e.currentTarget.value === "everyone" ? "everyone" : "me")}
+          >
+            <option value="me">{m.personMe()}</option>
+            <option value="everyone">{m.personEveryone()}</option>
+          </select>
+          <Icon name="cd" small />
+        </span>
       </label>
     {/if}
     <label class="k-filter">
       <span>{m.filterStatus()}</span>
-      <select
-        class="k-select"
-        value={filters.status}
-        onchange={(e) => setFilter("status", STATES.find((s) => s === e.currentTarget.value) ?? "")}
-      >
-        <option value="">{m.any()}</option>
-        {#each STATES as s (s)}<option value={s}>{stateView(s).word}</option>{/each}
-      </select>
+      <span class="k-select-wrap">
+        <select
+          class="k-select"
+          value={filters.status}
+          onchange={(e) => setFilter("status", STATES.find((s) => s === e.currentTarget.value) ?? "")}
+        >
+          <option value="">{m.any()}</option>
+          {#each STATES as s (s)}<option value={s}>{stateView(s).word}</option>{/each}
+        </select>
+        <Icon name="cd" small />
+      </span>
     </label>
     <label class="k-filter">
       <span>{m.filterCompute()}</span>
-      <select class="k-select" value={filters.compute} onchange={(e) => setFilter("compute", e.currentTarget.value)}>
-        <option value="">{m.any()}</option>
-        {#each computeNames as c (c)}<option value={c}>{c}</option>{/each}
-      </select>
+      <span class="k-select-wrap">
+        <select class="k-select" value={filters.compute} onchange={(e) => setFilter("compute", e.currentTarget.value)}>
+          <option value="">{m.any()}</option>
+          {#each computeNames as c (c)}<option value={c}>{c}</option>{/each}
+        </select>
+        <Icon name="cd" small />
+      </span>
     </label>
     <label class="k-filter">
       <span>{m.filterSource()}</span>
-      <select
-        class="k-select"
-        value={filters.source}
-        onchange={(e) => setFilter("source", SOURCES.find((s) => s === e.currentTarget.value) ?? "")}
-      >
-        <option value="">{m.any()}</option>
-        {#each SOURCES as s (s)}<option value={s}>{sourceWord(s)}</option>{/each}
-      </select>
+      <span class="k-select-wrap">
+        <select
+          class="k-select"
+          value={filters.source}
+          onchange={(e) => setFilter("source", SOURCES.find((s) => s === e.currentTarget.value) ?? "")}
+        >
+          <option value="">{m.any()}</option>
+          {#each SOURCES as s (s)}<option value={s}>{sourceWord(s)}</option>{/each}
+        </select>
+        <Icon name="cd" small />
+      </span>
+    </label>
+    <label class="k-filter">
+      <span>{m.filterReported()}</span>
+      <span class="k-select-wrap">
+        <select
+          class="k-select"
+          value={filters.reported}
+          onchange={(e) => setFilter("reported", REPORTERS.find((r) => r === e.currentTarget.value) ?? "")}
+        >
+          <option value="">{m.any()}</option>
+          {#each REPORTERS as r (r)}<option value={r}>
+              {r === "platform" ? m.byPlatform() : m.byCompute()}
+            </option>{/each}
+        </select>
+        <Icon name="cd" small />
+      </span>
     </label>
     <label class="k-filter">
       <span>{m.filterTime()}</span>
-      <select
-        class="k-select"
-        value={filters.time}
-        onchange={(e) => setFilter("time", TIMES.find((t) => t === e.currentTarget.value) ?? DEFAULT_FILTERS.time)}
-      >
-        {#each TIMES as t (t)}<option value={t}>{timeWord(t)}</option>{/each}
-      </select>
+      <span class="k-select-wrap">
+        <select
+          class="k-select"
+          value={filters.time}
+          onchange={(e) => setFilter("time", TIMES.find((t) => t === e.currentTarget.value) ?? DEFAULT_FILTERS.time)}
+        >
+          {#each TIMES as t (t)}<option value={t}>{timeWord(t)}</option>{/each}
+        </select>
+        <Icon name="cd" small />
+      </span>
     </label>
   </FilterRow>
 
@@ -212,6 +248,7 @@
           {finished}
           {now}
           {filtered}
+          {people}
           {clearFilters}
           onfailed={(n) => (notice = n)}
         />

@@ -15,6 +15,7 @@
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
   import * as frame from "#lib/i18n/gen/frame.ts";
+  import { severalWorkspaces } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/teams.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import "#lib/people/people.css";
@@ -39,6 +40,8 @@
   import Icon from "#lib/ui/Icon.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
+
+  const several = $derived(severalWorkspaces() === true);
 
   const teamId = $derived(page.params.team ?? "");
   const one = createQuery(() => teamQuery(teamId));
@@ -331,10 +334,12 @@
           <dt>{m.members()}</dt>
           <dd>{t.member_count}</dd>
         </div>
-        <div>
-          <dt>{m.workspaces()}</dt>
-          <dd>{t.workspaces.length}</dd>
-        </div>
+        {#if several}
+          <div>
+            <dt>{m.workspaces()}</dt>
+            <dd>{t.workspaces.length}</dd>
+          </div>
+        {/if}
         <div>
           <dt>{m.colCreated()}</dt>
           <dd>{date.format(Date.parse(t.created_at))}</dd>
@@ -421,13 +426,13 @@
     </section>
 
     <section class="k-panel p-section" aria-labelledby="{id}-w">
-      <div class="k-panel-head"><h2 id="{id}-w">{m.workspaces()}</h2></div>
+      <div class="k-panel-head"><h2 id="{id}-w">{several ? m.workspaces() : m.role()}</h2></div>
       <div class="k-panel-body stack">
         {#if t.workspaces.length === 0}
-          <p class="muted">{m.noWorkspaces()}</p>
+          <p class="muted">{several ? m.noWorkspaces() : m.noRole()}</p>
         {:else}
-          <ul class="p-roles" aria-label={m.workspaces()}>
-            {#each workspaceRoles(t) as w (w)}<li>{w}</li>{/each}
+          <ul class="p-roles" aria-label={several ? m.workspaces() : m.role()}>
+            {#each workspaceRoles(t, several) as w (w.id)}<li>{w.text}</li>{/each}
           </ul>
         {/if}
       </div>
@@ -475,10 +480,13 @@
       {:else}
         <Field label={m.addLabel()} help={m.addHelp()} error={addError}>
           {#snippet control(at)}
-            <select class="k-select" {...at} bind:value={chosen}>
-              <option value="">{m.addChoose()}</option>
-              {#each candidates as p (p.id)}<option value={p.id}>{p.name} ({p.email})</option>{/each}
-            </select>
+            <span class="k-select-wrap">
+              <select class="k-select" {...at} bind:value={chosen}>
+                <option value="">{m.addChoose()}</option>
+                {#each candidates as p (p.id)}<option value={p.id}>{p.name} ({p.email})</option>{/each}
+              </select>
+              <Icon name="cd" small />
+            </span>
           {/snippet}
         </Field>
       {/if}

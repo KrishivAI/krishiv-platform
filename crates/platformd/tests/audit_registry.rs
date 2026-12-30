@@ -21,7 +21,7 @@ fn all_entries() -> Vec<&'static RouteEntry> {
 
 /// The action of an entry that makes a record, and whether it is an audited read.
 fn recorded(entry: &RouteEntry) -> Option<(&'static str, bool)> {
-    match entry.audit {
+    match entry.makes() {
         Audit::ReadNotRecorded => None,
         Audit::Action(action) => Some((action, false)),
         Audit::AuditedRead(action) => Some((action, true)),
@@ -67,14 +67,14 @@ fn the_registry_names_only_operations_that_make_the_action() {
 }
 
 /// The path parameters whose value no denied record may hold: a code is a secret, and a file's path is text of the
-/// caller's, so the record names its volume.
-const SECRET_PARAMS: [&str; 3] = ["code", "path", "user_code"];
+/// caller's, so the record names its volume, and so is a task's key, where the record names its run.
+const SECRET_PARAMS: [&str; 4] = ["code", "path", "task_key", "user_code"];
 
 #[test]
 fn every_path_parameter_is_an_object_a_denied_record_may_name_or_a_secret() {
     let problems: Vec<String> = all_entries()
         .into_iter()
-        .filter(|e| !matches!(e.audit, Audit::ReadNotRecorded))
+        .filter(|e| !matches!(e.makes(), Audit::ReadNotRecorded))
         .flat_map(|e| {
             e.path
                 .split('{')

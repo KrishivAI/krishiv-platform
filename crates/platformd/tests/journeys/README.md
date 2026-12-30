@@ -15,7 +15,7 @@ Steps that run statements also need an engine: `KRISHIV_PLATFORM_TEST_ENGINE` is
 stay ignored, because the normal test run has none, and pass with it:
 
 ```sh
-KRISHIV_PLATFORM_TEST_ENGINE=/path/to/krishiv cargo nextest run -p platformd --test journeys --run-ignored all -E 'test(/j23_automation::s0[3-7]/)'
+KRISHIV_PLATFORM_TEST_ENGINE=/path/to/krishiv cargo nextest run -p platformd --test journeys --run-ignored all -E 'test(/j23_automation::s0[3-7]|j18_cost_control::s13/)'
 ```
 
 Keep the default nextest profile for them: `--profile ci` ends a test after 60 seconds, and steps 4 to 6 can take longer.
@@ -192,7 +192,7 @@ The J-DEV steps are the command line's. The upload, a plan and the reads of a ta
 | 10 | a person outside the team cannot read its budget | CO-1 (runs) |
 | 11 | a statement that runs past the compute's time_limit_seconds ends with KRISHIV_QUERY_TIMEOUT, and the compute reports the limit locked | RT2-d (needs an engine 0.3+ member in the journey stack) |
 | 12 | statements past the compute's concurrency wait in its queue and start in turn; one past max_queued is refused with KRISHIV_RESOURCE_GROUP_QUEUE_FULL | RT2-d (needs an engine member in the journey stack) |
-| 13 | a compute woken by a signed-in client that only sends health calls and catalog browsing stays up for its idle timeout, its session survives that time, then it stops with IdleStop | RT2-e (needs an engine member in the journey stack) |
+| 13 | a compute woken by a statement, then only browsed by a signed-in person while `platformd` probes its health, stays up for its idle timeout, then stops with IdleStop (no router in the stack, so no Connect client) | RT2-e, passes with an engine |
 | 14 | SHOW and DESCRIBE statements alone do not keep a compute past its idle timeout, while a CACHE TABLE does | K2-E1 (engine: a query's kind) |
 
 ## J21 Operate (Sat 01-23)
@@ -214,13 +214,13 @@ The J-DEV steps are the command line's. The upload, a plan and the reads of a ta
 
 | # | Step | PR that makes it pass |
 |---|---|---|
-| 1 | GET /api/v1/org/overview answers for an admin with the install's counts | A3 |
-| 2 | an admin lands on Admin > Overview from the menu | A2 |
-| 3 | the Admin entry is absent for a non-admin | A2 |
-| 4 | a non-admin who opens /org gets not found | A2 |
+| 1 | GET /api/v1/org/overview answers for an admin with the install's counts | done, A3: `the_overview_answers_an_administrator_and_refuses_a_person` in `tests/serve.rs` |
+| 2 | an admin lands on Admin > Overview from the menu | done, A2: the console's `tests/frame.spec.ts` |
+| 3 | the Admin entry is absent for a non-admin | done, A2: the console's `tests/frame.spec.ts` |
+| 4 | a non-admin who opens /org gets not found | done, A2: the console's `tests/frame.spec.ts`; the API's 403 in `s04_a_person_at_org_gets_not_found` and `tests/serve.rs` |
 | 5 | an admin invites a person from the admin area; the invitation is listed | A1b |
 | 6 | an admin adds a team and puts the person in it | A1b |
-| 7 | the Workspaces page creates a workspace; the Settings page renames the org | A4 |
+| 7 | the Workspaces page refuses a second workspace; the Settings page renames the org | A4 |
 | 8 | Admin > Feature flags turns a flag on for one workspace only | PG-2 |
 | 9 | krishiv admin status prints the same counts as the overview | A3 |
 | 10 | every admin action is in the audit log with its actor | OP-1 |

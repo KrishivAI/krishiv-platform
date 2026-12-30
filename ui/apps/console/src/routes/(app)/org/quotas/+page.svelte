@@ -122,7 +122,7 @@
   {:else if !quotas.data}
     <ErrorState read error={quotas.error} onRetry={() => quotas.refetch()} />
   {:else}
-    <form class="stack s-form" aria-label={m.formLabel()} novalidate onsubmit={submit}>
+    <form class="stack s-form k-measure" aria-label={m.formLabel()} novalidate onsubmit={submit}>
       {#if general}
         <div class="k-callout k-callout--err" role="alert"><Icon name="warn" />{general}</div>
       {/if}

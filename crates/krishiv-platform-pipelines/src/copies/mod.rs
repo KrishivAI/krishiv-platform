@@ -35,7 +35,7 @@ use crate::record::By;
 use crate::routes::EXTEND;
 
 pub use end::Ended;
-pub use record::{COPY_OF_COPY, MAX_COPIES, NOT_DEPLOYED};
+pub use record::{COPY_OF_COPY, MAX_COPIES};
 
 /// The columns of a copy on its pipeline's row.
 #[derive(Debug, Clone)]
@@ -74,12 +74,12 @@ impl CopyRow {
             .sampled
             .map(serde_json::from_value::<PipelineSample>)
             .transpose()
-            .map_err(|e| internal(format!("a copy's sample cannot be read: {e}")))?;
+            .map_err(|_| internal("a copy's sample cannot be read"))?;
         let pr = self
             .pr
             .map(u32::try_from)
             .transpose()
-            .map_err(|e| internal(format!("a copy's pull request cannot be read: {e}")))?;
+            .map_err(|_| internal("a copy's pull request cannot be read"))?;
         Ok(PipelineCopy {
             of: PipelineId::from_uuid(self.of).to_string(),
             kind: self.kind,
@@ -160,7 +160,7 @@ impl Pipelines {
             .map(Row::of)
             .collect::<Result<Vec<_>, _>>()
             .map_err(sql_error)?;
-        let size = usize::try_from(size).map_err(|e| internal(e.to_string()))?;
+        let size = usize::try_from(size).map_err(|_| internal("a page size does not fit"))?;
         let more = rows.len() > size;
         rows.truncate(size);
         let next = match rows.last() {

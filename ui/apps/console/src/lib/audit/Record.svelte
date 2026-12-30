@@ -9,6 +9,7 @@
     jsonText,
     NO_FILTERS,
     objectHistory,
+    objectName,
     outcomeText,
     outcomeTone,
     partyName,
@@ -21,14 +22,20 @@
 
   let {
     entry,
+    names,
     onclose,
     onsearch,
+    personHref,
   }: {
     /** The open record: the address names it, so only the address opens and closes the dialog. */
     entry: AuditEntry | undefined;
+    /** Today's names of people and teams, by id. */
+    names: ReadonlyMap<string, string>;
     /** The person closed the dialog. */
     onclose: () => void;
     onsearch: (next: AuditFilters) => void;
+    /** The page of a person, if there is one the reader may open. */
+    personHref?: ((id: string) => string | undefined) | undefined;
   } = $props();
 
   const id = $props.id();
@@ -42,7 +49,7 @@
   const facts = $derived.by((): [string, string][] => {
     const e = entry;
     if (!e) return [];
-    const object = e.object ? [e.object.kind, e.object.name, e.object.id].filter(Boolean).join(" · ") : "";
+    const object = e.object ? [e.object.kind, objectName(e, names), e.object.id].filter(Boolean).join(" · ") : "";
     const all: [string, string | null | undefined][] = [
       [m.colTime(), timeText(e.at, locale(), true)],
       [m.colPerson(), e.principal?.name ? `${e.principal.name} · ${e.principal.id}` : whoText(e)],
@@ -64,6 +71,7 @@
     ];
     return all.filter((f): f is [string, string] => Boolean(f[1]));
   });
+  const person = $derived(entry?.principal && personHref?.(entry.principal.id));
   const chain = $derived(jsonText(entry?.chain));
   const details = $derived(jsonText(entry?.details));
 </script>
@@ -86,7 +94,12 @@
     <div class="body">
       <dl class="au-dl">
         {#each facts as [name, value] (name)}<dt>{name}</dt>
-          <dd>{value}</dd>{/each}
+          <dd>
+            {#if person && name === m.colPerson()}
+              <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- the page resolved it -->
+              <a href={person}>{value}</a>
+            {:else}{value}{/if}
+          </dd>{/each}
       </dl>
       {#if e.changes.length > 0}
         <h3>{m.changes()}</h3>

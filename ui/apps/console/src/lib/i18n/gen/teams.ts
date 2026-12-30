@@ -7,7 +7,7 @@ import { msg, plural, register } from "../runtime.svelte";
 register("teams", { "en-XA": () => import("./teams.en-XA.json") });
 
 export const title = (): string => msg("teams", "title", "Teams");
-export const lead = (values: { count: number }): string => plural("teams", "lead", {"one":"{count} team in the organization.","other":"{count} teams in the organization."} as { other: string }, values);
+export const lead = (values: { count: number }): string => plural("teams", "lead", {"one":"{count} team.","other":"{count} teams."} as { other: string }, values);
 export const help = (): string => msg("teams", "help", "Give a role to a team once, instead of to each person. Organization admins make and change teams; a workspace admin gives a team its role in that workspace.");
 export const newTeam = (): string => msg("teams", "newTeam", "New team");
 export const formTitle = (): string => msg("teams", "formTitle", "New team");
@@ -74,6 +74,8 @@ export const removeFailed = (values: { name: string | number; reason: string | n
 export const workspaces = (): string => msg("teams", "workspaces", "Workspaces");
 export const noWorkspaces = (): string => msg("teams", "noWorkspaces", "The team is not a member of any workspace.");
 export const workspacesNote = (): string => msg("teams", "workspacesNote", "Every member has the team's workspace roles. Organization admins change the team; a workspace admin changes its role in that workspace's access settings.");
+export const role = (): string => msg("teams", "role", "Role");
+export const noRole = (): string => msg("teams", "noRole", "The team has no role.");
 export const notFoundTitle = (): string => msg("teams", "notFoundTitle", "No such team");
 export const notFoundBody = (): string => msg("teams", "notFoundBody", "It may have been deleted, or the link is wrong.");
 export const backToList = (): string => msg("teams", "backToList", "All teams");

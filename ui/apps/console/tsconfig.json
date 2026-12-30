@@ -6,5 +6,5 @@
     "checkJs": true,
     "types": ["$app/types", "node"]
   },
-  "include": ["src", "tests", "scripts", "*.ts"]
+  "include": ["src", "tests", "tests-engine", "scripts", "*.ts"]
 }

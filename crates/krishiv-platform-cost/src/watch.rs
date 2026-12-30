@@ -31,6 +31,7 @@ use uuid::Uuid;
 
 use crate::budgets::BudgetScope;
 use crate::evaluate::{Alert, Budget, Crossing, Day, Evaluation, Gap, evaluate};
+use crate::stop;
 
 /// Microseconds in an hour: what one unit of an amount is on the scale of [`evaluate`].
 pub const HOUR: u64 = 3_600_000_000;
@@ -67,17 +68,49 @@ pub struct Key {
 /// A budget's row, as far as the evaluation needs it.
 #[derive(Debug, Clone)]
 pub(crate) struct Held {
-    name: String,
-    dimension: String,
-    value: String,
-    unit: String,
-    amount: i64,
+    pub name: String,
+    pub dimension: String,
+    pub value: String,
+    pub unit: String,
+    pub amount: i64,
     thresholds: Vec<u16>,
     forecast: bool,
     anomaly: bool,
-    destinations: Vec<Uuid>,
-    event_seq: i64,
+    /// Whether it stops the running queries of its scope when it is used up.
+    pub cancels: bool,
+    pub include_jobs: bool,
+    pub destinations: Vec<Uuid>,
+    pub event_seq: i64,
     created_month: Date,
+}
+
+impl Held {
+    /// The unit as a text names it.
+    pub(crate) fn unit_words(&self) -> &'static str {
+        if self.unit == "cost" {
+            "minor currency units"
+        } else {
+            "core-hours"
+        }
+    }
+
+    /// Takes the number of the budget's next event.
+    pub(crate) async fn next_event(
+        &mut self,
+        tx: &mut TenantTx,
+        key: Key,
+    ) -> Result<(), StoreError> {
+        self.event_seq = sqlx::query_scalar(
+            "UPDATE budgets SET event_seq = event_seq + 1 WHERE org_id = $1 AND workspace_id = $2 AND id = $3 \
+             RETURNING event_seq",
+        )
+        .bind(key.org)
+        .bind(key.workspace)
+        .bind(key.id)
+        .fetch_one(&mut **tx)
+        .await?;
+        Ok(())
+    }
 }
 
 /// What the sums say of a budget's scope.
@@ -237,13 +270,23 @@ impl BudgetWatch {
     ) -> Result<usize, StoreError> {
         let looked = look(tx, &self.sizes, key, held, month, today).await?;
         let mut sent = 0;
+        // Only an alert of a budget that stops queries says whether there is anything to stop.
+        let scope_there = !held.cancels
+            || looked.found.crossings.is_empty()
+            || stop::scope_is_there(tx, key, held).await?;
         for crossing in &looked.found.crossings {
             let about = About {
                 month,
+                over: month != today.first_of_month(),
                 found: &looked.found,
                 missing: &looked.missing,
+                scope_there,
             };
             sent += usize::from(record(tx, key, held, *crossing, &about).await?);
+        }
+        // The month before is looked at for its alerts only: it is over, so nothing of it can be stopped.
+        if month == today.first_of_month() {
+            sent += stop::decide(tx, key, held, month, looked.found.spending).await?;
         }
         Ok(sent)
     }
@@ -267,7 +310,7 @@ pub(crate) async fn look(
     today: Date,
 ) -> Result<Look, StoreError> {
     let in_cost = held.unit == "cost";
-    let rows = sums(tx, key, held, month).await?;
+    let rows = sums(tx, key, (&held.dimension, &held.value), month).await?;
     let sums = add_up(&rows, in_cost, sizes, month);
     let used = used(tx, key, month).await?;
     let gaps: BTreeSet<Gap> = (!sums.missing.is_empty())
@@ -305,6 +348,27 @@ pub(crate) async fn look(
         found,
         missing: sums.missing,
     })
+}
+
+/// The daily cost of a whole workspace in the month of `today` and the weeks before it, and the first day that is
+/// known from its start: what [`look`] works with for a budget of the workspace in cost.
+pub(crate) async fn workspace_cost(
+    tx: &mut TenantTx,
+    sizes: &Sizes,
+    org: Uuid,
+    workspace: Uuid,
+    today: Date,
+) -> Result<(Sums, Date), StoreError> {
+    let key = Key {
+        org,
+        workspace,
+        id: Uuid::nil(),
+    };
+    let month = today.first_of_month();
+    let rows = sums(tx, key, ("workspace", ""), month).await?;
+    let sums = add_up(&rows, true, sizes, month);
+    let known_from = known_from(tx, key, sums.unknown_until, today).await?;
+    Ok((sums, known_from))
 }
 
 impl Work for BudgetWatch {
@@ -354,7 +418,8 @@ async fn listed(tx: &mut CrossOrgTx, after: Key) -> Result<Vec<Key>, StoreError>
 
 macro_rules! held_sql {
     () => {
-        "SELECT name, dimension, value, unit, amount, thresholds, forecast, anomaly, destination_ids, event_seq, \
+        "SELECT name, dimension, value, unit, amount, thresholds, forecast, anomaly, on_exceeded, include_jobs, \
+                destination_ids, event_seq, \
                 date_trunc('month', created_at AT TIME ZONE 'UTC')::date::text AS created_month \
          FROM budgets WHERE org_id = $1 AND workspace_id = $2 AND id = $3"
     };
@@ -390,6 +455,8 @@ pub(crate) async fn held(
             .collect::<Result<_, _>>()?,
         forecast: row.try_get("forecast")?,
         anomaly: row.try_get("anomaly")?,
+        cancels: row.try_get::<String, _>("on_exceeded")? == "cancel_queries",
+        include_jobs: row.try_get("include_jobs")?,
         destinations: row.try_get("destination_ids")?,
         event_seq: row.try_get("event_seq")?,
         created_month: date(&row.try_get::<String, _>("created_month")?)?,
@@ -420,7 +487,7 @@ async fn admit(tx: &mut TenantTx, key: Key, held: &Held, today: Date) -> Result<
 async fn sums(
     tx: &mut TenantTx,
     key: Key,
-    held: &Held,
+    (dimension, value): (&str, &str),
     month: Date,
 ) -> Result<Vec<SumRow>, StoreError> {
     let rows = sqlx::query(
@@ -430,8 +497,8 @@ async fn sums(
     )
     .bind(key.org)
     .bind(key.workspace)
-    .bind(&held.dimension)
-    .bind(&held.value)
+    .bind(dimension)
+    .bind(value)
     .bind(month.to_string())
     .bind(BACK_DAYS)
     .fetch_all(&mut **tx)
@@ -499,8 +566,12 @@ async fn used(tx: &mut TenantTx, key: Key, month: Date) -> Result<BTreeSet<Alert
 /// The month an alert is about and what was found in it.
 struct About<'a> {
     month: Date,
+    /// Whether the month has ended.
+    over: bool,
     found: &'a Evaluation,
     missing: &'a BTreeSet<String>,
+    /// Whether the team or compute of the budget is still there.
+    scope_there: bool,
 }
 
 /// Records an alert and appends its event. Answers whether it sent one.
@@ -532,15 +603,7 @@ async fn record(
     .execute(&mut **tx)
     .await?;
     let Some(id) = event else { return Ok(false) };
-    held.event_seq = sqlx::query_scalar(
-        "UPDATE budgets SET event_seq = event_seq + 1 WHERE org_id = $1 AND workspace_id = $2 AND id = $3 \
-         RETURNING event_seq",
-    )
-    .bind(key.org)
-    .bind(key.workspace)
-    .bind(key.id)
-    .fetch_one(&mut **tx)
-    .await?;
+    held.next_event(tx, key).await?;
     outbox::append(
         tx,
         &NewEvent {
@@ -575,13 +638,26 @@ fn data(
 ) -> Result<serde_json::Value, StoreError> {
     let scope = BudgetScope::stored(&held.dimension, &held.value)?;
     let budget = BudgetId::from_uuid(key.id).to_string();
-    let unit = if held.unit == "cost" {
-        "minor currency units"
-    } else {
-        "core-hours"
+    let unit = held.unit_words();
+    let spending = about.found.spending;
+    let used_up = spending.is_some_and(|s| s.spent >= stop::amount(held));
+    let then = match (held.cancels, about.over, used_up) {
+        (false, ..) => "Nothing was stopped.",
+        // The month before still sends its alerts, and a stop is only for the month of now.
+        (true, true, _) => "That month is over, so nothing is stopped for it now.",
+        (true, false, _) if !about.scope_there => {
+            "Nothing is stopped: what the budget is for was deleted."
+        }
+        (true, false, true) => {
+            "Running console and agent queries are stopped soon. Queries of notebooks and other clients are not."
+        }
+        // An alert below the amount: the stop comes only with the whole of it.
+        (true, false, false) => {
+            "Nothing is stopped yet. When the whole amount is used, running console and agent queries are stopped; \
+             queries of notebooks and other clients are not."
+        }
     };
     let month = about.month.strftime("%Y-%m").to_string();
-    let spending = about.found.spending;
     let spent = spending.map(|s| s.spent / HOUR);
     let forecast = spending.and_then(|s| s.forecast);
     let shown = spent.unwrap_or(0);
@@ -589,12 +665,12 @@ fn data(
     let (title, text) = match alert {
         Alert::Threshold(percent) => (
             format!("Budget {name} reached {percent}%"),
-            format!("{shown} of {amount} {unit} are used in {month}. Nothing was stopped."),
+            format!("{shown} of {amount} {unit} are used in {month}. {then}"),
         ),
         Alert::Forecast => (
             format!("Budget {name} is on its way past its amount"),
             format!(
-                "At the pace of the last days it uses {} of {amount} {unit} in {month}; {shown} so far. Nothing was stopped.",
+                "At the pace of the last days it uses {} of {amount} {unit} in {month}; {shown} so far. {then}",
                 forecast.map_or(shown, |f| f.spent / HOUR)
             ),
         ),
@@ -647,11 +723,11 @@ fn data(
     }))
 }
 
-fn date(text: &str) -> Result<Date, StoreError> {
+pub(crate) fn date(text: &str) -> Result<Date, StoreError> {
     text.parse().map_err(decode)
 }
 
-fn decode(error: impl std::error::Error + Send + Sync + 'static) -> StoreError {
+pub(crate) fn decode(error: impl std::error::Error + Send + Sync + 'static) -> StoreError {
     StoreError::from(sqlx::Error::Decode(Box::new(error)))
 }
 

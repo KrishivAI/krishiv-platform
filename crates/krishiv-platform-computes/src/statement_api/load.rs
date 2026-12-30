@@ -31,6 +31,7 @@ use super::start_row::{NotAsked, ask_start, not_run, stopped_before};
 use super::{StatementApi, internal, store_internal};
 use crate::claims::ComputeKey;
 use crate::start::Outside;
+use crate::statement_history::keep_error;
 use crate::statements::{
     self, End, ErrorDetail, Inserted, MEMBER_LOST, MEMBER_LOST_MESSAGE, NOT_RUN, NOT_RUN_MESSAGE,
     NewStatement, NotRun, Origin, Owner, StatementError, Submitting, Waiting,
@@ -221,6 +222,7 @@ impl Work<'_> {
             request_hash,
             may_write: self.mode == SessionMode::Load(LoadStep::Append),
             created_at: api.clock.now(),
+            query_tag: None,
         };
         match statements::insert(&api.store, &self.owner, &new).await {
             Ok(Inserted::New) => {}
@@ -413,6 +415,9 @@ impl Work<'_> {
 
     /// Writes the row's end, frees the session and says how the load ended.
     async fn conclude(&self, target: &Target, seen: Seen) -> LoadEnd {
+        if let Seen::Ended(Progress::Failed(failure)) = &seen {
+            keep_error(&self.api.store, &self.owner, self.id, failure).await;
+        }
         let (row, end) = match seen {
             Seen::Ended(Progress::Succeeded { row_count }) => {
                 (Some(End::Succeeded), LoadEnd::Succeeded { rows: row_count })

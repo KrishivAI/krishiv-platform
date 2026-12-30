@@ -8,8 +8,10 @@ rules:
       - ci.yml
       - coverage.yml # the same local actions as ci.yml, on the same runner
       - fuzz-weekly.yml
+      - kubernetes-main.yml # a reusable-workflow call, as release.yml's
       - mutants.yml
       - nightly.yml # reusable-workflow calls, as release.yml's
+      - pr-policy.yml # the same local action as ci.yml
       - security.yml
       - security-scans.yml
       - release.yml # also its reusable-workflow call, where `$/` is not documented

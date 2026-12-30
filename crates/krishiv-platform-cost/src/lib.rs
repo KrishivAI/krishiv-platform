@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! Krishiv Platform cost module: the cost tag keys an organization declares ([`tags`]), a workspace's budgets
-//! ([`budgets`]), what a budget's day sums say ([`evaluate`]), and the job that asks it for every budget and sends the
-//! events ([`watch`]).
+//! Krishiv Data Platform cost module: the cost tag keys an organization declares ([`tags`]), a workspace's budgets
+//! ([`budgets`]), what its month is expected to cost ([`forecast`]), what a budget's day sums say ([`evaluate`]), and
+//! the job that asks it for every budget and sends the events ([`watch`]).
 
 use krishiv_platform_api::{ApiRouter, MountError, RouteEntry};
 
 pub mod budgets;
 pub mod evaluate;
+pub mod forecast;
 mod record;
+mod stop;
 pub mod tags;
 pub mod watch;
 
@@ -17,6 +19,7 @@ pub mod watch;
 pub fn entries() -> Vec<&'static RouteEntry> {
     let mut entries = tags::entries();
     entries.extend(budgets::entries());
+    entries.extend(forecast::entries());
     entries
 }
 
@@ -31,5 +34,6 @@ pub fn mount<S>(
 where
     S: Clone + Send + Sync + 'static,
 {
-    budgets::mount(tags::mount(router, budgets.store())?, budgets)
+    let router = budgets::mount(tags::mount(router, budgets.store())?, budgets)?;
+    forecast::mount(router, budgets)
 }

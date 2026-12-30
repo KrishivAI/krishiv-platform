@@ -1,3 +1,5 @@
 {
-  "sql-tasks": "SQL tasks"
+  "sql-tasks": "SQL tasks",
+  "cost-attribution": "Owner team and cost tags",
+  "own-connector-image": "Bring your own connector image"
 }

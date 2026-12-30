@@ -1,38 +1,58 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! What the pipeline routes ask of the installation: the folder a workspace's own pipelines keep their state in, the
-//! catalog's trash for the schemas of their copies, and the loop that sweeps their deploys and ends old copies.
+//! catalog's trash for the schemas of their copies, and the loop that sweeps their deploys and the runs their jobs left
+//! and ends old copies.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::Timestamp;
 use krishiv_platform_access::decide::RoleCheck;
-use krishiv_platform_api::Caller;
+use krishiv_platform_api::lineage::{IsCopyFuture, PipelineCopies};
+use krishiv_platform_api::{Caller, Metrics, store_error};
 use krishiv_platform_catalog::trash::OPEN_EDITION_PERIOD;
 use krishiv_platform_catalog::{Trash, TrashError};
-use krishiv_platform_pipelines::Pipelines;
-use krishiv_platform_pipelines::seams::{CopySchemas, SeamFuture, Storage};
+use krishiv_platform_computes::compute_api::MemberAdmin;
+use krishiv_platform_jobs::cron::Schedule;
+use krishiv_platform_jobs::jobs::Jobs;
+use krishiv_platform_pipelines::seams::{Calendar, CopySchemas, SeamFuture, Storage};
 use krishiv_platform_pipelines::storage::StorageUri;
+use krishiv_platform_pipelines::{Pipelines, Supervisor};
+use krishiv_platform_records::lineage::Lineage;
 use krishiv_platform_store::{Store, TenantTx};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ErrorCode};
+use sqlx::PgConnection;
 use uuid::Uuid;
 
+use crate::job_grants::HeldOnJobs;
 use crate::log_text::log_error;
 use crate::managed::StorageRoot;
+use crate::pipeline_runs::{EngineRuns, JobQueue};
+use crate::pipeline_watch::Followed;
 use crate::serve::log;
 
 /// How long the sweep waits between two looks.
 const SWEEP_EVERY: Duration = Duration::from_mins(1);
 
+/// How many looks of the sweep lie between two counts of the datasets' use.
+const COUNT_EVERY: u32 = 15;
+
+/// How long the pass over the triggers waits between two looks.
+const TRIGGERS_EVERY: Duration = Duration::from_secs(15);
+
+/// How long the pass over the continuous pipelines waits between two looks.
+const SUPERVISE_EVERY: Duration = Duration::from_secs(5);
+
 /// How long a deploy may stand still before the sweep takes it up. One that runs holds its lock, whatever its age.
 const DEPLOY_IDLE: Duration = Duration::from_mins(2);
 
-/// Sweeps the pipelines' deploys and ends the copies past their date, until `stop`.
+/// Sweeps the pipelines' deploys, the runs whose job run is over and the copies past their date, until `stop`.
 pub(crate) async fn sweep_deploys(pipelines: Pipelines, stop: impl Future<Output = ()> + Send) {
     tokio::pin!(stop);
     let work = async {
+        let mut look = 0_u32;
         loop {
             match pipelines.sweep(DEPLOY_IDLE).await {
                 Ok(swept) => {
@@ -49,12 +69,96 @@ pub(crate) async fn sweep_deploys(pipelines: Pipelines, stop: impl Future<Output
                 Err(e) => log_error("pipeline_deploy_sweep_failed", None, &e),
             }
             end_copies(&pipelines).await;
+            match pipelines.trim_events().await {
+                Ok(0) => {}
+                Ok(removed) => log("pipeline_events_trimmed", &format!("removed {removed}")),
+                Err(e) => log_error("pipeline_event_trim_failed", None, &e),
+            }
+            match pipelines.trim_runs().await {
+                Ok(0) => {}
+                Ok(removed) => log("pipeline_runs_trimmed", &format!("removed {removed}")),
+                Err(e) => log_error("pipeline_run_trim_failed", None, &e),
+            }
+            match pipelines.end_left_runs().await {
+                Ok(left) => {
+                    if left.ended > 0 {
+                        log("pipeline_runs_ended", &format!("ended {}", left.ended));
+                    }
+                    for (job_run, why) in &left.skipped {
+                        log("pipeline_run_not_ended", &format!("{job_run}: {why}"));
+                    }
+                }
+                Err(e) => log_error("pipeline_run_sweep_failed", None, &e),
+            }
+            if look.is_multiple_of(COUNT_EVERY) {
+                count_use(&pipelines).await;
+            }
+            look = look.wrapping_add(1);
             tokio::time::sleep(SWEEP_EVERY).await;
         }
     };
+    let triggers = async {
+        loop {
+            match pipelines.fire_triggers().await {
+                Ok(fired) => {
+                    if fired.started > 0 {
+                        log(
+                            "pipeline_triggers_fired",
+                            &format!("started {}", fired.started),
+                        );
+                    }
+                    for (pipeline, why) in &fired.skipped {
+                        log("pipeline_trigger_not_fired", &format!("{pipeline}: {why}"));
+                    }
+                }
+                Err(e) => log_error("pipeline_trigger_pass_failed", None, &e),
+            }
+            tokio::time::sleep(TRIGGERS_EVERY).await;
+        }
+    };
+    let continuous = async {
+        let mut supervisor = Supervisor::new(pipelines.clone());
+        loop {
+            match supervisor.pass().await {
+                Ok(news) => {
+                    for (pipeline, why) in &news {
+                        log("pipeline_supervised", &format!("{pipeline}: {why}"));
+                    }
+                }
+                Err(e) => log_error("pipeline_supervisor_pass_failed", None, &e),
+            }
+            tokio::time::sleep(SUPERVISE_EVERY).await;
+        }
+    };
+    // Apart from the sweep, which waits for engines: a schedule does not.
     tokio::select! {
         () = &mut stop => {}
         () = work => {}
+        () = triggers => {}
+        () = continuous => {}
+    }
+}
+
+/// What the event triggers may follow. It reads jobs as the job routes do; it counts and runs nothing.
+pub(crate) fn followed(store: &Store) -> Followed {
+    let jobs = Jobs::new(
+        store.clone(),
+        Arc::new(RoleCheck::new(store.clone())),
+        Arc::new(Metrics::new()),
+    )
+    .with_grants(Arc::new(HeldOnJobs(store.clone())));
+    Followed::new(store.clone(), jobs)
+}
+
+/// Counts the use of the materialized views and streaming tables once.
+async fn count_use(pipelines: &Pipelines) {
+    match pipelines.roll_usage().await {
+        Ok(rolled) => {
+            for (workspace, why) in &rolled.skipped {
+                log("dataset_use_not_counted", &format!("{workspace}: {why}"));
+            }
+        }
+        Err(e) => log_error("dataset_use_count_failed", None, &e),
     }
 }
 
@@ -77,13 +181,71 @@ async fn end_copies(pipelines: &Pipelines) {
 }
 
 /// The pipeline routes' state over this process's modules.
-pub(crate) fn pipelines(store: &Store, root: Option<&StorageRoot>) -> Pipelines {
-    Pipelines::new(
+///
+/// `members` opens the calls to the engines that carry the runs out; `None` refuses every run.
+pub(crate) fn pipelines(
+    store: &Store,
+    root: Option<&StorageRoot>,
+    members: Option<&Arc<dyn MemberAdmin>>,
+) -> Pipelines {
+    let pipelines = Pipelines::new(
         store.clone(),
         Arc::new(RoleCheck::new(store.clone())),
         Arc::new(ManagedFolders(root.map(|root| root.url().to_owned()))),
     )
     .with_copies(Arc::new(CatalogCopies(Trash::default())))
+    .with_events(
+        Arc::new(followed(store)),
+        Arc::new(crate::JobVolumes::new(store.clone())),
+    );
+    match members {
+        Some(members) => pipelines.with_runs(
+            Arc::new(EngineRuns::new(store.clone(), Arc::clone(members))),
+            Arc::new(JobQueue),
+            Arc::new(Lineage::new(Arc::new(MarkedCopies))),
+        ),
+        None => pipelines,
+    }
+    .with_calendar(Arc::new(JobCalendar))
+}
+
+/// Which pipelines are copies: their row says it.
+#[derive(Debug, Clone, Copy)]
+struct MarkedCopies;
+
+impl PipelineCopies for MarkedCopies {
+    fn is_copy<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        workspace: Uuid,
+        pipeline: Uuid,
+    ) -> IsCopyFuture<'a> {
+        Box::pin(async move {
+            sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pipelines WHERE workspace_id = $1 AND id = $2 AND copy_of IS NOT NULL)",
+            )
+            .bind(workspace)
+            .bind(pipeline)
+            .fetch_one(conn)
+            .await
+            .map_err(|e| store_error(e.into()))
+        })
+    }
+}
+
+/// The schedules of pipelines, read as those of jobs are.
+struct JobCalendar;
+
+impl Calendar for JobCalendar {
+    fn next(
+        &self,
+        expression: &str,
+        time_zone: &str,
+        after: Timestamp,
+    ) -> Result<Option<Timestamp>, String> {
+        let schedule = Schedule::parse(expression, time_zone).map_err(|e| e.to_string())?;
+        Ok(schedule.next_after(after).map(|fire| fire.at))
+    }
 }
 
 /// The schemas of copies, in the catalog and its trash.
@@ -157,7 +319,7 @@ async fn transaction_time(tx: &mut TenantTx) -> Result<Timestamp, ApiError> {
         .await
         .map_err(|e| schema_refused(e.into()))?;
     Timestamp::from_microsecond(us)
-        .map_err(|e| internal(Cause::new("the time of a transaction ").cause(&e.into())))
+        .map_err(|_| internal(Cause::new("the time of a transaction is out of range")))
 }
 
 /// The answer to a copy whose schemas cannot go to the trash or come back.
@@ -185,7 +347,11 @@ fn schema_refused(e: TrashError) -> ApiError {
             ErrorCode::QuotaExceeded,
             format!("With the copy's schemas the {parent} would hold more than {limit} {what}."),
         ),
-        TrashError::Store(e) => internal(Cause::new("the schemas of a copy ").cause(&e.into())),
+        TrashError::OverQuota(_) => ApiError::new(
+            ErrorCode::QuotaExceeded,
+            "With the copy's schemas a personal schema would pass its storage limit.",
+        ),
+        TrashError::Store(e) => store_error(e),
     }
 }
 
@@ -366,6 +532,51 @@ mod tests {
             place.live().await?,
             ["raw_ravi", "sales", "sales_lena", "sales_ravi"]
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn only_a_marked_pipeline_of_the_workspace_is_a_copy() -> Fallible {
+        let place = Place::make().await?;
+        let mut tx = place.db.store.workspace(place.org, place.ws).await?;
+        for (ws, pipeline) in [(place.ws, Uuid::new_v4()), (Uuid::new_v4(), Uuid::new_v4())] {
+            assert!(!MarkedCopies.is_copy(&mut tx, ws, pipeline).await?);
+        }
+        Ok(())
+    }
+
+    const ORG: Uuid = Uuid::from_u128(1);
+    const WORKSPACE: Uuid = Uuid::from_u128(2);
+
+    fn managed(root: Option<&str>) -> Result<Option<String>, ApiError> {
+        Ok(ManagedFolders(root.map(str::to_owned))
+            .managed(ORG, WORKSPACE)?
+            .map(|folder| folder.as_str().to_owned()))
+    }
+
+    #[test]
+    fn a_workspace_keeps_its_pipelines_under_its_own_folder() -> Result<(), String> {
+        for root in ["s3://lake/prod/", "file:///var/lib/krishiv/lake/"] {
+            let root = StorageRoot::parse(root)?;
+            assert_eq!(
+                managed(Some(root.url())).map_err(|e| e.message().to_owned())?,
+                Some(format!("{}o/{ORG}/w/{WORKSPACE}/_pipelines", root.url()))
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_installation_without_managed_storage_has_no_folder() {
+        assert!(matches!(managed(None), Ok(None)));
+    }
+
+    #[test]
+    fn a_root_that_is_no_folder_is_our_error_and_is_not_repeated() -> Result<(), &'static str> {
+        let refused = managed(Some("gs://secret-lake/"))
+            .err()
+            .ok_or("a root of an unknown kind")?;
+        assert_eq!(refused.message(), "Something went wrong on our side.");
         Ok(())
     }
 }

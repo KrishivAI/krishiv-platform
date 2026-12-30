@@ -32,6 +32,22 @@ kill -0 "$unrelated" || { echo "FAIL: killed an unrelated process"; exit 1; }
 kill -0 "$rustc_like" || { echo "FAIL: killed a process that only mentions deps/ in its arguments"; exit 1; }
 grep -q "killing pid $big" "$tmp/out" || { echo "FAIL: the kill was not logged: $(cat "$tmp/out")"; exit 1; }
 
+# Cargo 1.100 puts a test binary in target/*/build/<package>/<hash>/out/.
+new="$tmp/target/debug/build/pkg/0a1b/out"
+mkdir -p "$new"
+bash -c 'exec -a "$0" sleep 300' "$new/big_test-0a1b" >/dev/null 2>&1 & big=$!
+sleep 0.2
+MEMINFO="$tmp/meminfo" ONCE=1 bash "$guard" "$tmp" 3072 1 > "$tmp/out"
+grep -q "killing pid $big" "$tmp/out" || { echo "FAIL: missed a test binary under build/: $(cat "$tmp/out")"; exit 1; }
+sleep 0.2
+
+# A build script runs from the same folder, without the -<hash> suffix: it is never killed.
+bash -c 'exec -a "$0" sleep 300' "$new/build_script_build" >/dev/null 2>&1 & script=$!
+sleep 0.2
+MEMINFO="$tmp/meminfo" ONCE=1 bash "$guard" "$tmp" 3072 1 > "$tmp/out"
+sleep 0.2
+kill -0 "$script" || { echo "FAIL: killed a build script"; exit 1; }
+
 # Nothing to kill: a warning, no failure.
 MEMINFO="$tmp/meminfo" ONCE=1 bash "$guard" "$tmp" 3072 1 > "$tmp/out"
 grep -q "no test binary to kill" "$tmp/out" || { echo "FAIL: no warning: $(cat "$tmp/out")"; exit 1; }

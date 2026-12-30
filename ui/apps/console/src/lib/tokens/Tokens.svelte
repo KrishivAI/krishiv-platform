@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- A holder's tokens: the once-shown secret, the form in a dialog, the table with Revoke (asks once, names the
-     token). The person's own are `/me/tokens`, a service principal's are on its page: the
+<!-- A holder's tokens: the once-shown secret, the form in a dialog, the table with Revoke in each row's
+     "…" (asks once, names the token). The person's own are `/me/tokens`, a service principal's are on its page: the
      calls and the words that differ are props, and `head` places the heading and the New token button. The scope caps
      the token's grants; the lifetimes offered stop at the organization's longest (`token.max_days`). The secret is
      kept nowhere but here while it is shown: mount this in a `key` block on the holder where it
@@ -13,6 +13,7 @@
   import { ApiError } from "#lib/api/client.ts";
   import { keys } from "#lib/query.ts";
   import { SECRET } from "#lib/api/secret.ts";
+  import { severalWorkspaces } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/tokens.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { meQuery, workspacesQuery } from "#lib/session.ts";
@@ -39,6 +40,9 @@
   import Field from "#lib/ui/Field.svelte";
   import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import MoreMenu from "#lib/ui/MoreMenu.svelte";
+
+  const several = $derived(severalWorkspaces() === true);
 
   let {
     source,
@@ -226,24 +230,35 @@
   </Field>
   <Field label={m.scope()} help={texts.scopeHelp}>
     {#snippet control(at)}
-      <select class="k-select" {...at} bind:value={scope}>
-        {#each SCOPES as sc (sc)}<option value={sc}>{scopeWord(sc)}</option>{/each}
-      </select>
+      <span class="k-select-wrap">
+        <select class="k-select" {...at} bind:value={scope}>
+          {#each SCOPES as sc (sc)}<option value={sc}>{scopeWord(sc)}</option>{/each}
+        </select>
+        <Icon name="cd" small />
+      </span>
     {/snippet}
   </Field>
-  <Field label={m.workspace()}>
-    {#snippet control(at)}
-      <select class="k-select" {...at} bind:value={workspace}>
-        <option value="">{texts.allWorkspaces}</option>
-        {#each workspaces.data?.items ?? [] as w (w.id)}<option value={w.id}>{w.name}</option>{/each}
-      </select>
-    {/snippet}
-  </Field>
+  {#if several}
+    <Field label={m.workspace()}>
+      {#snippet control(at)}
+        <span class="k-select-wrap">
+          <select class="k-select" {...at} bind:value={workspace}>
+            <option value="">{texts.allWorkspaces}</option>
+            {#each workspaces.data?.items ?? [] as w (w.id)}<option value={w.id}>{w.name}</option>{/each}
+          </select>
+          <Icon name="cd" small />
+        </span>
+      {/snippet}
+    </Field>
+  {/if}
   <Field label={m.lifetime()} help={limit}>
     {#snippet control(at)}
-      <select class="k-select" {...at} bind:value={days}>
-        {#each choices as d (d)}<option value={d}>{lifetimeLabel(d)}</option>{/each}
-      </select>
+      <span class="k-select-wrap">
+        <select class="k-select" {...at} bind:value={days}>
+          {#each choices as d (d)}<option value={d}>{lifetimeLabel(d)}</option>{/each}
+        </select>
+        <Icon name="cd" small />
+      </span>
     {/snippet}
   </Field>
 </FormDialog>
@@ -257,7 +272,7 @@
 {:else}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div class="k-grid-wrap" tabindex="0" role="region" aria-label={texts.listLabel}>
-    <table class="k-grid k-grid--rows k-grid--btn">
+    <table class="k-grid k-grid--rows">
       <thead>
         <tr>
           <th>{m.colName()}</th>
@@ -276,7 +291,7 @@
               <span class="t-prefix mono">{t.prefix}…</span>
               {#if t.kind === "cli"}<span class="k-badge k-badge--nodot">{m.kindCli()}</span>{/if}
             </td>
-            <td class="t-wrap">{canText(t, names)}</td>
+            <td class="t-wrap">{canText(t, names, several)}</td>
             <td class="t-wrap" data-label={m.colLastUsed()}>{lastUsedText(t, dateTime)}</td>
             <td data-label={m.colExpires()}>
               {#if ends.tone === "plain"}{ends.text}{:else}
@@ -284,14 +299,21 @@
               {/if}
             </td>
             <td class="acts">
-              <button
-                class="k-btn k-btn--sm"
-                aria-label={m.revokeName({ name: t.name })}
-                disabled={revoke.isPending}
-                onclick={() => askRevoke(t)}
-              >
-                {m.revoke()}
-              </button>
+              <MoreMenu name={t.name}>
+                {#snippet items(close)}
+                  <button
+                    role="menuitem"
+                    class="danger"
+                    disabled={revoke.isPending}
+                    onclick={() => {
+                      close();
+                      askRevoke(t);
+                    }}
+                  >
+                    {m.revoke()}
+                  </button>
+                {/snippet}
+              </MoreMenu>
             </td>
           </tr>
         {/each}

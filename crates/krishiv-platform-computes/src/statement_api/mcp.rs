@@ -7,6 +7,11 @@
 //! Who may run on the compute is decided by the caller, before. The statement is a row of `console_statements` with
 //! origin `mcp` or `lineage`: the public statement routes never show it, and nothing is kept to read later.
 //!
+//! A person's `run_query` goes to the member over Flight SQL, as their agent: one call whose rows are
+//! taken as they arrive, up to the statement's bounds, and which the engine stops when the call is dropped, so it leaves
+//! no session to release. Flight SQL carries no
+//! signed act-as token, so a member that takes one, an agent's own call and an analysis use Spark Connect.
+//!
 //! `run_query` asks for the compute's start and waits for it. An analysis does not: on a compute that serves nothing at
 //! that moment it answers [`McpRefused::NotServing`] and leaves no row open.
 //!
@@ -19,32 +24,44 @@ use std::time::Duration;
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, sleep, sleep_until, timeout, timeout_at};
 use uuid::Uuid;
 
+use krishiv_platform_api::{TraceContext, trace};
+use krishiv_platform_engine_client::flight::Named;
 use krishiv_platform_engine_client::{Parameters, SessionMode};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ErrorCode};
 
 use super::engine::{
-    ActAs, CANCEL_CALL, CancelAnswer, EngineFailure, NoAnswer, PageLimits, PageRead, Progress,
-    Submission, Submitted, Target,
+    ActAs, AgentQuery, CANCEL_CALL, CancelAnswer, EngineFailure, NoAnswer, PageLimits, PageRead,
+    Progress, Queried, Submission, Submitted, Target,
 };
+use super::housekeeping::end_of;
 use super::read::release;
-use super::session_mode::{ENGINE_NOT_READ_ONLY, READ_ONLY};
+use super::rows::{self, RowError};
+use super::session_mode::{ENGINE_NOT_READ_ONLY, OPERATION_CANCELED, READ_ONLY};
 use super::start_row::{NotAsked, ask_start, end_unsubmitted, not_run, stopped_before};
 use super::{StatementApi, internal, store_internal};
 use crate::claims::ComputeKey;
 use crate::start::Outside;
+use crate::statement_history::keep_error;
 use crate::statements::{
     self, End, ErrorDetail, Inserted, MCP_CALLS_AT_ONCE, NewStatement, NotRun, OUTCOME_UNKNOWN,
-    OUTCOME_UNKNOWN_MESSAGE, Origin, Owner, StatementError, Submitting, Waiting,
+    OUTCOME_UNKNOWN_MESSAGE, Origin, Owner, Sqlstate, StatementError, Submitting, Waiting,
 };
 
 /// What a page call may take past the statement's time: the engine answers with the rows it has at that time, and
 /// the answer still has to arrive.
 const PAGE_SLACK: Duration = Duration::from_secs(2);
+
+/// The most bytes of Arrow a Flight SQL result is read for. Well past the most an answer shows, since a batch is
+/// larger in Arrow than the rows taken from it.
+const FLIGHT_BYTES: usize = 8 << 20;
+
+/// What ends an Arrow IPC stream.
+const IPC_END: [u8; 8] = [0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0];
 
 /// What a statement is read for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,6 +70,8 @@ pub enum ReadFor {
     Tool {
         /// The token's `jti`.
         jti: String,
+        /// The agent's client id, when a person's agent calls; `None` when the principal calls itself.
+        actor: Option<String>,
     },
     /// The analysis of a view for its lineage. It never starts a compute.
     Lineage {
@@ -61,6 +80,8 @@ pub enum ReadFor {
         /// The view's schema, the session's current one.
         schema: String,
     },
+    /// The counting query of a pipeline's checks. It never starts a compute.
+    Check,
 }
 
 /// One statement, already decided.
@@ -216,6 +237,7 @@ pub async fn run_read_only(
         id: Uuid::now_v7(),
         session_id: Uuid::now_v7(),
         operation_id: Uuid::now_v7(),
+        trace: trace::current(),
         statement,
     };
     tokio::spawn(work.drive(answer));
@@ -245,6 +267,8 @@ struct Work {
     id: Uuid,
     session_id: Uuid,
     operation_id: Uuid,
+    /// The trace of the tool call, taken before the task leaves its request.
+    trace: Option<TraceContext>,
 }
 
 impl Work {
@@ -256,8 +280,32 @@ impl Work {
                 return;
             }
         };
+        if let ReadFor::Tool {
+            jti,
+            actor: Some(actor),
+        } = &self.statement.read_for
+            && act_as.is_none()
+        {
+            let user = self.owner.principal.to_string();
+            let who = Named {
+                user_id: &user,
+                actor,
+                token_id: jti,
+            };
+            let text = &self.statement.text;
+            // One message waits at most, so the engine sends no faster than the rows are taken.
+            let (messages, arrived) = mpsc::channel(1);
+            if let Some(query) =
+                self.api
+                    .engine
+                    .agent_query(member_id, &address, who, text, FLIGHT_BYTES, messages)
+            {
+                self.over_flight(member_id, query, arrived, answer).await;
+                return;
+            }
+        }
         let (catalog, schema) = match &self.statement.read_for {
-            ReadFor::Tool { .. } => (None, None),
+            ReadFor::Tool { .. } | ReadFor::Check => (None, None),
             ReadFor::Lineage { catalog, schema } => (Some(catalog.clone()), Some(schema.clone())),
         };
         let submission = Submission {
@@ -275,6 +323,7 @@ impl Work {
             catalog,
             schema,
             parameters: Parameters::default(),
+            trace: self.trace,
         };
         let mut submit = self.api.engine.submit(&submission);
         let submitted = tokio::select! {
@@ -315,11 +364,107 @@ impl Work {
                 ))),
                 Stopped::Ended(outcome_unknown()),
             ),
-            Ok(Submitted::Refused(failure)) => failed(failure),
+            Ok(Submitted::Refused(failure)) => self.failed(self.kept(failure)).await,
             Err(NoAnswer(cause)) => (Err(McpRefused::NoAnswer(cause)), Stopped::Unknown),
         };
         let _ = answer.send(result);
         self.close(&target, stopped).await;
+    }
+
+    /// Runs the statement over Flight SQL and answers. The call is sent only once the row says `running`, and
+    /// dropping it ends the statement, so nothing is left to cancel or release. It is dropped as soon as the answer
+    /// has every row it shows; when the time is up first, the answer has the rows that arrived.
+    async fn over_flight(
+        &self,
+        member_id: Uuid,
+        mut query: AgentQuery<'_>,
+        mut arrived: mpsc::Receiver<Vec<u8>>,
+        mut answer: Answer,
+    ) {
+        let recorded = statements::submitted(
+            &self.api.store,
+            &self.owner,
+            self.id,
+            member_id,
+            None,
+            self.api.clock.now(),
+        )
+        .await;
+        match recorded {
+            Ok(true) => {}
+            Ok(false) => {
+                let _ = answer.send(Err(McpRefused::NoAnswer(Cause::new(
+                    "the statement was ended while it was submitted",
+                ))));
+                return;
+            }
+            Err(e) => {
+                let _ = answer.send(Err(McpRefused::store(e)));
+                self.finish(&End::NotStarted).await;
+                return;
+            }
+        }
+        let mut rows = FlightRows {
+            read: self.nothing_in_time(),
+            schema: Vec::new(),
+            used: 0,
+            max_rows: usize::try_from(self.statement.max_rows).unwrap_or(usize::MAX),
+            max_bytes: self.statement.max_bytes,
+        };
+        let queried = loop {
+            tokio::select! {
+                biased;
+                Some(message) = arrived.recv() => match rows.take(&message) {
+                    Ok(false) => {}
+                    ended => break Read::Shown(ended),
+                },
+                queried = &mut query => break Read::Answered(queried),
+                () = self.over(&mut answer) => break Read::TimeUp,
+            }
+        };
+        drop(query);
+        // One message can still wait here.
+        let queried = match (queried, arrived.try_recv()) {
+            (queried @ (Read::TimeUp | Read::Answered(Ok(Queried::Rows { .. }))), Ok(message)) => {
+                match rows.take(&message) {
+                    Ok(false) => queried,
+                    ended => Read::Shown(ended),
+                }
+            }
+            (queried, _) => queried,
+        };
+        let mut read = rows.read;
+        read.timed_out = matches!(queried, Read::TimeUp);
+        let (result, end) = match queried {
+            Read::TimeUp => (Ok(read), End::Cancelled),
+            Read::Shown(Ok(_)) => (Ok(read), End::Succeeded),
+            Read::Shown(Err(e)) => {
+                let refused = match e {
+                    RowError::NotShown(what) => McpRefused::NotShown(what),
+                    RowError::Broken(cause) => McpRefused::NoAnswer(cause),
+                };
+                (Err(refused), End::Cancelled)
+            }
+            Read::Answered(Ok(Queried::Rows { cut })) => {
+                read.bytes_cut = cut;
+                (Ok(read), End::Succeeded)
+            }
+            Read::Answered(Ok(Queried::TooLarge)) => {
+                read.bytes_cut = true;
+                (Ok(read), End::Cancelled)
+            }
+            Read::Answered(Ok(Queried::Refused(failure))) => {
+                let failure = self.kept(failure);
+                keep_error(&self.api.store, &self.owner, self.id, &failure).await;
+                let end = failure.end();
+                (Err(McpRefused::engine(failure)), end)
+            }
+            Read::Answered(Err(NoAnswer(cause))) => {
+                (Err(McpRefused::NoAnswer(cause)), outcome_unknown())
+            }
+        };
+        let _ = answer.send(result);
+        self.finish(&end).await;
     }
 
     /// Writes the row, asks for the compute's start and waits for a member: until the statement's time, or until
@@ -333,8 +478,9 @@ impl Work {
         let new = NewStatement {
             id: self.id,
             origin: match &self.statement.read_for {
-                ReadFor::Tool { jti } => Origin::Mcp { jti: jti.clone() },
+                ReadFor::Tool { jti, .. } => Origin::Mcp { jti: jti.clone() },
                 ReadFor::Lineage { .. } => Origin::Lineage,
+                ReadFor::Check => Origin::Check,
             },
             compute_id: self.statement.compute_id,
             session_id: self.session_id,
@@ -342,6 +488,7 @@ impl Work {
             // Never repeated: each call is a statement of its own.
             idempotency_key: self.id.to_string(),
             request_hash: request_hash(&self.statement),
+            query_tag: None,
             may_write: false,
             created_at: now,
         };
@@ -360,7 +507,7 @@ impl Work {
                 self.ask_start().await?;
                 self.member(answer).await?
             }
-            ReadFor::Lineage { .. } => self.member_now().await?,
+            ReadFor::Lineage { .. } | ReadFor::Check => self.member_now().await?,
         };
         // From here the row names its member: a row that ended meanwhile is never submitted.
         match statements::submitting(
@@ -593,7 +740,18 @@ impl Work {
         )
         .await;
         match asked {
-            Ok(Ok(Progress::Failed(failure))) => failed(failure),
+            Ok(Ok(Progress::Failed(failure))) => self.failed(self.kept(failure)).await,
+            // The caller did not cancel it, so it is told in the engine's class; the record says `cancelled`.
+            Ok(Ok(Progress::Cancelled)) => (
+                Err(McpRefused::Engine(EngineFailure {
+                    class: OPERATION_CANCELED.to_owned(),
+                    sqlstate: Sqlstate::new("HY008"),
+                    start: None,
+                    stop: None,
+                    message: "The statement was cancelled.".to_owned(),
+                })),
+                Stopped::Ended(End::Cancelled),
+            ),
             Ok(Err(NoAnswer(cause))) => (Err(McpRefused::NoAnswer(cause)), Stopped::Unknown),
             Ok(Ok(_)) | Err(_) => (
                 Err(McpRefused::NoAnswer(Cause::new(
@@ -610,16 +768,31 @@ impl Work {
     async fn close(&self, target: &Target, stopped: Stopped) {
         let end = match stopped {
             Stopped::Ended(end) => Some(end),
-            Stopped::Running => self.cancel(target).await.map(|answer| match answer {
-                CancelAnswer::AlreadyEnded => End::Succeeded,
-                CancelAnswer::Cancelled | CancelAnswer::Unknown => End::Cancelled,
-            }),
+            Stopped::Running => match self.cancel(target).await {
+                Some(CancelAnswer::AlreadyEnded) => Some(self.ended_before_cancel(target).await),
+                Some(CancelAnswer::Cancelled | CancelAnswer::Unknown) => Some(End::Cancelled),
+                None => None,
+            },
             Stopped::Unknown => self.cancel(target).await.map(|_| outcome_unknown()),
         };
         if let Some(end) = end {
             self.finish(&end).await;
         }
         release(&self.api, target).await;
+    }
+
+    /// How a statement ended that the cancel came too late for. The cancel's answer does not say, so the engine is
+    /// asked; without a clear answer the outcome is unknown, never a guessed success.
+    async fn ended_before_cancel(&self, target: &Target) -> End {
+        timeout(
+            CANCEL_CALL,
+            self.api.engine.progress(target, Duration::ZERO),
+        )
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .and_then(end_of)
+        .unwrap_or_else(outcome_unknown)
     }
 
     async fn cancel(&self, target: &Target) -> Option<CancelAnswer> {
@@ -629,7 +802,42 @@ impl Work {
             .ok()
     }
 
+    /// The engine's failure as this work may keep or pass on. A pipeline's check reads other people's rows, and the
+    /// engine's text can quote them: the class alone is left of a check's failure.
+    fn kept(&self, failure: EngineFailure) -> EngineFailure {
+        if !matches!(self.statement.read_for, ReadFor::Check) {
+            return failure;
+        }
+        EngineFailure {
+            class: failure.class,
+            sqlstate: None,
+            start: None,
+            stop: None,
+            message: String::new(),
+        }
+    }
+
+    /// The engine's own failure: the answer and the row's end. Its message is kept before that end.
+    async fn failed(&self, failure: EngineFailure) -> (Result<McpRows, McpRefused>, Stopped) {
+        keep_error(&self.api.store, &self.owner, self.id, &failure).await;
+        let end = failure.end();
+        (Err(McpRefused::engine(failure)), Stopped::Ended(end))
+    }
+
+    /// Writes the row's end. A check's row never carries a detail, however its end was found (also by the closing
+    /// steps).
     async fn finish(&self, end: &End) {
+        let classed;
+        let end = match (&self.statement.read_for, end) {
+            (ReadFor::Check, End::Failed { class, .. }) => {
+                classed = End::Failed {
+                    class: class.clone(),
+                    error: None,
+                };
+                &classed
+            }
+            _ => end,
+        };
         let now = self.api.clock.now();
         let _ = statements::finish(&self.api.store, &self.owner, self.id, end, now).await;
     }
@@ -646,13 +854,52 @@ impl Work {
     }
 }
 
-/// The engine's own failure: the answer and the row's end.
-fn failed(failure: EngineFailure) -> (Result<McpRows, McpRefused>, Stopped) {
-    let end = End::Failed {
-        class: failure.class.clone(),
-        error: Some(failure.detail()),
-    };
-    (Err(McpRefused::engine(failure)), Stopped::Ended(end))
+/// How a Flight SQL read ended.
+enum Read {
+    /// The rows reached the statement's bounds, or one of them cannot be shown.
+    Shown(Result<bool, RowError>),
+    /// The call ended.
+    Answered(Result<Queried, NoAnswer>),
+    /// The statement's time was up, or the client hung up.
+    TimeUp,
+}
+
+/// The rows taken so far from a Flight SQL result, within the statement's bounds.
+struct FlightRows {
+    read: McpRows,
+    /// The stream's first message, which every batch is read with.
+    schema: Vec<u8>,
+    used: u64,
+    max_rows: usize,
+    max_bytes: u64,
+}
+
+impl FlightRows {
+    /// Takes the stream's next message. `true` once a row is past a bound: no later message changes the answer.
+    fn take(&mut self, message: &[u8]) -> Result<bool, RowError> {
+        let batch = rows::decode(&[&self.schema, message, &IPC_END].concat(), None)?;
+        if self.schema.is_empty() {
+            self.schema = message.to_vec();
+            self.read.columns = batch.columns.iter().map(|c| c.name.clone()).collect();
+        }
+        for k in 0..batch.len() {
+            if self.read.rows.len() == self.max_rows {
+                self.read.more = true;
+                return Ok(true);
+            }
+            let Some(row) = batch.row(k) else {
+                break;
+            };
+            let (row, _) = row?;
+            self.used = self.used.saturating_add(size(&row));
+            if self.used > self.max_bytes {
+                self.read.bytes_cut = true;
+                return Ok(true);
+            }
+            self.read.rows.push(row.into_iter().map(text).collect());
+        }
+        Ok(false)
+    }
 }
 
 pub(super) fn outcome_unknown() -> End {

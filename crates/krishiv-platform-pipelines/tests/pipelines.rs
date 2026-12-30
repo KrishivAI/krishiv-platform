@@ -13,8 +13,11 @@ use krishiv_platform_pipelines::NOT_FOUND;
 use krishiv_platform_pipelines::pipelines::{
     MANAGED_BY_PROJECT, MAX_PIPELINES, NAME_TAKEN, STORAGE_CLAIMED,
 };
-use krishiv_platform_pipelines::project::{DEFINITION_INVALID, LIMIT_EXCEEDED, PROJECT_FILE};
+use krishiv_platform_pipelines::project::{
+    DEFINITION_INVALID, LIMIT_EXCEEDED, MAX_BYTES, MAX_FILES, PROJECT_FILE,
+};
 use krishiv_platform_testkit::TestDb;
+use krishiv_platform_types::PageToken;
 use krishiv_platform_types::clock::SystemClock;
 use serde_json::{Value, json};
 
@@ -508,6 +511,26 @@ async fn a_pipeline_of_a_deployed_project_changes_only_there() -> Fallible {
 }
 
 #[tokio::test]
+async fn a_read_says_how_the_pipeline_runs() -> Fallible {
+    let db = TestDb::new().await?;
+    let place = Workspace::make(&db, "w").await?;
+    let owner = app_with(&db, place.person(), &[])?;
+    let made = send(&owner, "POST", &place.path(""), Some(&json!({"name": "p"}))).await?;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    assert_eq!(made.text("mode")?, "triggered");
+    let at = place.path(&format!("/{}", made.text("id")?));
+    let mut tx = db.store.workspace(place.org, place.ws).await?;
+    sqlx::query("UPDATE pipelines SET mode = 'continuous'")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let read = send(&owner, "GET", &at, None).await?;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.body);
+    assert_eq!(read.text("mode")?, "continuous");
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_folder_of_ones_own_needs_an_external_location() -> Fallible {
     let db = TestDb::new().await?;
     let place = Workspace::make(&db, "w").await?;
@@ -738,5 +761,249 @@ async fn no_table_shows_another_organizations_rows() -> Fallible {
     )
     .await?;
     assert_eq!(same.status, StatusCode::CREATED, "{}", same.body);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_files_of_one_version_have_a_size_and_a_count() -> Fallible {
+    let db = TestDb::new().await?;
+    let place = Workspace::make(&db, "w").await?;
+    let owner = app_with(&db, place.person(), &[])?;
+    let folder = Some("s3://team/p");
+    // Far over the 1 MB of other routes, and still a version.
+    let sql = "x".repeat(MAX_BYTES - 1_000);
+    let body = json!({ "name": "p", "files": project("p", folder, &sql) });
+    let made = send(&owner, "POST", &place.path(""), Some(&body)).await?;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    let at = place.path(&format!("/{}", made.text("id")?));
+
+    let large = json!({ "files": project("p", folder, &"x".repeat(MAX_BYTES)) });
+    let refused = send(&owner, "PATCH", &at, Some(&large)).await?;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    assert_eq!(refused.class(), LIMIT_EXCEEDED);
+
+    let mut files = project("p", folder, "SELECT 1");
+    if let Some(files) = files.as_array_mut() {
+        for n in files.len()..=MAX_FILES {
+            files.push(json!({ "path": format!("transformations/t{n}.sql"), "content": "" }));
+        }
+        assert_eq!(files.len(), MAX_FILES + 1);
+    }
+    let refused = send(&owner, "PATCH", &at, Some(&json!({ "files": files }))).await?;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    assert_eq!(refused.class(), LIMIT_EXCEEDED);
+
+    // A body over the route's own limit is not read to its end.
+    let huge = "x".repeat(24 * 1024 * 1024);
+    let create = json!({ "name": "q", "files": project("q", None, &huge) });
+    let change = json!({ "files": project("p", folder, &huge) });
+    for (method, uri, body) in [
+        ("POST", place.path(""), create),
+        ("PATCH", at.clone(), change),
+    ] {
+        let refused = send(&owner, method, &uri, Some(&body)).await?;
+        assert_eq!(refused.status, StatusCode::PAYLOAD_TOO_LARGE, "{method}");
+    }
+    assert_eq!(get(&owner, &at).await?.body["current_version"], 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_reader_sees_the_versions_and_not_their_files() -> Fallible {
+    let db = TestDb::new().await?;
+    let place = Workspace::make(&db, "w").await?;
+    let owner = app_with(&db, place.person(), &[])?;
+    let made = send(
+        &owner,
+        "POST",
+        &place.path(""),
+        Some(&new("p", Some("s3://team/p"))),
+    )
+    .await?;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    let at = place.path(&format!("/{}/versions/1", made.text("id")?));
+
+    let reader = app_with(&db, place.person(), &["read"])?;
+    let seen = get(&reader, &at).await?;
+    assert_eq!(seen.status, StatusCode::OK, "{}", seen.body);
+    assert_eq!(seen.body["number"], 1);
+    assert!(
+        seen.body.get("files").is_none_or(Value::is_null),
+        "{}",
+        seen.body
+    );
+    assert!(!seen.body.to_string().contains("SELECT 1"), "{}", seen.body);
+
+    for holds in [&["read", "write"], &["read", "manage"]] {
+        let changer = app_with(&db, place.person(), holds)?;
+        let seen = get(&changer, &at).await?;
+        assert_eq!(seen.status, StatusCode::OK, "{}", seen.body);
+        assert!(
+            seen.body["files"].to_string().contains("SELECT 1"),
+            "{holds:?}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn versions_go_page_by_page_and_have_one_number_each() -> Fallible {
+    let db = TestDb::new().await?;
+    let place = Workspace::make(&db, "w").await?;
+    let owner = app_with(&db, place.person(), &[])?;
+    let folder = Some("s3://team/p");
+    let made = send(&owner, "POST", &place.path(""), Some(&new("p", folder))).await?;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    let at = place.path(&format!("/{}", made.text("id")?));
+    // Without an `If-Match` a change goes over whatever is there.
+    for n in 2..=5 {
+        let files = json!({ "files": project("p", folder, &format!("SELECT {n}")) });
+        let changed = send(&owner, "PATCH", &at, Some(&files)).await?;
+        assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
+        assert_eq!(changed.body["current_version"], n);
+    }
+
+    let mut pages: Vec<Vec<i64>> = Vec::new();
+    let mut uri = format!("{at}/versions?page_size=2");
+    loop {
+        let page = get(&owner, &uri).await?;
+        assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+        let items = page.body["items"].as_array().cloned().unwrap_or_default();
+        pages.push(items.iter().filter_map(|v| v["number"].as_i64()).collect());
+        let Some(token) = page.body["next_page_token"].as_str() else {
+            break;
+        };
+        assert!(pages.len() < 5, "the pages do not end: {pages:?}");
+        uri = format!("{at}/versions?page_size=2&page_token={token}");
+    }
+    assert_eq!(pages, [vec![5, 4], vec![3, 2], vec![1]]);
+
+    for other in ["%2B1", "+1", "01", "-1", "0", "6", "one", "99999999999"] {
+        let none = get(&owner, &format!("{at}/versions/{other}")).await?;
+        assert_eq!(none.status, StatusCode::NOT_FOUND, "{other}: {}", none.body);
+        assert_eq!(none.class(), NOT_FOUND, "{other}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_taken_folder_names_its_pipeline_only_to_who_may_read_it() -> Fallible {
+    let db = TestDb::new().await?;
+    let place = Workspace::make(&db, "w").await?;
+    let beside = Workspace::beside(&db, place.org, "w2").await?;
+    let person = place.person();
+    let owner = app_with(&db, person, &[])?;
+    let taken = new("first", Some("s3://team/a"));
+    let made = send(&owner, "POST", &place.path(""), Some(&taken)).await?;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+
+    let reader = app_with(&db, place.person(), &["read"])?;
+    let stranger = app_with(&db, place.person(), &[])?;
+    // Another workspace's pipeline is not named, not even to its owner.
+    for (who, app, at, named) in [
+        ("owner", &owner, &place, true),
+        ("reader", &reader, &place, true),
+        ("stranger", &stranger, &place, false),
+        ("owner, beside", &owner, &beside, false),
+        ("reader, beside", &reader, &beside, false),
+    ] {
+        let body = new("second", Some("s3://team/a"));
+        let refused = send(app, "POST", &at.path(""), Some(&body)).await?;
+        assert_eq!(refused.status, StatusCode::CONFLICT, "{who}");
+        assert_eq!(refused.class(), STORAGE_CLAIMED, "{who}");
+        assert_eq!(refused.message().contains("`first`"), named, "{who}");
+    }
+    Ok(())
+}
+
+/// `read_one` and `read_page`, which the MCP read tools call.
+#[tokio::test]
+async fn a_read_sees_only_what_the_caller_may() -> Fallible {
+    let db = TestDb::new().await?;
+    let place = Workspace::make(&db, "w").await?;
+    let owner = place.person();
+    let other = place.person();
+    let path = place.path("");
+    for name in ["one", "two"] {
+        let made = send(
+            &app(&db, owner, Setup::default())?,
+            "POST",
+            &path,
+            Some(&json!({"name": name})),
+        )
+        .await?;
+        assert_eq!(made.status, 201, "{:?}", made.body);
+    }
+
+    let plain = common::pipelines(
+        &db,
+        &Setup {
+            holds: &[],
+            ..Setup::default()
+        },
+    );
+    let reader = common::pipelines(
+        &db,
+        &Setup {
+            holds: ALL,
+            ..Setup::default()
+        },
+    );
+
+    // The owner lists their own with no grant, another person lists none.
+    assert_eq!(
+        plain
+            .read_page(&owner, place.ws, None, None)
+            .await?
+            .items
+            .len(),
+        2
+    );
+    assert!(
+        plain
+            .read_page(&other, place.ws, None, None)
+            .await?
+            .items
+            .is_empty()
+    );
+    assert_eq!(
+        reader
+            .read_page(&other, place.ws, None, None)
+            .await?
+            .items
+            .len(),
+        2
+    );
+
+    // Forbidden and missing answer alike.
+    for name in ["one", "missing"] {
+        let refused = plain
+            .read_one(&other, place.ws, name)
+            .await
+            .err()
+            .ok_or(name)?;
+        assert_eq!(
+            (refused.status(), refused.class()),
+            (404, Some(NOT_FOUND)),
+            "{name}"
+        );
+    }
+    assert_eq!(reader.read_one(&other, place.ws, "one").await?.name, "one");
+
+    // Two pages, no token on the last one.
+    let first = reader.read_page(&other, place.ws, Some(1), None).await?;
+    assert_eq!(first.items.len(), 1);
+    assert!(first.next_page_token.is_some());
+    let second = reader
+        .read_page(&other, place.ws, Some(1), first.next_page_token)
+        .await?;
+    assert_eq!(second.items.len(), 1);
+    assert!(second.next_page_token.is_none());
+
+    for (size, token) in [(Some(0), None), (Some(1001), None), (None, Some("!"))] {
+        let token = token.map(PageToken::new);
+        let refused = reader.read_page(&other, place.ws, size, token).await.err();
+        assert_eq!(refused.map(|e| e.status()), Some(400), "{size:?}");
+    }
     Ok(())
 }

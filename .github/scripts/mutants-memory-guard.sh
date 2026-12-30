@@ -5,7 +5,8 @@
 # allocation; within seconds the hosted runner (16 GB) freezes and the job ends "The operation was
 # canceled" or "lost communication", with no mutant named and the whole slice lost. This loop watches
 # MemAvailable and, below the threshold, kills the test binary (a process running from
-# <root>/target/*/deps/) with the largest resident set and says which, so the mutant counts as caught
+# <root>/target/*/deps/, or from Cargo 1.100 <root>/target/*/build/<package>/<hash>/out/<name>-<hash>;
+# a build script there has no -<hash> suffix) with the largest resident set and says which, so the mutant counts as caught
 # (its test failed) and the slice goes on.
 #
 # Usage: mutants-memory-guard.sh ROOT [THRESHOLD_MB [INTERVAL_SECONDS]]
@@ -25,7 +26,7 @@ check() {
   # -L dependency=, -o) and are often the largest processes during a build; killing one would
   # silently drop the mutant (unviable) or end the baseline build.
   read -r pid rss cmd < <(ps -eo pid=,rss=,args= --sort=-rss | awk -v pat="$root/target/" \
-    'index($3, pat) == 1 && $3 ~ /\/deps\/[^\/]+$/ {print; exit}')
+    'index($3, pat) == 1 && $3 ~ /\/(deps\/[^\/]+|build\/[^\/]+\/[^\/]+\/out\/[^\/]+-[0-9a-f]+)$/ {print; exit}')
   if [ -z "${pid:-}" ]; then
     echo "::warning::memory guard: $((avail_kb / 1024)) MB available and no test binary to kill"
     return 0

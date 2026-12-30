@@ -2,7 +2,7 @@ packages:
   - apps/*
   - packages/*
 patchedDependencies:
-  '@sveltejs/kit@3.5.2': patches/@sveltejs__kit@3.5.2.patch
+  '@sveltejs/kit@3.5.3': patches/@sveltejs__kit@3.5.3.patch
   style-mod@4.1.5: patches/style-mod@4.1.5.patch
 # Supply-chain cooldown: pnpm refuses to install a version published less than 7 days ago (minutes), the
 # same rule Renovate follows (renovate.json, minimumReleaseAge).

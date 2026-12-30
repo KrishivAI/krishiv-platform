@@ -1,24 +1,21 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- The entries of "+ New" in their groups. On a page of the catalog the entries that take a schema start in the open
-     one, which the menu names at its top. -->
+<!-- The entries of "+ New" in their groups. On a page of the catalog the entries that take a table or a
+     schema start from the open one, which the menu names at its top. -->
 <script lang="ts">
   /* eslint-disable svelte/no-navigation-without-resolve -- `base` has the console's base applied (consolePath in nav.ts) */
   import { page } from "$app/state";
-  import { addressName, addressParts } from "#lib/catalog/address.ts";
-  import * as m from "#lib/i18n/gen/frame.ts";
+  import { useQueryClient } from "@tanstack/svelte-query";
+  import * as m from "#lib/i18n/gen/new.ts";
   import Icon from "#lib/ui/Icon.svelte";
   import { groupLabel } from "./labels";
-  import { NEW_GROUPS, newEntries, newLabel, newPath, type Origin, takenBy } from "./new";
+  import { NEW_GROUPS, newEntries, newLabel, newPath, originOf, takenBy } from "./new";
 
   let { kinds, base, close }: { kinds: readonly string[]; base: string; close: () => void } = $props();
 
   const creatable = $derived(newEntries(kinds));
-  const origin = $derived.by((): Origin => {
-    const [cat, sch] = addressParts(page.url.pathname);
-    const into = cat && sch ? addressName([cat, sch]) : undefined;
-    return into === undefined ? {} : { into };
-  });
+  const client = useQueryClient();
+  const origin = $derived(originOf(client, page.params.ws ?? "", page.url));
   const startsFrom = $derived(creatable.map((e) => takenBy(e, origin)).find((name) => name !== undefined));
 </script>
 

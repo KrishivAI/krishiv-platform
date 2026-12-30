@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::{Extension, Router};
-use krishiv_platform_api::access::{AccessCheck, CheckFuture};
+use krishiv_platform_api::access::{AccessCheck, CheckFuture, HoldsCheck, HoldsFuture};
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
 use krishiv_platform_catalog::volumes::FilePath;
 use krishiv_platform_catalog::volumes::api::{DeleteAnswer, FileList, FileVersionList, ROUTES};
@@ -32,6 +32,8 @@ use uuid::Uuid;
     reason = "these tests put nothing in the store (`Folder::put`)"
 )]
 mod common;
+#[path = "common/holds.rs"]
+mod holds;
 mod records;
 
 use common::{Folder, TestResult, Vol, volume};
@@ -84,7 +86,11 @@ fn mounted<B: StorageBackend + 'static>(
     v: &Vol,
     backend: B,
 ) -> Result<Router, Box<dyn Error>> {
-    let files = Files::new(v.db.store.clone(), Arc::new(backend));
+    let files = Files::new(
+        v.db.store.clone(),
+        Arc::new(backend),
+        Arc::new(holds::HoldsAll),
+    );
     Ok(mount_files(router, &files)?.finish((), FrameConfig::default())?)
 }
 
@@ -99,6 +105,14 @@ impl S3Transport for Unreachable {
 
 /// [`app`] on a store that gives URLs.
 fn app_with_urls(v: &Vol) -> Result<Router, Box<dyn Error>> {
+    mounted(
+        router(v, "read", &vol_id(v))?,
+        v,
+        StaticBackend::new(s3_store()?),
+    )
+}
+
+fn s3_store() -> Result<S3Store<Unreachable>, Box<dyn Error>> {
     let key = VendedKey {
         access_key_id: "AKID".to_owned(),
         secret_access_key: "secret".to_owned(),
@@ -106,8 +120,7 @@ fn app_with_urls(v: &Vol) -> Result<Router, Box<dyn Error>> {
         expires_at: None,
     };
     let at = "http://files.example.com";
-    let store = S3Store::new(Unreachable, at, "us-east-1", "lake", "", key)?;
-    mounted(router(v, "read", &vol_id(v))?, v, StaticBackend::new(store))
+    Ok(S3Store::new(Unreachable, at, "us-east-1", "lake", "", key)?)
 }
 
 async fn get(
@@ -400,6 +413,29 @@ async fn a_read_waits_two_seconds_for_a_copy_then_names_the_staged_object() -> T
 }
 
 #[tokio::test]
+async fn a_store_that_gives_no_url_refuses_a_read_before_the_wait_for_a_copy() -> TestResult {
+    let v = volume().await?;
+    person(&v).await?;
+    write(&v, "raw/a.csv").await?;
+    let vol = vol_id(&v);
+    let no_address = StaticBackend::new(s3_store()?.without_public_endpoint());
+    let no_address = mounted(router(&v, "read", &vol)?, &v, no_address)?;
+    for (store, app) in [("folder", app(&v, &vol)?), ("no address", no_address)] {
+        let started = Instant::now();
+        let (status, body) = get(&app, v.ws, &vol, "/raw%2Fa.csv").await?;
+        let took = started.elapsed();
+        assert_eq!(status, StatusCode::CONFLICT, "{store}: {body}");
+        assert_eq!(
+            body["error"]["class"], "KRISHIV_FILE_URL_UNAVAILABLE",
+            "{store}"
+        );
+        // The waits alone take 2 s.
+        assert!(took < Duration::from_secs(2), "{store}: {took:?}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_file_deleted_while_a_read_waits_is_not_found() -> TestResult {
     const DELETED: &str = "UPDATE volume_files SET deleted_at = clock_timestamp() \
          WHERE volume_id = $1 AND path = 'raw/a.csv'";
@@ -645,5 +681,192 @@ async fn the_versions_page_and_need_read_on_a_visible_file() -> TestResult {
     let other = VolumeId::from_uuid(Uuid::new_v4()).to_string();
     let (status, _) = get(&app(&v, &other)?, v.ws, &other, "/a/versions").await?;
     assert_eq!(status, StatusCode::NOT_FOUND);
+    Ok(())
+}
+
+/// Holds `read` on the folders under one prefix alone.
+struct UnderFolder(&'static str);
+
+impl HoldsCheck for UnderFolder {
+    fn holds<'a>(
+        &'a self,
+        _: &'a Caller,
+        verb: &'static str,
+        kind: &'static str,
+        params: &'a [(String, String)],
+    ) -> HoldsFuture<'a> {
+        Box::pin(async move {
+            let inside = params
+                .iter()
+                .any(|(n, v)| n == "path" && v.starts_with(self.0));
+            Ok((verb, kind) == ("read", "volume") && inside)
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_list_answers_only_a_prefix_the_caller_holds() -> TestResult {
+    let v = volume().await?;
+    write(&v, "in/x.csv").await?;
+    write(&v, "out/y.csv").await?;
+    let vol = vol_id(&v);
+    let files = Files::new(
+        v.db.store.clone(),
+        Arc::new(Folder::new().backend.clone()),
+        Arc::new(UnderFolder("in/")),
+    );
+    let app = mount_files(router(&v, "read", &vol)?, &files)?.finish((), FrameConfig::default())?;
+    let (status, _) = get(&app, v.ws, &vol, "?prefix=in/").await?;
+    assert_eq!(status, StatusCode::OK);
+    for query in ["", "?prefix=out/", "?prefix=in", "?delimiter=/"] {
+        let (status, _) = get(&app, v.ws, &vol, query).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{query}");
+    }
+    Ok(())
+}
+
+/// Holds every prefix under one of these folders.
+struct UnderAny(&'static [&'static str]);
+
+impl HoldsCheck for UnderAny {
+    fn holds<'a>(
+        &'a self,
+        _: &'a Caller,
+        _: &'static str,
+        _: &'static str,
+        params: &'a [(String, String)],
+    ) -> HoldsFuture<'a> {
+        Box::pin(async move {
+            Ok(params
+                .iter()
+                .any(|(n, v)| n == "path" && self.0.iter().any(|f| v.starts_with(f))))
+        })
+    }
+}
+
+/// A `read` grant row to the caller on the folder `prefix`.
+async fn folder_grant(v: &Vol, prefix: &str) -> TestResult {
+    let mut tx = v.db.store.workspace(v.org, v.ws).await?;
+    sqlx::query(
+        "INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, granted_by) \
+         VALUES ($1, $2, gen_random_uuid(), 'volume_path', $3, 'READ', '', $4, $4)",
+    )
+    .bind(v.org)
+    .bind(v.ws)
+    .bind(format!("{}/{prefix}", v.volume))
+    .bind(v.person)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Every page of `query`, one entry each: the file paths and the folders, as they came.
+async fn walk(app: &Router, v: &Vol, query: &str) -> Result<Vec<String>, Box<dyn Error>> {
+    let mut seen = Vec::new();
+    let mut token = String::new();
+    for _ in 0..20 {
+        let uri = format!("{query}{token}");
+        let (status, body) = get(app, v.ws, &vol_id(v), &uri).await?;
+        assert_eq!(status, StatusCode::OK, "{uri}: {body}");
+        let next = body["next_page_token"].as_str().map(str::to_owned);
+        let list: FileList = serde_json::from_value(body)?;
+        assert!(list.files.len() + list.folders.len() <= 1, "{uri}");
+        seen.extend(list.files.into_iter().map(|f| f.path));
+        seen.extend(list.folders);
+        match next {
+            Some(next) => token = format!("&page_token={next}"),
+            None => return Ok(seen),
+        }
+    }
+    Err("the list does not end".into())
+}
+
+#[tokio::test]
+async fn a_list_above_the_granted_folders_shows_them_alone() -> TestResult {
+    let v = volume().await?;
+    for path in [
+        "a.csv",
+        "in/x.csv",
+        "in/sub/y.csv",
+        "mid/z.csv",
+        "out/deep/q.csv",
+        "out/no.csv",
+        "zz.csv",
+    ] {
+        write(&v, path).await?;
+    }
+    person(&v).await?;
+    // One nested in another, one with no file, one two levels down.
+    for folder in ["in/", "in/sub/", "empty/", "out/deep/"] {
+        folder_grant(&v, folder).await?;
+    }
+    let files = Files::new(
+        v.db.store.clone(),
+        Arc::new(Folder::new().backend.clone()),
+        Arc::new(UnderAny(&["in/", "empty/", "out/deep/"])),
+    );
+    let app = mount_files(router(&v, "read", &vol_id(&v))?, &files)?
+        .finish((), FrameConfig::default())?;
+    let all = ["in/sub/y.csv", "in/x.csv", "out/deep/q.csv"];
+    assert_eq!(walk(&app, &v, "?page_size=1").await?, all);
+    assert_eq!(walk(&app, &v, "?page_size=1&prefix=i").await?, all[..2]);
+    assert_eq!(walk(&app, &v, "?page_size=1&prefix=out/").await?, all[2..]);
+    assert_eq!(
+        walk(&app, &v, "?page_size=1&delimiter=/").await?,
+        ["in/", "out/"]
+    );
+    assert_eq!(
+        walk(&app, &v, "?page_size=1&delimiter=/&prefix=out/").await?,
+        ["out/deep/"]
+    );
+    for query in ["?prefix=mid/", "?prefix=a", "?delimiter=/&prefix=z"] {
+        let (status, _) = get(&app, v.ws, &vol_id(&v), query).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{query}");
+    }
+    Ok(())
+}
+
+/// Answers as the platform's check does, on a connection of the store's pool.
+struct FromThePool(krishiv_platform_store::Store, Uuid, Uuid);
+
+impl HoldsCheck for FromThePool {
+    fn holds<'a>(
+        &'a self,
+        _: &'a Caller,
+        _: &'static str,
+        _: &'static str,
+        params: &'a [(String, String)],
+    ) -> HoldsFuture<'a> {
+        Box::pin(async move {
+            let tx = self.0.workspace(self.1, self.2).await;
+            let tx = tx.map_err(|_| ApiError::new(ErrorCode::Internal, "No connection."))?;
+            drop(tx);
+            Ok(params.iter().any(|(n, v)| n == "path" && v == "in/"))
+        })
+    }
+}
+
+/// More listings at once than the pool has connections: none holds one while it asks for another.
+#[tokio::test]
+async fn listings_of_granted_folders_do_not_stall_the_pool() -> TestResult {
+    let v = volume().await?;
+    write(&v, "in/x.csv").await?;
+    person(&v).await?;
+    folder_grant(&v, "in/").await?;
+    let files = Files::new(
+        v.db.store.clone(),
+        Arc::new(Folder::new().backend.clone()),
+        Arc::new(FromThePool(v.db.store.clone(), v.org, v.ws)),
+    );
+    let app = mount_files(router(&v, "read", &vol_id(&v))?, &files)?
+        .finish((), FrameConfig::default())?;
+    let vol = vol_id(&v);
+    let one = || get(&app, v.ws, &vol, "");
+    let answers = tokio::join!(one(), one(), one(), one(), one(), one(), one(), one());
+    for answer in <[_; 8]>::from(answers) {
+        let (status, body) = answer?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
     Ok(())
 }

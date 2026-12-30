@@ -539,7 +539,7 @@ class Findings(unittest.TestCase):
         self.assertFinding(step_six, "a JSON span that is not step 5's block")
 
     def test_served_page_with_a_placeholder_left(self) -> None:
-        page = filled().replace("Krishiv Platform 0.1.0", "Krishiv Platform <v>")
+        page = filled().replace("Krishiv Data Platform 0.1.0", "Krishiv Data Platform <v>")
         self.assertFinding_with(page, "<v> is not filled on the served page")
         page = filled().replace('"version":"0.1.0"', '"version":"<v>"')
         self.assertFinding_with(page, "<v> is not filled on the served page")

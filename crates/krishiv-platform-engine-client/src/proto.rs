@@ -939,6 +939,9 @@ message! {
 /// and has no member id.
 pub const MEMBER_ID_REVISION: i64 = 6;
 
+/// The `admin_v1_revision` that added the calls of pipelines.
+pub const PIPELINES_REVISION: i64 = 5;
+
 message! {
     /// `krishiv.admin.v1.GetReadinessRequest`.
     GetReadinessRequest {}
@@ -1141,6 +1144,216 @@ message! {
     ReplaceResourceGroupConfigResponse {
         /// The etag of the document now in force.
         etag: String = 1 scalar string,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.PipelineMemberRun`: one dataset in a run of a pipeline.
+    PipelineMemberRun {
+        /// The dataset's name.
+        member: String = 1 scalar string,
+        /// The engine's word for its state.
+        status: String = 2 scalar string,
+        /// The id of its refresh; empty before it starts.
+        refresh_id: String = 3 scalar string,
+        /// The class of its error; empty without one.
+        error_class: String = 4 scalar string,
+        /// Whether it was left out because one that it reads failed.
+        downstream: bool = 5 scalar bool,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.PipelineRun`: one recorded run of a pipeline.
+    PipelineRun {
+        /// The run.
+        run_id: String = 1 scalar string,
+        /// Its pipeline.
+        pipeline_id: String = 2 scalar string,
+        /// The version of the definition it carries out.
+        version: i64 = 3 scalar int64,
+        /// What started it: `manual`, `schedule`, `admin`, ….
+        trigger: String = 4 scalar string,
+        /// Who started it.
+        triggered_by: String = 5 scalar string,
+        /// The principal it runs as.
+        run_as: String = 6 scalar string,
+        /// When it started.
+        started: Option<Timestamp> = 7 optional message,
+        /// When it ended; absent while it has not.
+        ended: Option<Timestamp> = 8 optional message,
+        /// `queued`, `running`, `succeeded`, `failed` or `cancelled`.
+        status: String = 9 scalar string,
+        /// The class of its error; empty without one.
+        error_class: String = 10 scalar string,
+        /// The SQLSTATE of its error; empty without one.
+        sql_state: String = 11 scalar string,
+        /// Its datasets.
+        members: Vec<PipelineMemberRun> = 13 repeated message,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.Pipeline` (only what this client reads).
+    Pipeline {
+        /// The pipeline.
+        pipeline_id: String = 1 scalar string,
+        /// `active`, `paused` or `stopped`.
+        state: String = 5 scalar string,
+        /// Whether it was transferred and its new owner has not resumed it.
+        awaiting_owner: bool = 6 scalar bool,
+        /// The version of the definition in force.
+        version: i64 = 7 scalar int64,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.GetPipelineRequest`.
+    GetPipelineRequest {
+        /// The pipeline.
+        pipeline_id: String = 1 scalar string,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.GetPipelineResponse`.
+    GetPipelineResponse {
+        /// The pipeline.
+        pipeline: Option<Pipeline> = 1 optional message,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.ListPipelineRunsRequest`.
+    ListPipelineRunsRequest {
+        /// The pipeline.
+        pipeline_id: String = 1 scalar string,
+        /// The most runs of one page.
+        page_size: i32 = 2 scalar int32,
+        /// The page; empty for the first.
+        page_token: String = 3 scalar string,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.ListPipelineRunsResponse`.
+    ListPipelineRunsResponse {
+        /// The runs of this page, newest first.
+        runs: Vec<PipelineRun> = 1 repeated message,
+        /// The next page's token; empty on the last page.
+        next_page_token: String = 2 scalar string,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.GetPipelineRunRequest`.
+    GetPipelineRunRequest {
+        /// The pipeline.
+        pipeline_id: String = 1 scalar string,
+        /// The run.
+        run_id: String = 2 scalar string,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.GetPipelineRunResponse`.
+    GetPipelineRunResponse {
+        /// The run.
+        run: Option<PipelineRun> = 1 optional message,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.RunPipelineRequest`.
+    RunPipelineRequest {
+        /// The pipeline.
+        pipeline_id: String = 1 scalar string,
+        /// Refreshes only these datasets and the ones that read them; empty for all.
+        refresh: Vec<String> = 2 repeated string,
+        /// Computes these again from nothing.
+        full_refresh: Vec<String> = 3 repeated string,
+        /// Computes every dataset again from nothing; not together with a selection.
+        full_refresh_all: bool = 4 scalar bool,
+        /// Names the call in the engine's own records.
+        request_id: String = 5 scalar string,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.RunPipelineResponse`.
+    RunPipelineResponse {
+        /// The run it queued.
+        run_id: String = 1 scalar string,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.StopPipelineRequest`; `ResumePipelineRequest` has the same fields.
+    PipelineStateRequest {
+        /// The pipeline.
+        pipeline_id: String = 1 scalar string,
+        /// Names the call in the engine's own records.
+        request_id: String = 2 scalar string,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.StopPipelineResponse`; `ResumePipelineResponse` has the same field.
+    PipelineStateResponse {
+        /// The pipeline as it is now.
+        pipeline: Option<Pipeline> = 1 optional message,
+    }
+}
+
+message! {
+    /// `arrow.flight.protocol.FlightDescriptor` of a command.
+    FlightDescriptor {
+        /// `DescriptorType`: 2 is `CMD`.
+        r#type: i32 = 1 scalar int32,
+        /// The command: an `Any`.
+        cmd: Vec<u8> = 2 scalar bytes,
+    }
+}
+
+message! {
+    /// `arrow.flight.protocol.sql.CommandStatementQuery`.
+    CommandStatementQuery {
+        /// The statement.
+        query: String = 1 scalar string,
+    }
+}
+
+message! {
+    /// `arrow.flight.protocol.Ticket`.
+    Ticket {
+        /// Opaque to the client.
+        ticket: Vec<u8> = 1 scalar bytes,
+    }
+}
+
+message! {
+    /// `arrow.flight.protocol.FlightEndpoint`; its locations are not read (the engine names none).
+    FlightEndpoint {
+        /// What `DoGet` takes.
+        ticket: Option<Ticket> = 1 optional message,
+    }
+}
+
+message! {
+    /// `arrow.flight.protocol.FlightInfo`.
+    FlightInfo {
+        /// Where the result is read.
+        endpoint: Vec<FlightEndpoint> = 3 repeated message,
+    }
+}
+
+message! {
+    /// `arrow.flight.protocol.FlightData`: one Arrow IPC message.
+    FlightData {
+        /// The message's header (the IPC `Message` flatbuffer).
+        data_header: Vec<u8> = 2 scalar bytes,
+        /// Its body.
+        data_body: Vec<u8> = 1000 scalar bytes,
     }
 }
 

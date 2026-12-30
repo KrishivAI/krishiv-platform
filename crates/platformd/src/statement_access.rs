@@ -60,7 +60,7 @@
 //!
 //! **The MCP statements** (`crate::mcp_statements`) ask the same decision through
 //! [`DecisionStatements::decide_unrecorded`]: their own record of the statement carries the refusal and its chain, so
-//! one refusal is one record.
+//! one refusal is one record. So does the gateway token (`crate::gateway_token`).
 
 use jiff::Timestamp;
 use std::sync::Arc;
@@ -323,6 +323,39 @@ impl DecisionStatements {
         .await
     }
 
+    /// The answer to `RUN` for the principal `principal_id` in work that no request asked for, such as a pipeline's
+    /// checks: a refusal's record is written and committed with it.
+    pub(crate) async fn decide_background(
+        &self,
+        org_id: Uuid,
+        principal_id: Uuid,
+        workspace_id: Uuid,
+        compute_id: Uuid,
+    ) -> Result<RunDecision, ApiError> {
+        let mut tx = self
+            .store
+            .workspace(org_id, workspace_id)
+            .await
+            .map_err(|e| failure(&e))?;
+        let recorder = Recorder::default();
+        let answer = self
+            .decide_and_record(
+                &mut tx,
+                principal_id,
+                &recorder,
+                None,
+                workspace_id,
+                compute_id,
+            )
+            .await?;
+        if answer == RunDecision::Hidden {
+            self.record_hidden(&mut tx, principal_id, &recorder, None, compute_id)
+                .await?;
+        }
+        commit(tx, !matches!(answer, RunDecision::Allowed { .. })).await?;
+        Ok(answer)
+    }
+
     /// The answer to `RUN` for the principal `principal_id`, with no record of a refusal: the caller writes one.
     pub(crate) async fn decide_unrecorded(
         &self,
@@ -336,10 +369,22 @@ impl DecisionStatements {
             .workspace(org_id, workspace_id)
             .await
             .map_err(|e| failure(&e))?;
-        let decided = decide_in(&mut tx, principal_id, workspace_id, compute_id)
+        let decision =
+            Self::decide_unrecorded_in(&mut tx, principal_id, workspace_id, compute_id).await?;
+        tx.commit().await.map_err(|e| failure(&e))?;
+        Ok(decision)
+    }
+
+    /// [`Self::decide_unrecorded`] in `tx`, a transaction of the workspace.
+    pub(crate) async fn decide_unrecorded_in(
+        tx: &mut TenantTx,
+        principal_id: Uuid,
+        workspace_id: Uuid,
+        compute_id: Uuid,
+    ) -> Result<RunDecision, ApiError> {
+        let decided = decide_in(tx, principal_id, workspace_id, compute_id)
             .await
             .map_err(|e| failure(&e))?;
-        tx.commit().await.map_err(|e| failure(&e))?;
         match decided {
             Some((decision, path)) => run_decision(&decision, &path),
             None => Ok(RunDecision::Hidden),

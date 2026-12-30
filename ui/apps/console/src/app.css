@@ -109,25 +109,11 @@ dialog.k-palette::backdrop {
   display: grid;
   gap: var(--space-3);
   padding: var(--space-4) 0;
-  max-width: 56ch;
+  max-width: var(--w-text);
 }
 .k-form {
   display: grid;
   gap: var(--space-4);
-}
-.k-codes {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-2);
-  font: var(--t-data);
-  font-family: var(--font-mono);
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.k-secret {
-  font-family: var(--font-mono);
-  overflow-wrap: anywhere;
 }
 
 /* Overrides of the copied components that U6's gate needs. */
@@ -138,16 +124,6 @@ dialog.k-palette::backdrop {
     transition:
       transform var(--dur-2) var(--ease),
       visibility 0s linear var(--dur-2);
-  }
-}
-/* 1024-1279 px: the search box is 200 px, too narrow for its label, which would be cut short; it shows the icon
-   and the key, as under 1024 px (the label stays its accessible name). */
-@media (max-width: 1279px) {
-  .k-search .ph {
-    display: none;
-  }
-  .k-search {
-    width: auto;
   }
 }
 /* The initials are drawn, not text: the button's name is the person's full name (WCAG 2.5.3 label in name). */

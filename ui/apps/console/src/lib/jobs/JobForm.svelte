@@ -28,10 +28,11 @@
   import { zoneChoices, zoneName } from "#lib/zones.ts";
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
+  import Loading from "#lib/states/Loading.svelte";
   import ComputeSelect from "./ComputeSelect.svelte";
   import MoreOptions from "./MoreOptions.svelte";
   import JobSummary from "./JobSummary.svelte";
-  import ScheduleFields from "./ScheduleFields.svelte";
 
   let {
     values = $bindable(),
@@ -54,6 +55,22 @@
   } = $props();
 
   const id = $props.id();
+  // A job starts with no schedule: a schedule's fields load when there is one to show.
+  const scheduleFields = () => import("./ScheduleFields.svelte");
+  const KIND_LABEL = {
+    sql: em.kindSql,
+    python: em.kindPython,
+    condition: em.kindCondition,
+    run_job: em.kindRunJob,
+    for_each: em.kindForEach,
+    ingest: em.kindIngest,
+  };
+  /** The one text field of each task type that is not SQL: its name, label and help. */
+  const ONE_FIELD = {
+    python: ["file", em.formFile, em.formFileHelp],
+    condition: ["expression", em.formExpression, em.formExpressionHelp],
+    run_job: ["job", em.formRunJob, em.formRunJobHelp],
+  } as const;
   let tried = $state(false);
   const checked = $derived(check(values));
   const server = $derived<Problems>(
@@ -148,7 +165,7 @@
   }
 </script>
 
-<form class="stack jb-form" novalidate onsubmit={submit} bind:this={form}>
+<form class="stack jb-form k-measure--side" novalidate onsubmit={submit} bind:this={form}>
   {#if general}<ErrorState {error} />{/if}
   {#if tried && Object.keys(problems).length > 0}
     <div class="k-callout k-callout--warn" role="alert">
@@ -219,7 +236,8 @@
                 <div class="k-field" class:k-field--error={invalid(`${at}/kind`)}>
                   <label for="{id}-t{i}-kind">{em.formKind()}</label>
                   <!-- The server does not run Python tasks yet, and the form cannot set the branches of a condition task:
-                       only a task saved as one of these (it has a file or an expression) shows the type. -->
+                       only a task saved as one of these (it has a file, an expression, a job or items) shows the type. An ingest
+                       task likewise, and the form sends its definition back as it was saved. -->
                   <select
                     id="{id}-t{i}-kind"
                     class="k-select"
@@ -227,9 +245,9 @@
                     aria-invalid={invalid(`${at}/kind`)}
                     aria-describedby={described(`t${i}-kind`, `${at}/kind`)}
                   >
-                    {#each TASK_KINDS.filter((k) => k === "sql" || task.kind === k || (k === "python" && task.file !== "") || (k === "condition" && task.expression !== "")) as k (k)}
+                    {#each TASK_KINDS.filter((k) => k === "sql" || task.kind === k || (k === "python" && task.file !== "") || (k === "condition" && task.expression !== "") || (k === "run_job" && task.job !== "") || (k === "for_each" && task.saved?.items !== undefined) || (k === "ingest" && task.saved?.ingest)) as k (k)}
                       <option value={k}>
-                        {k === "sql" ? em.kindSql() : k === "python" ? em.kindPython() : em.kindCondition()}
+                        {KIND_LABEL[k]()}
                       </option>
                     {/each}
                   </select>
@@ -270,37 +288,26 @@
                     <p class="k-field-msg" id="{id}-t{i}-st-e">{problemsUnder(problems, sp).join(" ")}</p>
                   {/if}
                 </div>
-              {:else if task.kind === "condition"}
-                {@const ep = `${at}/expression`}
-                <div class="k-field" class:k-field--error={invalid(ep)}>
-                  <label for="{id}-t{i}-expression">{em.formExpression()}</label>
-                  <input
-                    id="{id}-t{i}-expression"
-                    class="k-input mono"
-                    bind:value={task.expression}
-                    autocomplete="off"
-                    spellcheck="false"
-                    aria-invalid={invalid(ep)}
-                    aria-describedby={described(`t${i}-expression`, ep, true)}
-                  />
-                  <p class="help" id="{id}-t{i}-expression-h">{em.formExpressionHelp()}</p>
-                  {#if invalid(ep)}<p class="k-field-msg" id="{id}-t{i}-expression-e">{problems[ep]}</p>{/if}
-                </div>
+              {:else if task.kind === "ingest"}
+                <p class="help">{em.formIngestKept()}</p>
+              {:else if task.kind === "for_each"}
+                <p class="help">{em.formForEachHelp()}</p>
               {:else}
-                {@const fp = `${at}/file`}
+                {@const [f, label, help] = ONE_FIELD[task.kind]}
+                {@const fp = `${at}/${f}`}
                 <div class="k-field" class:k-field--error={invalid(fp)}>
-                  <label for="{id}-t{i}-file">{em.formFile()}</label>
+                  <label for="{id}-t{i}-{f}">{label()}</label>
                   <input
-                    id="{id}-t{i}-file"
+                    id="{id}-t{i}-{f}"
                     class="k-input mono"
-                    bind:value={task.file}
+                    bind:value={task[f]}
                     autocomplete="off"
                     spellcheck="false"
                     aria-invalid={invalid(fp)}
-                    aria-describedby={described(`t${i}-file`, fp, true)}
+                    aria-describedby={described(`t${i}-${f}`, fp, true)}
                   />
-                  <p class="help" id="{id}-t{i}-file-h">{em.formFileHelp()}</p>
-                  {#if invalid(fp)}<p class="k-field-msg" id="{id}-t{i}-file-e">{problems[fp]}</p>{/if}
+                  <p class="help" id="{id}-t{i}-{f}-h">{help()}</p>
+                  {#if invalid(fp)}<p class="k-field-msg" id="{id}-t{i}-{f}-e">{problems[fp]}</p>{/if}
                 </div>
               {/if}
               {#if choices.length > 0 || task.after.length > 0}
@@ -372,15 +379,20 @@
                   {em.formRemoveSchedule({ n: i + 1 })}
                 </button>
               </div>
-              <ScheduleFields
-                {ws}
-                id="{id}-g{i}"
-                {trigger}
-                {zones}
-                problem={problems[`${at}/expression`]}
-                zoneProblem={problems[`${at}/time_zone`]}
-                onchange={(change) => Object.assign(trigger, change)}
-              />
+              <!-- Loaded with the first schedule: a new job has none (U6's page budget). -->
+              <Lazy load={scheduleFields} loading={Loading}>
+                {#snippet children(ScheduleFields)}
+                  <ScheduleFields
+                    {ws}
+                    id="{id}-g{i}"
+                    {trigger}
+                    {zones}
+                    problem={problems[`${at}/expression`]}
+                    zoneProblem={problems[`${at}/time_zone`]}
+                    onchange={(change) => Object.assign(trigger, change)}
+                  />
+                {/snippet}
+              </Lazy>
             </fieldset>
           {/each}
           <div>

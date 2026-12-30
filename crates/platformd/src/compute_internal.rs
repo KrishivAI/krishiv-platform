@@ -3,8 +3,10 @@
 //! The compute-internal listener (J6-E4): `/internal/compute/v1/`, called by a member with its own
 //! compute-internal token (the file the member's engine setting names as `<member-token>`). It holds the Iceberg
 //! REST catalog under [`ICEBERG_ROOT`], so a started member's engine reads the workspace's catalogs as the
-//! statement's owner (`crate::act_as`), [`ACCESS_CHECK`], which says whether a session may open on the member, the
-//! renewal and the close of a session's grant (`crate::session_grants`), and records ingest (`records:ingest`, a member's collector posting its query events:
+//! statement's owner (`crate::act_as`), the metric view routes under [`METRIC_VIEWS_ROOT`] (the same callers),
+//! [`ACCESS_CHECK`], which says whether a session may open on the member, the renewal and the close of a session's
+//! grant (`crate::session_grants`), its exchange for a token of the AI gateway (`crate::gateway_token`), and records
+//! ingest (`records:ingest`, a member's collector posting its query events:
 //! `krishiv_platform_records::serve`).
 //!
 //! **The caller:** every request under the root carries `Authorization: Bearer <token>`, checked by the listener's
@@ -24,8 +26,8 @@
 //!
 //! A refused token's cause is handed to the frame, which logs it under the support id; the body says only `401`.
 //!
-//! The table holds [`ACCESS_CHECK`], `RENEW_GRANT`, `CLOSE_GRANT` and `records:ingest`; the catalog is a protocol root, so the frame gives it the
-//! support id, the deadline and the body limit.
+//! The table holds [`ACCESS_CHECK`], `RENEW_GRANT`, `CLOSE_GRANT`, `GATEWAY_TOKEN` and `records:ingest`; the
+//! catalog is a protocol root, so the frame gives it the support id, the deadline and the body limit.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -50,13 +52,21 @@ use krishiv_platform_types::clock::SystemClock;
 use serde_json::Value;
 
 use crate::access_check::{ACCESS_CHECK, SessionAccess, check_access};
-use crate::act_as::iceberg_internal;
+use crate::act_as::{iceberg_internal, metric_views_internal};
+use crate::gateway_token::{GATEWAY_TOKEN, create_gateway_token};
 use crate::install_authority::InstallAuthority;
+use crate::managed::{ManagedCommits, StorageRoot};
 use crate::mounts::{NoCommits, iceberg_state};
 use crate::program_engine::Assertions;
 use crate::serve::ServeError;
 use crate::session_grants::{CLOSE_GRANT, RENEW_GRANT, close_grant, renew_grant};
 use crate::statement_exchange::{self, Exchange};
+
+/// The root of the metric view routes (`{ws}/metric-views`), with the callers of [`ICEBERG_ROOT`].
+pub const METRIC_VIEWS_ROOT: &str = "/internal/compute/v1/w";
+
+/// The largest metric view body: its parts are limited one by one.
+const METRIC_VIEWS_BODY_LIMIT: usize = 2 * 1024 * 1024;
 
 /// The Iceberg REST catalog's root on this listener: a member's `krishiv.catalog.<name>.uri` is the listener's
 /// address with this path.
@@ -98,6 +108,28 @@ pub fn router(
     )
 }
 
+/// [`router`] committing through the managed storage at `root` (already [`StorageRoot::prepare`]d), as `serve`
+/// commits on a folder: a caller's writes are admitted or refused instead of failing for lack of a root.
+///
+/// # Errors
+/// As [`router`], and [`ServeError::Config`] when `root` needs an object store.
+pub fn router_committing(
+    store: &Store,
+    verifier: impl VerifyToken,
+    frame: FrameConfig,
+    root: &StorageRoot,
+) -> Result<Router, ServeError> {
+    let commits = ManagedCommits::open(root, None, "", store)?;
+    router_over(
+        iceberg_state(store.clone(), Arc::new(commits)),
+        SessionAccess::new(store.clone(), Arc::new(SystemClock), None, Arc::default()),
+        &IngestService::new(store.clone(), Arc::default()),
+        verifier,
+        frame,
+        None,
+    )
+}
+
 /// [`router`] with the statement token exchange (`exchange`) mounted beside the catalog, as `serve` builds the
 /// listener. No program's certificate may act for a principal in [`ACCESS_CHECK`] here.
 ///
@@ -116,7 +148,8 @@ pub fn router_with_exchange(
             Arc::new(SystemClock),
             None,
             Arc::clone(&exchange.metrics),
-        ),
+        )
+        .with_signer(exchange.signer.clone()),
         &IngestService::new(store.clone(), Arc::default()),
         verifier,
         frame,
@@ -136,19 +169,27 @@ pub(crate) fn router_over(
     exchange: Option<Exchange>,
 ) -> Result<Router, ServeError> {
     let auth: Arc<dyn InternalAuth> = Arc::new(BearerTokens::new(verifier));
-    let catalog =
-        iceberg_internal(state).layer(middleware::from_fn_with_state(auth.clone(), authenticate));
+    let catalog = iceberg_internal(state.clone())
+        .layer(middleware::from_fn_with_state(auth.clone(), authenticate));
+    let metric_views = metric_views_internal(state)
+        .layer(middleware::from_fn_with_state(auth.clone(), authenticate));
     let mut entries = ingest_entries();
-    entries.extend([&ACCESS_CHECK, &RENEW_GRANT, &CLOSE_GRANT]);
+    entries.extend([&ACCESS_CHECK, &RENEW_GRANT, &CLOSE_GRANT, &GATEWAY_TOKEN]);
     let table = RouteTable::new(entries).map_err(ServeError::Table)?;
     let protocol = Protocol::new(ICEBERG_ROOT, catalog, frame_error)
         .deadline(ICEBERG_DEADLINE)
         .body_limit(ICEBERG_BODY_LIMIT);
+    let metric_views = Protocol::new(METRIC_VIEWS_ROOT, metric_views, frame_error)
+        .deadline(ICEBERG_DEADLINE)
+        .body_limit(METRIC_VIEWS_BODY_LIMIT);
     let router = ApiRouter::internal(table, Listener::ComputeInternal, auth)?
         .mount(&ACCESS_CHECK, check_access)?
         .mount(&RENEW_GRANT, renew_grant)?
-        .mount(&CLOSE_GRANT, close_grant)?;
-    let mut router = mount_ingest(router, ingest)?.protocol(protocol)?;
+        .mount(&CLOSE_GRANT, close_grant)?
+        .mount(&GATEWAY_TOKEN, create_gateway_token)?;
+    let mut router = mount_ingest(router, ingest)?
+        .protocol(protocol)?
+        .protocol(metric_views)?;
     if let Some(exchange) = exchange {
         router = router.protocol(statement_exchange::protocol(exchange))?;
     }
@@ -172,6 +213,7 @@ pub(crate) struct Parts<'a> {
 pub(crate) fn router_at(bound: SocketAddr, parts: Parts<'_>) -> Result<Router, ServeError> {
     let issuer: Arc<str> = Arc::from(format!("http://{bound}"));
     parts.assertions.issued_at(Arc::clone(&issuer));
+    let access = parts.access.with_signer(parts.signer.clone());
     let exchange = Exchange {
         store: parts.store,
         keys: parts.keys.clone(),
@@ -183,7 +225,7 @@ pub(crate) fn router_at(bound: SocketAddr, parts: Parts<'_>) -> Result<Router, S
     let (state, config) = (parts.state, FrameConfig::default());
     router_over(
         state,
-        parts.access,
+        access,
         parts.ingest,
         parts.keys,
         config,

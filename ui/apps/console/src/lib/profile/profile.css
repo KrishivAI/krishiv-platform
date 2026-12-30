@@ -1,10 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 /* Copyright 2026 Krishiv AI */
-/* My profile: one column of sections, each a card; facts as a two-column list. */
-/* The sections are narrower than the page, so its left edge is the other pages'. */
-.p-page > .p-section {
-  max-width: 60rem;
-}
+/* My profile: sections, each a card, side by side where they fit (.k-flow); facts as a two-column list. */
 .p-section {
   display: flex;
   flex-direction: column;

@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 //! `grant_write` (ID1-6) against a real database: the adds and
 //! removes, the two versions, the records and events of a change, nothing for a call that changes nothing, the
-//! `If-Match` compare, adds and removes on a securable in the trash, rule 8's grant-time half over every verb and kind, and two writers of one object.
+//! `If-Match` compare, adds and removes on a securable in the trash, rule 8's grant-time half over every verb and kind, and two writers of one object, and the notices of what is added.
 
 use std::error::Error;
 use std::time::Duration;
@@ -990,5 +990,119 @@ async fn the_second_writer_waits_and_reads_the_first_writers_rows() -> TestResul
     let written = second.await?.map_err(|e| e.to_string())?;
     assert_eq!((written.changed, written.version), (false, 1));
     assert_eq!(left(&w, "t5").await?.rows, 1);
+    Ok(())
+}
+
+/// `(person, workspace, kind, subject kind, subject id)` of every notice of the organization.
+type Told = Vec<(Uuid, Option<Uuid>, String, String, String)>;
+
+async fn told(w: &World) -> Result<Told, Box<dyn Error>> {
+    let mut tx = w.db.store.organization(w.org).await?;
+    let rows = sqlx::query_as(
+        "SELECT principal_id, workspace_id, kind, subject_kind, subject_id FROM notices \
+         ORDER BY created_at, principal_id",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    Ok(rows)
+}
+
+/// A person or a team `name`; a member of the workspace if `member`.
+async fn principal(
+    w: &World,
+    kind: &str,
+    name: &str,
+    member: bool,
+) -> Result<Uuid, Box<dyn Error>> {
+    let id = Uuid::new_v4();
+    let mut tx = tx(w).await?;
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
+         SELECT $1, $2, $3, $4, $4, e, e \
+         FROM (SELECT CASE WHEN $3 = 'person' THEN $4 || '@example.com' END AS e) AS email",
+    )
+    .bind(w.org)
+    .bind(id)
+    .bind(kind)
+    .bind(name)
+    .execute(&mut *tx)
+    .await?;
+    if member {
+        sqlx::query(
+            "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ($1, $2, $3, $3)",
+        )
+        .bind(w.org)
+        .bind(w.ws)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(id)
+}
+
+#[tokio::test]
+async fn a_share_tells_the_people_it_reaches_in_the_workspace() -> TestResult {
+    let mut w = world().await?;
+    let asha = principal(&w, "person", "asha", true).await?;
+    let ben = principal(&w, "person", "ben", true).await?;
+    let outside = principal(&w, "person", "outside", false).await?;
+    // The granter is in the team: nobody is told of their own share.
+    w.admin = principal(&w, "person", "granter", true).await?;
+    let team = principal(&w, "team", "data", true).await?;
+    let mut org = w.db.store.organization(w.org).await?;
+    for member in [asha, ben, outside, w.admin] {
+        sqlx::query("INSERT INTO team_members (org_id, team_id, principal_id) VALUES ($1, $2, $3)")
+            .bind(w.org)
+            .bind(team)
+            .bind(member)
+            .execute(&mut *org)
+            .await?;
+    }
+    org.commit().await?;
+    let entry = |verb, grantee| Entry { verb, grantee };
+    let share = |person, object: &str| {
+        let (kind, subject) = ("share.received".to_owned(), "table".to_owned());
+        (person, Some(w.ws), kind, subject, object.to_owned())
+    };
+
+    // Two verbs at once are one share.
+    let two = adds([entry(Verb::Read, asha), entry(Verb::Write, asha)]);
+    let mut named = call(&w, Kind::Table, "t1", &two, &[]);
+    named.object_wire = "tbl_1";
+    write(&w, &named).await?;
+    let mut want = vec![share(asha, "tbl_1")];
+    assert_eq!(told(&w).await?, want);
+
+    // Nothing for a call that changes nothing, a remove, a grantee outside the workspace, or no person.
+    write(&w, &named).await?;
+    write(
+        &w,
+        &call(&w, Kind::Table, "t1", &[], &[entry(Verb::Write, asha)]),
+    )
+    .await?;
+    let nobody = adds([outside, w.person, w.agent, w.admin].map(|to| entry(Verb::Read, to)));
+    write(&w, &call(&w, Kind::Table, "t2", &nobody, &[])).await?;
+    assert_eq!(told(&w).await?, want);
+
+    // A team's share reaches its members, and once each if they are named too.
+    let both = adds([entry(Verb::Read, team), entry(Verb::Read, asha)]);
+    write(&w, &call(&w, Kind::Table, "t3", &both, &[])).await?;
+    let mut members = [asha, ben];
+    members.sort_unstable();
+    want.extend(members.map(|person| share(person, "t3")));
+    assert_eq!(told(&w).await?, want);
+
+    // The caller's transaction takes the notice with it.
+    let mut tx = tx(&w).await?;
+    let gone = adds([entry(Verb::Read, ben)]);
+    assert!(
+        written(&mut tx, &call(&w, Kind::Table, "t4", &gone, &[]))
+            .await?
+            .changed
+    );
+    tx.rollback().await?;
+    assert_eq!(told(&w).await?, want);
     Ok(())
 }

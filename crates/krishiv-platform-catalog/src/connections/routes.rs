@@ -159,7 +159,7 @@ pub struct Connection {
 const LIST_PATH: &str = "/api/v1/w/{ws}/connections";
 const ONE_PATH: &str = "/api/v1/w/{ws}/connections/{con}";
 
-pub(super) const WS_USER: Credential = Credential::Needs {
+pub(crate) const WS_USER: Credential = Credential::Needs {
     verb: "use",
     resource_kind: "workspace",
 };
@@ -167,7 +167,7 @@ const USER: Credential = Credential::Needs {
     verb: "use",
     resource_kind: "connection",
 };
-const MANAGER: Credential = Credential::Needs {
+pub(crate) const MANAGER: Credential = Credential::Needs {
     verb: "manage",
     resource_kind: "connection",
 };
@@ -250,7 +250,7 @@ pub static DELETE_CONNECTION: RouteEntry = RouteEntry::new(
 /// The routes.
 #[must_use]
 pub fn entries() -> Vec<&'static RouteEntry> {
-    vec![
+    let mut entries: Vec<&'static RouteEntry> = vec![
         &LIST_CONNECTIONS,
         &CREATE_CONNECTION,
         &GET_CONNECTION,
@@ -258,7 +258,11 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &DELETE_CONNECTION,
         &LIST_CONNECTORS,
         &GET_CONNECTOR_MANIFEST,
-    ]
+    ];
+    // The slots of a connection are served with the connections.
+    entries.extend(crate::slots::routes::entries());
+    entries.push(&crate::slots::script::CDC_SCRIPT);
+    entries
 }
 
 #[derive(Debug, Deserialize)]
@@ -268,7 +272,7 @@ pub(crate) struct ListQuery {
     pub(crate) page_token: Option<PageToken>,
 }
 
-fn connection_of(text: &str) -> Result<Uuid, ApiError> {
+pub(crate) fn connection_of(text: &str) -> Result<Uuid, ApiError> {
     text.parse::<ConnectionId>()
         .map(|id| id.as_uuid())
         .map_err(|_| ApiError::not_found())
@@ -298,7 +302,7 @@ fn write_failed(error: sqlx::Error) -> ApiError {
 }
 
 /// Lets the caller go on, or answers what they may know.
-fn allowed(right: Right) -> Result<(), ApiError> {
+pub(crate) fn allowed(right: Right) -> Result<(), ApiError> {
     match right {
         Right::Allowed => Ok(()),
         Right::Denied => Err(ApiError::new(
@@ -823,6 +827,15 @@ impl Connections {
         if !catalogs.is_empty() {
             return Err(HttpError(in_use(&catalogs, view.as_ref())));
         }
+        if store::has_slots(tx, asked.tenant(), id)
+            .await
+            .map_err(|e| HttpError(db_failed(e)))?
+        {
+            return Err(HttpError(ApiError::new(
+                ErrorCode::Conflict,
+                "A replication slot is recorded on this connection. Stop watching or drop it first.",
+            )));
+        }
         self.rights
             .purge(tx, asked.caller.org_id, asked.workspace_id, id)
             .await
@@ -836,15 +849,13 @@ impl Connections {
     }
 }
 
-/// The refusal to delete a connection that these catalogs read through. The ones that the caller does not see are
-/// told as "others", without their number.
+/// The most users of a connection that the refusal to delete it names.
+const MAX_NAMED_USERS: usize = 20;
+
+/// The refusal to delete a connection that these catalogs read through. It names at most [`MAX_NAMED_USERS`] of
+/// those the caller sees. The rest are told as "others", without their number.
 fn in_use(catalogs: &[store::ForeignCatalog], view: &dyn RightsView) -> ApiError {
-    let seen: Vec<serde_json::Value> = catalogs
-        .iter()
-        .filter(|c| view.sees_catalog(c.id, c.owner_id))
-        .map(|c| c.name.clone().into())
-        .collect();
-    let others = seen.len() < catalogs.len();
+    let (seen, others) = named_users(catalogs, |c| view.sees_catalog(c.id, c.owner_id));
     let facts = serde_json::Map::from_iter([
         ("catalogs".to_owned(), seen.into()),
         ("others".to_owned(), others.into()),
@@ -855,6 +866,21 @@ fn in_use(catalogs: &[store::ForeignCatalog], view: &dyn RightsView) -> ApiError
     )
     .with_class(FOREIGN_CATALOG_IN_USE, None)
     .with_facts(facts)
+}
+
+/// The names to list, and whether any user is left out.
+fn named_users(
+    catalogs: &[store::ForeignCatalog],
+    sees: impl Fn(&store::ForeignCatalog) -> bool,
+) -> (Vec<serde_json::Value>, bool) {
+    let seen: Vec<serde_json::Value> = catalogs
+        .iter()
+        .filter(|c| sees(c))
+        .take(MAX_NAMED_USERS)
+        .map(|c| c.name.clone().into())
+        .collect();
+    let others = seen.len() < catalogs.len();
+    (seen, others)
 }
 
 /// Mounts the routes.
@@ -870,6 +896,8 @@ where
 {
     let [list, create, get, update, delete, kinds, manifest] =
         std::array::from_fn(|_| connections.clone());
+    let router = crate::slots::routes::mount(router, connections)?;
+    let router = crate::slots::script::mount(router, connections)?;
     router
         .mount(
             &LIST_CONNECTIONS,
@@ -965,4 +993,33 @@ where
                 shown.map(ApiJson).map_err(HttpError)
             },
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn catalogs(count: usize) -> Vec<store::ForeignCatalog> {
+        (0..count)
+            .map(|i| store::ForeignCatalog {
+                id: Uuid::from_u128(i as u128),
+                owner_id: Uuid::nil(),
+                name: format!("c{i}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_refusal_names_at_most_twenty_users() {
+        let (seen, others) = named_users(&catalogs(MAX_NAMED_USERS), |_| true);
+        assert_eq!((seen.len(), others), (MAX_NAMED_USERS, false));
+        let (seen, others) = named_users(&catalogs(MAX_NAMED_USERS + 1), |_| true);
+        assert_eq!((seen.len(), others), (MAX_NAMED_USERS, true));
+    }
+
+    #[test]
+    fn a_hidden_user_is_only_told_as_others() {
+        let (seen, others) = named_users(&catalogs(2), |c| c.name != "c1");
+        assert_eq!((seen, others), (vec!["c0".into()], true));
+    }
 }

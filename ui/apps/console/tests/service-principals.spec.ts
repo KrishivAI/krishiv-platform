@@ -301,7 +301,7 @@ test("its tokens are listed", async ({ page }) => {
     "Read and run jobs, acme",
     /^Nov 28, 2026, .*, krishiv CLI 0\.3$/,
     "Jan 12, 2027",
-    "Revoke",
+    "",
   ]);
 });
 
@@ -460,16 +460,22 @@ test("a page that goes from one service principal to another shows no secret of 
   await expect(secret).toHaveCount(0);
 });
 
+/** Picks Revoke in a token's "…" menu. */
+async function askRevoke(page: Page, token: string) {
+  await page.getByRole("button", { name: `More actions: ${token}` }).click();
+  await page.getByRole("menuitem", { name: "Revoke", exact: true }).click();
+}
+
 test("Revoke asks once, naming the token, then sends the DELETE; a refusal is said", async ({ page }) => {
   const stubs = await open(page, PAGE, {
     [`DELETE ${LIST}/${CI}/tokens/tok_01jde6x3rgf8xsrbaebxn7q3bb`]: { status: 500, json: ERROR("internal") },
   });
-  await page.getByRole("button", { name: "Revoke github-actions" }).click();
+  await askRevoke(page, "github-actions");
   const dialog = page.getByRole("dialog", { name: "Revoke github-actions?" });
   await dialog.getByRole("button", { name: "Revoke" }).click();
   await expect(page.getByText("github-actions is revoked.")).toBeVisible();
   expect(sentTo(stubs, "DELETE", `${LIST}/${CI}/tokens/tok_01jde6x3rgf8xsrbaebxn7q3bc`)).toHaveLength(1);
-  await page.getByRole("button", { name: "Revoke staging" }).click();
+  await askRevoke(page, "staging");
   await page.getByRole("dialog").getByRole("button", { name: "Revoke" }).click();
   await expect(page.getByText(/^staging was not revoked\./)).toBeVisible();
 });

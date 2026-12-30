@@ -932,7 +932,9 @@ async fn a_delete_takes_the_teams_memberships_grants_and_bindings_with_it() -> T
             "org_grants": "2",
             "grants": "1",
             "role_bindings": "1",
-            "workspace_memberships": "1"
+            "workspace_memberships": "1",
+            "workspace_defaults": "0",
+            "workspace_jobs": "0"
         })]
     );
     // The events went out before the row: one per member (by id), then the state change.
@@ -1027,6 +1029,99 @@ async fn a_team_bound_to_the_organization_admin_role_is_not_deleted() -> TestRes
         .call(&t, "GET", &format!("{BASE}/{team}"), None, None)
         .await?;
     assert_eq!(still.status, StatusCode::OK);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_team_that_costs_are_charged_to_is_not_deleted() -> TestResult {
+    let w = World::new().await?;
+    let t = w.token(TokenScope::Write).await?;
+    let (team, team_id) = w.team(&t, "Data").await?;
+    let uri = format!("{BASE}/{team}");
+    let (sales, gone) = (w.workspace("sales").await?, w.workspace("gone").await?);
+    for ws in [sales, gone] {
+        w.exec(
+            Some(ws),
+            "INSERT INTO jobs (org_id, workspace_id, id, name, name_key, owner_principal, run_as_principal, \
+                               created_by, owner_team_id) \
+             VALUES ($1, $2, gen_random_uuid(), 'secret', 'secret', $3, $3, $3, $4)",
+            &[w.org, ws, w.asha, team_id],
+        )
+        .await?;
+    }
+    let mut tx = w.db.store.workspace(w.org, sales).await?;
+    sqlx::query(
+        "INSERT INTO workspace_settings (org_id, workspace_id, key, value) \
+         VALUES ($1, $2, 'owner_team.default', $3)",
+    )
+    .bind(w.org)
+    .bind(sales)
+    .bind(json!(team).to_string())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let delete_workspace = "UPDATE workspaces SET state = 'deleting', deleted_at = now() WHERE org_id = $1 AND id = $2";
+    w.exec(None, delete_workspace, &[w.org, gone]).await?;
+
+    // The job of the deleted workspace does not count.
+    let refused = w.call(&t, "DELETE", &uri, Some("\"1\""), None).await?;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+    assert_eq!(class(&refused.body), Some(PRINCIPAL_IN_USE));
+    assert_eq!(
+        refused.body.pointer("/error/message"),
+        Some(&json!(
+            "Costs are charged to this team: 1 job and 1 workspace default."
+        ))
+    );
+    // Counts only: whoever deletes a team may not see the workspaces.
+    let text = refused.body.to_string();
+    assert!(
+        !text.contains("secret") && !text.contains("sales"),
+        "{text}"
+    );
+    assert_eq!(w.failed("team.delete").await?, 1);
+
+    // The default alone holds the team, until its workspace is deleted.
+    w.exec(
+        Some(sales),
+        "DELETE FROM jobs WHERE org_id = $1 AND workspace_id = $2",
+        &[w.org, sales],
+    )
+    .await?;
+    let refused = w.call(&t, "DELETE", &uri, Some("\"1\""), None).await?;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+    w.exec(None, delete_workspace, &[w.org, sales]).await?;
+    let deleted = w.call(&t, "DELETE", &uri, Some("\"1\""), None).await?;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+
+    // The default went with the team, so the workspace names no team that is gone when it is restored.
+    let mut tx = w.db.store.workspace(w.org, sales).await?;
+    let left: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM workspace_settings WHERE key = 'owner_team.default'",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    assert_eq!(left, 0);
+    drop(tx);
+
+    // So did the owner team of the deleted workspace's job. The job is there after a restore, at a new version.
+    w.exec(
+        None,
+        "UPDATE workspaces SET state = 'active', deleted_at = NULL WHERE org_id = $1 AND id = $2",
+        &[w.org, gone],
+    )
+    .await?;
+    let mut tx = w.db.store.workspace(w.org, gone).await?;
+    let jobs: Vec<(Option<Uuid>, i64)> = sqlx::query_as("SELECT owner_team_id, version FROM jobs")
+        .fetch_all(&mut *tx)
+        .await?;
+    assert_eq!(jobs, [(None, 2)]);
+    let details = w.details("team.delete").await?;
+    let [details] = details.as_slice() else {
+        return Err(format!("one team.delete record, not {details:?}").into());
+    };
+    assert_eq!(details.get("workspace_jobs"), Some(&json!("1")));
+    assert_eq!(details.get("workspace_defaults"), Some(&json!("1")));
     Ok(())
 }
 
@@ -1130,5 +1225,98 @@ async fn a_create_and_a_member_add_repeated_under_one_key_are_replayed() -> Test
         (StatusCode::CREATED, &add.body)
     );
     assert_eq!(w.records("team.member_add").await?.len(), 1);
+    Ok(())
+}
+
+/// A result `sharer` shares with `people` in the workspace `ws`.
+async fn share(w: &World, ws: Uuid, sharer: Uuid, people: &[Uuid]) -> Result<Uuid, Box<dyn Error>> {
+    let id = Uuid::new_v4();
+    w.exec(
+        Some(ws),
+        "INSERT INTO result_shares (org_id, workspace_id, id, sharer, statement_id, title, ends_at) \
+         VALUES ($1, $2, $3, $4, gen_random_uuid(), 't', now() + interval '1 day')",
+        &[w.org, ws, id, sharer],
+    )
+    .await?;
+    for person in people {
+        w.exec(
+            Some(ws),
+            "INSERT INTO result_share_people (org_id, workspace_id, share_id, principal) \
+             VALUES ($1, $2, $3, $4)",
+            &[w.org, ws, id, *person],
+        )
+        .await?;
+    }
+    Ok(id)
+}
+
+/// Why the shared result `id` ended (`None`: it is live), and how many people are on its list.
+async fn shared(w: &World, ws: Uuid, id: Uuid) -> Result<(Option<String>, i64), Box<dyn Error>> {
+    let mut tx = w.db.store.workspace(w.org, ws).await?;
+    let found = sqlx::query_as(
+        "SELECT s.end_reason, (SELECT count(*) FROM result_share_people r WHERE r.share_id = s.id) \
+         FROM result_shares s WHERE s.id = $1 AND (s.state = 'ended') = (s.end_reason IS NOT NULL)",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    Ok(found)
+}
+
+/// Leaving a team, and the team's deletion, end the shared results of people who were members through it only.
+/// Joining again brings none back.
+#[tokio::test]
+async fn leaving_a_team_or_its_deletion_settles_the_shared_results() -> TestResult {
+    const JOIN: &str = "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) \
+         VALUES ($1, $2, $3, $4)";
+    let w = World::new().await?;
+    let t = w.token(TokenScope::Write).await?;
+    let ws = w.workspace("a").await?;
+    let (team, team_id) = w.team(&t, "Data").await?;
+    let members = format!("{BASE}/{team}/members");
+    let (zoe, yan, kim) = (
+        w.person("Zoe").await?,
+        w.person("Yan").await?,
+        w.person("Kim").await?,
+    );
+    for id in [team_id, kim] {
+        w.exec(Some(ws), JOIN, &[w.org, ws, id, w.asha]).await?;
+    }
+    for person in [zoe, yan, kim] {
+        let body = json!({"principal": person_wire(person)});
+        let added = w.call(&t, "POST", &members, None, Some(body)).await?;
+        assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    }
+    let zoes = share(&w, ws, zoe, &[kim]).await?;
+    let yans = share(&w, ws, yan, &[zoe, kim]).await?;
+    let kims = share(&w, ws, kim, &[yan]).await?;
+    let both = share(&w, ws, kim, &[yan, kim]).await?;
+
+    let uri = format!("{members}/{}", person_wire(zoe));
+    let left = w.call(&t, "DELETE", &uri, None, None).await?;
+    assert_eq!(left.status, StatusCode::NO_CONTENT, "{}", left.body);
+    let body = json!({"principal": person_wire(zoe)});
+    let back = w.call(&t, "POST", &members, None, Some(body)).await?;
+    assert_eq!(back.status, StatusCode::CREATED, "{}", back.body);
+    let gone = || Some("sharer_gone".to_owned());
+    assert_eq!(shared(&w, ws, zoes).await?, (gone(), 1));
+    assert_eq!(shared(&w, ws, yans).await?, (None, 1));
+    assert_eq!(shared(&w, ws, kims).await?, (None, 1));
+
+    let read = w
+        .call(&t, "GET", &format!("{BASE}/{team}"), None, None)
+        .await?;
+    let tag = read.etag.as_deref();
+    let deleted = w
+        .call(&t, "DELETE", &format!("{BASE}/{team}"), tag, None)
+        .await?;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+    assert_eq!(shared(&w, ws, yans).await?, (gone(), 1));
+    assert_eq!(
+        shared(&w, ws, kims).await?,
+        (Some("nobody_left".to_owned()), 0)
+    );
+    assert_eq!(shared(&w, ws, both).await?, (None, 1));
     Ok(())
 }

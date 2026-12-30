@@ -118,6 +118,60 @@ pub struct ObjectEntry {
     pub size: u64,
 }
 
+/// One object version of a versioned bucket, found by [`StorageBackend::list_versions`]. Delete markers are
+/// not listed: they hold no bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObjectVersion {
+    /// The object's key under the root.
+    pub key: String,
+    /// Its store version id (`null` for an object written before the bucket kept versions).
+    pub version_id: String,
+    /// Its size in bytes.
+    pub size: u64,
+    /// Whether it is the key's current object.
+    pub latest: bool,
+}
+
+/// One page of a version listing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionPage {
+    /// The versions of this page.
+    pub versions: Vec<ObjectVersion>,
+    /// Where the next page starts; `None` on the last one, so a listing that reached it was whole.
+    pub next: Option<VersionCursor>,
+}
+
+/// Where a version listing continues: [`StorageBackend::list_versions`] gives one with each page but the last.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionCursor {
+    pub(crate) key_marker: String,
+    pub(crate) version_id_marker: Option<String>,
+}
+
+impl VersionCursor {
+    /// The cursor after `key_marker` (and `version_id_marker`, when the listing stopped inside a key), for a backend
+    /// outside this crate.
+    #[must_use]
+    pub const fn new(key_marker: String, version_id_marker: Option<String>) -> Self {
+        Self {
+            key_marker,
+            version_id_marker,
+        }
+    }
+
+    /// The key the next page starts at.
+    #[must_use]
+    pub fn key_marker(&self) -> &str {
+        &self.key_marker
+    }
+
+    /// The version of that key the next page starts after.
+    #[must_use]
+    pub fn version_id_marker(&self) -> Option<&str> {
+        self.version_id_marker.as_deref()
+    }
+}
+
 /// What [`StorageBackend::stat`] finds at one exact key (reads (i) and (ii)).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ObjectStat {
@@ -136,6 +190,9 @@ pub struct ObjectStat {
     pub metadata: Vec<(String, String)>,
 }
 
+/// What a store without URLs of its own refuses.
+const NO_READ_URL: &str = "a read URL (the store has no HTTP endpoint)";
+
 /// A store under the platform's storage root. The catalog calls it after its access check; content never passes
 /// through it except the bounded cases of (server-side copies stay inside the store).
 pub trait StorageBackend: Send + Sync {
@@ -153,6 +210,22 @@ pub trait StorageBackend: Send + Sync {
         &self,
         prefix: &Prefix,
     ) -> impl Future<Output = Result<Vec<ObjectEntry>, StorageError>> + Send;
+
+    /// One page of the object versions under `prefix`, with the backend's own key; `after` is the last page's
+    /// [`VersionPage::next`]. [`StorageError::Unsupported`] on a store that keeps no versions, this default's
+    /// answer.
+    fn list_versions(
+        &self,
+        prefix: &Prefix,
+        after: Option<&VersionCursor>,
+    ) -> impl Future<Output = Result<VersionPage, StorageError>> + Send {
+        let _ = after;
+        let refused = StorageError::Unsupported {
+            what: "a version listing (the store keeps no versions)",
+            key: prefix.to_string(),
+        };
+        async move { Err(refused) }
+    }
 
     /// The first `max` objects under `prefix`, in key order; fewer only when there are no more. A backend whose
     /// store answers in pages overrides it, so a large folder is not listed whole.
@@ -224,7 +297,8 @@ pub trait StorageBackend: Send + Sync {
     }
 
     /// Writes `body` to the new exact key `key` with the key cut for `request` (the `commit` cut for the request's
-    /// organization); `key` lies under the `metadata/` folder of its prefix. What that key is follows the key mode:
+    /// organization); `key` lies under the `metadata/` folder of its prefix, or is one page of the result share whose
+    /// folder is the prefix ([`AccessMode::ShareWrite`]). What that key is follows the key mode:
     /// `sts` a key scoped by lock 1, so not the backend's own; `static` the one configured key ([`KeyGrant::Key`]), the
     /// backend's own, so there only [`check_put_new`] keeps the write in its folder; the folder store no key at all.
     /// Refused with [`StorageError::AlreadyExists`] when the object exists. Cutting the key and writing together take
@@ -242,6 +316,42 @@ pub trait StorageBackend: Send + Sync {
         key: &Prefix,
         body: Vec<u8>,
     ) -> impl Future<Output = Result<(), StorageError>> + Send;
+
+    /// Reads one page of a result share, at most `max` bytes, with the key cut for `request`: in the `sts` mode a key
+    /// that reads that one share's folder and nothing else, elsewhere the backend's own, so there only
+    /// [`check_read_share`] keeps the read in the folder. Errors as [`read`](Self::read) and the check's.
+    fn read_share(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+        max: u64,
+    ) -> impl Future<Output = Result<Vec<u8>, StorageError>> + Send {
+        async move {
+            check_read_share(request, key)?;
+            self.cut_key(request).await?;
+            self.read(key, max).await
+        }
+    }
+
+    /// Deletes every object of one result share, the folder `o/<org>/w/<ws>/v/<volume>/shares/<share>/`, with the
+    /// backend's own key: no share key deletes. A folder with nothing in it is no error, so a removal that was cut off
+    /// can be repeated.
+    ///
+    /// # Errors
+    /// [`StorageError::WrongShape`] for anything but one share's folder, with nothing asked of the store; the store's
+    /// errors of the listing and the deletes.
+    fn remove_share(
+        &self,
+        folder: &Prefix,
+    ) -> impl Future<Output = Result<(), StorageError>> + Send {
+        async move {
+            check_share_folder(folder)?;
+            for entry in self.list(folder).await? {
+                self.delete(&Prefix::key(&entry.key)?).await?;
+            }
+            Ok(())
+        }
+    }
 
     /// Deletes one exact key; a key that is not there is not an error.
     fn delete(&self, key: &Prefix) -> impl Future<Output = Result<(), StorageError>> + Send;
@@ -295,6 +405,20 @@ pub trait StorageBackend: Send + Sync {
         expires_secs: u32,
     ) -> impl Future<Output = Result<PartUrl, StorageError>> + Send;
 
+    /// Whether [`StorageBackend::read_url`] can give a URL for `key` at all, without cutting a key or sending a request:
+    /// for a caller with something to wait for before it asks for the URL. `Ok` does not promise a URL:
+    /// [`StorageBackend::read_url`] may still refuse the key. A backend that overrides one of the two overrides both.
+    ///
+    /// # Errors
+    /// [`StorageError::Unsupported`] on a store with no URL of its own, this default's answer;
+    /// [`StorageError::NoPublicAddress`] as in [`StorageBackend::part_url`].
+    fn gives_read_urls(&self, key: &Prefix) -> Result<(), StorageError> {
+        Err(StorageError::Unsupported {
+            what: NO_READ_URL,
+            key: key.to_string(),
+        })
+    }
+
     /// A pre-signed URL that reads the object at the exact key `key` as a download named `file_name`, signed with a
     /// key cut for `request` (mode `read` on `key` alone) and valid `expires_secs` (at most [`MAX_PART_URL_SECS`]).
     /// The object is not looked for: a key with nothing at it answers the URL's reader `404`.
@@ -310,7 +434,7 @@ pub trait StorageBackend: Send + Sync {
         let _ = (file_name, expires_secs);
         let answer = check_read_url(request, key).and_then(|()| {
             Err(StorageError::Unsupported {
-                what: "a read URL (the store has no HTTP endpoint)",
+                what: NO_READ_URL,
                 key: key.to_string(),
             })
         });
@@ -484,11 +608,15 @@ fn check_run_logs(folder: &Prefix) -> Result<(), StorageError> {
 
 /// The check every backend runs first in [`StorageBackend::put_new`], so it holds in the key modes with no lock 1
 /// too: the request's mode is `commit`, `key` is one exact key, and it lies under the `metadata/` folder of the
-/// request's prefix (a folder), which is what a `commit` key covers. The caller is checked by the cut.
+/// request's prefix (a folder), which is what a `commit` key covers. The other mode it takes is `share_write`, whose
+/// key is a page of the one share the request names. The caller is checked by the cut.
 ///
 /// # Errors
 /// [`StorageError::ModeRefused`], [`StorageError::WrongShape`] or [`StorageError::OutsideKey`].
 pub fn check_put_new(request: &KeyRequest, key: &Prefix) -> Result<(), StorageError> {
+    if request.mode == AccessMode::ShareWrite {
+        return check_share_page(request, key);
+    }
     if request.mode != AccessMode::Commit {
         return Err(StorageError::ModeRefused {
             mode: request.mode,
@@ -517,6 +645,57 @@ pub fn check_put_new(request: &KeyRequest, key: &Prefix) -> Result<(), StorageEr
         Err(StorageError::OutsideKey {
             key: key.to_string(),
             prefix: request.prefix.to_string(),
+        })
+    }
+}
+
+/// The check every backend runs first in [`StorageBackend::read_share`], for the key modes with no lock 1 too: the
+/// request's mode is `share_read` and `key` is a page of the one share the request names.
+///
+/// # Errors
+/// [`StorageError::ModeRefused`], [`StorageError::WrongShape`] or [`StorageError::OutsideKey`].
+pub fn check_read_share(request: &KeyRequest, key: &Prefix) -> Result<(), StorageError> {
+    if request.mode == AccessMode::ShareRead {
+        check_share_page(request, key)
+    } else {
+        Err(StorageError::ModeRefused {
+            mode: request.mode,
+            caller: request.caller,
+        })
+    }
+}
+
+/// `folder` is the folder of one result share.
+fn check_share_folder(folder: &Prefix) -> Result<(), StorageError> {
+    if folder.place() == Place::ShareFolder {
+        Ok(())
+    } else {
+        Err(StorageError::WrongShape {
+            prefix: folder.to_string(),
+            expected: "the folder of one result share, o/<org>/w/<ws>/v/<volume>/shares/<share>/",
+        })
+    }
+}
+
+/// `key` is `page-<n>.json` directly in the share folder `request` names.
+fn check_share_page(request: &KeyRequest, key: &Prefix) -> Result<(), StorageError> {
+    check_share_folder(&request.prefix)?;
+    let Some(name) = key.as_str().strip_prefix(request.prefix.as_str()) else {
+        return Err(StorageError::OutsideKey {
+            key: key.to_string(),
+            prefix: request.prefix.to_string(),
+        });
+    };
+    let page = name
+        .strip_prefix("page-")
+        .and_then(|rest| rest.strip_suffix(".json"))
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    if page {
+        Ok(())
+    } else {
+        Err(StorageError::WrongShape {
+            prefix: key.to_string(),
+            expected: "a page of a result share, page-<n>.json",
         })
     }
 }
@@ -574,7 +753,8 @@ fn check_staged_events(key: &Prefix) -> Result<(), StorageError> {
 /// # Errors
 /// [`StorageError::ModeRefused`] when the caller may not ask for the mode; [`StorageError::ReservedPrefix`] for a
 /// client key above volume roots, inside a volume's reserved folders, in a workspace's `_staging/` or in the backups'
-/// folder, and for an [`Caller::Ingest`] key on anything but one load attempt's folder.
+/// folder, and for an [`Caller::Ingest`] key on anything but one load attempt's folder or a
+/// [`Caller::ResultShare`] key on anything but one share's folder.
 pub fn check_caller(request: &KeyRequest) -> Result<(), StorageError> {
     if !request.mode.allowed_from(request.caller) {
         return Err(StorageError::ModeRefused {
@@ -587,6 +767,8 @@ pub fn check_caller(request: &KeyRequest) -> Result<(), StorageError> {
         Caller::Client => client_refused(request, place),
         // Its two modes, `stage` and `read`, are both for one attempt's whole folder and nothing else.
         Caller::Ingest => place != Place::LoadAttempt,
+        // One share's whole folder, so a key for one share reads and writes no other's.
+        Caller::ResultShare => place != Place::ShareFolder,
         _ => false,
     };
     if refused {
@@ -612,6 +794,6 @@ fn client_refused(request: &KeyRequest, place: Place) -> bool {
                     _ => false,
                 }
         }
-        Place::VolumeRoot | Place::Other => false,
+        Place::VolumeRoot | Place::ShareFolder | Place::Other => false,
     }
 }

@@ -20,7 +20,7 @@
 //! form (`400` on `credential`) makes no record: section 5.1 rule 1 (b), a body that does not parse. **The `/me/`
 //! pair** is session only (`403 session_required` for a token): a passkey is a credential, made only from a
 //! console session. A registration also uses up the person's live invitation, if any (section 6a rule 3). The
-//! enrolment notice (section 6a rule 4) waits for the notices module (queue row).
+//! enrolment writes the person's `credential.enrolled` notice in its transaction (section 6a rule 4).
 
 use std::net::SocketAddr;
 
@@ -38,7 +38,7 @@ use krishiv_platform_store::records::audit::{
     RecordTable, write_record,
 };
 use krishiv_platform_store::records::denials::{Denial, Verdict, count_denial};
-use krishiv_platform_store::{StoreError, TenantTx};
+use krishiv_platform_store::{StoreError, TenantTx, ways_in};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ErrorCode, PersonId, PlatformId as _, SupportId};
 use sha2::{Digest as _, Sha256};
@@ -48,7 +48,8 @@ use crate::auth::{self, PasskeyChallenge, PasskeyResponse, SignIn, SignInState};
 use crate::authn::{Signed, cookie};
 use crate::credential::passkey::{self, Party, PasskeyError, SignInOutcome};
 use crate::me::{self, Enrolled, NewPasskey};
-use crate::own::{Context, session_required, signed};
+use crate::notice_routes::credential_enrolled;
+use crate::own::{Context, second_step_not_allowed, session_required, signed};
 use crate::routes::{
     AuthApi, Caller, action, commit, failed_sign_in, field, internal, signed_in, store_failure,
 };
@@ -179,13 +180,13 @@ async fn sign_in_finish(
     let outcome = match passkey::sign_in_finish(&mut tx, party, org_id, step, &body, &origin).await
     {
         Ok(outcome) => outcome,
-        Err(PasskeyError::PasskeySignInOff) => {
+        Err(off @ (PasskeyError::PasskeySignInOff | PasskeyError::PasskeyNotAllowed)) => {
             // Section 5.1 rules 1 and 3: the refused attempt is recorded and counted before the `403`, as
             // `/auth/password`'s twin is.
             let details = [("method", "passkey"), ("state", "failed")];
             let record = failed_record("passkey_sign_in_off", &details, &from, support.as_deref());
             denied(tx, &record, &from, api.denial_minute()).await?;
-            return Err(refusal(PasskeyError::PasskeySignInOff));
+            return Err(refusal(off));
         }
         Err(e) => return Err(finish_error(tx, e).await),
     };
@@ -348,6 +349,13 @@ async fn register_begin(
     let mut attempt = context.attempt(&api).await?;
     let made = async {
         let tx = attempt.tx();
+        if !ways_in::allowed(tx, org_id)
+            .await
+            .map_err(database)?
+            .passkey
+        {
+            return Err(second_step_not_allowed());
+        }
         let challenge = passkey::register_begin(tx, party, org_id, principal_id)
             .await
             .map_err(refusal)?;
@@ -412,6 +420,13 @@ async fn register_finish(
     let mut attempt = context.attempt(&api).await?;
     let made = async {
         let tx = attempt.tx();
+        if !ways_in::allowed(tx, caller.org_id)
+            .await
+            .map_err(database)?
+            .passkey
+        {
+            return Err(second_step_not_allowed());
+        }
         let registered = match passkey::register_finish(tx, party, &caller, &body, &origin).await {
             Ok(registered) => registered,
             Err(e) => {
@@ -436,6 +451,7 @@ async fn register_finish(
                 &[("kind", "passkey")],
             )
             .await?;
+        credential_enrolled(tx, &context.signed, &credential).await?;
         Ok(registered)
     }
     .await;
@@ -476,7 +492,7 @@ async fn register_finish(
 /// `:accept` used the code already (and a reset ends the person's sessions), so the update is then a no-op.
 /// A person who was still `pending` (their invitation, accepted under `passkey_only`) is `active` from here, and only
 /// by a code still live: without one the answer is `401` and nothing is kept.
-async fn use_invitation(tx: &mut TenantTx, caller: &Live) -> Result<(), HttpError> {
+pub(crate) async fn use_invitation(tx: &mut TenantTx, caller: &Live) -> Result<(), HttpError> {
     let used: Vec<bool> = sqlx::query_scalar(
         "UPDATE invitations SET used_at = clock_timestamp() \
          WHERE org_id = $1 AND principal_id = $2 AND used_at IS NULL \
@@ -519,7 +535,7 @@ pub(crate) fn party(api: &AuthApi) -> Result<&Party, HttpError> {
 
 /// The install's organization id, `None` before `init`. The organization's row exists only once the setup link
 /// is redeemed: [`set_up`] reads that.
-async fn install_org(api: &AuthApi) -> Result<Option<Uuid>, HttpError> {
+pub(crate) async fn install_org(api: &AuthApi) -> Result<Option<Uuid>, HttpError> {
     match api.store().install_identity().await {
         Ok(identity) => Ok(identity.map(|i| i.org_id)),
         Err(e) => Err(store_failure(&e)),
@@ -535,7 +551,7 @@ async fn set_up(tx: &mut TenantTx, org_id: Uuid) -> Result<bool, HttpError> {
         .map_err(|e| store_failure(&StoreError::Database(e)))
 }
 
-async fn open(api: &AuthApi, org_id: Uuid) -> Result<TenantTx, HttpError> {
+pub(crate) async fn open(api: &AuthApi, org_id: Uuid) -> Result<TenantTx, HttpError> {
     api.store()
         .organization(org_id)
         .await
@@ -551,6 +567,10 @@ async fn finish_error(tx: TenantTx, error: PasskeyError) -> HttpError {
         return e;
     }
     refusal(error)
+}
+
+fn database(error: sqlx::Error) -> HttpError {
+    store_failure(&StoreError::Database(error))
 }
 
 /// The answer to a request whose session ended while it ran: as to one with no session.
@@ -571,6 +591,7 @@ fn refusal(error: PasskeyError) -> HttpError {
             )
             .with_class(PASSKEY_SIGN_IN_OFF, None),
         ),
+        PasskeyError::PasskeyNotAllowed => second_step_not_allowed(),
         PasskeyError::NoPasskey => HttpError(
             ApiError::new(ErrorCode::NotFound, "No passkey is registered.")
                 .with_hint("Use a one-time code instead."),

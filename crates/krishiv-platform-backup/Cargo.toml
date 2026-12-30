@@ -2,7 +2,7 @@
 # Copyright 2026 Krishiv AI
 [package]
 name = "krishiv-platform-backup"
-description = "Krishiv Platform backups: keys, the kit, the signed manifest and the encrypted parts"
+description = "Krishiv Data Platform backups: keys, the kit, the signed manifest and the encrypted parts"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

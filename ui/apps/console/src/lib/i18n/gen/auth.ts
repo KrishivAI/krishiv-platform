@@ -26,9 +26,11 @@ export const codeLabel = (): string => msg("auth", "codeLabel", "Code from your 
 export const recoveryLabel = (): string => msg("auth", "recoveryLabel", "Recovery code");
 export const recoveryExample = (): string => msg("auth", "recoveryExample", "abcd-efgh-ijkl-mnop");
 export const useRecovery = (): string => msg("auth", "useRecovery", "Lost your phone? Use a recovery code");
+export const useRecoveryCode = (): string => msg("auth", "useRecoveryCode", "Use a recovery code");
 export const useAppCode = (): string => msg("auth", "useAppCode", "Use a code from your authenticator app");
 export const wrongRecovery = (): string => msg("auth", "wrongRecovery", "That recovery code did not work. Each code works once: try another one from your list.");
 export const noRecovery = (): string => msg("auth", "noRecovery", "No phone and no recovery codes? Ask an admin of your organization to reset your sign-in.");
+export const noRecoveryPasskey = (): string => msg("auth", "noRecoveryPasskey", "No passkey and no recovery codes? Ask an admin of your organization to reset your second step.");
 export const stepAccount = (): string => msg("auth", "stepAccount", "Step 1 of 3: your account");
 export const stepSecond = (): string => msg("auth", "stepSecond", "Step 2 of 3: two-step sign-in");
 export const stepCodes = (): string => msg("auth", "stepCodes", "Step 3 of 3: recovery codes");

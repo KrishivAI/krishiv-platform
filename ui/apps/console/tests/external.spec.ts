@@ -82,8 +82,12 @@ test.describe("register an external Postgres and browse it", () => {
       [`POST ${W}/connections/con_crm:test`]: { status: 202, json: operation("succeeded") },
       [`POST ${W}/catalogs`]: { status: 201, json: FOREIGN },
     });
+    await page.getByRole("link", { name: "Postgres" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("New Postgres connection");
     await page.getByRole("button", { name: "Create and continue" }).click();
     await expect(field(page, "Connection name")).toBeFocused();
+    await expect(page.getByText("Enter the host only, without postgres:// or a port.")).toBeVisible();
+    await expect(page.getByText("Enter the database's name.")).toBeVisible();
     await expect(page.getByText("Enter the database user.")).toBeVisible();
 
     await field(page, "Connection name").fill("crm_pg");
@@ -107,7 +111,7 @@ test.describe("register an external Postgres and browse it", () => {
     expect(made?.request.postDataJSON()).toEqual({
       name: "crm_pg",
       kind: "postgres",
-      options: { host: "db.example.com", port: 5432, database: "app", user: "reader" },
+      options: { host: "db.example.com", database: "app", user: "reader" },
       secret_refs: { password: "main.app.crm_pw" },
     });
     expect(made?.request.headers()["idempotency-key"]).toBeTruthy();
@@ -142,7 +146,7 @@ test.describe("register an external Postgres and browse it", () => {
     test.skip(CONNECTION_TEST_SERVED, "the connection's test is served");
     const stubs = await open(page, "/w/acme/catalog/__connections/con_crm", ONE);
     await expect(page.locator(".k-facts").first()).toHaveText(
-      /Host\s*db\.example\.com\s*Port\s*5432\s*Database\s*app\s*Database user\s*reader\s*Password in\s*main\.app\.crm_pw\s*Created/,
+      /Host\s*db\.example\.com\s*Port\s*5432\s*Database\s*app\s*Database user\s*reader\s*Created/,
     );
     await expect(page.getByText("300 seconds")).toBeVisible();
     await expect(page.getByRole("button", { name: "Test the connection" })).toHaveCount(0);
@@ -162,12 +166,12 @@ test.describe("register an external Postgres and browse it", () => {
 
   test("while no catalog can name a connection, no page leads to registering a database", async ({ page }) => {
     test.skip(FOREIGN_CATALOGS_SERVED, "a database can be registered");
-    await open(page, "/w/acme/catalog/__connect", {
+    await open(page, "/w/acme/catalog/__connect?kind=postgres", {
       ...CREATOR,
       ...ONE,
       [`POST ${W}/connections`]: { status: 201, json: CONNECTION },
     });
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("New connection");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("New Postgres connection");
     await expect(page.getByRole("main")).not.toContainText(/Step \d of|Register/);
     await field(page, "Connection name").fill("crm_pg");
     await field(page, "Host").fill("db.example.com");
@@ -246,16 +250,32 @@ test.describe("register an external Postgres and browse it", () => {
     await expect(field(page, "Catalog name")).toHaveValue("main");
   });
 
+  test("registering without a usable name or a database says so and sends nothing", async ({ page }) => {
+    const stubs = await open(page, "/w/acme/catalog/__connect?connection=con_crm", {
+      ...ONE,
+      [`GET ${W}/connections/con_crm/capabilities`]: { json: FOUND },
+    });
+    await field(page, "Catalog name").fill("__crm");
+    await field(page, "Database").fill(" ");
+    await page.getByRole("button", { name: "Register the database" }).click();
+    await expect(page.getByText("Enter a catalog name that does not start with two underscores.")).toBeVisible();
+    await expect(page.getByText("Enter the database's name.")).toBeVisible();
+    await expect(field(page, "Catalog name")).toBeFocused();
+    await field(page, "Catalog name").fill("crm");
+    await expect(page.getByText("Enter a catalog name that does not start with two underscores.")).toHaveCount(0);
+    expect(stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith("/catalogs"))).toEqual([]);
+  });
+
   test("the catalog's first page lists the connections with where they lead", async ({ page }) => {
     await open(page, "/w/acme/catalog", { ...ONE, ...CREATOR });
     const list = page.getByRole("table", { name: "Connections" });
     await expect(list).toContainText(CONNECTION.options.host);
     await expect(list).toContainText(CONNECTION.options.database);
+    await page.getByRole("button", { name: "More actions: Catalog" }).click();
     await expect(
-      page.getByRole("main").getByRole("link", {
-        name: FOREIGN_CATALOGS_SERVED ? "Register a database" : "New connection",
-      }),
+      page.getByRole("menuitem", { name: FOREIGN_CATALOGS_SERVED ? "Register a database" : "New connection" }),
     ).toHaveAttribute("href", "/w/acme/catalog/__connect");
+    await page.keyboard.press("Escape");
     await list.getByRole("link", { name: CONNECTION.name }).click();
     await expect(page).toHaveURL(/__connections\/con_crm$/);
   });
@@ -275,6 +295,240 @@ test.describe("register an external Postgres and browse it", () => {
   test("with no right and no connection, the page says who can help", async ({ page }) => {
     await open(page, "/w/acme/catalog/__connect", { [`GET ${W}/connections`]: { json: { items: [] } } });
     await expect(page.getByRole("heading", { name: "No connection to use yet" })).toBeVisible();
+  });
+
+  test("a new connection starts with its kind, from what the server offers", async ({ page }) => {
+    await open(page, "/w/acme/catalog/__connect", CREATOR);
+    await expect(page.getByRole("heading", { level: 2, name: "What do you want to connect to?" })).toBeVisible();
+    await expect(field(page, "Connection name")).toHaveCount(0);
+    const postgres = page.getByRole("main").getByRole("link", { name: "Postgres" });
+    await expect(postgres).toContainText("Full load · Append · Merge · Change data capture");
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    await postgres.press("Enter");
+    await expect(page).toHaveURL(/__connect\?kind=postgres$/);
+    await expect(field(page, "Port")).toHaveValue("5432");
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    await page.getByRole("link", { name: "Cancel" }).click();
+    await expect(postgres).toBeVisible();
+  });
+
+  test("a kind the server does not have, and a server with none, say so", async ({ page }) => {
+    await open(page, "/w/acme/catalog/__connect?kind=oracle", {
+      ...CREATOR,
+      [`GET ${W}/connectors/oracle/manifest`]: refusal(404, "not_found"),
+      [`GET ${W}/connectors`]: { json: { items: [] } },
+    });
+    await expect(page.getByText("This server has no connector of this kind")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Create and continue" })).toHaveCount(0);
+    await page.goto("/w/acme/catalog/__connect");
+    await expect(page.getByText("No connector is available")).toBeVisible();
+  });
+
+  test("what the server refuses is said at its field, and only what was changed is sent", async ({ page }) => {
+    const stubs = await open(page, "/w/acme/catalog/__connect?kind=postgres", {
+      ...CREATOR,
+      [`POST ${W}/connections`]: {
+        status: 400,
+        json: {
+          error: {
+            code: "invalid_request",
+            message: "The request is not valid.",
+            support_id: "s1",
+            details: [{ field: "secret_refs.password", problem: "This secret does not exist, or you cannot see it." }],
+          },
+        },
+      },
+    });
+    await field(page, "Connection name").fill("crm_pg");
+    await field(page, "Host").fill("db.example.com");
+    await field(page, "Database").fill("app");
+    await field(page, "Database user").fill("reader");
+    await field(page, "Secret with the password").fill("main.app.gone");
+    await page.getByText("More options").click();
+    await field(page, "Sessions at once").fill("0");
+    await page.getByRole("button", { name: "Create and continue" }).click();
+    await expect(field(page, "Sessions at once")).toBeFocused();
+    await expect(page.getByText("Enter a whole number from 1 to 64.")).toBeVisible();
+    await field(page, "Sessions at once").fill("8");
+    await page.getByRole("button", { name: "Create and continue" }).click();
+    await expect(field(page, "Secret with the password")).toBeFocused();
+    await expect(page.getByText("This secret does not exist, or you cannot see it.")).toBeVisible();
+    await expect(field(page, "Host")).toHaveValue("db.example.com");
+    const posts = stubs.sent.filter((s) => s.method === "POST" && s.path === `${W}/connections`);
+    expect(posts.map((s) => s.request.postDataJSON())).toEqual([
+      {
+        name: "crm_pg",
+        kind: "postgres",
+        options: { host: "db.example.com", database: "app", user: "reader", "read.max_sessions": 8 },
+        secret_refs: { password: "main.app.gone" },
+      },
+    ]);
+  });
+
+  test("an edit sends only what changed, with the version that was read", async ({ page }) => {
+    const stubs = await open(page, "/w/acme/catalog/__connections/con_crm", {
+      ...ONE,
+      [`PATCH ${W}/connections/con_crm`]: {
+        json: { ...CONNECTION, options: { ...CONNECTION.options, host: "db2.example.com" }, version: 2 },
+      },
+    });
+    await page.getByRole("link", { name: "Edit" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Edit crm_pg");
+    await expect(field(page, "Host")).toHaveValue("db.example.com");
+    await expect(field(page, "Secret with the password")).toHaveCount(0);
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect(page).toHaveURL(/__connections\/con_crm$/);
+    const patches = () => stubs.sent.filter((s) => s.method === "PATCH");
+    expect(patches(), "nothing changed, so nothing is sent").toHaveLength(0);
+
+    await page.getByRole("link", { name: "Edit" }).click();
+    await field(page, "Host").fill("db2.example.com");
+    await field(page, "Host").press("Enter");
+    await expect(page).toHaveURL(/__connections\/con_crm$/);
+    expect(patches().map((s) => s.request.postDataJSON())).toEqual([{ options: { host: "db2.example.com" } }]);
+    expect(patches()[0]?.request.headers()["if-match"]).toContain("1");
+  });
+
+  test("a change made by someone else meanwhile is added to the form, and named", async ({ page }) => {
+    const theirs = {
+      ...CONNECTION,
+      options: { ...CONNECTION.options, host: "theirs.example.com", database: "crm" },
+      version: 2,
+    };
+    const stubs = await open(page, "/w/acme/catalog/__connections/con_crm/edit", {
+      [`GET ${W}/connections/con_crm`]: [{ json: CONNECTION }, { json: theirs }],
+      [`PATCH ${W}/connections/con_crm`]: [refusal(412, "precondition_failed"), { json: { ...theirs, version: 3 } }],
+    });
+    await field(page, "Host").fill("mine.example.com");
+    await page.getByRole("button", { name: "Save" }).click();
+    const said = page.getByRole("main").getByRole("alert");
+    await expect(said).toContainText("Someone else changed the same fields: Host");
+    await expect(said).toContainText("Their changes were added to the form: Database");
+    await expect(field(page, "Host")).toHaveValue("mine.example.com");
+    await expect(field(page, "Database")).toHaveValue("crm");
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect(page).toHaveURL(/__connections\/con_crm$/);
+    const last = stubs.sent.filter((s) => s.method === "PATCH").at(-1);
+    expect(last?.request.postDataJSON()).toEqual({ options: { host: "mine.example.com" } });
+    expect(last?.request.headers()["if-match"]).toContain("2");
+  });
+
+  test("the form of another connection starts from that connection", async ({ page }) => {
+    const other = {
+      ...CONNECTION,
+      id: "con_erp",
+      name: "erp_pg",
+      options: { ...CONNECTION.options, host: "erp.example.com" },
+    };
+    const stubs = await open(page, "/w/acme/catalog/__connections/con_crm/edit", {
+      ...ONE,
+      [`GET ${W}/connections/con_erp`]: { json: other },
+      [`PATCH ${W}/connections/con_erp`]: { json: { ...other, version: 2 } },
+    });
+    await field(page, "Host").fill("typed.example.com");
+    // A link inside the app keeps the page's component, as going back and forward between two forms does.
+    await page.evaluate(() => {
+      const link = document.createElement("a");
+      link.href = "/w/acme/catalog/__connections/con_erp/edit";
+      document.body.append(link);
+      link.click();
+      link.remove();
+    });
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Edit erp_pg");
+    await expect(field(page, "Host")).toHaveValue("erp.example.com");
+    await field(page, "Database").fill("erp");
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect(page).toHaveURL(/__connections\/con_erp$/);
+    const patches = stubs.sent.filter((s) => s.method === "PATCH");
+    expect(patches.map((s) => [s.path, s.request.postDataJSON()])).toEqual([
+      [`${W}/connections/con_erp`, { options: { database: "erp" } }],
+    ]);
+  });
+
+  test("a secret is replaced by its name, and its value is never asked for", async ({ page }) => {
+    const stubs = await open(page, "/w/acme/catalog/__connections/con_crm", {
+      ...ONE,
+      [`PATCH ${W}/connections/con_crm`]: {
+        json: { ...CONNECTION, secret_refs: { password: "main.app.crm_pw2" }, version: 2 },
+      },
+    });
+    const secrets = page.getByRole("region", { name: "Secrets" });
+    await expect(secrets.getByRole("listitem").first()).toContainText("Set, in main.app.crm_pw");
+    await expect(secrets.getByRole("listitem").nth(1)).toContainText("Not set");
+    await secrets.getByRole("button", { name: "Replace: Secret with the password" }).click();
+    const dialog = page.getByRole("dialog", { name: "Replace the secret" });
+    await dialog.getByRole("button", { name: "Replace" }).click();
+    await expect(dialog.getByText("Enter the secret's name.")).toBeVisible();
+    await expect(field(page, "Secret with the password")).toBeFocused();
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    await field(page, "Secret with the password").fill("main.app.crm_pw2");
+    await dialog.getByRole("button", { name: "Replace" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(secrets.getByRole("listitem").first()).toContainText("main.app.crm_pw2");
+    const patches = stubs.sent.filter((s) => s.method === "PATCH");
+    expect(patches.map((s) => s.request.postDataJSON())).toEqual([{ secret_refs: { password: "main.app.crm_pw2" } }]);
+  });
+
+  test("a connection that a catalog reads through is not dropped; another one is", async ({ page }) => {
+    const stubs = await open(page, "/w/acme/catalog/__connections/con_crm", {
+      ...ONE,
+      [`DELETE ${W}/connections/con_crm`]: [
+        {
+          status: 409,
+          json: {
+            error: {
+              code: "conflict",
+              class: "KRISHIV_FOREIGN_CATALOG_IN_USE",
+              message: "A foreign catalog reads through this connection. Delete the catalog first.",
+              support_id: "s1",
+              details: { catalogs: ["crm"], others: false },
+            },
+          },
+        },
+        { status: 204 },
+      ],
+    });
+    await page
+      .getByRole("main")
+      .getByRole("button", { name: /crm_pg/ })
+      .click();
+    await page.getByRole("menuitem", { name: "Drop connection" }).click();
+    const dialog = page.getByRole("dialog", { name: "Drop crm_pg?" });
+    await dialog.getByRole("button", { name: "Drop connection" }).click();
+    await expect(dialog.getByRole("alert")).toHaveText(
+      "These catalogs read through this connection: crm. Drop them first.",
+    );
+    await dialog.getByRole("button", { name: "Drop connection" }).click();
+    await expect(page).toHaveURL(/\/w\/acme\/catalog$/);
+    const drops = stubs.sent.filter((s) => s.method === "DELETE");
+    expect(drops).toHaveLength(2);
+    expect(drops[0]?.request.headers()["if-match"]).toContain("1");
+  });
+
+  test("a connection that is gone or out of sight says so, on its page and on its form", async ({ page }) => {
+    await open(page, "/w/acme/catalog/__connections/con_gone", {
+      [`GET ${W}/connections/con_gone`]: refusal(404, "not_found"),
+    });
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Connection not found, or you cannot see it");
+    await page.goto("/w/acme/catalog/__connections/con_gone/edit");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Connection not found, or you cannot see it");
+    await expect(page.getByRole("textbox", { name: "Host" })).toHaveCount(0);
+  });
+
+  test("a person who may only use a connection cannot edit, replace or drop", async ({ page }) => {
+    const options = { host: "db.example.com", port: 5432, database: "app" };
+    await open(page, "/w/acme/catalog/__connections/con_crm", {
+      [`GET ${W}/connections/con_crm`]: { json: { ...CONNECTION, options, secret_refs: {} } },
+    });
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("crm_pg");
+    const main = page.getByRole("main");
+    await expect(main.getByRole("link", { name: "Edit" })).toHaveCount(0);
+    await expect(main.getByRole("button", { name: /crm_pg|Replace/ })).toHaveCount(0);
+    await expect(main.getByRole("heading", { name: "Secrets" })).toHaveCount(0);
+    await page.goto("/w/acme/catalog/__connections/con_crm/edit");
+    await expect(page.getByText("You cannot change this connection")).toBeVisible();
+    await expect(field(page, "Host")).toHaveCount(0);
   });
 
   test("tables with the database's estimates, then a table's columns", async ({ page }) => {

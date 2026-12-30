@@ -13,11 +13,14 @@ use std::io::Write;
 use krishiv_platform_store::install::{
     InstallIdentity, LinkKind, NewLink, init_identity, mint_link,
 };
+use krishiv_platform_store::program_secret::{self as secret_store, Replace};
 use krishiv_platform_store::records::audit::{
     AuditRecord, Object, Outcome, RecordTable, write_cross_org_record,
 };
 use krishiv_platform_store::{CrossOrgTx, Store, StoreError};
 use uuid::Uuid;
+
+use crate::program_secret::{self, SecretArg};
 
 /// The console's origin when `KRISHIV_CONSOLE_URL` is not set.
 pub const DEFAULT_CONSOLE_URL: &str = "http://localhost:8470";
@@ -44,10 +47,14 @@ pub struct InitArgs {
     pub region: Option<String>,
     /// `--cell <label>`: as `region`.
     pub cell: Option<String>,
+    /// `--program-secret`, once for each program and role.
+    pub secrets: Vec<SecretArg>,
+    /// `--rotate` and `--now`: what happens to a secret that exists.
+    pub replace: Replace,
 }
 
 /// The usage line of `platformd init`, under both its names (ux K1c).
-pub const USAGE: &str = "usage: krishiv admin init (or platformd init) [--recover] [--print-link | --no-link] [--region <label>] [--cell <label>]";
+pub const USAGE: &str = "usage: krishiv admin init (or platformd init) [--recover] [--print-link | --no-link] [--region <label>] [--cell <label>] [--program-secret <program>:<role>:<path>]... [--rotate [--now]]";
 
 /// The name `init`'s answers start with: the words the person typed, `krishiv admin init` or `platformd init`
 /// (ux K1c), so an error names the command they ran.
@@ -87,7 +94,11 @@ where
         output: LinkOutput::Plain,
         region: None,
         cell: None,
+        secrets: Vec::new(),
+        replace: Replace::Never,
     };
+    let mut rotate = false;
+    let mut now = false;
     let mut print_link = false;
     let mut no_link = false;
     let mut words = words.into_iter();
@@ -105,6 +116,23 @@ where
             "--recover" => args.recover = true,
             "--print-link" => print_link = true,
             "--no-link" => no_link = true,
+            "--rotate" | "--now" if inline.is_some() => {
+                return Err(format!("`{flag}` takes no value"));
+            }
+            "--rotate" => rotate = true,
+            "--now" => now = true,
+            "--program-secret" => {
+                let value = inline
+                    .or_else(|| words.next())
+                    .ok_or_else(|| format!("`{flag}` needs a value"))?;
+                let secret = SecretArg::parse(&value)?;
+                if args.secrets.iter().any(|s| {
+                    s.path == secret.path || (s.program == secret.program && s.role == secret.role)
+                }) {
+                    return Err("`--program-secret` names a path or a pair twice".to_owned());
+                }
+                args.secrets.push(secret);
+            }
             "--region" | "--cell" => {
                 let value = match inline {
                     Some(value) => value,
@@ -133,6 +161,15 @@ where
     if args.recover && args.output == LinkOutput::NoLink {
         return Err("`--recover` makes a link, and `--no-link` makes none".to_owned());
     }
+    args.replace = match (rotate, now) {
+        (false, false) => Replace::Never,
+        (false, true) => return Err("`--now` goes with `--rotate`".to_owned()),
+        (true, _) if args.secrets.is_empty() => {
+            return Err("`--rotate` goes with `--program-secret`".to_owned());
+        }
+        (true, false) => Replace::Rotate,
+        (true, true) => Replace::RotateNow,
+    };
     Ok(args)
 }
 
@@ -169,11 +206,20 @@ pub fn link_url(console: &str, secret: &str) -> String {
 }
 
 /// `init`'s one transaction: the install's identity and, unless `--no-link`, one link, committed. It is the only
-/// cross-organization call of `init`, and the extension suite installs through it too.
+/// cross-organization call of `init`, and the extension suite installs through it too. The last value is why a
+/// secret's file could not be written, after the commit: the caller still has the link to show.
 pub(crate) async fn write(
     store: &Store,
     args: &InitArgs,
-) -> Result<(InstallIdentity, LinkKind, Option<NewLink>), InitError> {
+) -> Result<
+    (
+        InstallIdentity,
+        LinkKind,
+        Option<NewLink>,
+        Option<InitError>,
+    ),
+    InitError,
+> {
     let mut tx = store.cross_organization().await?;
     let identity = init_identity(
         &mut tx,
@@ -196,11 +242,40 @@ pub(crate) async fn write(
     if let (LinkKind::Recover, Some(link)) = (kind, &link) {
         record_recover(&mut tx, identity.org_id, link).await?;
     }
+    let mut secrets = Vec::with_capacity(args.secrets.len());
+    for arg in &args.secrets {
+        let secret = program_secret::generate()?;
+        secret_store::set(
+            &mut tx,
+            identity.org_id,
+            arg.program.as_str(),
+            &arg.role,
+            &program_secret::hash(&secret),
+            args.replace,
+        )
+        .await?;
+        secrets.push((arg, secret));
+    }
     tx.commit().await?;
-    Ok((identity, kind, link))
+    // The hashes are stored first: a file is never one platformd does not know.
+    let mut unwritten = Vec::new();
+    for (arg, secret) in secrets {
+        if let Err(e) = program_secret::write_file(arg, &secret) {
+            unwritten.push(format!("{}: {e}", arg.path.display()));
+        }
+    }
+    let failed = (!unwritten.is_empty()).then(|| {
+        InitError::Failed(format!(
+            "writing {}; these secrets are stored, run again with --rotate",
+            unwritten.join(", ")
+        ))
+    });
+    Ok((identity, kind, link, failed))
 }
 
 /// Runs `init` against `store` (whose cross-organization pool is the one used). `console` is the console's origin.
+///
+/// A secret file that cannot be written fails the run after the link is shown.
 ///
 /// Every line is written only after the transaction committed; a refusal writes nothing, so the caller prints the
 /// error on stderr and stdout stays empty.
@@ -214,7 +289,7 @@ pub async fn run(
     stdout: &mut impl Write,
     stderr: &mut impl Write,
 ) -> Result<(), InitError> {
-    let (identity, kind, link) = write(store, args).await?;
+    let (identity, kind, link, failed) = write(store, args).await?;
 
     let info: &mut dyn Write = match args.output {
         LinkOutput::Plain => stdout,
@@ -224,7 +299,8 @@ pub async fn run(
     writeln!(info, "region: {}", identity.region)?;
     writeln!(info, "cell: {}", identity.cell)?;
     let Some(link) = link else {
-        return info.flush().map_err(InitError::from);
+        info.flush()?;
+        return failed.map_or(Ok(()), Err);
     };
     let url = link_url(console, &link.secret);
     writeln!(
@@ -241,7 +317,7 @@ pub async fn run(
             stdout.write_all(b"\n")?;
         }
     }
-    Ok(())
+    failed.map_or(Ok(()), Err)
 }
 
 /// Records `--recover` in the organization's audit log, in the run's own transaction: `organization.recover`, by no

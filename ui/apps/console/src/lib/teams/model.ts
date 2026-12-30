@@ -19,11 +19,15 @@ export function filterTeams(teams: readonly Team[], search: string): Team[] {
 }
 
 /** The team's workspaces, one `workspace: role` each (direct memberships, the strongest role bound to the team),
- * by workspace name. */
-export function workspaceRoles(t: Team): string[] {
+ * by workspace name; the role alone where workspaces are not `named`. The id is the workspace's: two can have the
+ * same text. */
+export function workspaceRoles(t: Team, named = true): { id: string; text: string }[] {
   return [...t.workspaces]
     .sort((a, b) => a.name.localeCompare(b.name))
-    .map((w) => m.workspaceRole({ workspace: w.name, role: roleWord(w.role) }));
+    .map((w) => ({
+      id: w.id,
+      text: named ? m.workspaceRole({ workspace: w.name, role: roleWord(w.role) }) : roleWord(w.role),
+    }));
 }
 
 /** A member's kind as the page says it; a kind the console does not know yet as the server wrote it. */

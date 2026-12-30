@@ -144,6 +144,7 @@
               <option value="">{m.whichRequired()}</option>
               {#each several as t (t.id)}<option value={t.id}>{kindText(t.kind)}</option>{/each}
             </select>
+            <Icon name="cd" small />
           </span>
         {/snippet}
       </Field>
@@ -169,6 +170,7 @@
             <option value="">{m.valueChoose()}</option>
             {#each tag.allowed_values as v (v)}<option value={v}>{v}</option>{/each}
           </select>
+          <Icon name="cd" small />
         </span>
       {/snippet}
     </Field>

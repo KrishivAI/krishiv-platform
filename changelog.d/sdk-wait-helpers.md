@@ -1,0 +1,1 @@
+- Added: the Python and TypeScript SDKs wait for a pipeline update to end, and the TypeScript SDK waits for long work such as a table load.

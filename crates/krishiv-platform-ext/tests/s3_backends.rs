@@ -1727,6 +1727,44 @@ fn ingest_keys_are_for_one_load_attempt() {
     ));
 }
 
+/// A result share's key is for one share's whole folder, in both of its modes; no client gets either mode.
+#[test]
+fn share_keys_are_for_one_share() {
+    use krishiv_platform_ext::storage::check_caller;
+    let at = |prefix: Prefix, mode: AccessMode, caller: Caller| KeyRequest {
+        prefix,
+        ..request(mode, caller)
+    };
+    let volume = "o/o1/w/w1/v/vol";
+    let own = Prefix::folder(&format!("{volume}/shares/s1")).unwrap();
+    for mode in [AccessMode::ShareWrite, AccessMode::ShareRead] {
+        assert!(check_caller(&at(own.clone(), mode, Caller::ResultShare)).is_ok());
+        assert!(matches!(
+            check_caller(&at(own.clone(), mode, Caller::Client)),
+            Err(StorageError::ModeRefused { .. })
+        ));
+        for elsewhere in [
+            Prefix::folder(volume).unwrap(),
+            Prefix::folder(&format!("{volume}/shares")).unwrap(),
+            Prefix::folder(&format!("{volume}/shares/s1/deeper")).unwrap(),
+            Prefix::key(&format!("{volume}/shares/s1/page-0.json")).unwrap(),
+            Prefix::folder("o/o1/w/w1/c/cat/v/vol/shares/s1").unwrap(),
+            Prefix::folder("o/o1/w/w1/c/cat/t/t1").unwrap(),
+        ] {
+            let r = at(elsewhere, mode, Caller::ResultShare);
+            assert!(
+                matches!(check_caller(&r), Err(StorageError::ReservedPrefix { .. })),
+                "{mode:?} {}",
+                r.prefix
+            );
+        }
+    }
+    assert!(matches!(
+        check_caller(&at(own, AccessMode::Read, Caller::ResultShare)),
+        Err(StorageError::ModeRefused { .. })
+    ));
+}
+
 /// Finding 2: an empty source is not copied; the target is a conditional `PutObject` of no bytes with the
 /// source's type, the request's metadata and the SHA-256 of no bytes.
 #[tokio::test]
@@ -2389,8 +2427,20 @@ async fn signed_urls_name_the_public_address_and_one_object() {
             .is_err()
     );
 
+    assert!(
+        StaticBackend::new(store(&script))
+            .gives_read_urls(&key)
+            .is_ok()
+    );
+    assert!(sts_backend_on(store(&script)).gives_read_urls(&key).is_ok());
+    assert!(script.sent().is_empty());
+
     // With no public address there is no URL at all, not one for the store's own address.
     let backend = StaticBackend::new(store(&script).without_public_endpoint());
+    assert!(matches!(
+        backend.gives_read_urls(&key),
+        Err(StorageError::NoPublicAddress { .. })
+    ));
     assert!(matches!(
         backend.read_url(&read, &key, "a", 900).await,
         Err(StorageError::NoPublicAddress { .. })
@@ -2413,6 +2463,10 @@ async fn signed_urls_name_the_public_address_and_one_object() {
         Kept::default(),
     )
     .unwrap();
+    assert!(matches!(
+        backend.gives_read_urls(&key),
+        Err(StorageError::NoPublicAddress { .. })
+    ));
     assert!(matches!(
         backend.read_url(&read, &key, "a", 900).await,
         Err(StorageError::NoPublicAddress { .. })

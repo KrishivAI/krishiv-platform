@@ -13,6 +13,7 @@
   import { clock, overallText, stateView } from "#lib/health/model.ts";
   import { healthQuery } from "#lib/health/queries.ts";
   import AreaHead from "#lib/frame/AreaHead.svelte";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/health.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
@@ -28,10 +29,10 @@
   const view = $derived(stateView(data?.state ?? ""));
 </script>
 
-<svelte:head><title>{m.title()} · {ws} · {frame.productName()}</title></svelte:head>
+<svelte:head><title>{m.title()} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 
 <div class="k-page">
-  <AreaHead {ws} entry="activity" current="monitoring" title={m.title()} lead={m.intro({ ws })} help={m.rules()} />
+  <AreaHead {ws} entry="activity" current="monitoring" title={m.title()} lead={m.intro()} help={m.rules()} />
   {#if data}
     <p class="hl-line">
       <span class={badgeClass(view.tone)}>{view.word}</span>

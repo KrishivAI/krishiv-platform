@@ -3,6 +3,7 @@
 // DB2-1: the list of dashboards and the view page: every form of panel, a broken panel beside working ones, no compute
 // to run on, the phone's order, the choices in the address, and a chart read with the keyboard.
 import { expect, test, type Page } from "@playwright/test";
+import { NOT_LOADED, refuseChunkWith } from "./chunks";
 import { BROKEN, DASHBOARDS, DOCUMENT, MINE, panelState, SALES, SALES_PAGE, salesPage, WS } from "./dashboards-stubs";
 import { CAPABILITIES, NOW, stubApi, type Overrides } from "./stubs";
 
@@ -30,6 +31,19 @@ test("the menu opens the list, and the list a dashboard", async ({ page }) => {
   await rows.getByRole("link", { name: "Sales" }).click();
   await expect(page).toHaveURL(SALES_PAGE);
   await expect(page.getByRole("heading", { level: 1, name: "Sales" })).toBeVisible();
+});
+
+test("the table's code does not load: the page stays, and a reload brings the list", async ({ page }) => {
+  // Every list page has its table through the same `LazyTable.svelte`.
+  const chunks = await refuseChunkWith(page, "k-table-bar");
+  await open(page, "/w/acme/dashboards");
+  await expect(page.getByRole("heading", NOT_LOADED)).toBeVisible();
+  expect(chunks.refused).toBeGreaterThan(0);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Dashboards");
+  chunks.failing = false;
+  await page.getByRole("button", { name: "Reload", exact: true }).click();
+  await expect(page.getByRole("region", { name: "List of dashboards" }).locator("tbody tr")).toHaveCount(2);
+  await expect(page.getByRole("heading", NOT_LOADED)).toHaveCount(0);
 });
 
 test("the list keeps only the caller's own, and says when there are none", async ({ page }) => {

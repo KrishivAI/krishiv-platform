@@ -48,6 +48,10 @@ pub struct StatementRequest {
     /// Accepted; this release never refuses a statement as heavy.
     #[serde(default)]
     pub allow_heavy: bool,
+    /// What the answer is for, when it is not `run_query`'s text. A `platformd` that does not know the field
+    /// refuses the request, so nothing runs as something else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub form: Option<StatementForm>,
 }
 
 impl std::fmt::Debug for StatementRequest {
@@ -62,6 +66,18 @@ impl std::fmt::Debug for StatementRequest {
     }
 }
 
+/// What a statement's answer is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StatementForm {
+    /// `sql` is one query, explained and not run.
+    Explain,
+    /// `sql` is one query, run, with its plan's counts and times.
+    ExplainAnalyze,
+    /// `sql` reads a table's first rows, answered as a result as well as text.
+    Sample,
+}
+
 /// The route's answer: rows rendered as text by `platformd` (not part of the contract), cuts
 /// said in words. The role puts the data-framing sentence first. An answer, so unknown fields are ignored: a
 /// newer `platformd` may add one (structured content, say) without breaking a role of the previous image.
@@ -69,6 +85,9 @@ impl std::fmt::Debug for StatementRequest {
 pub struct StatementText {
     /// The rendering.
     pub text: String,
+    /// The same rows in the engine's result shape, for a request with a [`StatementForm`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<serde_json::Value>,
 }
 
 impl std::fmt::Debug for StatementText {
@@ -200,6 +219,7 @@ mod tests {
             max_bytes: None,
             max_seconds: None,
             allow_heavy: false,
+            form: None,
         }
     }
 
@@ -269,6 +289,7 @@ mod tests {
         );
         let text = StatementText {
             text: marker.into(),
+            result: None,
         };
         assert!(!format!("{text:?}").contains("marker-9f2c"));
     }

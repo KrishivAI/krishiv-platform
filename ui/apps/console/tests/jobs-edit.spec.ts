@@ -4,13 +4,14 @@
 // test "create a two-task job with a daily schedule; the next-five-times preview matches the time zone", the
 // server's problems at their fields, and an edit that sends only what changed with `If-Match`.
 import { expect, test, type Page } from "@playwright/test";
-import { DAILY, job, JOBS, NOW, stubApi, type Overrides } from "./stubs";
+import { CAPABILITIES_CREATE_JOB, DAILY, job, JOBS, NOW, stubApi, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 async function open(page: Page, path: string, overrides: Overrides = {}) {
   await page.clock.setFixedTime(new Date(NOW));
   const stubs = await stubApi(page, {
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs": { json: JOBS },
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_JOB },
     ...overrides,
   });
   await page.goto(path);
@@ -325,4 +326,45 @@ test("a schedule is picked without cron, and a problem under More options opens 
   const sent = post?.request.postDataJSON() as { definition: { compute: string; triggers: { expression: string }[] } };
   expect(sent.definition.compute).toBe("auto");
   expect(sent.definition.triggers.map((t) => t.expression)).toEqual(["45 6 * * 5"]);
+});
+
+test("an ingest task is shown as kept, in the form and in the job's tasks, and fits every screen", async ({ page }) => {
+  test.setTimeout(120_000);
+  const load = job("load_shop", ["succeeded"], {
+    definition: {
+      tasks: [
+        {
+          key: "load_shop",
+          kind: "ingest",
+          ingest: {
+            source: { connection: "shop_db" },
+            into: "main.shop",
+            streams: [{ table: "public.orders", mode: "full" }],
+          },
+        },
+        { key: "report", kind: "sql", statements: ["SELECT 1"], after: ["load_shop"] },
+      ],
+      triggers: [],
+    },
+  });
+  const jobs = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs";
+  const stubs = await open(page, "/w/acme/jobs/load_shop/edit", {
+    [`GET ${jobs}/load_shop`]: { json: load },
+    [`GET ${jobs}/job_load_shop`]: { json: load },
+    [`GET ${jobs}/job_load_shop/backfills`]: { json: { items: [] } },
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs": { json: { runs: [] } },
+  });
+  await expect(page.getByText("This task's source and tables are kept as saved.")).toBeVisible();
+  // After a switch away, the saved type is still offered.
+  const kind = page.locator('select[id$="-t0-kind"]');
+  await kind.selectOption("sql");
+  await kind.selectOption("ingest");
+  await expect(page.getByText("This task's source and tables are kept as saved.")).toBeVisible();
+  await fitsEverywhere(page, page.getByRole("main"));
+
+  await page.goto("/w/acme/jobs/job_load_shop");
+  await stubs.settled();
+  await page.getByRole("link", { name: "Tasks" }).last().click();
+  await expect(page.getByRole("main").getByText("Ingest").first()).toBeVisible();
+  await fitsEverywhere(page, page.getByRole("main"));
 });

@@ -1,5 +1,5 @@
 - Fixed: an install made by `install.sh` starts its default compute and runs queries on it. The `platformd` image
-  carries the pinned Krishiv engine, and the compose file sets the authority folder, the compute-internal listener
+  carries the pinned Krishiv Data Engine, and the compose file sets the authority folder, the compute-internal listener
   and the local compute settings. Before, no compute could start unless those were set by hand.
 - Removed: `KRISHIV_COMPUTE_IMAGE` from the compose file; nothing read it.
 - Internal: the release's live scan waits for the default compute, installs the sample data and counts a sample table,

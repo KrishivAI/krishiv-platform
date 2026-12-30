@@ -7,6 +7,7 @@ use std::error::Error;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use krishiv_platform_api::{TraceContext, trace};
 use krishiv_platform_computes::statement_api::{
     ActAs, CancelAnswer, ConnectEngine, ENGINE_NOT_READ_ONLY, ENGINE_NOT_READ_ONLY_MESSAGE,
     ERROR_LOST, EngineReattach, NO_PATH_GRANT_MESSAGE, NOT_BY_NAME, NOT_BY_NAME_MESSAGE, Progress,
@@ -22,6 +23,8 @@ use krishiv_platform_engine_client::proto::{
     Literal, OPERATION_STATE_SUCCEEDED, OPERATION_STATE_TERMINATING,
 };
 use krishiv_platform_engine_client::{ParamValue, Parameters};
+use krishiv_platform_testkit::TestDb;
+use krishiv_platform_types::SupportId;
 use uuid::Uuid;
 
 /// Every operation is kept far more often than any timeout a test sets.
@@ -51,6 +54,7 @@ fn submission(target: &Target, text: &str) -> Submission {
         catalog: None,
         schema: None,
         parameters: Default::default(),
+        trace: None,
     }
 }
 
@@ -128,6 +132,59 @@ async fn no_error_info_or_no_member_is_no_answer() -> TestResult {
     drop(listener);
     assert!(engine.progress(&gone, Duration::ZERO).await.is_err());
     assert!(engine.cancel(&gone).await.is_err());
+    Ok(())
+}
+
+/// The engine's trace of a statement continues the request's: every call of the submit carries it. A statement no
+/// request started carries none.
+#[tokio::test]
+async fn a_submit_carries_the_trace_of_its_request() -> TestResult {
+    let (fake, engine, target) = engine().await?;
+    let context = TraceContext::root(SupportId::from_bytes([7; 16])?);
+    let traced = Submission {
+        trace: Some(context),
+        schema: Some("sales".to_owned()),
+        ..submission(&target, "SELECT 1")
+    };
+    engine.submit(&traced).await?;
+    let sent = Some(context.traceparent_text());
+    assert_eq!(
+        fake.lock().traces,
+        [sent.clone(), sent],
+        "the USE and the statement"
+    );
+
+    let (fake, engine, target) = self::engine().await?;
+    engine.submit(&submission(&target, "SELECT 1")).await?;
+    assert_eq!(fake.lock().traces, [None]);
+    Ok(())
+}
+
+/// A later call on a statement carries the trace of the request that makes it, not of the one that started the
+/// statement; a call no request waits for carries none.
+#[tokio::test]
+async fn a_later_call_carries_the_trace_of_its_own_request() -> TestResult {
+    let (fake, engine, target) = engine().await?;
+    let started = TraceContext::root(SupportId::from_bytes([7; 16])?);
+    let traced = Submission {
+        trace: Some(started),
+        ..submission(&target, "SELECT 1")
+    };
+    engine.submit(&traced).await?;
+
+    let later = TraceContext::root(SupportId::from_bytes([8; 16])?);
+    fake.lock().all_traces.clear();
+    trace::within(later, engine.progress(&target, Duration::ZERO)).await?;
+    trace::within(later, engine.cancel(&target)).await?;
+    let sent = std::mem::take(&mut fake.lock().all_traces);
+    assert!(sent.len() >= 2, "{sent:?}");
+    let own = Some(later.traceparent_text());
+    assert!(sent.iter().all(|t| *t == own), "{sent:?}");
+
+    engine.release(&target).await;
+    let sent = std::mem::take(&mut fake.lock().all_traces);
+    assert!(!sent.is_empty());
+    assert!(sent.iter().all(Option::is_none), "{sent:?}");
     Ok(())
 }
 
@@ -584,7 +641,10 @@ async fn the_housekeeping_takes_over_a_dead_replicas_operation() -> TestResult {
     let (fake, replica, target) = engine().await?;
     let row = held(&target);
     // Nothing of it yet: a running row's end is unknown, a pending row's too, and nothing is submitted.
-    let follower = EngineReattach::new(Arc::new(ConnectEngine::plain(KEEP)));
+    let follower = EngineReattach::new(
+        Arc::new(ConnectEngine::plain(KEEP)),
+        TestDb::new().await?.store.clone(),
+    );
     assert!(matches!(
         follower.follow(&row).await,
         Some(End::Failed { class, .. }) if class == OUTCOME_UNKNOWN
@@ -628,7 +688,7 @@ async fn the_housekeeping_reads_failures_without_their_message_and_no_answer_end
 -> TestResult {
     let (fake, engine, target) = engine().await?;
     engine.submit(&submission(&target, "FAIL LATER")).await?;
-    let follower = EngineReattach::new(Arc::new(engine));
+    let follower = EngineReattach::new(Arc::new(engine), TestDb::new().await?.store.clone());
     let row = held(&target);
     let Some(End::Failed {
         class,
@@ -720,6 +780,19 @@ async fn a_failure_whose_error_is_gone_is_still_a_failure() -> TestResult {
         return Err("expected a failure".into());
     };
     assert_eq!((f.class.as_str(), f.sqlstate), (ERROR_LOST, None));
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_operation_that_a_cancel_failed_is_cancelled() -> TestResult {
+    let (_fake, engine, target) = engine().await?;
+    engine
+        .submit(&submission(&target, "CANCELLED LATE"))
+        .await?;
+    assert_eq!(
+        engine.progress(&target, Duration::ZERO).await?,
+        Progress::Cancelled
+    );
     Ok(())
 }
 
@@ -822,7 +895,7 @@ async fn parameters_go_out_as_named_literals() -> TestResult {
 async fn the_housekeeping_cancels_a_statement_past_its_time_limit() -> TestResult {
     let (_fake, engine, target) = engine().await?;
     engine.submit(&submission(&target, "RUNNING")).await?;
-    let follower = EngineReattach::new(Arc::new(engine));
+    let follower = EngineReattach::new(Arc::new(engine), TestDb::new().await?.store.clone());
     let row = held(&target);
     assert_eq!(follower.follow(&row).await, None);
     // A row with no reachable member is skipped; the call returns at once and cancels in the background.
@@ -837,6 +910,6 @@ async fn the_housekeeping_cancels_a_statement_past_its_time_limit() -> TestResul
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    assert_eq!(follower.follow(&row).await, Some(End::Cancelled));
+    assert_eq!(follower.follow(&row).await, Some(End::EngineCancelled));
     Ok(())
 }

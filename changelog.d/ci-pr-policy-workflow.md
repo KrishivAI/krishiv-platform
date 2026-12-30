@@ -1,0 +1,1 @@
+- Internal: the pull request policy runs in its own workflow, so an edited title or body, or a label, no longer restarts the whole gate; a merge to main no longer starts the gate or CodeQL again; the console's Playwright run is in the merge queue and nightly, not on each pull request.

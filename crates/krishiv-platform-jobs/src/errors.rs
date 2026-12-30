@@ -66,4 +66,40 @@ mod tests {
         );
         assert_eq!(error.cause().map(Cause::as_str), Some("a cause"));
     }
+
+    #[test]
+    fn a_job_that_is_not_there_has_its_class_and_its_cause_holds_no_name() {
+        let error = not_found("payroll");
+        assert_eq!(error.code(), ErrorCode::NotFound);
+        assert_eq!(error.class(), Some(KRISHIV_JOB_NOT_FOUND));
+        assert_eq!(
+            error.cause().map(Cause::as_str),
+            Some("job <text, 7 bytes>")
+        );
+    }
+
+    #[test]
+    fn a_path_that_holds_no_workspace_id_is_not_found_and_is_not_repeated() {
+        let ws = WorkspaceId::from_uuid(Uuid::from_u128(7));
+        assert_eq!(workspace_of(&ws.to_string()).ok(), Some(ws.as_uuid()));
+        let error = workspace_of("payroll").err();
+        assert_eq!(
+            error.as_ref().map(ApiError::code),
+            Some(ErrorCode::NotFound)
+        );
+        assert_eq!(
+            error.as_ref().and_then(ApiError::cause).map(Cause::as_str),
+            Some("not a workspace id: <text, 7 bytes>")
+        );
+    }
+
+    #[test]
+    fn a_call_without_a_caller_is_asked_to_sign_in() {
+        let error = signed_in(None).err();
+        assert_eq!(
+            error.as_ref().map(ApiError::code),
+            Some(ErrorCode::Unauthenticated)
+        );
+        assert_eq!(error.as_ref().map(ApiError::status), Some(401));
+    }
 }

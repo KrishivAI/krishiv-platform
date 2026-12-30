@@ -21,13 +21,12 @@ use crate::pipelines::{
     Hashed, Pipelines, Row, by_id, contents, lock, next_number, room_for_one, taken,
 };
 use crate::project::{Files, LIMIT_EXCEEDED, move_storage, wrong};
+use crate::runs::NOT_DEPLOYED;
 use crate::seams::CopySchemas;
 use crate::storage::StorageUri;
 
 /// The class of a copy of a pipeline that is a copy itself.
 pub const COPY_OF_COPY: &str = "KRISHIV_PIPELINE_COPY_OF_COPY";
-/// The class of a copy of a pipeline that has never run.
-pub const NOT_DEPLOYED: &str = "KRISHIV_PIPELINE_NOT_DEPLOYED";
 /// The most live copies of a workspace, inside its limit of pipelines.
 pub const MAX_COPIES: i64 = 100;
 
@@ -68,7 +67,7 @@ impl Pipelines {
     ) -> Result<(Row, Made), ApiError> {
         if source.copy.is_some() {
             return Err(ApiError::new(
-                ErrorCode::InvalidArgument,
+                ErrorCode::InvalidRequest,
                 "This pipeline is a copy, and a copy cannot be copied.",
             )
             .with_class(COPY_OF_COPY, None)

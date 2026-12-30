@@ -53,6 +53,8 @@ pub struct IngestTotals {
     pub batches: u64,
     /// Batches refused whole.
     pub refused: u64,
+    /// Reports whose token was not taken.
+    pub refused_tokens: u64,
     /// Records that changed a live or history row.
     pub applied: u64,
     /// Records at or below the stored position.
@@ -75,10 +77,12 @@ pub struct IngestTotals {
     pub clock_ahead: u64,
     /// End records whose state `query_history` does not hold.
     pub unknown_state: u64,
+    /// Accepted batches from a collector whose buffer is full (`krishiv_collector_buffer_full`).
+    pub buffer_full: u64,
 }
 
 impl IngestTotals {
-    fn add(&mut self, w: &Written) {
+    pub(crate) fn add(&mut self, w: &Written) {
         self.batches += 1;
         self.applied += w.applied;
         self.duplicates += w.counts.duplicates;
@@ -91,6 +95,7 @@ impl IngestTotals {
         self.too_old += w.counts.too_old;
         self.clock_ahead += w.counts.clock_ahead;
         self.unknown_state += w.unknown_state;
+        self.buffer_full += u64::from(w.buffer_full);
     }
 }
 
@@ -105,7 +110,7 @@ impl IngestCounters {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn update(&self, f: impl FnOnce(&mut IngestTotals)) {
+    pub(crate) fn update(&self, f: impl FnOnce(&mut IngestTotals)) {
         f(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner));
     }
 }
@@ -131,6 +136,11 @@ impl IngestService {
             oldest: Arc::new(Mutex::new(None)),
             counters,
         }
+    }
+
+    /// The store it writes to.
+    pub(crate) fn store(&self) -> &Store {
+        &self.store
     }
 
     /// The counters.
@@ -233,7 +243,7 @@ impl IngestService {
 }
 
 /// The API's answer to an ingest refusal.
-fn api_error(error: IngestError) -> ApiError {
+pub(crate) fn api_error(error: IngestError) -> ApiError {
     match error {
         IngestError::Refused(r @ Refusal::OtherMember { .. }) => ApiError::new(
             ErrorCode::PermissionDenied,

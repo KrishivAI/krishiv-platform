@@ -3,7 +3,8 @@
 //! An in-process Spark Connect server over the same messages, for tests (feature `fake`; never in a product
 //! build). The SQL text picks the behaviour: `SELEX 1` (and schema `refused`) is refused (`PARSE_SYNTAX_ERROR`,
 //! position 0..4 by `FetchErrorDetails`, after one in a view's text), `NO INFO` answers a status without `ErrorInfo`, `RUNNING` stays running until
-//! interrupted, `FAIL LATER` is accepted and fails (a reattach ends with `DIVIDE_BY_ZERO`), `CUT` cuts its first
+//! interrupted, `FAIL LATER` is accepted and fails (a reattach ends with `DIVIDE_BY_ZERO`), `CANCELLED LATE` the same
+//! with `OPERATION_CANCELED` (a cancel that met the statement's end), `CUT` cuts its first
 //! stream after one response, `SLOW` answers its first response after [`SLOW`] (and is cancelled when the call is
 //! dropped before it), `READ PATH` (and the catalog or schema `readonly`) is refused as a read-only session refuses, ``USE `lake`.`sales` `` as of a
 //! declared catalog (and ``USE SCHEMA `unsupported` `` the same), `LONG ERROR` is refused without `errorClass`, `BIG` sends a 5 MiB batch; anything else succeeds with two batches and `result_complete`. A repeat of a held
@@ -15,6 +16,8 @@
 //! the running operations. `ListSessions` and `KillSession` read and change [`State::admin_sessions`], two sessions
 //! a page. `ListResourceGroups` answers [`State::resource_groups`], two a page too, and refuses a page token it did
 //! not give.
+
+pub mod flight;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::convert::Infallible;
@@ -123,6 +126,10 @@ pub struct State {
     pub ops: HashMap<String, Op>,
     /// `(user_id, client_type, reattachable)` of every ExecutePlan.
     pub executes: Vec<(String, Option<String>, bool)>,
+    /// The `traceparent` of each execute, in the same order.
+    pub traces: Vec<Option<String>>,
+    /// The `traceparent` of every call that names who it acts for, in the order they came.
+    pub all_traces: Vec<Option<String>>,
     /// The sessions it holds.
     pub sessions: HashSet<String>,
     /// The engine's own id of each session, made when it is first needed.
@@ -353,6 +360,12 @@ fn identity(metadata: &MetadataMap) -> Option<String> {
     Some(format!("{}|{}", one(ACT_AS_USER)?, one(ACT_AS_GROUPS)?))
 }
 
+/// The `traceparent` a call carries.
+fn sent_trace<T>(request: &Request<T>) -> Option<String> {
+    let sent = request.metadata().get("traceparent")?;
+    sent.to_str().ok().map(str::to_owned)
+}
+
 impl Fake {
     /// What the engine's layer decides before a call: a call acts for someone, a session belongs to who opened it,
     /// and a released session stays closed (`ReleaseSession` of it is no error).
@@ -366,6 +379,7 @@ impl Fake {
         };
         let mut st = self.lock();
         st.identities.push(identity.clone());
+        st.all_traces.push(sent_trace(request));
         if !releases && st.released_sessions.iter().any(|s| s == session) {
             return Err(engine_error(
                 "INVALID_HANDLE.SESSION_CLOSED",
@@ -547,6 +561,10 @@ impl Fake {
                 OPERATION_STATE_FAILED,
                 Some(("DIVIDE_BY_ZERO".to_owned(), "22012".to_owned())),
             ),
+            "CANCELLED LATE" => (
+                OPERATION_STATE_FAILED,
+                Some(("OPERATION_CANCELED".to_owned(), "HY008".to_owned())),
+            ),
             _ => (OPERATION_STATE_SUCCEEDED, None),
         };
         st.ops.insert(
@@ -722,6 +740,7 @@ impl ServerStreamingService<ExecutePlanRequest> for ExecuteSvc {
         let admitted = fake.admit(&request, &request.get_ref().session_id, false);
         if admitted.is_ok() {
             fake.bind(&request, &request.get_ref().session_id);
+            fake.lock().traces.push(sent_trace(&request));
         }
         let request = request.into_inner();
         let slow = request

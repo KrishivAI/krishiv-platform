@@ -12,10 +12,11 @@
   import AuthCard from "#lib/auth/AuthCard.svelte";
   import AuthHead from "#lib/auth/AuthHead.svelte";
   import FormError from "#lib/auth/FormError.svelte";
+  import { workspacesShown } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/authorize.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import { keys } from "#lib/query.ts";
-  import { meQuery } from "#lib/session.ts";
+  import { meQuery, workspacesQuery } from "#lib/session.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
 
@@ -36,6 +37,10 @@
   }
 
   const me = createQuery(meQuery);
+  // The only workspace has no name on any page. The answer waits for the list: where there are several, nobody allows a
+  // client before they read which one it is for.
+  const workspaces = createQuery(workspacesQuery);
+  const named = $derived(workspacesShown(workspaces));
   const consent = createQuery(() => ({
     queryKey: keys.clientConsent(JSON.stringify(request)),
     queryFn: async () => body(await api.GET("/api/v1/me/client-consent", { params: { query: request } })),
@@ -63,7 +68,7 @@
     <p role="status">{m.returning()}</p>
   {:else}
     <AuthHead title={m.title()} lead={me.data && m.signedInAs({ name: me.data.name })} />
-    {#if consent.isPending}
+    {#if consent.isPending || (consent.isSuccess && named === undefined)}
       <Loading stage={m.loading()} />
     {:else if consent.isError}
       <ErrorState error={consent.error} onRetry={() => consent.refetch()} />
@@ -78,10 +83,12 @@
             <p class="help">{m.unverifiedHelp()}</p>
           </dd>
         </div>
-        <div>
-          <dt>{m.workspace()}</dt>
-          <dd><bdi>{asked.workspace_name}</bdi></dd>
-        </div>
+        {#if named}
+          <div>
+            <dt>{m.workspace()}</dt>
+            <dd><bdi>{asked.workspace_name}</bdi></dd>
+          </div>
+        {/if}
         <div>
           <dt>{m.redirect()}</dt>
           <dd>

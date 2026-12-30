@@ -115,7 +115,7 @@ fn workspace_node(workspace: Uuid) -> Node {
 }
 
 /// The object's path from the workspace down.
-fn path(workspace: Uuid, object: Object<'_>) -> Vec<Node> {
+pub(crate) fn path(workspace: Uuid, object: Object<'_>) -> Vec<Node> {
     let catalog = |row: &CatalogRow| Node {
         kind: if row.kind == "foreign" {
             NodeKind::ForeignCatalog
@@ -155,6 +155,16 @@ fn path(workspace: Uuid, object: Object<'_>) -> Vec<Node> {
             path.push(node(NodeKind::Schema, schema.id, schema.owner_id));
             path.push(node(NodeKind::View, view.id, view.owner_id));
         }
+        Object::MetricView {
+            catalog: c,
+            schema,
+            id,
+            owner_id,
+        } => {
+            path.push(catalog(c));
+            path.push(node(NodeKind::Schema, schema.id, schema.owner_id));
+            path.push(node(NodeKind::MetricView, id, owner_id));
+        }
     }
     path
 }
@@ -192,7 +202,9 @@ impl View for GrantView {
         let kind = match parent {
             Object::Catalog(_) => NodeKind::Schema,
             Object::Schema { .. } => NodeKind::Table,
-            Object::Table { .. } | Object::View { .. } => return Children::None,
+            Object::Table { .. } | Object::View { .. } | Object::MetricView { .. } => {
+                return Children::None;
+            }
         };
         self.below(parent, kind)
     }

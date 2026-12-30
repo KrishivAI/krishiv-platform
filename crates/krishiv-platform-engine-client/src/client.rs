@@ -66,6 +66,9 @@ pub struct Ids<'a> {
     /// none: the engine refuses it (`INVALID_HANDLE.SESSION_*`) when the session was closed or the engine restarted,
     /// and runs nothing.
     pub observed: Option<&'a str>,
+    /// The W3C `traceparent` of the request the call is made for, so the engine's trace continues ours; `None` for a
+    /// call no request waits for.
+    pub traceparent: Option<&'a str>,
 }
 
 /// What a session may do. Every call of a statement asks the engine for one of the first two and uses no answer that
@@ -106,6 +109,8 @@ impl SessionMode {
 pub const ACT_AS_USER: &str = "x-krishiv-act-as-user";
 /// The groups it acts with, comma separated.
 pub const ACT_AS_GROUPS: &str = "x-krishiv-act-as-groups";
+/// The W3C trace context of a call ([`Ids::traceparent`]).
+const TRACEPARENT: &str = "traceparent";
 /// A signed act-as assertion (`krishiv.auth.impersonation.signedAssertion`): a compact JWS, sent as it is.
 pub const ACT_AS_TOKEN: &str = "x-krishiv-act-as-token";
 
@@ -148,7 +153,7 @@ fn confirmed<T>(
 }
 
 /// URL-encodes what is not an unreserved character.
-fn encoded(text: &str) -> String {
+pub(crate) fn encoded(text: &str) -> String {
     use std::fmt::Write as _;
     let mut out = String::with_capacity(text.len());
     for b in text.bytes() {
@@ -187,6 +192,10 @@ impl Ids<'_> {
             let value = MetadataValue::try_from(value)
                 .map_err(|e| CallError::NoAnswer(no_value(name, &e)))?;
             request.metadata_mut().insert(name, value);
+        }
+        // A trace is never worth a statement: a value that is no header value is left out.
+        if let Some(value) = self.traceparent.and_then(|t| t.parse().ok()) {
+            request.metadata_mut().insert(TRACEPARENT, value);
         }
         if let Some(assertion) = self.assertion {
             let value = MetadataValue::try_from(assertion)
@@ -247,6 +256,25 @@ impl std::fmt::Debug for EngineError {
 }
 
 impl EngineError {
+    /// The engine has no such call: it is older than the call.
+    #[must_use]
+    pub fn is_unknown_call(&self) -> bool {
+        self.code == tonic::Code::Unimplemented
+    }
+
+    /// The engine refused the call for what it asks, so the same call gets the same answer.
+    #[must_use]
+    pub fn is_refusal(&self) -> bool {
+        matches!(
+            self.code,
+            tonic::Code::InvalidArgument
+                | tonic::Code::NotFound
+                | tonic::Code::AlreadyExists
+                | tonic::Code::PermissionDenied
+                | tonic::Code::FailedPrecondition
+        )
+    }
+
     /// The class is `class` or one of its subclasses (`INVALID_HANDLE` matches `INVALID_HANDLE.SESSION_CLOSED`).
     #[must_use]
     pub fn is(&self, class: &str) -> bool {

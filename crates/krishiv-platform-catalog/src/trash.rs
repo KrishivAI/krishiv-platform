@@ -44,6 +44,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::names::Name;
+use crate::quota::{self, OverQuota};
 
 /// The trash period of the open edition, and of views, functions, metric views and registered models on every
 /// plan.
@@ -103,6 +104,9 @@ pub enum TrashError {
         /// The limit.
         limit: i64,
     },
+    /// What came back would take the holder of a personal schema over its storage limit: `quota_exceeded`.
+    #[error(transparent)]
+    OverQuota(#[from] OverQuota),
     /// The store.
     #[error(transparent)]
     Store(#[from] StoreError),
@@ -731,7 +735,7 @@ impl Trash {
     ///
     /// # Errors
     /// [`TrashError::NotFound`]; [`TrashError::ParentInTrash`]; [`TrashError::Conflict`] when a live schema has the
-    /// name; [`TrashError::OverLimit`]; the store. The caller rolls back.
+    /// name; [`TrashError::OverLimit`]; [`TrashError::OverQuota`]; the store. The caller rolls back.
     pub async fn undrop_schema(
         &self,
         conn: &mut PgConnection,
@@ -791,6 +795,7 @@ impl Trash {
             ("catalog", "schemas", self.limits.schemas),
         )
         .await?;
+        quota::admit_restored(conn, &[id]).await??;
         Ok(Undropped {
             restored,
             expired,
@@ -804,7 +809,7 @@ impl Trash {
     ///
     /// # Errors
     /// [`TrashError::NotFound`]; [`TrashError::Conflict`] when a live catalog has the name or the role;
-    /// [`TrashError::OverLimit`]; the store. The caller rolls back.
+    /// [`TrashError::OverLimit`]; [`TrashError::OverQuota`]; the store. The caller rolls back.
     pub async fn undrop_catalog(
         &self,
         conn: &mut PgConnection,
@@ -895,6 +900,8 @@ impl Trash {
             ("workspace", "catalogs", self.limits.catalogs),
         )
         .await?;
+        // A schema of the list that stayed in the trash is not counted.
+        quota::admit_restored(conn, &schemas).await??;
         Ok(Undropped {
             restored,
             expired,

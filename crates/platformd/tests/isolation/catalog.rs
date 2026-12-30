@@ -33,6 +33,24 @@ use super::{
 /// The public `GET`s of the area, classified.
 pub(crate) const CLASSES: &[(&str, Class)] = &[
     (
+        "/api/v1/w/{ws}/result-shares",
+        Class::NotInSuite(
+            "catalog's `a_share_is_absent_from_another_workspace`: this suite does not mount computes yet",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/result-shares/{share}",
+        Class::NotInSuite(
+            "catalog's `a_share_is_absent_from_another_workspace`: this suite does not mount computes yet",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/result-shares/{share}/rows",
+        Class::NotInSuite(
+            "catalog's `a_share_is_absent_from_another_workspace`: this suite does not mount computes yet",
+        ),
+    ),
+    (
         "/api/v1/w/{ws}/table-loads/{operation}/preview",
         Class::NotInSuite(
             "computes' `a_previews_rows_are_kept_for_its_person_only`: this suite does not mount computes yet",
@@ -70,6 +88,7 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/w/{ws}/branches", Class::Workspace),
     ("/api/v1/w/{ws}/branches/{branch}", Class::Securable),
     ("/api/v1/w/{ws}/connections", Class::Workspace),
+    ("/api/v1/w/{ws}/cdc/slots", Class::Workspace),
     ("/api/v1/w/{ws}/connections/{con}", Class::Securable),
     ("/api/v1/w/{ws}/connectors", Class::WorkspaceFigures),
     (
@@ -147,7 +166,11 @@ async fn the_other_organizations_volume_files_are_absent() -> TestResult {
         ));
     // Nothing here reaches the store: a folder gives no URL of a file that is there (`409`).
     let backend = Arc::new(FolderBackend::new("/nonexistent/krishiv-isolation"));
-    let files = Files::new(w.db.store.clone(), backend);
+    let files = Files::new(
+        w.db.store.clone(),
+        backend,
+        Arc::new(platformd::volume_access::PublicCheck::new(&w.db.store)),
+    );
     w.app = mount_files(router, &files)?.finish(api, FrameConfig::default())?;
 
     let volumes = [
