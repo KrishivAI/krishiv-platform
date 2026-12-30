@@ -538,6 +538,7 @@ mod tests {
             name: "p".to_owned(),
             description: String::new(),
             managed_by: "console".to_owned(),
+            mode: "triggered".to_owned(),
             storage: "s3://team/p".to_owned(),
             owner,
             owner_kind: None,

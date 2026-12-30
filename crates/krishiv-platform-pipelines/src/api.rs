@@ -78,6 +78,8 @@ pub struct Pipeline {
     pub storage: String,
     /// `console`, or `project:<id>` for a pipeline that a deployed project manages.
     pub managed_by: String,
+    /// How it runs: `triggered`, on a schedule or on demand, or `continuous`, all the time.
+    pub mode: String,
     /// The number of its newest saved version.
     pub current_version: u32,
     /// Whether it may run: `active`, `paused`, `stopped`, or `awaiting_owner` until its new owner starts it. Only on a
@@ -452,6 +454,17 @@ pub struct PipelineRun {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub wait_reason: Option<String>,
+    /// Whether it is a run that lasts: a continuous pipeline's run, started again by the platform when it stops.
+    pub continuous: bool,
+    /// How often the platform started the pipeline again in the last hour. Only for a continuous run that has not
+    /// ended.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub restarts_last_hour: Option<u32>,
+    /// The compute it was last asked to run on, `cmp_...`. Only for a continuous run that has not ended.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub compute_id: Option<String>,
     /// What started it: `manual`, `cron` or `target_lag`. More words may come.
     pub trigger: String,
     /// Who asked for it.

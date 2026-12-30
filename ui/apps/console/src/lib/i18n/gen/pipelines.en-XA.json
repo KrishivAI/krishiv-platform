@@ -73,5 +73,11 @@
   "runsAsLabel": "[Rüñš áš ·]",
   "runsAsHelp": "[Évérý rüñ háš thé rîghtš öf thîš péršöñ ör šérvîçé. ···················]",
   "dangerTitle": "[Délété thîš pîpélîñé ······]",
-  "creating": "[Çréátîñg… ··]"
+  "creating": "[Çréátîñg… ··]",
+  "modeTitle": "[Höw ît rüñš ···]",
+  "modeTriggered": "[Trîggéréd ··]",
+  "modeTriggeredHelp": "[Rüñš whéñ ýöü štárt ît ör öñ îtš šçhédülé, théñ štöpš. ····················]",
+  "modeContinuous": "[Çöñtîñüöüš ··]",
+  "modeContinuousHelp": "[Rüñš áll thé tîmé. Ît fîltérš áñd réšhápéš röwš fröm öñé šöürçé îñtö áñ Îçébérg táblé. Çöüñtš, dédüplîçátîöñ áñd jöîñš ñééd á trîggéréd rüñ. ······················································]",
+  "modeContinuousOff": "[Çöñtîñüöüš rüñš áré ñöt áváîláblé ýét. ··············]"
 }
