@@ -424,7 +424,7 @@ impl End {
             Self::Waited { busy: true } => (
                 ErrorCode::NotReady,
                 BUSY,
-                "Another test of this connection was still running.",
+                "Another test of this connection ran while this one waited.",
                 "Test the connection again when that one has ended.",
             ),
             Self::Lost => (

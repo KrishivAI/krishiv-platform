@@ -186,7 +186,7 @@ pub static FINISH: RouteEntry = RouteEntry::internal(
         Answer::empty(204, "The task has ended."),
         Answer::empty(
             400,
-            "The report is none, or names a check, a reason or a SQLSTATE that is none.",
+            "The body is not a report, or it has an unknown check or reason, or a malformed SQLSTATE.",
         ),
         Answer::empty(404, "The instance has no such task."),
         Answer::empty(409, "The test passed, but its secret was never given out."),

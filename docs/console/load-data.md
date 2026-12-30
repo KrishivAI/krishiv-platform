@@ -345,9 +345,10 @@ for one that failed, what to do about it:
 | `read_tables` | The user may read at least one table |
 | `cdc_setup` | The server is set up for following changes. It only informs: a test succeeds without it |
 
-A test waits about 10 seconds for the data plane, 15 at most, and then runs for at most 30. One connection runs one
-test at a time, and two more may wait. A workspace may begin 10 tests a minute; past that the API answers `429`, and
-`Retry-After` says when to try again. A test that fails for another reason than a check has one of these classes:
+A test waits about 10 seconds for the data plane, usually less than 15, and then runs for at most 30. One connection
+runs one test at a time, and two more may wait. A workspace may begin 10 tests a minute; past that the API answers
+`429`, and `Retry-After` says when to try again. A test that fails for another reason than a check has one of these
+classes:
 
 | Class | What it means | What to do |
 |---|---|---|

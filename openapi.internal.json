@@ -1688,7 +1688,7 @@
             }
           },
           "400": {
-            "description": "The report is none, or names a check, a reason or a SQLSTATE that is none.",
+            "description": "The body is not a report, or it has an unknown check or reason, or a malformed SQLSTATE.",
             "headers": {
               "X-Request-Id": {
                 "description": "The request's support id.",

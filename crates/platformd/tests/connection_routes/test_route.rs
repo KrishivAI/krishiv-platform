@@ -333,13 +333,13 @@ const END_DEADLINE: &str =
 /// Ends the wait of a task made after another one was claimed.
 const END_NOW: &str = "UPDATE connection_tasks SET deadline = clock_timestamp() WHERE id = $1";
 
-/// Secrets that take a second to open.
+/// Secrets that take four seconds to open.
 struct Slow(RootConnectionSecrets);
 
 impl ConnectionSecrets for Slow {
     fn open(&self, org: Uuid, ws: Uuid, secret: Uuid, version: i64) -> ValueFuture<'_> {
         Box::pin(async move {
-            tokio::time::sleep(Duration::from_secs(1)).await;
+            tokio::time::sleep(Duration::from_secs(4)).await;
             self.0.open(org, ws, secret, version).await
         })
     }
@@ -355,7 +355,7 @@ async fn the_time_that_opening_takes_is_not_given_again() -> TestResult {
     let (status, target) = b.resolve(id, ONE).await?;
     assert_eq!(status, StatusCode::OK);
     let left = target["expires_in_seconds"].as_f64().unwrap_or_default();
-    assert!(left > 0.0 && left <= 29.0, "{left}");
+    assert!(left > 0.0 && left <= 26.0, "{left}");
     assert_eq!(
         b.finish(id, ONE, all_passed()).await?,
         StatusCode::NO_CONTENT
@@ -365,7 +365,7 @@ async fn the_time_that_opening_takes_is_not_given_again() -> TestResult {
     let id = b.begun().await?;
     assert_eq!(b.claim(ONE).await?, Some(id));
     b.edit(
-        "UPDATE connection_tasks SET deadline = clock_timestamp() + interval '900 milliseconds' WHERE id = $1",
+        "UPDATE connection_tasks SET deadline = clock_timestamp() + interval '3 seconds' WHERE id = $1",
         id,
     )
     .await?;

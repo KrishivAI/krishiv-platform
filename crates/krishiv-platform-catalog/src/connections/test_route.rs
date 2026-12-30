@@ -74,7 +74,7 @@ pub static TEST_CONNECTION: RouteEntry = RouteEntry::new(
               plane. It needs `USE` on the connection. A body tests changes that are not saved, which needs `MANAGE`, \
               and `READ` on the secret when they send it to another place. `read.replica_host` is not tested. The \
               operation's `progress` has `checked_from` and `checks`: each with `name`, `result` (`passed`, `failed` \
-              or `not_run`) and, when it failed, `reason`, `fix` and perhaps `sqlstate`. A workspace may begin 10 \
+              or `not_run`) and, when it failed, `reason`, `message`, `fix` and perhaps `sqlstate`. A workspace may begin 10 \
               tests a minute.",
     request: Some(schema::<TestConnection>),
     answers: &[
