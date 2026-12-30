@@ -1,2 +1,2 @@
-- Fixed: a statement that the engine refuses before it runs, such as one with a syntax error or an unknown column, is one
-  row of the query history. It was two on engines before 0.4.0, which record such a statement under an id of their own.
+- Internal: a test on a real engine that a statement the engine refuses before it runs, such as one with a syntax error,
+  is one row of the query history. That needs engine 0.4.0 or later: the pinned engine 0.3.2 still records two rows.
