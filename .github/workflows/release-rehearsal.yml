@@ -56,13 +56,15 @@ jobs:
         name: does this run build the binaries
         # On a pull request HEAD is its merge commit, so its first parent is the base. Of deploy/images only what the
         # `images` job covers by itself is left out, so a new input of the binaries' images counts without a change here.
+        # `postgres-packages.txt` stays in: `pg-dump-layer.sh` checks the server's major version in it.
         run: |
           binaries=true
           if [ "$GITHUB_EVENT_NAME" = pull_request ] && git diff --quiet HEAD^1 HEAD -- \
             .github/workflows/release.yml .github/workflows/release-rehearsal.yml \
             .github/scripts/release-binaries.sh .github/scripts/glibc-floor.sh .github/scripts/sample-bundle.sh \
-            deploy/samples engine-version.toml deploy/images ':!deploy/images/postgres-*' ':!deploy/images/compute-*' \
-            ':!deploy/images/*-test.sh' ':!deploy/images/third-party.toml'; then
+            deploy/samples engine-version.toml deploy/images ':!deploy/images/postgres-image*' \
+            ':!deploy/images/postgres-fixes.txt' ':!deploy/images/compute-image*' ':!deploy/images/*-test.sh' \
+            ':!deploy/images/third-party.toml'; then
             binaries=false
           fi
           echo "binaries=$binaries" >> "$GITHUB_OUTPUT"
