@@ -6,3 +6,4 @@
 - Removed: "+ New" and its key `n`, and the choice of a compute in the top bar. The search has each "New" command, and
   SQL and notebooks have their own choice of a compute.
 - Changed: "New compute" is on the Computes page only, not in the search.
+- Added: "Files" is a tab of Data, beside the catalog.
