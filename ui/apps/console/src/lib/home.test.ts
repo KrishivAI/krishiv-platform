@@ -8,7 +8,6 @@ import {
   agoText,
   attentionRows,
   chartsOf,
-  chartShapes,
   continueRows,
   forText,
   nextFires,
@@ -182,7 +181,7 @@ describe("requestRows", () => {
 });
 
 describe("continueRows", () => {
-  const none = { ids: new Set<string>(), shapes: new Set<string>(), compute: "default" };
+  const none = new Set<string>();
   const query = (n: number, text: string, submitted_at: string, more: object = {}) =>
     ({
       id: `k${n}`,
@@ -222,25 +221,18 @@ describe("continueRows", () => {
       ["c/s2/q6", expect.objectContaining({ at: expect.objectContaining({ session: "s2" }) })],
     ]);
   });
-  it("leaves out what Home's own charts ran, by its statement or its shape", () => {
+  it("leaves out what dashboards ran, also once its statement is no longer known", () => {
     const rows = continueRows(
-      [item({ id: "stmt_1" }), item({ id: "stmt_8" }), item({ id: "stmt_9" })],
-      [query(1, "SELECT total > ?", AT, { compute_name: "default", source: "sql_editor" })],
-      { ids: new Set(["stmt_8"]), shapes: new Set(["SELECTtotal>?"]), compute: "default" },
+      [item({ id: "stmt_1" }), item({ id: "stmt_9" })],
+      [query(1, "SELECT 1", AT), query(2, "SELECT 2", AT, { statement_id: undefined })],
+      new Set(["stmt_1", "k2"]),
     );
     // Nor one without a record: it has no name and no page.
     expect(rows).toEqual([]);
   });
-  it("keeps the person's own query of a chart's shape that no dashboard can have run", () => {
-    const chart = { compute_name: "default", source: "sql_editor" };
-    const skipped = { ids: new Set<string>(), shapes: new Set(["SELECT?"]), compute: "default" };
-    const shown = (more: object, of: { compute: string | undefined } = skipped) =>
-      continueRows([], [query(1, "SELECT ?", AT, { ...chart, ...more })], { ...skipped, ...of }).length;
-    expect(shown({})).toBe(0);
-    expect(shown({ compute_name: "etl" })).toBe(1);
-    expect(shown({ source: "notebook" })).toBe(1);
-    expect(shown({ query_tag: "mine" })).toBe(1);
-    expect(shown({}, { compute: undefined })).toBe(1);
+  it("keeps the person's own query that has the text of a chart's", () => {
+    const rows = continueRows([], [query(1, "SELECT ?", AT), query(2, "SELECT ?", AT)], new Set(["stmt_1"]));
+    expect(rows.map((r) => r.id)).toEqual(["stmt_2"]);
   });
   it("has four rows at most", () => {
     const many = Array.from({ length: 9 }, (_, i) => item({ id: `stmt_${i + 20}` }));
@@ -273,16 +265,6 @@ describe("soonText", () => {
     expect(soonText("2026-11-28T18:00:00Z", now, "en-US", "UTC")).toBe("today, 18:00");
     expect(soonText("2026-11-28T18:40:00Z", now, "en-GB", "Asia/Kolkata")).toBe("tomorrow, 00:10");
     expect(soonText("2026-12-02T05:40:00Z", now, "en-GB", "UTC")).toMatch(/^Wed.* 2 Dec, 05:40$/);
-  });
-});
-
-describe("chartShapes", () => {
-  it("has the shapes of the charts' statements, also of the saved queries that could be read", () => {
-    const chart = (source: object) => ({ id: "a", viz: { type: "bar" }, source }) as unknown as Panel;
-    const charts = [chart({ type: "sql", sql: " SELECT 1\n" }), chart({ type: "saved_query", name: "late" })];
-    expect([...chartShapes(charts)]).toEqual(["SELECT?"]);
-    expect([...chartShapes(charts, new Map([["late", { sql: "SELECT b " }]]))]).toEqual(["SELECT?", "SELECTb"]);
-    expect([...chartShapes(charts, new Map<string, unknown>([["late", null]]))]).toEqual(["SELECT?"]);
   });
 });
 

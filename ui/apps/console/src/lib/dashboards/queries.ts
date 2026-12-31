@@ -5,6 +5,7 @@
 import { api, ApiError, body } from "#lib/api/client.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 import type { Cell } from "#lib/sql/cells.ts";
+import { rememberDashboardRuns } from "#lib/prefs.ts";
 import { isTerminal } from "#lib/sql/statement.ts";
 import { REFRESH_MS, type DashboardObject, type DashboardSummary, type Refresh } from "./document.ts";
 import type { Rows } from "./rows.ts";
@@ -43,14 +44,17 @@ export const dashboardQuery = (ws: string, dashboard: string) => ({
     body(await api.GET("/api/v1/w/{ws}/dashboards/{dashboard}", { params: { path: { ws, dashboard } } })),
 });
 
-/** Runs a dashboard's panels as the viewer, those the request names or all of them. */
-export const runDashboard = async (ws: string, dashboard: string, request: RunDashboard) =>
-  body(
+/** Runs a dashboard's panels as the viewer, those the request names or all of them. Home then knows these statements. */
+export async function runDashboard(ws: string, dashboard: string, request: RunDashboard) {
+  const run = body(
     await api.POST("/api/v1/w/{ws}/dashboards/{dashboard}:run", {
       params: { path: { ws, dashboard } },
       body: request,
     }),
   );
+  rememberDashboardRuns(run.panels.flatMap((p) => (p.statement_id ? [p.statement_id] : [])));
+  return run;
+}
 
 /**
  * A run of the panels for the choices made. It starts statements on the viewer's compute, so it runs on open, on a

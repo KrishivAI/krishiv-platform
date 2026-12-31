@@ -20,7 +20,6 @@ import type { AccessRequest } from "#lib/requests/queries.ts";
 import { askedLevel } from "#lib/share/levels.ts";
 import { levelWord } from "#lib/share/words.ts";
 import type { IconName } from "#lib/ui/icons.ts";
-import { isOneOf, shapeOf } from "./statement-shape.ts";
 
 export type HomeBody = components["schemas"]["HomeBody"];
 export type RecentItem = components["schemas"]["RecentItem"];
@@ -249,22 +248,15 @@ export function recentRow(item: RecentItem, queries: readonly QueryRecord[]): Re
   };
 }
 
-/** Statements that are no work of the person's: those of Home's own charts, by their id or their shape. */
-export type Skipped = { ids: ReadonlySet<string>; shapes: ReadonlySet<string>; compute: string | undefined };
-
-/** Whether a dashboard's run may have sent it: it goes to the dashboard's compute, has no tag, and counts as sent from
- * the console. */
-const ranAsChart = (q: QueryRecord, { compute }: Skipped): boolean =>
-  compute !== undefined && q.compute_name === compute && q.source === "sql_editor" && !q.query_tag;
-
 /**
  * What the person last worked on, newest first: Home's own answer, then their earlier queries. The same text run again
- * is one row; a query without a record has no name and no page, so it is left out unless none has one.
+ * is one row; a query without a record has no name and no page, so it is left out unless none has one. `ran`: the ids of
+ * what dashboards ran, which is no work of the person's. A query that only looks like a chart's stays: it may be theirs.
  */
 export function continueRows(
   recent: readonly RecentItem[],
   queries: readonly QueryRecord[],
-  skipped: Skipped,
+  ran: ReadonlySet<string>,
 ): RecentRow[] {
   const known = new Set(recent.map((r) => r.id));
   const byId = new Map(queries.map((q) => [recentId(q), q]));
@@ -278,11 +270,11 @@ export function continueRows(
   return [...recent, ...earlier]
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
     .filter((item) => {
-      if (skipped.ids.has(item.id)) return false;
       const record = item.kind === "query" ? byId.get(item.id) : undefined;
+      if (ran.has(item.id) || (record && ran.has(record.id))) return false;
       const text = record?.statement_text?.trim();
       if (!text) return item.kind !== "query" || queries.length === 0;
-      if (texts.has(text) || (record && ranAsChart(record, skipped) && isOneOf(text, skipped.shapes))) return false;
+      if (texts.has(text)) return false;
       texts.add(text);
       return true;
     })
@@ -475,23 +467,6 @@ export const chartsOf = (panels: readonly Panel[]): Panel[] =>
     .filter((p) => (p.viz.type === "line" || p.viz.type === "bar") && p.source.type !== "none")
     .sort((a, b) => a.grid.y - b.grid.y || a.grid.x - b.grid.x)
     .slice(0, CHARTS_SHOWN);
-
-/**
- * The statements of the charts Home shows, by their shapes. A query's record does not say that a dashboard ran it and
- * has its text without the values, so one of an earlier visit is known by what is left. One the person ran in the
- * console on the dashboard's compute that differs in its values at most is taken for it.
- * Other panels are not Home's: their queries stay in "Continue", or the person's own work with that text would go.
- * `saved`: the documents of the saved queries the charts name, those that could be read.
- */
-export const chartShapes = (charts: readonly Panel[], saved: ReadonlyMap<string, unknown> = new Map()): Set<string> =>
-  new Set(
-    charts.flatMap(({ source }) => {
-      if (source.type === "sql") return [shapeOf(source.sql)];
-      if (source.type !== "saved_query") return [];
-      const { sql } = (saved.get(source.name) ?? {}) as { sql?: unknown };
-      return typeof sql === "string" ? [shapeOf(sql)] : [];
-    }),
-  );
 
 /**
  * How many columns each part takes, of 12 and in a very wide window of 18, so that every row is full: "Needs you" takes

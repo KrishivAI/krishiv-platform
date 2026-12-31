@@ -17,12 +17,11 @@
   import "#lib/dashboards/dashboards.css";
   import type { Panel } from "#lib/dashboards/document.ts";
   import { dashboardQuery, dashboardsKey, runQuery } from "#lib/dashboards/queries.ts";
-  import { savedTextsQuery } from "#lib/dashboards/saved.ts";
+  import { dashboardRuns, rememberDashboardRuns } from "#lib/prefs.ts";
   import {
     agoStart,
     agoText,
     attentionRows,
-    chartShapes,
     continueRows,
     failedRunsQuery,
     forText,
@@ -101,7 +100,6 @@
   // Two charts of the dashboard changed last. They run on its compute, so only while that runs: opening Home starts none.
   const boards = createQuery(() => homeBoardsQuery(ws, opens("dashboards")));
   const board = $derived(boards.data?.find((b) => b.charts.length > 0));
-  const texts = createQuery(() => savedTextsQuery(ws, board?.charts ?? [], client));
   const compute = $derived(board?.board.compute ?? home.data?.compute?.name);
   const elsewhere = $derived(compute !== undefined && compute !== home.data?.compute?.name);
   const computes = createQuery(() => ({ ...usableComputesQuery(ws), enabled: elsewhere && home.data !== undefined }));
@@ -187,24 +185,27 @@
     ),
     ...toDecide.slice(0, ROWS_SHOWN),
   ]);
-  const chartIds = $derived(new Set(charts.data?.panels.flatMap((p) => (p.statement_id ? [p.statement_id] : []))));
-  const now = $derived(runningRows(live.data ?? [], running.data ?? [], chartIds).slice(0, ROWS_SHOWN));
-  // The rows wait for the dashboards, whose own statements are no work of the person's.
+  /** What dashboards ran: in this browser, and here where nothing can be stored. Read again after each run. */
+  const ran = $derived(
+    new Set([
+      ...(charts.data?.panels.flatMap((p) => (p.statement_id ? [p.statement_id] : [])) ?? []),
+      ...dashboardRuns(),
+    ]),
+  );
+  // The history forgets a statement's id when its rows go, and keeps the query's own.
+  $effect(() => {
+    rememberDashboardRuns((queries.data ?? []).filter((q) => ran.has(q.statement_id ?? "")).map((q) => q.id));
+  });
+  const now = $derived(runningRows(live.data ?? [], running.data ?? [], ran).slice(0, ROWS_SHOWN));
   const recent = $derived(
-    boards.isLoading || texts.isLoading
-      ? []
-      : continueRows(
-          // What still runs has a part of its own.
-          (home.data?.recent ?? []).filter(
-            (r) => !live.data?.some((q) => recentId(q) === r.id) && !running.data?.some((run) => run.id === r.id),
-          ),
-          queries.data ?? [],
-          {
-            ids: chartIds,
-            shapes: chartShapes(board?.charts ?? [], texts.data),
-            compute,
-          },
-        ),
+    continueRows(
+      // What still runs has a part of its own.
+      (home.data?.recent ?? []).filter(
+        (r) => !live.data?.some((q) => recentId(q) === r.id) && !running.data?.some((run) => run.id === r.id),
+      ),
+      queries.data ?? [],
+      ran,
+    ),
   );
   let clock = $state(Date.now());
   $effect(() => {
@@ -223,9 +224,8 @@
   );
   // Nothing is said to be missing before every list that is read has answered; one that is not read stays idle.
   const reading = $derived(
-    [home, caps, me, alerts, live, running, failed, holds, requests, fires, boards, texts, queries].some(
-      (q) => q.isLoading,
-    ) || [alerts, requests].some((q) => q.hasNextPage && !q.isError),
+    [home, caps, me, alerts, live, running, failed, holds, requests, fires, boards, queries].some((q) => q.isLoading) ||
+      [alerts, requests].some((q) => q.hasNextPage && !q.isError),
   );
 
   const mayBring = $derived(mayCreate("connection") || !sampleRefused(caps.data));

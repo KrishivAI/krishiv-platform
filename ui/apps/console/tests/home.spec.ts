@@ -114,30 +114,32 @@ test("a normal day has what needs the person, two charts of a dashboard, and wha
   expect(reads.find((u) => u.pathname.endsWith("/queries"))?.searchParams.get("person")).toBe("m-1");
 });
 
-test("a chart's own statement is no work to continue, also when its query is a saved one", async ({ page }) => {
-  const saved = { id: "sqry_01jf01ate00000000000000000", name: "late_devices", title: "Late devices" };
-  // The history has the statement as the engine masks it: without comments, with `?` for each value.
-  const sql = "-- Yesterday's\nSELECT d.device_id FROM samples.fleet.readings d WHERE d.state='late' AND d.n>10";
-  const statement_text = "SELECT d . device_id FROM samples . fleet . readings d WHERE d . state = ? AND d . n > ?";
+test("a chart's own statement is no work to continue, also on a later visit, and one that looks like it is", async ({
+  page,
+}) => {
   const ended = { state: "finished", submitted_at: "2026-11-28T17:20:00Z", ended_at: "2026-11-28T17:20:02Z" };
-  const on = { compute_name: "default" };
-  const chart = queryRow({ ...ended, ...on, query_id: "q_c1", statement_id: "stmt_c1", statement_text });
-  const own = queryRow({ ...ended, ...on, query_id: "q_c2", statement_id: "stmt_c2", statement_text: "SELECT mine" });
-  const panels = DOCUMENT.panels.map((p) =>
-    p.id === "by_day" ? { ...p, source: { type: "saved_query", name: saved.name } } : p,
-  );
-  const board = BUSY_HOME[at(`dashboards/${SALES}`)] as { json: object };
+  // The history keeps a text without its values.
+  const like = { ...ended, compute_name: "default", statement_text: "SELECT ? AS n" };
+  const chart = queryRow({ ...like, query_id: "q_c1", statement_id: "st-by_day" });
+  const own = queryRow({ ...like, query_id: "q_c2", statement_id: "stmt_c2" });
+  const other = queryRow({ ...like, query_id: "q_c3", statement_id: "stmt_c3", statement_text: "SELECT mine" });
+  let items = [chart, own, other];
   await stubApi(page, {
     ...BUSY_HOME,
-    [at(`dashboards/${SALES}`)]: { json: { ...board.json, document: { ...DOCUMENT, compute: null, panels } } },
-    [at("saved-queries")]: { json: { items: [saved] } },
-    [at(`saved-queries/${saved.id}`)]: { json: { ...saved, version: 1, document: { version: 1, title: "x", sql } } },
-    [at("queries")]: { json: (params: URLSearchParams) => queryList(params, [chart, own]) },
+    [at("queries")]: { json: (params: URLSearchParams) => queryList(params, items) },
   });
+  const continued = rows(page, "Continue");
+  const link = (query: string) => continued.locator(`a[href*="/queries/${query}?"]`);
   await page.goto("/w/acme");
   await expect(main(page).locator(".db-panel svg").first()).toBeVisible({ timeout: 15_000 });
-  await expect(rows(page, "Continue").filter({ hasText: "SELECT mine" })).toHaveCount(1);
-  await expect(rows(page, "Continue").filter({ hasText: "device_id" })).toHaveCount(0);
+  await expect(link("q_c3")).toHaveCount(1);
+  await expect(link("q_c2")).toHaveCount(1);
+  await expect(link("q_c1")).toHaveCount(0);
+  // Its rows are gone since, and with them the statement's id.
+  items = [{ ...chart, statement_id: null }, other];
+  await page.reload();
+  await expect(link("q_c3")).toHaveCount(1);
+  await expect(link("q_c1")).toHaveCount(0);
 });
 
 test("the run each of the person's own failing jobs failed with needs them, the last ended first", async ({ page }) => {

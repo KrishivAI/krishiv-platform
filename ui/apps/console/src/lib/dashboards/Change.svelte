@@ -19,6 +19,7 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
+  import { isTerminal } from "#lib/sql/statement.ts";
   import { complete, needsPeriod, ownPeriod, withValues } from "./bind.ts";
   import { problems } from "./check.ts";
   import type { Choices } from "./choices.ts";
@@ -44,7 +45,8 @@
   import NewText from "./NewText.svelte";
   import { problemText } from "./problem-text.ts";
   import { ranFor, valuesOf, type Versions } from "./ran.ts";
-  import { dashboardQuery } from "./queries.ts";
+  import { dashboardQuery, panelRowsQuery, panelStatementQuery } from "./queries.ts";
+  import { columnIndex, MOST } from "./rows.ts";
   import { savedMark, savedQueryQuery } from "./saved.ts";
   import { noCompute } from "./text.ts";
   import Tile from "./Tile.svelte";
@@ -93,6 +95,8 @@
   let checked = $state(false);
   /** The new charts, by name, that cannot be saved with their query as it is now, and why. */
   let lacking = $state.raw<readonly { title: string; problem: string }[]>([]);
+  /** The saved query, by its mark, whose rows each new chart's columns were chosen from or found in, by panel. */
+  let fits: Readonly<Record<string, string>> = {};
   /** Why a removed panel could not come back. */
   let full = $state("");
 
@@ -265,6 +269,8 @@
     );
     if (!made) return noRoom();
     adding = null;
+    const draft = draftOf(panel.source);
+    if (draft?.state === "ran" && draft.saved !== undefined) fits = { ...fits, [made.id]: draft.saved };
     const period = periodWith(document, d);
     if (savedD.time_range === null && needsPeriod(document, d)) wantPeriod = [...wantPeriod, panel.source];
     change(period === d.time_range ? made.doc : { ...made.doc, time_range: period });
@@ -357,10 +363,38 @@
     versions = { ...versions, [next.version]: readDashboard(next.document) };
     client.setQueryData(dashboardQuery(ws, id).queryKey, next);
   }
+  /** Why a chart cannot be saved with its query as `mark` names it, which is not the one its columns were chosen from. */
+  async function misfit(p: Panel, mark: string): Promise<string> {
+    if (!compute) return usable.isPending ? e.problemWait() : e.problemNoCompute();
+    const draft = draftOf(p.source);
+    if (draft?.state === "starting") return e.problemWait();
+    if (draft?.saved !== mark) {
+      await drafts.start(p.source, compute, d);
+      return e.problemChanged();
+    }
+    try {
+      const id = draft.state === "ran" ? (draft.run.statement_id ?? undefined) : undefined;
+      if (id === undefined) throw new Error("it did not run");
+      const { state } = await client.fetchQuery({ ...panelStatementQuery(ws, id), staleTime: 0 });
+      if (!isTerminal(state)) return e.problemWait();
+      if (state !== "succeeded") throw new Error("it did not end well");
+      const { viz } = p;
+      const needs =
+        viz.type === "number" ? [viz.value] : viz.type === "bar" || viz.type === "line" ? [viz.x, ...viz.y] : [];
+      if (needs.length === 0) return "";
+      const { columns } = await client.fetchQuery(panelRowsQuery(ws, id, MOST[viz.type], true));
+      const column = needs.find((name) => columnIndex(columns, name) < 0);
+      return column === undefined ? "" : e.problemColumn({ column });
+    } catch {
+      await drafts.start(p.source, compute, d);
+      return e.problemNotRead();
+    }
+  }
   /**
    * Read again right before the save. A filter or the period may have gone with somebody else's version after the chart
    * was added; it is checked with the period that is saved, not with one chosen on the page. And the query itself may
-   * have changed: the chart's columns were chosen from the rows of the older one, so it runs again to be looked at.
+   * have changed: the chart's columns were chosen from the rows of the older one, so it runs again to be looked at, and is
+   * saved once its new rows are there and have those columns.
    */
   async function lackingNow(): Promise<{ title: string; problem: string }[]> {
     const found = await Promise.all(
@@ -370,10 +404,12 @@
           const query = await client.fetchQuery({ ...savedQueryQuery(ws, p.source.name), staleTime: 0 });
           const bound = withValues(query.document, d, { ...choices, range: null }, Date.now());
           if (!complete(bound)) return [{ title: nameOf(p), problem: e.problemLacks() }];
-          const draft = draftOf(p.source);
-          if (!compute || !draft || draft.state === "starting" || draft.saved === savedMark(query)) return [];
-          await drafts.start(p.source, compute, d);
-          return [{ title: nameOf(p), problem: e.problemChanged() }];
+          const mark = savedMark(query);
+          if (fits[p.id] === mark) return [];
+          const problem = await misfit(p, mark);
+          if (problem) return [{ title: nameOf(p), problem }];
+          fits = { ...fits, [p.id]: mark };
+          return [];
         } catch {
           // Its tile says why it has no rows; that is no reason to lose the other changes.
           return [];
