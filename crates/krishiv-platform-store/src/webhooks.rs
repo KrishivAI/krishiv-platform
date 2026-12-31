@@ -69,6 +69,8 @@ pub struct Endpoint {
     pub position: i64,
     /// Whose view decides what is sent (D 4 b).
     pub owner_id: Uuid,
+    /// The row's version; each change of the endpoint raises it.
+    pub version: i64,
 }
 
 /// What an endpoint has not been sent yet.
@@ -136,7 +138,7 @@ pub async fn active_endpoints(tx: &mut CrossOrgTx) -> Result<Vec<Endpoint>, Stor
                     AS previous_sealed, \
                 CASE WHEN previous_valid_until > statement_timestamp() THEN previous_generation END \
                     AS previous_generation, \
-                position, owner_id \
+                position, owner_id, version \
          FROM webhook_endpoints WHERE state = 'active' ORDER BY position"
     )
     .fetch_all(&mut **tx)
@@ -158,7 +160,7 @@ pub async fn current(
                     AS previous_sealed, \
                 CASE WHEN previous_valid_until > statement_timestamp() THEN previous_generation END \
                     AS previous_generation, \
-                position, owner_id, \
+                position, owner_id, version, \
                 (extract(epoch FROM statement_timestamp() - failing_since) * 1000000)::bigint AS failing_us \
          FROM webhook_endpoints \
          WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND state = 'active'",
@@ -178,6 +180,7 @@ pub async fn current(
             previous_generation: r.previous_generation,
             position: r.position,
             owner_id: r.owner_id,
+            version: r.version,
             ..endpoint.clone()
         },
         failing_for: r.failing_us.map(age),
@@ -190,6 +193,9 @@ fn age(us: i64) -> Duration {
 }
 
 /// Up to `limit` events `endpoint` has not been sent.
+///
+/// An event's `created_at` is when its change began. A change that began before the endpoint was created and ended
+/// after it has a later position, and is not sent: the endpoint is for what happens after its creation.
 ///
 /// # Errors
 /// The database.
@@ -220,6 +226,7 @@ pub async fn pending(
          FROM outbox \
          WHERE org_id = $1 AND workspace_id = $2 AND type = ANY ($3) AND position > $4 AND position <= $5 \
            AND subject_type <> 'notice' \
+           AND created_at >= (SELECT e.created_at FROM webhook_endpoints e WHERE e.id = $7) \
          ORDER BY position LIMIT $6",
         endpoint.org_id,
         endpoint.workspace_id,
@@ -227,6 +234,7 @@ pub async fn pending(
         endpoint.position,
         newest,
         i64::from(limit),
+        endpoint.id,
     )
     .fetch_all(&mut **tx)
     .await?;
@@ -334,8 +342,8 @@ pub async fn record(
     hold(tx, "", "").await
 }
 
-/// Moves an `active` endpoint's position forward to `position`; `false` when it is no longer `active` or is
-/// already there.
+/// Moves an `active` endpoint's position forward to `position`; `false` when it is no longer `active`, is already
+/// there, or was changed since `endpoint` was read. What was passed over then was judged by its old event types.
 ///
 /// # Errors
 /// The database.
@@ -351,9 +359,11 @@ pub async fn advance(
     )
     .await?;
     let done = sqlx::query!(
-        "UPDATE webhook_endpoints SET position = $2 WHERE id = $1 AND state = 'active' AND position < $2",
+        "UPDATE webhook_endpoints SET position = $2 \
+         WHERE id = $1 AND state = 'active' AND position < $2 AND version = $3",
         endpoint.id,
         position,
+        endpoint.version,
     )
     .execute(&mut **tx)
     .await?;

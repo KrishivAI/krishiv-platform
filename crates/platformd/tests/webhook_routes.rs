@@ -14,8 +14,8 @@ use axum::http::{Request, StatusCode};
 use axum::{Extension, Router};
 use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteTable};
+use krishiv_platform_outbound::Egress;
 use krishiv_platform_outbound::resolve::{Resolve, ResolveFuture};
-use krishiv_platform_outbound::{Egress, Rules};
 use krishiv_platform_secrets::file_root::create_root_key_file;
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
@@ -24,7 +24,7 @@ use krishiv_platform_types::{
 };
 use platformd::root_key::{RootKeyFiles, RootKeys};
 use platformd::webhook_routes::{
-    MintFuture, MintSecrets, Minted, NoSecrets, Webhooks, entries, mount,
+    MintFuture, MintSecrets, Minted, NoSecrets, Webhooks, entries, mount, rules,
 };
 use platformd::webhook_secrets::RootSigning;
 use serde_json::{Value, json};
@@ -160,10 +160,7 @@ impl World {
         };
         let webhooks = Webhooks::new(
             self.db.store.clone(),
-            Rules {
-                egress,
-                allow_http: false,
-            },
+            rules(&egress),
             Arc::new(resolver),
             Arc::clone(&self.secrets),
         );

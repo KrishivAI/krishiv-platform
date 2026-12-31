@@ -6566,7 +6566,7 @@ export interface components {
             client_ip?: string | null;
             /** @description The compute, when the action is one of a compute or ran on one. */
             compute_id?: string | null;
-            /** @description That compute's name now, a deleted one's too; null when the workspace has no such compute. */
+            /** @description That compute's name now, a deleted one's too; null when there is none or the reader is not an admin. */
             compute_name?: string | null;
             /** @description Other facts, by name. */
             details: unknown;
@@ -6611,7 +6611,7 @@ export interface components {
             id?: string | null;
             /** @description Its kind, such as `workspace`. */
             kind: string;
-            /** @description Its name at the time, when the record holds it; else a compute's name now, a deleted one's too. */
+            /** @description Its name at the time, when the record holds it; else, for an admin, the compute's name now, even if deleted. */
             name?: string | null;
         };
         /** @description Who acted, or for whom. */

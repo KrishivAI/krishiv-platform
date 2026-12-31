@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use krishiv_platform_api::{ApiRouter, RouteEntry};
 use krishiv_platform_outbound::resolve::SystemResolver;
-use krishiv_platform_outbound::{Client, Limits, Rules};
+use krishiv_platform_outbound::{Client, Limits};
 use krishiv_platform_store::Store;
 
 use crate::mounts::PublicState;
@@ -25,14 +25,6 @@ pub(in crate::serve) fn entries() -> Vec<&'static RouteEntry> {
     entries
 }
 
-/// Where a webhook may go: `https` only, under the install's egress policy.
-fn rules(config: &ServeConfig) -> Rules {
-    Rules {
-        egress: config.egress.clone(),
-        allow_http: false,
-    }
-}
-
 /// The webhook routes' state. Without a root key a create answers `503`.
 pub(in crate::serve) fn state(
     config: &ServeConfig,
@@ -45,7 +37,7 @@ pub(in crate::serve) fn state(
     };
     webhook_routes::Webhooks::new(
         store.clone(),
-        rules(config),
+        webhook_routes::rules(&config.egress),
         Arc::new(SystemResolver),
         secrets,
     )
@@ -60,7 +52,7 @@ pub(in crate::serve) fn sender(
     let Some(keys) = root_keys else {
         return Ok(None);
     };
-    let client = Client::new(rules(config), Limits::default())
+    let client = Client::new(webhook_routes::rules(&config.egress), Limits::default())
         .map_err(|e| ServeError::Config(format!("the webhooks' client: {e}")))?;
     Ok(Some(Sender::new(
         store.clone(),

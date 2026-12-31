@@ -34,7 +34,7 @@ use krishiv_platform_api::{
     MountError, RouteEntry, store_error,
 };
 use krishiv_platform_catalog::api::browse::secrets::VaultError;
-use krishiv_platform_outbound::{OutboundError, Resolve, Rules};
+use krishiv_platform_outbound::{Egress, Http, OutboundError, Resolve, Rules};
 use krishiv_platform_store::records::audit::{Change, Object, RecordTable};
 use krishiv_platform_store::{Store, StoreError, TenantTx, onboarding, outbox};
 use krishiv_platform_types::names::resource_name_key;
@@ -86,6 +86,16 @@ pub struct NoSecrets;
 impl MintSecrets for NoSecrets {
     fn mint(&self, _: Uuid, _: Uuid, _: Uuid) -> MintFuture<'_> {
         Box::pin(async { Err(VaultError::NotSet) })
+    }
+}
+
+/// Where a webhook may go under the install's egress policy: an `https` address, or an `http` one of a host the
+/// admin named. The routes ask it when an address is saved and the sender at each delivery.
+#[must_use]
+pub fn rules(egress: &Egress) -> Rules {
+    Rules {
+        egress: egress.clone(),
+        http: Http::NamedHosts,
     }
 }
 
@@ -520,12 +530,7 @@ impl Webhooks {
         {
             return Err(not_an_address());
         }
-        // `http` passes the parse here and is then held to the hosts the policy names.
-        let rules = Rules {
-            allow_http: true,
-            ..self.rules.clone()
-        };
-        let lookup = rules.check(url, self.resolver.as_ref());
+        let lookup = self.rules.check(url, self.resolver.as_ref());
         let checked = tokio::time::timeout(LOOKUP_LIMIT, lookup)
             .await
             .map_err(|_| bad_field("url", "has a host name that did not resolve in time"))?
@@ -536,17 +541,11 @@ impl Webhooks {
                 OutboundError::Refused { .. } => {
                     bad_field("url", "names an address that webhooks may not reach")
                 }
+                OutboundError::BadUrl(_) if url.starts_with("http://") => {
+                    bad_field("url", "is not an `https` address")
+                }
                 _ => not_an_address(),
             })?;
-        let named = self
-            .rules
-            .egress
-            .allow_private_hosts
-            .iter()
-            .any(|host| host.eq_ignore_ascii_case(&checked.host));
-        if checked.url.scheme() == "http" && !named {
-            return Err(bad_field("url", "is not an `https` address"));
-        }
         let url = String::from(checked.url);
         if url.len() > MAX_URL {
             return Err(bad_field("url", "has at most 2048 characters"));

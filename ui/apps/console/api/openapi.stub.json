@@ -36078,7 +36078,7 @@
             "type": ["string", "null"]
           },
           "compute_name": {
-            "description": "That compute's name now, a deleted one's too; null when the workspace has no such compute.",
+            "description": "That compute's name now, a deleted one's too; null when there is none or the reader is not an admin.",
             "type": ["string", "null"]
           },
           "details": {
@@ -36182,7 +36182,7 @@
             "type": "string"
           },
           "name": {
-            "description": "Its name at the time, when the record holds it; else a compute's name now, a deleted one's too.",
+            "description": "Its name at the time, when the record holds it; else, for an admin, the compute's name now, even if deleted.",
             "type": ["string", "null"]
           }
         },

@@ -13,6 +13,7 @@
 //!
 //! **One sender per install.** [`Sender::run`] passes while it holds a lock of a database session; the other copies
 //! of the process ask for the lock again every [`TICK`].
+//! A pass that loses the lock begins no delivery any more.
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -50,6 +51,9 @@ pub const TURN: Duration = Duration::from_secs(10);
 
 /// The longest wait between two passes, and between two asks for the lock. The first retry is due after 10 seconds.
 pub const TICK: Duration = Duration::from_secs(5);
+
+/// How often the lock is asked for during a pass, and how long an answer may take.
+const LOCK_CHECK: Duration = Duration::from_secs(2);
 
 /// How long a stop waits for the deliveries on their way: an exchange's deadline and the write of its record.
 const STOP_LIMIT: Duration = Duration::from_secs(15);
@@ -93,6 +97,8 @@ pub struct Sender {
     secrets: Arc<dyn SigningSecrets>,
     /// Set by a stop: no delivery begins any more.
     stopping: Arc<AtomicBool>,
+    /// Set when the lock is lost during a pass: that pass begins no delivery any more.
+    lost: Arc<AtomicBool>,
 }
 
 impl Sender {
@@ -105,6 +111,7 @@ impl Sender {
             client,
             secrets,
             stopping: Arc::default(),
+            lost: Arc::default(),
         }
     }
 
@@ -156,24 +163,59 @@ impl Sender {
     /// One pass, if the lock is held or free; whether there is more to send now.
     async fn turn(&self, lock: &mut Option<SessionLock>) -> bool {
         let held = match lock.take() {
-            Some(mut held) => held.check().await.map(|()| Some(held)),
+            Some(mut held) => still_held(&mut held).await.map(|()| Some(held)),
             None => self.store.session_lock(LOCK, uuid::Uuid::nil()).await,
         };
-        match held {
-            Ok(Some(held)) => *lock = Some(held),
+        let held = match held {
+            Ok(Some(held)) => lock.insert(held),
             Ok(None) => return false,
             Err(e) => {
                 log_error("webhook_sender_lock", None, &e);
                 return false;
             }
+        };
+        let (done, lost) = self.pass_while(held).await;
+        if lost {
+            *lock = None;
         }
-        match self.pass().await {
-            Ok(report) => report.more,
+        match done {
+            Ok(report) => report.more && !lost,
             Err(e) => {
                 log_error("webhook_sender_pass", None, &e);
                 false
             }
         }
+    }
+
+    /// One pass that asks for the lock every [`LOCK_CHECK`], and whether the lock was lost during it. Another copy
+    /// may send from then on, so the pass begins no delivery any more; those on their way end and are recorded.
+    async fn pass_while(&self, held: &mut SessionLock) -> (Result<Report, StoreError>, bool) {
+        let this = Self {
+            lost: Arc::default(),
+            ..self.clone()
+        };
+        let mut pass = pin!(this.pass());
+        let lost = async {
+            loop {
+                tokio::time::sleep(LOCK_CHECK).await;
+                if let Err(e) = still_held(held).await {
+                    return e;
+                }
+            }
+        };
+        tokio::select! {
+            done = &mut pass => (done, false),
+            e = lost => {
+                this.lost.store(true, Ordering::Release);
+                log_error("webhook_sender_lock", None, &e);
+                (pass.await, true)
+            }
+        }
+    }
+
+    /// Whether no delivery may begin any more.
+    fn ended(&self) -> bool {
+        self.stopping.load(Ordering::Acquire) || self.lost.load(Ordering::Acquire)
     }
 
     /// Sends each `active` endpoint what it is due now. A failure of one endpoint is logged and does not stop the
@@ -189,7 +231,8 @@ impl Sender {
         let mut running = JoinSet::new();
         let mut report = Report::default();
         loop {
-            while running.len() < CONCURRENT
+            while !self.ended()
+                && running.len() < CONCURRENT
                 && let Some(endpoint) = waiting.pop_front()
             {
                 let sender = self.clone();
@@ -228,7 +271,7 @@ impl Sender {
         tx.commit().await?;
         if standing == Standing::Admin {
             for event in &pending.events {
-                if self.stopping.load(Ordering::Acquire) || began.elapsed() >= TURN {
+                if self.ended() || began.elapsed() >= TURN {
                     report.more = true;
                     return Ok(());
                 }
@@ -254,8 +297,8 @@ impl Sender {
 
     /// Sends `event` if it is due; `false` when the endpoint's turn ends here.
     ///
-    /// The endpoint and its owner are read again for each event: a pause, a new address or an owner who lost the
-    /// workspace stops the rest of the batch.
+    /// The endpoint and its owner are read again for each event: a pause, a change of the endpoint or an owner who
+    /// lost the workspace stops the rest of the batch.
     async fn event(
         &self,
         read: &Endpoint,
@@ -270,11 +313,8 @@ impl Sender {
             return Ok(false);
         };
         let endpoint = &current.endpoint;
-        // A new address, new types or a new owner take effect in the next pass, from a fresh read.
-        if endpoint.url != read.url
-            || endpoint.event_types != read.event_types
-            || endpoint.owner_id != read.owner_id
-        {
+        // A change takes effect in the next pass, from a fresh read.
+        if endpoint.version != read.version {
             return Ok(false);
         }
         match self.standing(endpoint).await? {
@@ -350,7 +390,8 @@ impl Sender {
         Some(status.as_u16())
     }
 
-    /// `false` when the endpoint did not move: it is no longer `active`, or another sender moved it.
+    /// `false` when the endpoint did not move: it is no longer `active`, it was changed, or another sender moved it.
+    /// An event sent just before a change is then sent again.
     async fn advance(&self, endpoint: &Endpoint, position: i64) -> Result<bool, StoreError> {
         let mut tx = self.store.cross_organization().await?;
         let moved = webhooks::advance(&mut tx, endpoint, position).await?;
@@ -372,6 +413,17 @@ impl Sender {
         }
         Ok(())
     }
+}
+
+/// Asks whether the lock is still held; no answer within [`LOCK_CHECK`] counts as lost.
+async fn still_held(lock: &mut SessionLock) -> Result<(), StoreError> {
+    tokio::time::timeout(LOCK_CHECK, lock.check())
+        .await
+        .unwrap_or_else(|_| {
+            Err(StoreError::Refused(
+                "the session of the lock did not answer".to_owned(),
+            ))
+        })
 }
 
 /// The event of TA4.10 as the body: the same bytes at each attempt.

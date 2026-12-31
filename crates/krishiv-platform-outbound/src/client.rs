@@ -488,7 +488,7 @@ mod tests {
 
     use super::{Client, Limits};
     use crate::address::Egress;
-    use crate::resolve::Rules;
+    use crate::resolve::{Http, Rules};
 
     const CERT: &[u8] = include_bytes!("../tests/data/server.der");
     const KEY: &[u8] = include_bytes!("../tests/data/server.key.der");
@@ -499,7 +499,7 @@ mod tests {
                 cell_ranges: Vec::new(),
                 allow_private_hosts: Vec::new(),
             },
-            allow_http: false,
+            http: Http::Never,
         }
     }
 

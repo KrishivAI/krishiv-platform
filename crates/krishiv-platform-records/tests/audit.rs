@@ -378,6 +378,39 @@ async fn a_record_names_its_compute_and_its_program() -> TestResult {
     let (status, body) = get(&w.app(w.ann, true)?, &format!("{}/{one}", w.home())).await?;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["compute_name"], "etl");
+
+    // A member who was refused the compute reads its id in their own record, and not its name.
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let bob = person(w.bob);
+    let mut record = AuditRecord::new(Uuid::new_v4(), RecordTable::Workspace, "mcp.query", DENIED);
+    record.principal = Some(Party {
+        id: &bob,
+        name: None,
+        kind: PrincipalKind::Person,
+    });
+    record.object = Some(Object {
+        kind: "compute",
+        id: Some(&typed),
+        name: None,
+    });
+    record.compute_id = Some(&typed);
+    write_record(&mut tx, &record).await?;
+    tx.commit().await?;
+    for (who, admin, name) in [(w.bob, false, Value::Null), (w.ann, true, json!("etl"))] {
+        let app = w.app(who, admin)?;
+        let (status, list) = get(&app, &format!("{}?principal={bob}", w.home())).await?;
+        assert_eq!(status, StatusCode::OK, "{list}");
+        let id = list["items"][0]["id"].as_str().ok_or("no record")?;
+        let (status, one) = get(&app, &format!("{}/{id}", w.home())).await?;
+        assert_eq!(status, StatusCode::OK, "{one}");
+        for r in [&list["items"][0], &one] {
+            assert_eq!(r["principal"]["name"], "Bob", "{r}");
+            assert_eq!(r["compute_id"], json!(typed), "{r}");
+            assert_eq!(r["object"]["id"], json!(typed), "{r}");
+            assert_eq!(r["compute_name"], name, "{r}");
+            assert_eq!(r["object"]["name"], name, "{r}");
+        }
+    }
     Ok(())
 }
 

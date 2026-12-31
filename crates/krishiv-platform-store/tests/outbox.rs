@@ -1108,6 +1108,28 @@ async fn endpoint(s: &Setup) -> Result<Uuid, Box<dyn Error>> {
 }
 
 #[tokio::test]
+async fn a_change_begun_before_the_endpoint_is_not_sent_to_it() -> TestResult {
+    let s = setup().await?;
+    let before = event(Some(s.a1), Uuid::new_v4(), 1);
+    let mut open = s.db.store.workspace(s.a, s.a1).await?;
+    outbox::append(&mut open, &before).await?;
+    endpoint(&s).await?;
+    open.commit().await?;
+    let after = event(Some(s.a1), Uuid::new_v4(), 1);
+    append(&s, s.a, Some(s.a1), &after).await?;
+    relay_of(&s, 100).pass().await?;
+
+    let mut tx = s.db.store.cross_organization().await?;
+    let found = webhooks::active_endpoints(&mut tx).await?;
+    let endpoint = found.first().ok_or("one endpoint")?;
+    let pending = webhooks::pending(&mut tx, endpoint, 10).await?;
+    let ids: Vec<Uuid> = pending.events.iter().map(|e| e.id).collect();
+    assert_eq!(ids, [after.id]);
+    tx.rollback().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_endpoint_is_sent_its_own_workspaces_asked_types_only_and_records_what_it_did()
 -> TestResult {
     let s = setup().await?;
@@ -1170,6 +1192,11 @@ async fn an_endpoint_is_sent_its_own_workspaces_asked_types_only_and_records_wha
             .is_some_and(|f| f >= progress.since_last)
     );
 
+    let changed = webhooks::Endpoint {
+        version: endpoint.version + 1,
+        ..endpoint.clone()
+    };
+    assert!(!webhooks::advance(&mut tx, &changed, all.through).await?);
     assert!(webhooks::advance(&mut tx, endpoint, all.through).await?);
     assert!(!webhooks::advance(&mut tx, endpoint, all.through).await?);
     assert!(webhooks::halt(&mut tx, endpoint, Halt::OwnerGone).await?);

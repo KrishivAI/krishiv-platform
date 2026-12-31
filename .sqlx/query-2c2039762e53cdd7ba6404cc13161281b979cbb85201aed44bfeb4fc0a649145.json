@@ -1,10 +1,43 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT url, event_types, signing_sealed, signing_generation, CASE WHEN previous_valid_until > statement_timestamp() THEN previous_sealed END AS previous_sealed, CASE WHEN previous_valid_until > statement_timestamp() THEN previous_generation END AS previous_generation, position, owner_id, (extract(epoch FROM statement_timestamp() - failing_since) * 1000000)::bigint AS failing_us FROM webhook_endpoints WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND state = 'active'",
+  "query": "SELECT org_id, workspace_id, id, url, event_types, signing_sealed, signing_generation, CASE WHEN previous_valid_until > statement_timestamp() THEN previous_sealed END AS previous_sealed, CASE WHEN previous_valid_until > statement_timestamp() THEN previous_generation END AS previous_generation, position, owner_id, version FROM webhook_endpoints WHERE state = 'active' ORDER BY position",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
+        "name": "org_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "webhook_endpoints",
+            "name": "org_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "workspace_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "webhook_endpoints",
+            "name": "workspace_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "webhook_endpoints",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
         "name": "url",
         "type_info": "Text",
         "origin": {
@@ -15,7 +48,7 @@
         }
       },
       {
-        "ordinal": 1,
+        "ordinal": 4,
         "name": "event_types",
         "type_info": "TextArray",
         "origin": {
@@ -26,7 +59,7 @@
         }
       },
       {
-        "ordinal": 2,
+        "ordinal": 5,
         "name": "signing_sealed",
         "type_info": "Bytea",
         "origin": {
@@ -37,7 +70,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 6,
         "name": "signing_generation",
         "type_info": "Int8",
         "origin": {
@@ -48,19 +81,19 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 7,
         "name": "previous_sealed",
         "type_info": "Bytea",
         "origin": "Expression"
       },
       {
-        "ordinal": 5,
+        "ordinal": 8,
         "name": "previous_generation",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 6,
+        "ordinal": 9,
         "name": "position",
         "type_info": "Int8",
         "origin": {
@@ -71,7 +104,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 10,
         "name": "owner_id",
         "type_info": "Uuid",
         "origin": {
@@ -82,30 +115,34 @@
         }
       },
       {
-        "ordinal": 8,
-        "name": "failing_us",
+        "ordinal": 11,
+        "name": "version",
         "type_info": "Int8",
-        "origin": "Expression"
+        "origin": {
+          "Table": {
+            "table": "webhook_endpoints",
+            "name": "version"
+          }
+        }
       }
     ],
     "parameters": {
-      "Left": [
-        "Uuid",
-        "Uuid",
-        "Uuid"
-      ]
+      "Left": []
     },
     "nullable": [
       false,
       false,
+      false,
+      false,
+      false,
       true,
       true,
       null,
       null,
       false,
       false,
-      null
+      false
     ]
   },
-  "hash": "bd19024eaeb15c93b5c8e5541062676f15bab35a51678de8522ed3a833108a26"
+  "hash": "2c2039762e53cdd7ba6404cc13161281b979cbb85201aed44bfeb4fc0a649145"
 }

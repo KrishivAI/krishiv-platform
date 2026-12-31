@@ -33,7 +33,9 @@ use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use jiff::Timestamp;
-use krishiv_platform_outbound::{Client, Egress, Limits, OutboundError, Request, Response, Rules};
+use krishiv_platform_outbound::{
+    Client, Egress, Http, Limits, OutboundError, Request, Response, Rules,
+};
 use krishiv_platform_types::clock::Clock;
 use serde_json::{Map, Value};
 use url::form_urlencoded;
@@ -167,7 +169,7 @@ impl OutboundOidcClient {
     ) -> Result<Self, OutboundError> {
         let rules = Rules {
             egress,
-            allow_http: false,
+            http: Http::Never,
         };
         // A customer's identity provider may have nothing newer than TLS 1.2.
         let client = Client::with_tls12(rules, Limits::default())?;

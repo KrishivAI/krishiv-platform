@@ -347,7 +347,7 @@ pub struct AuditObject {
     pub kind: String,
     /// Its id, when it has one.
     pub id: Option<String>,
-    /// Its name at the time, when the record holds it; else a compute's name now, a deleted one's too.
+    /// Its name at the time, when the record holds it; else, for an admin, the compute's name now, even if deleted.
     pub name: Option<String>,
 }
 
@@ -403,7 +403,7 @@ pub struct AuditEntry {
     pub details: Value,
     /// The compute, when the action is one of a compute or ran on one.
     pub compute_id: Option<String>,
-    /// That compute's name now, a deleted one's too; null when the workspace has no such compute.
+    /// That compute's name now, a deleted one's too; null when there is none or the reader is not an admin.
     pub compute_name: Option<String>,
     /// The query.
     pub query_id: Option<String>,
@@ -873,9 +873,15 @@ async fn names_of(
         .collect())
 }
 
-/// Gives each party of `records` with no stored name the name it has now, and each compute its name. A deleted
-/// compute keeps its row, so it keeps its name here.
-async fn name_records(tx: &mut TenantTx, records: &mut [Read]) -> Result<(), ApiError> {
+/// Gives each party of `records` with no stored name the name it has now, and with `computes` (the reader is an
+/// admin) each compute its name. A deleted compute keeps its row, so it keeps its name here.
+///
+/// Another reader gets a compute's id only: a record of a refused action can name a compute that they may not see.
+async fn name_records(
+    tx: &mut TenantTx,
+    records: &mut [Read],
+    computes: bool,
+) -> Result<(), ApiError> {
     let unnamed = |of: fn(&str) -> Option<Uuid>| -> Vec<Uuid> {
         records
             .iter()
@@ -888,6 +894,7 @@ async fn name_records(tx: &mut TenantTx, records: &mut [Read]) -> Result<(), Api
     let (principals, programs) = (unnamed(principal_uuid), unnamed(program_uuid));
     let computes = records
         .iter()
+        .filter(|_| computes)
         .flat_map(|r| {
             let object = r
                 .entry
@@ -1082,7 +1089,7 @@ impl AuditTrail {
         let (mut tx, mut records) = self.read(&caller, trail, &sql).await?;
         let more = records.len() > size;
         records.truncate(size);
-        name_records(&mut tx, &mut records).await?;
+        name_records(&mut tx, &mut records, seen.all).await?;
         // Every read of the installation's records is recorded: they are no one's own.
         if seen.all && (!own_only || matches!(trail, Trail::Installation)) {
             let details = filters.details()?;
@@ -1129,7 +1136,7 @@ impl AuditTrail {
             .map_err(|_| ApiError::not_found().with_cause(no_such_record(text)))?;
         let seen = self.seen(&caller, trail).await?;
         let (mut tx, mut records) = self.read(&caller, trail, &one_sql(trail, id)).await?;
-        name_records(&mut tx, &mut records).await?;
+        name_records(&mut tx, &mut records, seen.all).await?;
         let found = records
             .pop()
             .ok_or_else(|| ApiError::not_found().with_cause(no_such_record(text)))?

@@ -14,10 +14,10 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use krishiv_platform_outbound::client::{DialFuture, tls_config, webpki_roots};
-use krishiv_platform_outbound::{
-    Client, Dial, Egress, Limits, Resolve, ResolveFuture, Rules, webhook,
-};
+use krishiv_platform_outbound::{Client, Dial, Egress, Limits, Resolve, ResolveFuture, webhook};
+use krishiv_platform_secrets::Purpose;
 use krishiv_platform_secrets::file_root::create_root_key_file;
+use krishiv_platform_secrets::webhook::generate_signing_secret;
 use krishiv_platform_store::clock::Clock;
 use krishiv_platform_store::outbox::relay::Relay;
 use krishiv_platform_store::outbox::{self, NewEvent};
@@ -26,7 +26,7 @@ use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::Secret;
 use platformd::root_key::{RootKeyFiles, RootKeys};
-use platformd::webhook_routes::MintSecrets as _;
+use platformd::webhook_routes::{MintSecrets as _, rules};
 use platformd::webhook_secrets::RootSigning;
 use platformd::webhook_sender::{OpenFuture, Report, SecretsUnavailable, Sender, SigningSecrets};
 use sqlx::Row as _;
@@ -233,9 +233,13 @@ impl World {
     }
 
     async fn publish(&mut self, seq: i64) -> Result<Uuid, Box<dyn Error>> {
+        self.publish_a("table.committed", seq).await
+    }
+
+    async fn publish_a(&mut self, kind: &str, seq: i64) -> Result<Uuid, Box<dyn Error>> {
         let event = NewEvent {
             id: Uuid::new_v4(),
-            kind: "table.committed".into(),
+            kind: kind.into(),
             workspace_id: Some(self.ws),
             subject_type: "table".into(),
             subject_id: Uuid::new_v4(),
@@ -257,10 +261,10 @@ impl World {
 
     fn sender(&self, secrets: Arc<dyn SigningSecrets>) -> Result<Sender, Box<dyn Error>> {
         let client = Client::with_parts(
-            Rules {
-                egress: Egress::default(),
-                allow_http: true,
-            },
+            rules(&Egress {
+                allow_private_hosts: vec!["hooks.example.com".to_owned()],
+                ..Egress::default()
+            }),
             Limits::default(),
             Arc::new(Public),
             Arc::new(ToLocal(self.addr)),
@@ -493,6 +497,96 @@ async fn an_owner_deactivated_during_a_pass_is_sent_no_more() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_type_added_during_a_pass_is_sent_from_where_the_endpoint_was() -> TestResult {
+    let mut w = World::new("admin", "active").await?;
+    w.publish_a("run.finished", 1).await?;
+    w.publish(2).await?;
+    w.during_the_next_request(
+        "UPDATE webhook_endpoints SET event_types = '{table.committed,run.finished}', version = version + 1",
+    )
+    .await?;
+    w.pass(true).await?;
+    assert_eq!(w.receiver.requests().len(), 1);
+    assert!(!w.state().await?.2, "the position is past the added type");
+
+    // The event that was sent during the change is sent again, after its wait.
+    w.age(11).await?;
+    assert_eq!(w.pass(true).await?.delivered, 2);
+    let requests = w.receiver.requests();
+    let types: Vec<_> = requests
+        .iter()
+        .map(|r| r.contains("run.finished"))
+        .collect();
+    assert_eq!(types, [false, true, false]);
+    assert!(w.state().await?.2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_http_address_of_a_host_the_policy_does_not_name_is_sent_nothing() -> TestResult {
+    let mut w = World::new("admin", "active").await?;
+    w.run("UPDATE webhook_endpoints SET url = 'http://other.example.com/in'")
+        .await?;
+    w.publish(1).await?;
+    assert_eq!(w.pass(true).await?.failed, 1);
+    assert!(w.receiver.requests().is_empty());
+    assert_eq!(w.attempts().await?, [(1, None)]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_copy_that_loses_the_lock_during_a_pass_begins_no_delivery() -> TestResult {
+    let mut w = World::new("admin", "active").await?;
+    w.publish(1).await?;
+    w.publish(2).await?;
+    // The receiver holds the first event while the lock's session ends and the copy finds that out.
+    w.during_the_next_request(
+        "SELECT pg_terminate_backend(l.pid), pg_sleep(6) FROM pg_locks l \
+         CROSS JOIN hashtextextended('webhook-sender:00000000-0000-0000-0000-000000000000', 0) AS k(key) \
+         WHERE l.locktype = 'advisory' AND l.objsubid = 1 AND l.granted \
+           AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database()) \
+           AND (l.classid::bigint << 32) | l.objid::bigint = k.key",
+    )
+    .await?;
+    let (stop, mut stopped) = tokio::sync::watch::channel(false);
+    let sender = w.sender(Arc::new(Fixed(true)))?;
+    let copy = tokio::spawn(sender.run(async move {
+        let _ = stopped.wait_for(|s| *s).await;
+    }));
+    // The first request is on its way once the copy has the lock; another copy takes it when it is free.
+    let mut other = None;
+    let mut seen_held = false;
+    for _ in 0..400 {
+        match w
+            .db
+            .store
+            .session_lock("webhook-sender", Uuid::nil())
+            .await?
+        {
+            Some(lock) if seen_held => {
+                other = Some(lock);
+                break;
+            }
+            Some(lock) => lock.release().await,
+            None => seen_held = true,
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let other = other.ok_or("the lock did not get free")?;
+    received(&w, 1).await?;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(w.receiver.requests().len(), 1);
+    assert_eq!(w.attempts().await?, [(1, Some(200))]);
+
+    other.release().await;
+    received(&w, 2).await?;
+    stop.send(true)?;
+    tokio::time::timeout(Duration::from_secs(20), copy).await??;
+    assert_eq!(w.receiver.requests().len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
 async fn the_retry_window_is_the_endpoints_and_a_resume_starts_a_new_one() -> TestResult {
     let mut w = World::new("admin", "active").await?;
     w.receiver.answer(&[500, 500, 500]);
@@ -532,6 +626,7 @@ fn endpoint(
         previous_generation: previous.map(|p| p.1),
         position: 0,
         owner_id: Uuid::new_v4(),
+        version: 1,
     }
 }
 
@@ -562,11 +657,34 @@ async fn sealed_bytes_open_in_their_own_row_and_generation_only() -> TestResult 
     ] {
         assert!(signing.open(&planted).await.is_err(), "{what}");
     }
-    // Both sign while a rotation lasts; a previous one that does not open is left out.
-    let both = endpoint(org, ws, id, (sealed, 1), Some((sealed, 1)));
-    assert_eq!(signing.open(&both).await?.len(), 2);
-    let stale = endpoint(org, ws, id, (sealed, 1), Some((sealed, 7)));
-    assert_eq!(signing.open(&stale).await?.len(), 1);
+    // After a rotation both sign, the current one first; a previous one that does not open is left out.
+    let value = generate_signing_secret()?;
+    let keys = signing.0.secrets().await?.ok_or("no root key")?;
+    let rotated = keys
+        .seal(
+            org,
+            Purpose::WebhookSigning,
+            &[ws.as_bytes(), id.as_bytes(), &2_i64.to_be_bytes()],
+            &value,
+        )
+        .await?;
+    let newer = std::str::from_utf8(value.expose())?;
+    assert_ne!(newer, shown);
+    let rotated = rotated.as_bytes();
+    let both = signing
+        .open(&endpoint(org, ws, id, (rotated, 2), Some((sealed, 1))))
+        .await?;
+    assert_eq!(
+        both.iter().map(|s| s.expose()).collect::<Vec<_>>(),
+        [newer, shown.as_str()]
+    );
+    let stale = signing
+        .open(&endpoint(org, ws, id, (rotated, 2), Some((sealed, 7))))
+        .await?;
+    assert_eq!(
+        stale.iter().map(|s| s.expose()).collect::<Vec<_>>(),
+        [newer]
+    );
     Ok(())
 }
 
