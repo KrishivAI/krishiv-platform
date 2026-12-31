@@ -6,6 +6,8 @@
 //! is idempotent on the member id, and the reconcile loop retries a call that failed with a
 //! [retryable](BackendError::is_retryable) error. The futures are `Send`, so the loop can run them on any worker.
 
+mod dynamic;
+
 use std::fmt;
 use std::future::Future;
 use std::time::Duration;
@@ -13,6 +15,8 @@ use std::time::Duration;
 use jiff::Timestamp;
 use serde_json::{Map, Value};
 use uuid::Uuid;
+
+pub use dynamic::AnyBackend;
 
 /// What the backend reported for a member's object.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
