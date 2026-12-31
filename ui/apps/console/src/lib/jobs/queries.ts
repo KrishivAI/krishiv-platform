@@ -56,10 +56,12 @@ const orGone =
   };
 
 /** The answer to an action on a job or run, put where it is read. Not after a read that said it is gone (`orGone`): the
- *  action was before that. Nor over another one that has its name by now. Returns nothing when it was not put there. */
+ *  action was before that. Nor over another one that has its name by now. It is no read: what was due to be read again stays due. */
 export const keepAnswer = <T extends { id: string }>(client: QueryClient, key: readonly unknown[], done: T) =>
-  client.setQueryData(key, (now: T | null | undefined) =>
-    now === null || (now && now.id !== done.id) ? undefined : done,
+  client.setQueryData(
+    key,
+    (now: T | null | undefined) => (now === null || (now && now.id !== done.id) ? undefined : done),
+    { updatedAt: client.getQueryState(key)?.dataUpdatedAt },
   );
 
 export const jobQuery = (ws: string, job: string) => ({

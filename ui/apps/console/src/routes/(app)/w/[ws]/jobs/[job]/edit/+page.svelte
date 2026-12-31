@@ -26,7 +26,7 @@
   import JobForm from "#lib/jobs/JobForm.svelte";
   import { isManaged } from "#lib/jobs/managed.ts";
   import type { Job } from "#lib/jobs/model.ts";
-  import { jobQuery, keepAnswer } from "#lib/jobs/queries.ts";
+  import { jobQuery } from "#lib/jobs/queries.ts";
   import { jobForm, patchOf } from "#lib/jobs/saved.ts";
   import { jobKeys } from "#lib/jobs/keys.ts";
   import { meQuery } from "#lib/session.ts";
@@ -101,13 +101,18 @@
       }
     },
     onSuccess: async (j: Job, { at }: Save) => {
-      // The job's page reads by id. When this page's own read says the job is gone, nothing leads there.
-      const kept = keepAnswer(client, at, j);
-      if (kept) keepAnswer(client, jobKeys.job(ws, j.id), j);
+      // The job's page shows what a read begun after the save says, never the save's own answer: the job may no longer
+      // be read by now. When no read says it is there, nothing leads to it.
+      const read = jobQuery(ws, j.id);
       await client.invalidateQueries({ queryKey: jobKeys.jobs(ws) });
-      if (!kept || left || base?.id !== j.id) return;
-      saved = true;
-      await goto(resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: j.id }));
+      await client.cancelQueries({ queryKey: read.queryKey });
+      const now = await client.fetchQuery({ ...read, staleTime: 0 }).catch(() => undefined);
+      if (!left && base?.id === j.id && (now || client.getQueryData(at) !== null)) {
+        saved = true;
+        await goto(resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: j.id }));
+      }
+      // The name this page was opened by may be another job's from now on.
+      client.removeQueries({ queryKey: at, type: "inactive" });
     },
   }));
 
