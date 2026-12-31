@@ -3,8 +3,8 @@
 // Activity: one page with the tabs All, Queries, Runs, Alerts and Requests. Which tabs a person gets, that each has its
 // own address, what All puts together, the search and its rows, and the runs of every job.
 import { expect, test, type Page } from "@playwright/test";
-import { alertPages } from "./alerts-stubs";
-import { CAPABILITIES, fullRun, JOB_RUNS, MONITORING_OVERRIDES, NOW, stubApi, type Overrides } from "./stubs";
+import { alertPages, QUERY } from "./alerts-stubs";
+import { CAPABILITIES, fullRun, JOB_RUNS, MONITORING_OVERRIDES, NOW, queryRow, stubApi, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 const WS = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
@@ -115,6 +115,74 @@ test("a row opens beside the list, by the keyboard too, and Close gives the focu
   await expect(side).toHaveCount(0);
   await expect(page).toHaveURL("/w/acme/queries");
   await expect(name).toBeFocused();
+});
+
+test("two queries with the engine's same id open each its own", async ({ page }) => {
+  await wide(page);
+  const twin = (compute_id: string, statement_text: string) =>
+    queryRow({
+      query_id: "q_1",
+      state: "finished",
+      compute_id,
+      statement_text,
+      submitted_at: "2026-11-28T17:30:00Z",
+      ended_at: "2026-11-28T17:30:01Z",
+    });
+  const [first, second] = [twin("cmp-1", "SELECT 'first'"), twin("cmp-2", "SELECT 'second'")];
+  // The server answers the id alone with one of them.
+  await open(page, "/w/acme/queries", {
+    [`GET ${WS}/queries`]: { json: { items: [first, second] } },
+    [`GET ${WS}/queries/q_1`]: { json: first },
+  });
+  const side = page.getByRole("complementary", { name: "Query" });
+  await row(page, "'second'").getByRole("button").click();
+  await expect(side).toContainText("SELECT 'second'");
+  // Its own page would show the other query.
+  await expect(side.getByRole("link", { name: "All details" })).toHaveCount(0);
+  await row(page, "'first'").getByRole("button").click();
+  await expect(side).toContainText("SELECT 'first'");
+  await expect(side.getByRole("link", { name: "All details" })).toBeVisible();
+  // The address leads to the same query again.
+  await page.reload();
+  await expect(side).toContainText("SELECT 'first'");
+});
+
+test("only a statement of the person's own can be stopped, and what a compute reported says so", async ({ page }) => {
+  await wide(page);
+  const at = { submitted_at: "2026-11-28T17:40:40Z", state: "running" as const };
+  const mine = queryRow({ ...at, query_id: "q_a", statement_text: "SELECT 'mine'", statement_id: "stmt_a" });
+  const other = queryRow({
+    ...at,
+    query_id: "q_b",
+    statement_text: "SELECT 'other'",
+    statement_id: "stmt_b",
+    principal_id: "usr_priya",
+    principal_name: "Priya Shah",
+    reported_by: "compute",
+  });
+  await open(page, "/w/acme/queries", { [`GET ${WS}/queries`]: { json: { items: [mine, other] } } });
+  const side = page.getByRole("complementary", { name: "Query" });
+  await expect(row(page, "'other'")).toContainText("reported by the compute");
+  await expect(row(page, "'mine'")).not.toContainText("reported by the compute");
+  await row(page, "'other'").getByRole("button").click();
+  await expect(side).toContainText("SELECT 'other'");
+  await expect(side).toContainText("Reported by the compute");
+  await expect(side.getByRole("button", { name: "Stop" })).toHaveCount(0);
+  await row(page, "'mine'").getByRole("button").click();
+  await expect(side).toContainText("SELECT 'mine'");
+  await expect(side.getByRole("button", { name: "Stop" })).toBeVisible();
+});
+
+test("See the rows opens the text the alert runs, which is a version of a saved query named by it", async ({
+  page,
+}) => {
+  await wide(page);
+  const stubs = await open(page, "/w/acme/alerts", { ...alertPages(), ...may("alerts", "sql") });
+  await row(page, "Late orders").getByRole("button").click();
+  await page.getByRole("complementary", { name: "Alert" }).getByRole("button", { name: "See the rows" }).click();
+  await expect(page).toHaveURL(/\/w\/acme\/sql\//);
+  // By its id: the alert's document has the name only.
+  expect(stubs.sent.some((s) => s.path === `${WS}/saved-queries/${QUERY}/versions/2`)).toBe(true);
 });
 
 test("on a phone a row opens a page of its own, and Back is the list", async ({ page }) => {

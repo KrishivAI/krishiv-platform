@@ -7,12 +7,13 @@
   import { resolve } from "$app/paths";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { readAlert } from "#lib/alerts/document.ts";
-  import NotNotified from "#lib/alerts/NotNotified.svelte";
   import { liveAlertQuery, queryVersionQuery } from "#lib/alerts/queries.ts";
   import { readQuery } from "#lib/alerts/query.ts";
   import { alertView } from "#lib/alerts/state.ts";
   import { everyText } from "#lib/alerts/text.ts";
   import { ApiError } from "#lib/api/client.ts";
+  import { savedQueryQuery } from "#lib/dashboards/edit-queries.ts";
+  import { capital } from "#lib/format.ts";
   import { title } from "#lib/i18n/gen/activity.ts";
   import * as m from "#lib/i18n/gen/activity-details.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
@@ -40,13 +41,18 @@
             [m.since(), atText(a.state_since, Date.now(), locale())],
             [m.tellWhen(), whatHolds(doc.condition, locale()) ?? ""],
             [m.checks(), everyText(doc.everyMinutes)],
+            [m.tells(), m.tellsNobody()],
           ] as const
-        ).filter((f) => f[1] !== "")
+        )
+          .filter((f) => f[1] !== "")
+          .map(([label, value]) => [label, capital(value, locale())] as const)
       : [],
   );
   const rows = createMutation(() => ({
     mutationFn: async (o: { query: string; version: number }) => {
-      const version = await client.fetchQuery(queryVersionQuery(ws, o.query, o.version));
+      // The alert names its query; the server reads a version by the query's id.
+      const { id: query } = await client.fetchQuery(savedQueryQuery(ws, o.query));
+      const version = await client.fetchQuery(queryVersionQuery(ws, query, o.version));
       return openText(ws, `${readQuery(version.document).sql}\n`);
     },
     onSuccess: (path: string) => goto(resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: encodePath(path) })),
@@ -88,7 +94,6 @@
           <dd>{value}</dd>
         </div>{/each}
     </dl>
-    <NotNotified />
     {#if rows.isError}<ErrorState error={rows.error} title={m.openFailed()} />{/if}
     <p><a href={resolve("/(app)/w/[ws]/alerts/[alert]", { ws, alert: id })}>{m.alertPage()}</a></p>
   {:else if gone}

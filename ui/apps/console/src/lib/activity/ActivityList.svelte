@@ -119,7 +119,7 @@
     return undefined;
   };
   const target = (r: Row): Opened | undefined =>
-    r.kind === "query" || r.kind === "alert" || r.kind === "request" ? { kind: r.kind, id: r.read ?? r.id } : undefined;
+    r.kind === "query" || r.kind === "alert" || r.kind === "request" ? { kind: r.kind, id: r.id } : undefined;
 </script>
 
 {#if kinds.length === 0 && !reads.pending && !reads.blocked}
@@ -166,6 +166,7 @@
               icon={r.icon}
               tone={r.tone}
               name={r.name}
+              cut={r.kind === "query"}
               href={href(r)}
               onselect={to && (() => onopen(to))}
               current={to !== undefined && to.kind === open?.kind && to.id === open.id}

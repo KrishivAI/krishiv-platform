@@ -8,6 +8,8 @@ export interface Found {
   readonly waiting: boolean;
   /** Tables it shows. */
   readonly tables: number;
+  /** What else somebody made: a schema, a function, a volume. The tree is the way to it. */
+  readonly others?: number;
   readonly failed?: boolean;
   /** Something of it is still to be read, on a click. */
   readonly more?: boolean;
@@ -19,6 +21,7 @@ export class Tally {
 
   readonly waiting = $derived.by(() => Object.values(this.#parts).some((p) => p.waiting));
   readonly tables = $derived.by(() => Object.values(this.#parts).reduce((n, p) => n + p.tables, 0));
+  readonly others = $derived.by(() => Object.values(this.#parts).reduce((n, p) => n + (p.others ?? 0), 0));
   readonly failed = $derived.by(() => Object.values(this.#parts).some((p) => p.failed));
   readonly more = $derived.by(() => Object.values(this.#parts).some((p) => p.more));
 

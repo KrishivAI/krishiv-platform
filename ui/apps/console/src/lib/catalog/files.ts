@@ -284,6 +284,11 @@ export async function uploadFile(
     from += part.size;
     options.onProgress?.(from);
   }
+  // Stopped while the last part's answer was read or looked for: from `:complete` on the file is there.
+  if (stopped()) {
+    await abort();
+    throw new UploadFailed("stopped");
+  }
   try {
     return body(
       await api.POST("/api/v1/w/{ws}/volumes/{vol}/files:complete", {

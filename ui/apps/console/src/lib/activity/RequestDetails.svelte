@@ -12,6 +12,7 @@
   } from "@tanstack/svelte-query";
   import { nameOf } from "#lib/access/name.ts";
   import { ApiError } from "#lib/api/client.ts";
+  import { capital } from "#lib/format.ts";
   import { title } from "#lib/i18n/gen/activity.ts";
   import * as m from "#lib/i18n/gen/activity-details.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
@@ -33,7 +34,20 @@
   const client = useQueryClient();
   const me = createQuery(() => meQuery());
   const requests = createInfiniteQuery(() => requestsQuery(ws));
-  const r = $derived(requests.data?.pages.flatMap((p) => p.items).find((x) => x.id === id));
+  const listed = $derived(requests.data?.pages.flatMap((p) => p.items).find((x) => x.id === id));
+  /** The request as it was last seen. Once it is answered, the list of whoever answered does not have it any more. */
+  let seen = $state.raw<AccessRequest>();
+  /** Set by an answer: a read that is older must not open the request again. */
+  let answered = $state<"approved" | "declined">();
+  /** Somebody else gave the answer first. */
+  let late = $state(false);
+  $effect(() => {
+    if (listed) seen = listed;
+  });
+  const r = $derived.by(() => {
+    const last = listed ?? seen;
+    return last && answered && last.state === "open" ? { ...last, state: answered } : last;
+  });
   $effect(() => {
     if (!r && requests.isSuccess && requests.hasNextPage && !requests.isFetching && !requests.isError)
       void requests.fetchNextPage();
@@ -54,8 +68,8 @@
   const mustPick = $derived(levels.length > 0 && !level);
   const others = $derived(levels.filter((l) => l !== level));
   const page = $derived(r && pageOf(ws, kindOf(r.object), r.name));
-  const mayAnswer = $derived(r?.state === "open" && me.data !== undefined && r.requester.id !== me.data.id);
-  const time = (iso: string | null | undefined) => atText(iso, Date.now(), locale());
+  const mayAnswer = $derived(r?.state === "open" && !late && me.data !== undefined && r.requester.id !== me.data.id);
+  const time = (iso: string | null | undefined) => capital(atText(iso, Date.now(), locale()), locale());
 
   /** Set at once: `isPending` turns true a moment later, and a double click would answer twice. */
   let busy = false;
@@ -68,6 +82,7 @@
       // A read that began before the answer would bring the request back as open.
       await client.cancelQueries({ queryKey: requestsKey(ws) });
       const state = yes ? "approved" : "declined";
+      answered = state;
       client.setQueryData<Pages>(
         requestsKey(ws),
         (old) =>
@@ -81,8 +96,9 @@
     },
     onError: (error: unknown) => {
       // Somebody else may have answered the request.
-      if (error instanceof ApiError && error.status === 409)
-        void client.invalidateQueries({ queryKey: requestsKey(ws) });
+      if (!(error instanceof ApiError && error.status === 409)) return;
+      late = true;
+      void client.invalidateQueries({ queryKey: requestsKey(ws) });
     },
     onSettled: () => {
       busy = false;
@@ -129,7 +145,8 @@
         <dd>{nameOf(r.requester)}</dd>
       </div>
       <div>
-        <dt>{m.wantsTo()}</dt>
+        <!-- Once approved, the verbs are those given, which may be others than those asked for. -->
+        <dt>{r.state === "approved" ? m.gotTo() : m.wantsTo()}</dt>
         <dd>
           {#if page}
             <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- `pageOf` gives a path of this console -->
@@ -153,7 +170,8 @@
         </div>{/if}
     </dl>
     <p role="status">
-      {#if r.state !== "open" || !mayAnswer}{requestRow(r, me.data?.id).line}{:else if mustPick}{m.mustPick()}{/if}
+      {#if late && r.state === "open"}{m.answeredBefore()}
+      {:else if r.state !== "open" || !mayAnswer}{requestRow(r, me.data?.id).line}{:else if mustPick}{m.mustPick()}{/if}
     </p>
     {#if answer.isError}<ErrorState error={answer.error} title={m.answerFailed()} />{/if}
   {:else if requests.isError}

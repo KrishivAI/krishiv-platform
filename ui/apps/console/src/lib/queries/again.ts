@@ -20,8 +20,13 @@ export { encodePath } from "#lib/sql/saved.ts";
  */
 export async function openAgain(ws: string, q: Pick<QuerySummary, "id">): Promise<string> {
   const record = body(await api.GET("/api/v1/w/{ws}/queries/{query_id}", { params: { path: { ws, query_id: q.id } } }));
-  if (!record.statement_text) throw new Error(m.runAgainNoText());
-  return openText(ws, `-- ${m.againMasked()}\n${record.statement_text}\n`);
+  return openMasked(ws, record.statement_text);
+}
+
+/** The same with a record's text that was read already. */
+export async function openMasked(ws: string, masked: string | null | undefined): Promise<string> {
+  if (!masked) throw new Error(m.runAgainNoText());
+  return openText(ws, `-- ${m.againMasked()}\n${masked}\n`);
 }
 
 /** Puts a text into a new file of My files for the SQL editor, or under the new query on a server without files. */

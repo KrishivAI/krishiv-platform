@@ -6,3 +6,5 @@
 - Changed: queries, runs, alerts, access requests and what agents ask to change are one page, Activity, with a tab for
   each. Details open beside the list, or as a page of their own on a phone. The old addresses lead there.
 - Changed: Monitoring is called Health and opens from the menu on Activity.
+- Fixed: `lineage/used-by` answers 404 to a key in another spelling than the stored one, instead of "nothing uses it",
+  and its notice speaks of uses you cannot see.
