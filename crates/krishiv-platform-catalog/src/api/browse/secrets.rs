@@ -413,8 +413,10 @@ impl BrowseRoutes {
             checked(text)?;
         }
         let binding = body.binding().map_err(binding_refused)?;
-        for _ in 0..TRIES {
-            let key = self.vault_key(write.caller.org_id).await;
+        // Asked for only once the caller may write: it can make the organization a key. It takes transactions of its
+        // own, so none is open meanwhile, and what was decided before is decided again.
+        let mut key = None;
+        for _ in 0..=TRIES {
             let (mut tx, rights) = self.locked(write).await?;
             seen(&mut tx, rights.as_ref(), Level::Schema, write.id).await?;
             // Held against a drop, and read again: what the decision is made on stays.
@@ -442,7 +444,6 @@ impl BrowseRoutes {
                 )
                 .into());
             }
-            let key = key?;
             let most = Limits::default().objects;
             let held: i64 = sqlx::query_scalar(
                 "SELECT count(*) FROM (SELECT 1 FROM objects WHERE schema_id = $1 AND deleted_at IS NULL \
@@ -460,6 +461,11 @@ impl BrowseRoutes {
                 .with_hint("Drop what is not needed there, or use another schema.")
                 .into());
             }
+            let Some(vault) = &key else {
+                tx.rollback().await?;
+                key = Some(self.vault_key(write.caller.org_id).await?);
+                continue;
+            };
             let id = Uuid::now_v7();
             insert_object(&mut tx, write, id, &name, body.comment.as_deref()).await?;
             let of = SecretOf {
@@ -467,8 +473,9 @@ impl BrowseRoutes {
                 secret: id,
                 by: write.caller.principal_id,
             };
-            if !key.insert(&mut tx, of, &binding, &body.value).await? {
+            if !vault.insert(&mut tx, of, &binding, &body.value).await? {
                 tx.rollback().await?;
+                key = Some(self.vault_key(write.caller.org_id).await?);
                 continue;
             }
             let row = live(&mut tx, Level::Object, id).await?;
@@ -501,20 +508,27 @@ impl BrowseRoutes {
         write: &Write<'_>,
         body: &SecretRotate,
     ) -> Result<Response, Stop> {
-        for _ in 0..TRIES {
-            let key = self.vault_key(write.caller.org_id).await;
+        // Asked for only once the caller may write: it can make the organization a key. It takes transactions of its
+        // own, so none is open meanwhile, and what was decided before is decided again.
+        let mut key = None;
+        for _ in 0..=TRIES {
             let (mut tx, rights) = self.locked(write).await?;
             let row = self.managed(&mut tx, &rights, write).await?;
             let before = Facts::one(&mut tx, write.id).await?.binding()?;
             let binding = body.binding(&before).map_err(binding_refused)?;
-            let key = key?;
+            let Some(vault) = &key else {
+                tx.rollback().await?;
+                key = Some(self.vault_key(write.caller.org_id).await?);
+                continue;
+            };
             let of = SecretOf {
                 workspace: write.workspace,
                 secret: write.id,
                 by: write.caller.principal_id,
             };
-            if !key.rotate(&mut tx, of, &binding, &body.value).await? {
+            if !vault.rotate(&mut tx, of, &binding, &body.value).await? {
                 tx.rollback().await?;
+                key = Some(self.vault_key(write.caller.org_id).await?);
                 continue;
             }
             sqlx::query(

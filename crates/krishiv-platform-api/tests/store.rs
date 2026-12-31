@@ -71,7 +71,7 @@ static START: RouteEntry = RouteEntry::new(
 /// A route with no credential, as a sign-in, which a client may call with the token it still has.
 static OPEN: RouteEntry = RouteEntry::new(
     Method::Post,
-    "/api/v1/open-things",
+    "/api/v1/auth/open-things",
     Credential::Public,
     Audit::Action("test.start"),
 );

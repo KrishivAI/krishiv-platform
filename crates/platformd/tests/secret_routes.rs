@@ -608,6 +608,32 @@ async fn a_secret_is_made_by_who_may_create_one_there() -> TestResult {
     Ok(())
 }
 
+/// The organization's first key is made for the first secret, not for a call that is refused.
+#[tokio::test]
+async fn a_refused_write_makes_the_organization_no_key() -> TestResult {
+    let w = world().await?;
+    let keys = async || -> Result<i64, Box<dyn Error>> {
+        let mut tx = w.db.store.organization(w.org).await?;
+        Ok(sqlx::query_scalar("SELECT count(*) FROM org_keys")
+            .fetch_one(&mut *tx)
+            .await?)
+    };
+    let (status, ..) = w.make(w.reader, "a", "v").await?;
+    assert_eq!(status, 404);
+    let (status, ..) = w
+        .rotate(w.boss, Uuid::new_v4(), json!({"value": "w"}))
+        .await?;
+    assert_eq!(status, 404);
+    w.enter().await?;
+    let (status, ..) = w.make(w.reader, "a", "v").await?;
+    assert_eq!(status, 403);
+    assert_eq!(keys().await?, 0);
+    let id = w.made("a", "v").await?;
+    assert_eq!(keys().await?, 1);
+    assert_eq!(w.value(id, &Binding::Generic).await?, "v");
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_secret_is_changed_only_by_who_manages_it() -> TestResult {
     let w = world().await?;
