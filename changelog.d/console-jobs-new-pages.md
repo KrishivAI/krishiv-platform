@@ -5,8 +5,9 @@
   detail" and "Versions and definition" open from the settings.
 - Changed: console, a run's page is named by its time. A failed run says first what broke and in which step, with "Change
   this step", which opens the job at the statement that failed, and "Repair" beside it (at the bottom of the screen on a
-  phone); a run that went well has "Run again", with the same values. The steps are one list, and a step's attempts and log open under it. The job's other runs are
-  at the left, what the run ran with at the right.
+  phone); a run that went well has "Run again", with the same values for the parameters the job still has. The steps
+  are one list, and a step's attempts and log open under it. The job's other runs are at the left, what the run ran with
+  at the right.
 - Changed: console, "Repair" shows every step of the job: which run again, which run after them and which stay as they
   are.
 - Added: console, "New" on Jobs asks what should run. A query is typed and scheduled in one window and saved as a job;
@@ -18,3 +19,6 @@
   hand" takes it away.
 - Added: console, leaving a new or changed job that is not saved asks first.
 - Changed: console, a step's "Runs after" offers only steps that do not wait for it themselves.
+- Fixed: console, Run now and Run again pressed once more after an answer that did not come start one run, not two.
+- Fixed: console, a job that a file or another job starts says so, and times of jobs and runs are in the profile's time
+  zone.

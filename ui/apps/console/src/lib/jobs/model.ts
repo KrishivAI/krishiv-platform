@@ -117,6 +117,14 @@ export function nextRun(job: Job, fire: JobFire | undefined, complete: boolean):
   return complete ? { kind: "far" } : { kind: "unknown" };
 }
 
+/** What starts a job that has no schedule. */
+export function unscheduledText(triggers: readonly Trigger[]): string {
+  const kinds = new Set<string>(triggers.map((t) => t.kind));
+  if (kinds.size === 0) return m.noTriggers();
+  if (kinds.size > 1) return m.leadOther();
+  return kinds.has("file_arrived") ? m.leadFile() : m.leadJob();
+}
+
 /** How many of the jobs' triggers are not schedules: they have no fire to list ahead. */
 export function otherTriggers(jobs: readonly Job[]): number {
   return jobs.reduce((n, j) => n + (j.definition.triggers ?? []).filter((t) => t.kind !== "cron").length, 0);

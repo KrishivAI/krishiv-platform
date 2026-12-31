@@ -78,14 +78,15 @@
   );
 
   const took = (a: Attempt) => attemptTook(a, loc);
-  /** The steps, with how each went once the last run's are read. One that went well says how long it took. */
+  /** The steps, with how each went once the last run's are read. One that went well says how long it took. A run of an
+   *  older version had other steps: the job's own are then shown without it. */
   const steps = $derived.by(() => {
-    const read = last && attempts.data;
+    const read = last?.job_version === job.current_version ? attempts.data : undefined;
     const { nodes, edges } = runGraph(job.definition.tasks, read ? runTasks(read) : [], !lastView?.busy, took);
     return {
       edges,
       nodes: nodes.map((n): GraphNode => {
-        if (!read) return { id: n.id, title: n.title };
+        if (!last || !read) return { id: n.id, title: n.title };
         const { under, ...rest } = n;
         const state = n.state?.tone === "ok" && under ? { ...n.state, word: under } : n.state;
         return { ...rest, state, href: href(last.id) + runViewSearch({ task: n.id }) };

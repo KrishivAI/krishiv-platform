@@ -12,14 +12,16 @@
   import { page } from "$app/state";
   import { createInfiniteQuery, createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, ApiError, body } from "#lib/api/client.ts";
+  import { retryKey } from "#lib/api/retry-key.ts";
   import { showSection } from "#lib/frame/sections.svelte.ts";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
+  import { untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { isManaged } from "#lib/jobs/managed.ts";
-  import { nextRun, runStateView, type Job, type Run } from "#lib/jobs/model.ts";
+  import { nextRun, runStateView, unscheduledText, type Job, type Run } from "#lib/jobs/model.ts";
   import { jobFiresQuery, jobQuery, jobRunsQuery } from "#lib/jobs/queries.ts";
   import { LIVE_POLL_MS } from "#lib/queries/live.ts";
   import { GRID_RUNS } from "#lib/jobs/run-view.ts";
@@ -92,37 +94,52 @@
   const lead = $derived.by(() => {
     if (!j) return undefined;
     if (j.paused) return m.pausedNote();
-    if (next?.kind === "none") return m.noTriggers();
+    if (next?.kind === "none") return unscheduledText(j.definition.triggers ?? []);
     if (next?.kind === "far") return m.headNextFar();
     if (next?.kind !== "at") return undefined;
     const time = atText(next.at, now, loc);
     return runs.data && runList.length === 0 ? m.runsFirst({ time }) : m.runsAgain({ time });
   });
 
-  // Run now (an Idempotency-Key, the client adds it) and Pause or Resume; each says what failed.
+  // Run now (the same key until it is done, `retry-key.ts`) and Pause or Resume; each says what failed.
   type Verb = "run" | "pause" | "resume";
+  /** What is sent, and for which job: the page can show another one before the answer comes. */
+  type Sent = { verb: Verb; ws: string; name: string; id: string; changed: Record<string, string> };
   let failed = $state<{ verb: Verb; error: unknown } | undefined>();
   let queued = $state<string | undefined>();
   // The parameters' values for one run, while Run now asks for them.
   let given = $state<Record<string, string> | undefined>();
-  function runNow(job: Job) {
-    const defaults = job.definition.parameters ?? {};
-    if (Object.keys(defaults).length === 0) act.mutate("run");
+  // The page stays when another job is chosen beside it: what was asked and said is about the job before.
+  $effect.pre(() => {
+    void [ws, name];
+    untrack(() => {
+      failed = queued = given = backfilled = undefined;
+      backfillOpen = false;
+    });
+  });
+  const isShown = (sent: Sent) => sent.ws === ws && sent.name === name;
+  function send(verb: Verb, of: Job) {
+    // Only the values that differ from the job's: the rest stay its defaults.
+    const defaults = of.definition.parameters ?? {};
+    const changed = Object.entries(given ?? {}).filter(([k, v]) => v !== defaults[k]);
+    act.mutate({ verb, ws, name, id: of.id, changed: verb === "run" ? Object.fromEntries(changed) : {} });
+  }
+  function runNow(of: Job) {
+    const defaults = of.definition.parameters ?? {};
+    if (Object.keys(defaults).length === 0) send("run", of);
     else given = given ? undefined : { ...defaults };
   }
+  const runKey = retryKey();
   const act = createMutation(() => ({
-    mutationFn: async (verb: Verb): Promise<{ verb: Verb; run?: Run; job?: Job }> => {
-      // Only the values that differ from the job's: the rest stay its defaults.
-      const defaults = j?.definition.parameters ?? {};
-      const changed = Object.entries(given ?? {}).filter(([k, v]) => v !== defaults[k]);
-      const params = { params: { path: { ws, job: name } } };
+    mutationFn: async ({ verb, changed, ...of }: Sent): Promise<{ run?: Run; job?: Job }> => {
+      const params = { params: { path: { ws: of.ws, job: of.name } } };
       if (verb === "run") {
         return {
-          verb,
           run: body(
             await api.POST("/api/v1/w/{ws}/jobs/{job}:run", {
               ...params,
-              body: changed.length > 0 ? { parameters: Object.fromEntries(changed) } : {},
+              body: Object.keys(changed).length > 0 ? { parameters: changed } : {},
+              headers: runKey.headers([of.ws, of.id, changed]),
             }),
           ),
         };
@@ -131,23 +148,26 @@
         verb === "pause"
           ? await api.POST("/api/v1/w/{ws}/jobs/{job}:pause", params)
           : await api.POST("/api/v1/w/{ws}/jobs/{job}:resume", params);
-      return { verb, job: body(answer) };
+      return { job: body(answer) };
     },
     onMutate: () => {
       failed = undefined;
       queued = undefined;
     },
-    onSuccess: (done: { verb: Verb; run?: Run; job?: Job }) => {
-      if (done.run) {
-        queued = done.run.id;
-        given = undefined;
-      }
-      if (done.job) client.setQueryData(jobKeys.job(ws, name), done.job);
+    onSuccess: (done: { run?: Run; job?: Job }, sent: Sent) => {
+      if (done.job) client.setQueryData(jobKeys.job(sent.ws, sent.name), done.job);
+      if (!done.run) return;
+      runKey.done();
+      if (!isShown(sent)) return;
+      queued = done.run.id;
+      given = undefined;
     },
-    onError: (error: unknown, verb: Verb) => (failed = { verb, error }),
-    onSettled: () => {
-      void client.invalidateQueries({ queryKey: jobKeys.jobRuns(ws, j?.id ?? "") });
-      void client.invalidateQueries({ queryKey: jobKeys.jobs(ws) });
+    onError: (error: Error, sent: Sent) => {
+      if (isShown(sent)) failed = { verb: sent.verb, error };
+    },
+    onSettled: (_: { run?: Run; job?: Job } | undefined, __: Error | null, sent: Sent) => {
+      void client.invalidateQueries({ queryKey: jobKeys.jobRuns(sent.ws, sent.id) });
+      void client.invalidateQueries({ queryKey: jobKeys.jobs(sent.ws) });
     },
   }));
   const failedTitle = (verb: Verb) =>
@@ -196,7 +216,7 @@
           disabled={act.isPending}
           onclick={() => {
             close();
-            act.mutate(j.paused ? "resume" : "pause");
+            send(j.paused ? "resume" : "pause", j);
           }}
         >
           {j.paused ? m.resume() : m.pause()}
@@ -264,7 +284,7 @@
             busy={act.isPending}
             onrun={(values) => {
               given = values;
-              act.mutate("run");
+              send("run", j);
             }}
           />
         {/snippet}

@@ -1,25 +1,42 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // A day and a clock in few words, as the Jobs pages say them: "today at 06:00", "Yesterday, 06:00", "Thu 06:00".
-// A schedule is written with a 24-hour clock, so its runs are too. Every time is the reader's own.
+// A schedule is written with a 24-hour clock, so its runs are too. Every day and time is in the reader's own zone: the
+// profile's, else the browser's.
 import * as m from "#lib/i18n/gen/jobs.ts";
+import { timeZone } from "#lib/i18n/runtime.svelte.ts";
 
-const midnight = (t: number) => new Date(t).setHours(0, 0, 0, 0);
+/** The calendar day of `t` in the reader's zone, as that day's start in UTC. */
+function dayOf(t: number): number {
+  const parts = new Intl.DateTimeFormat("en-US-u-ca-gregory-nu-latn", {
+    timeZone: timeZone(),
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+  }).formatToParts(t);
+  const part = (type: string) => Number(parts.find((p) => p.type === type)?.value);
+  return Date.UTC(part("year"), part("month") - 1, part("day"));
+}
 /** Days from today to the day of `t`, by the calendar: a day of 23 or 25 hours is one day. */
-export const daysFrom = (now: number, t: number): number => Math.round((midnight(t) - midnight(now)) / 86_400_000);
+export const daysFrom = (now: number, t: number): number => (dayOf(t) - dayOf(now)) / 86_400_000;
 
 export function clock(t: number, locale?: string): string {
-  return new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(t);
+  return new Intl.DateTimeFormat(locale, {
+    timeZone: timeZone(),
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(t);
 }
 
 /** The day alone, for days that are not today or beside it. A weekday names one day only within the next or last six. */
 export function dayText(t: number, now: number, locale?: string, weekday: "short" | "long" = "long"): string {
   const away = Math.abs(daysFrom(now, t));
-  const year = new Date(t).getFullYear() === new Date(now).getFullYear() ? undefined : "numeric";
-  return new Intl.DateTimeFormat(
-    locale,
-    away < 7 ? { weekday } : { day: "numeric", month: "short", ...(year ? { year } : {}) },
-  ).format(t);
+  const year = new Date(dayOf(t)).getUTCFullYear() === new Date(dayOf(now)).getUTCFullYear() ? undefined : "numeric";
+  return new Intl.DateTimeFormat(locale, {
+    timeZone: timeZone(),
+    ...(away < 7 ? { weekday } : { day: "numeric", month: "short", ...(year ? { year } : {}) }),
+  }).format(t);
 }
 
 /** Inside a sentence: "today at 06:00". Empty for a time that cannot be read. */
@@ -55,7 +72,7 @@ export function shortText(iso: string, now: number, locale?: string): string {
 /** Under a chart: "11 Dec", or "today". */
 export function dateText(t: number, now: number, locale?: string): string {
   if (daysFrom(now, t) === 0) return m.dayToday();
-  return new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" }).format(t);
+  return new Intl.DateTimeFormat(locale, { timeZone: timeZone(), day: "numeric", month: "short" }).format(t);
 }
 
 /** How long something took, in whole words: "46 seconds", "2 minutes 5 seconds", "1 hour 3 minutes". */

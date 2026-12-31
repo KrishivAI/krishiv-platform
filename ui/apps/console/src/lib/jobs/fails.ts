@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 // What a step does when it fails, and how long it may take: the usual answers of the job editor's lists.
 import * as em from "#lib/i18n/gen/jobs-edit.ts";
-import { DEFAULT_BACKOFF, type TaskValues } from "./form.ts";
+import { DEFAULT_BACKOFF, type TaskKind, type TaskValues } from "./form.ts";
 import { longText } from "./when.ts";
 
 type Tries = Pick<TaskValues, "retries" | "backoff">;
@@ -25,8 +25,9 @@ export const triesOptions = (): [string, string][] => [
   ["3/60", em.failsThrice()],
 ];
 
-/** Minutes, as the form holds them. */
-export const limitOptions = (locale: string): [string, string][] => [
-  ["", em.stopNever()],
+/** Minutes, as the form holds them. Without one the server stops a step after an hour (`DEFAULT_TIMEOUT`), but an
+ * ingest never. */
+export const limitOptions = (locale: string, kind: TaskKind): [string, string][] => [
+  ["", kind === "ingest" ? em.stopNever() : em.stopUsual()],
   ...[10, 60, 360, 1440].map((min): [string, string] => [String(min), longText(min * 60_000, locale)]),
 ];

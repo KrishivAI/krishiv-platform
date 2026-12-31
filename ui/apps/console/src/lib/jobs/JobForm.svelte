@@ -48,6 +48,7 @@
     unchosen,
     changed,
     busy,
+    saved = false,
     readonly = false,
     error,
     notes,
@@ -68,6 +69,8 @@
     /** Something is typed that is not saved: leaving asks first. */
     changed: boolean;
     busy: boolean;
+    /** The save is done, and the page moves on: that asks nothing. */
+    saved?: boolean;
     /** It is shown, not changed: a project deploys it. */
     readonly?: boolean;
     error: unknown;
@@ -104,13 +107,14 @@
     } else if (layout.width.right === 0) layout.toggle("right");
   }
 
-  // A step on a phone has the same address, so it is no leaving; nor is the way on after a save.
+  // A step on a phone has the same address, so it is no leaving; nor is the way on after a save. One that
+  // still runs can fail, so leaving asks until it is done.
   const leave = () => import("./Leave.svelte");
   let asking = $state(false);
   let target = $state.raw<URL>();
   let passing = false;
   beforeNavigate(({ willUnload, cancel, to }) => {
-    if (passing || busy || !changed || to?.url.pathname === page.url.pathname) return;
+    if (passing || saved || !changed || to?.url.pathname === page.url.pathname) return;
     cancel();
     if (willUnload || !to) return;
     target = to.url;
@@ -291,7 +295,6 @@
         <button type="button" class="k-btn k-btn--primary" onclick={() => history.back()}>{em.formDone()}</button>
       {/snippet}
     </PageHead>
-    {@render part()}
   {:else}
     <PageHead {title} {lead} {help} {back} bar>
       {#snippet actions()}
@@ -304,7 +307,12 @@
         {/if}
       {/snippet}
     </PageHead>
-    {@render notes?.()}
+  {/if}
+  <!-- Once, for the steps and a step's own page: the read of `?file=` lives in it and must not start over or stop. -->
+  {@render notes?.()}
+  {#if alone}
+    {@render part()}
+  {:else}
     {#if general}<ErrorState {error} />{/if}
     {#if count > 0}
       <div class="k-callout k-callout--warn" role="alert">

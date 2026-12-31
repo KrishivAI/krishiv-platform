@@ -14,6 +14,7 @@
   import { page } from "$app/state";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, ApiError, body } from "#lib/api/client.ts";
+  import { retryKey } from "#lib/api/retry-key.ts";
   import { badgeClass } from "#lib/computes/badge.ts";
   import { showSection } from "#lib/frame/sections.svelte.ts";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
@@ -22,7 +23,7 @@
   import * as runText from "#lib/i18n/gen/jobs-run.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { firstFailure, runStateView, runTook, waitReasonText, type Run } from "#lib/jobs/model.ts";
-  import { runQuery, runTasksQuery } from "#lib/jobs/queries.ts";
+  import { jobQuery, runQuery, runTasksQuery } from "#lib/jobs/queries.ts";
   import { LIVE_POLL_MS } from "#lib/queries/live.ts";
   import { atText, longText, nameText } from "#lib/jobs/when.ts";
   import { jobKeys } from "#lib/jobs/keys.ts";
@@ -112,40 +113,55 @@
   let lastSaid = $state<Said>();
   const said = $derived(lastSaid?.run === runId ? lastSaid : undefined);
   let statusLine: HTMLElement | undefined = $state();
-  /** After a dialog whose button may be gone: the status line takes the focus. */
+  /** After a dialog whose button may be gone: the status line takes the focus. An answer about a run that the page no
+   *  longer shows says nothing here. */
   async function say(next: Said) {
+    if (next.run !== runId) return;
     lastSaid = next;
     await tick();
     statusLine?.focus();
   }
+  /** The run an action is for: the page can show another one before the answer comes. */
+  type Of = { ws: string; run: Run };
   const cancel = createMutation(() => ({
-    mutationFn: async () =>
-      body(await api.POST("/api/v1/w/{ws}/runs/{run}:cancel", { params: { path: { ws, run: runId } } })),
+    mutationFn: async (of: Of) =>
+      body(await api.POST("/api/v1/w/{ws}/runs/{run}:cancel", { params: { path: { ws: of.ws, run: of.run.id } } })),
     onMutate: () => (lastSaid = undefined),
-    onSuccess: (done: Run) => {
-      lastSaid = { run: done.id, what: "cancel" };
-      client.setQueryData(jobKeys.run(ws, runId), done);
+    onSuccess: (done: Run, of: Of) => {
+      if (of.run.id === runId) lastSaid = { run: runId, what: "cancel" };
+      client.setQueryData(jobKeys.run(of.ws, of.run.id), done);
     },
-    onSettled: () => {
-      void client.invalidateQueries({ queryKey: jobKeys.runTasks(ws, runId) });
-      void client.invalidateQueries({ queryKey: jobKeys.jobRuns(ws, r?.job_id ?? jobName) });
-      void client.invalidateQueries({ queryKey: jobKeys.jobs(ws) });
+    onSettled: (_: Run | undefined, __: Error | null, of: Of) => {
+      void client.invalidateQueries({ queryKey: jobKeys.runTasks(of.ws, of.run.id) });
+      void client.invalidateQueries({ queryKey: jobKeys.jobRuns(of.ws, of.run.job_id) });
+      void client.invalidateQueries({ queryKey: jobKeys.jobs(of.ws) });
     },
   }));
-  // The job as it is now, with the values this run had.
+  // The job as it is now, with the values this run had for the parameters the job still declares: the server refuses any
+  // other, such as the `run.date` of a backfill. The same key until it is done (`retry-key.ts`).
+  const againKey = retryKey();
   const again = createMutation(() => ({
-    mutationFn: async (of: Run) =>
-      body(
+    mutationFn: async ({ ws, run }: Of) => {
+      const declared = (await client.fetchQuery(jobQuery(ws, run.job_id))).definition.parameters ?? {};
+      const parameters = Object.fromEntries(
+        Object.entries(run.parameters).filter(([name]) => Object.hasOwn(declared, name)),
+      );
+      return body(
         await api.POST("/api/v1/w/{ws}/jobs/{job}:run", {
-          params: { path: { ws, job: of.job_id } },
-          body: Object.keys(of.parameters).length > 0 ? { parameters: of.parameters } : {},
+          params: { path: { ws, job: run.job_id } },
+          body: Object.keys(parameters).length > 0 ? { parameters } : {},
+          headers: againKey.headers([ws, run.id, parameters]),
         }),
-      ),
+      );
+    },
     onMutate: () => (lastSaid = undefined),
-    onSuccess: (next: Run, of: Run) => void say({ run: of.id, what: "again", started: next.id }),
-    onSettled: () => {
-      void client.invalidateQueries({ queryKey: jobKeys.jobRuns(ws, r?.job_id ?? jobName) });
-      void client.invalidateQueries({ queryKey: jobKeys.jobs(ws) });
+    onSuccess: (next: Run, of: Of) => {
+      againKey.done();
+      void say({ run: of.run.id, what: "again", started: next.id });
+    },
+    onSettled: (_: Run | undefined, __: Error | null, of: Of) => {
+      void client.invalidateQueries({ queryKey: jobKeys.jobRuns(of.ws, of.run.job_id) });
+      void client.invalidateQueries({ queryKey: jobKeys.jobs(of.ws) });
     },
   }));
 </script>
@@ -196,7 +212,7 @@
   {#if r}
     {@const v = runStateView(r.state)}
     {#if v.busy && v.state !== "cancelling"}
-      <button class="k-btn k-btn--danger" disabled={cancel.isPending} onclick={() => cancel.mutate()}>
+      <button class="k-btn k-btn--danger" disabled={cancel.isPending} onclick={() => cancel.mutate({ ws, run: r })}>
         {m.cancelRun()}
       </button>
     {/if}
@@ -219,7 +235,9 @@
         {#if failure}
           {@render editButton()}
         {:else if v.tone === "ok"}
-          <button class="k-btn" disabled={again.isPending} onclick={() => again.mutate(r)}>{m.runAgain()}</button>
+          <button class="k-btn" disabled={again.isPending} onclick={() => again.mutate({ ws, run: r })}>
+            {m.runAgain()}
+          </button>
         {/if}
       {/if}
     {/if}
@@ -267,10 +285,12 @@
         </p>
       {/if}
     </div>
-    {#if again.isError && again.variables?.id === r.id}
+    {#if again.isError && again.variables?.run.id === r.id}
       <ErrorState error={again.error} title={m.runAgainFailed()} />
     {/if}
-    {#if cancel.isError}<ErrorState error={cancel.error} title={m.cancelFailed()} />{/if}
+    {#if cancel.isError && cancel.variables?.run.id === r.id}
+      <ErrorState error={cancel.error} title={m.cancelFailed()} />
+    {/if}
 
     {#if failure}
       {@const broke = failure}

@@ -562,6 +562,30 @@ test("leaving asks only when something was changed, and Stay keeps what was type
   await expect(page).toHaveURL(/\/w\/acme\/catalog/);
 });
 
+test("leaving while a save runs asks, and its answer does not lead away from the page chosen", async ({ page }) => {
+  await open(page, "/w/acme/jobs/new");
+  let answer = () => {};
+  const held = new Promise<void>((done) => (answer = done));
+  await page.route("**/api/v1/w/*/jobs", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    await held;
+    await route.fulfill({ status: 201, json: CREATED });
+  });
+  await page.getByLabel("Name", { exact: true }).fill("nightly_stats");
+  await page.getByRole("button", { name: "Add a step" }).click();
+  await page.getByLabel("Statement 1").fill("SELECT 1");
+  await save(page).click();
+  await page.getByRole("navigation").getByRole("link", { name: "Data", exact: true }).first().click();
+  const ask = page.getByRole("dialog", { name: "Leave without saving?" });
+  await ask.getByRole("button", { name: "Leave" }).click();
+  await expect(page).toHaveURL(/\/w\/acme\/catalog/);
+  const answered = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/jobs"));
+  answer();
+  await answered;
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect(page).toHaveURL(/\/w\/acme\/catalog/);
+});
+
 test("what happens while the last run is going is under More options, and is sent", async ({ page }) => {
   const stubs = await open(page, "/w/acme/jobs/daily_device_stats/edit", {
     ...EDIT,
@@ -799,8 +823,10 @@ for (const from of ["/w/acme/jobs?new=query", "/w/acme/jobs/new"])
     const free = await holdComputes(page, list);
     await (from.endsWith("new") ? save(page) : page.getByRole("button", { name: "Create", exact: true })).click();
     await expect.poll(() => free.length).toBe(1);
-    // The browser's Back, or a second click: the form asks nothing while it is sending.
-    await followLink(page, "/w/beta");
+    // The browser's Back, or a second click. The page asks first, as its job is not saved yet; the window does not.
+    const gone = followLink(page, "/w/beta");
+    if (from.endsWith("new")) await page.getByRole("button", { name: "Leave", exact: true }).click();
+    await gone;
     const answer = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/jobs"));
     free[0]!();
     expect((await answer).ok()).toBe(true);
@@ -816,28 +842,26 @@ for (const from of ["/w/acme/jobs?new=query", "/w/acme/jobs/new"])
   test(`a job saved at ${from} opens in its own workspace when the name goes to another one`, async ({ page }) => {
     const id = "ws_01jde6x3rgf8xsrbaebxn7q37a";
     const list = only("etl-m");
-    const overrides: Overrides = { ...POST_JOB, [`GET ${COMPUTES_PATH}`]: list };
-    await open(page, from, overrides);
+    await open(page, from, { ...POST_JOB, [`GET ${COMPUTES_PATH}`]: list });
     await fill(page, from);
     const free = await holdComputes(page, list);
     await (from.endsWith("new") ? save(page) : page.getByRole("button", { name: "Create", exact: true })).click();
     await expect.poll(() => free.length).toBe(1);
-    // A read answered 404 makes the page look the names up anew: acme is the other workspace now.
+    // Coming back to the page reads the names of the workspaces again: acme is the other one now.
     const [acme, beta] = WORKSPACES.items;
-    overrides["GET /api/v1/org/workspaces"] = {
-      json: {
-        items: [
-          { ...acme, name: "acme-old" },
-          { ...beta, name: "acme" },
-        ],
-      },
-    };
-    const read = `/api/v1/w/${id}/access-requests`;
-    overrides[`GET ${read}`] = { status: 404, json: ERROR("KRISHIV_NOT_FOUND") };
-    const refused = page.waitForResponse((r) => r.status() === 404 && new URL(r.url()).pathname === read);
+    const items = [
+      { ...acme, name: "acme-old" },
+      { ...beta, name: "acme" },
+    ];
+    const names = "/api/v1/org/workspaces";
+    await page.route(
+      (url) => url.pathname === names,
+      (route) => route.fulfill({ json: { items } }),
+    );
+    const read = page.waitForResponse((r) => new URL(r.url()).pathname === names);
     await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
     await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
-    await (await refused).finished();
+    await (await read).finished();
     for (const answer of free) answer();
     await expect(page).toHaveURL(new RegExp(`/w/${id}/jobs/job_nightly_stats$`));
   });

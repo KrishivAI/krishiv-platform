@@ -10,7 +10,7 @@
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
-  import { untrack } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, body, workspaceIds } from "#lib/api/client.ts";
@@ -23,25 +23,26 @@
   import { definitionOf, emptyJobForm, emptyTrigger, type JobFormValues } from "#lib/jobs/form.ts";
   import JobForm from "#lib/jobs/JobForm.svelte";
   import { jobKeys } from "#lib/jobs/keys.ts";
+  import { followOwnZone } from "#lib/jobs/own-zone.svelte.ts";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
-  import { zoneName } from "#lib/zones.ts";
+  import { ownZone } from "#lib/zones.ts";
 
   const ws = $derived(page.params.ws ?? "");
   const client = useQueryClient();
   const list = $derived(resolve("/(app)/w/[ws]/jobs", { ws }));
   const from = $derived(page.url.searchParams.get("file"));
   // As a job mostly is: with a schedule, and its steps still to add. A file is the first step.
-  const zone = zoneName(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
   const empty = emptyJobForm();
   const first: JobFormValues = {
     ...empty,
     tasks: untrack(() => from) ? empty.tasks : [],
-    triggers: [emptyTrigger(zone)],
+    triggers: [emptyTrigger(ownZone())],
   };
   let values = $state(structuredClone(first));
   /** The form before the person typed in it: with what the file filled in. */
   let start = $state(first);
+  followOwnZone(() => [...start.triggers, ...values.triggers]);
   // Choosing what the job would run on anyway is no change.
   const computes = createQuery(() => usableComputesQuery(ws));
   const own = $derived(newJobCompute(computes.data?.items));
@@ -55,6 +56,9 @@
   const beside = new MediaQuery("(min-width: 1200px)", true);
   showSection("left", () => (beside.current ? { label: em.crumb(), body: jobs } : undefined));
 
+  let saved = $state(false);
+  let left = false;
+  onDestroy(() => (left = true));
   const create = createMutation(() => ({
     // `to` is the workspace of the click: another one may be open once the computes are read.
     mutationFn: async ({ to, v }: { to: string; v: JobFormValues }) => {
@@ -72,7 +76,9 @@
     onSuccess: async ({ job, at }, { to }) => {
       await client.invalidateQueries({ queryKey: jobKeys.jobs(to) });
       // Of a page that was left, `ws` stays the old one: the address tells.
-      if (to === page.params.ws) await goto(resolve("/(app)/w/[ws]/jobs/[job]", { ws: at, job: job.id }));
+      if (left || to !== page.params.ws) return;
+      saved = true;
+      await goto(resolve("/(app)/w/[ws]/jobs/[job]", { ws: at, job: job.id }));
     },
   }));
 </script>
@@ -107,6 +113,7 @@
   unchosen={computes.isPending ? undefined : own}
   {changed}
   busy={create.isPending}
+  {saved}
   error={create.error}
   onsubmit={() => create.mutateAsync({ to: ws, v: $state.snapshot(values) })}
 />

@@ -15,7 +15,8 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import FormDialog from "#lib/ui/FormDialog.svelte";
   import ListRow from "#lib/ui/ListRow.svelte";
-  import { zoneChoices, zoneName } from "#lib/zones.ts";
+  import { followOwnZone } from "#lib/jobs/own-zone.svelte.ts";
+  import { ownZone, zoneChoices } from "#lib/zones.ts";
   import Choice from "./Choice.svelte";
   import ComputeSelect from "./ComputeSelect.svelte";
   import { triesFrom, triesOf, triesOptions } from "./fails.ts";
@@ -40,9 +41,9 @@
   const id = $props.id();
   const client = useQueryClient();
   const STEP = "/definition/tasks/0";
-  const zone = zoneName(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
-  const zones = zoneChoices(Intl.supportedValuesOf("timeZone"), [zone]);
-  let values = $state({ ...emptyJobForm(), triggers: [emptyTrigger(zone)] });
+  const zones = $derived(zoneChoices(Intl.supportedValuesOf("timeZone"), [ownZone()]));
+  let values = $state({ ...emptyJobForm(), triggers: [emptyTrigger(ownZone())] });
+  followOwnZone(() => values.triggers);
   const task = $derived(values.tasks[0]);
   const trigger = $derived(values.triggers[0]);
 

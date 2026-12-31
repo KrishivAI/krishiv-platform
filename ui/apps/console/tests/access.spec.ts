@@ -626,6 +626,8 @@ test("a tab whose code does not load says so without reloading the page, and off
   });
   await open(page);
   await expect(tab(page, "Who can reach what")).toBeVisible();
+  // The area's menu is a part of its own: it is there before the rest is refused.
+  await expect(page.getByRole("complementary", { name: "Settings" }).getByRole("link").first()).toBeVisible();
   failing = true;
   await tab(page, "Who can reach what").click();
   await expect(page.getByRole("heading", { name: "This part of the page did not load" })).toBeVisible();

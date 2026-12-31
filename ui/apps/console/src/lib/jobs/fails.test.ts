@@ -19,8 +19,9 @@ describe("what a step does when it fails", () => {
     expect(triesFrom("0")).toEqual({ retries: "0" });
   });
   it("names the limits in the person's words", () => {
-    expect(limitOptions("en").map(([, words]) => words)).toEqual([
-      "No limit",
+    expect(limitOptions("en", "ingest")[0]).toEqual(["", "No limit"]);
+    expect(limitOptions("en", "sql").map(([, words]) => words)).toEqual([
+      "The usual limit, 1 hour",
       "10 minutes",
       "1 hour",
       "6 hours",
