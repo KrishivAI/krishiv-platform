@@ -204,10 +204,17 @@
   // may come after the window was cancelled, or while another query or workspace shows.
   type Asked = { what: "save" | "schedule"; ws: string; sql: string; from: string; autosave: Autosave | undefined };
   let asking = $state.raw<Asked>();
-  // Also the one cancelled last: a new query that becomes a file meanwhile goes on under its file's path.
-  let lastAsked: Asked | undefined;
-  const ask = (what: Asked["what"]) =>
-    (asking = lastAsked = { what, ws, sql: editor?.read().doc ?? "", from: file, autosave: save });
+  // The ones without an answer, also when their window was cancelled: a query that gets another path meanwhile goes on
+  // under that one.
+  let asks: Asked[] = [];
+  function ask(what: Asked["what"]): void {
+    asking = { what, ws, sql: editor?.read().doc ?? "", from: file, autosave: save };
+    asks.push(asking);
+  }
+  function answered(asked: Asked): void {
+    asks = asks.filter((a) => a !== asked);
+    if (asking === asked) asking = undefined;
+  }
   // The jobs made here, by the path of the query they were made from.
   let jobs = $derived(parseJobs(sqlJobs(ws)));
   const made = $derived(jobs[file]);
@@ -230,10 +237,11 @@
     const path = savedQueryPath(name);
     void client.invalidateQueries({ queryKey: ["w", w, "saved-query"] });
     const shows = !gone && asking === asked && w === ws && file === from;
-    if (asking === asked) asking = undefined;
+    answered(asked);
     if (!shows || editor?.read().doc !== asked.sql) return;
     titles[path] = title;
     setJobs(moveJob(jobs, from, path));
+    for (const other of asks) if (other.ws === w && other.from === from) other.from = path;
     if (from === DRAFT) {
       a?.dispose();
       delete drafts[w];
@@ -244,7 +252,7 @@
     editor?.focus();
   }
   function scheduled(asked: Asked, job: { id: string; expression: string }): void {
-    if (asking === asked) asking = undefined;
+    answered(asked);
     changeJobs(asked.ws, (held) => withJob(held, asked.from, { job: job.id, expression: job.expression }));
   }
 
@@ -333,7 +341,7 @@
           delete drafts[w];
           if (draftSaves[w] === a) delete draftSaves[w];
         }
-        if (lastAsked?.autosave === a) lastAsked.from = path;
+        for (const asked of asks) if (asked.autosave === a) asked.from = path;
         // The job made of it follows.
         const was = at;
         changeJobs(w, (held) => moveJob(held, was, path));
@@ -985,7 +993,7 @@
           {m.queryTag()}
         </button>
       {/if}
-      {#if !noCompute && !fileBlocked}
+      {#if phone.current && !noCompute && !fileBlocked}
         <button
           role="menuitem"
           onclick={() => {

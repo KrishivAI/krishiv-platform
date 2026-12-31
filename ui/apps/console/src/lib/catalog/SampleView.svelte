@@ -45,6 +45,8 @@
   const stopped = $derived(compute !== null && compute.state !== "running");
 
   let runError = $state<unknown>();
+  /** The run that failed was nobody's press: trying it again starts no stopped compute either. */
+  let failedUnasked = false;
   let starting = $state(false);
   const run = createQuery(() => statementQuery(ws, runId));
   const s = $derived(run.data);
@@ -70,6 +72,7 @@
       return id !== undefined;
     } catch (e) {
       runError = e;
+      failedUnasked = unasked;
       return true;
     } finally {
       starting = false;
@@ -88,6 +91,7 @@
     asked = true;
     void untrack(() => sample(true)).then((sent) => (asked = sent));
   });
+  const retry = () => (failedUnasked ? void sample(true).then((sent) => (asked = sent)) : void sample());
 
   const busy = $derived(starting || (runId !== undefined && !isTerminal(s?.state)));
   const page = $derived(result.data?.pages[0]);
@@ -113,7 +117,7 @@
       <button class="k-btn k-btn--sm" type="button" onclick={cancel} disabled={!runId}>{m.sampleCancel()}</button>
     </div>
   {:else if runError}
-    <ErrorState error={runError} onRetry={() => void sample()} />
+    <ErrorState error={runError} onRetry={retry} />
   {:else if run.isError}
     <ErrorState read error={run.error} onRetry={() => run.refetch()} />
   {:else if s?.state === "failed"}

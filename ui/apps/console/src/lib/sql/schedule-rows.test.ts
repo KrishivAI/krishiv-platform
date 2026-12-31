@@ -19,6 +19,14 @@ describe("statementsIn", () => {
     expect(statementsIn("SELECT 1 /* a; /* b; */ c;")).toEqual(["SELECT 1 /* a; /* b; */ c;"]);
     expect(statementsIn("SELECT 1 -- a \\\n; b\n; SELECT 2")).toEqual(["SELECT 1 -- a \\\n; b", "SELECT 2"]);
   });
+  it("reads what a hint holds as code: a name in it starts no comment", () => {
+    expect(statementsIn("SELECT /*+ BROADCAST(`a/*b`) */ 1; SELECT 2")).toEqual([
+      "SELECT /*+ BROADCAST(`a/*b`) */ 1",
+      "SELECT 2",
+    ]);
+    expect(statementsIn("SELECT /*+ BROADCAST(a /* b; */) */ 1; SELECT 2")).toHaveLength(2);
+    expect(givesRows("WITH a AS (SELECT 1) /*+ x */ SELECT /*+ BROADCAST(a) */ * FROM a")).toBe(true);
+  });
   it("does not split in a dollar-quoted or raw string", () => {
     expect(statementsIn("SELECT $a$;'$a$; SELECT 2")).toEqual(["SELECT $a$;'$a$", "SELECT 2"]);
     expect(statementsIn("SELECT r'\\'; SELECT 2")).toEqual(["SELECT r'\\'", "SELECT 2"]);
@@ -45,11 +53,17 @@ describe("givesRows", () => {
     "WITH a AS (SELECT delete FROM t) SELECT update FROM a",
     "WITH a AS (SELECT 1) (SELECT * FROM a)",
     "WITH a (x) AS (SELECT 1), b AS (SELECT 2) SELECT max(x) merge FROM a",
+    "WITH x AS (SELECT 1 AS insert) SELECT insert overwrite FROM x",
+    "WITH x AS (SELECT 1 AS insert) FROM x SELECT insert overwrite",
+    "WITH x AS (SELECT 1), insert AS (SELECT 2) SELECT * FROM x, insert overwrite",
+    "FROM a, insert overwrite SELECT 1",
   ])("reads a command's word as a name in %s", (sql) => expect(givesRows(sql)).toBe(true));
   it.each([
     "WITH a AS (SELECT 1), b AS (SELECT 2)\nMERGE INTO t USING a ON true WHEN MATCHED THEN DELETE",
     "FROM s INSERT OVERWRITE TABLE t SELECT *",
     "WITH a AS (SELECT 1) FROM a INSERT INTO t SELECT *",
+    "WITH a (x) AS (SELECT 1), select AS (SELECT 2) INSERT INTO t SELECT * FROM a",
+    "FROM s JOIN u ON s.a = u.a WHERE s.a > 1 INSERT INTO t SELECT * INSERT INTO v SELECT *",
   ])("finds the command in %s", (sql) => expect(givesRows(sql)).toBe(false));
   it("does not read a word in a string or a name as a write", () => {
     expect(givesRows("SELECT 'delete from t', `insert into` FROM t")).toBe(true);

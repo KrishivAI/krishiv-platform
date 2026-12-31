@@ -91,6 +91,28 @@ test.describe("Catalog explorer and object pages", () => {
     expect(runs(stubs)).toHaveLength(1);
   });
 
+  test("Data: after a failed read of the computes, Try again does not start one that stopped", async ({ page }) => {
+    const stubs = await open(page, ORDER_PAGE, SAMPLE);
+    const stopped = COMPUTES.items.filter((c) => c.name === "default").map((c) => ({ ...c, state: "stopped" }));
+    let fails = true;
+    await page.route(
+      (url) => url.pathname === `${API}/computes`,
+      (route) =>
+        fails
+          ? route.fulfill({ status: 400, json: { error: { code: "invalid", message: "The computes did not load." } } })
+          : route.fulfill({ json: { items: stopped } }),
+    );
+    await dataTab(page);
+    const panel = shownPart(page);
+    const retry = panel.getByRole("button", { name: "Try again" });
+    await expect(retry).toBeVisible();
+    fails = false;
+    await retry.click();
+    await expect(panel.getByRole("button", { name: "Start default and show the rows" })).toBeVisible();
+    await expect(retry).toHaveCount(0);
+    expect(runs(stubs)).toEqual([]);
+  });
+
   test("Data: a tab closed while its run is being sent joins that run when it opens again", async ({ page }) => {
     const stubs = await open(page, ORDER_PAGE, SAMPLE);
     const { held, open: answer } = gate();

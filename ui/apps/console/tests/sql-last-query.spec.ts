@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 // The SQL page: the person's own queries of the last week, under History.
 import { expect, test, type Page } from "@playwright/test";
-import { queryRow, type Overrides } from "./stubs";
+import { NOW, queryRow, type Overrides } from "./stubs";
 import { type Json, WS, open, statement, typeSql } from "./sql-page";
 
 const LAST_TEXT = "SELECT region, count(*) FROM samples.fleet.devices WHERE model = ? GROUP BY region";
@@ -103,6 +103,28 @@ test("History reads its list again when a query is sent and when it ends", async
   state = "succeeded";
   await expect(past.getByRole("button", { name: LAST_TEXT })).toBeVisible();
   expect(reads).toBe(3);
+});
+
+test("a query that ended while the list was read is one row, and one whose text comes later is read again", async ({
+  page,
+}) => {
+  const live = lastRow({ phase: "live", state: "running", ended_at: null });
+  const late = { id: "cmp-2/s-1/q_late", query_id: "q_late", ended_at: NOW };
+  await open(page, {}, lastList());
+  let reads = 0;
+  await page.route(
+    (url) => url.pathname === `${WS}/queries`,
+    (route) => {
+      reads++;
+      const text = reads < 2 ? null : "SELECT 'late'";
+      const items = [...(reads < 2 ? [live] : []), lastRow(), lastRow({ ...late, statement_text: text })];
+      return route.fulfill({ json: { items, next_page_token: null } });
+    },
+  );
+  const past = await history(page);
+  await expect(past.getByRole("button", { name: LAST_TEXT })).toHaveCount(1);
+  await expect(past.getByRole("button", { name: "SELECT 'late'" })).toBeVisible({ timeout: 15_000 });
+  await expect(past.getByRole("listitem")).toHaveCount(2);
 });
 
 test("text that cannot be opened says so, and can be asked for again", async ({ page }) => {

@@ -8,9 +8,9 @@ export const ROWS = ["replace", "add", "check"] as const;
 export type Rows = (typeof ROWS)[number];
 
 /** Comments and quoted text, in one pattern so that a `;` or a quote inside one starts nothing. Of a block comment only
- * its start: they nest, which no pattern can follow. */
+ * its start: they nest, which no pattern can follow. What a hint holds is read as code: only its two marks are here. */
 const NOT_CODE =
-  /--(?:\\\n|[^\r\n])*|\/\*|\b[rR](?:'[^']*'|"[^"]*")|'(?:\\[\s\S]|[^'\\])*'|"(?:\\[\s\S]|[^"\\])*"|`[^`]*`|\$([A-Za-z]*)\$[\s\S]*?\$\1\$/g;
+  /--(?:\\\n|[^\r\n])*|\/\*\+|\*\/|\/\*|\b[rR](?:'[^']*'|"[^"]*")|'(?:\\[\s\S]|[^'\\])*'|"(?:\\[\s\S]|[^"\\])*"|`[^`]*`|\$([A-Za-z]*)\$[\s\S]*?\$\1\$/g;
 
 /** Where the block comment starting at `at` ends, as the engine reads it: an inner one nests, a hint (`/*+`) does not. */
 function commentEnd(sql: string, at: number): number {
@@ -37,7 +37,7 @@ function codeOf(sql: string): string {
     const block = next[0] === "/*";
     const end = block ? commentEnd(sql, next.index) : NOT_CODE.lastIndex;
     code += sql.slice(code.length, next.index);
-    code += (block || next[0].startsWith("--") ? " " : "x").padEnd(end - next.index);
+    code += (/^(--|\/\*|\*\/)/.test(next[0]) ? " " : "x").padEnd(end - next.index);
     NOT_CODE.lastIndex = end;
   }
   return code + sql.slice(code.length);
@@ -69,16 +69,21 @@ function outer(code: string): string {
   return out;
 }
 
+/** The code after a statement's named queries: `WITH a AS (…), b (x) AS (…) MERGE INTO …` goes on after the first `)`
+ * that neither another one nor the query of a list of columns follows. */
+const AFTER_WITH = /^with\b[\s\S]*?\(\)\s*(?!,|as\b|max\s+recursion\b|\()(\S[\s\S]*)/i;
+
+/** `FROM t INSERT INTO …`: the command follows the tables. After a SELECT, a comma or a JOIN the word is a name. */
+const FROM_INSERT = /^from\b(?:(?!\bselect\b)[\s\S])*(?<!(?:,|\bfrom|\bjoin|\bas)\s*)\binsert\s+(?:into|overwrite)\b/i;
+
 /** Whether a statement gives rows and writes nothing. Words such as `delete` are names too: only where a command can
  * stand are they read as one. */
 export function givesRows(statement: string): boolean {
   const code = codeOf(statement).replace(/^[\s(]+/, "");
   if (!/^(select|with|values|from|table)\b/i.test(code)) return false;
   const top = outer(code);
-  // `FROM t INSERT INTO …`, also after a WITH.
-  if (/^(with|from)\b/i.test(code) && /\binsert\s+(into|overwrite)\b/i.test(top)) return false;
-  // `WITH a AS (…), b AS (…) MERGE INTO …`: the command follows the last of the named queries.
-  return !/^with\b((?!\b(select|values|from|table)\b)[\s\S])*\)\s*(insert|merge|update|delete)\b/i.test(top);
+  const main = /^with\b/i.test(top) ? (AFTER_WITH.exec(top)?.[1] ?? "") : top;
+  return !/^(insert|merge|update|delete)\b/i.test(main) && !FROM_INSERT.test(main);
 }
 
 /** The statements a job runs for the text: the last one is written around when it gives rows. `table` is SQL text. */

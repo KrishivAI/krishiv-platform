@@ -129,7 +129,8 @@ async function sendSave(page: Page, writes: unknown[]) {
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("textbox", { name: "Name" }).fill(TITLE);
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
-  await expect.poll(() => writes.length).toBe(1);
+  // A name that is taken is sent again at once, with a number.
+  await expect.poll(() => writes.length).toBeGreaterThan(0);
   return dialog;
 }
 
@@ -217,6 +218,16 @@ test("on a phone the compute can be chosen after a run too", async ({ page }) =>
   await expect(picker).toBeInViewport();
   await expect(picker).toBeFocused();
   await expect(page.getByRole("region", { name: "Result rows" })).toBeVisible();
+});
+
+test("where the compute is always in sight, the menu does not offer to choose it", async ({ page }) => {
+  await stubApi(page);
+  await statements(page, {});
+  await page.goto("/w/acme/sql");
+  await expect(page.getByRole("button", { name: /Change compute$/ })).toBeVisible();
+  await page.getByRole("button", { name: "More actions: New query" }).click();
+  await expect(page.getByRole("menuitem", { name: "History" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Choose the compute" })).toHaveCount(0);
 });
 
 test("on a phone Save stands beside the name", async ({ page }) => {
@@ -366,6 +377,47 @@ test("a new query that is not saved is scheduled: the page says when it runs", a
   await expect(dialog).toHaveCount(0);
   await expect(heading(page)).toHaveText("New query");
   await expect(state(page).getByRole("link", { name: "Monday to Friday, 06:30" })).toBeVisible();
+});
+
+test("a schedule answered after its new query was saved under a name belongs to that query", async ({ page }) => {
+  await stubApi(page, { ...SCHEDULING });
+  await statements(page, {});
+  await savedQueries(page, {});
+  const { held, open: answer } = gate();
+  let asked = 0;
+  await page.route(
+    (url) => url.pathname === `${WS}/jobs`,
+    async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      asked++;
+      await held;
+      return route.fallback();
+    },
+  );
+  await page.goto("/w/acme/sql");
+  await expect(heading(page)).toHaveText("New query");
+  await typeSql(page, SQL);
+  await actions(page).getByRole("button", { name: "Schedule" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox", { name: "Name" }).fill(NAME);
+  await dialog.getByRole("radio", { name: "Only check" }).check();
+  await dialog.getByRole("button", { name: "Schedule" }).click();
+  await expect.poll(() => asked).toBe(1);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+  await actions(page).getByRole("button", { name: "Save", exact: true }).click();
+  await dialog.getByRole("textbox", { name: "Name" }).fill(TITLE);
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(heading(page)).toHaveText(TITLE);
+  const link = state(page).getByRole("link", { name: "Monday to Friday, 06:30" });
+  await expect(link).toHaveCount(0);
+  answer();
+  await expect(link).toBeVisible();
+  // The next new query has no job.
+  await followLink(page, "/w/acme/sql");
+  await expect(heading(page)).toHaveText("New query");
+  await expect(state(page)).toHaveText("Not saved");
+  await expect(link).toHaveCount(0);
 });
 
 test("a server that does not have Jobs open: no Schedule, on a wide screen or a phone", async ({ page }) => {
