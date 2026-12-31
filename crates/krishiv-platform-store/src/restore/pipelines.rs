@@ -67,6 +67,22 @@ pub async fn marked(conn: &mut PgConnection) -> Result<Vec<Marked>, StoreError> 
     Ok(marked)
 }
 
+/// How many workspaces have a pipeline with this id, marked or not. `conn` is the owner's.
+///
+/// # Errors
+/// The database refused a statement.
+pub async fn workspaces_with(conn: &mut PgConnection, id: Uuid) -> Result<i64, StoreError> {
+    let mut tx = conn.begin().await?;
+    lift_soon(&mut tx, "pipelines").await?;
+    let count = sqlx::query_scalar("SELECT count(*) FROM pipelines WHERE id = $1")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    force(&mut tx, "pipelines").await?;
+    tx.commit().await?;
+    Ok(count)
+}
+
 /// Lets the marked `pipeline` start runs again, and writes that to the audit log of its workspace. The caller has
 /// the administrator's word that no run from before the restore still writes. What the engine was asked for before is
 /// closed as stopped, and every run that is over here is settled and holds no dataset any more. `false`: the pipeline is
@@ -221,7 +237,7 @@ async fn alive(tx: &mut PgConnection, pipeline: &Marked) -> Result<Option<String
     Ok(compute.map(|compute| {
         format!(
             "a member of the compute {compute} that may have got one of its runs may still be at work; stop the compute and \
-             try again"
+             try again (an object of it that could not be deleted is looked for every five minutes)"
         )
     }))
 }

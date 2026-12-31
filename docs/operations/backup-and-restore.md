@@ -107,6 +107,16 @@ the backup, a query of that table can fail with a missing file although the chec
 
 ## End the hold, or go back
 
+Before you end the hold:
+
+1. Make sure that nothing of the install from before the restore still runs, on this machine or on another one. If the
+   old machine still exists, turn it off or stop Krishiv and its computes there. On this machine, stop each compute that
+   ran pipelines. A compute that was made after the backup is not in the restored database, so look for its process or
+   container yourself, for example with `docker ps`. When the hold ends, schedules fire and files are deleted again, and
+   an old install that uses the same storage must not write there then.
+2. Run `bin/krishiv-host restore check-files` again, and `accept` what it lists. What the old install wrote since the
+   last check is found only now: ending the hold does not read the files.
+
 ```sh
 bin/krishiv-host restore release     # keep the restored install
 bin/krishiv-host restore --undo      # go back to the install from before; only while it is held
@@ -133,11 +143,9 @@ After a restore no pipeline starts a run; each one waits with the reason `writer
 backup was made may still be writing its tables, and the restored database does not know of it. A second run beside it can damage
 the tables, so Krishiv does not start one until you say that the old ones are gone.
 
-1. End the hold first.
-2. Make sure that nothing of the install from before the restore still runs, on this machine or on another one. If the
-   old machine still exists, turn it off or stop Krishiv and its computes there. On this machine, stop each compute that
-   ran pipelines. A compute that was made after the backup is not in the restored database, so look for its process or
-   container yourself, for example with `docker ps`.
+1. Stop everything of the install from before the restore, check the files again and end the hold, in the order of
+   [End the hold, or go back](#end-the-hold-or-go-back).
+2. If you ended the hold without that, do it now: stop what still runs of the old install.
 3. List the pipelines that wait, and start one or all of them:
 
 ```sh
@@ -146,9 +154,10 @@ bin/krishiv-host restore start-pipelines <pipeline id> --old-runs-stopped
 bin/krishiv-host restore start-pipelines --all --old-runs-stopped
 ```
 
-`--old-runs-stopped` is your word that step 2 is done. **Krishiv cannot check it for runs that the backup does not
+`--old-runs-stopped` is your word that nothing of the old install runs any more. **Krishiv cannot check it for runs that the backup does not
 know.** If you are wrong, two runs can write the same tables. For the runs that it does know, the command refuses while
-one may still be at work and names the compute to stop; run it again once that compute has stopped. With `--all` the
+one may still be at work and names the compute to stop; run it again once that compute has stopped. If something of the
+compute could not be deleted, Krishiv looks for it every five minutes, so wait a little longer. With `--all` the
 other pipelines start all the same.
 
 Each start is in the audit log of the pipeline's workspace as `pipeline.confirm_stopped`.
@@ -173,7 +182,8 @@ platformd restore prepare <new database> <backup id> < krishiv-backup-kit   # wi
 # stop platformd and backup-worker, rename the two databases, then:
 platformd restore authority <backup id> < krishiv-backup-kit
 platformd restore check-files
-# start both again, look around, then:
+# start both again, look around, and stop everything of the old install. Then:
+platformd restore check-files
 platformd restore release
 ```
 

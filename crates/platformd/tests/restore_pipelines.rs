@@ -143,6 +143,23 @@ async fn an_id_of_two_workspaces_starts_neither() -> TestResult {
         matches!(&refused, Err(e) if e.to_string().contains("more than one workspace")),
         "{refused:?}"
     );
+    // One of them waits no more. The id may be meant for that one, so it does not start the other.
+    let mark = "UPDATE pipelines SET writer_unproven = $2 WHERE workspace_id = $1";
+    sqlx::query(mark)
+        .bind(other)
+        .bind(false)
+        .execute(&mut admin)
+        .await?;
+    let refused = start_one(&mut owner, id).await;
+    assert!(
+        matches!(&refused, Err(e) if e.to_string().contains("more than one workspace")),
+        "{refused:?}"
+    );
+    sqlx::query(mark)
+        .bind(other)
+        .bind(true)
+        .execute(&mut admin)
+        .await?;
     assert_eq!(start_each(&mut owner).await?.started.len(), 2);
     assert!(start_one(&mut owner, id).await.is_err(), "it waits no more");
     Ok(())

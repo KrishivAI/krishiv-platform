@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT m.org_id, m.workspace_id, m.id, m.compute_id, c.name AS \"compute_name?\", m.state IN ('stopped', 'failed') AS \"ended!\", m.backend_ref IS NOT NULL AS \"has_ref!\", m.local_uid_held_back AS held_back, (extract(epoch FROM m.updated_at) * 1000000)::bigint AS \"updated_us!\" FROM compute_members m LEFT JOIN computes c ON c.org_id = m.org_id AND c.workspace_id = m.workspace_id AND c.id = m.compute_id WHERE m.id = ANY($1) OR (m.local_uid_held_back AND m.local_uid_freed_at IS NULL AND c.backend = $2)",
+  "query": "SELECT m.org_id, m.workspace_id, m.id, m.compute_id, c.name AS \"compute_name?\", m.state IN ('stopped', 'failed') AS \"ended!\", m.backend_ref IS NOT NULL AS \"has_ref!\", m.local_uid_held_back AS held_back, (extract(epoch FROM m.updated_at) * 1000000)::bigint AS \"updated_us!\" FROM compute_members m LEFT JOIN computes c ON c.org_id = m.org_id AND c.workspace_id = m.workspace_id AND c.id = m.compute_id WHERE m.id = ANY($1) OR (m.local_uid_held_back AND m.local_uid_freed_at IS NULL AND c.backend = $2) OR (m.state IN ('stopped', 'failed') AND m.backend_ref IS NULL AND c.backend = $2 AND m.id IN ( SELECT o.member_id FROM compute_events o WHERE o.reason = 'MemberObjectOrphaned' AND NOT EXISTS (SELECT 1 FROM compute_events g WHERE g.org_id = o.org_id AND g.workspace_id = o.workspace_id AND g.compute_id = o.compute_id AND g.member_id = o.member_id AND g.reason = $3 AND g.at >= o.at)))",
   "describe": {
     "columns": [
       {
@@ -91,6 +91,7 @@
     "parameters": {
       "Left": [
         "UuidArray",
+        "Text",
         "Text"
       ]
     },
@@ -106,5 +107,5 @@
       null
     ]
   },
-  "hash": "9a99a760fe4b90675c820f6b1c5c4ba8ed255e230f6aa960a8351c5cff79d416"
+  "hash": "95d624e6c01218780b8c870d510acd6865e6c4f199d85aa1a5dd038f95cec867"
 }

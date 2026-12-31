@@ -102,12 +102,13 @@ pub async fn start(var: impl Fn(&str) -> Option<String>, id: Uuid) -> Result<(),
 /// [`start`] over an open connection of the owner role.
 ///
 /// # Errors
-/// As [`start`]; also when pipelines of two workspaces have this id, for the word is given for one of them.
+/// As [`start`]; also when pipelines of two workspaces have this id, waiting or not, for the word is given for one of them.
 pub async fn start_one(conn: &mut PgConnection, id: Uuid) -> Result<(), ServeError> {
     let mut waiting = pipelines::marked(conn).await?;
     waiting.retain(|pipeline| pipeline.id == id);
     let shown = PipelineId::from_uuid(id);
-    if let [_, _, ..] = waiting.as_slice() {
+    // The other one counts too when it waits no more: the word may be meant for it.
+    if !waiting.is_empty() && pipelines::workspaces_with(conn, id).await? > 1 {
         return Err(ServeError::Config(format!(
             "pipelines of more than one workspace have the id {shown}; use --all once the old runs of every pipeline \
              are stopped"
