@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 import { afterEach, describe, expect, test } from "vitest";
 import { setTimeZone } from "#lib/i18n/runtime.svelte.ts";
-import { amountText, madeBySomebody, namesText, readers, updatedText } from "./tables.ts";
+import { amountText, madeBySomebody, namesText, othersIn, readers, updatedText } from "./tables.ts";
 
 const NOW = Date.parse("2026-11-28T17:41:00Z");
 
@@ -64,4 +64,16 @@ test("a schema somebody made is told from those that every workspace has", () =>
   expect(madeBySomebody({ name: "shared", personal_of: null })).toBe(false);
   expect(madeBySomebody({ name: "__workspace" })).toBe(false);
   expect(madeBySomebody({ name: "asha", personal_of: "usr_asha" })).toBe(false);
+});
+
+test("what somebody made is counted, not what every schema has from the start", () => {
+  const files = { kind: "volume", name: "files" };
+  const mine = { name: "asha", personal_of: "usr_asha" };
+  expect(othersIn(mine, [files])).toBe(0);
+  expect(othersIn(mine, [files, { kind: "volume", name: "photos" }, { kind: "function", name: "clean" }])).toBe(2);
+  // Only a person's own schema starts with that volume.
+  expect(othersIn({ name: "sales", personal_of: null }, [files])).toBe(1);
+  expect(othersIn({ name: "__workspace" }, [files])).toBe(0);
+  // Tables have rows of their own.
+  expect(othersIn(mine, [{ kind: "table", name: "orders" }])).toBe(0);
 });

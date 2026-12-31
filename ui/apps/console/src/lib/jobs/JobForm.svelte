@@ -6,7 +6,7 @@
      to the same field, in the part that has it. -->
 <script lang="ts">
   import type { IdIn } from "#lib/computes/queries.ts";
-  import { beforeNavigate, goto, type BeforeNavigate } from "$app/navigation";
+  import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import { onMount, tick, type Snippet } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
@@ -26,10 +26,10 @@
     type Problems,
   } from "#lib/jobs/form.ts";
   import { KIND_ICON, KIND_LABEL } from "#lib/jobs/kinds.ts";
+  import LeaveGuard from "#lib/jobs/LeaveGuard.svelte";
   import { partOf, partToFix, type Ask, type Part } from "#lib/jobs/part.ts";
   import { repeatText } from "#lib/jobs/schedule-text.ts";
   import { loadPart } from "#lib/nav.ts";
-  import { leavesSession } from "#lib/session-over.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
@@ -111,20 +111,6 @@
       } else if (part === "settings" && page.state.jobStep) history.back();
     } else if (layout.width.right === 0) layout.toggle("right");
   }
-
-  // A step on a phone has the same address, so it is no leaving; nor is the way on after a save. One that
-  // still runs can fail, so leaving asks until it is done.
-  const leave = () => import("./Leave.svelte");
-  let asking = $state(false);
-  let target = $state.raw<BeforeNavigate>();
-  let passing = false;
-  beforeNavigate((move) => {
-    if (passing || saved || !changed || move.to?.url.pathname === page.url.pathname || leavesSession(move.to)) return;
-    move.cancel();
-    if (move.willUnload || !move.to) return;
-    target = move;
-    asking = true;
-  });
 
   // The part's code comes with the page, so that a step opens at once.
   void loadPart(jobPart).catch(() => undefined);
@@ -238,7 +224,6 @@
       }),
     );
   });
-  const runsOn = $derived(values.compute || unchosen);
   const settingsLine = $derived.by(() => {
     if (wrong.has("settings")) return em.formNeedsChange();
     const [first, second] = values.triggers;
@@ -246,7 +231,10 @@
       ? em.summaryManual()
       : second
         ? em.formSchedules({ count: values.triggers.length })
-        : repeatText(first.expression, locale());
+        : first.saved
+          ? em.summaryEvent()
+          : repeatText(first.expression, locale());
+    const runsOn = values.compute || unchosen;
     return runsOn === undefined ? when : `${when} · ${computeText(runsOn)}`;
   });
 
@@ -378,11 +366,4 @@
   {/if}
 </div>
 
-{#if target}
-  {@const leaving = target}
-  <Lazy load={leave} loading={Loading}>
-    {#snippet children(Leave)}
-      <Leave bind:open={asking} {leaving} onleave={() => (passing = true)} />
-    {/snippet}
-  </Lazy>
-{/if}
+<LeaveGuard {changed} {saved} />

@@ -7,14 +7,13 @@
   import { createQuery } from "@tanstack/svelte-query";
   import { addressName } from "#lib/catalog/address.ts";
   import { keepsVersions, lookupQuery, nameParts } from "#lib/catalog/objects.ts";
-  import { objectQuery, ownerQuery } from "#lib/catalog/queries.ts";
+  import { objectQuery } from "#lib/catalog/queries.ts";
   import * as files from "#lib/i18n/gen/files.ts";
   import * as m from "#lib/i18n/gen/filespage.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
   import * as shareTab from "#lib/i18n/gen/share-tab.ts";
   import { offerOf } from "#lib/requests/offer.ts";
   import Refused from "#lib/requests/Refused.svelte";
-  import { meQuery } from "#lib/session.ts";
   import ShareActions from "#lib/share/ShareActions.svelte";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -47,18 +46,6 @@
   /** A volume the person may only ask for. */
   const offer = $derived(volume.data ? undefined : (offerOf(lookup.error) ?? offerOf(volume.error)));
 
-  const me = createQuery(() => meQuery());
-  const grants = createQuery(() => ({
-    ...ownerQuery(ws, found && { kind: "volume", id: found.id }),
-    retry: false,
-  }));
-  /** Said only when the whole list is the person themself: a list with a warning may lack somebody. */
-  const alone = $derived.by(() => {
-    const g = grants.data;
-    const id = me.data?.id;
-    return !!g && !!id && g.warnings.length === 0 && g.owner?.id === id && g.items.every((i) => i.grantee.id === id);
-  });
-
   // The address that opens the sharing window belongs to the page of who can open the volume.
   const access = $derived(
     openTab(page.url, ["files", "access"]) === "access" || page.url.searchParams.get("share") === "1",
@@ -69,15 +56,7 @@
   const list = $derived(resolve("/(app)/w/[ws]/files/[...volume]", { ws, volume: "" }));
   const title = $derived(own || alias ? m.filesMine() : (parts.at(-1) ?? ""));
   const schema = $derived((found ? nameParts(found.full_name) : [...parts]).slice(0, -1).join("."));
-  const lead = $derived(
-    !found
-      ? undefined
-      : own && alone
-        ? m.filesMineLead()
-        : alone
-          ? m.filesInOnlyYou({ schema })
-          : m.filesIn({ schema }),
-  );
+  const lead = $derived(!found ? undefined : own ? m.filesMineLine() : m.filesIn({ schema }));
 
   let view = $state<{ upload: (files: File[]) => void; deleted: () => void }>();
   function chosen(e: Event & { currentTarget: HTMLInputElement }) {

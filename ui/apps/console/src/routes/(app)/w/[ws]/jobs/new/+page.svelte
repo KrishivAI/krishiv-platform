@@ -61,8 +61,7 @@
   let left = false;
   const saver = () => loadPart(() => import("#lib/jobs/create.ts"));
   // Both are asked for again by the save.
-  $effect(() => void idIn(ws).catch(() => undefined));
-  $effect(() => void saver().catch(() => undefined));
+  $effect(() => void Promise.allSettled([idIn(ws), saver()]));
   onDestroy(() => (left = true));
   const create = createMutation(() => ({
     // `to` is the workspace of the click: another one may be open once the computes are read.

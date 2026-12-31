@@ -29,9 +29,7 @@ let drafts = 0;
 export function savingTo(): IdIn {
   const ids = new Map<string, string>();
   const idIn = async (name: string) => {
-    const held = ids.get(name);
-    if (held !== undefined) return held;
-    const found = await savingIn(name);
+    const found = ids.get(name) ?? (await savingIn(name));
     // Of two lookups at once the first answer stays.
     const id = ids.get(name) ?? found;
     ids.set(name, id);

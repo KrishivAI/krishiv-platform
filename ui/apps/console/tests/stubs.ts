@@ -1898,8 +1898,6 @@ export const QUERIES = [
     query_id: "q_wait1",
     state: "queued",
     compute_id: "cmp-1",
-    // The API tags a live row only as job run, agent or other (no tags yet): what a person sees while a statement runs.
-    source: "other",
     statement_text: "SELECT region, percentile(temp_c, 0.95) FROM samples.fleet.readings GROUP BY region",
     submitted_at: "2026-11-28T17:40:40Z",
     // Asha's console statement runs it: its `:cancel` stops the query.
@@ -2752,6 +2750,8 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
         return HOME;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries":
         return queryList(url.searchParams);
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_wait1":
+        return QUERIES.find((r) => r.query_id === "q_wait1");
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_7f3a91":
         return QUERY_RECORD;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs":

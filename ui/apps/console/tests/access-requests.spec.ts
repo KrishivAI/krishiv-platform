@@ -270,6 +270,34 @@ servedTest("a request somebody else answered says so, and the list is read again
   await expect(side.getByRole("button", { name: /Give access|Decline/ })).toHaveCount(0);
 });
 
+servedTest(
+  "a refusal of a request that is still open keeps both answers, with what the server says",
+  async ({ page }) => {
+    const { posts } = await open(page, LIST, {
+      ...ACCESS_REQUESTS_PAGE,
+      [`POST ${REQUESTS}/arq_1:approve`]: {
+        status: 409,
+        json: {
+          error: {
+            ...ERROR("KRISHIV_CONFLICT").error,
+            message: "Ravi Shah is suspended.",
+            hint: "Decline the request, or approve it once they are back.",
+          },
+        },
+      },
+      [`POST ${REQUESTS}/arq_1:decline`]: answered("arq_1", "declined"),
+    });
+    const side = await openRequest(page, ASKS_RUN);
+    await side.getByRole("button", { name: "Give access" }).click();
+    await expect(side.getByRole("alert")).toContainText("Ravi Shah is suspended.");
+    await expect(side.getByRole("alert")).toContainText("Decline the request, or approve it once they are back.");
+    await expect(side).not.toContainText("Somebody else has answered it.");
+    await side.getByRole("button", { name: "Decline" }).click();
+    await expect(side.getByRole("status")).toContainText("Declined");
+    expect(posts().map((p) => p.path)).toEqual(["/access-requests/arq_1:approve", "/access-requests/arq_1:decline"]);
+  },
+);
+
 servedTest("an answer that fails says so and can be sent again", async ({ page }) => {
   const { posts } = await open(page, LIST, {
     ...ACCESS_REQUESTS_PAGE,

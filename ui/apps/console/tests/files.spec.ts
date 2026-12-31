@@ -2,26 +2,12 @@
 // Copyright 2026 Krishiv AI
 // The Files page: the volumes a person may read, the files of the open one, and files dropped onto them.
 import { expect, test, type Page } from "@playwright/test";
-import {
-  FILES_PAGE,
-  GRANTS,
-  ME,
-  MY_FILES_LOOKUP,
-  MY_FILES_PAGE,
-  NO_VOLUMES,
-  NOW,
-  refusal,
-  stubApi,
-  type Overrides,
-} from "./stubs";
+import { FILES_PAGE, MY_FILES_LOOKUP, MY_FILES_PAGE, NO_VOLUMES, NOW, refusal, stubApi, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 const W = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
 const LANDING = "/w/acme/files/main/raw/landing";
 const FILES_API = `${W}/volumes/vol_landing/files`;
-
-/** The volume is the person's, and nobody else was given anything. */
-const ONLY_ME = { json: { owner: { kind: "person", id: ME.id, name: "Asha Rao" }, items: [], warnings: [] } };
 
 async function open(page: Page, path: string, overrides: Overrides = FILES_PAGE) {
   const url = test.info().project.use.baseURL ?? "http://127.0.0.1:4173";
@@ -59,7 +45,7 @@ test("lists the volumes of every schema, and opens one as a page of its own", as
 test("the person's own files come last as My files, once, and another person's volume keeps its name", async ({
   page,
 }) => {
-  await open(page, "/w/acme/files", { ...MY_FILES_PAGE, [`GET ${W}/grants`]: ONLY_ME });
+  await open(page, "/w/acme/files", MY_FILES_PAGE);
   await expect(places(page).getByRole("listitem")).toHaveText([
     /landing\s*In main\.raw/,
     /invoices\s*In main\.sales/,
@@ -69,16 +55,11 @@ test("the person's own files come last as My files, once, and another person's v
   await places(page).getByRole("link", { name: "My files" }).click();
   await expect(page).toHaveURL(/\/w\/acme\/files\/users\/asha\/files$/);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("My files");
-  await expect(page.getByText("Only you can see these files")).toBeVisible();
+  // An owner of what is above the volume can read it too, and the list of grants does not name them.
+  await expect(page.getByRole("main").getByText("Your own volume", { exact: true })).toBeVisible();
+  await expect(page.getByText(/only you/i)).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "No files here" })).toBeVisible();
   await expect(tree(page).getByRole("link", { name: "My files" })).toHaveAttribute("aria-current", "page");
-});
-
-test("My files that others may see too do not say that only the person can", async ({ page }) => {
-  await open(page, "/w/acme/files/users/asha/files", { ...MY_FILES_PAGE, [`GET ${W}/grants`]: { json: GRANTS } });
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("My files");
-  await expect(page.getByRole("heading", { name: "No files here" })).toBeVisible();
-  await expect(page.getByText("Only you can see these files")).toHaveCount(0);
 });
 
 test("the short address of the person's own files opens them, and leads on to the Catalog", async ({ page }) => {

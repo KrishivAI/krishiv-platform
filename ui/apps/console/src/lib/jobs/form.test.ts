@@ -7,6 +7,7 @@ import {
   definitionOf,
   emptyJobForm,
   emptyTask,
+  emptyTrigger,
   problemsUnder,
   removeTask,
   serverProblems,
@@ -333,6 +334,27 @@ describe("a condition task and a task on its branch", () => {
     expect(definitionOf(v).tasks[2]?.when).toEqual({ gate: true });
     v.tasks[2]!.after = [];
     expect(definitionOf(v).tasks[2]).not.toHaveProperty("when");
+  });
+});
+
+describe("triggers that are no schedule", () => {
+  // The API's schema names only `cron`; the server has these too.
+  const events = [
+    { kind: "file_arrived", path: "/Volumes/main/sales/in", glob: "*.csv", min_interval_seconds: 60 },
+    { kind: "job_finished", job: "job_nightly", states: ["succeeded"] },
+  ] as unknown as NonNullable<Job["definition"]["triggers"]>;
+
+  it.each(events)("$kind is kept as saved, also when something else changes", (event) => {
+    const job: Job = { ...JOB, definition: { ...JOB.definition, triggers: [event] } };
+    const v = jobForm(job);
+    expect(check(v)).toEqual({});
+    expect(patchOf(v, job)).toEqual({});
+    v.timeoutMin = "5";
+    v.triggers.push(emptyTrigger("UTC"));
+    expect(patchOf(v, job).definition?.triggers).toEqual([
+      event,
+      { kind: "cron", expression: "0 2 * * *", time_zone: "UTC", overlap: "skip" },
+    ]);
   });
 });
 

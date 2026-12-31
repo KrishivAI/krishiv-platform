@@ -79,9 +79,21 @@ function queryLine(q: QuerySummary, who: string, locale?: string): string {
   }
 }
 
+/** The longest query text a row shows: two or three lines on a phone. The whole text is one press away. */
+const MOST = 60;
+
+/** The start of a long text, up to a space where one is near, and "…". */
+function startOf(text: string): string {
+  const letters = Array.from(text);
+  if (letters.length <= MOST) return text;
+  const start = letters.slice(0, MOST - 1).join("");
+  const space = start.lastIndexOf(" ");
+  return `${(space > start.length / 2 ? start.slice(0, space) : start).trimEnd()}…`;
+}
+
 export function queryName(q: Pick<QuerySummary, "text" | "text_hidden">): string {
   // A text that begins with a comment is named by it.
-  return q.text_hidden ? m.textHidden() : listText(q.text).replace(/^--\s*/, "") || m.noText();
+  return q.text_hidden ? m.textHidden() : startOf(listText(q.text).replace(/^--\s*/, "")) || m.noText();
 }
 
 export function queryRow(q: QuerySummary, locale?: string): Row {

@@ -23,6 +23,7 @@
     type QuerySummary,
   } from "#lib/queries/model.ts";
   import { startedText } from "#lib/queries/live.ts";
+  import { ranInSearch } from "#lib/queries/record.ts";
   import { firstLine, listText, sourceText, zoneText } from "#lib/queries/words.ts";
   import { NewRows } from "#lib/queries/waiting.svelte.ts";
   import Empty from "#lib/states/Empty.svelte";
@@ -170,9 +171,15 @@
 {/snippet}
 
 {#snippet queryCell(q: QuerySummary)}
-  <a class="k-row-link qy-text" href={resolve("/(app)/w/[ws]/queries/[id]", { ws, id: q.id })}>
+  <!-- eslint-disable svelte/no-navigation-without-resolve -- a resolved path with a query string -->
+  <a
+    class="k-row-link qy-text"
+    href={resolve("/(app)/w/[ws]/queries/[id]", { ws, id: q.id }) +
+      ranInSearch({ compute: q.compute_id, session: q.session })}
+  >
     {listText(q.text) || q.id}
   </a>
+  <!-- eslint-enable svelte/no-navigation-without-resolve -->
   {@render tagLine(q.query_tag)}
   {#if q.reported}<span class="k-badge k-badge--nodot">{m.reportedMark()}</span>{/if}
   {#if q.error_class}<code class="qy-error">{q.error_class}</code>{/if}
@@ -227,9 +234,15 @@
           <li class="qy-live-row">
             <span class={badgeClass(view.tone)}>{view.word}</span>
             <div class="qy-live-main">
-              <a class="qy-text" href={resolve("/(app)/w/[ws]/queries/[id]", { ws, id: q.id })}>
+              <!-- eslint-disable svelte/no-navigation-without-resolve -- a resolved path with a query string -->
+              <a
+                class="qy-text"
+                href={resolve("/(app)/w/[ws]/queries/[id]", { ws, id: q.id }) +
+                  ranInSearch({ compute: q.compute_id, session: q.session })}
+              >
                 {listText(q.text) || q.id}
               </a>
+              <!-- eslint-enable svelte/no-navigation-without-resolve -->
               <span class="qy-meta">{metaLine(q)}</span>
               {@render tagLine(q.query_tag)}
               {#if q.reported}<span class="k-badge k-badge--nodot">{m.reportedMark()}</span>{/if}

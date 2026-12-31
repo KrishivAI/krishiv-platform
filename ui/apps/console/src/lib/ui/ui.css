@@ -2256,12 +2256,6 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   text-decoration: none;
   overflow-wrap: anywhere;
 }
-.k-item--cut .name {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .k-item button.name {
   justify-self: start;
   padding: 0;
