@@ -34,11 +34,10 @@ that may use the workspace:
 ```bash
 curl --fail -H "Authorization: Bearer $KRISHIV_TOKEN" \
   -o krishiv-roots.pem "https://<your platform>/api/v1/w/<ws>/trust-roots.pem"
-export SSL_CERT_FILE="$PWD/krishiv-roots.pem"
 ```
 
-On Linux, `SSL_CERT_FILE` replaces the system's roots for that process, so set it for dbt only. For an `admin` root,
-use the certificate that the server's administrator gives you.
+dbt reads the file from `SSL_CERT_FILE` ([Test the connection](#test-the-connection)). For an `admin` root, use the
+certificate that the server's administrator gives you.
 
 ## Get a token
 
@@ -75,7 +74,16 @@ shop:
 
 The token stays in the environment variable. dbt hides variables that start with `DBT_ENV_SECRET` in its logs.
 
-Run `dbt debug` to test the connection.
+## Test the connection
+
+With a `public` root, run `dbt debug`. With a `platform` or `admin` root, name the file for that command:
+
+```bash
+SSL_CERT_FILE="$PWD/krishiv-roots.pem" dbt debug
+```
+
+On Linux, `SSL_CERT_FILE` replaces the system's roots for the whole process. Set it on each dbt command and do not export
+it: `curl` reads it too, and the token request can then fail.
 
 ## What does not work yet
 
