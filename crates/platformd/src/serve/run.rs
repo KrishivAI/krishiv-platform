@@ -14,7 +14,7 @@ use krishiv_platform_catalog::trash::{HARD_KINDS, ROWS_ONLY_KINDS};
 use krishiv_platform_computes::statement_api::{BudgetStops, EngineReattach};
 use krishiv_platform_computes::statements::statements_work;
 use krishiv_platform_computes::{router_stream::ChangesRemoval, wake_route};
-use krishiv_platform_cost::watch::{BudgetWatch, Sizes};
+use krishiv_platform_cost::watch::BudgetWatch;
 use krishiv_platform_identity::agent_sweep::{Held, removal_work};
 use krishiv_platform_identity::authority::StatementsCertificate;
 use krishiv_platform_records::alert_eval::AlertChecks;
@@ -34,7 +34,7 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 use super::reports::{log_alert_failure, log_diagnoses_failure, memory_of_size};
-use super::sizes::{size_cores, size_rates};
+use super::sizes::{cost_sizes, size_cores};
 use super::{ServeError, Started, log};
 use crate::compute_loop::{self, SignerReaders};
 use crate::log_text::log_error;
@@ -144,10 +144,7 @@ impl Started {
             Arc::new(AuditDigests::new(self.store.clone())) as _,
             Arc::new(BudgetWatch::new(
                 self.store.clone(),
-                Sizes {
-                    cores: size_cores(&self.sizes),
-                    rates: size_rates(&self.sizes),
-                },
+                cost_sizes(&self.sizes),
             )) as _,
         ])
         .chain(krishiv_platform_notebooks::housekeeping::notebook_work(
