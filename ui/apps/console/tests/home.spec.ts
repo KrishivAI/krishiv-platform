@@ -236,7 +236,8 @@ test("a person who cannot be read is an error, not an empty Home", async ({ page
     [at("jobs/fires")]: EMPTY,
   });
   await page.goto("/w/acme");
-  await expect(page.getByRole("main").getByRole("alert")).toBeVisible();
+  // The read is repeated twice first, after 1 s and 2 s.
+  await expect(page.getByRole("main").getByRole("alert")).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText("Nothing needs you, and nothing is running.")).toHaveCount(0);
 });
 

@@ -22,7 +22,7 @@ for (const { name, path, menu, last, overrides } of [
   { name: "admin-area-home", path: "/w/acme", menu: "Workspace", last: "Settings", overrides: ADMIN },
   { name: "admin-area-access", path: "/w/acme/access", menu: "Settings", last: "Feature flags", overrides: ADMIN },
   { name: "admin-area-people", path: "/org/people", menu: "Settings", last: "Feature flags", overrides: ADMIN },
-  { name: "admin-area-member", path: "/w/acme", menu: "Workspace", last: /^Activity/, overrides: MEMBER },
+  { name: "admin-area-member", path: "/w/acme", menu: "Workspace", last: "Activity", overrides: MEMBER },
 ])
   for (const theme of ["light", "dark"] as const)
     for (const width of [360, 1440])
