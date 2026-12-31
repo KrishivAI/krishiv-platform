@@ -398,23 +398,24 @@ async fn a_copy_waits_until_another_has_claimed() -> TestResult {
     m.send().await;
     m.ws.evaluate(id, rows(Some(30))).await;
     m.out.taken();
-    // Another copy claims the closing and has not committed yet, while the alert triggers again.
+    m.ws.evaluate(id, rows(Some(3))).await;
+    // Another copy is about to claim: it holds the lock and no row.
     let mut tx = m.ws.tx().await;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('alert_mails:' || $1::text, 0))")
         .bind(m.ws.at.1)
         .execute(&mut *tx)
         .await?;
-    sqlx::query(
-        "UPDATE alert_mails SET attempts = 1, lease = gen_random_uuid(), next_at = now() + interval '1 minute' \
-         WHERE state = 'pending'",
-    )
-    .execute(&mut *tx)
-    .await?;
-    m.ws.evaluate(id, rows(Some(3))).await;
     let other = m.mails.clone();
     let pass = tokio::spawn(async move { other.pass().await });
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(!pass.is_finished());
+    // It claimed the closing. The copy that waited sees that, and does not send the newer opening beside it.
+    m.ws.sql(
+        "UPDATE alert_mails SET attempts = 1, lease = gen_random_uuid(), next_at = now() + interval '1 minute' \
+         WHERE alert_id = $1 AND state = 'pending' AND change = 'resolved'",
+        id,
+    )
+    .await;
     tx.commit().await?;
     assert!(!pass.await?);
     assert!(m.out.taken().is_empty());
