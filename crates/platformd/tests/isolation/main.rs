@@ -808,6 +808,7 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
             cores: [("small".to_owned(), 4)].into(),
             // One unit an hour: a side's cost is the hours it is seeded with.
             rates: [("small".to_owned(), 1)].into(),
+            steps: Vec::new(),
         },
     );
     let router = krishiv_platform_cost::mount(router, &budgets)?;
@@ -1168,7 +1169,7 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
         }
     }
     assert_eq!(tested, 26, "the workspace GETs served");
-    assert_eq!(figures, 4, "the workspace GETs of figures served");
+    assert_eq!(figures, 5, "the workspace GETs of figures served");
     // The other side's workspace as the object of the caller's own workspace's grants is an absent object.
     let absent_object = format!("?object=workspace/{absent}");
     for (me, other) in w.pairs() {
