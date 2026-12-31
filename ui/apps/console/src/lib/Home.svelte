@@ -15,12 +15,13 @@
   import "#lib/dashboards/dashboards.css";
   import type { Panel } from "#lib/dashboards/document.ts";
   import { runQuery } from "#lib/dashboards/queries.ts";
-  import { durationText } from "#lib/format.ts";
   import {
     agoText,
     attentionRows,
     boardTexts,
     continueRows,
+    failedRunsQuery,
+    forText,
     holdsQuery,
     homeBoardsQuery,
     homeQuery,
@@ -77,14 +78,13 @@
       opens("queries") && me.data?.id !== undefined,
     ),
   );
-  const running = createQuery(() => homeRunsQuery(ws, "running", opens("jobs")));
+  const running = createQuery(() => homeRunsQuery(ws, opens("jobs")));
+  const failed = createQuery(() => failedRunsQuery(ws, opens("jobs")));
   const requests = createInfiniteQuery(() => ({ ...requestsQuery(ws), enabled: ACCESS_REQUESTS_SERVED }));
   const fires = createQuery(() => ({ ...jobFiresQuery(ws), enabled: opens("jobs") }));
   const holds = createQuery(() => ({ ...holdsQuery(ws), enabled: opens("catalog") }));
 
   // The names only: a list that cannot be read leaves the rows without them.
-  const failedItems = $derived(home.data?.failed_runs ?? []);
-  const failedRuns = createQuery(() => homeRunsQuery(ws, "failed", opens("jobs") && failedItems.length > 0));
   const hasQuery = $derived(home.data?.recent.some((r) => r.kind === "query") ?? false);
   const queries = createQuery(() => ownQueriesQuery(ws, me.data?.id, hasQuery || opens("queries")));
 
@@ -114,7 +114,11 @@
   const toDecide = $derived(me.data ? requestRows(waiting(asked, me.data.id)) : []);
   const own = $derived(asked.filter((r) => r.state === "open" && r.requester.id === me.data?.id));
   const attention = $derived([
-    ...attentionRows(alerts.data?.pages.flatMap((p) => p.items) ?? [], failedItems, failedRuns.data ?? [], locale()),
+    ...attentionRows(
+      alerts.data?.pages.flatMap((p) => p.items) ?? [],
+      (failed.data ?? []).slice(0, ROWS_SHOWN),
+      locale(),
+    ),
     ...toDecide.slice(0, ROWS_SHOWN),
   ]);
   const now = $derived(runningRows(live.data ?? [], running.data ?? []).slice(0, ROWS_SHOWN));
@@ -143,10 +147,10 @@
 
   // One message for the page: a part that could not be read must not look as if it had nothing. The charts, the next
   // runs and the requests are extras: their own pages say what is wrong with them.
-  const unread = $derived([home, me, alerts, live, running, holds].filter((q) => q.isError));
+  const unread = $derived([home, me, alerts, live, running, failed, holds].filter((q) => q.isError));
   // Nothing is said to be missing before every list that is read has answered; one that is not read stays idle.
   const reading = $derived(
-    [home, caps, me, alerts, live, running, holds, requests, fires, boards, queries].some((q) => q.isLoading) ||
+    [home, caps, me, alerts, live, running, failed, holds, requests, fires, boards, queries].some((q) => q.isLoading) ||
       (alerts.hasNextPage && !alerts.isError),
   );
 
@@ -239,6 +243,9 @@
             </ListRow>
           {/each}
         </ul>
+        {#if failed.data && failed.data.length > ROWS_SHOWN}
+          <p class="more"><a href={page("/jobs?failing=1")}>{m.homeAllFailed()}</a></p>
+        {/if}
         {#if toDecide.length > ROWS_SHOWN}
           <p class="more"><a href={page("/access?tab=requests")}>{m.homeAllRequests()}</a></p>
         {/if}
@@ -318,7 +325,7 @@
       {:else if part.key === "continue"}
         <section class="part" aria-labelledby="home-continue" {@attach wide(partWidth(i))}>
           <h2 id="home-continue">{m.homeContinue()}</h2>
-          <ul class="k-list" aria-labelledby="home-continue">
+          <ul class="k-list short" aria-labelledby="home-continue">
             {#each recent as row (row.id)}
               <ListRow
                 icon={row.icon}
@@ -345,14 +352,14 @@
       {:else if part.key === "running"}
         <section class="part" aria-labelledby="home-running" {@attach wide(partWidth(i))}>
           <h2 id="home-running">{m.homeRunning()}</h2>
-          <ul class="k-list" aria-labelledby="home-running">
+          <ul class="k-list short" aria-labelledby="home-running">
             {#each now as row (row.id)}
               <ListRow
                 icon={row.icon}
                 name={row.title}
                 href={hrefOf(row.target)}
                 line={row.on ? m.homeStateOn({ state: row.word, compute: row.on }) : row.word}
-                end={row.since ? durationText(Math.max(0, clock - Date.parse(row.since)), locale()) : undefined}
+                end={row.since ? forText(clock - Date.parse(row.since), locale()) : undefined}
               />
             {/each}
           </ul>
@@ -397,6 +404,16 @@
   .after :global(.line) {
     white-space: normal;
     overflow-wrap: anywhere;
+  }
+  /* The words of these buttons end on the list's edge. */
+  .needs :global(.end) {
+    margin-right: -12px;
+  }
+  /* A query's text takes one line. */
+  .short :global(.name) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .grid :global(.db-panel-head h2 a) {
     color: inherit;

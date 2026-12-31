@@ -12,7 +12,7 @@
   "homeOpenNamed": "{action}: {name}",
   "homeRunFailed": "{job} failed",
   "homeRunTimedOut": "{job} timed out",
-  "homeRunFailedUnnamed": "A job run failed",
+  "homeAllFailed": "All failed jobs",
   "homeAsksRead": "{who} asks to read {name}",
   "homeAsksLevel": "{who} asks for “{level}” on {name}",
   "homeAsks": "{who} asks for access to {name}",

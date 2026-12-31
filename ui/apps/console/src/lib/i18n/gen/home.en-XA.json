@@ -12,7 +12,7 @@
   "homeOpenNamed": "[{action}: {name} ·····]",
   "homeRunFailed": "[{job} fáîléd ···]",
   "homeRunTimedOut": "[{job} tîméd öüt ····]",
-  "homeRunFailedUnnamed": "[Å jöb rüñ fáîléd ·····]",
+  "homeAllFailed": "[Åll fáîléd jöbš ····]",
   "homeAsksRead": "[{who} áškš tö réád {name} ········]",
   "homeAsksLevel": "[{who} áškš för “{level}” öñ {name} ············]",
   "homeAsks": "[{who} áškš för áççéšš tö {name} ···········]",

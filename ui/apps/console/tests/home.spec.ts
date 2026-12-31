@@ -6,7 +6,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { LATE_PAGE } from "./alerts-stubs";
 import { SALES_PAGE } from "./dashboards-stubs";
 import { BUSY_HOME, FIRST_DAY, INVITED } from "./home-stubs";
-import { ACCESS_REQUESTS_PAGE, fullRun, HOME, NOW, stubApi, WORKSPACE } from "./stubs";
+import { ACCESS_REQUESTS_PAGE, fullRun, HOME, job, NOW, stubApi, WORKSPACE } from "./stubs";
 
 type Stubs = Awaited<ReturnType<typeof stubApi>>;
 
@@ -97,6 +97,45 @@ test("a normal day has what needs the person, two charts of a dashboard, and wha
   expect(reads.find((u) => u.pathname.endsWith("/queries"))?.searchParams.get("person")).toBe("m-1");
 });
 
+test("the newest failed run of each of the person's own failing jobs needs them", async ({ page }) => {
+  const names = ["a", "b", "c", "d", "e"];
+  const stubs = await stubApi(page, {
+    [at("jobs")]: {
+      json: (params: URLSearchParams) =>
+        params.get("owner") === "me" && params.get("failing") === "true"
+          ? { items: names.map((n) => job(n, ["failed"])) }
+          : { items: [] },
+    },
+    [at("runs")]: {
+      json: (params: URLSearchParams) => {
+        const id = params.get("job");
+        if (!id) return { items: [] };
+        const of = { job_id: id, job_name: id.slice(4) };
+        const hour = names.indexOf(of.job_name) + 10;
+        return {
+          items: [
+            fullRun(3, "running", { ...of, id: `${id}_3`, ended_at: null }),
+            fullRun(2, "timed_out", { ...of, id: `${id}_2`, ended_at: `2026-11-28T${hour}:00:00Z` }),
+            fullRun(1, "failed", { ...of, id: `${id}_1` }),
+          ],
+        };
+      },
+    },
+  });
+  await page.goto("/w/acme");
+  const needs = rows(page, "Needs you");
+  await expect(needs.filter({ hasText: "timed out" })).toHaveCount(4);
+  await expect(needs.first().getByRole("link", { name: "Open: e timed out" })).toHaveAttribute(
+    "href",
+    "/w/acme/jobs/job_e/runs/job_e_2",
+  );
+  await expect(main(page).getByRole("link", { name: "All failed jobs" })).toHaveAttribute(
+    "href",
+    "/w/acme/jobs?failing=1",
+  );
+  await stubs.idle();
+});
+
 test("Home starts no compute for its charts", async ({ page }) => {
   const stubs = await stubApi(page, {
     ...BUSY_HOME,
@@ -145,6 +184,7 @@ test("nothing to show leaves one line", async ({ page }) => {
   await stubApi(page, {
     [at("home")]: { json: QUIET },
     [at("queries")]: EMPTY,
+    [at("jobs")]: EMPTY,
     [at("jobs/fires")]: EMPTY,
   });
   await page.goto("/w/acme");
@@ -156,6 +196,7 @@ test("the page says nothing runs only after every list has answered", async ({ p
   await stubApi(page, {
     [at("home")]: { json: QUIET },
     [at("queries")]: EMPTY,
+    [at("jobs")]: EMPTY,
     [at("jobs/fires")]: EMPTY,
   });
   let answer = () => {};
@@ -191,6 +232,7 @@ test("a person who cannot be read is an error, not an empty Home", async ({ page
     "GET /api/v1/me": FAILS,
     [at("home")]: { json: QUIET },
     [at("queries")]: EMPTY,
+    [at("jobs")]: EMPTY,
     [at("jobs/fires")]: EMPTY,
   });
   await page.goto("/w/acme");

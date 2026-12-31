@@ -8,6 +8,7 @@ import {
   attentionRows,
   chartsOf,
   continueRows,
+  forText,
   nextFires,
   partWidths,
   recentRow,
@@ -53,6 +54,10 @@ describe("recentRow", () => {
     const { title } = recentRow(item(), [{ ...record, statement_text: `SELECT ${"a".repeat(500)}` }]);
     expect([title.length, title.at(-1)]).toEqual([120, "…"]);
   });
+  it("has a query without a name in one line", () => {
+    const { title } = recentRow(item(), [{ ...record, statement_text: "SELECT a,\n       b\nFROM t" }]);
+    expect(title).toBe("SELECT a, b FROM t");
+  });
   it("has the kind as its name and no page when the list does not know it", () => {
     expect(recentRow(item({ id: "stmt_2" }), [record])).toEqual({
       id: "stmt_2",
@@ -76,12 +81,13 @@ describe("attentionRows", () => {
         alert("off", "triggered", false, AT),
         alert("new", "triggered", true, AT),
       ],
-      [item({ kind: "run", id: "run_1", state: "failed" }), item({ kind: "run", id: "run_9", state: "failed" })],
-      [run],
+      [
+        { ...run, state: "failed", ended_at: AT },
+        { ...run, id: "run_9", state: "timed_out", ended_at: AT },
+      ],
     );
-    expect(rows.map((r) => r.what)).toEqual(["Alert: new", "Alert: old", "daily failed", "A job run failed"]);
-    expect(rows[2]).toMatchObject({ why: "", target: { kind: "run", job: "job_1", run: "run_1" } });
-    expect(rows[3]?.target).toBeUndefined();
+    expect(rows.map((r) => r.what)).toEqual(["Alert: new", "Alert: old", "daily failed", "daily timed out"]);
+    expect(rows[2]).toMatchObject({ why: "", at: AT, target: { kind: "run", job: "job_1", run: "run_1" } });
   });
 });
 
@@ -113,6 +119,21 @@ describe("agoText", () => {
     // A server clock a little ahead.
     expect(ago(-5000)).toBe("now");
     expect(agoText("soon", now, "en")).toBe("");
+  });
+});
+
+describe("forText", () => {
+  it("counts whole units, hours from the second", () => {
+    const of = (ms: number) => forText(ms, "en");
+    expect([-5000, 59_999, 60_000, 480_000, 7_199_999, 7_200_000, 172_800_000].map(of)).toEqual([
+      "0 sec",
+      "59 sec",
+      "1 min",
+      "8 min",
+      "119 min",
+      "2 hr",
+      "2 days",
+    ]);
   });
 });
 
@@ -199,6 +220,7 @@ describe("soonText", () => {
   it("names the day in the person's own time zone", () => {
     expect(soonText("2026-11-28T18:00:00Z", now, "en-GB", "UTC")).toBe("today, 18:00");
     expect(soonText("2026-11-29T02:00:00Z", now, "en-GB", "UTC")).toBe("tomorrow, 02:00");
+    expect(soonText("2026-11-28T18:00:00Z", now, "en-US", "UTC")).toBe("today, 18:00");
     expect(soonText("2026-11-28T18:40:00Z", now, "en-GB", "Asia/Kolkata")).toBe("tomorrow, 00:10");
     expect(soonText("2026-12-02T05:40:00Z", now, "en-GB", "UTC")).toMatch(/^Wed.* 2 Dec, 05:40$/);
   });

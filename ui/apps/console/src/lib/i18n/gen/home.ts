@@ -19,7 +19,7 @@ export const homeNothing = (): string => msg("home", "homeNothing", "Nothing nee
 export const homeOpenNamed = (values: { action: string | number; name: string | number }): string => msg("home", "homeOpenNamed", "{action}: {name}", values);
 export const homeRunFailed = (values: { job: string | number }): string => msg("home", "homeRunFailed", "{job} failed", values);
 export const homeRunTimedOut = (values: { job: string | number }): string => msg("home", "homeRunTimedOut", "{job} timed out", values);
-export const homeRunFailedUnnamed = (): string => msg("home", "homeRunFailedUnnamed", "A job run failed");
+export const homeAllFailed = (): string => msg("home", "homeAllFailed", "All failed jobs");
 export const homeAsksRead = (values: { who: string | number; name: string | number }): string => msg("home", "homeAsksRead", "{who} asks to read {name}", values);
 export const homeAsksLevel = (values: { who: string | number; level: string | number; name: string | number }): string => msg("home", "homeAsksLevel", "{who} asks for “{level}” on {name}", values);
 export const homeAsks = (values: { who: string | number; name: string | number }): string => msg("home", "homeAsks", "{who} asks for access to {name}", values);

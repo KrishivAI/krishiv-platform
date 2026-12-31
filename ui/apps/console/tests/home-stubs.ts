@@ -57,7 +57,12 @@ const QUERIES = [
 ];
 
 const RUNS = [
-  fullRun(300, "running", { job_name: "orders_rollup", started_at: "2026-11-28T17:33:00Z", ended_at: null }),
+  fullRun(300, "running", {
+    job_id: "job_orders_rollup",
+    job_name: "orders_rollup",
+    started_at: "2026-11-28T17:33:00Z",
+    ended_at: null,
+  }),
   ...JOB_RUNS.items,
 ];
 
@@ -74,12 +79,15 @@ export const BUSY_HOME: Overrides = {
         { kind: "query", id: "stmt_h4", state: "succeeded", at: "2026-11-28T14:05:00Z" },
         { kind: "query", id: "stmt_gone", state: "succeeded", at: "2026-11-27T10:00:00Z" },
       ],
-      failed_runs: [{ kind: "run", id: "run_212", state: "failed", at: "2026-11-28T16:00:00Z" }],
     },
   },
   [at("queries")]: { json: (params: URLSearchParams) => queryList(params, QUERIES) },
   [at("runs")]: {
-    json: (params: URLSearchParams) => ({ items: RUNS.filter((r) => r.state === params.get("state")) }),
+    json: (params: URLSearchParams) => ({
+      items: RUNS.filter(
+        (r) => r.state === (params.get("state") ?? r.state) && r.job_id === (params.get("job") ?? r.job_id),
+      ),
+    }),
   },
   [at("alerts")]: { json: { items: ALERTS } },
   [at("me/capabilities")]: { json: { ...CAPABILITIES, pages: [...CAPABILITIES.pages, "alerts", "dashboards"] } },
@@ -88,6 +96,7 @@ export const BUSY_HOME: Overrides = {
 const QUIET: Overrides = {
   [at("home")]: { json: { ...HOME, recent: [], failed_runs: [] } },
   [at("queries")]: { json: { items: [] } },
+  [at("jobs")]: { json: { items: [] } },
   [at("jobs/fires")]: { json: { items: [] } },
 };
 

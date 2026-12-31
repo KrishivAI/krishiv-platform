@@ -47,16 +47,46 @@ export const ownQueriesQuery = (ws: string, me: string | undefined, enabled: boo
   staleTime: 0,
 });
 
-/** The workspace's newest runs in one state. */
-export const homeRunsQuery = (ws: string, state: "running" | "failed", enabled: boolean) => ({
-  // Under `run`, so a `run.state` event refreshes them.
-  queryKey: ["w", ws, "run", "list", "home", state],
+// Both under `run`, so a `run.state` event refreshes them.
+/** The workspace's newest runs that run. */
+export const homeRunsQuery = (ws: string, enabled: boolean) => ({
+  queryKey: ["w", ws, "run", "list", "home", "running"],
   queryFn: async (): Promise<Run[]> =>
-    body(await api.GET("/api/v1/w/{ws}/runs", { params: { path: { ws }, query: { state, page_size: 50 } } })).items,
+    body(await api.GET("/api/v1/w/{ws}/runs", { params: { path: { ws }, query: { state: "running", page_size: 50 } } }))
+      .items,
   enabled,
   staleTime: 0,
-  refetchInterval: state === "running" ? RUNS_POLL_MS : (false as const),
+  refetchInterval: RUNS_POLL_MS,
 });
+
+const FAILED = new Set(["failed", "timed_out"]);
+
+/**
+ * The caller's jobs whose last run failed, each as that run, newest first. Home's own `failed_runs` is always empty, and
+ * the run list has no filter for the caller's jobs, so each job is asked for its run.
+ */
+export const failedRunsQuery = (ws: string, enabled: boolean) => ({
+  queryKey: ["w", ws, "run", "list", "home", "failed"],
+  queryFn: async (): Promise<Run[]> => {
+    const path = { ws };
+    const mine = { owner: "me", failing: true, page_size: 2 * ROWS_SHOWN };
+    const { items } = body(await api.GET("/api/v1/w/{ws}/jobs", { params: { path, query: mine } }));
+    const runs = await Promise.all(
+      items.map(async ({ id }) => {
+        // The newest may still run, or was skipped.
+        const query = { job: id, page_size: 20 };
+        return body(await api.GET("/api/v1/w/{ws}/runs", { params: { path, query } })).items.find((r) =>
+          FAILED.has(r.state),
+        );
+      }),
+    );
+    return runs.filter((r) => r !== undefined).sort((a, b) => Date.parse(endOf(b)) - Date.parse(endOf(a)));
+  },
+  enabled,
+  staleTime: 0,
+  refetchInterval: 60_000,
+});
+const endOf = (run: Run) => run.ended_at ?? run.queued_at;
 
 const STEPS: readonly [Intl.RelativeTimeFormatUnit, number][] = [
   ["day", 86_400_000],
@@ -74,31 +104,35 @@ export function agoText(iso: string, now: number, locale?: string): string {
   return format.format(-Math.floor(past / size) || 0, unit);
 }
 
+/** `8 min`, `3 hr`: how long something runs so far, in whole units; under a minute in seconds. */
+export function forText(ms: number, locale?: string): string {
+  const [unit, size] =
+    STEPS.find(([u, step]) => ms >= (u === "minute" ? step : 2 * step)) ?? (["second", 1000] as const);
+  return new Intl.NumberFormat(locale, { style: "unit", unit, unitDisplay: "short" }).format(
+    Math.max(0, Math.floor(ms / size)),
+  );
+}
+
 export type Target =
   | { kind: "alert"; alert: string }
   | { kind: "run"; job: string; run: string }
   | { kind: "query"; query: string }
   | { kind: "requests" };
 
-/** A row of "Needs you". `target` is absent when the lists do not know the item's page. */
+/** A row of "Needs you". */
 export type AttentionRow = {
   id: string;
   what: string;
   /** Empty when the row's name says it all. */
   why: string;
   at: string;
-  target?: Target;
+  target: Target;
 };
 
 const runTarget = (run: Run): Target => ({ kind: "run", job: run.job_id, run: run.id });
 
-/** The caller's firing alerts, then the failed runs of their jobs, each newest first. */
-export function attentionRows(
-  alerts: readonly AlertObject[],
-  failed: readonly RecentItem[],
-  runs: readonly Run[],
-  locale?: string,
-): AttentionRow[] {
+/** The caller's firing alerts, newest first, then the failed runs of their jobs. */
+export function attentionRows(alerts: readonly AlertObject[], failed: readonly Run[], locale?: string): AttentionRow[] {
   const firing = alerts
     .filter((a) => a.enabled && a.state === "triggered")
     .map((a): AttentionRow => {
@@ -114,17 +148,13 @@ export function attentionRows(
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   return [
     ...firing,
-    ...failed.map((item): AttentionRow => {
-      const run = runs.find((r) => r.id === item.id);
-      const late = item.state === "timed_out";
-      return {
-        id: item.id,
-        what: run ? (late ? m.homeRunTimedOut : m.homeRunFailed)({ job: run.job_name }) : m.homeRunFailedUnnamed(),
-        why: "",
-        at: item.at,
-        ...(run && { target: runTarget(run) }),
-      };
-    }),
+    ...failed.map((run): AttentionRow => ({
+      id: run.id,
+      what: (run.state === "timed_out" ? m.homeRunTimedOut : m.homeRunFailed)({ job: run.job_name }),
+      why: "",
+      at: endOf(run),
+      target: runTarget(run),
+    })),
   ];
 }
 
@@ -160,8 +190,11 @@ const KIND_ICON: Record<RecentItem["kind"], IconName> = { query: "code", noteboo
 /** A row of "Continue". The kind stands in for a name the lists do not know. */
 export type RecentRow = { id: string; title: string; kind: string; icon: IconName; at: string; target?: Target };
 
-/** A query's first line; a leading comment is often its name, so without the dashes. */
-const nameOf = (text?: string | null) => listText(text ?? "").replace(/^--+\s*/, "");
+/** A query in one line. A leading comment is often its name, so that alone, without the dashes. */
+function nameOf(text?: string | null): string {
+  const first = listText(text ?? "");
+  return first.startsWith("--") ? first.replace(/^--+\s*/, "") : listText((text ?? "").replace(/\s+/g, " "));
+}
 
 export function recentRow(item: RecentItem, queries: readonly QueryRecord[]): RecentRow {
   const record = item.kind === "query" ? queries.find((q) => q.statement_id === item.id) : undefined;
@@ -271,7 +304,12 @@ export function soonText(iso: string, now: number, locale?: string, timeZone?: s
     days === 0 || days === 1
       ? new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(days, "day")
       : new Intl.DateTimeFormat(locale, { weekday: "short", day: "numeric", month: "short", timeZone }).format(at);
-  const time = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", timeZone }).format(at);
+  const time = new Intl.DateTimeFormat(locale, {
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    timeZone,
+  }).format(at);
   return m.homeAt({ day, time });
 }
 
