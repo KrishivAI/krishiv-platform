@@ -16,6 +16,7 @@ use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteTable};
 use krishiv_platform_catalog::connections::Connections;
+use krishiv_platform_catalog::connections::rotation::RotatedSecrets;
 use krishiv_platform_catalog::connections::routes::{entries, mount_connections};
 use krishiv_platform_store::owned;
 use krishiv_platform_testkit::TestDb;
@@ -46,6 +47,8 @@ struct World {
     catalog: Uuid,
     schema: Uuid,
     secret: Uuid,
+    /// Without them no new password can be stored.
+    rotated: Option<Arc<dyn RotatedSecrets>>,
 }
 
 /// An answer: its status, its `ETag` and its body.
@@ -134,6 +137,7 @@ async fn world() -> Result<World, Box<dyn Error>> {
         catalog,
         schema,
         secret: Uuid::nil(),
+        rotated: None,
     };
     w.secret = w.new_secret("pg").await?;
     Ok(w)
@@ -163,7 +167,10 @@ impl World {
             }))
             .idempotency(Idempotency::new(store.clone(), Arc::new(SystemClock)));
         let objects = with_connections(with_catalog_objects(GrantRoutes::new(store.clone())));
-        let connections = Connections::new(store, Arc::new(ConnectionGrants));
+        let mut connections = Connections::new(store, Arc::new(ConnectionGrants));
+        if let Some(secrets) = &self.rotated {
+            connections = connections.with_secrets(Arc::clone(secrets));
+        }
         Ok(
             mount_connections(mount_grants(router, &objects)?, &connections)?
                 .finish((), FrameConfig::default())?,

@@ -181,16 +181,19 @@ async fn apply(
     tx: &mut PgConnection,
     statements: impl Fn(&TableRule) -> &'static [&'static str],
 ) -> Result<Vec<Changed>, StoreError> {
-    let work: Vec<(&'static str, &'static [&'static str])> = RULES
+    let work: Vec<(&TableRule, &'static [&'static str])> = RULES
         .iter()
-        .map(|rule| (rule.table, statements(rule)))
+        .map(|rule| (rule, statements(rule)))
         .filter(|(_, statements)| !statements.is_empty())
         .collect();
-    let tables: Vec<&str> = work.iter().map(|(table, _)| *table).collect();
+    let tables: Vec<&str> = work
+        .iter()
+        .flat_map(|(rule, _)| std::iter::once(rule.table).chain(rule.also.iter().copied()))
+        .collect();
     let tables = tables.join(",");
     lift(tx, &tables).await?;
     let mut changed = Vec::with_capacity(work.len());
-    for (table, statements) in work {
+    for (rule, statements) in work {
         let mut rows = 0;
         for statement in statements {
             rows += sqlx::query(*statement)
@@ -198,7 +201,10 @@ async fn apply(
                 .await?
                 .rows_affected();
         }
-        changed.push(Changed { table, rows });
+        changed.push(Changed {
+            table: rule.table,
+            rows,
+        });
     }
     force(tx, &tables).await?;
     Ok(changed)

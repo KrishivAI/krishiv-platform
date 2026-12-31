@@ -80,6 +80,7 @@ pub const REQUEST_NOT_HASHED: &[&str] = &[
     "add_totp_finish",
     "change_my_password",
     "create_secret",
+    "rotate_connection",
     "rotate_secret",
 ];
 

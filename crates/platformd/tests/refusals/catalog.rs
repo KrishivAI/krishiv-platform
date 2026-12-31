@@ -91,6 +91,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("read_result_share", [404, 404, 404, 404]),
     ("rename_object", [404, 404, 404, 412]),
     ("restore_file", [404, 404, 404, 404]),
+    ("rotate_connection", [404, 404, 404, 404]),
     ("search_names", [200, 200, 404, 200]),
     ("set_table_maintenance", [404, 404, 404, 412]),
     ("set_workspace_maintenance", [403, 403, 404, 412]),
@@ -251,6 +252,7 @@ fn body(w: &World, operation: &str) -> Option<Value> {
             "options": {"host": "db.example.com", "database": "shop", "user": "reader"},
             "secret_refs": {"password": "main.sales.pg"},
         }),
+        "rotate_connection" => json!({"value": "walked"}),
         "update_connection" | "update_storage_credential" | "update_external_location" => {
             json!({"name": "renamed"})
         }

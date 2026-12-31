@@ -20,11 +20,15 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::check::Options;
+use super::rotation::{self, Settled, Tried};
 use super::{db_failed, store};
 use crate::context::store::Tenant;
 
 /// The kind of the operation of a test.
 pub const TEST: &str = "connection.test";
+
+/// The kind of the operation of a rotation: a test with a password that is kept only when it passes.
+pub const ROTATE: &str = "connection.rotate";
 
 /// How long a task waits for an instance of the data plane.
 pub const QUEUED: Duration = Duration::from_secs(10);
@@ -45,7 +49,7 @@ pub const BUSY: &str = "KRISHIV_CONNECTION_BUSY";
 pub const LOST: &str = "KRISHIV_CONNECTION_TEST_LOST";
 
 /// The class of a task whose connection was deleted, or whose secret is not the one it was made for any more. An
-/// edit of the connection ends no task: it runs with the options it was asked for.
+/// edit of the connection ends no test, which runs with the options it was asked for; it fails a rotation.
 pub const CHANGED: &str = "KRISHIV_CONNECTION_CHANGED";
 
 /// The class of a task whose secret could not be opened.
@@ -71,6 +75,8 @@ pub(super) struct NewTask<'a> {
     pub(super) slot: &'a str,
     pub(super) secret: Uuid,
     pub(super) secret_version: i64,
+    /// Whether the version waits to become the secret's current one.
+    pub(super) rotates: bool,
     pub(super) by: Uuid,
 }
 
@@ -84,8 +90,8 @@ pub(super) async fn insert(
         serde_json::to_string(task.options).map_err(|e| sqlx::Error::Encode(Box::new(e)))?;
     sqlx::query(
         "INSERT INTO connection_tasks (org_id, workspace_id, id, connection_id, kind, options, slot, secret_id, \
-         secret_version, connection_version, deadline, created_by) \
-         VALUES ($1, $2, $3, $4, 'test', $5::text::jsonb, $6, $7, $8, $9, now() + make_interval(secs => $10), $11)",
+         secret_version, connection_version, deadline, created_by, rotates) \
+         VALUES ($1, $2, $3, $4, 'test', $5::text::jsonb, $6, $7, $8, $9, now() + make_interval(secs => $10), $11, $12)",
     )
     .bind(tenant.org_id)
     .bind(tenant.workspace_id)
@@ -98,6 +104,7 @@ pub(super) async fn insert(
     .bind(task.connection_version)
     .bind(seconds(QUEUED))
     .bind(task.by)
+    .bind(task.rotates)
     .execute(&mut *conn)
     .await?;
     Ok(())
@@ -374,7 +381,8 @@ pub(super) enum End {
     Passed,
     /// Its instance reported a failure.
     Failed(Value),
-    /// Its connection was deleted, or its secret is not the one it was made for any more.
+    /// Its connection was deleted, or its secret is not the one it was made for any more. For a rotation also: its
+    /// connection was changed.
     Changed,
     /// Its secret could not be opened.
     SecretUnavailable,
@@ -393,21 +401,47 @@ impl End {
         }
     }
 
-    fn outcome(&self) -> Outcome {
+    /// The outcome of the operation. `rotation`: what became of the new password, when the task tried one.
+    fn outcome(&self, rotation: Option<Settled>) -> Outcome {
+        let rotates = rotation.is_some();
+        // Changed says it itself: the old password may be gone as well.
+        let kept = match rotation {
+            Some(Settled::Dropped) if *self != Self::Changed => {
+                " The old password is still in use."
+            }
+            Some(Settled::Gone) if *self != Self::Changed => " The new password was not saved.",
+            _ => "",
+        };
+        let again = if rotates {
+            "Start the rotation again."
+        } else {
+            "Test the connection again."
+        };
         let (code, class, message, hint) = match self {
             Self::Passed => return Outcome::Succeeded(None),
             Self::Failed(failure) => {
                 let mut failure = failure.clone();
                 if let Some(failure) = failure.as_object_mut() {
+                    if let Some(message) = failure.get("message").and_then(Value::as_str) {
+                        let message = format!("{message}{kept}");
+                        failure.insert("message".to_owned(), json!(message));
+                    }
                     failure.insert("support_id".to_owned(), json!(new_support_id().to_string()));
                 }
                 return Outcome::Failed(failure);
             }
+            Self::Changed if rotates => (
+                ErrorCode::Conflict,
+                CHANGED,
+                "The connection or its secret was changed or deleted before the rotation ended, so the new password \
+                 was not saved.",
+                "Look at the connection, then start the rotation again.",
+            ),
             Self::Changed => (
                 ErrorCode::Conflict,
                 CHANGED,
                 "The connection was deleted, or its secret changed, before the test ran.",
-                "Test the connection again.",
+                again,
             ),
             Self::SecretUnavailable => (
                 ErrorCode::Unavailable,
@@ -425,58 +459,86 @@ impl End {
                 ErrorCode::NotReady,
                 BUSY,
                 "Another test of this connection ran while this one waited.",
-                "Test the connection again when that one has ended.",
+                if rotates {
+                    again
+                } else {
+                    "Test the connection again when that one has ended."
+                },
             ),
             Self::Lost => (
                 ErrorCode::Unavailable,
                 LOST,
                 "The test did not end in time.",
-                "Test the connection again.",
+                again,
             ),
         };
         Outcome::Failed(json!({
             "code": code,
             "class": class,
-            "message": message,
+            "message": format!("{message}{kept}"),
             "hint": hint,
             "support_id": new_support_id().to_string(),
         }))
     }
 }
 
-/// Ends an open task and its operation, in the caller's transaction.
+/// Ends an open task and its operation, in the caller's transaction. The password that a rotation tried is kept or
+/// deleted in the same transaction, so no reader sees one without the other.
 pub(super) async fn end(
     tx: &mut TenantTx,
     at: Place,
-    how: End,
+    mut how: End,
     progress: Option<&Value>,
 ) -> Result<bool, ApiError> {
     let Place { tenant, id } = at;
     let ended = sqlx::query(
         "UPDATE connection_tasks SET state = $4, ended_at = clock_timestamp() \
-         WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND state IN ('queued', 'claimed')",
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND state IN ('queued', 'claimed') \
+         RETURNING rotates, secret_id, secret_version, connection_id, connection_version",
     )
     .bind(tenant.org_id)
     .bind(tenant.workspace_id)
     .bind(id)
     .bind(how.state())
-    .execute(&mut **tx)
+    .fetch_optional(&mut **tx)
     .await
-    .map_err(db_failed)?
-    .rows_affected()
-        == 1;
-    if !ended {
+    .map_err(db_failed)?;
+    let Some(ended) = ended else {
         return Ok(false);
+    };
+    let rotation = match tried(&ended).map_err(db_failed)? {
+        Some(tried) => Some(
+            rotation::settle(tx, tenant, tried, how == End::Passed)
+                .await
+                .map_err(db_failed)?,
+        ),
+        None => None,
+    };
+    if how == End::Passed && rotation.is_some_and(|settled| settled != Settled::Kept) {
+        how = End::Changed;
     }
     let scope = Scope::Workspace(tenant.workspace_id);
     let operation = OperationId::from_uuid(id);
     if progress.is_some() {
         operation::report(tx, scope, operation, progress).await?;
     }
-    let outcome = how.outcome();
+    let outcome = how.outcome(rotation);
     let done = operation::finish(tx, scope, operation, &outcome).await?;
     record_operation_end(tx, scope, &done, &outcome, None).await?;
     Ok(true)
+}
+
+/// The version that a task's row tries, when it is a rotation's.
+fn tried(row: &sqlx::postgres::PgRow) -> Result<Option<Tried>, sqlx::Error> {
+    if !row.try_get::<bool, _>("rotates")? {
+        return Ok(None);
+    }
+    Ok(Some(Tried {
+        secret: row.try_get("secret_id")?,
+        version: row.try_get("secret_version")?,
+        connection: row.try_get("connection_id")?,
+        connection_version: row.try_get("connection_version")?,
+    }))
 }
 
 /// Whether the task is claimed by `instance` still, and if so whether its secret was given out. The row is locked until

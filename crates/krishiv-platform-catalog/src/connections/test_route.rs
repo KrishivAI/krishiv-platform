@@ -99,7 +99,7 @@ fn asked_changes(body: &Bytes) -> Result<TestConnection, ApiError> {
     })
 }
 
-fn too_many(seconds: u32, text: &str) -> ApiError {
+pub(super) fn too_many(seconds: u32, text: &str) -> ApiError {
     ApiError::new(ErrorCode::RateLimited, text).with_retry_after(seconds)
 }
 
@@ -243,6 +243,7 @@ impl Connections {
             slot,
             secret,
             secret_version,
+            rotates: false,
             by: caller.principal_id,
         };
         tasks::insert(tx, tenant, &task).await.map_err(db_failed)?;

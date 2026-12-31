@@ -32,5 +32,5 @@ pub use error::SecretError;
 pub use keys::{ActiveKey, Secrets};
 pub use rewrap::{Batch, RootMoves};
 pub use seal::{Purpose, Sealed};
-pub use store::{Binding, SecretId, insert_secret, rotate_secret};
+pub use store::{Binding, SecretId, insert_secret, insert_waiting_version, rotate_secret};
 pub use value::{MAX_VALUE_LEN, SecretValue};

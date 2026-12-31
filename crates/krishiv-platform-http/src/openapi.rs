@@ -419,7 +419,7 @@ fn operation(entry: &RouteEntry, doc: &Doc, error: &Value, schemas: &mut Schemas
             "schema": {"type": "string", "minLength": 1, "maxLength": 255, "pattern": IDEMPOTENCY_KEY_PATTERN},
         }));
     }
-    if entry.version_field.is_some() && changes_one(entry.method, entry.path) {
+    if entry.version_field.is_some() && changes_one(entry) {
         let without = if entry.version_required {
             "Without it the change is refused (`400`)."
         } else {
@@ -448,6 +448,8 @@ fn operation(entry: &RouteEntry, doc: &Doc, error: &Value, schemas: &mut Schemas
         headers.insert(header_name(REQUEST_ID.as_str()), request_id.clone());
         if let Some(field) = entry.version_field
             && answer.status < 300
+            // The body of a `202` is an operation, not the resource.
+            && answer.status != 202
             && answer.body.is_some()
         {
             headers.insert(
@@ -596,11 +598,11 @@ fn id_pattern(name: &str) -> Option<&'static str> {
 }
 
 /// Whether the route changes an object that is already there, so it can take `If-Match`: a `POST` creates, except
-/// `:restore`, which saves over the object it names.
-fn changes_one(method: Method, path: &str) -> bool {
-    match method {
+/// `:restore`, which saves over the object it names, and one that needs the version.
+fn changes_one(entry: &RouteEntry) -> bool {
+    match entry.method {
         Method::Patch | Method::Put | Method::Delete => true,
-        Method::Post => path.ends_with(":restore"),
+        Method::Post => entry.version_required || entry.path.ends_with(":restore"),
         _ => false,
     }
 }
@@ -773,9 +775,10 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{
-        Method, OPEN_MARK, SchemaFn, Schemas, bytes_content, changes_one, join_answer, mark_open,
-        request_schema, schema,
+        Credential, Method, OPEN_MARK, RouteEntry, SchemaFn, Schemas, bytes_content, changes_one,
+        join_answer, mark_open, request_schema, schema,
     };
+    use crate::route::Audit;
 
     #[test]
     fn two_answers_of_one_status_are_one_with_both_media_types() {
@@ -795,11 +798,17 @@ mod tests {
 
     #[test]
     fn a_restore_takes_if_match_and_a_create_does_not() {
-        assert!(changes_one(Method::Post, "/a/{id}:restore"));
-        assert!(changes_one(Method::Patch, "/a/{id}"));
-        assert!(!changes_one(Method::Post, "/a"));
-        assert!(!changes_one(Method::Post, "/a/{id}:run"));
-        assert!(!changes_one(Method::Get, "/a/{id}"));
+        let entry = |method, path| {
+            RouteEntry::new(method, path, Credential::Public, Audit::ReadNotRecorded)
+        };
+        assert!(changes_one(&entry(Method::Post, "/a/{id}:restore")));
+        assert!(changes_one(&entry(Method::Patch, "/a/{id}")));
+        assert!(!changes_one(&entry(Method::Post, "/a")));
+        assert!(!changes_one(&entry(Method::Post, "/a/{id}:run")));
+        assert!(!changes_one(&entry(Method::Get, "/a/{id}")));
+        // An action that needs the version takes it.
+        let rotate = entry(Method::Post, "/a/{id}:rotate").needs_version();
+        assert!(changes_one(&rotate));
     }
 
     /// A document with each place an enum can sit: an answer, a query parameter, a request body, a component only

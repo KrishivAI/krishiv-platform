@@ -95,8 +95,65 @@ pub async fn insert_secret(
     Ok(true)
 }
 
-/// Replaces a secret's value, and its binding when that differs, and deletes the older versions. `None`: the
-/// organization's key was replaced meanwhile, as for [`insert_secret`]. Otherwise the new version.
+/// Locks a secret and tells the number of its next version: above the current one and above one that waits, so a number
+/// never names two values that are there one after the other.
+async fn next_version(
+    tx: &mut TenantTx,
+    active: &ActiveKey,
+    id: SecretId,
+) -> Result<i64, SecretError> {
+    let current: i64 = sqlx::query_scalar(
+        "SELECT current_version FROM secrets WHERE org_id = $1 AND workspace_id = $2 AND object_id = $3 FOR UPDATE",
+    )
+    .bind(active.organization)
+    .bind(id.workspace)
+    .bind(id.secret)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or(SecretError::NotFound(id.secret))?;
+    // A statement of its own: it sees what the transaction that held the lock before did.
+    let last: Option<i64> = sqlx::query_scalar(
+        "SELECT max(version) FROM secret_versions WHERE org_id = $1 AND workspace_id = $2 AND secret_id = $3",
+    )
+    .bind(active.organization)
+    .bind(id.workspace)
+    .bind(id.secret)
+    .fetch_one(&mut **tx)
+    .await?;
+    last.unwrap_or(current)
+        .max(current)
+        .checked_add(1)
+        .ok_or(SecretError::BadRow("secret version"))
+}
+
+/// Stores a new value beside the current one, as a version that waits: every read by the secret alone still gets the
+/// current value, and only [`Secrets::resolve_version`] gets this one. Whoever stored it later makes it the current
+/// version or deletes it; [`rotate_secret`] deletes it too. The binding must be the secret's own. `None`: the
+/// organization's key was replaced meanwhile, as for [`insert_secret`]. Otherwise the version's number.
+///
+/// # Errors
+/// As [`rotate_secret`].
+pub async fn insert_waiting_version(
+    tx: &mut TenantTx,
+    active: &ActiveKey,
+    id: SecretId,
+    binding: &Binding,
+    value: &SecretValue,
+) -> Result<Option<i64>, SecretError> {
+    let next = next_version(tx, active, id).await?;
+    let row = row_of(active, id, version_of(next)?);
+    let sealed = SealedVersion::new(active, &row, binding, value)?;
+    if !count_in(tx, active, 1, 0).await? {
+        return Ok(None);
+    }
+    sealed
+        .insert(tx, active, &row, next, binding, id.by)
+        .await?;
+    Ok(Some(next))
+}
+
+/// Replaces a secret's value, and its binding when that differs, and deletes every other version, one that waits
+/// included. `None`: the organization's key was replaced meanwhile, as for [`insert_secret`]. Otherwise the new version.
 ///
 /// # Errors
 /// [`SecretError::NotFound`], [`SecretError::EmptyValue`], [`SecretError::TooLarge`], or the database.
@@ -107,18 +164,7 @@ pub async fn rotate_secret(
     binding: &Binding,
     value: &SecretValue,
 ) -> Result<Option<u64>, SecretError> {
-    let current: i64 = sqlx::query_scalar(
-        "SELECT current_version FROM secrets WHERE org_id = $1 AND workspace_id = $2 AND object_id = $3 FOR UPDATE",
-    )
-    .bind(active.organization)
-    .bind(id.workspace)
-    .bind(id.secret)
-    .fetch_optional(&mut **tx)
-    .await?
-    .ok_or(SecretError::NotFound(id.secret))?;
-    let next = current
-        .checked_add(1)
-        .ok_or(SecretError::BadRow("secret version"))?;
+    let next = next_version(tx, active, id).await?;
     let row = row_of(active, id, version_of(next)?);
     let sealed = SealedVersion::new(active, &row, binding, value)?;
     // The key's row before any version's row: a rewrap takes them in this order.
@@ -227,8 +273,9 @@ impl<R: RootKey> Secrets<R> {
             .await
     }
 
-    /// One version of a secret, for work that was asked for while it was the current one. A new value removes the
-    /// versions before it, so such work never gets another value than the one it was allowed for.
+    /// One version of a secret, for work that was asked for while it was the current one, or that tries one that waits
+    /// ([`insert_waiting_version`]). A new value removes the other versions, so such work never gets another value than
+    /// the one it was allowed for.
     ///
     /// # Errors
     /// [`SecretError::NotFound`] when the secret or this version of it is gone; the others as

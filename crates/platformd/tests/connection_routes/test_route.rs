@@ -25,6 +25,9 @@ use platformd::root_key::{RootKeyFiles, RootKeys};
 use tracing::field::{Field, Visit};
 use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
 
+#[path = "rotate_route.rs"]
+mod rotate_route;
+
 /// The password. No other secret of these tests has these letters.
 const MARK: &str = "hunter2-do-not-print";
 
@@ -64,7 +67,7 @@ struct Bench {
 }
 
 async fn bench() -> Result<Bench, Box<dyn Error>> {
-    let w = world().await?;
+    let mut w = world().await?;
     let root = tempfile::tempdir()?;
     let current = root.path().join("root");
     create_root_key_file(&current)?;
@@ -77,6 +80,9 @@ async fn bench() -> Result<Bench, Box<dyn Error>> {
         files,
         Arc::new(Metrics::new()),
     ));
+    w.rotated = Some(Arc::new(RootConnectionSecrets::new(Some(Arc::clone(
+        &keys,
+    )))));
     let secrets = RootConnectionSecrets::new(Some(Arc::clone(&keys)));
     let external = External::new(w.db.store.clone(), Arc::new(secrets)).with_wait(Duration::ZERO);
     let mut bench = Bench {
@@ -924,6 +930,13 @@ async fn a_waiting_claim_ends_with_the_server() -> TestResult {
 #[derive(Clone, Default)]
 struct Log(Arc<Mutex<String>>);
 
+impl Log {
+    fn text(&self) -> String {
+        let text = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        text.clone()
+    }
+}
+
 impl Visit for Log {
     fn record_debug(&mut self, field: &Field, value: &dyn Debug) {
         let mut text = self.0.lock().unwrap_or_else(PoisonError::into_inner);
@@ -975,10 +988,15 @@ async fn the_password_is_written_nowhere() -> TestResult {
     b.assert_failed(id, "KRISHIV_CONNECTION_SECRET_UNAVAILABLE")
         .await?;
 
-    let logged = log.0.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    let logged = log.text();
     assert!(logged.contains("KRISHIV_SECRET_UNREADABLE"), "caught");
-    let bytes = format!("{:?}", MARK.as_bytes());
-    assert!(!logged.contains(MARK), "{logged}");
+    assert_not_written(&b, &logged, MARK).await
+}
+
+/// `password` is in no log line and in no row of any table.
+async fn assert_not_written(b: &Bench, logged: &str, password: &str) -> TestResult {
+    let bytes = format!("{:?}", password.as_bytes());
+    assert!(!logged.contains(password), "{logged}");
     assert!(!logged.contains(bytes.trim_matches(['[', ']'])), "{logged}");
 
     let mut admin = b.w.db.connect_admin().await?;
@@ -988,7 +1006,7 @@ async fn the_password_is_written_nowhere() -> TestResult {
     .fetch_all(&mut admin)
     .await?;
     assert!(tables.iter().any(|t| t == "connection_tasks"));
-    let hex = MARK.bytes().fold(String::new(), |mut text, byte| {
+    let hex = password.bytes().fold(String::new(), |mut text, byte| {
         let _written = write!(text, "{byte:02x}");
         text
     });
@@ -997,7 +1015,7 @@ async fn the_password_is_written_nowhere() -> TestResult {
             "SELECT count(*) FROM {table} t WHERE strpos(t::text, $1) > 0 OR strpos(t::text, $2) > 0"
         );
         let found: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
-            .bind(MARK)
+            .bind(password)
             .bind(&hex)
             .fetch_one(&mut admin)
             .await?;
