@@ -21,10 +21,24 @@ it("drops what was typed when another person is known, not when the same one is"
 
 it("drops what was typed while nobody could be known", () => {
   person.personIs(null);
-  expect(person.heldForSomeone()).toBe(true);
   expect(dropped).toBe(0);
   person.personIs({ id: "ben" });
   expect(dropped).toBe(1);
+});
+
+it("stops work of more than one request when the session is another one", () => {
+  person.personIs({ id: "asha" });
+  const same = person.sameSession();
+  person.personIs({ id: "asha" });
+  same();
+  person.personIs({ id: "ben" });
+  const refused = new Error("taken");
+  expect(() => same(refused)).toThrow(refused);
+  const second = person.sameSession();
+  second();
+  // Signed out: nobody else is known yet.
+  person.sessionEnded();
+  expect(() => second()).toThrow("The session ended.");
 });
 
 it("does not call one that stopped", () => {

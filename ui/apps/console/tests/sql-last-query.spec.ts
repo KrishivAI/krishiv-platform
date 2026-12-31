@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 // The SQL page: the person's own queries of the last week, under History.
 import { expect, test, type Page } from "@playwright/test";
-import { NOW, queryRow, type Overrides } from "./stubs";
+import { ME, NOW, queryRow, type Overrides } from "./stubs";
 import { gate, type Json, WS, open, statement, typeSql } from "./sql-page";
 
 const LAST_TEXT = "SELECT region, count(*) FROM samples.fleet.devices WHERE model = ? GROUP BY region";
@@ -73,6 +73,21 @@ test("a query of History answered after a newer run does not take its place", as
   await page.evaluate(() => new Promise((r) => setTimeout(r, 500)));
   await expect(rows).toHaveCount(4);
   expect(calls.filter((c) => c.path.includes("st-old"))).toEqual([]);
+});
+
+test("History that could not learn who is signed in asks for that again", async ({ page }) => {
+  const over: Overrides = {
+    ...lastList(lastRow()),
+    "GET /api/v1/me": { status: 503, json: { error: { code: "KRISHIV_UNAVAILABLE", message: "x" } } },
+  };
+  await open(page, {}, over);
+  const past = await history(page);
+  await expect(past.getByRole("alert")).toBeVisible({ timeout: 10_000 });
+  over["GET /api/v1/me"] = { json: ME };
+  await past.getByRole("button", { name: "Try again" }).click();
+  await expect(past.getByRole("alert")).toHaveCount(0);
+  if ((await past.count()) === 0) await history(page);
+  await expect(past.getByRole("button", { name: LAST_TEXT })).toBeVisible();
 });
 
 test("History asks the server only for what was typed in an editor", async ({ page }) => {

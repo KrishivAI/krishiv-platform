@@ -5,6 +5,7 @@
 // object's version, so a save after somebody else's is refused (412) and nothing is written over.
 import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
 import type { components, paths } from "#lib/api/schema.gen.ts";
+import { sameSession } from "#lib/person.ts";
 import type { SaveIo, Written } from "./saved.ts";
 
 type SavedQueryObject = components["schemas"]["SavedQueryObject"];
@@ -63,6 +64,7 @@ export async function createSavedQuery(
   like?: Like,
 ): Promise<SavedQueryObject> {
   const document = { version: DOCUMENT_VERSION, ...like, title: title.trim(), sql } as unknown as Sent;
+  const mine = sameSession();
   let taken: unknown;
   const numbered = (n: number) => {
     const write = { name: nameOfTitle(title, n), document };
@@ -86,6 +88,7 @@ export async function createSavedQuery(
       return made;
     } catch (e) {
       if (!(e instanceof ApiError) || e.errorClass !== "KRISHIV_OBJECT_NAME_TAKEN") throw e;
+      mine(e);
       keys.delete(of);
       taken = e;
     }

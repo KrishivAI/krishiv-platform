@@ -26,8 +26,7 @@
     /** What the new query declares besides its text and title. */
     like?: Like;
     onclose: () => void;
-    /** The new query's name. */
-    onsaved: (name: string, title: string) => void | Promise<void>;
+    onsaved: (query: { id: string; name: string }, title: string) => void | Promise<void>;
   } = $props();
 
   const client = useQueryClient();
@@ -43,7 +42,7 @@
     mutationFn: (sent: Sent) => createSavedQuery(sent.ws, sent.name, sent.sql, keys, sent.like),
     onSuccess: (q: Awaited<ReturnType<typeof createSavedQuery>>, sent: Sent) => {
       void client.invalidateQueries({ queryKey: ["w", sent.ws, "saved-query"] });
-      void sent.onsaved(q.name, titleOf(q));
+      void sent.onsaved(q, titleOf(q));
     },
   }));
   const refused = $derived.by(() => {

@@ -33,3 +33,6 @@
 - Fixed: when another person signs in in another tab, or after the console could not learn who is signed in, the open
   page starts afresh with nothing of the last one. A late answer of a save does not put an older text back, and a job
   made for the new query stays with that query when another one takes its place.
+- Fixed: the open queries and the schedules a browser remembers are kept for each person, so the next one to sign in
+  there does not see them. A query that later gets the name of another one takes neither its schedule nor its values, and
+  a whole number that does not fit in 64 bits is asked for again.

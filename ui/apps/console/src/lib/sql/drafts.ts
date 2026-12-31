@@ -3,6 +3,7 @@
 import { nameParts } from "#lib/catalog/objects.ts";
 import { qualified } from "#lib/catalog/names.ts";
 import { onOtherPerson } from "#lib/person.ts";
+import type { Made } from "./scheduled.ts";
 import type { QueryValues } from "./query-values.svelte.ts";
 
 /**
@@ -14,7 +15,10 @@ export const drafts: Record<string, string> = {};
 /** The values of the parameters a text brought into the new query from a saved query. */
 export const draftValues: Record<string, QueryValues> = {};
 
-/** The values given to each saved query's parameters, by workspace and tab, while the console is open. */
+/** The job made of a workspace's new query: it runs that text, so it is kept as long as the text is. */
+export const draftJobs: Record<string, Made> = {};
+
+/** The values given to each saved query's parameters, by the query's id, while the console is open. */
 export const givenValues: Record<string, QueryValues> = {};
 
 const added = new Set<(ws: string) => void>();
@@ -41,9 +45,15 @@ export const draftTurn = (ws: string): number => turns[ws] ?? first;
 
 onOtherPerson(() => {
   first = ++turn;
-  for (const held of [drafts, draftValues, givenValues, started, under, turns])
+  for (const held of [drafts, draftValues, draftJobs, givenValues, started, under, turns])
     for (const key in held) delete held[key];
 });
+
+/** The workspace's new query is a saved one now: the next is another. */
+export function endDraft(ws: string): void {
+  for (const held of [drafts, draftValues, draftJobs, started, under]) delete held[ws];
+  turns[ws] = ++turn;
+}
 
 /**
  * The query a table's Query button opens, from the dotted name in the address (`?from=`). Anyone can write an address,

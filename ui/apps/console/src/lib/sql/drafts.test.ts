@@ -4,9 +4,11 @@ import { expect, it } from "vitest";
 import { personIs } from "#lib/person.ts";
 import {
   addToDraft,
+  draftJobs,
   drafts,
   draftTurn,
   draftValues,
+  endDraft,
   givenValues,
   onDraftAdded,
   startDraft,
@@ -69,23 +71,34 @@ it("says whether another text took the place of the console's own", () => {
   expect(startDraft("eps", "SELECT b", "starter")).toBe(true);
 });
 
+it("starts another new query once this one is saved", () => {
+  const before = draftTurn("theta");
+  addToDraft("theta", "SELECT 1");
+  draftJobs["theta"] = { job: "job_1", expression: "0 6 * * *" };
+  endDraft("theta");
+  expect([drafts["theta"], draftJobs["theta"]]).toEqual([undefined, undefined]);
+  expect(draftTurn("theta")).not.toBe(before);
+});
+
 it("keeps what was typed for the same person, and drops it when another one is known or nobody is", () => {
   const values = {} as (typeof givenValues)[string];
   const type = () => {
     drafts["zeta"] = "SELECT mine";
     draftValues["zeta"] = values;
-    givenValues["zeta\nquery:a"] = values;
+    givenValues["sqry_a"] = values;
+    draftJobs["zeta"] = job;
   };
-  const held = () => [drafts["zeta"], draftValues["zeta"], givenValues["zeta\nquery:a"]];
+  const job = { job: "job_1", expression: "0 6 * * *" };
+  const held = () => [drafts["zeta"], draftValues["zeta"], givenValues["sqry_a"], draftJobs["zeta"]];
   type();
   personIs({ id: "asha" });
   personIs({ id: "asha" });
-  expect(held()).toEqual(["SELECT mine", values, values]);
+  expect(held()).toEqual(["SELECT mine", values, values, job]);
   personIs({ id: "ben" });
-  expect(held()).toEqual([undefined, undefined, undefined]);
+  expect(held()).toEqual([undefined, undefined, undefined, undefined]);
   type();
   personIs(null);
-  expect(held()).toEqual([undefined, undefined, undefined]);
+  expect(held()).toEqual([undefined, undefined, undefined, undefined]);
 });
 
 it("counts the same text with other values as another query", () => {
