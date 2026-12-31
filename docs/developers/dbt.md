@@ -76,7 +76,8 @@ The token stays in the environment variable. dbt hides variables that start with
 
 ## Test the connection
 
-With a `public` root, run `dbt debug`. With a `platform` or `admin` root, name the file for that command:
+With a `public` root, run `dbt debug`. With a `platform` root, name the file for that command; with an `admin` root, name
+the administrator's file instead:
 
 ```bash
 SSL_CERT_FILE="$PWD/krishiv-roots.pem" dbt debug
