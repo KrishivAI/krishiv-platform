@@ -1,21 +1,28 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// The menu of the Admin area. With one workspace there is one area: the workspace's pages and the installation's in one
-// menu, whichever address a page has. With several, each workspace has an area of its own, and the organization's is
-// `/org`. Apart from `menu.ts`, so a workspace page does not load it (U5's 90 KB).
+// The menu of the settings, in the left section of their pages. With one workspace there is one area: the workspace's
+// pages and the installation's in one menu, whichever address a page has. With several, each workspace has an area of
+// its own, and the organization's is `/org`. Apart from `menu.ts`, so a workspace page does not load it (U5's 90 KB).
 import { ORG_MENU, orgLabel, orgMenu } from "./admin.ts";
 import { menuLabel } from "./labels.ts";
+import { general } from "#lib/i18n/gen/admin.ts";
+import { groupOperate, groupPeople, menuSettings } from "#lib/i18n/gen/frame.ts";
 import { consolePath } from "#lib/nav.ts";
-import { ACCESS_REQUESTS_SERVED } from "#lib/requests/served.ts";
 import { type Group, type MenuEntry, shownMenu, workspaceBase } from "./menu.ts";
-
-export { default as AdminHead } from "./AdminHead.svelte";
 
 const ORDER: readonly (readonly [Group, readonly string[]])[] = [
   ["people", ["overview", "access", "people", "teams", "service-principals", "agents", "sign-in"]],
-  ["operate", ["usage", "quotas", "audit", "system"]],
-  ["manage", ["settings", "flags"]],
+  ["operate", ["computes", "usage", "quotas", "audit", "system"]],
+  ["manage", ["settings", "workspaces", "flags"]],
 ];
+
+/** The icons of the workspace's own pages. */
+const ICONS: Readonly<Record<string, MenuEntry["icon"]>> = {
+  access: "users",
+  computes: "cpu",
+  usage: "usage",
+  audit: "audit",
+};
 
 export interface AdminOf {
   readonly ws: string;
@@ -28,7 +35,7 @@ export interface AdminOf {
 }
 
 /**
- * The entries of a workspace's Admin area. A page both sides have (Audit, Settings) is one entry: it opens the
+ * The entries of a workspace's settings. A page both sides have (Audit, Settings) is one entry: it opens the
  * workspace's side where the person may see it, and is current on either.
  */
 export function adminMenu({ ws, ids, org, several }: AdminOf): readonly MenuEntry[] {
@@ -43,7 +50,7 @@ export function adminMenu({ ws, ids, org, several }: AdminOf): readonly MenuEntr
         return [
           {
             id,
-            icon: here.icon ?? "shield",
+            icon: there?.icon ?? ICONS[id] ?? "sliders",
             path: here.path,
             group,
             root: base,
@@ -55,36 +62,39 @@ export function adminMenu({ ws, ids, org, several }: AdminOf): readonly MenuEntr
   );
 }
 
+/** The organization's own pages in the same groups, where it is apart from its workspaces. */
+const orgEntries = (several: boolean | undefined): readonly MenuEntry[] =>
+  ORDER.flatMap(([group, ids]) =>
+    ids.flatMap((id) =>
+      orgMenu(several)
+        .filter((e) => e.id === id)
+        .map((e) => ({ ...e, group, root: "/org" })),
+    ),
+  );
+
 export interface AdminPage extends Omit<AdminOf, "ws"> {
-  /** The workspace whose page is open; `undefined` on an `/org` page. */
+  /** The workspace whose settings these are; `undefined` on an `/org` page of an organization with several. */
   readonly ws: string | undefined;
-  /** The only workspace there is, where there is one. */
-  readonly only: string | undefined;
-  /** The route of the open page, and its address's query. */
-  readonly route: string;
-  readonly search: string;
 }
 
-/**
- * The menu that an Admin page is shown with. `undefined` on a workspace page that keeps the workspace's own menu: the
- * person has no Admin entry, the number of workspaces is not known yet, or the page is the inbox of access requests,
- * which people who manage one object answer too.
- */
-export function adminEntries(at: AdminPage): readonly MenuEntry[] | undefined {
-  const { ws, only, ids, org, several } = at;
-  if (ws === undefined) return only === undefined ? orgMenu(several) : adminMenu({ ws: only, ids, org, several });
-  const inbox =
-    ACCESS_REQUESTS_SERVED &&
-    at.route === "/(app)/w/[ws]/access" &&
-    new URLSearchParams(at.search).get("tab") === "requests";
-  if (inbox || several === undefined || !shownMenu(ids).some((e) => e.id === "admin")) return undefined;
-  return adminMenu({ ws, ids, org, several });
-}
+/** The menu of the settings, on a page of a workspace or of the organization. */
+export const adminEntries = ({ ws, ...at }: AdminPage): readonly MenuEntry[] => {
+  if (ws !== undefined) return adminMenu({ ws, ...at });
+  // Also a person without any workspace, who may open none of the organization's pages.
+  return at.org ? orgEntries(at.several) : [];
+};
 
-/** The name of an entry of `adminMenu`. */
-export const adminLabel = (id: string): string => (ORG_MENU.some((e) => e.id === id) ? orgLabel(id) : menuLabel(id));
+/** The name of an entry of `adminMenu`. "Settings" is the name of them all, so its first page is "General" here. */
+export const adminLabel = (id: string): string => {
+  if (id === "settings") return general();
+  return ORG_MENU.some((e) => e.id === id) ? orgLabel(id) : menuLabel(id);
+};
 
-/** The entry of an Admin menu that an address of the console is under. The organization's own entries name no root. */
+const GROUP: Record<Group, () => string> = { people: groupPeople, operate: groupOperate, manage: menuSettings };
+/** The heading of a group of `adminMenu`. */
+export const groupName = (group: Group | undefined): string | undefined => group && GROUP[group]();
+
+/** The entry of the settings' menu that an address of the console is under. The organization's own entries name no root. */
 export function adminCurrent(entries: readonly MenuEntry[], pathname: string): string | undefined {
   const under = (path: string) => pathname === consolePath(path) || pathname.startsWith(`${consolePath(path)}/`);
   return entries.find((e) => {
