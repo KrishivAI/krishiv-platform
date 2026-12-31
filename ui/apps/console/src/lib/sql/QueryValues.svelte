@@ -23,7 +23,11 @@
     <label for={id}>{p.name}</label>
     {#if p.type === "boolean"}
       <span class="k-select-wrap">
-        <select {...at} class="k-select" bind:value={() => values.text(p) ?? "", (v) => (values.typed[p.name] = v)}>
+        <select
+          {...at}
+          class="k-select"
+          bind:value={() => values.text(p) ?? "", (v) => (values.typed[`:${p.name}`] = v)}
+        >
           {#if values.text(p) === undefined}<option value="">{m.choose()}</option>{/if}
           <option value="true">true</option>
           <option value="false">false</option>
@@ -38,9 +42,9 @@
         autocapitalize="off"
         spellcheck="false"
         bind:value={
-          () => values.typed[p.name] ?? p.default ?? "",
+          () => values.typed[`:${p.name}`] ?? p.default ?? "",
           (v) => {
-            values.typed[p.name] = v;
+            values.typed[`:${p.name}`] = v;
           }
         }
       />

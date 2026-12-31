@@ -47,8 +47,8 @@ export function codeOf(sql: string): string {
 const STARTS = new Set(["", ";", ":", "then", "else", "do", "loop", "repeat", "begin"]);
 /** `END IF` and the like end another block than `BEGIN`. */
 const OTHER_ENDS = new Set(["if", "case", "while", "loop", "repeat", "for"]);
-/** What follows a column that is named `begin`: `CASE WHEN x THEN begin ELSE …`. */
-const AFTER_NAME = /^(?:[^\w:(]|(?:else|when|end|and|or|is|in|like|between)$)/;
+/** After these a value stands, so an `end` there is a name: `CASE WHEN x THEN end END`. */
+const VALUE_NEXT = /^(?:[^\w)\]}]|case|when|then|else|and|or|not|like|between)$/;
 
 /** The statements of a text, without their semicolons. A script (`BEGIN … END`) is one, wherever it stands. */
 export function statementsIn(sql: string): string[] {
@@ -61,6 +61,8 @@ export function statementsIn(sql: string): string[] {
   };
   const words = [...code.matchAll(/\w+|[^\w\s]/g)].map((w) => ({ at: w.index, word: w[0].toLowerCase() }));
   let depth = 0;
+  // The open `CASE … END` of an expression. A `CASE` that starts a statement ends in `END CASE` and is not one.
+  let cases = 0;
   let last = "";
   // `DECLARE … HANDLER FOR … BEGIN`: the block of a handler follows its condition.
   let handler = false;
@@ -69,12 +71,16 @@ export function statementsIn(sql: string): string[] {
     if (word === ";") {
       if (depth === 0) take(at);
       handler = false;
+      cases = 0;
+    } else if (word === "case") {
+      if (cases > 0 || !STARTS.has(last)) cases++;
+    } else if (word === "end" && cases > 0) {
+      if (!VALUE_NEXT.test(last)) cases--;
     } else if (word === "handler" && depth > 0) handler = true;
     else if (word === "begin") {
-      // Outside a script only the start of a statement, after its label if it has one.
+      // Outside a script only the start of a statement, after its label if it has one. In an expression it is a name.
       const starts = depth > 0 ? STARTS.has(last) || handler : /^\s*(?:\w+\s*:\s*)?$/.test(code.slice(from, at));
-      const name = (last === "then" || last === "else") && AFTER_NAME.test(next);
-      if (starts && !name) {
+      if (starts && cases === 0) {
         depth++;
         handler = false;
       }

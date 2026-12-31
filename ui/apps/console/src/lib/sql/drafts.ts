@@ -35,7 +35,8 @@ export function startText(from: string): string | undefined {
   return `SELECT *\nFROM ${qualified(...parts)}\nLIMIT 100`;
 }
 
-/** Starts the workspace's new query with `text`: in place of the console's own text, under what the person typed. */
+/** Starts the workspace's new query with `text`: in place of the console's own text (and the values given for it),
+ * under what the person typed. */
 export function startDraft(ws: string, text: string, starter: string): void {
   const now = drafts[ws];
   if (now?.trim() && now !== starter && now !== started[ws]) {
@@ -44,6 +45,7 @@ export function startDraft(ws: string, text: string, starter: string): void {
   }
   drafts[ws] = text;
   started[ws] = text;
+  delete draftValues[ws];
 }
 
 /** The text of a new query nobody has typed in yet, which is never saved as a file. */

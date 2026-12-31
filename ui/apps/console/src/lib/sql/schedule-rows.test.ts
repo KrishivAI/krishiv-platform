@@ -38,6 +38,10 @@ describe("statementsIn", () => {
     "BEGIN SELECT CASE WHEN a THEN 1 END; WHILE x DO SELECT 1; END WHILE; END",
     "BEGIN DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN SELECT 1; END; SELECT 2; END",
     "BEGIN SELECT begin, end FROM t; SELECT 2; END",
+    "BEGIN SELECT CASE WHEN flag THEN 1 ELSE begin END FROM t; SELECT 2; END",
+    "BEGIN SELECT CASE WHEN a THEN CASE b WHEN 1 THEN begin + 1 END ELSE end END, begin FROM t; SELECT 2; END",
+    "BEGIN CASE WHEN x THEN BEGIN SELECT 1; END; ELSE BEGIN END; END CASE; SELECT 2; END",
+    "BEGIN SELECT case FROM t; IF x THEN BEGIN SELECT 1; END; END IF; END",
     "BEGIN END",
   ])("keeps a script whole after another statement and before one: %s", (script) => {
     expect(statementsIn(`USE main.sales; ${script}; SELECT 9`)).toEqual(["USE main.sales", script, "SELECT 9"]);
