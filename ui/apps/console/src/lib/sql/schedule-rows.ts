@@ -7,10 +7,41 @@
 export const ROWS = ["replace", "add", "check"] as const;
 export type Rows = (typeof ROWS)[number];
 
-/** Comments and quoted text, in one pattern so that a `;` or a quote inside one starts nothing. */
-const NOT_CODE = /--[^\n]*|\/\*[\s\S]*?\*\/|'(?:\\[\s\S]|[^'\\])*'|"(?:\\[\s\S]|[^"\\])*"|`[^`]*`/g;
+/** Comments and quoted text, in one pattern so that a `;` or a quote inside one starts nothing. Of a block comment only
+ * its start: they nest, which no pattern can follow. */
+const NOT_CODE =
+  /--(?:\\\n|[^\r\n])*|\/\*|\b[rR](?:'[^']*'|"[^"]*")|'(?:\\[\s\S]|[^'\\])*'|"(?:\\[\s\S]|[^"\\])*"|`[^`]*`|\$([A-Za-z]*)\$[\s\S]*?\$\1\$/g;
+
+/** Where the block comment starting at `at` ends, as the engine reads it: an inner one nests, a hint (`/*+`) does not. */
+function commentEnd(sql: string, at: number): number {
+  let depth = 1;
+  let i = at + 2;
+  while (depth > 0 && i < sql.length) {
+    if (sql.startsWith("/*", i) && sql[i + 2] !== "+") depth++;
+    else if (sql.startsWith("*/", i)) depth--;
+    else {
+      i++;
+      continue;
+    }
+    i += 2;
+  }
+  return i;
+}
+
 /** The text with everything that is not code blanked out: each place stays where it is. */
-const codeOf = (sql: string) => sql.replace(NOT_CODE, (s) => (/^(--|\/\*)/.test(s) ? " " : "x").padEnd(s.length));
+function codeOf(sql: string): string {
+  let code = "";
+  let next: RegExpExecArray | null;
+  NOT_CODE.lastIndex = 0;
+  while ((next = NOT_CODE.exec(sql))) {
+    const block = next[0] === "/*";
+    const end = block ? commentEnd(sql, next.index) : NOT_CODE.lastIndex;
+    code += sql.slice(code.length, next.index);
+    code += (block || next[0].startsWith("--") ? " " : "x").padEnd(end - next.index);
+    NOT_CODE.lastIndex = end;
+  }
+  return code + sql.slice(code.length);
+}
 
 /** The statements of a text, without their semicolons. A script (`BEGIN … END`) is one. */
 export function statementsIn(sql: string): string[] {
@@ -26,10 +57,28 @@ export function statementsIn(sql: string): string[] {
   return found;
 }
 
-/** Whether a statement gives rows and writes nothing. */
+/** The code outside every parenthesis; one in parentheses is only `()`. */
+function outer(code: string): string {
+  let depth = 0;
+  let out = "";
+  for (const c of code) {
+    if (c === ")") depth = Math.max(0, depth - 1);
+    if (depth === 0) out += c;
+    if (c === "(") depth++;
+  }
+  return out;
+}
+
+/** Whether a statement gives rows and writes nothing. Words such as `delete` are names too: only where a command can
+ * stand are they read as one. */
 export function givesRows(statement: string): boolean {
-  const code = codeOf(statement);
-  return /^[\s(]*(select|with|values|from|table)\b/i.test(code) && !/\b(insert|merge|update|delete)\s/i.test(code);
+  const code = codeOf(statement).replace(/^[\s(]+/, "");
+  if (!/^(select|with|values|from|table)\b/i.test(code)) return false;
+  const top = outer(code);
+  // `FROM t INSERT INTO …`, also after a WITH.
+  if (/^(with|from)\b/i.test(code) && /\binsert\s+(into|overwrite)\b/i.test(top)) return false;
+  // `WITH a AS (…), b AS (…) MERGE INTO …`: the command follows the last of the named queries.
+  return !/^with\b((?!\b(select|values|from|table)\b)[\s\S])*\)\s*(insert|merge|update|delete)\b/i.test(top);
 }
 
 /** The statements a job runs for the text: the last one is written around when it gives rows. `table` is SQL text. */

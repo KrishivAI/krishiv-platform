@@ -5,6 +5,7 @@
 <script lang="ts">
   import { createInfiniteQuery, createQuery } from "@tanstack/svelte-query";
   import { membersQuery } from "#lib/access/members.ts";
+  import { publicId } from "#lib/api/public-id.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
   import * as m from "#lib/i18n/gen/catalog.ts";
   import * as t from "#lib/i18n/gen/tablestats.ts";
@@ -48,6 +49,9 @@
   // A commit has the id of who made it; the name is known for whoever is here now.
   const members = createQuery(() => ({ ...membersQuery(ws), retry: false }));
   const names = $derived(new Map((members.data ?? []).map((x) => [x.id, x.name])));
+  /** The commit names a person or service principal by the stored id, and the platform's own work by its kind. */
+  const who = ({ committed_by: id }: CommitItem) =>
+    id ? (names.get(publicId("usr", id)) ?? names.get(publicId("sp", id)) ?? id) : t.historyPlatform();
 
   const OPERATIONS: Record<string, () => string> = {
     append: m.opAppend,
@@ -109,7 +113,7 @@
         name={nameOf(c)}
         line={m.historyBy({
           when: dateText(c.committed_at),
-          who: members.isLoading ? "…" : (names.get(c.committed_by) ?? c.committed_by),
+          who: members.isLoading ? "…" : who(c),
         })}
         end={i === 0 ? m.historyNow() : c.restore_statement ? restore : undefined}
       />

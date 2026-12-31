@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- "Queries and notebooks", under the tables: the saved queries by title, then the query files and notebooks at the top
-     of My files. Each is a link to its page; the open one is marked. Loaded after the editor. -->
+<!-- "Queries and notebooks", under the tables: the saved queries by title, then the query files (once the server
+     opens them) and notebooks at the top of My files. Each is a link to its page; the open one is marked. Loaded after the editor. -->
 <script lang="ts">
   import { createInfiniteQuery, createQuery } from "@tanstack/svelte-query";
   import { untrack } from "svelte";
@@ -13,6 +13,7 @@
   import Icon from "#lib/ui/Icon.svelte";
   import { encodePath, MY_FILES } from "./saved.ts";
   import { savedQueryPath } from "./saved-query.ts";
+  import { MY_FILES_SERVED } from "./served.ts";
 
   let {
     ws,
@@ -37,20 +38,21 @@
     retry: false,
   }));
 
-  const mine = $derived(levelOf(files.data?.pages ?? [], "").files.filter((f) => /\.(sql|ipynb)$/i.test(f.path)));
+  const OPENS = MY_FILES_SERVED ? /\.(sql|ipynb)$/i : /\.ipynb$/i;
+  const mine = $derived(levelOf(files.data?.pages ?? [], "").files.filter((f) => OPENS.test(f.path)));
   const none = $derived(queries.isSuccess && queries.data.length === 0 && mine.length === 0 && !files.isLoading);
 
   // A new query became a file since the list was read.
   $effect(() => {
     const path = active;
-    if (!path.endsWith(".sql") || path.includes("/")) return;
+    if (!MY_FILES_SERVED || !path.endsWith(".sql") || path.includes("/")) return;
     untrack(() => {
       if (files.isSuccess && !files.hasNextPage && !mine.some((f) => f.path === path)) void files.refetch();
     });
   });
 
   const sql = (path: string) => resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: encodePath(path) });
-  const notebook = (path: string) => resolve("/(app)/w/[ws]/notebooks/[file]", { ws, file: path });
+  const notebook = (id: string) => resolve("/(app)/w/[ws]/notebooks/[file]", { ws, file: id });
 </script>
 
 {#snippet row(href: string, icon: "code" | "file", name: string, open: boolean)}
@@ -90,7 +92,7 @@
     {/each}
     {#each mine as f (f.path)}
       {#if /\.ipynb$/i.test(f.path)}
-        {@render row(notebook(f.path), "file", f.path.replace(/\.ipynb$/i, ""), false)}
+        {@render row(notebook(f.file_id), "file", f.path.replace(/\.ipynb$/i, ""), false)}
       {:else}
         {@render row(sql(f.path), "file", f.path, f.path === active)}
       {/if}

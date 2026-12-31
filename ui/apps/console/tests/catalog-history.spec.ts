@@ -2,9 +2,10 @@
 // Copyright 2026 Krishiv AI
 // A table's History and Health tabs.
 import { expect, test, type Page } from "@playwright/test";
+import { publicId } from "../src/lib/api/public-id.ts";
 import { WS_MEMBERS } from "./stubs";
 import { HEALTH, TABLE_HEALTH, TABLE_HEALTH_API } from "./table-health";
-import { open, at, fromMenu, tab, factOf, ORDER_PAGE, LOOKUP, COMMITS } from "./catalog-page";
+import { open, at, fromMenu, tab, factOf, ORDER_PAGE, LOOKUP, COMMITS, COMMITTER } from "./catalog-page";
 
 const commitsOf = (page: Page) => page.getByRole("list", { name: "History" }).getByRole("listitem");
 
@@ -18,7 +19,9 @@ test.describe("Catalog explorer and object pages", () => {
       ...LOOKUP,
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tables/tbl_order/commits": { json: COMMITS },
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/members": {
-        json: { items: WS_MEMBERS.items.map((x) => (x.name === "Asha Rao" ? { ...x, id: "usr_asha" } : x)) },
+        json: {
+          items: WS_MEMBERS.items.map((x) => (x.name === "Asha Rao" ? { ...x, id: publicId("usr", COMMITTER) } : x)),
+        },
       },
     });
     await tab(page, "History").click();
@@ -31,6 +34,8 @@ test.describe("Catalog explorer and object pages", () => {
     await expect(items.first()).toContainText("Now");
     await expect(items.first().getByRole("button")).toHaveCount(0);
     await expect(items.nth(1)).toContainText("Table changed");
+    // The platform's own work has no person.
+    await expect(items.nth(1)).toContainText(/, by the platform/);
     await items.nth(1).getByRole("button", { name: "Restore…" }).click();
     const dialog = page.getByRole("dialog", { name: "Restore main.sales.order to snapshot 9223372036854774900" });
     await expect(dialog).toContainText("RESTORE TABLE main.sales.order TO VERSION AS OF 9223372036854774900");

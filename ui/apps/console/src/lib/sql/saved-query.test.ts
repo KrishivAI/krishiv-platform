@@ -14,7 +14,7 @@ type Query = Parameters<typeof titleOf>[0];
 const query = (name: string, version: number, document: Record<string, unknown>): Query =>
   ({ id: `id-${name}`, name, version, document }) as unknown as Query;
 const taken = () =>
-  new ApiError(409, { code: "KRISHIV_OBJECT_NAME_TAKEN", class: "conflict", message: "taken" } as never);
+  new ApiError(409, { code: "conflict", class: "KRISHIV_OBJECT_NAME_TAKEN", message: "taken" } as never);
 
 beforeEach(() => vi.resetAllMocks());
 

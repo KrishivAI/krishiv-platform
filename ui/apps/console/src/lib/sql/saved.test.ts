@@ -17,6 +17,14 @@ import {
 
 const changed = { status: 409, code: "KRISHIV_FILE_CHANGED" };
 
+describe("isChanged", () => {
+  it("knows the refusal by its class, as the server sends it, or by its code", () => {
+    expect(isChanged({ status: 409, code: "conflict", errorClass: "KRISHIV_FILE_CHANGED" })).toBe(true);
+    expect(isChanged(changed)).toBe(true);
+    expect(isChanged({ status: 409, code: "conflict", errorClass: "KRISHIV_FILE_BUSY" })).toBe(false);
+  });
+});
+
 describe("file paths", () => {
   it("checks the catalog's rules before a call", () => {
     expect(pathProblem("late devices.sql")).toBeNull();

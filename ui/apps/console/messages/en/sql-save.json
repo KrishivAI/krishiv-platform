@@ -24,6 +24,7 @@
   "inFiles": "Saved in My files",
   "noResult": "No result yet",
   "runsOn": "Runs on",
+  "chooseCompute": "Choose the compute",
   "onCompute": "{result} on {compute}",
   "showRows": "Rows",
   "history": "History",

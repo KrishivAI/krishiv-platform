@@ -2,8 +2,9 @@
 // Copyright 2026 Krishiv AI
 // A table's Data tab.
 import { expect, test, type Page } from "@playwright/test";
-import { COMPUTES, NOW } from "./stubs";
+import { COMPUTES, followLink, NOW } from "./stubs";
 import { open, tab, shownPart, ORDER_PAGE, LOOKUP } from "./catalog-page";
+import { gate } from "./sql-page";
 
 test.describe("Catalog explorer and object pages", () => {
   const RUN = { id: "st-9", state: "running", compute: "default", submitted_at: NOW };
@@ -70,6 +71,52 @@ test.describe("Catalog explorer and object pages", () => {
     await panel.getByRole("button", { name: "Start default and show the rows" }).click();
     await expect(panel.getByRole("table", { name: "Data" })).toBeVisible();
     expect(runs(stubs)).toEqual([ASKED]);
+  });
+
+  test("Data: a compute that stopped since the page read it is not started by opening the tab", async ({ page }) => {
+    const stubs = await open(page, ORDER_PAGE, SAMPLE);
+    // The page knows it as running: then it stops, and the tab opens.
+    await dataTab(page);
+    await expect(shownPart(page).getByRole("table", { name: "Data" })).toBeVisible();
+    expect(runs(stubs)).toHaveLength(1);
+    const stopped = COMPUTES.items.filter((c) => c.name === "default").map((c) => ({ ...c, state: "stopped" }));
+    await page.route(
+      (url) => url.pathname === `${API}/computes`,
+      (route) => route.fulfill({ json: { items: stopped } }),
+    );
+    await followLink(page, "/w/acme/catalog");
+    await followLink(page, ORDER_PAGE);
+    await dataTab(page);
+    await expect(shownPart(page).getByRole("button", { name: "Start default and show the rows" })).toBeVisible();
+    expect(runs(stubs)).toHaveLength(1);
+  });
+
+  test("Data: a tab closed while its run is being sent joins that run when it opens again", async ({ page }) => {
+    const stubs = await open(page, ORDER_PAGE, SAMPLE);
+    const { held, open: answer } = gate();
+    let sent = 0;
+    await page.route(
+      (url) => url.pathname === `${API}/statements`,
+      async (route) => {
+        sent++;
+        await held;
+        return route.fulfill({ json: RUN });
+      },
+    );
+    await dataTab(page);
+    await expect.poll(() => sent).toBe(1);
+    await tab(page, "Columns").click();
+    await dataTab(page);
+    await expect(shownPart(page).getByRole("status")).toBeVisible();
+    await tab(page, "Columns").click();
+    // Its answer comes while the tab is closed: the page keeps it.
+    const answered = page.waitForResponse((r) => r.url().endsWith("/statements"));
+    answer();
+    await answered;
+    await dataTab(page);
+    await expect(shownPart(page).getByRole("table", { name: "Data" })).toBeVisible();
+    await stubs.settled();
+    expect(sent).toBe(1);
   });
 
   test("Data: a failed run shows the engine's sentence, and runs again only when asked", async ({ page }) => {

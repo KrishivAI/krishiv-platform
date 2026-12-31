@@ -49,7 +49,7 @@
 
   let chosen = $state<string>();
   function choose(q: QueryRecord): void {
-    chosen = q.query_id;
+    chosen = q.id;
     text.reset();
     show.reset();
     if (q.statement_id) show.mutate(q);
@@ -75,13 +75,13 @@
     <p class="sqlx-qs-n">{s.historyNone()}</p>
   {/if}
   <ul>
-    {#each recent.data ?? [] as q (q.query_id)}
+    {#each recent.data ?? [] as q (q.id)}
       <li>
         <button type="button" class="sqlx-hist-i" disabled={busy || show.isPending} onclick={() => choose(q)}>
           <code>{listText(q.statement_text ?? "")}</code>
           <span>{when(q)}</span>
         </button>
-        {#if chosen === q.query_id && (!q.statement_id || show.isError)}
+        {#if chosen === q.id && (!q.statement_id || show.isError)}
           <p class="sqlx-qs-n">
             <span role="alert">{gone(q) ? m.lastGone() : m.lastShowFailed()}</span>
             <button type="button" class="k-btn k-btn--sm" onclick={() => text.mutate(q)} disabled={text.isPending}>

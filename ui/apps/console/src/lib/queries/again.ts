@@ -20,8 +20,13 @@ export { encodePath } from "#lib/sql/saved.ts";
  */
 export async function openAgain(ws: string, q: Pick<QuerySummary, "id">): Promise<string> {
   const record = body(await api.GET("/api/v1/w/{ws}/queries/{query_id}", { params: { path: { ws, query_id: q.id } } }));
-  if (!record.statement_text) throw new Error(m.runAgainNoText());
-  const text = `-- ${m.againMasked()}\n${record.statement_text}\n`;
+  return openText(ws, record.statement_text);
+}
+
+/** The same with a record's text that was read already. */
+export async function openText(ws: string, masked: string | null | undefined): Promise<string> {
+  if (!masked) throw new Error(m.runAgainNoText());
+  const text = `-- ${m.againMasked()}\n${masked}\n`;
   try {
     const written = await createFree({ write: (path, t, token) => writeFile(ws, path, t, token) }, untitledName, text);
     return written.path;

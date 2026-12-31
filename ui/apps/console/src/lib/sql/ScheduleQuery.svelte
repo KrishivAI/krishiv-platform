@@ -79,30 +79,37 @@
   const names = createQuery(() => ({ ...searchQuery(ws, typed), enabled: needsTable && typed !== "" }));
   const offered = $derived((names.data?.items ?? []).filter((i) => i.kind === "table").map((i) => i.full_name));
 
+  /** The form as it was when it was sent: the table is looked up first, and the fields may change meanwhile. */
+  function sentNow() {
+    const now = $state.snapshot(values);
+    const name = table.trim();
+    const task = { ...now.tasks[0]!, statements: scheduledStatements(sql, rows, qualified(...nameParts(name))) };
+    return {
+      ws,
+      table: needsTable ? name : undefined,
+      job: { name: now.name.trim(), definition: definitionOf({ ...now, tasks: [task] }) },
+      expression: now.triggers[0]?.expression ?? "",
+      onscheduled,
+    };
+  }
+  type Sent = ReturnType<typeof sentNow>;
   const create = createMutation(() => ({
-    mutationFn: async () => {
-      const name = table.trim();
-      if (needsTable)
-        await client.fetchQuery({ ...lookupQuery(ws, name, "table"), retry: false }).catch((e: unknown) => {
+    mutationFn: async (sent: Sent) => {
+      if (sent.table !== undefined)
+        await client.fetchQuery({ ...lookupQuery(sent.ws, sent.table, "table"), retry: false }).catch((e: unknown) => {
           throw e instanceof ApiError && e.status === 404 ? new NoSuchTable() : e;
         });
-      const task = { ...values.tasks[0]!, statements: scheduledStatements(sql, rows, qualified(...nameParts(name))) };
-      return body(
-        await api.POST("/api/v1/w/{ws}/jobs", {
-          params: { path: { ws } },
-          body: { name: values.name.trim(), definition: definitionOf({ ...values, tasks: [task] }) },
-        }),
-      );
+      return body(await api.POST("/api/v1/w/{ws}/jobs", { params: { path: { ws: sent.ws } }, body: sent.job }));
     },
-    onSuccess: (job: { id: string; name: string }) => {
-      void client.invalidateQueries({ queryKey: jobKeys.jobs(ws) });
-      onscheduled({ id: job.id, name: job.name, expression: values.triggers[0]?.expression ?? "" });
+    onSuccess: (job: { id: string; name: string }, sent: Sent) => {
+      void client.invalidateQueries({ queryKey: jobKeys.jobs(sent.ws) });
+      sent.onscheduled({ id: job.id, name: job.name, expression: sent.expression });
     },
   }));
 
   const error = $derived(create.error instanceof ApiError ? create.error : undefined);
   const server = $derived<Problems>(
-    error?.code === "KRISHIV_JOB_NAME_TAKEN"
+    error?.errorClass === "KRISHIV_JOB_NAME_TAKEN"
       ? { "/name": m.jobNameTaken() }
       : error?.status === 400
         ? serverProblems(error.body?.details)
@@ -130,7 +137,7 @@
 
   function submit() {
     tried = true;
-    if (Object.keys(check(values)).length === 0 && (!needsTable || wholeName(table))) create.mutate();
+    if (Object.keys(check(values)).length === 0 && (!needsTable || wholeName(table))) create.mutate(sentNow());
   }
 </script>
 

@@ -53,7 +53,7 @@ export async function createSavedQuery(ws: string, title: string, sql: string): 
         }),
       );
     } catch (e) {
-      if (!(e instanceof ApiError) || e.code !== "KRISHIV_OBJECT_NAME_TAKEN") throw e;
+      if (!(e instanceof ApiError) || e.errorClass !== "KRISHIV_OBJECT_NAME_TAKEN") throw e;
       taken = e;
     }
   }

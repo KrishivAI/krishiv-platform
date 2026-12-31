@@ -5857,8 +5857,10 @@ export interface components {
       /** @description The Iceberg snapshot id as a decimal string (64-bit ids lose digits as JSON numbers past 2^53). */
       snapshot_id?: string | null;
       committed_at: string;
-      /** @description Principal id (the platform's service principal for maintenance). */
-      committed_by: string;
+      /** @description The stored id of the person or service principal; null for the platform's own work. */
+      committed_by?: string | null;
+      /** @description The platform's own work that made the commit, such as catalog.branch_cleanup; null otherwise. */
+      committed_by_work?: string | null;
       /** @description append, overwrite, delete, replace; null without a snapshot. */
       operation?: string | null;
       /** @description RESTORE TABLE ... TO VERSION AS OF <snapshot_id>; null without a snapshot. */

@@ -6,6 +6,7 @@ import { msg, plural, register } from "../runtime.svelte";
 
 register("tablestats", { "en-XA": () => import("./tablestats.en-XA.json") });
 
+export const historyPlatform = (): string => msg("tablestats", "historyPlatform", "the platform");
 export const tabHealth = (): string => msg("tablestats", "tabHealth", "Health");
 export const title = (): string => msg("tablestats", "title", "Rows over time");
 export const rows = (): string => msg("tablestats", "rows", "Rows");

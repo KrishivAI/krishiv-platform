@@ -3,7 +3,7 @@
 // The SQL page: the person's own queries of the last week, under History.
 import { expect, test, type Page } from "@playwright/test";
 import { queryRow, type Overrides } from "./stubs";
-import { type Json, WS, open } from "./sql-page";
+import { type Json, WS, open, statement, typeSql } from "./sql-page";
 
 const LAST_TEXT = "SELECT region, count(*) FROM samples.fleet.devices WHERE model = ? GROUP BY region";
 
@@ -53,7 +53,9 @@ for (const [status, code] of [
   [410, "KRISHIV_STATEMENT_EXPIRED"],
 ] as const) {
   test(`a query whose result is gone (${status}) says so and offers its text, which does not run`, async ({ page }) => {
-    const calls = await open(page, {}, { ...lastList(lastRow()), [`GET ${WS}/queries/q_last`]: { json: lastRow() } });
+    // The text is the list's own: the bare query id may name another compute's query.
+    const other = lastRow({ statement_text: "SELECT 'another compute'" });
+    const calls = await open(page, {}, { ...lastList(lastRow()), [`GET ${WS}/queries/q_last`]: { json: other } });
     await page.route(
       (url) => url.pathname === `${WS}/statements/st-1`,
       (route) => route.fulfill({ status, json: { error: { code, message: "gone" } } }),
@@ -67,13 +69,49 @@ for (const [status, code] of [
   });
 }
 
-test("text that cannot be read says so, and can be asked for again", async ({ page }) => {
+test("two computes' queries with one query id are two rows, each with its own result", async ({ page }) => {
+  const other = lastRow({
+    id: "cmp-3/s-1/q_last",
+    compute_id: "cmp-3",
+    statement_text: "SELECT 7",
+    statement_id: null,
+  });
+  await open(page, {}, lastList(lastRow({ id: "cmp-2/s-1/q_last" }), other));
+  const past = await history(page);
+  await past.getByRole("button", { name: "SELECT 7" }).click();
+  await expect(past.getByRole("alert")).toHaveCount(1);
+  await expect(past.getByRole("listitem").filter({ hasText: "SELECT 7" }).getByRole("alert")).toBeVisible();
+});
+
+test("History reads its list again when a query is sent and when it ends", async ({ page }) => {
+  let state = "running";
+  await open(page, { state: () => statement(state, { row_count: 3, elapsed_ms: 10 }) }, lastList());
+  let reads = 0;
+  await page.route(
+    (url) => url.pathname === `${WS}/queries`,
+    (route) => {
+      reads++;
+      return route.fulfill({ json: { items: reads < 3 ? [] : [lastRow()], next_page_token: null } });
+    },
+  );
+  const past = await history(page);
+  await expect(past).toContainText("You ran no query in the last week.");
+  expect(reads).toBe(1);
+  await typeSql(page, LAST_TEXT);
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect.poll(() => reads).toBe(2);
+  state = "succeeded";
+  await expect(past.getByRole("button", { name: LAST_TEXT })).toBeVisible();
+  expect(reads).toBe(3);
+});
+
+test("text that cannot be opened says so, and can be asked for again", async ({ page }) => {
   const calls = await open(
     page,
     {},
     {
       ...lastList(lastRow({ statement_id: null })),
-      [`GET ${WS}/queries/q_last`]: { status: 503, json: { error: { code: "KRISHIV_UNAVAILABLE", message: "no" } } },
+      [`POST ${WS}/tickets`]: { status: 503, json: { error: { code: "KRISHIV_UNAVAILABLE", message: "no" } } },
     },
   );
   const past = await history(page);

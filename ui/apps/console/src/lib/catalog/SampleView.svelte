@@ -5,7 +5,7 @@
      The rows are the first result page, at most 100, in a plain grid: no virtual scroll and none of the SQL
      editor's messages (the page's size budget). -->
 <script lang="ts">
-  import { createInfiniteQuery, createQuery } from "@tanstack/svelte-query";
+  import { createInfiniteQuery, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { untrack } from "svelte";
   import { storedChoice } from "#lib/computes/current.svelte.ts";
   import { pickCompute } from "#lib/computes/picker.ts";
@@ -17,7 +17,7 @@
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
-  import { sampleText } from "./sample.ts";
+  import { sampleOnce, sampleText } from "./sample.ts";
 
   let {
     ws,
@@ -36,9 +36,12 @@
   /** What the statement asks for. */
   const LIMIT = 100;
   const text = $derived(sampleText(parts));
+  const client = useQueryClient();
   const usable = createQuery(() => usableComputesQuery(ws));
   const wsDefault = createQuery(() => defaultComputeQuery(ws));
-  const compute = $derived(pickCompute(usable.data?.items ?? [], storedChoice(ws), wsDefault.data));
+  type Usable = NonNullable<typeof usable.data>;
+  const pick = (from: Usable | undefined) => pickCompute(from?.items ?? [], storedChoice(ws), wsDefault.data);
+  const compute = $derived(pick(usable.data));
   const stopped = $derived(compute !== null && compute.state !== "running");
 
   let runError = $state<unknown>();
@@ -48,14 +51,26 @@
   const done = $derived(s?.state === "succeeded");
   const result = createInfiniteQuery(() => resultQuery(ws, runId ?? "", done));
 
-  async function sample(): Promise<void> {
-    if (!compute || starting) return;
+  /**
+   * `unasked`: nobody pressed a button, so a compute that stopped since the list was read is not started. False when it
+   * did stop: the list is new then, and the question shows.
+   */
+  async function sample(unasked = false): Promise<boolean> {
+    if (!compute || starting) return true;
+    const [w, sql, known] = [ws, text, compute];
     starting = true;
     runError = undefined;
     try {
-      runId = (await runStatement(ws, text, compute.name)).id;
+      const id = await sampleOnce(w, sql, async () => {
+        const on = unasked ? pick(await client.fetchQuery({ ...usableComputesQuery(w), staleTime: 0 })) : known;
+        if (!on || (unasked && on.state !== "running")) return undefined;
+        return (await runStatement(w, sql, on.name)).id;
+      });
+      if (id !== undefined) runId = id;
+      return id !== undefined;
     } catch (e) {
       runError = e;
+      return true;
     } finally {
       starting = false;
     }
@@ -71,7 +86,7 @@
   $effect(() => {
     if (asked || runId !== undefined || allowed !== true || !compute || stopped) return;
     asked = true;
-    untrack(() => void sample());
+    void untrack(() => sample(true)).then((sent) => (asked = sent));
   });
 
   const busy = $derived(starting || (runId !== undefined && !isTerminal(s?.state)));
@@ -80,7 +95,7 @@
 </script>
 
 {#snippet again()}
-  <button class="k-btn k-btn--sm k-btn--ghost" type="button" onclick={sample}>{m.sampleAgain()}</button>
+  <button class="k-btn k-btn--sm k-btn--ghost" type="button" onclick={() => sample()}>{m.sampleAgain()}</button>
 {/snippet}
 
 <div class="s-wrap">
@@ -98,7 +113,7 @@
       <button class="k-btn k-btn--sm" type="button" onclick={cancel} disabled={!runId}>{m.sampleCancel()}</button>
     </div>
   {:else if runError}
-    <ErrorState error={runError} onRetry={sample} />
+    <ErrorState error={runError} onRetry={() => void sample()} />
   {:else if run.isError}
     <ErrorState read error={run.error} onRetry={() => run.refetch()} />
   {:else if s?.state === "failed"}
@@ -158,7 +173,9 @@
   {:else if stopped}
     <p class="s-note">{m.sampleStopped({ compute: compute.name })}</p>
     <div>
-      <button class="k-btn" type="button" onclick={sample}>{m.sampleStartRun({ compute: compute.name })}</button>
+      <button class="k-btn" type="button" onclick={() => sample()}>
+        {m.sampleStartRun({ compute: compute.name })}
+      </button>
     </div>
   {/if}
 </div>

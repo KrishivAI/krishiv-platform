@@ -7,3 +7,6 @@
 - Changed: with one compute to use, SQL and notebooks run on it and do not ask which. Its name and state stay visible.
 - Fixed: on a server that does not take files from the editor, the console asks before a refresh or close would lose a
   query's text.
+- Added: on a phone, "Choose the compute" in the menu with three dots shows the choice of compute again after a run.
+- Fixed: a query saved or scheduled goes to the workspace it was written in, with the text shown when it was sent, also
+  when another query or workspace is opened meanwhile.

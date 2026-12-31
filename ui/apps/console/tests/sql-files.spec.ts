@@ -12,7 +12,7 @@ type Json = Record<string, unknown>;
 type Stored = { text: string; token: string };
 type Put = { path: string; text: string; headers: Record<string, string> };
 
-const CHANGED = { error: { code: "KRISHIV_FILE_CHANGED", class: "conflict", message: "Changed since you opened it" } };
+const CHANGED = { error: { code: "conflict", class: "KRISHIV_FILE_CHANGED", message: "Changed since you opened it" } };
 
 /**
  * My files on the data plane, held in `files` (path → text and token). Every ticket asked for lands in `tickets`,
@@ -181,6 +181,25 @@ test("a table's Query opens a new query with the table, past the remembered tab,
   await page.keyboard.insertText("0");
   await expect(page).toHaveURL(/\/w\/acme\/sql\/Untitled\.sql$/, { timeout: 5_000 });
   expect(fs.puts.map((p) => p.text)).toEqual(["SELECT *\nFROM main.sales.`order`\nLIMIT 1000"]);
+});
+
+test("a file saved as a copy leaves the new query's unsaved text alone", async ({ page }) => {
+  const fs = await openEditor(page, "/w/acme/sql", { "late.sql": { text: "SELECT 1", token: "t1" } });
+  fs.fail.add("Untitled.sql");
+  await fs.editor.click();
+  await page.keyboard.insertText("SELECT 'draft'");
+  await expect.poll(() => fs.puts.length, { timeout: 5_000 }).toBeGreaterThan(0);
+  await followLink(page, "/w/acme/sql/late.sql");
+  await expect(fs.editor).toContainText("SELECT 1");
+  fs.refuse.add("late.sql");
+  await fs.editor.click();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.insertText(" + 1");
+  const alert = page.getByRole("alert").filter({ hasText: "Changed since you opened it" });
+  await alert.getByRole("button", { name: "Save mine as a copy" }).click();
+  await expect(page).toHaveURL(/late%20\(copy\)\.sql$/);
+  await followLink(page, "/w/acme/sql");
+  await expect(fs.editor).toContainText("SELECT 'draft'");
 });
 
 test("a file saved by someone else since stops the saving; Save mine as a copy keeps both", async ({ page }) => {

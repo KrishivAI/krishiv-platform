@@ -200,9 +200,14 @@
     path === DRAFT ? m.newQuery() : (titles[path] ?? savedQueryName(path) ?? tabName(path));
   const isSaved = $derived(savedQueryName(file) !== undefined);
 
-  // "Save" and "Schedule": the window that shows, with the text as it was when it opened.
-  let asking = $state<{ what: "save" | "schedule"; sql: string }>();
-  const ask = (what: "save" | "schedule") => (asking = { what, sql: editor?.read().doc ?? "" });
+  // "Save" and "Schedule": the window that shows, with the query and its text as they were when it opened. Its answer
+  // may come after the window was cancelled, or while another query or workspace shows.
+  type Asked = { what: "save" | "schedule"; ws: string; sql: string; from: string; autosave: Autosave | undefined };
+  let asking = $state.raw<Asked>();
+  // Also the one cancelled last: a new query that becomes a file meanwhile goes on under its file's path.
+  let lastAsked: Asked | undefined;
+  const ask = (what: Asked["what"]) =>
+    (asking = lastAsked = { what, ws, sql: editor?.read().doc ?? "", from: file, autosave: save });
   // The jobs made here, by the path of the query they were made from.
   let jobs = $derived(parseJobs(sqlJobs(ws)));
   const made = $derived(jobs[file]);
@@ -211,13 +216,23 @@
     rememberSqlJobs(ws, storeJobs(next));
   }
 
+  /** Changes the jobs of a workspace, whether it still shows or not. */
+  function changeJobs(w: string, change: (held: Jobs) => Jobs): void {
+    if (!gone && w === ws) setJobs(change(jobs));
+    else rememberSqlJobs(w, storeJobs(change(parseJobs(sqlJobs(w)))));
+  }
+
   // The new query (or the "Untitled" file its typing went to) is the saved query from now on; any other file stays open.
-  async function savedAs(name: string, title: string): Promise<void> {
-    const [w, from, a] = [ws, file, save];
+  // Once the window was cancelled, or another query shows, or the text is another one, the query stays as it is: the
+  // saved one is only in the list.
+  async function savedAs(asked: Asked, name: string, title: string): Promise<void> {
+    const { ws: w, from, autosave: a } = asked;
     const path = savedQueryPath(name);
-    titles[path] = title;
-    asking = undefined;
     void client.invalidateQueries({ queryKey: ["w", w, "saved-query"] });
+    const shows = !gone && asking === asked && w === ws && file === from;
+    if (asking === asked) asking = undefined;
+    if (!shows || editor?.read().doc !== asked.sql) return;
+    titles[path] = title;
     setJobs(moveJob(jobs, from, path));
     if (from === DRAFT) {
       a?.dispose();
@@ -228,10 +243,9 @@
     await go(w, path);
     editor?.focus();
   }
-
-  function scheduled(job: { id: string; expression: string }): void {
-    asking = undefined;
-    setJobs(withJob(jobs, file, { job: job.id, expression: job.expression }));
+  function scheduled(asked: Asked, job: { id: string; expression: string }): void {
+    if (asking === asked) asking = undefined;
+    changeJobs(asked.ws, (held) => withJob(held, asked.from, { job: job.id, expression: job.expression }));
   }
 
   let tagOpen = $state(false);
@@ -314,10 +328,15 @@
       },
       onPath: (path) => {
         // The draft is a file now, even when the person has moved on: it must not be saved a second time.
-        delete drafts[w];
-        if (draftSaves[w] === a) delete draftSaves[w];
-        // The job made of it follows, unless another workspace shows: then it was never written down.
-        if (w === ws) setJobs(moveJob(jobs, at, path));
+        // Only the new query's own save ends it: a file saved as a copy leaves the text of the new query alone.
+        if (at === DRAFT) {
+          delete drafts[w];
+          if (draftSaves[w] === a) delete draftSaves[w];
+        }
+        if (lastAsked?.autosave === a) lastAsked.from = path;
+        // The job made of it follows.
+        const was = at;
+        changeJobs(w, (held) => moveJob(held, was, path));
         // Another workspace shows (or none): only its remembered tabs learn the name.
         if (gone || w !== ws) {
           const r = parseTabs(sqlTabs(w));
@@ -610,6 +629,16 @@
   const stmt = createQuery(() => statementQuery(ws, runId));
   const s = $derived(runId !== undefined ? stmt.data : undefined);
   const busy = $derived(submitting || (runId !== undefined && !isTerminal(s?.state)));
+  // The history knows the end of a query too: the server sends no event for it.
+  let told: string | undefined;
+  $effect(() => {
+    if (runId === undefined || told === runId || !isTerminal(s?.state)) return;
+    told = runId;
+    const w = ws;
+    untrack(() => void client.invalidateQueries({ queryKey: keys.queryAll(w) }));
+  });
+  // On a phone the line above the result is the result's: "Choose the compute" brings the choice back to it.
+  let choosing = $state(false);
   // The run was refused because its compute is stopped, and this person's Start lifts that: the panel offers it.
   const runError = $derived(
     callError instanceof ApiError
@@ -780,8 +809,8 @@
 
   async function openText(record: QueryRecord) {
     const w = ws;
-    const { openAgain } = await loadPart(() => import("#lib/queries/again.ts"));
-    const path = await openAgain(w, { id: record.query_id });
+    const { openText } = await loadPart(() => import("#lib/queries/again.ts"));
+    const path = await openText(w, record.statement_text);
     if (!gone && w === ws) await go(w, path);
   }
 
@@ -796,6 +825,7 @@
 
   async function submit(p: Pending, token: number) {
     submitting = true;
+    choosing = false;
     view = "rows";
     reopened = undefined;
     lastVisible = -1;
@@ -813,6 +843,7 @@
       if (token !== runToken) return;
       client.setQueryData(keys.statement(ws, st.id), st);
       runId = st.id;
+      void client.invalidateQueries({ queryKey: keys.queryAll(ws) });
       if (cancelQueued === token) {
         cancelQueued = undefined;
         void cancelRun(st.id);
@@ -954,6 +985,17 @@
           {m.queryTag()}
         </button>
       {/if}
+      {#if !noCompute && !fileBlocked}
+        <button
+          role="menuitem"
+          onclick={() => {
+            close();
+            choosing = true;
+          }}
+        >
+          {q.chooseCompute()}
+        </button>
+      {/if}
       <button
         role="menuitem"
         onclick={() => {
@@ -1083,6 +1125,11 @@
           onSelection={(has) => (hasSelection = has)}
         />
 
+        {#if choosing && phone.current && !noCompute}
+          <div class="sqlx-strip" {@attach (el: HTMLElement) => el.querySelector("button")?.focus()}>
+            {@render runsOn()}
+          </div>
+        {/if}
         <div class="sqlx-res">
           {#if missing}
             {#snippet toNew()}
@@ -1118,8 +1165,8 @@
             </p>
           {:else if !runId && !submitting}
             <div class="sqlx-strip">
-              {#if phone.current && !noCompute}
-                <span>{q.runsOn()}</span><ComputePicker {ws} compact />
+              {#if phone.current && !choosing}
+                {@render runsOn()}
               {:else}
                 <span>{q.noResult()}</span>
               {/if}
@@ -1246,32 +1293,36 @@
 </div>
 
 {#if asking?.what === "save"}
-  {@const { sql } = asking}
+  {@const asked = asking}
   <Lazy load={() => import("#lib/sql/SaveQuery.svelte")}>
     {#snippet children(SaveQuery)}
       <SaveQuery
-        {ws}
-        {sql}
+        ws={asked.ws}
+        sql={asked.sql}
         title={file === DRAFT ? "" : nameOf(file).replace(/\.sql$/i, "")}
         onclose={() => (asking = undefined)}
-        onsaved={(name, title) => void savedAs(name, title)}
+        onsaved={savedAs.bind(undefined, asked)}
       />
     {/snippet}
   </Lazy>
 {:else if asking}
-  {@const { sql } = asking}
+  {@const asked = asking}
   <Lazy load={() => import("#lib/sql/ScheduleQuery.svelte")}>
     {#snippet children(ScheduleQuery)}
       <ScheduleQuery
-        {ws}
-        {sql}
+        ws={asked.ws}
+        sql={asked.sql}
         name={file === DRAFT ? "" : nameOfTitle(nameOf(file).replace(/\.sql$/i, ""))}
         onclose={() => (asking = undefined)}
-        onscheduled={scheduled}
+        onscheduled={scheduled.bind(undefined, asked)}
       />
     {/snippet}
   </Lazy>
 {/if}
+
+{#snippet runsOn()}
+  <span>{q.runsOn()}</span><ComputePicker {ws} compact />
+{/snippet}
 
 {#snippet progress()}
   <div class="sqlx-progress">

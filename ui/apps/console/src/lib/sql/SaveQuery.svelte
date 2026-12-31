@@ -24,7 +24,7 @@
     title: string;
     onclose: () => void;
     /** The new query's name. */
-    onsaved: (name: string, title: string) => void;
+    onsaved: (name: string, title: string) => void | Promise<void>;
   } = $props();
 
   const client = useQueryClient();
@@ -32,11 +32,13 @@
   let typed = $state(title);
   let wrong = $state("");
 
+  /** As it was when it was sent: the answer may come after this window has gone. */
+  type Sent = { ws: string; name: string; sql: string; onsaved: typeof onsaved };
   const save = createMutation(() => ({
-    mutationFn: (name: string) => createSavedQuery(ws, name, sql),
-    onSuccess: (q: Awaited<ReturnType<typeof createSavedQuery>>) => {
-      void client.invalidateQueries({ queryKey: ["w", ws, "saved-query"] });
-      onsaved(q.name, titleOf(q));
+    mutationFn: (sent: Sent) => createSavedQuery(sent.ws, sent.name, sent.sql),
+    onSuccess: (q: Awaited<ReturnType<typeof createSavedQuery>>, sent: Sent) => {
+      void client.invalidateQueries({ queryKey: ["w", sent.ws, "saved-query"] });
+      void sent.onsaved(q.name, titleOf(q));
     },
   }));
   const refused = $derived.by(() => {
@@ -44,14 +46,14 @@
     const e = save.error;
     if (!(e instanceof ApiError)) return m.saveFailed();
     if (e.status === 403) return m.adminOnly();
-    if (e.code === "KRISHIV_OBJECT_NAME_TAKEN") return m.namesTaken();
+    if (e.errorClass === "KRISHIV_OBJECT_NAME_TAKEN") return m.namesTaken();
     return e.body?.message ?? m.saveFailed();
   });
 
   function submit() {
     const name = typed.trim();
     wrong = name === "" ? m.nameNeeded() : [...name].length > 128 ? m.nameLong() : "";
-    if (!wrong) save.mutate(name);
+    if (!wrong) save.mutate({ ws, name, sql, onsaved });
   }
 </script>
 

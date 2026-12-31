@@ -30830,7 +30830,7 @@
       "CommitItem": {
         "type": "object",
         "description": "GET /tables/{id}/commits item, newest first. Draft shapes of the catalog API: not yet in openapi.json.",
-        "required": ["id", "committed_at", "committed_by"],
+        "required": ["id", "committed_at"],
         "properties": {
           "id": {
             "type": "integer",
@@ -30844,8 +30844,12 @@
             "type": "string"
           },
           "committed_by": {
-            "type": "string",
-            "description": "Principal id (the platform's service principal for maintenance)."
+            "type": ["string", "null"],
+            "description": "The stored id of the person or service principal; null for the platform's own work."
+          },
+          "committed_by_work": {
+            "type": ["string", "null"],
+            "description": "The platform's own work that made the commit, such as catalog.branch_cleanup; null otherwise."
           },
           "operation": {
             "type": ["string", "null"],

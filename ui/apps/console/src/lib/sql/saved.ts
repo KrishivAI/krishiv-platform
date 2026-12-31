@@ -74,8 +74,8 @@ export function encodePath(path: string): string {
 /** The answer that means "someone wrote this file (or made one at this path) since you read it". */
 export function isChanged(e: unknown): boolean {
   if (typeof e !== "object" || e === null) return false;
-  const o = e as { status?: number; code?: string };
-  return o.code === "KRISHIV_FILE_CHANGED" || o.status === 412;
+  const o = e as { status?: number; code?: string; errorClass?: string };
+  return o.errorClass === "KRISHIV_FILE_CHANGED" || o.code === "KRISHIV_FILE_CHANGED" || o.status === 412;
 }
 
 export type SaveIo = {

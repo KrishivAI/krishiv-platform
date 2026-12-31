@@ -31,6 +31,7 @@ export const unsaved = (): string => msg("sql-save", "unsaved", "Not saved");
 export const inFiles = (): string => msg("sql-save", "inFiles", "Saved in My files");
 export const noResult = (): string => msg("sql-save", "noResult", "No result yet");
 export const runsOn = (): string => msg("sql-save", "runsOn", "Runs on");
+export const chooseCompute = (): string => msg("sql-save", "chooseCompute", "Choose the compute");
 export const onCompute = (values: { result: string | number; compute: string | number }): string => msg("sql-save", "onCompute", "{result} on {compute}", values);
 export const showRows = (): string => msg("sql-save", "showRows", "Rows");
 export const history = (): string => msg("sql-save", "history", "History");

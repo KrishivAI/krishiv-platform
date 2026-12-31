@@ -123,6 +123,8 @@ goes to it. For a division by zero the button is **Use try_divide**: it rewrites
 which gives an empty value where the divisor is zero. Run the statement again to use it; `Ctrl Z` takes the change
 back. **Details for support** holds the error class and the support id.
 
+On a phone the same menu has **Choose the compute**, which shows the choice again after a run.
+
 **History**, in the menu with three dots, lists the queries you ran in the last week.
 
 A query goes on when you leave the page. When you come back, the results area offers your last query of the past 24

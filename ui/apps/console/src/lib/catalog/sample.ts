@@ -10,3 +10,17 @@ export const SAMPLE_ROWS = 100;
 export function sampleText(parts: readonly string[]): string {
   return `SELECT * FROM ${qualified(...parts)} LIMIT ${SAMPLE_ROWS}`;
 }
+
+const underWay = new Map<string, Promise<string | undefined>>();
+
+/** Starts a sample, or joins the one of that table still being sent: the tab may close and open again meanwhile. */
+export function sampleOnce(
+  ws: string,
+  text: string,
+  start: () => Promise<string | undefined>,
+): Promise<string | undefined> {
+  const key = `${ws}\n${text}`;
+  const sent = underWay.get(key) ?? start().finally(() => underWay.delete(key));
+  underWay.set(key, sent);
+  return sent;
+}

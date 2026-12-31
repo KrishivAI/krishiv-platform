@@ -10,6 +10,19 @@ describe("statementsIn", () => {
       "-- one; two\nSELECT `a;b` /* ; */ FROM t",
     ]);
   });
+  it("reads comments as the engine does: they nest, a hint in one does not, and an open one takes the rest", () => {
+    expect(statementsIn("SELECT 1 /* a /* b; */ c; */ AS x; SELECT 2")).toEqual([
+      "SELECT 1 /* a /* b; */ c; */ AS x",
+      "SELECT 2",
+    ]);
+    expect(statementsIn("SELECT 1 /* a /*+ b; */; SELECT 2")).toEqual(["SELECT 1 /* a /*+ b; */", "SELECT 2"]);
+    expect(statementsIn("SELECT 1 /* a; /* b; */ c;")).toEqual(["SELECT 1 /* a; /* b; */ c;"]);
+    expect(statementsIn("SELECT 1 -- a \\\n; b\n; SELECT 2")).toEqual(["SELECT 1 -- a \\\n; b", "SELECT 2"]);
+  });
+  it("does not split in a dollar-quoted or raw string", () => {
+    expect(statementsIn("SELECT $a$;'$a$; SELECT 2")).toEqual(["SELECT $a$;'$a$", "SELECT 2"]);
+    expect(statementsIn("SELECT r'\\'; SELECT 2")).toEqual(["SELECT r'\\'", "SELECT 2"]);
+  });
   it("drops what holds only a comment, and keeps a script whole", () => {
     expect(statementsIn("SELECT 1; -- the end")).toEqual(["SELECT 1"]);
     expect(statementsIn("")).toEqual([]);
@@ -26,6 +39,18 @@ describe("givesRows", () => {
     "is not so for %s",
     (sql) => expect(givesRows(sql)).toBe(false),
   );
+  it.each([
+    "SELECT delete FROM t",
+    "SELECT update AS merge, insert FROM changes",
+    "WITH a AS (SELECT delete FROM t) SELECT update FROM a",
+    "WITH a AS (SELECT 1) (SELECT * FROM a)",
+    "WITH a (x) AS (SELECT 1), b AS (SELECT 2) SELECT max(x) merge FROM a",
+  ])("reads a command's word as a name in %s", (sql) => expect(givesRows(sql)).toBe(true));
+  it.each([
+    "WITH a AS (SELECT 1), b AS (SELECT 2)\nMERGE INTO t USING a ON true WHEN MATCHED THEN DELETE",
+    "FROM s INSERT OVERWRITE TABLE t SELECT *",
+    "WITH a AS (SELECT 1) FROM a INSERT INTO t SELECT *",
+  ])("finds the command in %s", (sql) => expect(givesRows(sql)).toBe(false));
   it("does not read a word in a string or a name as a write", () => {
     expect(givesRows("SELECT 'delete from t', `insert into` FROM t")).toBe(true);
   });

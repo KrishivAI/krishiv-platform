@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // What the specs of the catalog pages share: the page opened on the stubs, its parts by role, and answers.
+import { COMMITTER } from "./table-history";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { NOW, OBJECT_ORDER, stubApi, type Overrides } from "./stubs";
@@ -127,13 +128,16 @@ export const LOOKUP = {
   },
 };
 
+/** Who made a commit, as the server stores it: the lists of people have the same id in its public form. */
+export { COMMITTER };
+
 export const COMMITS = {
   items: [
     {
       id: 12,
       snapshot_id: "9223372036854775001",
       committed_at: at(-1),
-      committed_by: "usr_asha",
+      committed_by: COMMITTER,
       operation: "overwrite",
       restore_statement: "RESTORE TABLE main.sales.order TO VERSION AS OF 9223372036854775001",
     },
@@ -141,7 +145,8 @@ export const COMMITS = {
       id: 11,
       snapshot_id: "9223372036854774900",
       committed_at: at(-2),
-      committed_by: "sp_platform",
+      committed_by: null,
+      committed_by_work: "catalog.branch_cleanup",
       operation: null,
       restore_statement: "RESTORE TABLE main.sales.order TO VERSION AS OF 9223372036854774900",
     },
