@@ -671,7 +671,10 @@ async fn a_download_has_the_persons_outputs_if_asked() {
         metrics.contains("/k/notebooks/{file}:download"),
         "{metrics}"
     );
-    assert!(!metrics.contains(FILE), "{metrics}");
+    assert!(
+        !metrics.contains(FILE) && !metrics.contains(&file_id()),
+        "{metrics}"
+    );
 
     let other = relay
         .send(Call::new("GET", ":download?outputs=all", &reads()))

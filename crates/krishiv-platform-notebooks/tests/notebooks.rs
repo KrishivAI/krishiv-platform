@@ -94,6 +94,7 @@ impl Files for Fakes {
                         id: *id,
                         volume: Uuid::nil(),
                         path: path.clone(),
+                        volume_name: "main.default.notes".to_owned(),
                         may_write: !around.readers.contains(&who),
                     })
                 })

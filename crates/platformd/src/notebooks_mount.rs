@@ -454,6 +454,10 @@ impl Files for GrantedFiles {
                         id: row.id,
                         volume: row.volume_id,
                         path: row.full_path(),
+                        volume_name: format!(
+                            "{}.{}.{}",
+                            row.catalog_name, row.schema_name, row.volume_name
+                        ),
                         may_write,
                     });
                 }

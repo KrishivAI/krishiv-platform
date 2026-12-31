@@ -201,11 +201,14 @@ impl PlatformdFiles {
                 &Cause::new("the storage answered status ").number(answer.status.as_u16().into()),
             ));
         }
-        // A URL may name the file's path, which a later save writes over. So the version is asked again: the bytes are
-        // the token's version only while it is still the current one.
+        // A URL may name the file's path, which a later save writes over, and after a move another file. So the file
+        // is asked for again: the bytes are its own only while it has the same version at the same place (a move keeps
+        // the version).
         let after: Authorized = self.ask(AUTHORIZE_PATH, &read).await?;
-        if after.version != found.version {
-            return Err(unavailable(&Cause::new("saved again while it was read")));
+        if (&after.version, &after.volume_id, &after.path)
+            != (&found.version, &found.volume_id, &found.path)
+        {
+            return Err(unavailable(&Cause::new("saved or moved while it was read")));
         }
         Ok(OpenedFile {
             place: FilePlace {
