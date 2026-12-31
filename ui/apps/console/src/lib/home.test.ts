@@ -13,6 +13,7 @@ import {
   nextFires,
   partWidths,
   recentRow,
+  sampleBegun,
   requestRows,
   runningRows,
   soonText,
@@ -301,5 +302,15 @@ describe("partWidths", () => {
         }
       }
     }
+  });
+});
+
+describe("sampleBegun", () => {
+  it("is true for the first tables of the sample only, in the order an install makes them", () => {
+    const all = ["region", "nation", "supplier", "customer", "part", "partsupp", "orders", "lineitem"];
+    expect(sampleBegun(["nation", "region"])).toBe(true);
+    expect(sampleBegun(all.slice(0, 7).sort())).toBe(true);
+    for (const names of [all, ["orders"], ["region", "my_orders"], ["region", "nation", "orders"]])
+      expect(sampleBegun(names), names.join()).toBe(false);
   });
 });

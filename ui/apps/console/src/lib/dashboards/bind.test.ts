@@ -152,9 +152,15 @@ describe("withValues", () => {
     // Of the right form, and none that the server reads.
     for (const day of ["2026-02-30", "2026-02-29", "2026-13-01", "2026-00-10", "2026-04-00", "9999-12-31"])
       expect(value("date", day), day).toBeUndefined();
-    for (const long of ["9223372036854775807", "-9223372036854775808", "+7"])
-      expect(value("long", long)).toEqual({ value: long, type: "BIGINT" });
-    for (const long of ["9223372036854775808", "-9223372036854775809"])
+    for (const long of [
+      "9223372036854775807",
+      "-9223372036854775808",
+      "+7",
+      "00000000000000000001",
+      "-00000000000000000000007",
+    ])
+      expect(value("long", long), long).toEqual({ value: long, type: "BIGINT" });
+    for (const long of ["9223372036854775808", "-9223372036854775809", "09223372036854775808"])
       expect(value("long", long), long).toBeUndefined();
     for (const at of [
       "2026-02-30T00:00:00Z",

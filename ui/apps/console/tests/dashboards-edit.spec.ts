@@ -142,6 +142,29 @@ test("a panel from a saved query shows its rows before the save, and the save se
   });
 });
 
+test("another saved query that has not run offers no columns of the one before", async ({ page }) => {
+  await open(page);
+  await settings(page).getByRole("button", { name: "Add a chart" }).click();
+  const query = panel(page).getByRole("combobox", { name: "Saved query" });
+  const across = (role: "combobox" | "textbox") => panel(page).getByRole(role, { name: "Across", exact: true });
+  const form = (name: string) => panel(page).getByRole("button", { name, exact: true });
+  await query.selectOption("late_orders_by_customer");
+  await form("Run").click();
+  await form("Bars").click();
+  await expect(across("combobox")).toHaveValue("customer");
+  await query.selectOption("shops");
+  await expect(across("textbox")).toHaveValue("");
+  await form("Table").click();
+  await form("Bars").click();
+  await expect(across("textbox")).toHaveValue("");
+  // The first one has run: its columns are there at once. As SQL of the chart they stay while it is edited.
+  await query.selectOption("late_orders_by_customer");
+  await expect(across("combobox")).toBeVisible();
+  await form("SQL").click();
+  await panel(page).getByRole("textbox", { name: "SQL" }).fill("SELECT customer FROM late");
+  await expect(across("combobox")).toBeVisible();
+});
+
 test("the arrows move a panel and Shift sizes it; Escape puts it back, Undo takes one step", async ({ page }) => {
   const { saves } = await open(page);
   const late = handle(page, "Late orders");

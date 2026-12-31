@@ -175,7 +175,7 @@
               object={object.data}
               {choices}
               run={run.data}
-              error={runError}
+              error={unread ? object.error : runError}
               {now}
               retry={refresh}
               back={home + search}

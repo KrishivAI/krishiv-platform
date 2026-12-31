@@ -24,6 +24,19 @@ function mergeFields(base: Raw, mine: Raw, theirs: Raw, skip: readonly string[] 
 
 type Lists = { base: readonly Raw[]; mine: readonly Raw[]; theirs: readonly Raw[] };
 
+/** The keys of `list` that all three have, in its order. */
+const shared = (l: Lists, list: readonly Raw[], key: string): unknown[] =>
+  list.map((i) => i[key]).filter((k) => [l.base, l.mine, l.theirs].every((one) => one.some((i) => i[key] === k)));
+
+/** `out` in their order where only they put the items in another one; what they do not have comes after. */
+function inOrder(l: Lists, out: readonly Raw[], key: string): Raw[] {
+  const was = shared(l, l.base, key);
+  if (!same(shared(l, l.mine, key), was) || same(shared(l, l.theirs, key), was)) return [...out];
+  const theirs = l.theirs.map((i) => i[key]);
+  const at = (i: Raw) => (theirs.includes(i[key]) ? theirs.indexOf(i[key]) : theirs.length);
+  return out.toSorted((a, b) => at(a) - at(b));
+}
+
 /**
  * Item by item, by its key: in my order, then what only they added. With no `fresh`, an item both added under one key is
  * a clash that keeps mine: a filter's name is what panel SQL refers to, so it cannot be renamed here.
@@ -70,13 +83,12 @@ export function merge(base: Raw, mine: Raw, theirs: Raw): Merged {
   const panels = mergeItems({ base: panelsOf(base), mine: panelsOf(mine), theirs: panelsOf(theirs) }, "id", (taken) =>
     freeName("panel", taken),
   );
-  const variables = mergeItems(
-    { base: variablesOf(base), mine: variablesOf(mine), theirs: variablesOf(theirs) },
-    "name",
-  );
+  // The filters stand in the order of the list; a panel's place is its grid.
+  const lists = { base: variablesOf(base), mine: variablesOf(mine), theirs: variablesOf(theirs) };
+  const variables = mergeItems(lists, "name");
   const name = (v: unknown) => (typeof v === "string" ? v : "");
   return {
-    doc: settled({ ...settings.out, variables: variables.out, panels: panels.out }),
+    doc: settled({ ...settings.out, variables: inOrder(lists, variables.out, "name"), panels: panels.out }),
     clashes: [
       ...settings.both.map((key): Clash => ({ kind: "setting", name: key })),
       ...panels.both.map((p): Clash => ({ kind: "panel", name: name(p.title) || name(p.id) })),

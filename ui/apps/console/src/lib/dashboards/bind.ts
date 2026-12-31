@@ -33,7 +33,7 @@ type Type = { sql: string; accepts: RegExp; holds?: (text: string) => boolean; r
 const TYPES: Readonly<Record<string, Type>> = {
   string: { sql: "STRING", accepts: /^[^]*$/, read: same },
   // As text: a number here would lose the digits after the sixteenth.
-  long: { sql: "BIGINT", accepts: /^[+-]?\d{1,19}$/, holds: isLong, read: same },
+  long: { sql: "BIGINT", accepts: /^[+-]?0*\d{1,19}$/, holds: isLong, read: same },
   double: { sql: "DOUBLE", accepts: /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/, read: Number },
   boolean: { sql: "BOOLEAN", accepts: /^(true|false)$/, read: (text) => text === "true" },
   date: { sql: "DATE", accepts: /^\d{4}-\d{2}-\d{2}$/, holds: isDay, read: same },

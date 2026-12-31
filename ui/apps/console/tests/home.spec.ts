@@ -4,7 +4,7 @@
 // first day before there is a table; and a person who can open no data.
 import { expect, test, type Page } from "@playwright/test";
 import { LATE_PAGE } from "./alerts-stubs";
-import { DASHBOARDS, DOCUMENT, MINE, SALES, SALES_PAGE } from "./dashboards-stubs";
+import { DASHBOARDS, DOCUMENT, MINE, SALES, SALES_PAGE, salesPage } from "./dashboards-stubs";
 import { BUSY_HOME, FIRST_DAY, INVITED } from "./home-stubs";
 import {
   ACCESS_REQUESTS_PAGE,
@@ -279,6 +279,18 @@ test("a compute that stops right before the run is not started, and the charts g
   expect(asked).toEqual([expect.objectContaining({ only_running: true })]);
 });
 
+test("a dashboard that writes its compute's name in other letters has its charts", async ({ page }) => {
+  // The server takes `Default` and `default`, or `ETL-M` and `etl-m`, for one compute.
+  for (const compute of ["Default", "ETL-M"]) {
+    const sales = at(`dashboards/${SALES}`);
+    const stubs = await stubApi(page, { ...BUSY_HOME, [sales]: salesPage({ compute })[sales] ?? {} });
+    await page.goto("/w/acme");
+    await expect(main(page).locator(".db-panel svg").first()).toBeVisible({ timeout: 15_000 });
+    await stubs.idle();
+    expect(runsOf(stubs), compute).toHaveLength(1);
+  }
+});
+
 test("a compute that is about to stop is left to stop", async ({ page }) => {
   const soon = new Date(Date.parse(NOW) + 20_000).toISOString();
   const items = COMPUTES.items.map((c) => (c.name === "default" ? { ...c, idle_stop_at: soon } : c));
@@ -504,13 +516,18 @@ test("sample data that is only partly there is still offered", async ({ page }) 
     [at("catalogs")]: { json: { items: [samples] } },
     [at("catalogs/cat_samples/schemas")]: { json: { items: [tpch] } },
   };
-  await stubApi(page, { ...begun, ...has("region", "orders") });
+  // An install makes them in this order, `lineitem` last.
+  await stubApi(page, { ...begun, ...has("region", "nation") });
   await page.goto("/w/acme");
   await expect(main(page).getByRole("button", { name: "Use sample data" })).toBeVisible();
-  await stubApi(page, { ...begun, ...has("region", "orders", "lineitem") });
-  await page.reload();
-  await expect(main(page).getByText("Nothing needs you, and nothing is running.")).toBeVisible();
-  await expect(main(page).getByRole("heading", { name: "There is no data yet" })).toHaveCount(0);
+  const whole = ["region", "nation", "supplier", "customer", "part", "partsupp", "orders", "lineitem"];
+  // All of it, one table of it that the person was given, or a table of their own: each is data.
+  for (const names of [whole, ["orders"], ["region", "my_orders"]]) {
+    await stubApi(page, { ...begun, ...has(...names) });
+    await page.reload();
+    await expect(main(page).getByText("Nothing needs you, and nothing is running.")).toBeVisible();
+    await expect(main(page).getByRole("heading", { name: "There is no data yet" })).toHaveCount(0);
+  }
 });
 
 test("the charts are of the dashboard changed last, not of the first by name", async ({ page }) => {

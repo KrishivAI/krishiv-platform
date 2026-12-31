@@ -14,7 +14,7 @@
   import { savedQueryQuery, sqlOf } from "./saved.ts";
   import { filledIn, showable, vizAs, type Form, type PanelPatch, type Raw } from "./edit.ts";
   import { panelRowsQuery, panelStatementQuery } from "./queries.ts";
-  import { MAX_SERIES, MOST } from "./rows.ts";
+  import { MAX_SERIES, MOST, type Rows } from "./rows.ts";
 
   let {
     ws,
@@ -57,8 +57,19 @@
   const statement = createQuery(() => panelStatementQuery(ws, id));
   const done = $derived(statement.data?.state === "succeeded");
   const most = $derived(MOST[panel.viz.type]);
-  const rows = createQuery(() => panelRowsQuery(ws, id, most, done && most > 0));
-  /** While the SQL is edited the columns of its last run stay to choose from. */
+  const sourceKey = (s: Source) => (s.type === "saved_query" ? `query ${s.name}` : s.type);
+  /** What each statement read here was run for: a saved query by its name, or the SQL of the panel. */
+  const ranOf: Record<string, string> = {};
+  const rows = createQuery(() => {
+    const now = sourceKey(panel.source);
+    if (id) ranOf[id] = now;
+    return {
+      ...panelRowsQuery(ws, id, most, done && most > 0),
+      placeholderData: (before: Rows | undefined, last?: { queryKey: readonly unknown[] }) =>
+        ranOf[String(last?.queryKey.at(-2))] === now ? before : undefined,
+    };
+  });
+  /** While the SQL is edited the columns of its last run stay to choose from; those of another query do not. */
   const columns = $derived(rows.data && showable(rows.data.columns));
   const numbers = $derived(columns?.filter((c) => isNumeric(c.type)).map((c) => c.name) ?? []);
 
@@ -107,7 +118,11 @@
       sql = await client.fetchQuery(savedQueryQuery(ws, was.name)).then(sqlOf, () => "");
     }
     // The person may have left the panel while the text was on its way: there is no panel then.
-    if ((panel as Panel | undefined)?.source === was) patch({ source: { type, sql } });
+    if ((panel as Panel | undefined)?.source !== was) return;
+    const ran = id;
+    patch({ source: { type, sql } });
+    // Its text is the SQL now, so its columns stay to choose from.
+    if (ran && sql !== "") ranOf[ran] = sourceKey({ type, sql });
   }
 
   const listed = (names: readonly string[], now: string) =>
