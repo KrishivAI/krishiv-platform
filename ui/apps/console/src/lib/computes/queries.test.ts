@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+import { QueryClient, QueryObserver } from "@tanstack/svelte-query";
+import { afterEach, expect, it, vi } from "vitest";
+import { api, workspaceIds } from "#lib/api/client.ts";
+import { usableComputesNow, usableComputesQuery } from "./queries";
+
+const X = "ws_01jde6x3rgf8xsrbaebxn7q37a";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  workspaceIds.forget();
+});
+
+it("a save reads the computes by the workspace's id, and an older read does not come back after it", async () => {
+  vi.spyOn(workspaceIds, "idOf").mockResolvedValue(X);
+  const asked: { ws: string; answer: (name: string) => void }[] = [];
+  vi.spyOn(api, "GET").mockImplementation(
+    ((_: string, { params }: { params: { path: { ws: string } } }) =>
+      new Promise((done) =>
+        asked.push({
+          ws: params.path.ws,
+          answer: (name) =>
+            done({ data: { items: [{ name, kind: "shared", privileges: ["USE"] }] }, response: new Response() }),
+        }),
+      )) as never,
+  );
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const query = usableComputesQuery("acme");
+  const stop = new QueryObserver(client, query).subscribe(() => undefined);
+  const shown = () => client.getQueryData<{ items: { name: string }[] }>(query.queryKey)?.items.map((c) => c.name);
+  await vi.waitFor(() => expect(asked).toHaveLength(1));
+
+  const now = usableComputesNow(client, "acme");
+  await vi.waitFor(() => expect(asked).toHaveLength(2));
+  asked[1]?.answer("bi");
+  expect(await now).toMatchObject({ ws: X, items: [{ name: "bi" }] });
+  expect(asked[1]?.ws).toBe(X);
+
+  // The page's own list is read again, and the answer of its first read is not taken.
+  await vi.waitFor(() => expect(asked).toHaveLength(3));
+  asked[0]?.answer("gone");
+  await new Promise((done) => setTimeout(done, 10));
+  expect(shown()).toBeUndefined();
+  asked[2]?.answer("bi");
+  await vi.waitFor(() => expect(shown()).toEqual(["bi"]));
+  stop();
+});

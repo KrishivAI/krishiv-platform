@@ -34,9 +34,10 @@
     // `to` is the workspace of the click: another one may be open once the computes are read.
     mutationFn: async (o: { to: string; name: string; title: string; opened: number }) => {
       // Without a compute the server runs a dashboard on the one named `default`, which may not be the one there is.
-      const only = onlyCompute(await usableComputesNow(client, o.to));
+      const { ws: id, items } = await usableComputesNow(client, o.to);
+      const only = onlyCompute(items);
       const compute = only ? boardCompute(only.name) : null;
-      return createDashboard(o.to, o.name, { ...blankDocument(o.title), ...(compute ? { compute } : {}) });
+      return createDashboard(id, o.name, { ...blankDocument(o.title), ...(compute ? { compute } : {}) });
     },
     onSuccess: async (made, o) => {
       client.setQueryData(dashboardQuery(o.to, made.id).queryKey, made);

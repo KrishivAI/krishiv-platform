@@ -5,7 +5,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { NOT_LOADED, refuseNewChunks } from "./chunks";
 import { ALL_RIGHTS, DOCUMENT, editPage, MEERA, SALES, SALES_PAGE, WS } from "./dashboards-stubs";
-import { COMPUTES, followLink, NOW, stubApi, type Overrides } from "./stubs";
+import { COMPUTES, followLink, NOW, stubApi, WORKSPACES, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 const ONE = `${WS}/dashboards/${SALES}`;
@@ -390,24 +390,66 @@ test("a new dashboard names the compute there is now, not one that was read befo
   expect(sent()?.request.postDataJSON()).toMatchObject({ document: { compute: "etl-m" } });
 });
 
-test("a new dashboard stays in its workspace when another one is opened while it is made", async ({ page }) => {
-  const { stubs } = await open(page, { ...editPage(), ...only("bi") }, "/w/acme/dashboards");
-  let free: (() => void) | undefined;
+const MADE = { status: 201, json: held(1, { ...DOCUMENT, title: "Weekly sales", panels: [], variables: [] }) };
+/** Holds the reads of the computes from now on; the answer to the first is let go with `free`. */
+async function holdComputes(page: Page) {
+  const free: (() => void)[] = [];
   await page.route(
     (url) => url.pathname === `${WS}/computes`,
     async (route) => {
-      await new Promise<void>((done) => (free = done));
+      await new Promise<void>((done) => free.push(done));
       await route.fallback();
     },
   );
+  return free;
+}
+
+test("a new dashboard stays in its workspace when another one is opened while it is made", async ({ page }) => {
+  const made = { ...editPage(), ...only("bi"), [`POST ${WS}/dashboards`]: MADE };
+  const { stubs } = await open(page, made, "/w/acme/dashboards");
+  const free = await holdComputes(page);
   await page.getByRole("button", { name: "New dashboard" }).click();
   await page.getByRole("dialog").getByLabel("Title").fill("Weekly sales");
   await page.getByRole("dialog").getByRole("button", { name: "Create dashboard" }).click();
-  await expect.poll(() => free !== undefined).toBe(true);
+  await expect.poll(() => free.length).toBe(1);
   await followLink(page, "/w/beta");
-  free?.();
-  const posts = () => stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith("/dashboards"));
-  await expect.poll(() => posts().map((s) => s.path)).toEqual([`${WS}/dashboards`]);
+  const answer = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/dashboards"));
+  free[0]!();
+  expect((await answer).status()).toBe(201);
+  // Time for a move to the editor, which must not come.
+  await page.waitForTimeout(500);
   await stubs.settled();
   await expect(page).toHaveURL(/\/w\/beta$/);
+  const posts = stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith("/dashboards"));
+  expect(posts.map((s) => s.path)).toEqual([`${WS}/dashboards`]);
+});
+
+test("a new dashboard stays in its workspace when the name goes to another one while it is made", async ({ page }) => {
+  const overrides: Overrides = { ...editPage(), ...only("bi"), [`POST ${WS}/dashboards`]: MADE };
+  const { stubs } = await open(page, overrides, "/w/acme/dashboards");
+  const free = await holdComputes(page);
+  await page.getByRole("button", { name: "New dashboard" }).click();
+  await page.getByRole("dialog").getByLabel("Title").fill("Weekly sales");
+  await page.getByRole("dialog").getByRole("button", { name: "Create dashboard" }).click();
+  await expect.poll(() => free.length).toBe(1);
+  // A read answered 404 makes the page look the names up anew: acme is the other workspace now.
+  const [acme, beta] = WORKSPACES.items;
+  overrides["GET /api/v1/org/workspaces"] = {
+    json: {
+      items: [
+        { ...acme, name: "acme-old" },
+        { ...beta, name: "acme" },
+      ],
+    },
+  };
+  overrides[`GET ${WS}/dashboards`] = { status: 404, json: { error: { code: "KRISHIV_NOT_FOUND", message: "none" } } };
+  const names = () => stubs.sent.filter((s) => s.path === "/api/v1/org/workspaces").length;
+  const before = names();
+  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect.poll(names).toBeGreaterThan(before);
+  await stubs.settled().catch(() => undefined);
+  free[0]!();
+  const posts = () => stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith("/dashboards"));
+  await expect.poll(() => posts().map((s) => s.path)).toEqual([`${WS}/dashboards`]);
 });

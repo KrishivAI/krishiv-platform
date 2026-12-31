@@ -58,10 +58,11 @@
   const create = createMutation(() => ({
     // `to` is the workspace of the click: another one may be open once the computes are read.
     mutationFn: async ({ to, v }: { to: string; v: JobFormValues }) => {
-      const compute = v.compute || newJobCompute(await usableComputesNow(client, to));
+      const now = v.compute ? undefined : await usableComputesNow(client, to);
+      const compute = now ? newJobCompute(now.items) : v.compute;
       return body(
         await api.POST("/api/v1/w/{ws}/jobs", {
-          params: { path: { ws: to } },
+          params: { path: { ws: now?.ws ?? to } },
           body: { name: v.name.trim(), definition: definitionOf({ ...v, compute }) },
         }),
       );

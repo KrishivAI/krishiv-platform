@@ -3,7 +3,7 @@
 // The computes pages' reads as query options, keyed under the workspace, so `compute.state` on the workspace
 // stream refreshes them all.
 import type { QueryClient } from "@tanstack/svelte-query";
-import { ApiError, api, body } from "#lib/api/client.ts";
+import { ApiError, api, body, workspaceIds } from "#lib/api/client.ts";
 import { frameKeys as keys } from "#lib/frame-query.ts";
 import { toChoose } from "./only.ts";
 
@@ -62,15 +62,17 @@ export const usableComputesQuery = (ws: string) => ({
 });
 
 /**
- * The same list for a save, always read anew: a compute deleted a moment ago is not saved. Not with `fetchQuery`, which
- * would take the answer of a read that was already on its way. A failed read fails the save.
- * After a 404 the workspace's name may be another workspace's, and the save would go there.
+ * The same list for a save, always read anew: a compute deleted a moment ago is not saved. A failed read fails the save.
+ * `ws` is the workspace's id, for the request that saves: by then its name may be another workspace's.
  */
-export async function usableComputesNow(client: QueryClient, ws: string) {
-  const { queryKey, queryFn } = usableComputesQuery(ws);
-  const now = await queryFn();
-  client.setQueryData(queryKey, now);
-  return now.items;
+export async function usableComputesNow(client: QueryClient, name: string) {
+  const ws = await workspaceIds.idOf(name);
+  const items = (await allComputes(ws, true)).items.filter(toChoose);
+  // What the page shows is older than this, also the answer of a read still on its way: dropped, and read again.
+  const { queryKey } = usableComputesQuery(name);
+  await client.cancelQueries({ queryKey });
+  void client.invalidateQueries({ queryKey });
+  return { ws, items };
 }
 
 /**

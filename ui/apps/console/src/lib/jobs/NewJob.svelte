@@ -51,10 +51,15 @@
     // and its own `ws` stays the old one: the address tells.
     mutationFn: async (to: string) => {
       const sent = $state.snapshot(values);
-      if (sent.compute === "") sent.compute = newJobCompute(await usableComputesNow(client, to));
+      let id = to;
+      if (sent.compute === "") {
+        const now = await usableComputesNow(client, to);
+        id = now.ws;
+        sent.compute = newJobCompute(now.items);
+      }
       return body(
         await api.POST("/api/v1/w/{ws}/jobs", {
-          params: { path: { ws: to } },
+          params: { path: { ws: id } },
           body: { name: sent.name.trim(), definition: definitionOf(sent) },
         }),
       );
