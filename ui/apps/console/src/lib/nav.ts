@@ -63,6 +63,11 @@ export function consolePath(path: string): string {
   return resolve("/").replace(/\/$/, "") + path;
 }
 
+/** Whether `to` is one of the pages before sign-in: the session is over or needs its second step, so the way there is
+ *  never stopped to ask about unsaved changes. */
+export const leavesSession = (to: { route: { id: string | null } } | null): boolean =>
+  !!to?.route.id?.startsWith("/(public)");
+
 const ROUTE_MISSING = /navigation_route_missing/;
 
 /**

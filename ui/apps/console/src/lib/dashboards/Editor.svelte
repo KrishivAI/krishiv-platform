@@ -11,6 +11,7 @@
   import { ApiError } from "#lib/api/client.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
   import { storedChoice } from "#lib/computes/current.svelte.ts";
+  import { runsSql } from "#lib/computes/only.ts";
   import { pickCompute } from "#lib/computes/picker.ts";
   import { defaultComputeQuery, usableComputesQuery } from "#lib/computes/queries.ts";
   import * as e from "#lib/i18n/gen/dashboards-edit.ts";
@@ -83,8 +84,8 @@
   const queries = createQuery(() => savedQueriesQuery(ws));
   const usable = createQuery(() => usableComputesQuery(ws));
   const wsDefault = createQuery(() => defaultComputeQuery(ws));
-  const names = $derived(usable.data?.items.map((c) => c.name) ?? []);
-  const compute = $derived(d.compute ?? pickCompute(usable.data?.items ?? [], storedChoice(ws), wsDefault.data)?.name);
+  const computes = $derived(usable.data?.items.filter(runsSql) ?? []);
+  const compute = $derived(d.compute ?? pickCompute(computes, storedChoice(ws), wsDefault.data)?.name);
   const run = createQuery(() => ({
     ...runQuery(ws, id, {
       version: saved.version,
@@ -431,7 +432,7 @@
       <BoardSettings
         {doc}
         {d}
-        computes={names}
+        computes={computes.map((c) => c.name)}
         queries={queries.data}
         {change}
         addPanel={() => add({ type: "table" }, { type: "saved_query", name: "" })}

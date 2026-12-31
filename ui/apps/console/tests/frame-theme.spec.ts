@@ -12,7 +12,7 @@ test.describe("the menu at 390", () => {
     await page.goto("/w/acme");
     await stubs.settled();
     const nav = page.getByRole("navigation", { name: "Workspace" });
-    await expect(nav.getByRole("link")).toHaveText(["Home", "Data", "SQL"]);
+    await expect(nav.getByRole("link")).toHaveText(["Home", "Data", "SQL", "Jobs"]);
     const bar = await nav.boundingBox();
     expect(Math.round((bar?.y ?? 0) + (bar?.height ?? 0))).toBe(900);
     const more = nav.getByRole("button", { name: "More" });

@@ -7974,6 +7974,8 @@ export interface components {
       version: number;
       /** @description The last 10 runs, newest first, for the jobs list strip. Not yet in the jobs routes: the console's proposal. */
       recent_runs?: components["schemas"]["RunBrief"][];
+      /** @description The state its latest ended run ended in, skipped ones aside: the run that ended last, which need not be the one queued last nor one of `recent_runs`. Null when none has ended. `failing=` and `last_result=` go by it. */
+      last_result?: string | null;
     };
     /** @description A principal as a job names it. */
     JobPrincipal: {

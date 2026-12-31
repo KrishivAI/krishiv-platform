@@ -4,8 +4,11 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
+  import { page } from "$app/state";
   import { createMutation, useQueryClient } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
+  import { boardCompute, onlyCompute, runsSql } from "#lib/computes/only.ts";
+  import { addressOf, savingTo, usableComputesNow } from "#lib/computes/saving.ts";
   import * as e from "#lib/i18n/gen/dashboards-edit.ts";
   import * as m from "#lib/i18n/gen/dashboards.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -27,15 +30,23 @@
 
   /** Counts the times the dialog opened: a creation sent before it was closed and opened again does not close it. */
   let opened = 0;
+  let idIn = savingTo();
   const create = createMutation(() => ({
-    mutationFn: (o: { name: string; title: string; opened: number }) =>
-      createDashboard(ws, o.name, blankDocument(o.title)),
-    onSuccess: async (made, o) => {
-      client.setQueryData(dashboardQuery(ws, made.id).queryKey, made);
-      void client.invalidateQueries({ queryKey: dashboardsKey(ws), refetchType: "none" });
-      if (o.opened !== opened) return;
+    // `to` is the workspace of the click: another one may be open once the computes are read.
+    mutationFn: async (o: { to: string; name: string; title: string; opened: number; idIn: typeof idIn }) => {
+      // Without a compute the server runs a dashboard on the one named `default`, which may not be the one there is.
+      const id = await o.idIn(o.to);
+      const only = onlyCompute((await usableComputesNow(client, o.to, id)).filter(runsSql));
+      const compute = only ? boardCompute(only.name) : null;
+      const made = await createDashboard(id, o.name, { ...blankDocument(o.title), ...(compute ? { compute } : {}) });
+      return { made, at: await addressOf(o.to, id) };
+    },
+    onSuccess: async ({ made, at }, o) => {
+      client.setQueryData(dashboardQuery(at, made.id).queryKey, made);
+      void client.invalidateQueries({ queryKey: dashboardsKey(o.to), refetchType: "none" });
+      if (o.to !== page.params.ws || o.opened !== opened) return;
       open = false;
-      await goto(resolve("/(app)/w/[ws]/dashboards/[dashboard]/edit", { ws, dashboard: made.id }));
+      await goto(resolve("/(app)/w/[ws]/dashboards/[dashboard]/edit", { ws: at, dashboard: made.id }));
     },
   }));
   // Only while the name shown is the one refused.
@@ -49,6 +60,8 @@
       title = "";
       typed = null;
       create.reset();
+      idIn = savingTo();
+      void idIn(ws).catch(() => undefined); // The save asks again.
       dialog?.showModal();
     } else if (!open && dialog?.open) dialog.close();
   });
@@ -67,7 +80,8 @@
     method="dialog"
     onsubmit={(event) => {
       event.preventDefault();
-      if (title.trim() && NAME.test(name) && !create.isPending) create.mutate({ name, title: title.trim(), opened });
+      if (title.trim() && NAME.test(name) && !create.isPending)
+        create.mutate({ to: ws, name, title: title.trim(), opened, idIn });
     }}
   >
     <header><h2 id="{uid}-h">{m.newDashboard()}</h2></header>

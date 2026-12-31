@@ -10,7 +10,8 @@
   import { attemptStateView, runStateView, type Attempt, type Run } from "#lib/jobs/model.ts";
   import { runTasksQuery } from "#lib/jobs/queries.ts";
   import { gridCells, gridTasks, runViewSearch } from "#lib/jobs/run-view.ts";
-  import { LIVE_POLL_MS, startedText } from "#lib/queries/live.ts";
+  import { nameText } from "#lib/jobs/when.ts";
+  import { LIVE_POLL_MS } from "#lib/queries/live.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import RunGrid from "#lib/ui/flow/RunGrid.svelte";
@@ -66,7 +67,7 @@
     <RunGrid
       runs={read.map(({ run }) => ({
         id: run.id,
-        title: run.queued_at ? startedText(run.queued_at, now, locale()) : run.id,
+        title: run.queued_at ? nameText(run.queued_at, now, locale()) : run.id,
         state: runStateView(run.state),
         href: href(run.id),
       }))}
@@ -79,7 +80,7 @@
         return state && { state, href: href(run.id) + runViewSearch({ task: task.id }) };
       }}
       label={t.gridLabel()}
-      taskHead={m.colTask()}
+      runHead={m.colRun()}
     />
   {/if}
 </section>

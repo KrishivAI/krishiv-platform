@@ -16,15 +16,18 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Icon from "#lib/ui/Icon.svelte";
-  import { attemptStateView, firstFailure, runStateView, type Attempt, type Run } from "./model.ts";
+  import ListRow from "#lib/ui/ListRow.svelte";
+  import { firstFailure, runStateView, type Attempt, type Run, type TaskDef } from "./model.ts";
   import { jobQuery } from "./queries.ts";
-  import { jobVersionQuery, repairTasks, replaySplit } from "./rerun.ts";
+  import { jobVersionQuery, repairTasks, replaySplit, type RepairTask } from "./rerun.ts";
   import { REPLAY_SERVED } from "./served.ts";
 
   let {
     ws,
     run,
     attempts,
+    asked = $bindable(false),
+    repairable = $bindable(false),
     onrepaired,
     onreplayed,
   }: {
@@ -32,6 +35,10 @@
     run: Run;
     /** The run's attempts; `undefined` until they are read. */
     attempts: readonly Attempt[] | undefined;
+    /** The page's Repair button was pressed. */
+    asked?: boolean;
+    /** Says whether the page has something to repair, so that it shows the button. */
+    repairable?: boolean;
     onrepaired: (run: Run) => void;
     onreplayed: (run: Run) => void;
   } = $props();
@@ -54,10 +61,34 @@
   const original = createQuery(() => jobVersionQuery(ws, run.job_id, first ?? 0, wantsOriginal));
   const repairDefinition = $derived(wantsOriginal ? original.data?.definition : current?.definition);
   const repairs = $derived(repairDefinition && attempts ? repairTasks(repairDefinition.tasks, attempts) : undefined);
-  const repairable = $derived.by(() => {
+  const plan = $derived(repairDefinition && repairs ? repairPlan(repairDefinition.tasks, repairs) : []);
+  /** What each step does in the repair, the ones that run first. */
+  function repairPlan(tasks: readonly TaskDef[], runs: readonly RepairTask[]) {
+    const again = new Set(runs.map((t) => t.key));
+    const line = (t: RepairTask) =>
+      (tasks.find((d) => d.key === t.key)?.after ?? []).some((k) => again.has(k))
+        ? m.repairAfter()
+        : t.state
+          ? m.repairRuns()
+          : m.repairNeverRan();
+    return [
+      ...runs.map((t) => ({ key: t.key, runs: true, line: line(t) })),
+      ...tasks.filter((t) => !again.has(t.key)).map((t) => ({ key: t.key, runs: false, line: m.repairKeeps() })),
+    ];
+  }
+  const canRepair = $derived.by(() => {
     if (ended === "skipped") return false;
     if (ended !== "succeeded") return true;
     return choice && !!current && !!attempts && repairTasks(current.definition.tasks, attempts).length > 0;
+  });
+
+  $effect(() => {
+    repairable = canRepair;
+  });
+  $effect(() => {
+    if (!asked) return;
+    asked = false;
+    show("repair");
   });
 
   let picked = $state<string>();
@@ -138,9 +169,6 @@
   }
 </script>
 
-{#if repairable}
-  <button class="k-btn k-btn--primary" onclick={() => show("repair")}>{m.repairRun()}</button>
-{/if}
 {#if REPLAY_SERVED}
   <button class="k-btn" onclick={() => show("replay")}>{m.replayRun()}</button>
 {/if}
@@ -149,8 +177,8 @@
      seconds from the page load. -->
 <Confirm
   bind:open={() => open === "repair", (on) => (open = on ? "repair" : undefined)}
-  title={m.repairTitle({ run: run.id })}
-  action={repairs && repairs.length > 0 ? m.repairAction({ count: repairs.length }) : m.repairRun()}
+  title={m.repairTitle()}
+  action={m.repairRun()}
   busy={repair.isPending || job.isError || (wantsOriginal && original.isError) || !repairs || repairs.length === 0}
   onconfirm={() =>
     repair.mutate({
@@ -159,7 +187,6 @@
     })}
 >
   {#if open === "repair"}
-    <p>{m.repairBody()}</p>
     {#if isNotServed(job.error)}
       <p>{m.rerunJobDeleted()}</p>
     {:else if job.isError}
@@ -191,19 +218,13 @@
       {:else if repairs.length === 0}
         <p>{m.repairNothing()}</p>
       {:else}
-        <div>
-          <p class="k-label" id="{id}-tasks">{m.repairTasksLabel()}</p>
-          <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-          <div class="jb-rerun" tabindex="0" role="region" aria-labelledby="{id}-tasks">
-            <ul>
-              {#each repairs as t (t.key)}
-                <li>
-                  <code>{t.key}</code>
-                  <span class="jb-quiet">{t.state ? attemptStateView(t.state).word : m.repairNeverRan()}</span>
-                </li>
-              {/each}
-            </ul>
-          </div>
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+        <div class="jb-rerun" tabindex="0" role="region" aria-label={m.stepsTitle()}>
+          <ul class="k-list">
+            {#each plan as one (one.key)}
+              <ListRow icon={one.runs ? "refresh" : "check"} name={one.key} line={one.line} />
+            {/each}
+          </ul>
         </div>
       {/if}
     {/if}

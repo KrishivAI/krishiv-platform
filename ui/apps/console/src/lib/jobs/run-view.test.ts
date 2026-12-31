@@ -93,7 +93,7 @@ describe("the grid of runs", () => {
   it("shows each task's newest attempt, and the tasks only older runs had last", () => {
     const now = gridCells(attempts);
     expect(now.get("extract")?.tone).toBe("ok");
-    expect(now.get("aggregate")?.tone).toBe("warn");
+    expect(now.get("aggregate")?.tone).toBe("plain");
     const old = gridCells([attempt("removed", 1, "failed")]);
     expect(gridTasks(["extract", "aggregate", "report"], [now, old]).map((t) => t.id)).toEqual([
       "extract",

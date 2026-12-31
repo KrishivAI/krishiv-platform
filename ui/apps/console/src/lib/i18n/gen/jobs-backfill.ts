@@ -8,7 +8,7 @@ register("jobs-backfill", { "en-XA": () => import("./jobs-backfill.en-XA.json") 
 
 export const backfill = (): string => msg("jobs-backfill", "backfill", "Backfill");
 export const backfillAction = (values: { count: number }): string => plural("jobs-backfill", "backfillAction", {"one":"Start {count} run","other":"Start {count} runs"} as { other: string }, values);
-export const backfillAppends = (values: { tasks: string | number }): string => msg("jobs-backfill", "backfillAppends", "These tasks add rows with INSERT INTO: {tasks}. A day that already ran gets its rows twice.", values);
+export const backfillAppends = (values: { tasks: string | number }): string => msg("jobs-backfill", "backfillAppends", "These steps add rows with INSERT INTO: {tasks}. A day that already ran gets its rows twice.", values);
 export const backfillAtOnce = (): string => msg("jobs-backfill", "backfillAtOnce", "Runs at the same time");
 export const backfillAtOnceRange = (values: { max: string | number }): string => msg("jobs-backfill", "backfillAtOnceRange", "Enter a whole number from 1 to {max}.", values);
 export const backfillBar = (): string => msg("jobs-backfill", "backfillBar", "Runs that are over");

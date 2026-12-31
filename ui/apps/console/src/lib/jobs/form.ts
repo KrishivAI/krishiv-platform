@@ -56,6 +56,7 @@ export type JobFormValues = {
   triggers: TriggerValues[];
   parameters: ParameterValues[];
   timeoutMin: string;
+  /** Empty in a new job until the person chooses: it then runs on `newJobCompute`, as the form says. */
   compute: string;
 };
 /** Problems by JSON pointer. */
@@ -82,7 +83,7 @@ export function emptyTrigger(timeZone: string): TriggerValues {
 }
 
 export function emptyJobForm(): JobFormValues {
-  return { name: "", tasks: [emptyTask("main")], triggers: [], parameters: [], timeoutMin: "", compute: "auto" };
+  return { name: "", tasks: [emptyTask("main")], triggers: [], parameters: [], timeoutMin: "", compute: "" };
 }
 
 /** A whole number at least `min`, or undefined for text that is not one. */
@@ -270,9 +271,16 @@ export function unclaimed(p: Problems, v: JobFormValues): [pointer: string, prob
   return Object.entries(p).filter(([k]) => !own.has(k) && !lists.some((l) => k === l || k.startsWith(`${l}/`)));
 }
 
-/** The keys other tasks may follow from task `i`: every other task's key, as typed. */
+/** The keys task `i` may follow, as typed: those of the tasks that do not themselves wait for it, directly or through
+ *  others. */
 export function afterChoices(v: JobFormValues, i: number): string[] {
-  return v.tasks.flatMap((t, j) => (j !== i && KEY.test(t.key.trim()) ? [t.key.trim()] : []));
+  const later = new Set([i]);
+  // A set gives what is added while it is walked, so this reaches every task down the line.
+  for (const at of later)
+    v.tasks.forEach((t, j) => {
+      if (t.after.includes(v.tasks[at]?.known ?? "")) later.add(j);
+    });
+  return v.tasks.flatMap((t, j) => (!later.has(j) && KEY.test(t.key.trim()) ? [t.key.trim()] : []));
 }
 
 /**

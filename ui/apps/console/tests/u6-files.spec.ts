@@ -11,7 +11,7 @@ pageGates([
     path: "/w/acme/files/shared-with-me",
     ready: "Shared",
     // The link to the access requests is there once the server has them.
-    controls: ACCESS_REQUESTS_SERVED ? 18 : 17,
+    controls: ACCESS_REQUESTS_SERVED ? 19 : 18,
     overrides: SHARED_PAGE,
   },
   {

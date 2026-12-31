@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- Jobs, `/w/{ws}/jobs` (the server's `GET …/jobs`): the jobs the person may read,
-     each with its last 10 runs as a strip, its last run, its next run (from `GET …/jobs/fires`) and its owner; the
-     "Last run failed" and compute filters in the address, sent as `failing=` and `compute=`; and "Show more". -->
+<!-- Jobs, `/w/{ws}/jobs` (the server's `GET …/jobs`): the jobs the person may read, a row each: how its last run went, its
+     last 10 runs as bars, and its next run (from `GET …/jobs/fires`). "Only mine" is `mine=1` in the address. A link
+     may ask for `failing=1` or `compute=`; such a filter shows while it is set, so that it can be taken off. -->
 <script lang="ts">
   import "#lib/computes/computes.css";
   import "#lib/jobs/jobs.css";
@@ -11,51 +11,62 @@
   import { page } from "$app/state";
   import { untrack } from "svelte";
   import { createInfiniteQuery, createQuery } from "@tanstack/svelte-query";
-  import { badgeClass } from "#lib/computes/badge.ts";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
-  import * as em from "#lib/i18n/gen/jobs-edit.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
-  import { isManaged } from "#lib/jobs/managed.ts";
   import {
     firstFires,
     jobFilterSearch,
-    lastRun,
     nextRun,
     parseJobFilters,
-    principalText,
-    recentLabel,
     recentRuns,
-    runStateView,
     type Job,
     type JobFilters,
   } from "#lib/jobs/model.ts";
+  import { whileMoving } from "#lib/jobs/moving.ts";
   import { jobFiresQuery, jobsQuery } from "#lib/jobs/queries.ts";
-  import { repeatText } from "#lib/jobs/schedule-text.ts";
-  import { startedText } from "#lib/queries/live.ts";
+  import { jobIcon, jobLine } from "#lib/jobs/row.ts";
+  import RunBars from "#lib/jobs/RunBars.svelte";
+  import { shortText } from "#lib/jobs/when.ts";
   import { capabilitiesQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import FilterRow from "#lib/ui/FilterRow.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
+  import ListRow from "#lib/ui/ListRow.svelte";
+  import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
 
   const ws = $derived(page.params.ws ?? "");
   const filters = $derived(parseJobFilters(page.url.searchParams));
   const list = createInfiniteQuery(() => ({
     ...jobsQuery(ws, filters),
+    refetchInterval: whileMoving,
     // The rows stay while others of the same workspace are read.
     placeholderData: (before, query) => (query?.queryKey[1] === ws ? before : undefined),
   }));
   const shown = $derived(list.data?.pages.flatMap((p) => p.items) ?? []);
   const fires = createQuery(() => jobFiresQuery(ws));
   const soonest = $derived(firstFires(fires.data?.fires ?? []));
-  // As "+ New" does: only with the right, and only in a release whose engine runs a job.
+  // Only with the right, and only in a release whose engine runs a job.
   const caps = createQuery(() => capabilitiesQuery(ws));
   const canCreate = $derived(caps.data?.create.includes("job") ?? false);
-  const nf = $derived(new Intl.NumberFormat(locale()));
+  // `?new=` opens a window over the list ("New" here and in the frame).
+  const newJobWindow = () => import("#lib/jobs/NewJob.svelte");
+  const asks = $derived(page.url.searchParams.get("new"));
+  const view = $derived(canCreate && (asks === "job" || asks === "query") ? asks : undefined);
+  function newAddress(next: string | null | undefined, of: JobFilters = filters) {
+    const search = jobFilterSearch(of);
+    const asked = !next ? search : `${search}${search ? "&" : "?"}new=${next}`;
+    return resolve("/(app)/w/[ws]/jobs", { ws }) + asked;
+  }
+  function showNew(next: "job" | "query" | undefined) {
+    // eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved in newAddress
+    void goto(newAddress(next), { replace: true, reset: false });
+  }
   const loc = $derived(locale());
   let now = $state(Date.now());
   $effect(() => {
@@ -63,9 +74,14 @@
     return () => clearInterval(timer);
   });
 
+  /** A window opened a moment ago stays: a search typed just before it is asked for while it is open. */
   function show(next: JobFilters) {
-    // eslint-disable-next-line svelte/no-navigation-without-resolve -- the same page with its own query string
-    void goto(resolve("/(app)/w/[ws]/jobs", { ws }) + jobFilterSearch(next), { replace: true, reset: false });
+    const address = newAddress(
+      untrack(() => asks),
+      next,
+    );
+    // eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved in newAddress
+    void goto(address, { replace: true, reset: false });
   }
 
   // The field runs ahead of the address while someone types; any other change of the address sets the field.
@@ -89,26 +105,13 @@
   function clear() {
     // The field too: text typed a moment ago is not in the address yet, and would be asked for after this.
     search = asked = "";
-    show({ q: "", failing: false, compute: "" });
+    show({ q: "", failing: false, compute: "", mine: false });
   }
-
-  /** The schedules in words, each with its time zone; a job with none has nothing here. */
-  const schedule = (job: Job) =>
-    (job.definition.triggers ?? [])
-      .flatMap((trigger) =>
-        trigger.kind === "cron"
-          ? [em.summarySchedule({ when: repeatText(trigger.expression, loc), zone: trigger.time_zone })]
-          : [],
-      )
-      .join("; ");
-
-  const time = (iso: string | null | undefined) => (iso ? startedText(iso, now, loc) : "");
 
   function nextText(job: Job): string {
     const next = nextRun(job, soonest.get(job.id), fires.data?.complete ?? false);
-    if (next.kind === "at") return time(next.at);
-    if (next.kind === "far") return m.nextFar();
-    return next.kind === "none" ? m.noNext() : m.noValue();
+    if (next.kind === "at") return m.nextAt({ time: shortText(next.at, now, loc) });
+    return next.kind === "far" ? m.nextFar() : "";
   }
 </script>
 
@@ -122,16 +125,31 @@
 
 {#snippet newJob(look: string)}
   {#if canCreate}
-    <a class={look} href={resolve("/(app)/w/[ws]/jobs/new", { ws })}>{m.newJob()}</a>
+    <!-- eslint-disable svelte/no-navigation-without-resolve -- resolved in newAddress -->
+    <a class={look} href={newAddress("job")} data-sveltekit-replacestate data-sveltekit-noscroll>
+      <Icon name="plus" />{m.newJob()}
+    </a>
+    <!-- eslint-enable svelte/no-navigation-without-resolve -->
   {/if}
 {/snippet}
 
 <svelte:head><title>{m.title()} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 <div class="k-page">
-  <PageHead title={m.title()} help={m.emptyBody()}>
+  <PageHead title={m.title()} help={m.emptyBody()} bar={canCreate}>
     {#snippet actions()}
-      <a class="k-btn" href={resolve("/(app)/w/[ws]/projects", { ws })}>{m.projects()}</a>
-      <a class="k-btn" href={resolve("/(app)/w/[ws]/jobs/schedule", { ws })}>{m.scheduleLink()}</a>
+      <MoreMenu name={m.title()}>
+        {#snippet items(close)}
+          {#if caps.data?.menu.includes("pipelines")}
+            <a role="menuitem" href={resolve("/(app)/w/[ws]/pipelines", { ws })} onclick={close}>
+              {frame.menuPipelines()}
+            </a>
+          {/if}
+          <a role="menuitem" href={resolve("/(app)/w/[ws]/jobs/schedule", { ws })} onclick={close}>
+            {m.scheduleLink()}
+          </a>
+          <a role="menuitem" href={resolve("/(app)/w/[ws]/projects", { ws })} onclick={close}>{m.projects()}</a>
+        {/snippet}
+      </MoreMenu>
       {@render newJob("k-btn k-btn--primary")}
     {/snippet}
   </PageHead>
@@ -140,25 +158,34 @@
     label={m.filtersLabel()}
     bind:search
     searchLabel={m.searchLabel()}
-    set={(filters.failing ? 1 : 0) + (filters.compute ? 1 : 0)}
+    set={[filters.mine, filters.failing, filters.compute].filter(Boolean).length}
+    phone="set"
   >
     <label class="k-filter">
       <input
         type="checkbox"
-        checked={filters.failing}
-        onchange={(e) => show({ ...filters, q: search.trim(), failing: e.currentTarget.checked })}
+        checked={filters.mine}
+        onchange={(e) => show({ ...filters, q: search.trim(), mine: e.currentTarget.checked })}
       />
-      <span>{m.filterFailing()}</span>
+      <span>{m.filterMine()}</span>
     </label>
-    <Lazy load={computeFilter}>
-      {#snippet children(ComputeFilter)}
-        <ComputeFilter
-          {ws}
-          value={filters.compute}
-          onchange={(compute) => show({ ...filters, q: search.trim(), compute })}
-        />
-      {/snippet}
-    </Lazy>
+    {#if filters.failing}
+      <label class="k-filter">
+        <input type="checkbox" checked onchange={() => show({ ...filters, q: search.trim(), failing: false })} />
+        <span>{m.filterFailing()}</span>
+      </label>
+    {/if}
+    {#if filters.compute}
+      <Lazy load={computeFilter}>
+        {#snippet children(ComputeFilter)}
+          <ComputeFilter
+            {ws}
+            value={filters.compute}
+            onchange={(compute) => show({ ...filters, q: search.trim(), compute })}
+          />
+        {/snippet}
+      </Lazy>
+    {/if}
   </FilterRow>
 
   {#if list.isPending}
@@ -166,16 +193,18 @@
   {:else if list.isError}
     <ErrorState read error={list.error} onRetry={() => list.refetch()} />
   {:else if shown.length === 0}
-    {#if filters.failing || filters.compute || filters.q}
+    {#if filters.failing || filters.compute || filters.mine || filters.q}
       <Empty
-        title={filters.q || filters.compute ? m.noFoundTitle() : m.noMatchTitle()}
-        body={filters.compute
-          ? m.noFoundComputeBody()
-          : !filters.q
-            ? m.noMatchBody()
-            : filters.failing
-              ? m.noFoundFailingBody({ text: filters.q })
-              : m.noFoundBody({ text: filters.q })}
+        title={filters.q || filters.compute || filters.mine ? m.noFoundTitle() : m.noMatchTitle()}
+        body={filters.mine
+          ? m.noFoundMineBody()
+          : filters.compute
+            ? m.noFoundComputeBody()
+            : !filters.q
+              ? m.noMatchBody()
+              : filters.failing
+                ? m.noFoundFailingBody({ text: filters.q })
+                : m.noFoundBody({ text: filters.q })}
         icon="search"
       >
         {#snippet actions()}
@@ -189,66 +218,27 @@
       </Empty>
     {/if}
   {:else}
-    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-    <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.listLabel()}>
-      <table class="k-grid k-grid--rows">
-        <thead>
-          <tr>
-            <th>{m.colName()}</th>
-            <th>{m.colLast()}</th>
-            <th>{m.colNext()}</th>
-            <th>{m.colRecent()}</th>
-            <th class="c-opt wide">{m.colOwner()}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {#each shown as job (job.id)}
-            {@const runs = recentRuns(job)}
-            {@const last = lastRun(job)}
-            <tr>
-              <td class="lead">
-                <a class="jb-name" href={resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: job.id })}>{job.name}</a>
-                {#if job.paused}<span class="k-badge">{m.paused()}</span>{/if}
-                {#if isManaged(job)}<span class="k-badge">{m.managed()}</span>{/if}
-              </td>
-              <td class="state">
-                {#if last}
-                  {@const v = runStateView(last.state)}
-                  <span class={badgeClass(v.tone)}>{v.word}</span>
-                  <span class="jb-quiet jb-wide">{time(last.queued_at)}</span>
-                {:else}
-                  <span class="jb-quiet">{m.noValue()}</span>
-                {/if}
-              </td>
-              <td data-label={m.colNext()}>
-                {nextText(job)}
-                {#if schedule(job)}<span class="jb-quiet jb-schedule">{schedule(job)}</span>{/if}
-              </td>
-              <td class="jb-recent">
-                {#if runs.length === 0}
-                  <!-- A server that does not send the runs yet says nothing about whether there were any. -->
-                  <span class="jb-quiet">{job.recent_runs ? m.noRuns() : m.noValue()}</span>
-                {:else}
-                  <ol class="jb-strip" aria-label={recentLabel(runs)}>
-                    {#each runs as r (r.id)}
-                      {@const v = runStateView(r.state)}
-                      <li
-                        class="jb-dot jb-dot--{v.tone}"
-                        title={m.runTitle({ state: v.word, time: time(r.queued_at) })}
-                      ></li>
-                    {/each}
-                  </ol>
-                {/if}
-              </td>
-              <td class="c-opt wide">{principalText(job.owner)}</td>
-            </tr>
-          {/each}
-        </tbody>
-      </table>
-      <div class="k-grid-foot">
-        <span>{m.shownLine({ shown: nf.format(shown.length) })}</span>
-        {@render more()}
-      </div>
-    </div>
+    <ul class="k-list jb-list" aria-label={m.listLabel()}>
+      {#each shown as job (job.id)}
+        <ListRow
+          {...jobIcon(job)}
+          name={job.name}
+          href={resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: job.id })}
+          line={jobLine(job, now, loc)}
+          end={nextText(job)}
+        >
+          <RunBars runs={recentRuns(job)} {now} locale={loc} />
+        </ListRow>
+      {/each}
+    </ul>
+    {#if list.hasNextPage}<div class="jb-more">{@render more()}</div>{/if}
   {/if}
 </div>
+
+{#if view}
+  <Lazy load={newJobWindow}>
+    {#snippet children(NewJob)}
+      <NewJob {ws} {view} pipelines={caps.data?.create.includes("pipeline") ?? false} onview={showNew} />
+    {/snippet}
+  </Lazy>
+{/if}

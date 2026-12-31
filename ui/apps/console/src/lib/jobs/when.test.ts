@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { setTimeZone } from "#lib/i18n/runtime.svelte.ts";
 import { atText, daysFrom, nameText, shortText, dateText, longText } from "./when.ts";
 
 const now = new Date(2026, 11, 30, 9, 0).getTime(); // a Wednesday, by the reader's clock
@@ -30,6 +31,27 @@ describe("a day and a clock in words", () => {
     expect(atText(undefined, now, "en")).toBe("");
     expect(nameText("soon", now, "en")).toBe("");
     expect(shortText("soon", now, "en")).toBe("");
+  });
+});
+
+describe("in the profile's zone, whatever the browser's is", () => {
+  afterEach(() => setTimeZone(undefined));
+  const noon = Date.parse("2026-12-31T12:00:00Z");
+  it("the clock, the day beside today and the year", () => {
+    const late = "2026-12-31T20:00:00Z";
+    setTimeZone("UTC");
+    expect(atText(late, noon, "en")).toBe("today at 20:00");
+    setTimeZone("Asia/Kolkata");
+    expect(atText(late, noon, "en")).toBe("tomorrow at 01:30");
+    expect(shortText("2027-01-10T20:00:00Z", noon, "en")).toBe("Jan 11, 2027 01:30");
+    expect(dateText(Date.parse("2026-12-10T20:00:00Z"), noon, "en-GB")).toBe("11 Dec");
+    setTimeZone("America/New_York");
+    expect(nameText("2026-12-31T03:00:00Z", noon, "en")).toBe("Yesterday, 22:00");
+  });
+  it("a day of 23 hours is one day", () => {
+    setTimeZone("Europe/Berlin");
+    expect(daysFrom(Date.parse("2026-03-28T12:00:00Z"), Date.parse("2026-03-29T22:30:00Z"))).toBe(2);
+    expect(daysFrom(Date.parse("2026-03-28T23:30:00Z"), Date.parse("2026-03-29T21:30:00Z"))).toBe(0);
   });
 });
 

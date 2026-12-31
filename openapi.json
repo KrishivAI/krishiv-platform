@@ -9822,6 +9822,13 @@
             "description": "`job_…`.",
             "type": "string"
           },
+          "last_result": {
+            "description": "The state its latest ended run ended in, skipped ones aside: the run that ended last, which need not be the one\nqueued last nor one of `recent_runs`. Null when none has ended. `failing=` and `last_result=` go by it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "managed_by": {
             "description": "`console`, or the project that manages it.",
             "type": "string"
@@ -17959,7 +17966,7 @@
         "description": "`POST /statements`'s body. Its `Debug` leaves the text out.",
         "properties": {
           "catalog": {
-            "description": "The session's current catalog. Engine 0.3.2 refuses a statement with it: name tables in full\n(`catalog.schema.table`).",
+            "description": "The session's current catalog, where `schema.table` is looked up. A compute on an engine before 0.4.0 refuses a\nstatement with it.",
             "type": [
               "string",
               "null"
@@ -17998,7 +18005,7 @@
             ]
           },
           "schema": {
-            "description": "The session's current schema. Engine 0.3.2 refuses a statement with it, as with `catalog`.",
+            "description": "The session's current schema, where a table's name alone is looked up: a schema of `catalog`. A compute on an\nengine before 0.4.0 refuses a statement with it.",
             "type": [
               "string",
               "null"

@@ -26,7 +26,8 @@
   import { runStateView, type Run } from "#lib/jobs/model.ts";
   import { jobQuery, jobRunsQuery, runQuery, runTasksQuery } from "#lib/jobs/queries.ts";
   import { jobVersionQuery } from "#lib/jobs/rerun.ts";
-  import { LIVE_POLL_MS, startedText } from "#lib/queries/live.ts";
+  import { nameText } from "#lib/jobs/when.ts";
+  import { LIVE_POLL_MS } from "#lib/queries/live.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -131,7 +132,7 @@
     const timer = setInterval(() => (now = Date.now()), 60_000);
     return () => clearInterval(timer);
   });
-  const time = (iso: string) => startedText(iso, now, loc);
+  const time = (iso: string) => nameText(iso, now, loc);
   // A chosen run that the list has not reached is still an option of its select.
   const known = (id: string) => listed.find((r) => r.id === id) ?? [runA.data, runB.data].find((r) => r?.id === id);
   const options = $derived.by(() => {

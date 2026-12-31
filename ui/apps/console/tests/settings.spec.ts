@@ -139,6 +139,25 @@ test("a default compute that is not in the list stays chosen", async ({ page }) 
   ).toHaveText("cmp-gone (not in the list)");
 });
 
+test("a compute made for a run is no default to choose, and one that is set stays shown by its name", async ({
+  page,
+}) => {
+  const made = (id: string, name: string, kind: string) => ({ ...COMPUTES.items[0], id, name, kind });
+  const overrides: Overrides = {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes": {
+      json: { items: [...COMPUTES.items, made("cmp-run", "run-7", "job"), made("cmp-pl", "orders-pl", "pipeline")] },
+    },
+  };
+  const compute = page.getByRole("combobox", { name: "Default compute" });
+  await open(page, overrides);
+  await expect(compute.getByRole("option", { name: COMPUTES.items[0]?.name ?? "", exact: true })).toBeAttached();
+  await expect(compute.getByRole("option", { name: /run-7|orders-pl/ })).toHaveCount(0);
+  overrides[`GET ${SETTINGS_PATH}compute.default`] = { json: { ...SETTINGS["compute.default"], value: "cmp-run" } };
+  await open(page, overrides);
+  await expect(compute.getByRole("option", { selected: true })).toHaveText("run-7");
+  await expect(compute.getByRole("option", { name: "orders-pl" })).toHaveCount(0);
+});
+
 test("anyone whose capability report has no settings entry reads not found, and nothing is asked", async ({ page }) => {
   const stubs = await open(page, {
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
