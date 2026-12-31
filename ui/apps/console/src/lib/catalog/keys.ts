@@ -48,6 +48,8 @@ export const catalogKeys = {
    * The volumes the Files page found. Not under `object`: every change of any object would walk all schemas again.
    */
   places: (ws: string) => ["w", ws, "volume", "places"] as const,
+  /** The schemas a new volume can go in. */
+  rooms: (ws: string) => ["w", ws, "volume", "rooms"] as const,
   /** Every folder of a volume, for an upload that ends while another folder is open. */
   filesAll: (ws: string, vol: string) => ["w", ws, "volume", "files", vol] as const,
   files: (ws: string, vol: string, prefix: string) => ["w", ws, "volume", "files", vol, prefix] as const,

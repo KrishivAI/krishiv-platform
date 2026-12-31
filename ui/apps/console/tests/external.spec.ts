@@ -590,9 +590,8 @@ test.describe("register an external Postgres and browse it", () => {
   }) => {
     const all = { ...ONE, ...CRM, [`GET ${W}/catalogs`]: { json: { items: [FOREIGN] } } };
     await open(page, "/w/acme/catalog", all);
-    await expect(page.getByRole("table", { name: "Catalogs" })).toContainText("External database");
     await expect(
-      page.getByRole("table", { name: "Catalogs" }).getByRole("link", { name: "crm", exact: true }),
+      page.getByRole("region", { name: "Connected databases" }).getByRole("link", { name: "crm", exact: true }),
     ).toHaveAttribute("href", "/w/acme/catalog/__database/crm");
     await expect(page.getByRole("link", { name: "crm_pg" })).toHaveAttribute(
       "href",

@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 // The catalog explorer, its tree, and the pages of a catalog and a schema.
 import { expect, test } from "@playwright/test";
-import { CAPABILITIES, ME, OBJECT_ORDER, searched } from "./stubs";
+import { CAPABILITIES, OBJECT_ORDER, searched } from "./stubs";
 import { open, refusal, axe, tabs, facts, ORDER_PAGE, LOOKUP, COMMITS, lookupOf } from "./catalog-page";
 
 test.describe("Catalog explorer and object pages", () => {
@@ -52,95 +52,30 @@ test.describe("Catalog explorer and object pages", () => {
     await expect(page.getByText("Not found, or not visible to you")).toHaveCount(0);
   });
 
-  test("the explorer lists the catalogs the person may use, each a link, with owner and schemas; the menu has Recently deleted", async ({
+  test("the databases that are read where they are stand below the tables; the menu has Recently deleted", async ({
     page,
   }) => {
     await open(page, "/w/acme/catalog");
-    const list = page.getByRole("table", { name: "Catalogs" });
-    await expect(list.getByRole("link")).toHaveText(["main", "samples"]);
-    await expect(list.getByRole("link", { name: "main" })).toHaveAttribute("href", "/w/acme/catalog/main");
-    await expect(list.getByRole("columnheader")).toHaveText(["Name", "Type", "Owner", "Schemas", "Created"]);
-    await expect(list.getByRole("row", { name: /^main/ }).getByRole("cell").nth(3)).toHaveText("2");
-    // A registered database is not asked for its schemas.
-    await expect(
-      list
-        .getByRole("row", { name: /^samples/ })
-        .getByRole("cell")
-        .nth(3),
-    ).toHaveText("");
-    await expect(page.getByText("2 catalogs")).toBeVisible();
-    await page.getByRole("button", { name: "More actions: Catalog" }).click();
+    const databases = page.getByRole("region", { name: "Connected databases" });
+    await expect(databases.getByRole("link")).toHaveText(["samples"]);
+    await page.getByRole("button", { name: "More actions: Data" }).click();
     await expect(page.getByRole("menuitem", { name: "Recently deleted" })).toHaveAttribute(
       "href",
       "/w/acme/catalog/__deleted",
     );
   });
 
-  test("the filters are in the address, and one that matches nothing can be cleared", async ({ page }) => {
-    await open(page, "/w/acme/catalog?type=foreign");
-    const list = page.getByRole("table", { name: "Catalogs" });
-    await expect(list.getByRole("link")).toHaveText(["samples"]);
-    await expect(page.getByText("1 catalog", { exact: true })).toBeVisible();
-    await page.getByLabel("Type").selectOption({ label: "Any" });
-    await expect(page).toHaveURL("/w/acme/catalog");
-    await expect(list.getByRole("link")).toHaveCount(2);
-    await page.goto("/w/acme/catalog?owner=me&type=foreign");
-    await expect(page.getByText("No catalog matches these filters.")).toBeVisible();
-    await page.getByRole("button", { name: "Clear filters" }).click();
-    await expect(page).toHaveURL("/w/acme/catalog");
-    await expect(list.getByRole("link")).toHaveCount(2);
-  });
-
   const CATALOGS_AT = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/catalogs";
-  const row = (id: string, name: string, owner: string) => ({
-    id,
-    name,
-    kind: "managed",
-    comment: null,
-    owner,
-    created_at: "2026-11-02T09:00:00Z",
-    version: 1,
-  });
-  const TWO_OWNERS = {
-    [`GET ${CATALOGS_AT}`]: {
-      json: {
-        items: [row("cat_mine", "finance", ME.id), row("cat_ben", "sales", "usr_ben")],
-      },
-    },
-  };
-
-  test("Mine keeps the catalogs of the person signed in", async ({ page }) => {
-    await open(page, "/w/acme/catalog", TWO_OWNERS);
-    const list = page.getByRole("table", { name: "Catalogs" });
-    await expect(list.getByRole("link")).toHaveText(["finance", "sales"]);
-    await page.getByLabel("Mine").check();
-    await expect(page).toHaveURL("/w/acme/catalog?owner=me");
-    await expect(list.getByRole("link")).toHaveText(["finance"]);
-    await expect(list.getByRole("row", { name: /^finance/ })).toContainText("You");
-    await expect(page.getByText("1 catalog", { exact: true })).toBeVisible();
-  });
-
-  test("Mine does not say that nothing matches when the person could not be read", async ({ page }) => {
-    await open(page, "/w/acme/catalog?owner=me", { ...TWO_OWNERS, "GET /api/v1/me": refusal(403, "forbidden") });
-    const main = page.getByRole("main");
-    await expect(main.getByRole("alert")).toBeVisible();
-    await expect(page.getByText("No catalog matches these filters.")).toHaveCount(0);
-    await expect(page.getByText("0 catalogs")).toHaveCount(0);
-    await page.route("**/api/v1/me", (route) => route.fulfill({ json: ME }));
-    await main.getByRole("button", { name: "Try again" }).click();
-    await expect(page.getByRole("table", { name: "Catalogs" }).getByRole("link")).toHaveText(["finance"]);
-  });
-
   const MAY_CREATE = {
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
       json: { ...CAPABILITIES, verbs: { ...CAPABILITIES.verbs, catalog: ["CREATE"] } },
     },
   };
 
-  test("+ New's address opens the form and keeps the filters", async ({ page }) => {
-    await open(page, "/w/acme/catalog?type=managed&new=catalog", MAY_CREATE);
+  test("+ New's address opens the form and keeps the rest of the address", async ({ page }) => {
+    await open(page, "/w/acme/catalog?open=tbl_order&new=catalog", MAY_CREATE);
     await expect(page.getByRole("dialog", { name: "New catalog" })).toBeVisible();
-    await expect(page).toHaveURL("/w/acme/catalog?type=managed");
+    await expect(page).toHaveURL("/w/acme/catalog?open=tbl_order");
   });
 
   test("New catalog: from + New's address, a taken name, then the new catalog's page", async ({ page }) => {
@@ -186,8 +121,10 @@ test.describe("Catalog explorer and object pages", () => {
 
   test("without the right to create a catalog there is no New catalog", async ({ page }) => {
     await open(page, "/w/acme/catalog");
-    await expect(page.getByRole("link", { name: "Load data" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "New catalog" })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Add data" })).toBeVisible();
+    await page.getByRole("button", { name: "More actions: Data" }).click();
+    await expect(page.getByRole("menuitem", { name: "Recently deleted" })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "New catalog" })).toHaveCount(0);
   });
 
   test("find a table by name: Go to reads GET …/lookup once and opens the name it resolved to", async ({ page }) => {
@@ -237,26 +174,23 @@ test.describe("Catalog explorer and object pages", () => {
     await expect(page).toHaveURL("/w/acme/catalog");
   });
 
-  test("the tree stands beside the page from 1024 pixels, in a drawer on a tablet, and not on a phone", async ({
+  test("the tree stands in the left section: open on a wide screen, closed on a tablet, and not on a phone", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await open(page, ORDER_PAGE, LOOKUP);
-    const browse = page.getByRole("button", { name: "Browse", exact: true });
     const side = page.getByRole("tree");
+    const section = page.getByRole("button", { name: "Left section" });
     await expect(side).toBeVisible();
-    await expect(browse).toBeHidden();
     await page.setViewportSize({ width: 800, height: 1100 });
     await expect(side).toBeHidden();
-    await browse.click();
-    const drawer = page.getByRole("dialog", { name: "Catalog" });
-    await expect(drawer.getByRole("tree")).toBeVisible();
+    await section.click();
+    await expect(side).toBeVisible();
     await axe(page);
-    await drawer.getByRole("button", { name: "Close" }).click();
-    await expect(drawer).toBeHidden();
-    await expect(browse).toBeFocused();
+    await section.click();
+    await expect(side).toBeHidden();
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(browse).toBeHidden();
+    await expect(section).toBeHidden();
     await expect(side).toBeHidden();
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("order");
   });

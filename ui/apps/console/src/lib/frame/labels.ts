@@ -16,6 +16,7 @@ const MENU: Record<string, () => string> = {
   pipelines: m.menuPipelines,
   computes: m.menuComputes,
   queries: m.menuQueries,
+  runs: m.menuRuns,
   monitoring: m.menuMonitoring,
   activity: m.menuActivity,
   access: m.menuAccess,

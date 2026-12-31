@@ -21,7 +21,11 @@ export { encodePath } from "#lib/sql/saved.ts";
 export async function openAgain(ws: string, q: Pick<QuerySummary, "id">): Promise<string> {
   const record = body(await api.GET("/api/v1/w/{ws}/queries/{query_id}", { params: { path: { ws, query_id: q.id } } }));
   if (!record.statement_text) throw new Error(m.runAgainNoText());
-  const text = `-- ${m.againMasked()}\n${record.statement_text}\n`;
+  return openText(ws, `-- ${m.againMasked()}\n${record.statement_text}\n`);
+}
+
+/** Puts a text into a new file of My files for the SQL editor, or under the new query on a server without files. */
+export async function openText(ws: string, text: string): Promise<string> {
   try {
     const written = await createFree({ write: (path, t, token) => writeFile(ws, path, t, token) }, untitledName, text);
     return written.path;

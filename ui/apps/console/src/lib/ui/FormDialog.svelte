@@ -17,20 +17,23 @@
     locked = false,
     wide = false,
     onsubmit,
+    onback,
     onclose,
     notice,
     children,
   }: {
     open?: boolean;
     title: string;
-    /** The words of the button that sends the form. */
-    action: string;
+    /** The words of the button that sends the form; without it there is nothing to send, only things to choose. */
+    action?: string;
     busy?: boolean;
     /** It cannot be cancelled now: the answer on its way is shown only once. */
     locked?: boolean;
     /** Room for two columns, for a list of choices. */
     wide?: boolean;
-    onsubmit: () => void;
+    onsubmit?: () => void;
+    /** This is a second window: its left button goes back to the first one. */
+    onback?: () => void;
     /** It was cancelled or closed. */
     onclose?: () => void;
     /** Between the fields and the buttons, always in sight. */
@@ -91,7 +94,7 @@
     onsubmit={async (e) => {
       e.preventDefault();
       if (busy) return;
-      onsubmit();
+      onsubmit?.();
       await tick();
       toWrong();
     }}
@@ -100,8 +103,10 @@
     <div class="body stack">{@render children()}</div>
     {#if notice}<div class="notice">{@render notice()}</div>{/if}
     <footer>
-      <button type="button" class="k-btn" disabled={locked} onclick={() => (open = false)}>{m.cancel()}</button>
-      <button class="k-btn k-btn--primary" disabled={busy}>{action}</button>
+      <button type="button" class="k-btn" disabled={locked} onclick={onback ?? (() => (open = false))}>
+        {onback ? m.back() : m.cancel()}
+      </button>
+      {#if action}<button class="k-btn k-btn--primary" disabled={busy}>{action}</button>{/if}
     </footer>
   </form>
 </dialog>

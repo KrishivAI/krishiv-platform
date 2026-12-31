@@ -64,14 +64,17 @@ export const WORKSPACE_MENU: readonly MenuEntry[] = [
   {
     id: "activity",
     icon: "pulse",
-    path: "/queries",
+    path: "/activity",
     pages: [
+      { id: "activity", path: "/activity" },
       { id: "queries", path: "/queries" },
+      { id: "runs", path: "/runs" },
       { id: "alerts", path: "/alerts" },
-      { id: "monitoring", path: "/monitoring" },
       { id: "requests", path: "/access?tab=requests" },
-      { id: "approvals", path: "/approvals" },
+      { id: "monitoring", path: "/monitoring" },
     ],
+    // The changes that agents ask for are among the requests; each has a page of its own.
+    under: ["/approvals"],
   },
   {
     id: "admin",
@@ -90,8 +93,8 @@ export const WORKSPACE_MENU: readonly MenuEntry[] = [
 /** The entries a phone's bottom bar has room for; the others are behind "More". */
 export const ON_PHONE: ReadonlySet<string> = new Set(["home", "data", "sql", "jobs"]);
 
-/** The pages of the Activity entry where a person answers requests: they are a pair of their own. */
-export const isRequests = (id: string): boolean => id === "requests" || id === "approvals";
+/** The pages of the Activity entry whose rows its first page, `/activity`, shows together. */
+const IN_ACTIVITY: ReadonlySet<string> = new Set(["queries", "runs", "alerts", "requests"]);
 
 /**
  * The workspace pages this console build has (a route under `routes/(app)/w/[ws]`). The capability report may name
@@ -152,7 +155,13 @@ export function shownMenu(
   org = false,
 ): MenuEntry[] {
   if (ids?.length === 0) return [];
-  const may = (id: string) => (id === "requests" ? requests : WORKSPACE_PAGES.has(id) && (ids?.includes(id) ?? true));
+  const may = (id: string): boolean => {
+    if (id === "requests") return requests;
+    // Together they are worth a page where there is more than one of them.
+    if (id === "activity") return [...IN_ACTIVITY].filter(may).length > 1;
+    const area = id === "runs" ? "jobs" : id;
+    return WORKSPACE_PAGES.has(area) && (ids?.includes(area) ?? true);
+  };
   return WORKSPACE_MENU.flatMap((e) => {
     if (!e.pages) return may(e.id) ? [e] : [];
     const pages = e.pages.filter((p) => may(p.id));

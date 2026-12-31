@@ -1,0 +1,327 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+// What Activity lists: queries, runs, alerts and requests, each as a row of the same shape, then put into the page's
+// sections. A row says only what its list answer holds; what a query returned, for one, is in no answer.
+import { nameOf } from "#lib/access/name.ts";
+import type { AlertObject, Condition } from "#lib/alerts/document.ts";
+import { readAlert } from "#lib/alerts/document.ts";
+import { testText } from "#lib/alerts/text.ts";
+import { plainText, stateAt, stateView as proposalState, whoText, type Proposal } from "#lib/approvals/model.ts";
+import * as m from "#lib/i18n/gen/activity-rows.ts";
+import { runStateView, runTook, type Run } from "#lib/jobs/model.ts";
+import { clock, dayText, daysFrom, longText } from "#lib/jobs/when.ts";
+import type { QuerySource, QuerySummary } from "#lib/queries/model.ts";
+import { listText } from "#lib/queries/words.ts";
+import type { AccessRequest } from "#lib/requests/queries.ts";
+import { askedLevel, type Level } from "#lib/share/levels.ts";
+import type { IconName } from "#lib/ui/icons.ts";
+
+export const KINDS = ["query", "run", "alert", "request", "proposal"] as const;
+export type Kind = (typeof KINDS)[number];
+
+export type Row = {
+  kind: Kind;
+  id: string;
+  /** What one read of a query is asked with: `id` is the key of its row. */
+  read?: string;
+  /** A run's job, whose page the run is under. */
+  job?: string;
+  /** It goes on now; `at` is then when it began. */
+  now?: boolean;
+  /** It waits for the answer of the person who reads. */
+  waits?: boolean;
+  /** An alert whose condition does not hold: it is listed under its own heading, not by its time. */
+  quiet?: boolean;
+  /** When it happened, for the order and the day; 0 when the answer has no time. */
+  at: number;
+  icon: IconName;
+  tone?: "err" | "warn";
+  name: string;
+  line: string;
+  /** Something went wrong: kept by "Only problems". */
+  bad?: boolean;
+  /** What "Find" looks through beside the name and the line. */
+  words?: string;
+};
+
+export const rowKey = (r: Pick<Row, "kind" | "id">): string => `${r.kind}:${r.id}`;
+
+const time = (iso: string | null | undefined): number => {
+  const t = Date.parse(iso ?? "");
+  return Number.isFinite(t) ? t : 0;
+};
+
+/** Who ran a query: the person who reads is "You", an agent is said to be one. */
+export function queryWho(q: Pick<QuerySummary, "source" | "source_name" | "person" | "mine">): string {
+  if (q.source === "agent" && (q.source_name || q.person)) return m.agent({ name: q.source_name || q.person });
+  if (q.mine) return m.you();
+  return q.person || m.noOne();
+}
+
+const IN: Partial<Record<QuerySource, (v: { who: string }) => string>> = {
+  sql_editor: m.inSql,
+  notebook: m.inNotebook,
+  job_run: m.inJob,
+  bi_tool: m.inTool,
+};
+
+function queryLine(q: QuerySummary, who: string, locale?: string): string {
+  const took = q.wall_ms === null ? undefined : longText(q.wall_ms, locale);
+  switch (q.state) {
+    case "queued":
+      return m.waitsToStart({ who });
+    case "running":
+      return IN[q.source]?.({ who }) ?? who;
+    case "failed":
+      return took ? m.failedAfter({ who, time: took }) : m.failed({ who });
+    case "cancelled":
+      return took ? m.stoppedAfter({ who, time: took }) : m.stopped({ who });
+    default:
+      return took ? m.took({ who, time: took }) : who;
+  }
+}
+
+export function queryName(q: Pick<QuerySummary, "text" | "text_hidden">): string {
+  // A text that begins with a comment is named by it.
+  return q.text_hidden ? m.textHidden() : listText(q.text).replace(/^--\s*/, "") || m.noText();
+}
+
+export function queryRow(q: QuerySummary, locale?: string): Row {
+  const now = q.state === "queued" || q.state === "running";
+  const bad = q.state === "failed";
+  return {
+    kind: "query",
+    id: q.key,
+    read: q.id,
+    now,
+    at: time(now ? (q.started_at ?? q.submitted_at) : (q.ended_at ?? q.started_at ?? q.submitted_at)),
+    icon: bad ? "err" : "code",
+    ...(bad ? { tone: "err" as const } : {}),
+    name: queryName(q),
+    line: queryLine(q, queryWho(q), locale),
+    bad,
+    words: `${q.text} ${q.person} ${q.source_name ?? ""} ${q.compute} ${q.query_tag ?? ""}`,
+  };
+}
+
+function runLine(r: Run, locale?: string): string {
+  const ms = r.ended_at ? runTook(r, 0) : undefined;
+  const took = ms === undefined ? undefined : longText(ms, locale);
+  const { state, word } = runStateView(r.state);
+  switch (state) {
+    case "queued":
+    case "waiting":
+      return m.runWaits();
+    case "running":
+      return m.runRunning();
+    case "cancelling":
+      return m.runStopping();
+    case "succeeded":
+      return took ? m.runFinishedIn({ time: took }) : m.runFinished();
+    case "failed":
+      return took ? m.runFailedAfter({ time: took }) : m.runFailed();
+    case "timed_out":
+      return m.runTimedOut();
+    case "cancelled":
+      return m.runStopped();
+    case "skipped":
+      return m.runSkipped();
+    default:
+      return word;
+  }
+}
+
+export function runRow(r: Run, locale?: string): Row {
+  const { state, busy, tone } = runStateView(r.state);
+  const bad = tone === "err";
+  return {
+    kind: "run",
+    id: r.id,
+    job: r.job_id,
+    now: busy,
+    at: time(busy ? (r.started_at ?? r.queued_at) : (r.ended_at ?? r.started_at ?? r.queued_at)),
+    icon: bad ? "err" : state === "succeeded" ? "check" : busy ? "jobs" : "minus",
+    ...(bad ? { tone: "err" as const } : {}),
+    name: r.job_name,
+    line: runLine(r, locale),
+    bad,
+    words: r.actor ? nameOf({ id: r.actor.id, name: r.actor.name ?? undefined }) : "",
+  };
+}
+
+/** What an alert tells about, to stand inside a sentence. */
+export function whatHolds(c: Condition | null, locale?: string): string | undefined {
+  if (!c) return undefined;
+  if (c.type === "any_rows") return m.whatRows();
+  const say = { first: m.whatFirst, min: m.whatMin, max: m.whatMax, sum: m.whatSum, avg: m.whatAvg }[c.reduce];
+  return say({ column: c.column, test: testText(c, locale) });
+}
+
+function alertLine(a: AlertObject, locale?: string): string {
+  if (!a.enabled) return m.alertOff();
+  switch (a.state) {
+    case "triggered": {
+      const what = whatHolds(readAlert(a.document).condition, locale);
+      return what ? m.alertTrue({ what }) : m.alertLimit();
+    }
+    case "error":
+      return m.alertError();
+    case "no_data":
+      return m.alertNoData();
+    case "pending":
+      return m.alertPending();
+    default:
+      return m.alertOk();
+  }
+}
+
+export const alertName = (a: Pick<AlertObject, "document" | "name">): string => readAlert(a.document).title || a.name;
+
+export function alertRow(a: AlertObject, locale?: string): Row {
+  // An alert that is off is not checked, so its last state says nothing about now.
+  const bad = a.enabled && ["triggered", "error", "no_data"].includes(a.state);
+  return {
+    kind: "alert",
+    id: a.id,
+    quiet: !bad,
+    at: time(a.state_since),
+    icon: "bell",
+    ...(bad ? { tone: "warn" as const } : {}),
+    name: alertName(a),
+    line: alertLine(a, locale),
+    bad,
+    words: `${a.name} ${a.created_by.name}`,
+  };
+}
+
+const ASKS: Record<Level, (v: { who: string; name: string }) => string> = {
+  view: m.asksRead,
+  edit: m.asksChange,
+  run: m.asksRun,
+  use: m.asksUse,
+  manage: m.asksManage,
+};
+const YOU_ASKED: Record<Level, (v: { name: string }) => string> = {
+  view: m.youAskedRead,
+  edit: m.youAskedChange,
+  run: m.youAskedRun,
+  use: m.youAskedUse,
+  manage: m.youAskedManage,
+};
+
+function requestLine(r: AccessRequest, waits: boolean, by: string | undefined): string {
+  switch (r.state) {
+    case "open":
+      return waits ? m.waitsForYou() : m.waitsForAnswer();
+    case "approved":
+      return by ? m.givenBy({ who: by }) : m.given();
+    case "declined":
+      return by ? m.declinedBy({ who: by }) : m.declined();
+    default:
+      return m.withdrawn();
+  }
+}
+
+export function requestRow(r: AccessRequest, me: string | undefined): Row {
+  const own = r.requester.id === me;
+  const open = r.state === "open";
+  const waits = open && !own;
+  // Once approved, the verbs are those given, which may be others than those asked for.
+  const level = r.state === "approved" ? undefined : askedLevel(r.object, r.verbs);
+  const who = nameOf(r.requester);
+  const by = r.decided_by && r.decided_by.id !== me ? nameOf(r.decided_by) : undefined;
+  return {
+    kind: "request",
+    id: r.id,
+    waits,
+    at: time(r.created_at),
+    icon: "users",
+    name: own
+      ? (level ? YOU_ASKED[level] : m.youAskedAccess)({ name: r.name })
+      : (level ? ASKS[level] : m.asksAccess)({ who, name: r.name }),
+    line: requestLine(r, waits, by),
+    words: r.message,
+  };
+}
+
+export function proposalRow(p: Proposal, now: number): Row {
+  const state = stateAt(p, now);
+  const waits = state === "open";
+  return {
+    kind: "proposal",
+    id: p.id,
+    waits,
+    at: time(p.created_at),
+    icon: state === "failed" ? "err" : "users",
+    ...(state === "failed" ? { tone: "err" as const } : {}),
+    name: m.agentAsks({ who: whoText(p.proposer) }),
+    line: m.proposal({ target: plainText(p.target), state: waits ? m.waitsForYou() : proposalState(state).word }),
+    bad: state === "failed",
+    words: plainText(p.summary),
+  };
+}
+
+/** The rows a person looks for: every word they typed is in the row, whatever its case. */
+export function find(rows: readonly Row[], typed: string, onlyProblems: boolean): Row[] {
+  const words = typed.toLocaleLowerCase().split(/\s+/).filter(Boolean);
+  return rows.filter((r) => {
+    if (onlyProblems && !r.bad) return false;
+    const all = `${r.name} ${r.line} ${r.words ?? ""}`.toLocaleLowerCase();
+    return words.every((w) => all.includes(w));
+  });
+}
+
+/** One read of the page: its rows, newest first, and whether the server has older ones. */
+export type Source = { rows: readonly Row[]; more: boolean };
+
+/**
+ * How far back the page can show every source: the newest of the last rows of those that have more. Below it a row of
+ * one source would stand where rows of another are not read yet. 0 when all is read. What goes on now, waits for the
+ * person or is quiet has no place in time and does not count.
+ */
+export function horizon(sources: readonly Source[]): number {
+  return Math.max(
+    0,
+    ...sources
+      .filter((s) => s.more)
+      .map((s) => {
+        const times = s.rows.filter(timed).map((r) => r.at);
+        return times.length > 0 ? Math.min(...times) : 0;
+      }),
+  );
+}
+
+const timed = (r: Row): boolean => !r.now && !r.waits && !r.quiet;
+
+export type Section = { id: string; kind: "waits" | "now" | "day" | "quiet"; /** Its day. */ at: number; rows: Row[] };
+
+/**
+ * The page's sections: what goes on now, today with what waits for the person since today, the days before, and the
+ * alerts without a problem. What has waited since before today comes first of all, or nobody would find it.
+ */
+export function sectionsOf(rows: readonly Row[], now: number, from = 0): Section[] {
+  const newest = (a: Row, b: Row) => b.at - a.at;
+  const today = (r: Row) => daysFrom(now, r.at) >= 0;
+  const waits = rows.filter((r) => r.waits && !today(r)).sort(newest);
+  const going = rows.filter((r) => r.now).sort((a, b) => a.at - b.at);
+  const quiet = rows.filter((r) => r.quiet).sort((a, b) => a.name.localeCompare(b.name));
+  const days = new Map<number, Row[]>();
+  for (const r of rows.filter((r) => (timed(r) && r.at >= from) || (r.waits && today(r))).sort(newest)) {
+    const day = Math.min(0, daysFrom(now, r.at));
+    days.set(day, [...(days.get(day) ?? []), r]);
+  }
+  const out: Section[] = [];
+  if (waits.length > 0) out.push({ id: "waits", kind: "waits", at: 0, rows: waits });
+  if (going.length > 0) out.push({ id: "now", kind: "now", at: now, rows: going });
+  for (const [day, of] of days) out.push({ id: `day${day}`, kind: "day", at: of[0]?.at ?? 0, rows: of });
+  if (quiet.length > 0) out.push({ id: "quiet", kind: "quiet", at: 0, rows: quiet });
+  return out;
+}
+
+/** At the right of a row: how long it has gone on, else its time; with its day where the heading does not say it. */
+export function endText(r: Row, now: number, locale?: string): string {
+  if (r.quiet || r.at === 0) return "";
+  if (r.now) return longText(Math.max(0, now - r.at), locale);
+  if (r.waits && daysFrom(now, r.at) < 0) return dayText(r.at, now, locale, "short");
+  return clock(r.at, locale);
+}

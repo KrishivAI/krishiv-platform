@@ -9,7 +9,7 @@ import { pageGates } from "./page-gates";
 pageGates([
   {
     path: "/w/acme/monitoring",
-    ready: "Activity",
+    ready: "Health",
     controls: ACCESS_REQUESTS_SERVED ? 16 : 15,
     overrides: MONITORING_OVERRIDES,
   },

@@ -8,6 +8,7 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { goto } from "$app/navigation";
+  import { resolve } from "$app/paths";
   import * as x from "#lib/i18n/gen/external.ts";
   import * as m from "#lib/i18n/gen/sql.ts";
   import type { IconName } from "#lib/ui/icons.ts";
@@ -34,6 +35,7 @@
     onInsert,
     at,
     kind,
+    files = false,
   }: {
     ws: string;
     onInsert?: (text: string) => void;
@@ -41,6 +43,8 @@
     at?: readonly string[];
     /** The kind in the page's address, for a table and a function of one name. */
     kind?: string;
+    /** Explorer only: a volume leads to its files. */
+    files?: boolean;
   } = $props();
 
   const tree = setTree(new TreeState());
@@ -55,7 +59,10 @@
     linked
       ? {
           path,
-          href: addressOf(ws, ...path) + (o.kind === "function" ? "?kind=function" : ""),
+          href:
+            files && o.kind === "volume"
+              ? resolve("/(app)/w/[ws]/files/[...volume]", { ws, volume: path.map(encodeURIComponent).join("/") })
+              : addressOf(ws, ...path) + (o.kind === "function" ? "?kind=function" : ""),
           callable: o.kind === "function",
         }
       : {};
@@ -64,7 +71,7 @@
 
   /** Objects with columns open to them; other kinds are leaves. */
   const WITH_COLUMNS = new Set(["table", "view"]);
-  const objectIcon = (kind: string): IconName => (WITH_COLUMNS.has(kind) ? "table" : "file");
+  const objectIcon = (kind: string): IconName => (WITH_COLUMNS.has(kind) ? "table" : kind === "volume" ? "folder" : "file");
 
   function visible(): HTMLElement[] {
     return root ? [...root.querySelectorAll<HTMLElement>('[role="treeitem"]')] : [];

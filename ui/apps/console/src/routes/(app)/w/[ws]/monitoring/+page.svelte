@@ -5,6 +5,7 @@
      says they may be old. Under them, the last weeks' failures by cause, with a read of their own. -->
 <script lang="ts">
   import "#lib/health/health.css";
+  import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { createQuery } from "@tanstack/svelte-query";
   import { badgeClass } from "#lib/computes/model.ts";
@@ -12,7 +13,7 @@
   import PartPanel from "#lib/health/Part.svelte";
   import { clock, overallText, stateView } from "#lib/health/model.ts";
   import { healthQuery } from "#lib/health/queries.ts";
-  import AreaHead from "#lib/frame/AreaHead.svelte";
+  import { menuLabel } from "#lib/frame/labels.ts";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/health.ts";
@@ -20,6 +21,7 @@
   import { capabilitiesQuery } from "#lib/session.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   const ws = $derived(page.params.ws ?? "");
   const health = createQuery(() => healthQuery(ws));
@@ -32,7 +34,12 @@
 <svelte:head><title>{m.title()} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 
 <div class="k-page">
-  <AreaHead {ws} entry="activity" current="monitoring" title={m.title()} lead={m.intro()} help={m.rules()} />
+  <PageHead
+    title={m.title()}
+    lead={m.intro()}
+    help={m.rules()}
+    back={{ href: resolve("/(app)/w/[ws]/activity", { ws }), label: menuLabel("activity") }}
+  />
   {#if data}
     <p class="hl-line">
       <span class={badgeClass(view.tone)}>{view.word}</span>

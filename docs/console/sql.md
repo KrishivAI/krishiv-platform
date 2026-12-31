@@ -4,8 +4,8 @@ description: "Write and run SQL in the Krishiv console: the editor and its files
 
 # SQL editor and queries
 
-The **SQL editor** runs statements on a compute of the workspace and shows their rows. **Queries** lists the
-statements that ran, from the editor and from everywhere else.
+The **SQL editor** runs statements on a compute of the workspace and shows their rows. **Activity** lists
+the statements that ran, from the editor and from everywhere else.
 
 The SQL itself is the engine's, which follows Spark SQL: see the
 [Spark SQL reference](https://spark.apache.org/docs/latest/sql-ref.html).
@@ -138,10 +138,10 @@ switching it on again brings none back.
 
 ## Queries
 
-**Queries** lists what is running or queued, then the finished queries, from the SQL editor, notebooks, job runs, BI
-tools and agents. You see your own. With **Monitor** on a compute you also see everyone's queries there.
+**Activity**, on its tab **Queries**, lists what is running or queued, then the finished queries, from the SQL editor,
+notebooks, job runs, BI tools and agents. You see your own. With **Monitor** on a compute you also see everyone's queries there.
 
-- Filter by person, status, compute, source and time: the last hour, 24 hours, 7 days or 30 days.
+- In a wide window, search for a person, table or job, or choose **Only problems**.
 - **Cancel** ends a running or queued query.
 - The text of a query is kept with its values masked: `WHERE region = 'EMEA'` shows as `WHERE region = ?`. This holds
   for your own queries too. Comments are left out.

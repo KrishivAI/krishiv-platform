@@ -14,6 +14,7 @@ import {
   GRANTS,
   lookedUp,
   SCHEMA_PAGE,
+  NO_VOLUMES,
   NOW,
   METRIC_VIEW_PAGE,
   VOLUME_PAGE,
@@ -37,7 +38,23 @@ const MANAGED = {
 };
 
 pagePictures([
-  { name: "catalog", path: "/w/acme/catalog", ready: "Data", at: NOW },
+  {
+    name: "catalog",
+    path: "/w/acme/catalog",
+    ready: "Data",
+    at: NOW,
+    part: ".k-page .k-list",
+    overrides: TABLE_HISTORY,
+  },
+  { name: "catalog-empty", path: "/w/acme/catalog", ready: "Data", at: NOW, part: ".k-empty", overrides: NO_VOLUMES },
+  {
+    name: "catalog-open",
+    path: "/w/acme/catalog?open=tbl_order",
+    ready: /^(Data|order)$/,
+    at: NOW,
+    part: ".rd-set",
+    overrides: TABLE_HISTORY,
+  },
   {
     name: "catalog-schema",
     path: "/w/acme/catalog/main/sales",

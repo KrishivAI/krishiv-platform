@@ -1,0 +1,166 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Copyright 2026 Krishiv AI -->
+<!-- One request for access, with the answer to it. The server has no read of one request: it is looked for in the list,
+     which is read on until the request is found. -->
+<script lang="ts">
+  import {
+    createInfiniteQuery,
+    createMutation,
+    createQuery,
+    useQueryClient,
+    type InfiniteData,
+  } from "@tanstack/svelte-query";
+  import { nameOf } from "#lib/access/name.ts";
+  import { ApiError } from "#lib/api/client.ts";
+  import { title } from "#lib/i18n/gen/activity.ts";
+  import * as m from "#lib/i18n/gen/activity-details.ts";
+  import { locale } from "#lib/i18n/runtime.svelte.ts";
+  import { atText } from "#lib/jobs/when.ts";
+  import { approve, decline, requestsKey, requestsQuery, type AccessRequest } from "#lib/requests/queries.ts";
+  import { meQuery } from "#lib/session.ts";
+  import { askedLevel, kindOf, requestLevels, verbsOf, type Level } from "#lib/share/levels.ts";
+  import { levelWord, pageOf } from "#lib/share/words.ts";
+  import Empty from "#lib/states/Empty.svelte";
+  import ErrorState from "#lib/states/ErrorState.svelte";
+  import Loading from "#lib/states/Loading.svelte";
+  import MoreMenu from "#lib/ui/MoreMenu.svelte";
+  import Details from "#lib/frame/RowDetails.svelte";
+  import { requestRow } from "./rows.ts";
+
+  let { ws, id, phone, list, close }: { ws: string; id: string; phone: boolean; list: string; close: () => void } =
+    $props();
+
+  const client = useQueryClient();
+  const me = createQuery(() => meQuery());
+  const requests = createInfiniteQuery(() => requestsQuery(ws));
+  const r = $derived(requests.data?.pages.flatMap((p) => p.items).find((x) => x.id === id));
+  $effect(() => {
+    if (!r && requests.isSuccess && requests.hasNextPage && !requests.isFetching && !requests.isError)
+      void requests.fetchNextPage();
+  });
+  const looking = $derived(requests.isPending || requests.isFetching || requests.hasNextPage);
+
+  const WANTS: Record<Level, (v: { name: string }) => string> = {
+    view: m.verbView,
+    edit: m.verbEdit,
+    run: m.verbRun,
+    use: m.verbUse,
+    manage: m.verbManage,
+  };
+  const asks = $derived(r && askedLevel(r.object, r.verbs));
+  const levels = $derived(r ? requestLevels(r.object) : []);
+  /** The level asked for, if it may be given here; where it may not, the person who answers picks one. */
+  const level = $derived(levels.find((l) => l === asks));
+  const mustPick = $derived(levels.length > 0 && !level);
+  const others = $derived(levels.filter((l) => l !== level));
+  const page = $derived(r && pageOf(ws, kindOf(r.object), r.name));
+  const mayAnswer = $derived(r?.state === "open" && me.data !== undefined && r.requester.id !== me.data.id);
+  const time = (iso: string | null | undefined) => atText(iso, Date.now(), locale());
+
+  /** Set at once: `isPending` turns true a moment later, and a double click would answer twice. */
+  let busy = false;
+  type Answer = { request: AccessRequest; level: Level | undefined; yes: boolean };
+  type Pages = InfiniteData<{ items: AccessRequest[] }, string>;
+  const answer = createMutation(() => ({
+    mutationFn: ({ request: q, level: given, yes }: Answer) =>
+      yes ? approve(ws, q.id, given ? [...verbsOf(kindOf(q.object), given)] : q.verbs) : decline(ws, q.id),
+    onSuccess: async (_: unknown, { request: q, yes }: Answer) => {
+      // A read that began before the answer would bring the request back as open.
+      await client.cancelQueries({ queryKey: requestsKey(ws) });
+      const state = yes ? "approved" : "declined";
+      client.setQueryData<Pages>(
+        requestsKey(ws),
+        (old) =>
+          old && {
+            ...old,
+            pages: old.pages.map((p) => ({ ...p, items: p.items.map((x) => (x.id === q.id ? { ...x, state } : x)) })),
+          },
+      );
+      void client.invalidateQueries({ queryKey: requestsKey(ws) });
+      if (yes) void client.invalidateQueries({ queryKey: ["w", ws, "grant"] });
+    },
+    onError: (error: unknown) => {
+      // Somebody else may have answered the request.
+      if (error instanceof ApiError && error.status === 409)
+        void client.invalidateQueries({ queryKey: requestsKey(ws) });
+    },
+    onSettled: () => {
+      busy = false;
+    },
+  }));
+  function send(yes: boolean, given?: Level) {
+    if (busy || !r || (yes && !given && mustPick)) return;
+    busy = true;
+    answer.mutate({ request: r, level: given, yes });
+  }
+</script>
+
+{#snippet actions()}
+  <button class="k-btn" type="button" disabled={answer.isPending} onclick={() => send(false)}>{m.decline()}</button>
+  {#if !mustPick}
+    <button class="k-btn k-btn--primary" type="button" disabled={answer.isPending} onclick={() => send(true, level)}>
+      {m.give()}
+    </button>
+  {/if}
+  {#if others.length > 0}
+    <MoreMenu name={m.otherAccess()}>
+      {#snippet items(shut)}
+        {#each others as l (l)}
+          <button
+            role="menuitem"
+            onclick={() => {
+              shut();
+              send(true, l);
+            }}
+          >
+            {m.giveAs({ level: levelWord(l) })}
+          </button>
+        {/each}
+      {/snippet}
+    </MoreMenu>
+  {/if}
+{/snippet}
+
+<Details back={title()} label={m.request()} {phone} {list} {close} actions={mayAnswer ? actions : undefined}>
+  {#if r}
+    <dl class="rd-set">
+      <div>
+        <dt>{m.who()}</dt>
+        <dd>{nameOf(r.requester)}</dd>
+      </div>
+      <div>
+        <dt>{m.wantsTo()}</dt>
+        <dd>
+          {#if page}
+            <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- `pageOf` gives a path of this console -->
+            <a href={page}>{(asks ? WANTS[asks] : m.verbOther)({ name: r.name })}</a>
+          {:else}{(asks ? WANTS[asks] : m.verbOther)({ name: r.name })}{/if}
+          <!-- Rights that are no level have no word of ours: who answers must still see what they would give. -->
+          {#if !asks}<span class="muted">{r.verbs.join(", ")}</span>{/if}
+        </dd>
+      </div>
+      {#if r.message}<div>
+          <dt>{m.why()}</dt>
+          <dd>{r.message}</dd>
+        </div>{/if}
+      <div>
+        <dt>{m.asked()}</dt>
+        <dd>{time(r.created_at)}</dd>
+      </div>
+      {#if r.decided_by}<div>
+          <dt>{m.answeredBy()}</dt>
+          <dd>{nameOf(r.decided_by)}</dd>
+        </div>{/if}
+    </dl>
+    <p role="status">
+      {#if r.state !== "open" || !mayAnswer}{requestRow(r, me.data?.id).line}{:else if mustPick}{m.mustPick()}{/if}
+    </p>
+    {#if answer.isError}<ErrorState error={answer.error} title={m.answerFailed()} />{/if}
+  {:else if requests.isError}
+    <ErrorState read error={requests.error} onRetry={() => void requests.refetch()} />
+  {:else if looking}
+    <Loading lines={4} />
+  {:else}
+    <Empty title={m.gone()} body={m.goneBody()} />
+  {/if}
+</Details>

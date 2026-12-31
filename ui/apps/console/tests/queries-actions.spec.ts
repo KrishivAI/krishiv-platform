@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// What a person does with a query of the list: cancel it, run it again.
+// What a person does with a query of the list: stop it, open its text in SQL.
 import { expect, test, type Page } from "@playwright/test";
-import { NOW, QUERIES, stubApi } from "./stubs";
+import { CAPABILITIES, NOW, QUERIES, stubApi } from "./stubs";
 import { open, listCalls } from "./queries-page";
 import { fitsEverywhere } from "./widths";
 
@@ -12,38 +12,55 @@ const statementAnswer = (state: string) => ({
   json: { id: "stmt_01jdf2qk7m9x4v8c3n5b6t0wz1", state, compute: "etl-m", submitted_at: "2026-11-28T17:40:40Z" },
 });
 
-test("my own query is cancelled at once through its statement, and the lists read again", async ({ page }) => {
+/** The row of a query opened, on a window wide enough to show it beside the list. */
+async function openRow(page: Page, text: string) {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.locator("li.k-item").filter({ hasText: text }).getByRole("button").click();
+  return page.getByRole("complementary", { name: "Query" });
+}
+const CX = "SELECT * FROM samples.orders_10gb";
+
+test("my own query is stopped at once through its statement, and the lists read again", async ({ page }) => {
   const stubs = await open(page, "/w/acme/queries", { [CANCEL]: statementAnswer("cancelled") });
+  const side = await openRow(page, "SELECT region, percentile");
   const reads = listCalls(stubs).length;
-  await page
-    .getByRole("button", {
-      name: "Cancel the query SELECT region, percentile(temp_c, 0.95) FROM samples.fleet.readings GROUP BY region",
-    })
-    .click();
+  await side.getByRole("button", { name: "Stop" }).click();
   // No question first: it is my own.
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect
     .poll(() => stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith(":cancel")).map((s) => s.path))
-    .toEqual(["/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/stmt_01jdf2qk7m9x4v8c3n5b6t0wz1:cancel"]);
+    .toEqual([CANCEL.slice("POST ".length)]);
   await expect.poll(() => listCalls(stubs).length).toBeGreaterThan(reads);
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
-test("a query that finished before the cancel says so", async ({ page }) => {
-  await open(page, "/w/acme/queries", { [CANCEL]: statementAnswer("succeeded") });
-  await page.getByRole("button", { name: /^Cancel the query SELECT region/ }).click();
-  await expect(page.getByText("The query had already finished.")).toBeVisible();
+test("somebody else's query has no Stop: no route of the server stops it", async ({ page }) => {
+  await open(page, "/w/acme/queries", {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: { ...CAPABILITIES, monitor: ["etl-m"] } },
+  });
+  const side = await openRow(page, "Priya Shah, in a job");
+  await expect(side).toContainText("Priya Shah");
+  await expect(side.getByRole("button", { name: "Stop" })).toHaveCount(0);
 });
 
-test("a refused cancel names why", async ({ page }) => {
+test("a query that ended before it was stopped says so", async ({ page }) => {
+  await open(page, "/w/acme/queries", { [CANCEL]: statementAnswer("succeeded") });
+  const side = await openRow(page, "SELECT region, percentile");
+  await side.getByRole("button", { name: "Stop" }).click();
+  await expect(side.getByText("The query had ended before it could be stopped.")).toBeVisible();
+});
+
+test("a query that cannot be stopped says why", async ({ page }) => {
   await open(page, "/w/acme/queries", {
     [CANCEL]: {
       status: 500,
       json: { error: { code: "KRISHIV_STATEMENT_FAILED", message: "The compute is not reachable." } },
     },
   });
-  await page.getByRole("button", { name: /^Cancel the query SELECT region/ }).click();
-  await expect(page.getByText("Could not cancel the query. The compute is not reachable.")).toBeVisible();
+  const side = await openRow(page, "SELECT region, percentile");
+  await side.getByRole("button", { name: "Stop" }).click();
+  await expect(side.getByRole("alert")).toContainText("The query could not be stopped");
+  await expect(side.getByRole("alert")).toContainText("The compute is not reachable.");
 });
 
 /** My files on the data plane for a test that only creates: tickets, then `PUT` with `If-None-Match: *`. */
@@ -95,29 +112,21 @@ test("a query's page shows its tag, and a query without one shows none", async (
   await expect(page.getByText(/^Tag:/)).toHaveCount(0);
 });
 
-test("a query's tag shows in the list and on its page, and the longest one fits every screen", async ({ page }) => {
+test("the longest tag fits every screen of the query's page", async ({ page }) => {
   const cx = QUERIES.find((r) => r.query_id === "q_cx1");
   // The longest a tag can be, with no place to break at.
   const tag = "nightly_".repeat(16);
   const tagged = { ...cx, query_tag: tag };
-  const running = { ...QUERIES.find((r) => r.query_id === "q_run1"), query_tag: tag };
   await page.clock.setFixedTime(new Date(NOW));
   await stubApi(page, {
-    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries": {
-      json: { items: [running, tagged], next_page_token: null },
-    },
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_cx1": { json: tagged },
   });
-  await page.goto("/w/acme/queries");
-  // The running one in the live list, the finished one in the table.
-  await expect(page.getByText(`Tag: ${tag}`)).toHaveCount(2);
-  await fitsEverywhere(page, page.locator(".k-page"));
   await page.goto("/w/acme/queries/q_cx1");
   await expect(page.getByText(`Tag: ${tag}`)).toBeVisible();
   await fitsEverywhere(page, page.locator(".k-page"));
 });
 
-test("run again opens a cancelled query's text in the SQL editor, never runs the masked text", async ({ page }) => {
+test("Open in SQL opens a query's text in the editor, and never runs the masked text", async ({ page }) => {
   const text = "DELETE FROM main.ops.readings WHERE day < ?";
   const cx = QUERIES.find((r) => r.query_id === "q_cx1");
   await page.clock.setFixedTime(new Date(NOW));
@@ -128,9 +137,7 @@ test("run again opens a cancelled query's text in the SQL editor, never runs the
   const puts = await myFiles(page, ["Untitled.sql"]);
   await page.goto("/w/acme/queries");
   await stubs.settled();
-  await page
-    .getByRole("button", { name: /^Run again: open the query SELECT \* FROM samples\.orders_10gb.* in the SQL editor/ })
-    .click();
+  await (await openRow(page, CX)).getByRole("button", { name: "Open in SQL" }).click();
   await expect(page).toHaveURL(/\/w\/acme\/sql\/Untitled%202\.sql$/);
   const masked = "-- The text as the query's record keeps it: its values are masked. Check them before you run it.";
   expect(puts).toEqual([{ path: "Untitled 2.sql", text: `${masked}\n${text}\n` }]);
@@ -146,7 +153,7 @@ test("run again opens a cancelled query's text in the SQL editor, never runs the
   expect(new URL(read?.request.url() ?? "http://x").search).toBe("");
 });
 
-test("run again on a server without files opens the text in a new tab of the editor, and shows no error", async ({
+test("Open in SQL on a server without files opens the text in a new tab of the editor, and shows no error", async ({
   page,
 }) => {
   const text = "DELETE FROM main.ops.readings WHERE day < ?";
@@ -161,20 +168,19 @@ test("run again on a server without files opens the text in a new tab of the edi
   });
   await page.goto("/w/acme/queries");
   await stubs.settled();
-  await page
-    .getByRole("button", { name: /^Run again: open the query SELECT \* FROM samples\.orders_10gb.* in the SQL editor/ })
-    .click();
+  await (await openRow(page, CX)).getByRole("button", { name: "Open in SQL" }).click();
   await expect(page).toHaveURL(/\/w\/acme\/sql$/);
   await expect(page.getByRole("textbox", { name: /SQL/ })).toContainText(text);
   await expect(page.getByRole("alert")).toHaveCount(0);
   expect(stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith("/statements"))).toEqual([]);
 });
 
-test("a record with no text cannot run again, and says so in words", async ({ page }) => {
+test("a query whose text was not kept says so, and has no way to open it", async ({ page }) => {
   const cx = QUERIES.find((r) => r.query_id === "q_cx1");
   await open(page, "/w/acme/queries", {
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_cx1": { json: { ...cx, statement_text: null } },
   });
-  await page.getByRole("button", { name: /^Run again: open the query SELECT \* FROM samples\.orders_10gb/ }).click();
-  await expect(page.getByText("Could not open the query in the SQL editor. Its record holds no text.")).toBeVisible();
+  const side = await openRow(page, CX);
+  await expect(side).toContainText("The text of this query was not kept.");
+  await expect(side.getByRole("button", { name: "Open in SQL" })).toHaveCount(0);
 });

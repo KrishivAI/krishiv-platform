@@ -80,7 +80,11 @@
     <div class="k-section-head">
       <h2>{of.label}</h2>
       {#if side === "right"}
-        <button class="k-btn k-btn--icon k-btn--ghost" aria-label={m.close()} onclick={() => layout.toggle(side)}>
+        <button
+          class="k-btn k-btn--icon k-btn--ghost"
+          aria-label={m.close()}
+          onclick={of.close ?? (() => layout.toggle(side))}
+        >
           <Icon name="x" />
         </button>
       {/if}
