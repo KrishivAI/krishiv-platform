@@ -16,13 +16,6 @@ const row = (over: Partial<QueryRecord>): QueryRecord =>
   }) as QueryRecord;
 
 describe("typedQueries", () => {
-  it("has nothing to offer without a query from an editor", () => {
-    expect(typedQueries([])).toEqual([]);
-    expect(typedQueries([row({ source: "job_run" }), row({ source: "agent" }), row({ source: "notebook" })])).toEqual(
-      [],
-    );
-  });
-
   it("puts the newest first by the time it was sent, whatever the list's order", () => {
     const old = row({ query_id: "old", phase: "live", state: "running", submitted_at: "2026-12-24T09:00:00Z" });
     const last = row({ query_id: "new", submitted_at: "2026-12-24T10:00:00Z" });
@@ -30,18 +23,12 @@ describe("typedQueries", () => {
     expect(typedQueries([last, old]).map((q) => q.query_id)).toEqual(["new", "old"]);
   });
 
-  it("knows a live console query by its statement", () => {
-    const live = { phase: "live", state: "running", source: "other", submitted_at: "2026-12-24T10:00:00Z" } as const;
-    expect(typedQueries([row(live)])).toEqual([]);
-    expect(typedQueries([row({ ...live, query_id: "mine", statement_id: "stmt_1" })])).toHaveLength(1);
-  });
-
-  it("leaves out an ended query of an unnamed client, and one without its text", () => {
-    expect(typedQueries([row({ source: "other", statement_id: "stmt_1" }), row({ statement_text: null })])).toEqual([]);
+  it("leaves out a query without its text", () => {
+    expect(typedQueries([row({ statement_text: null })])).toEqual([]);
   });
 
   it("has a query that is in the list as live and as ended once, as ended", () => {
-    const live = row({ phase: "live", state: "running", source: "other", statement_id: "stmt_1" });
+    const live = row({ phase: "live", state: "running", statement_id: "stmt_1" });
     for (const items of [
       [live, row({})],
       [row({}), live],
@@ -58,9 +45,9 @@ describe("changesSoon", () => {
     expect(changesSoon([row({ phase: "live", state: "running" })], now)).toBe(true);
     expect(changesSoon([ended({})], now)).toBe(true);
   });
-  it("is not so for a text that is there, is hidden, never came, or is not the person's", () => {
+  it("is not so for a text that is there, is hidden or never came", () => {
     const never = ended({ ended_at: "2026-12-24T09:00:00Z" });
     const rows = [ended({ statement_text: "SELECT 1" }), ended({ statement_hidden: true }), never];
-    expect(changesSoon([...rows, ended({ source: "job_run" })], now)).toBe(false);
+    expect(changesSoon(rows, now)).toBe(false);
   });
 });

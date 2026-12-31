@@ -10,6 +10,7 @@
   import { lookupQuery } from "#lib/catalog/objects.ts";
   import { savedQueriesQuery } from "#lib/dashboards/edit-queries.ts";
   import * as m from "#lib/i18n/gen/sql-save.ts";
+  import * as q from "#lib/i18n/gen/sql.ts";
   import Icon from "#lib/ui/Icon.svelte";
   import { encodePath, MY_FILES } from "./saved.ts";
   import { savedQueryPath } from "./saved-query.ts";
@@ -40,7 +41,9 @@
 
   const OPENS = MY_FILES_SERVED ? /\.(sql|ipynb)$/i : /\.ipynb$/i;
   const mine = $derived(levelOf(files.data?.pages ?? [], "").files.filter((f) => OPENS.test(f.path)));
-  const none = $derived(queries.isSuccess && queries.data.length === 0 && mine.length === 0 && !files.isLoading);
+  const none = $derived(
+    queries.isSuccess && queries.data.length === 0 && mine.length === 0 && !files.isLoading && !files.hasNextPage,
+  );
 
   // A new query became a file since the list was read.
   $effect(() => {
@@ -98,4 +101,14 @@
       {/if}
     {/each}
   </ul>
+  {#if files.hasNextPage}
+    <button
+      type="button"
+      class="k-btn k-btn--sm k-btn--ghost"
+      disabled={files.isFetchingNextPage}
+      onclick={() => void files.fetchNextPage()}
+    >
+      {q.treeShowMore()}
+    </button>
+  {/if}
 </section>

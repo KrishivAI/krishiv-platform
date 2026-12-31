@@ -16,18 +16,11 @@ const TEXT_WAIT_MS = 2 * 60 * 1000;
 
 const at = (r: QueryRecord) => Date.parse(r.submitted_at ?? r.ended_at ?? "") || 0;
 
-/**
- * The queries a person ran from an editor, newest first. A live one says only `other` as its source, so there its
- * console statement tells it from a BI tool's; job runs' and agents' queries are never the person's own typing.
- */
-const typed = (r: QueryRecord) =>
-  r.source === "sql_editor" || (r.source === "other" && r.phase === "live" && !!r.statement_id);
-
-/** As {@link typed} says, and once each: one that ended while the list was read is in it as live and as ended. */
+/** The queries with their text, newest first and once each: one that ended while the list was read is in it as live and as ended. */
 export function typedQueries(items: readonly QueryRecord[]): QueryRecord[] {
   const rows = new Map<string, QueryRecord>();
   for (const r of items) {
-    if (typed(r) && r.statement_text && (r.phase !== "live" || !rows.has(r.id))) rows.set(r.id, r);
+    if (r.statement_text && (r.phase !== "live" || !rows.has(r.id))) rows.set(r.id, r);
   }
   return [...rows.values()].sort((a, b) => at(b) - at(a));
 }
@@ -36,9 +29,8 @@ export function typedQueries(items: readonly QueryRecord[]): QueryRecord[] {
 export const changesSoon = (items: readonly QueryRecord[], now: number): boolean =>
   items.some(
     (r) =>
-      typed(r) &&
-      (r.phase === "live" ||
-        (!r.statement_text && !r.statement_hidden && now - Date.parse(r.ended_at ?? "") < TEXT_WAIT_MS)),
+      r.phase === "live" ||
+      (!r.statement_text && !r.statement_hidden && now - Date.parse(r.ended_at ?? "") < TEXT_WAIT_MS),
   );
 
 export const recentQuery = (ws: string, me: string | undefined) => ({
@@ -48,7 +40,13 @@ export const recentQuery = (ws: string, me: string | undefined) => ({
       await api.GET("/api/v1/w/{ws}/queries", {
         params: {
           path: { ws },
-          query: { person: me ?? "", from: new Date(Date.now() - WINDOW_MS).toISOString(), page_size: 50 },
+          // Only what was typed in an editor: a person's jobs, agents and tools can send far more than one page.
+          query: {
+            person: me ?? "",
+            source: "sql_editor",
+            from: new Date(Date.now() - WINDOW_MS).toISOString(),
+            page_size: 50,
+          },
         },
       }),
     ).items,

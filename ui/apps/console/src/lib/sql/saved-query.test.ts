@@ -46,7 +46,7 @@ describe("saving", () => {
     vi.mocked(api.POST)
       .mockRejectedValueOnce(taken())
       .mockResolvedValueOnce({ data: made } as never);
-    expect(await createSavedQuery("w", " Late ", "SELECT 1")).toBe(made);
+    expect(await createSavedQuery("w", " Late ", "SELECT 1", new Map())).toBe(made);
     const sent = vi.mocked(api.POST).mock.calls.map((c) => (c[1] as unknown as { body: unknown }).body);
     const document = { version: 1, title: "Late", sql: "SELECT 1" };
     expect(sent).toEqual([
@@ -57,8 +57,30 @@ describe("saving", () => {
 
   it("does not try again after another refusal", async () => {
     vi.mocked(api.POST).mockRejectedValue(new ApiError(403, undefined));
-    await expect(createSavedQuery("w", "Late", "SELECT 1")).rejects.toMatchObject({ status: 403 });
+    await expect(createSavedQuery("w", "Late", "SELECT 1", new Map())).rejects.toMatchObject({ status: 403 });
     expect(api.POST).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends a create whose answer was lost again under the key it had, and every other one under its own", async () => {
+    const made = { data: query("late_2", 1, { title: "Late" }) } as never;
+    const post = vi.mocked(api.POST);
+    const keys = new Map<string, string>();
+    const save = (sql: string) => createSavedQuery("w", "Late", sql, keys);
+    post.mockRejectedValueOnce(taken()).mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await expect(save("SELECT 1")).rejects.toThrow("Failed to fetch");
+    post.mockRejectedValueOnce(taken()).mockResolvedValueOnce(made);
+    await save("SELECT 1");
+    // That Save is done: the same text saved once more is a new query.
+    post.mockResolvedValueOnce(made);
+    await save("SELECT 1");
+    const sent = post.mock.calls.map((c) => {
+      const init = c[1] as unknown as { headers: Record<string, string>; body: { name: string } };
+      return [init.body.name, init.headers["Idempotency-Key"]];
+    });
+    expect(sent.map(([name]) => name)).toEqual(["late", "late_2", "late", "late_2", "late"]);
+    expect(sent[2]).toEqual(sent[0]);
+    expect(sent[3]).toEqual(sent[1]);
+    expect(new Set(sent.map(([, key]) => key)).size).toBe(3);
   });
 
   it("changes only the text, at the version it was read", async () => {
@@ -76,10 +98,14 @@ describe("saving", () => {
     const copy = query("late_copy", 1, { version: 1, title: "Late (copy)", sql: "SELECT 2" });
     vi.mocked(api.POST).mockResolvedValue({ data: copy } as never);
     vi.mocked(api.PATCH).mockResolvedValue({ data: { ...copy, version: 2 } } as never);
-    const io = savedQueryIo("w", query("late", 4, { version: 1, title: "Late", sql: "SELECT 1" }));
+    const others = { version: 1, compute: "etl", description: "By hand", parameters: [{ name: "day" }], later: [1] };
+    const io = savedQueryIo("w", query("late", 4, { ...others, title: "Late", sql: "SELECT 1" }));
     expect(await io.write("query:late (copy)", "SELECT 2", undefined)).toEqual({
       path: "query:late_copy",
       version_token: "1",
+    });
+    expect(vi.mocked(api.POST).mock.calls[0]?.[1]).toMatchObject({
+      body: { name: "late_copy", document: { ...others, title: "Late (copy)", sql: "SELECT 2" } },
     });
     await io.write("query:late_copy", "SELECT 3", "1");
     expect(vi.mocked(api.PATCH).mock.calls[0]?.[1]).toMatchObject({

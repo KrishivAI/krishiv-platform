@@ -36,6 +36,26 @@ test("History shows the result of a query that ran before, without a new run", a
   expect(calls.filter((c) => c.method === "POST")).toEqual([]);
 });
 
+for (const state of ["failed", "cancelled"] as const) {
+  test(`a ${state} query of History that is still kept offers its text`, async ({ page }) => {
+    const error = { class: "UNRESOLVED_COLUMN", sqlstate: "42703", message: "There is no column model." };
+    const ended = () => statement(state, state === "failed" ? { error } : {});
+    const calls = await open(page, { state: ended }, lastList(lastRow({ state })));
+    const past = await history(page);
+    await past.getByRole("button", { name: LAST_TEXT }).click();
+    await page.getByRole("main").getByRole("button", { name: "Open its text" }).click();
+    await expect(page.getByRole("textbox", { name: /SQL/ })).toContainText(LAST_TEXT);
+    expect(calls.filter((c) => c.method === "POST")).toEqual([]);
+  });
+}
+
+test("History asks the server only for what was typed in an editor", async ({ page }) => {
+  await open(page, {}, lastList(lastRow()));
+  const asked = page.waitForRequest((r) => new URL(r.url()).pathname === `${WS}/queries`);
+  await history(page);
+  expect(new URL((await asked).url()).searchParams.get("source")).toBe("sql_editor");
+});
+
 test("on a phone History opens over the page and fits it", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page, {}, lastList(lastRow()));

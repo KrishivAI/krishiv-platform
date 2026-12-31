@@ -328,6 +328,14 @@ test("Copy link leaves the open dialog out of the address, and shows it without 
   await expect(dialog(page).getByLabel("The link could not be copied.")).toHaveValue(/\/order\?kind=table$/);
 });
 
+test("Copy link in the page's menu shows the address where the browser has no clipboard", async ({ page }) => {
+  await open(page, {}, { query: "?kind=table" });
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true }));
+  await page.getByRole("button", { name: /^More actions/ }).click();
+  await page.getByRole("menuitem", { name: "Copy link" }).click();
+  await expect(page.getByRole("main").getByLabel("The link could not be copied.")).toHaveValue(/\/order\?kind=table$/);
+});
+
 for (const [several, words] of [
   [false, "from the workspace"],
   [true, "from acme"],

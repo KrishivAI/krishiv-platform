@@ -9,7 +9,7 @@
   import Field from "#lib/ui/Field.svelte";
   import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
-  import { createSavedQuery, titleOf } from "./saved-query.ts";
+  import { createSavedQuery, titleOf, type CreateKeys } from "./saved-query.ts";
 
   let {
     ws,
@@ -32,10 +32,12 @@
   let typed = $state(title);
   let wrong = $state("");
 
+  const keys: CreateKeys = new Map();
+
   /** As it was when it was sent: the answer may come after this window has gone. */
   type Sent = { ws: string; name: string; sql: string; onsaved: typeof onsaved };
   const save = createMutation(() => ({
-    mutationFn: (sent: Sent) => createSavedQuery(sent.ws, sent.name, sent.sql),
+    mutationFn: (sent: Sent) => createSavedQuery(sent.ws, sent.name, sent.sql, keys),
     onSuccess: (q: Awaited<ReturnType<typeof createSavedQuery>>, sent: Sent) => {
       void client.invalidateQueries({ queryKey: ["w", sent.ws, "saved-query"] });
       void sent.onsaved(q.name, titleOf(q));

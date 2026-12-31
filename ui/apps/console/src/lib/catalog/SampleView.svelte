@@ -7,6 +7,7 @@
 <script lang="ts">
   import { createInfiniteQuery, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { untrack } from "svelte";
+  import { ApiError } from "#lib/api/client.ts";
   import { storedChoice } from "#lib/computes/current.svelte.ts";
   import { pickCompute } from "#lib/computes/picker.ts";
   import { defaultComputeQuery, usableComputesQuery } from "#lib/computes/queries.ts";
@@ -48,6 +49,8 @@
   /** The run that failed was nobody's press: trying it again starts no stopped compute either. */
   let failedUnasked = false;
   let starting = $state(false);
+  /** Another read was asked for and the compute had stopped: starting it is the person's to say. */
+  let confirm = $state(false);
   const run = createQuery(() => statementQuery(ws, runId));
   const s = $derived(run.data);
   const done = $derived(s?.state === "succeeded");
@@ -62,6 +65,7 @@
     const [w, sql, known] = [ws, text, compute];
     starting = true;
     runError = undefined;
+    confirm = false;
     try {
       const id = await sampleOnce(w, sql, async () => {
         const on = unasked ? pick(await client.fetchQuery({ ...usableComputesQuery(w), staleTime: 0 })) : known;
@@ -69,6 +73,7 @@
         return (await runStatement(w, sql, on.name)).id;
       });
       if (id !== undefined) runId = id;
+      else confirm = true;
       return id !== undefined;
     } catch (e) {
       runError = e;
@@ -92,14 +97,27 @@
     void untrack(() => sample(true)).then((sent) => (asked = sent));
   });
   const retry = () => (failedUnasked ? void sample(true).then((sent) => (asked = sent)) : void sample());
+  /** Reads the rows again; a compute that stopped meanwhile is asked about first. */
+  const again = () => void sample(true);
+  /** The run is no longer known to the server: asking for it again cannot help. */
+  const lost = $derived(run.error instanceof ApiError && (run.error.status === 404 || run.error.status === 410));
 
-  const busy = $derived(starting || (runId !== undefined && !isTerminal(s?.state)));
+  const asks = $derived(confirm && stopped);
+
+  const busy = $derived(starting || (runId !== undefined && !isTerminal(s?.state) && !run.isError));
   const page = $derived(result.data?.pages[0]);
   const credits = $derived(s?.credits == null ? null : Number(s.credits.toPrecision(s.credits < 1 ? 2 : 3)));
 </script>
 
-{#snippet again()}
-  <button class="k-btn k-btn--sm k-btn--ghost" type="button" onclick={() => sample()}>{m.sampleAgain()}</button>
+{#snippet startIt(compute: string)}
+  <p class="s-note">{m.sampleStopped({ compute })}</p>
+  <div>
+    <button class="k-btn" type="button" onclick={() => sample()}>{m.sampleStartRun({ compute })}</button>
+  </div>
+{/snippet}
+
+{#snippet readAgain()}
+  <button class="k-btn k-btn--sm k-btn--ghost" type="button" onclick={again}>{m.sampleAgain()}</button>
 {/snippet}
 
 <div class="s-wrap">
@@ -116,15 +134,20 @@
       <span role="status">{stopped ? m.sampleStarting({ compute: compute.name }) : m.sampleRunning()}</span>
       <button class="k-btn k-btn--sm" type="button" onclick={cancel} disabled={!runId}>{m.sampleCancel()}</button>
     </div>
+  {:else if stopped && ((confirm && lost) || (runId === undefined && !runError))}
+    {@render startIt(compute.name)}
   {:else if runError}
     <ErrorState error={runError} onRetry={retry} />
   {:else if run.isError}
-    <ErrorState read error={run.error} onRetry={() => run.refetch()} />
+    <ErrorState read={!lost} error={run.error} onRetry={lost ? again : () => run.refetch()} />
   {:else if s?.state === "failed"}
     <p class="s-note" role="alert">{s.error?.message ?? m.sampleFailed()}</p>
-    <div>{@render again()}</div>
+    {#if asks}{@render startIt(compute.name)}{:else}<div>{@render readAgain()}</div>{/if}
   {:else if s?.state === "cancelled"}
-    <div class="s-line"><span role="status">{m.sampleCancelled()}</span>{@render again()}</div>
+    <div class="s-line">
+      <span role="status">{m.sampleCancelled()}</span>{#if !asks}{@render readAgain()}{/if}
+    </div>
+    {#if asks}{@render startIt(compute.name)}{/if}
   {:else if done}
     {#if result.isPending}
       <Loading />
@@ -144,8 +167,9 @@
             .filter(Boolean)
             .join(" · ")}
         </span>
-        {@render again()}
+        {#if !asks}{@render readAgain()}{/if}
       </div>
+      {#if asks}{@render startIt(compute.name)}{/if}
       {#if page.rows.length === 0}
         <Empty title={m.sampleEmpty()} body="" icon="db" />
       {:else}
@@ -174,13 +198,6 @@
         </div>
       {/if}
     {/if}
-  {:else if stopped}
-    <p class="s-note">{m.sampleStopped({ compute: compute.name })}</p>
-    <div>
-      <button class="k-btn" type="button" onclick={() => sample()}>
-        {m.sampleStartRun({ compute: compute.name })}
-      </button>
-    </div>
   {/if}
 </div>
 

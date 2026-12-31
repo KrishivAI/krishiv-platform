@@ -114,20 +114,25 @@
   });
   async function copyName(text: string) {
     copied = "";
-    await navigator.clipboard.writeText(text).then(
-      () => (copied = m.nameCopied()),
-      () => undefined,
-    );
+    // On a server opened without https the browser has no clipboard at all, which throws here too.
+    try {
+      await navigator.clipboard.writeText(text);
+      copied = m.nameCopied();
+    } catch {
+      // The name stands on the page to be selected.
+    }
   }
   async function copyLink() {
     copied = linkFailed = "";
     const at = new URL(page.url.href);
     at.searchParams.delete("share");
     const address = at.origin + at.pathname + at.search;
-    await navigator.clipboard.writeText(address).then(
-      () => (copied = b.copied()),
-      () => (linkFailed = address),
-    );
+    try {
+      await navigator.clipboard.writeText(address);
+      copied = b.copied();
+    } catch {
+      linkFailed = address;
+    }
   }
   function share() {
     const to = new URL(page.url.href);

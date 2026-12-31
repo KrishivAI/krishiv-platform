@@ -7,15 +7,16 @@ import { open, tab, shownPart, ORDER_PAGE, LOOKUP } from "./catalog-page";
 import { gate } from "./sql-page";
 
 test.describe("Catalog explorer and object pages", () => {
+  const API = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
   const RUN = { id: "st-9", state: "running", compute: "default", submitted_at: NOW };
 
   const SAMPLE = {
     ...LOOKUP,
-    "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements": { json: RUN },
-    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/st-9": {
+    [`POST ${API}/statements`]: { json: RUN },
+    [`GET ${API}/statements/st-9`]: {
       json: { ...RUN, state: "succeeded", row_count: 2, credits: 0.0123 },
     },
-    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/st-9/result": {
+    [`GET ${API}/statements/st-9/result`]: {
       json: {
         columns: [
           { name: "order_id", type: "bigint" },
@@ -29,7 +30,6 @@ test.describe("Catalog explorer and object pages", () => {
     },
   };
 
-  const API = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
   type Stubs = Awaited<ReturnType<typeof open>>;
   const runs = (stubs: Stubs) =>
     stubs.sent
@@ -139,6 +139,61 @@ test.describe("Catalog explorer and object pages", () => {
     await expect(shownPart(page).getByRole("table", { name: "Data" })).toBeVisible();
     await stubs.settled();
     expect(sent).toBe(1);
+  });
+
+  test("Data: Read again asks before it starts a compute that stopped, and keeps the rows", async ({ page }) => {
+    const stubs = await open(page, ORDER_PAGE, SAMPLE);
+    await dataTab(page);
+    const panel = shownPart(page);
+    const grid = panel.getByRole("table", { name: "Data" });
+    await expect(grid).toBeVisible();
+    const stopped = COMPUTES.items.filter((c) => c.name === "default").map((c) => ({ ...c, state: "stopped" }));
+    await page.route(
+      (url) => url.pathname === `${API}/computes`,
+      (route) => route.fulfill({ json: { items: stopped } }),
+    );
+    await panel.getByRole("button", { name: "Read again" }).click();
+    const start = panel.getByRole("button", { name: "Start default and show the rows" });
+    await expect(start).toBeVisible();
+    await expect(grid).toBeVisible();
+    await expect(panel.getByRole("button", { name: "Read again" })).toHaveCount(0);
+    expect(runs(stubs)).toEqual([ASKED]);
+    await start.click();
+    await expect.poll(() => runs(stubs)).toEqual([ASKED, ASKED]);
+    await expect(start).toHaveCount(0);
+  });
+
+  test("Data: a run whose state cannot be read says so and can be read again", async ({ page }) => {
+    const again = { ...RUN, id: "st-10" };
+    const stubs = await open(page, ORDER_PAGE, {
+      ...SAMPLE,
+      [`GET ${API}/statements/st-10`]: SAMPLE[`GET ${API}/statements/st-9`],
+      [`GET ${API}/statements/st-10/result`]: SAMPLE[`GET ${API}/statements/st-9/result`],
+    });
+    let status = 400;
+    let sent = 0;
+    await page.route(
+      (url) => url.pathname === `${API}/statements/st-9`,
+      (route) => route.fulfill({ status, json: { error: { code: "invalid", message: "It did not load." } } }),
+    );
+    await page.route(
+      (url) => url.pathname === `${API}/statements`,
+      (route) => route.fulfill({ json: sent++ === 0 ? RUN : again }),
+    );
+    await dataTab(page);
+    const panel = shownPart(page);
+    const retry = panel.getByRole("button", { name: "Try again" });
+    await expect(retry).toBeVisible();
+    // The server no longer knows the run: then only a new one helps.
+    status = 404;
+    const read = page.waitForResponse((r) => r.url().endsWith("/statements/st-9") && r.status() === 404);
+    await retry.click();
+    await read;
+    await stubs.settled();
+    expect(sent).toBe(1);
+    await retry.click();
+    await expect(panel.getByRole("table", { name: "Data" })).toBeVisible();
+    expect(sent).toBe(2);
   });
 
   test("Data: a failed run shows the engine's sentence, and runs again only when asked", async ({ page }) => {
