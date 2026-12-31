@@ -11,6 +11,7 @@ use krishiv_platform_api::openapi::{Answer, Doc, schema};
 use krishiv_platform_api::{
     ApiJson, ApiRouter, Audit, Caller, Credential, HttpError, Method, MountError, RouteEntry,
 };
+use krishiv_platform_types::Currency;
 use serde::Serialize;
 
 use crate::budgets::{Budgets, workspace_of};
@@ -55,6 +56,9 @@ pub struct UsageForecast {
     pub reason: Option<NoForecast>,
     /// The sizes that ran this month and have no rate.
     pub cost_missing_sizes: Vec<String>,
+    /// What the amounts are in, as three capital letters; null when the operator set no currency.
+    #[schema(value_type = Option<String>)]
+    pub currency: Option<Currency>,
 }
 
 /// `GET /api/v1/w/{ws}/usage/forecast`.
@@ -134,6 +138,7 @@ async fn forecast(
         pace_days: found.ok().map(|e| e.pace_days),
         reason: found.err(),
         cost_missing_sizes: sums.missing.into_iter().collect(),
+        currency: budgets.currency,
     })
     .into_response())
 }

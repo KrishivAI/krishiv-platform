@@ -1927,7 +1927,7 @@ export interface paths {
         /** The workspace's alerts the caller may read, by name, with their states. */
         get: operations["list_alerts"];
         put?: never;
-        /** Creates an alert on a saved query the caller may read; it runs as the caller, in the version of the query the body names (another is current: `409`). Alerts are not evaluated on their schedule yet, only by `:evaluate`. */
+        /** Creates an alert on a saved query the caller may read; it runs as the caller, in the version of the query the body names (another is current: `409`). The server evaluates an enabled alert every `every_minutes`. */
         post: operations["create_alert"];
         delete?: never;
         options?: never;
@@ -7078,6 +7078,8 @@ export interface components {
             cores_missing_sizes: string[];
             /** @description The sizes that ran and have no rate. */
             cost_missing_sizes: string[];
+            /** @description What the amounts of a `cost` budget are in, as three capital letters; null when the operator set no currency. */
+            currency?: string | null;
             /**
              * Format: int64
              * @description The cancels that got no answer. They are tried again.
@@ -12845,6 +12847,8 @@ export interface components {
              *     work it out).
              */
             cost?: number | null;
+            /** @description What `cost` is in, as three capital letters; null when the operator set no currency. */
+            currency?: string | null;
             /** @description When it ended. */
             ended_at?: string | null;
             /** @description The logical fire time of a cron run. */
@@ -14332,6 +14336,8 @@ export interface components {
             cost?: number | null;
             /** @description The sizes that ran and have no rate. */
             cost_missing_sizes: string[];
+            /** @description What `cost` is in, as three capital letters; null when the operator set no currency. */
+            currency?: string | null;
             /**
              * Format: date-time
              * @description The range's start (RFC 3339), inclusive.
@@ -14380,6 +14386,8 @@ export interface components {
         UsageForecast: {
             /** @description The sizes that ran this month and have no rate. */
             cost_missing_sizes: string[];
+            /** @description What the amounts are in, as three capital letters; null when the operator set no currency. */
+            currency?: string | null;
             /**
              * Format: int64
              * @description The cost at the month's end: `spent`, and the median daily cost of the last full days for each day after today.

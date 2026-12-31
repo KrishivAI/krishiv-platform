@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_api::{ApiRouter, Metrics, RouteEntry};
+use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_jobs::jobs::Jobs;
 use krishiv_platform_jobs::logs::{FollowLimits, RunLogs};
 use krishiv_platform_jobs::task_log::LogStore;
@@ -43,13 +44,15 @@ pub(in crate::serve) fn mount(
     store: &Store,
     metrics: &Arc<Metrics>,
     task_logs: Option<Arc<dyn LogStore>>,
+    sizes: &SizeList,
 ) -> Result<(ApiRouter<PublicState>, RunLogs), ServeError> {
     let jobs = Jobs::new(
         store.clone(),
         Arc::new(RoleCheck::new(store.clone())),
         Arc::clone(metrics),
     )
-    .rates(size_rates())
+    .rates(size_rates(sizes))
+    .currency(sizes.currency())
     .with_volumes(Arc::new(crate::JobVolumes::new(store.clone())))
     .with_grants(Arc::new(HeldOnJobs(store.clone())));
     let run_logs = RunLogs::new(jobs.clone(), task_logs, FollowLimits::default());

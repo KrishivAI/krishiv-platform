@@ -3,10 +3,12 @@
 //! J18 Cost control: attribution by query_tag and team, budgets and alerts checked at the end of a statement, and the
 //! compute's statement time limit and queue, and only real work keeping a compute up (CG-1). Checkpoint: Sat 01-23.
 
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::time::{Duration, Instant};
 
 use axum::http::{Method, StatusCode};
+use platformd::settings_file::ComputeSettings;
 use serde_json::{Value, json};
 
 use super::common::{Install, Step, pending};
@@ -312,4 +314,102 @@ fn s14_metadata_statements_do_not_keep_a_compute_up() -> Step {
         "K2-E1",
         "SHOW and DESCRIBE statements alone do not keep a compute past its idle timeout, while a CACHE TABLE does",
     )
+}
+
+/// A rate in the settings file reaches the answers that carry a cost.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s15_a_rate_in_the_file_prices_usage_runs_and_budgets() -> Step {
+    let install = Install::start_priced(ComputeSettings {
+        currency: Some("EUR".to_owned()),
+        cost_per_hour: ["XS", "S", "M", "L", "XL"]
+            .into_iter()
+            .map(|size| (size.to_owned(), 120))
+            .collect::<BTreeMap<_, _>>(),
+    })
+    .await?;
+    let ws = format!("/api/v1/w/{}", install.ws);
+    install
+        .console(
+            Method::POST,
+            &format!("{ws}/jobs"),
+            Some(&json!({
+                "name": "nightly",
+                "definition": {
+                    "tasks": [{ "key": "load", "kind": "sql", "statements": ["SELECT 1"] }]
+                }
+            })),
+            None,
+        )
+        .await?
+        .expect(StatusCode::CREATED)?;
+    let run = install
+        .console(Method::POST, &format!("{ws}/jobs/nightly:run"), None, None)
+        .await?
+        .expect(StatusCode::ACCEPTED)?;
+    assert_eq!(run["currency"], "EUR", "{run}");
+    assert_eq!(run["cost"], Value::Null, "{run}");
+    let run = run["id"].as_str().ok_or("a run has its id")?;
+    // Half an hour of size M for the run.
+    let mut tx = install
+        .db
+        .store
+        .workspace(install.org, install.workspace)
+        .await?;
+    sqlx::query(
+        "INSERT INTO usage_hours (org_id, workspace_id, hour_start, compute_id, compute_name, member_id, \
+         compute_size, billable, attribution, job_run_id, quantity_us) \
+         VALUES ($1, $2, date_trunc('hour', now(), 'UTC'), 'c', 'c', 'm', 'M', true, 'idle', $3, 1800000000)",
+    )
+    .bind(install.org)
+    .bind(install.workspace)
+    .bind(run)
+    .execute(&mut *tx)
+    .await?;
+    // The day's sum of it, which the usage split keeps and the forecast reads. The first day of the next month has the
+    // same, so that the forecast reads one of the two also when the month ends between this and the request.
+    sqlx::query(
+        "INSERT INTO usage_day_sums (org_id, workspace_id, dimension, value, day, compute_size, size_cores, \
+         quantity_us, final_us) \
+         SELECT $1, $2, 'workspace', '', day::date, 'M', 0, 1800000000, 1800000000 \
+         FROM (SELECT now() AT TIME ZONE 'UTC' AS today) t, \
+              unnest(ARRAY[today, date_trunc('month', today) + interval '1 month']) day",
+    )
+    .bind(install.org)
+    .bind(install.workspace)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    let get = async |uri: String| -> Result<Value, Box<dyn Error>> {
+        install
+            .console(Method::GET, &uri, None, None)
+            .await?
+            .expect(StatusCode::OK)
+    };
+    let usage = get(format!("{ws}/usage")).await?;
+    assert_eq!(usage["cost"], 60, "{usage}");
+    assert_eq!(usage["currency"], "EUR", "{usage}");
+    let forecast = get(format!("{ws}/usage/forecast")).await?;
+    assert_eq!(forecast["spent"], 60, "{forecast}");
+    assert_eq!(forecast["currency"], "EUR", "{forecast}");
+    let priced = get(format!("{ws}/runs/{run}")).await?;
+    assert_eq!(priced["cost"], 60, "{priced}");
+    assert_eq!(priced["currency"], "EUR", "{priced}");
+    let budget = install
+        .console(
+            Method::POST,
+            &format!("{ws}/budgets"),
+            Some(&json!({
+                "name": "all", "scope": { "kind": "workspace" },
+                "unit": "cost", "amount": 1000,
+            })),
+            None,
+        )
+        .await?
+        .expect(StatusCode::CREATED)?;
+    let id = budget["id"].as_str().ok_or("a budget has its id")?;
+    let status = get(format!("{ws}/budgets/{id}/status")).await?;
+    assert_eq!(status["currency"], "EUR", "{status}");
+    assert_eq!(status["cost_missing_sizes"], json!([]), "{status}");
+    install.stop().await
 }
