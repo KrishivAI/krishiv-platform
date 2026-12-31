@@ -204,6 +204,7 @@ class AlertObject(TypedDict):
     name: Required[str]
     privileges: Required[list["ObjectPrivilege"]]
     query_changed: Required[bool]
+    recipients: Required[list["ObjectAuthor"]]
     run_as: Required["ObjectAuthor"]
     saved_query_version: Required[int]
     state: Required[str]
@@ -1298,6 +1299,7 @@ class CreateAlert(TypedDict):
     document: Required["Alert"]
     name: Required[str]
     note: NotRequired[Union[str, None]]
+    recipients: NotRequired[Union[list[str], None]]
     saved_query_version: Required[int]
 
 
@@ -4665,6 +4667,7 @@ class UpdateAlert(TypedDict):
     document: NotRequired[Union["Alert", None]]
     enabled: NotRequired[Union[bool, None]]
     note: NotRequired[Union[str, None]]
+    recipients: NotRequired[Union[list[str], None]]
     saved_query_version: NotRequired[Union[int, None]]
 
 

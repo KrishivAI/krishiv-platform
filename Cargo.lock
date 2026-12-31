@@ -2853,6 +2853,7 @@ dependencies = [
  "jiff 0.2.46",
  "krishiv-platform-api",
  "krishiv-platform-http",
+ "krishiv-platform-mail",
  "krishiv-platform-store",
  "krishiv-platform-telemetry",
  "krishiv-platform-testkit",

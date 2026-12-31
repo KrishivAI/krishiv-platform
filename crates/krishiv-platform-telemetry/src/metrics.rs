@@ -533,6 +533,17 @@ pub static ALERT_EVALUATIONS: MetricDef = MetricDef {
            `error` (the query failed, or the alert may not run it). One whose alert changed meanwhile is not in it.",
 };
 
+/// The emails of the alerts.
+pub static ALERT_MAILS: MetricDef = MetricDef {
+    name: "krishiv_platform_dashboards_alert_mails_total",
+    kind: MetricKind::Counter,
+    labels: &[Label::Result],
+    help: "Emails of alerts, counted by the copy that handled them; `result` is `sent` (the organization's mail server \
+           took it), `retried` (it did not, and the email is tried again), `failed` (not tried again) or `skipped` \
+           (the organization has no mail server, the person may not get it any more, or was not told that the alert \
+           triggered). An email that is tried again counts at each attempt.",
+};
+
 /// How late alert evaluations started.
 pub static ALERT_START_DELAY: MetricDef = MetricDef {
     name: "krishiv_platform_dashboards_alert_start_delay_seconds",
@@ -597,6 +608,7 @@ pub static CATALOGUE: &[&MetricDef] = &[
     &COMPUTE_ORPHANS,
     &COMPUTE_ORPHAN_FAILURES,
     &ALERT_EVALUATIONS,
+    &ALERT_MAILS,
     &ALERT_START_DELAY,
     &ALERTS_FIRING,
 ];
@@ -740,6 +752,7 @@ struct AutoCounts {
 struct Alerts {
     /// By the state after the evaluation.
     evaluations: BTreeMap<&'static str, u64>,
+    mails: BTreeMap<&'static str, u64>,
     start_delay: Distribution,
     /// The number, and when it was counted.
     firing: Option<(u64, Instant)>,
@@ -778,6 +791,13 @@ impl Metrics {
     /// Counts an alert's evaluation that was kept, by the state after it.
     pub fn alert_evaluated(&self, state: &'static str) {
         *self.alerts().evaluations.entry(state).or_default() += 1;
+    }
+
+    /// Counts `count` emails of alerts by what came of them.
+    pub fn alert_mails(&self, result: &'static str, count: u64) {
+        if count > 0 {
+            *self.alerts().mails.entry(result).or_default() += count;
+        }
     }
 
     /// Counts the start of an alert's evaluation, `late` after the alert was due.
@@ -1169,11 +1189,16 @@ impl Metrics {
 
     fn render_alerts(&self, out: &mut String) {
         let alerts = self.alerts().clone();
-        if !alerts.evaluations.is_empty() {
-            let def = &ALERT_EVALUATIONS;
+        for (def, counts) in [
+            (&ALERT_EVALUATIONS, &alerts.evaluations),
+            (&ALERT_MAILS, &alerts.mails),
+        ] {
+            if counts.is_empty() {
+                continue;
+            }
             header(out, def);
-            for (state, count) in &alerts.evaluations {
-                let labels = label_text(def.labels, &[state]);
+            for (result, count) in counts {
+                let labels = label_text(def.labels, &[result]);
                 line(out, def.name, &labels, &count.to_string());
             }
         }
@@ -1653,12 +1678,15 @@ mod tests {
         metrics.alert_evaluated("ok");
         metrics.alert_evaluated("ok");
         metrics.alert_evaluated("error");
+        metrics.alert_mails("sent", 2);
+        metrics.alert_mails("failed", 0);
         metrics.alert_started(Duration::from_secs(7));
         metrics.alerts_firing(3);
         let text = metrics.render();
         for want in [
             "krishiv_platform_dashboards_alert_evaluations_total{result=\"ok\"} 2",
             "krishiv_platform_dashboards_alert_evaluations_total{result=\"error\"} 1",
+            "krishiv_platform_dashboards_alert_mails_total{result=\"sent\"} 2",
             "# TYPE krishiv_platform_dashboards_alert_start_delay_seconds histogram",
             "krishiv_platform_dashboards_alert_start_delay_seconds_bucket{le=\"5\"} 0",
             "krishiv_platform_dashboards_alert_start_delay_seconds_bucket{le=\"10\"} 1",
@@ -1670,6 +1698,7 @@ mod tests {
         ] {
             assert!(text.lines().any(|line| line == want), "{want} in {text}");
         }
+        assert!(!text.contains("result=\"failed\""), "{text}");
         // Another copy evaluates now: this one's number is not the install's any more.
         let Some(past) = Instant::now().checked_sub(FIRING_HOLDS) else {
             return;

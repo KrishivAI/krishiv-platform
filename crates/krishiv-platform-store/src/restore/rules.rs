@@ -314,6 +314,10 @@ pub const RULES: &[TableRule] = &[
         "UPDATE alert_events SET notified_at = e.restored_at FROM restore_epoch e WHERE e.released_at \
          IS NULL AND notified_at IS NULL",
     ]),
+    // Their events are old, and most of these were sent before the restore.
+    table("alert_mails", Rule::Drop).restore(&[
+        "UPDATE alert_mails SET state = 'skipped', reason = 'restored', lease = NULL WHERE state = 'pending'",
+    ]),
     // A row is itself the mark that a warning was sent; the message was in the outbox.
     table("budget_alerts", Rule::Drop),
     // The trigger loop records times up to the release as missed and runs none of them.
@@ -397,6 +401,7 @@ pub const RULES: &[TableRule] = &[
     table("agent_workspace_limits", Rule::Keep),
     table("agents", Rule::Keep),
     table("alert_evaluations", Rule::Keep),
+    table("alert_recipients", Rule::Keep),
     table("alert_rule_state", Rule::Keep),
     table("alert_rules", Rule::Keep),
     table("alerts", Rule::Keep),

@@ -8,6 +8,8 @@ use krishiv_platform_types::{AlertId, PlatformId};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use crate::alert_mails;
+
 /// What an event is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Subject {
@@ -28,52 +30,65 @@ impl Subject {
     }
 }
 
+/// Why an event closes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Closed {
+    /// What it is about has ended.
+    Resolved,
+    /// Someone changed the alert or turned it off, so nothing is known of it.
+    Changed,
+}
+
 /// The alert's id as its events and the API have it.
 fn text(id: Uuid) -> String {
     AlertId::from_uuid(id).to_string()
 }
 
-/// Opens the alert's event of `subject` unless it is open. It has no figures: every member reads events, and what an
-/// alert observed comes from what its run-as principal may read.
+/// Opens the alert's event of `subject` unless it is open, with the emails that say so. It has no figures: every member
+/// reads events, and what an alert observed comes from what its run-as principal may read.
 pub(crate) async fn open(
     conn: &mut PgConnection,
     at: (Uuid, Uuid),
     id: Uuid,
     subject: Subject,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
+    let opened: Option<i64> = sqlx::query_scalar(
         "INSERT INTO alert_events (org_id, workspace_id, rule_id, rule_name, kind, fired_at, subject_kind, subject_id, \
                                    figures) \
          SELECT org_id, workspace_id, $4, name, 'chart', now(), $5, $4, '{}' FROM alerts \
-         WHERE org_id = $1 AND workspace_id = $2 AND id = $3 ON CONFLICT DO NOTHING",
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3 ON CONFLICT DO NOTHING RETURNING id",
     )
     .bind(at.0)
     .bind(at.1)
     .bind(id)
     .bind(text(id))
     .bind(subject.word())
-    .execute(conn)
+    .fetch_optional(&mut *conn)
     .await?;
-    Ok(())
+    match opened {
+        Some(event) => alert_mails::opened(conn, at, id, event).await,
+        None => Ok(()),
+    }
 }
 
-/// Closes the alert's event of `subject` when it is open.
+/// Closes the alert's event of `subject` when it is open, with the emails that say so.
 pub(crate) async fn close(
     conn: &mut PgConnection,
     at: (Uuid, Uuid),
     id: Uuid,
     subject: Subject,
+    why: Closed,
 ) -> Result<(), sqlx::Error> {
-    close_of(conn, at, id, &[subject]).await
+    close_of(conn, at, id, &[subject], why).await
 }
 
-/// Closes both of the alert's events.
+/// Closes both of the alert's events, because the alert changed.
 pub(crate) async fn close_all(
     conn: &mut PgConnection,
     at: (Uuid, Uuid),
     id: Uuid,
 ) -> Result<(), sqlx::Error> {
-    close_of(conn, at, id, &Subject::ALL).await
+    close_of(conn, at, id, &Subject::ALL, Closed::Changed).await
 }
 
 async fn close_of(
@@ -81,23 +96,28 @@ async fn close_of(
     at: (Uuid, Uuid),
     id: Uuid,
     subjects: &[Subject],
+    why: Closed,
 ) -> Result<(), sqlx::Error> {
     let kinds: Vec<&str> = subjects.iter().map(|subject| subject.word()).collect();
-    sqlx::query(
+    let closed: Vec<i64> = sqlx::query_scalar(
         "UPDATE alert_events SET resolved_at = greatest(fired_at, now()) \
          WHERE org_id = $1 AND workspace_id = $2 AND kind = 'chart' AND rule_id = $3 AND subject_kind = ANY($4) \
-           AND resolved_at IS NULL",
+           AND resolved_at IS NULL \
+         RETURNING id",
     )
     .bind(at.0)
     .bind(at.1)
     .bind(text(id))
     .bind(kinds)
-    .execute(conn)
+    .fetch_all(&mut *conn)
     .await?;
-    Ok(())
+    if closed.is_empty() {
+        return Ok(());
+    }
+    alert_mails::closed(conn, at, &closed, why).await
 }
 
-/// Deletes the events of an alert that is deleted.
+/// Deletes the events of an alert that is deleted, and with them the emails not sent yet.
 pub(crate) async fn delete(
     conn: &mut PgConnection,
     at: (Uuid, Uuid),

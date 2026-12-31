@@ -175,6 +175,16 @@ impl OrgMailer {
         }
     }
 
+    /// This mailer for emails that no person asked for: it stops at four fifths of the day's limit, so alerts never use
+    /// up the emails that invitations need.
+    #[must_use]
+    pub fn for_alerts(&self) -> Self {
+        Self {
+            limit: self.limit - self.limit / 5,
+            ..self.clone()
+        }
+    }
+
     pub(crate) fn sender(&self) -> &Sender {
         &self.sender
     }
@@ -185,7 +195,7 @@ impl OrgMailer {
 
     /// Sends `mail` through the organization's server and says what happened. Holds no database connection while it
     /// speaks to the server.
-    pub(crate) async fn send(&self, store: &Store, org_id: Uuid, mail: &Mail) -> EmailResult {
+    pub async fn send(&self, store: &Store, org_id: Uuid, mail: &Mail) -> EmailResult {
         in_time(async {
             let mut tx = store.organization(org_id).await?;
             let row = read(&mut tx, org_id).await?;

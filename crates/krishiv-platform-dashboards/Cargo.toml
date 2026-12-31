@@ -16,6 +16,7 @@ axum = { workspace = true }
 jiff = { workspace = true }
 krishiv-platform-api = { workspace = true }
 krishiv-platform-http = { workspace = true }
+krishiv-platform-mail = { workspace = true }
 krishiv-platform-store = { workspace = true }
 krishiv-platform-telemetry = { workspace = true }
 krishiv-platform-types = { workspace = true }
@@ -24,7 +25,7 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 sqlx = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["rt", "time"] }
+tokio = { workspace = true, features = ["macros", "rt", "time"] }
 tracing = { workspace = true }
 utoipa = { workspace = true }
 uuid = { workspace = true, features = ["v7"] }

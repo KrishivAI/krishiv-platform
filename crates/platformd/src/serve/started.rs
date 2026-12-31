@@ -84,6 +84,8 @@ pub struct Started {
     pub(super) job_loops: Option<JobLoops>,
     /// The loop that finds out what the views read.
     pub(super) view_lineage: ViewLineage,
+    /// The loop that sends the alerts' emails.
+    pub(super) alert_mails: krishiv_platform_dashboards::alert_mails::AlertMails,
     /// The pipelines whose deploys the sweep finishes.
     pub(super) pipelines: krishiv_platform_pipelines::Pipelines,
     /// The task logs' route, whose open streams end when the copy stops.

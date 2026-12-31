@@ -456,9 +456,16 @@ const DASHBOARD_WORKSPACE_ROWS: &str = "\
     WITH a AS (INSERT INTO alerts (org_id, workspace_id, id, name, document, run_as, query_id, query_document, \
                                    query_version, created_by) \
                VALUES ({org}, {ws}, gen_random_uuid(), 'w', '{}', {p}, gen_random_uuid(), '{}', 1, {p}) RETURNING id), \
-         s AS (INSERT INTO alert_states (org_id, workspace_id, alert_id) SELECT {org}, {ws}, id FROM a) \
+         s AS (INSERT INTO alert_states (org_id, workspace_id, alert_id) SELECT {org}, {ws}, id FROM a), \
+         r AS (INSERT INTO alert_recipients (org_id, workspace_id, alert_id, principal_id) \
+               SELECT {org}, {ws}, id, {p} FROM a) \
     INSERT INTO alert_evaluations (org_id, workspace_id, alert_id, id, alert_version, state, started_at, ended_at) \
-    SELECT {org}, {ws}, id, gen_random_uuid(), 1, 'ok', now(), now() FROM a";
+    SELECT {org}, {ws}, id, gen_random_uuid(), 1, 'ok', now(), now() FROM a; \
+    WITH e AS (INSERT INTO alert_events (org_id, workspace_id, rule_id, rule_name, kind, fired_at, subject_kind, \
+                                         subject_id, figures) \
+               VALUES ({org}, {ws}, 'alert_w', 'w', 'chart', now(), 'alert', gen_random_uuid()::text, '{}') RETURNING id) \
+    INSERT INTO alert_mails (org_id, workspace_id, event_id, principal_id, change, alert_id) \
+    SELECT {org}, {ws}, id, {p}, 'opened', gen_random_uuid() FROM e";
 
 /// One row of each webhook table, the endpoint owned by the principal `{p}`.
 const WEBHOOK_WORKSPACE_ROWS: &str = "\
@@ -910,6 +917,11 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("alerts", "org_id", "version = 2"),
     ("alert_states", "org_id", "state = 'ok'"),
     ("alert_evaluations", "org_id", "observed = 2"),
+    (
+        "alert_recipients",
+        "org_id",
+        "principal_id = gen_random_uuid()",
+    ),
     ("sandboxes", "org_id", "version = 2"),
     ("sandbox_intervals", "org_id", "profile = 'renamed'"),
     ("project_storage", "org_id", "created_at = now()"),
@@ -962,6 +974,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("alert_rules", "org_id", "version = 2"),
     ("alert_rule_state", "org_id", "last_evaluated_at = now()"),
     ("alert_events", "org_id", "notified_at = now()"),
+    ("alert_mails", "org_id", "attempts = 2"),
     ("agent_activity", "org_id", "tool = 'renamed'"),
     ("audit_records", "org_id", "object_name = 'renamed'"),
     ("org_audit_records", "org_id", "object_name = 'renamed'"),
@@ -2386,6 +2399,9 @@ async fn the_cross_organization_role_reads_no_secret_column() -> TestResult {
         ("alerts", "document", "workspace_id"),
         ("alert_states", "state", "next_due_at"),
         ("alert_evaluations", "observed", "workspace_id"),
+        ("alert_recipients", "principal_id", "workspace_id"),
+        ("alert_mails", "principal_id", "next_at"),
+        ("alert_mails", "reason", "state"),
     ] {
         let mut tx = f.db.store.cross_organization().await?;
         let read = sqlx::query(AssertSqlSafe(format!("SELECT {secret} FROM {table}")))

@@ -13,6 +13,7 @@ use std::error::Error;
 
 use http::HeaderValue;
 use krishiv_platform_dashboards::alert::{Alert, Condition, OnNoData, Operator, PanelRef, Reduce};
+use krishiv_platform_dashboards::alert_recipients::MAX_RECIPIENTS;
 use krishiv_platform_dashboards::alert_store::{
     self, AlertChange, AlertError, AlertRow, MAX_ENABLED, Saved,
 };
@@ -127,6 +128,40 @@ impl Ws {
         let row = alert_store::get(&mut tx, self.at, id).await?.unwrap();
         tx.commit().await.unwrap();
         Ok(row)
+    }
+
+    /// Adds principals of the organization to the workspace.
+    async fn join(&self, principals: &[Uuid]) -> TestResult {
+        let mut tx = self.db.store.workspace(self.at.0, self.at.1).await?;
+        sqlx::query(
+            "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) \
+             SELECT $1, $2, p, p FROM unnest($3::uuid[]) AS p",
+        )
+        .bind(self.at.0)
+        .bind(self.at.1)
+        .bind(principals)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// `n` more people of the organization, named `p01` and so on.
+    async fn people(&self, n: i32) -> Result<Vec<Uuid>, Box<dyn Error>> {
+        let mut tx = self.db.store.organization(self.at.0).await?;
+        let mut people: Vec<(String, Uuid)> = sqlx::query_as(
+            "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
+             SELECT $1, gen_random_uuid(), 'person', p, p, p || '@example.com', p || '@example.com' \
+             FROM (SELECT 'p' || lpad(n::text, 2, '0') AS p FROM generate_series(1, $2) n) AS names \
+             RETURNING name, id",
+        )
+        .bind(self.at.0)
+        .bind(n)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        people.sort();
+        Ok(people.into_iter().map(|(_, id)| id).collect())
     }
 
     async fn get(&self, id: Uuid) -> Result<AlertRow, Box<dyn Error>> {
@@ -250,16 +285,19 @@ fn save(document: &Alert, query_version: u64) -> AlertChange<'_> {
     AlertChange {
         saved: Some(saved(document, query_version)),
         enabled: None,
+        recipients: None,
     }
 }
 
 const ON: AlertChange<'static> = AlertChange {
     saved: None,
     enabled: Some(true),
+    recipients: None,
 };
 const OFF: AlertChange<'static> = AlertChange {
     saved: None,
     enabled: Some(false),
+    recipients: None,
 };
 
 #[tokio::test]
@@ -290,6 +328,92 @@ async fn a_new_alert_runs_as_its_maker_and_is_due_within_its_period() -> TestRes
             .fetch_all(&mut *tx)
             .await?;
     assert_eq!(kept, [(1, "alert".to_owned())]);
+    Ok(())
+}
+
+fn to(people: &[Uuid]) -> AlertChange<'_> {
+    AlertChange {
+        recipients: Some(people),
+        ..AlertChange::default()
+    }
+}
+
+#[tokio::test]
+async fn an_alert_writes_to_its_maker_unless_told_otherwise() -> TestResult {
+    let ws = Ws::new().await?;
+    ws.join(&[ws.ana, ws.ben]).await?;
+    let ana = (ws.ana, "ana".to_owned());
+    let id = ws.create("few_orders", &alert(), ws.ana).await?;
+    assert_eq!(ws.get(id).await?.recipients, std::slice::from_ref(&ana));
+    // A service principal has no address.
+    let of_service = ws.create("of_service", &alert(), ws.ben).await?;
+    assert!(ws.get(of_service).await?.recipients.is_empty());
+
+    let people = ws.people(2).await?;
+    ws.join(&people).await?;
+    let row = ws
+        .update(id, to(&[people[1], ws.ana, people[0]]), ws.ana)
+        .await?;
+    let named = [
+        ana.clone(),
+        (people[0], "p01".to_owned()),
+        (people[1], "p02".to_owned()),
+    ];
+    assert_eq!((row.version, row.recipients.as_slice()), (2, &named[..]));
+    // The same people are no change, and a save of the document keeps them.
+    let row = ws
+        .update(id, to(&[people[0], people[1], ws.ana]), ws.ana)
+        .await?;
+    assert_eq!(row.version, 2);
+    let row = ws.update(id, save(&alert(), 1), ws.ana).await?;
+    assert_eq!((row.version, row.recipients.as_slice()), (3, &named[..]));
+
+    // Who leaves is not named, in the list neither, and is again when they are back.
+    let mut tx = ws.db.store.workspace(ws.at.0, ws.at.1).await?;
+    sqlx::query("DELETE FROM workspace_members WHERE principal_id = $1")
+        .bind(people[0])
+        .execute(&mut *tx)
+        .await?;
+    let listed = alert_store::list(&mut tx, ws.at, ListFilter::default(), 10).await?;
+    tx.commit().await?;
+    assert_eq!(listed[0].recipients, [ana, named[2].clone()]);
+    assert!(listed[1].recipients.is_empty());
+    ws.join(&people[..1]).await?;
+    assert_eq!(ws.get(id).await?.recipients, named);
+    assert!(ws.update(id, to(&[]), ws.ana).await?.recipients.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_alert_writes_to_twenty_people_of_the_workspace_at_most() -> TestResult {
+    let ws = Ws::new().await?;
+    let people = ws.people(22).await?;
+    let (stranger, members) = people.split_last().ok_or("no people")?;
+    ws.join(members).await?;
+    ws.join(&[ws.ana, ws.ben]).await?;
+    let id = ws.create("few_orders", &alert(), ws.ana).await?;
+    let refused = async |people: &[Uuid]| ws.update(id, to(people), ws.ana).await.err();
+    assert!(matches!(
+        refused(members).await,
+        Some(AlertError::TooManyRecipients)
+    ));
+    assert!(matches!(
+        refused(&[ws.ana, ws.ana]).await,
+        Some(AlertError::RecipientTwice)
+    ));
+    // Someone of the organization only, a service principal, and nobody at all.
+    for other in [*stranger, ws.ben, Uuid::new_v4()] {
+        assert!(matches!(
+            refused(&[ws.ana, other]).await,
+            Some(AlertError::NoRecipient)
+        ));
+    }
+    let row = ws.get(id).await?;
+    assert_eq!((row.version, row.recipients.len()), (1, 1));
+    let row = ws
+        .update(id, to(&members[..MAX_RECIPIENTS]), ws.ana)
+        .await?;
+    assert_eq!((row.version, row.recipients.len()), (2, 20));
     Ok(())
 }
 
@@ -460,6 +584,7 @@ async fn only_the_run_as_principal_turns_an_alert_on() -> TestResult {
     let both = AlertChange {
         saved: Some(saved(&document, 1)),
         enabled: Some(true),
+        recipients: None,
     };
     let on = ws.update(id, both, ws.ben).await?;
     assert_eq!((on.enabled, on.run_as, on.version), (true, ws.ben, 3));

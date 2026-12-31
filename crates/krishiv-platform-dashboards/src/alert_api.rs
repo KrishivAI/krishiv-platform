@@ -21,6 +21,10 @@ pub struct CreateAlert {
     /// The `version` of the saved query whose statement the caller has seen, which the alert then runs as the caller.
     /// Another version than the current one: `409`.
     pub saved_query_version: u64,
+    /// The people who get an email when the alert triggers and when that ends: at most 20 people of the workspace, by
+    /// id (`usr_…`). Without it, the caller; an empty list is nobody.
+    #[serde(default)]
+    pub recipients: Option<Vec<String>>,
     /// A note for the version, at most 500 characters.
     #[serde(default)]
     pub note: Option<String>,
@@ -43,6 +47,11 @@ pub struct UpdateAlert {
     /// then runs as them.
     #[serde(default)]
     pub enabled: Option<bool>,
+    /// The people who get an email when the alert triggers and when that ends, whole: at most 20 people of the
+    /// workspace, by id (`usr_…`). Without it they stay. The alert's `version` moves when they change, and no version
+    /// is kept; whom it runs as stays.
+    #[serde(default)]
+    pub recipients: Option<Vec<String>>,
     /// A note for the version, at most 500 characters.
     #[serde(default)]
     pub note: Option<String>,
@@ -73,6 +82,9 @@ pub struct AlertObject {
     pub query_changed: bool,
     /// The saved query's version that the alert runs.
     pub saved_query_version: u64,
+    /// The people who get its emails, by name. Someone chosen who is not active in the workspace now is left out and
+    /// gets none.
+    pub recipients: Vec<ObjectAuthor>,
     /// Who made it.
     pub created_by: ObjectAuthor,
     /// When it was created.
@@ -138,7 +150,8 @@ pub static CREATE_ALERT: RouteEntry = RouteEntry::new(
     operation_id: "create_alert",
     summary: "Creates an alert on a saved query the caller may read; it runs as the caller, in the version of the \
               query the body names (another is current: `409`). The server \
-              evaluates an enabled alert every `every_minutes`.",
+              evaluates an enabled alert every `every_minutes`, and it writes to `recipients` when it triggers and \
+              when that ends.",
     request: Some(request_schema::<CreateAlert>),
     answers: &[Answer::json(201, "The alert.", schema::<AlertObject>)],
 });
@@ -189,7 +202,8 @@ pub static UPDATE_ALERT: RouteEntry = RouteEntry::new(
 .versioned(VersionField::Version)
 .doc(Doc {
     operation_id: "update_alert",
-    summary: "Saves a new document (the caller becomes the run-as principal), or turns the alert on or off. \
+    summary: "Saves a new document (the caller becomes the run-as principal), turns the alert on or off, or \
+              sets whom it writes to. \
               `If-Match` takes the `version` (stale: `412`); a document names the saved query's version too (another is \
               current: `409`). A new document for an alert that a project declares is `409` too.",
     request: Some(request_schema::<UpdateAlert>),

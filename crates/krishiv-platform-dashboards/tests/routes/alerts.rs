@@ -66,6 +66,68 @@ pub(super) async fn few(f: &Fixture, app: &Router) -> Result<String, Box<dyn Err
 }
 
 #[tokio::test]
+async fn an_alerts_recipients_are_set_and_answered() -> TestResult {
+    let f = Fixture::with_principals().await?;
+    let mut tx = f.db.store.workspace(f.org, f.ws).await?;
+    sqlx::query(
+        "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) \
+         SELECT $1, $2, p, p FROM unnest($3::uuid[]) AS p ON CONFLICT DO NOTHING",
+    )
+    .bind(f.org)
+    .bind(f.ws)
+    .bind([f.me.principal_id, f.other.principal_id])
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let app = app(&f, f.me, &[])?;
+    let id = |caller: Caller| PersonId::from_uuid(caller.principal_id).to_string();
+    let named = |caller, name: &str| json!({"kind": "person", "id": id(caller), "name": name});
+    let uri = few(&f, &app).await?;
+    let made = get(&app, &uri).await?;
+    assert_eq!(made.body["recipients"], json!([named(f.me, "me")]));
+
+    let both = patch(
+        &app,
+        &uri,
+        json!({"recipients": [id(f.other), id(f.me)]}),
+        "\"1\"",
+    )
+    .await?;
+    assert_eq!(both.status, StatusCode::OK, "{}", both.body);
+    assert_eq!(both.etag.as_deref(), Some("\"2\""));
+    let two = json!([named(f.me, "me"), named(f.other, "other")]);
+    assert_eq!(both.body["recipients"], two);
+    let listed = get(&app, &f.path("alerts")).await?;
+    assert_eq!(listed.body["items"][0]["recipients"], two);
+
+    let stranger = PersonId::from_uuid(Uuid::new_v4()).to_string();
+    for people in [
+        json!([id(f.me), id(f.me)]),
+        json!([stranger]),
+        json!(["other@example.com"]),
+        json!(vec![stranger; 21]),
+    ] {
+        let refused = patch(&app, &uri, json!({"recipients": people}), "\"2\"").await?;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+        assert_eq!(refused.body["error"]["details"][0]["field"], "recipients");
+        // A create that names them makes no alert.
+        let mut create = body("other", &alert("orders"));
+        create["recipients"] = people;
+        let refused = send(&app, "POST", &f.path("alerts"), Some(create), None).await?;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    }
+    let listed = get(&app, &f.path("alerts")).await?;
+    assert_eq!(listed.body["items"].as_array().map(Vec::len), Some(1));
+
+    let mut create = body("quiet", &alert("orders"));
+    create["recipients"] = json!([]);
+    let quiet = send(&app, "POST", &f.path("alerts"), Some(create), None).await?;
+    assert_eq!(quiet.status, StatusCode::CREATED, "{}", quiet.body);
+    assert_eq!(quiet.body["recipients"], json!([]));
+    Ok(())
+}
+
+#[tokio::test]
 async fn the_life_of_an_alert() -> TestResult {
     let f = Fixture::with_principals().await?;
     let app = app(&f, f.me, &[])?;

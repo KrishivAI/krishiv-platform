@@ -41,6 +41,9 @@ use tracing::field::{Field, Visit};
 use tracing_subscriber::layer::{Context, Layer, SubscriberExt as _};
 use uuid::Uuid;
 
+#[path = "evaluator/mails.rs"]
+mod mails;
+
 type TestResult = Result<(), Box<dyn Error>>;
 /// What must be in no row and no log line.
 const MARKER: &str = "marker-7f3a";
@@ -451,10 +454,12 @@ impl Standing {
 const ON: AlertChange<'static> = AlertChange {
     saved: None,
     enabled: Some(true),
+    recipients: None,
 };
 const OFF: AlertChange<'static> = AlertChange {
     saved: None,
     enabled: Some(false),
+    recipients: None,
 };
 
 fn etag(version: u64) -> IfMatch {
@@ -969,6 +974,7 @@ fn save(document: &Alert) -> AlertChange<'_> {
             note: None,
         }),
         enabled: None,
+        recipients: None,
     }
 }
 

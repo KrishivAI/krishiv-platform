@@ -311,6 +311,28 @@ pub enum EmailReason {
     Protocol,
 }
 
+impl EmailReason {
+    /// The word of the API.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Unresolved => "unresolved",
+            Self::AddressRefused => "address_refused",
+            Self::Connect => "connect",
+            Self::Tls => "tls",
+            Self::SignIn => "sign_in",
+            Self::SenderRefused => "sender_refused",
+            Self::RecipientRefused => "recipient_refused",
+            Self::MessageRefused => "message_refused",
+            Self::Timeout => "timeout",
+            Self::DailyLimit => "daily_limit",
+            Self::SettingsRefused => "settings_refused",
+            Self::SettingsUnreadable => "settings_unreadable",
+            Self::Protocol => "protocol",
+        }
+    }
+}
+
 /// The result of an email; it holds nothing the mail server said but its number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct EmailResult {

@@ -20,6 +20,7 @@ use krishiv_platform_api::{
 };
 use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::credential::passkey::Party;
+use krishiv_platform_identity::org::{EmailReason, EmailResult};
 use krishiv_platform_identity::org_mail::{
     OrgMailer, PasswordOf, PasswordSealer, SealFuture, SealUnavailable,
 };
@@ -28,7 +29,7 @@ use krishiv_platform_identity::session::{self, Origin, Stage};
 use krishiv_platform_identity::setup::{SetupRequest, redeem};
 use krishiv_platform_identity::token::{self, Expiry, NewRow};
 use krishiv_platform_identity::{TokenKind, TokenScope, org_mail_routes, people_routes, routes};
-use krishiv_platform_mail::{Sender, Trust};
+use krishiv_platform_mail::{Mail, Sender, Trust};
 use krishiv_platform_outbound::{Dial, DialFuture, Resolve, ResolveFuture, Rules};
 use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
 use krishiv_platform_testkit::TestDb;
@@ -162,6 +163,7 @@ enum Mailer {
 
 struct World {
     db: TestDb,
+    sender: Sender,
     app: Router,
     org: Uuid,
     asha: Uuid,
@@ -228,9 +230,9 @@ impl World {
             .with_passkeys(Party::new("krishiv.example.com", CONSOLE, "Krishiv")?);
         let api = match mailer {
             Mailer::Limit(limit) => {
-                api.with_mailer(OrgMailer::new(sender, Some(Arc::new(Seals)), limit))
+                api.with_mailer(OrgMailer::new(sender.clone(), Some(Arc::new(Seals)), limit))
             }
-            Mailer::NoRootKey => api.with_mailer(OrgMailer::new(sender, None, 50)),
+            Mailer::NoRootKey => api.with_mailer(OrgMailer::new(sender.clone(), None, 50)),
             Mailer::Absent => api,
         };
         let mut entries = people_routes::entries();
@@ -254,6 +256,7 @@ impl World {
         let session = opened.text.expose().to_owned();
         Ok(Self {
             db,
+            sender,
             app,
             org,
             asha,
@@ -662,6 +665,52 @@ async fn emails_at_once_stay_within_the_days_limit() -> TestResult {
         .filter(|answer| email(answer) == json!({"outcome": "sent"}))
         .count();
     assert_eq!((sent, w.taken(), w.count_of().await?), (2, 2, 2));
+    Ok(())
+}
+
+#[tokio::test]
+async fn alerts_leave_a_fifth_of_the_day_to_invitations() -> TestResult {
+    let w = World::new(Mailer::Limit(5)).await?;
+    w.within_one_day().await?;
+    w.put(0, relay()).await?;
+    let alerts = OrgMailer::new(w.sender.clone(), Some(Arc::new(Seals)), 5).for_alerts();
+    let mail = Mail {
+        to: "asha@example.com".to_owned(),
+        subject: "Alert few_orders triggered".to_owned(),
+        text: "The condition holds.\n".to_owned(),
+        html: "<p>The condition holds.</p>\n".to_owned(),
+    };
+    for _ in 0..4 {
+        let sent = alerts.send(&w.db.store, w.org, &mail).await;
+        assert_eq!(sent, EmailResult::sent());
+    }
+    let fifth = alerts.send(&w.db.store, w.org, &mail).await;
+    assert_eq!(fifth, EmailResult::failed(EmailReason::DailyLimit));
+    let invited = w.invite("bo", "example.com").await?;
+    assert_eq!(email(&invited), json!({"outcome": "sent"}));
+    assert_eq!((w.taken(), w.count_of().await?), (5, 5));
+    Ok(())
+}
+
+#[test]
+fn a_reason_is_the_same_word_in_the_api_and_in_a_row() -> TestResult {
+    for reason in [
+        EmailReason::Unresolved,
+        EmailReason::AddressRefused,
+        EmailReason::Connect,
+        EmailReason::Tls,
+        EmailReason::SignIn,
+        EmailReason::SenderRefused,
+        EmailReason::RecipientRefused,
+        EmailReason::MessageRefused,
+        EmailReason::Timeout,
+        EmailReason::DailyLimit,
+        EmailReason::SettingsRefused,
+        EmailReason::SettingsUnreadable,
+        EmailReason::Protocol,
+    ] {
+        assert_eq!(serde_json::to_value(reason)?, json!(reason.as_str()));
+    }
     Ok(())
 }
 
