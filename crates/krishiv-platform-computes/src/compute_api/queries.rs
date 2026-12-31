@@ -10,7 +10,9 @@
 //!
 //! Cancelling one's own query takes `RUN`, another's takes `MANAGE`; another's without it answers as one that is not
 //! there, as for a session. The engine names a query by its id alone, and an id is unique only within its session, so
-//! an id that is live in two sessions is refused: the engine would choose which of the two it cancels.
+//! an id that is live in two sessions is refused: the engine would choose which of the two it cancels. A caller who may
+//! not see the other session is not told of it: the list does not count it and the refusal does not name it. That the
+//! cancel is refused stays visible, until the engine's `CancelQuery` takes a session.
 //!
 //! The engine is asked inside the transaction that writes the operation, its audit record and its answer, as for the
 //! close of a session. A query that ends by itself meanwhile is cancelled too.
@@ -79,8 +81,8 @@ pub struct ComputeQuery {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(format = DateTime)]
     pub started_at: Option<String>,
-    /// Whether the caller can cancel it. `false` when another session runs a query with the same id, as the engine
-    /// cannot tell the two apart: closing the session stops it.
+    /// `false` when another session the caller may see runs a query with the same id, as the engine cannot tell the
+    /// two apart: closing the session stops it. `true` is no promise: the cancel can still be refused.
     pub cancellable: bool,
 }
 
@@ -138,10 +140,19 @@ async fn live(api: &ComputeApi, compute: &Ready) -> Result<Vec<Vec<proto::AdminQ
     .map_err(|e| e.answer())
 }
 
+/// Whether `caller` may know of `query`: `everybodys` is `MANAGE`, else it is one of their own.
+fn known(query: &proto::AdminQuery, everybodys: bool, caller: Uuid) -> bool {
+    everybodys || query.principal.parse::<Uuid>().is_ok_and(|p| p == caller)
+}
+
 /// The queries of `answers` that `caller` may see, the oldest first.
 fn seen(answers: Vec<Vec<proto::AdminQuery>>, everybodys: bool, caller: Uuid) -> Vec<Live> {
     let mut sessions: HashMap<String, HashSet<String>> = HashMap::new();
-    for query in answers.iter().flatten() {
+    for query in answers
+        .iter()
+        .flatten()
+        .filter(|q| known(q, everybodys, caller))
+    {
         sessions
             .entry(query.query_id.clone())
             .or_default()
@@ -153,7 +164,7 @@ fn seen(answers: Vec<Vec<proto::AdminQuery>>, everybodys: bool, caller: Uuid) ->
         .filter_map(|query| {
             // One of no principal of the platform is the engine's own.
             let principal = query.principal.parse::<Uuid>().ok()?;
-            (everybodys || principal == caller).then(|| Live {
+            known(&query, everybodys, caller).then(|| Live {
                 submitted_at: query.submitted.as_ref().and_then(at),
                 principal,
                 cancellable: sessions.get(&query.query_id).is_none_or(|s| s.len() == 1),
@@ -288,34 +299,36 @@ async fn holder(
 ) -> Result<(Uuid, AdminMember), HttpError> {
     let compute = ready(api, caller, workspace_id, name, "sessions", true).await?;
     let answers = live(api, &compute).await?;
+    let everybodys = compute.may(Privilege::Manage);
+    let known = |query: &proto::AdminQuery| known(query, everybodys, caller.principal_id);
     let mut found = None;
-    let mut shared = false;
+    // Whether another session runs the same id, and whether the caller may know of one that does.
+    let (mut shared, mut told) = (false, false);
     for (member, queries) in answers.into_iter().enumerate() {
         for query in queries.into_iter().filter(|q| q.query_id == named.query) {
             if query.session_id == named.session {
                 found = Some((member, query));
             } else {
                 shared = true;
+                told |= known(&query);
             }
         }
     }
-    let everybodys = compute.may(Privilege::Manage);
     let member = found
-        .filter(|(_, query)| {
-            // One of no principal of the platform is the engine's own.
-            query
-                .principal
-                .parse::<Uuid>()
-                .is_ok_and(|p| everybodys || p == caller.principal_id)
-        })
+        // One of no principal of the platform is the engine's own.
+        .filter(|(_, query)| query.principal.parse::<Uuid>().is_ok() && known(query))
         .and_then(|(member, _)| compute.members.get(member).cloned())
         // Another's query, for a caller without `MANAGE`, answers as one that is not there.
         .ok_or_else(|| HttpError(ApiError::not_found()))?;
     if shared {
         return Err(HttpError(ApiError::new(
             ErrorCode::Conflict,
-            "Another session on this compute runs a query with the same id, and the engine cannot tell them apart. \
-             Close the session to stop this query.",
+            if told {
+                "Another session on this compute runs a query with the same id, and the engine cannot tell them \
+                 apart. Close the session to stop this query."
+            } else {
+                "The engine cannot cancel this query on its own. Close the session to stop it."
+            },
         )));
     }
     Ok((compute.compute_id, member))

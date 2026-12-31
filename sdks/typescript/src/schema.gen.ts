@@ -7926,8 +7926,8 @@ export interface components {
         /** @description A query running or queued on a compute. */
         ComputeQuery: {
             /**
-             * @description Whether the caller can cancel it. `false` when another session runs a query with the same id, as the engine
-             *     cannot tell the two apart: closing the session stops it.
+             * @description `false` when another session the caller may see runs a query with the same id, as the engine cannot tell the
+             *     two apart: closing the session stops it. `true` is no promise: the cancel can still be refused.
              */
             cancellable: boolean;
             /** @description The engine's id of it, unique within its session. */

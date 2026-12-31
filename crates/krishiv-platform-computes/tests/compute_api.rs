@@ -4072,7 +4072,8 @@ mod engine_views {
         Ok(())
     }
 
-    /// The list says beforehand what the cancel refuses: an id that is live in two sessions.
+    /// A cancel of an id that is live in two sessions is refused. Who may see both is told so, beforehand by the list;
+    /// who may not learns nothing of the other one.
     #[tokio::test]
     async fn a_query_whose_id_is_live_in_two_sessions_is_not_cancellable() -> TestResult {
         let w = World::new().await?;
@@ -4089,18 +4090,61 @@ mod engine_views {
                 ..Default::default()
             }];
         }
-        // Also for a caller who does not see the other one.
-        w.access.set(id, vec![Privilege::Run, Privilege::Use]);
-        let (_, _, body) = w.read(&format!("{}/etl/queries", w.base())).await?;
-        assert_eq!(ids(&body, "id"), ["alone", "twice"], "{body}");
-        assert_eq!(body["items"][0]["cancellable"], true, "{body}");
-        assert_eq!(body["items"][1]["cancellable"], false, "{body}");
+        let uri = format!("{}/etl/queries", w.base());
         let cancel = format!("{}/etl/sessions/s1/queries/twice:cancel", w.base());
+        let cancellable = |body: &Value| -> Vec<(Value, Value)> {
+            let items = body["items"].as_array().into_iter().flatten();
+            items
+                .map(|q| (q["session_id"].clone(), q["cancellable"].clone()))
+                .collect()
+        };
+        let running = Some(proto::OPERATION_STATE_RUNNING);
+
+        w.access
+            .set(id, vec![Privilege::Manage, Privilege::Run, Privilege::Use]);
+        let (_, _, body) = w.read(&uri).await?;
+        assert_eq!(ids(&body, "id"), ["alone", "twice", "twice"], "{body}");
+        assert_eq!(
+            cancellable(&body),
+            [
+                (json!("s1"), json!(true)),
+                (json!("s1"), json!(false)),
+                (json!("s2"), json!(false)),
+            ]
+        );
         let (status, _, body) = w.post(&cancel).await?;
         assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert!(body.to_string().contains("Another session"), "{body}");
+        assert_eq!(fake.lock().ops.get("twice").map(|o| o.state), running);
+
+        w.access.set(id, vec![Privilege::Run, Privilege::Use]);
+        let (_, _, body) = w.read(&uri).await?;
+        assert_eq!(ids(&body, "id"), ["alone", "twice"], "{body}");
         assert_eq!(
-            fake.lock().ops.get("twice").map(|o| o.state),
-            Some(proto::OPERATION_STATE_RUNNING)
+            cancellable(&body),
+            [(json!("s1"), json!(true)), (json!("s1"), json!(true))]
+        );
+        let (status, _, body) = w.post(&cancel).await?;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        let said = body.to_string();
+        assert!(
+            !said.contains("nother") && !said.contains("same id"),
+            "{said}"
+        );
+        assert_eq!(fake.lock().ops.get("twice").map(|o| o.state), running);
+
+        // Two sessions of the caller's own: they see both.
+        for query in &mut fake.lock().admin_queries {
+            query.principal = w.principal.to_string();
+        }
+        let (_, _, body) = w.read(&uri).await?;
+        assert_eq!(
+            cancellable(&body),
+            [
+                (json!("s1"), json!(true)),
+                (json!("s1"), json!(false)),
+                (json!("s2"), json!(false)),
+            ]
         );
         Ok(())
     }

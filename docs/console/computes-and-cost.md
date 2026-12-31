@@ -89,7 +89,8 @@ you see everybody's. The text is the engine's, cut and masked. Queries that have
 
 `POST /api/v1/w/{ws}/computes/{compute}/sessions/{session}/queries/{query}:cancel` cancels one of them: your own with
 `RUN`, anybody's with `MANAGE`. The audit log records who did it. A query id is unique only within its session. When
-two sessions run a query with the same id, `cancellable` is `false` and the cancel is refused: close the session instead.
+two sessions run a query with the same id, the cancel is refused: close the session instead. `cancellable` is `false`
+beforehand when you may see both sessions.
 
 The compute must be running, and the platform must run it. The console has no page for this yet.
 
