@@ -38,4 +38,8 @@ test("how often a failed step is tried again", () => {
   expect(retryText([{ retries: 1 }])).toBe("Try once more");
   expect(retryText([{ retries: 3 }, { retries: 3 }])).toBe("Try 3 more times");
   expect(retryText([{ retries: 1 }, {}])).toBe("Set for each step");
+  // The items of a loop are what is tried again.
+  expect(retryText([{ retries: 0, task: { kind: "sql", retries: 3 } }])).toBe("Try 3 more times");
+  expect(retryText([{ retries: 0 }, { retries: 0, task: { kind: "sql", retries: 3 } }])).toBe("Set for each step");
+  expect(retryText([{ retries: 0, task: { kind: "sql" } }])).toBe("Do not try again");
 });

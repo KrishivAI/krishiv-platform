@@ -11,6 +11,7 @@
   import { api, ApiError, body } from "#lib/api/client.ts";
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
   import * as m from "#lib/i18n/gen/jobs-new.ts";
+  import { leavesSession } from "#lib/nav.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import FormDialog from "#lib/ui/FormDialog.svelte";
   import ListRow from "#lib/ui/ListRow.svelte";
@@ -66,7 +67,7 @@
   beforeNavigate((move) => {
     const to = move.to?.url;
     const windows = to?.pathname === page.url.pathname && to.searchParams.has("new");
-    if (passing || !typed || windows) return;
+    if (passing || !typed || windows || leavesSession(move.to)) return;
     move.cancel();
     if (move.willUnload || !to) return;
     leaving = move;

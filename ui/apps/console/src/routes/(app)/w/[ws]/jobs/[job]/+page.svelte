@@ -105,7 +105,7 @@
   // Run now (the same key until it is done, `retry-key.ts`) and Pause or Resume; each says what failed.
   type Verb = "run" | "pause" | "resume";
   /** What is sent, and for which job: the page can show another one before the answer comes. */
-  type Sent = { verb: Verb; ws: string; name: string; id: string; changed: Record<string, string>; shown?: string };
+  type Sent = { verb: Verb; ws: string; name: string; id: string; parameters: Record<string, string> | undefined };
   let failed = $state<{ verb: Verb; error: unknown } | undefined>();
   let queued = $state<string | undefined>();
   // The parameters' values for one run, while Run now asks for them.
@@ -119,19 +119,10 @@
     });
   });
   const isShown = (sent: Sent) => sent.ws === ws && sent.name === name;
-  /** The last run asked for: the same values once more are the same write, whatever the job's own are by now, since the
-   *  first try may have started the run. */
-  let asked: { of: string; changed: Record<string, string> } | undefined;
   function send(verb: Verb, of: Job) {
-    if (verb !== "run") return act.mutate({ verb, ws, name, id: of.id, changed: {} });
-    const values = JSON.stringify([ws, of.id, given]);
-    if (asked?.of !== values) {
-      // Only the values that differ from the job's: the rest stay its defaults.
-      const defaults = of.definition.parameters ?? {};
-      const changed = Object.entries(given ?? {}).filter(([k, v]) => v !== defaults[k]);
-      asked = { of: values, changed: Object.fromEntries(changed) };
-    }
-    act.mutate({ verb, ws, name, id: of.id, changed: asked.changed, shown: values });
+    // Every value the person saw, also those that are the job's own: these can change before a next try, and the run is
+    // the one shown.
+    act.mutate({ verb, ws, name, id: of.id, parameters: verb === "run" ? given : undefined });
   }
   function runNow(of: Job) {
     const defaults = of.definition.parameters ?? {};
@@ -140,17 +131,15 @@
   }
   const runKey = retryKey();
   const act = createMutation(() => ({
-    mutationFn: async ({ verb, changed, shown, ...of }: Sent): Promise<{ run?: Run; job?: Job }> => {
+    mutationFn: async ({ verb, parameters, ...of }: Sent): Promise<{ run?: Run; job?: Job }> => {
       const params = { params: { path: { ws: of.ws, job: of.name } } };
       if (verb === "run") {
         return {
           run: body(
             await api.POST("/api/v1/w/{ws}/jobs/{job}:run", {
               ...params,
-              body: Object.keys(changed).length > 0 ? { parameters: changed } : {},
-              // The values as the person saw them: with others the run is another one, also when nothing of them is
-              // sent because they are the job's own by now.
-              headers: runKey.headers([shown, changed]),
+              body: parameters ? { parameters } : {},
+              headers: runKey.headers([of.ws, of.id, parameters]),
             }),
           ),
         };
@@ -169,14 +158,11 @@
       if (done.job) client.setQueryData(jobKeys.job(sent.ws, sent.name), done.job);
       if (!done.run) return;
       runKey.done();
-      asked = undefined;
       if (!isShown(sent)) return;
       queued = done.run.id;
       given = undefined;
     },
     onError: (error: Error, sent: Sent) => {
-      // The values themselves were refused, so no run came of them.
-      if (error instanceof ApiError && (error.status === 400 || error.status === 422)) asked = undefined;
       if (isShown(sent)) failed = { verb: sent.verb, error };
     },
     onSettled: (_: { run?: Run; job?: Job } | undefined, __: Error | null, sent: Sent) => {

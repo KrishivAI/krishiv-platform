@@ -632,13 +632,13 @@ test("Run now again with the same values is the same write, also when the job's 
   await start.click();
   await expect.poll(() => posts().length).toBe(2);
   await expect(start).toBeEnabled();
-  // Another value is another run; the day that was shown is sent, since it is no longer the job's own.
+  // Another value is another run.
   await form.getByLabel("region").fill("us");
   await start.click();
   await expect(page.getByRole("link", { name: "Open the new run" })).toHaveAttribute("href", /\/runs\/run_215$/);
   expect(posts().map((s) => s.request.postDataJSON())).toEqual([
-    {},
-    {},
+    { parameters: { day: "today", region: "eu" } },
+    { parameters: { day: "today", region: "eu" } },
     { parameters: { day: "today", region: "us" } },
   ]);
   const keys = posts().map((s) => s.request.headers()["idempotency-key"]);
@@ -678,7 +678,11 @@ test("Run now with the values the job has by now is another run than the one wit
   await expect(form.getByLabel("day")).toHaveValue("yesterday");
   await start.click();
   await expect(page.getByRole("link", { name: "Open the new run" })).toHaveAttribute("href", /\/runs\/run_215$/);
-  expect(posts().map((s) => s.request.postDataJSON())).toEqual([{}, {}]);
+  // What the form shows is what is sent, so that a change of the job in between cannot run something else.
+  expect(posts().map((s) => s.request.postDataJSON())).toEqual([
+    { parameters: { day: "today" } },
+    { parameters: { day: "yesterday" } },
+  ]);
   const keys = posts().map((s) => s.request.headers()["idempotency-key"]);
   expect(keys[1]).not.toBe(keys[0]);
 });
@@ -706,6 +710,28 @@ test("a job whose last run failed says when it failed, not when it was queued", 
     [`GET ${WS}/runs/run_212/tasks`]: { json: { items: [attempt] } },
   });
   await expect(page.getByText(/^Failed yesterday at 05:29, in step extract$/)).toBeVisible();
+});
+
+test("a job's page shows what broke the last repair, also when it ended between two reads", async ({ page }) => {
+  await page.clock.install({ time: new Date(NOW) });
+  const [, broke] = RUN_212_TASKS.items;
+  // An older run still goes, so the list of runs is read every few seconds; the attempts of an ended run are not.
+  const older = fullRun(211, "running", { ended_at: null });
+  const overrides: Overrides = {
+    [`GET ${WS}/runs`]: { json: { items: [fullRun(212, "failed"), older] } },
+    [`GET ${WS}/runs/run_212/tasks`]: { json: { items: [broke] } },
+  };
+  await stubApi(page, overrides);
+  await page.goto("/w/acme/jobs/job_daily_device_stats");
+  await expect(page.getByRole("region", { name: "Division by zero in amount / units." })).toBeVisible();
+  // Repaired elsewhere: it ran and failed again before the list of runs was read once more.
+  // Each attempt's log says what broke it, and the first of the repair says another thing.
+  const again = { ...broke, id: "att_r", repair_pass: 1, attempt: 1 };
+  overrides[`GET ${WS}/runs`] = { json: { items: [fullRun(212, "failed", { repair_pass: 1 }), older] } };
+  overrides[`GET ${WS}/runs/run_212/tasks`] = { json: { items: [broke, again] } };
+  await page.clock.runFor(6_000);
+  await expect(page.getByRole("region", { name: "The table main.ops.readings does not exist." })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Division by zero in amount / units." })).toHaveCount(0);
 });
 
 test("Change this step of a failed item opens the step it is an item of", async ({ page }) => {
@@ -1849,7 +1875,7 @@ test("a job named with slashes opens by its id; Run now asks for its parameters 
   );
   await expect(form).toHaveCount(0);
   const post = stubs.sent.find((s) => s.method === "POST" && s.path.endsWith(":run"));
-  expect(post?.request.postDataJSON()).toEqual({ parameters: { day: "2026-11-27" } });
+  expect(post?.request.postDataJSON()).toEqual({ parameters: { day: "2026-11-27", region: "eu" } });
 });
 
 test("when a run ends, its attempts are read once more, every page of them", async ({ page }) => {

@@ -31,8 +31,12 @@ export function overlapText(triggers: readonly Trigger[]): string | undefined {
   return words[answer]?.();
 }
 
-export function retryText(tasks: readonly Pick<TaskDef, "retries">[]): string {
-  const counts = new Set(tasks.map((t) => t.retries ?? 0));
+/** How often a failed step is tried again. One that runs for each item of a list has none of its own: what it runs for
+ *  an item is tried again. */
+export function retryText(tasks: readonly { retries?: TaskDef["retries"]; task?: unknown }[]): string {
+  const counts = new Set(
+    tasks.map((t) => (t.task as { retries?: number } | null | undefined)?.retries ?? t.retries ?? 0),
+  );
   if (counts.size > 1) return m.setRetryVaries();
   const [count = 0] = counts;
   if (count === 0) return m.setRetryNone();
