@@ -473,7 +473,7 @@ async fn upgrade_check(args: &[String]) -> ExitCode {
         let engines = c.map(|c| c.engines()).transpose()?;
         Ok(engines.and_then(|e| e.channel(Channel::Stable).map(ToString::to_string)))
     });
-    let list = match (crate::status::store(&var), shipped) {
+    let list = match (crate::status::store(var), shipped) {
         (Ok(store), Ok(shipped)) => crate::upgrade_check::list(&store, shipped.as_deref()).await,
         (Err(e), _) | (_, Err(e)) => Err(e),
     };

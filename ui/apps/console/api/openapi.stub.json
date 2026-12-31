@@ -33014,10 +33014,7 @@
             "description": "Why the compute last failed, while its state is `failed` or `failed_restarting`; null otherwise and for a `registered` compute."
           },
           "start_waiting": {
-            "type": [
-              "object",
-              "null"
-            ],
+            "type": ["object", "null"],
             "properties": {
               "reason": {
                 "type": "string",
@@ -33033,11 +33030,7 @@
                 "description": "Since when it waits for this (RFC 3339)."
               }
             },
-            "required": [
-              "reason",
-              "message",
-              "since"
-            ],
+            "required": ["reason", "message", "since"],
             "description": "What the start of a member waits for, while the platform tries it again until its start timeout; null otherwise and for a `registered` compute."
           },
           "start_refusal": {
