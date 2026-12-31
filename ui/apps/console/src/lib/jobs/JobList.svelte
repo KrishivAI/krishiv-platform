@@ -4,11 +4,13 @@
      says that the last run failed. -->
 <script lang="ts">
   import { resolve } from "$app/paths";
-  import { createInfiniteQuery } from "@tanstack/svelte-query";
+  import { untrack } from "svelte";
+  import { createInfiniteQuery, createQuery } from "@tanstack/svelte-query";
   import { WORKSPACE_PAGES } from "#lib/frame/menu.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
   import * as l from "#lib/i18n/gen/pipelines-page.ts";
   import { whileMoving } from "#lib/jobs/moving.ts";
+  import { jobQuery } from "#lib/jobs/one.ts";
   import { jobsQuery } from "#lib/jobs/queries.ts";
   import { isFailing } from "#lib/jobs/row.ts";
   import { pipelinesQuery } from "#lib/pipelines/queries.ts";
@@ -30,7 +32,17 @@
   } = $props();
 
   const list = createInfiniteQuery(() => ({ ...jobsQuery(ws), refetchInterval: whileMoving }));
-  const jobs = $derived(list.data?.pages.flatMap((p) => p.items) ?? []);
+  // Only looked at, never asked for here: the page reads the job. One that may no longer be read (or is gone) leaves the
+  // list at once, and the list is read again.
+  const shown = createQuery(() => ({ ...jobQuery(ws, current), enabled: false }));
+  const gone = $derived(shown.data === null);
+  $effect(() => {
+    if (gone) void untrack(() => list.refetch());
+  });
+  /** The key the server finds a name by (`names.rs`): an address in other capitals opens the same job. */
+  const keyOf = (name: string) => name.normalize("NFC").toLowerCase().normalize("NFC");
+  const isOpen = (job: { id: string; name: string }) => job.id === current || keyOf(job.name) === keyOf(current);
+  const jobs = $derived((list.data?.pages.flatMap((p) => p.items) ?? []).filter((job) => !gone || !isOpen(job)));
   const flows = createInfiniteQuery(() => ({
     ...pipelinesQuery(ws, { mine: false, deleted: false, q: "" }),
     enabled: pipelines,
@@ -44,7 +56,7 @@
       <li>
         <a
           href={resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: job.id })}
-          aria-current={job.id === current || job.name === current ? "page" : undefined}
+          aria-current={isOpen(job) ? "page" : undefined}
         >
           <Icon name="jobs" />
           <span class="jb-side-name">{job.name}</span>

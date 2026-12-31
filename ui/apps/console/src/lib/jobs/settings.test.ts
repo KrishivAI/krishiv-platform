@@ -19,7 +19,22 @@ const cron = (overlap?: string) =>
 
 test("when a job starts", () => {
   expect(startsText([], "en")).toEqual(["When someone starts it"]);
-  expect(startsText([FILE, OTHER], "en")).toEqual(["When a file arrives", "When another job ends"]);
+  expect(startsText([FILE, OTHER], "en")).toEqual([
+    "When a file arrives in /Volumes/main/sales/in",
+    "When job_x ends: Succeeded",
+  ]);
+  const csv = { ...FILE, glob: "*.csv" } as Trigger;
+  const either = { ...OTHER, states: ["failed", "timed_out"] } as unknown as Trigger;
+  expect(startsText([csv, either], "en")).toEqual([
+    "When a file arrives in /Volumes/main/sales/in, matching *.csv",
+    "When job_x ends: Failed or Timed out",
+  ]);
+  const every = (seconds: number) => ({ ...FILE, min_interval_seconds: seconds }) as unknown as Trigger;
+  expect(startsText([60, 90, 3600, 3601].map(every), "en")).toEqual(
+    ["1 minute", "1 minute 30 seconds", "1 hour", "3,601 seconds"].map(
+      (time) => `When a file arrives in /Volumes/main/sales/in, at most once every ${time}`,
+    ),
+  );
   expect(startsText([cron()], "en")).toEqual(["Every day, 06:00 UTC"]);
 });
 
@@ -42,4 +57,11 @@ test("how often a failed step is tried again", () => {
   expect(retryText([{ retries: 0, task: { kind: "sql", retries: 3 } }])).toBe("Try 3 more times");
   expect(retryText([{ retries: 0 }, { retries: 0, task: { kind: "sql", retries: 3 } }])).toBe("Set for each step");
   expect(retryText([{ retries: 0, task: { kind: "sql" } }])).toBe("Do not try again");
+  // A condition is never tried again.
+  expect(
+    retryText([
+      { kind: "sql", retries: 3 },
+      { kind: "condition", retries: 0 },
+    ]),
+  ).toBe("Try 3 more times");
 });

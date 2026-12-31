@@ -1,0 +1,14 @@
+{
+  "formForEachHelp": "[Thé îtémš, thé ñümbér át öñçé áñd thé štép rüñ för éáçh áré šét thröügh thé ÅPÎ. Šávîñg héré kéépš thém. ········································]",
+  "formRunJobHelp": "[Thé îd ör ñámé öf thé jöb tö rüñ; thîš štép éñdš áš thát jöb'š rüñ döéš. ···························]",
+  "formTriggerKept": "[Thîš îš képt áš šávéd; ît çáññöt bé çháñgéd héré. ··················]",
+  "formIngestKept": "[Thîš štép'š šöürçé áñd tábléš áré képt áš šávéd. ··················]",
+  "formExpressionHelp": "[Trüé ör fálšé, áš párámš.mödé == 'füll'. ··············]",
+  "formFileHelp": "[Å páth, áš jöbš/ággrégáté.pý. ··········]",
+  "formManualOnly": "[Rüñš öñlý whéñ šöméöñé štártš ît. ············]",
+  "formParameterValue": "[Válüé öf párámétér {n} ·······]",
+  "formParameterName": "[Ñámé öf párámétér {n} ·······]",
+  "formRemoveStatement": "[Rémövé štátéméñt {n} ······]",
+  "formRemoveParameter": "[Rémövé párámétér {n} ······]",
+  "formOverlapOf": "[Îf thé lášt rüñ öf šçhédülé {n} îš štîll göîñg ·················]"
+}
