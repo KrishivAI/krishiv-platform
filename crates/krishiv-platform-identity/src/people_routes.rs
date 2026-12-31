@@ -27,7 +27,7 @@
 //! deactivated before sends none.
 //!
 //! **The role and the session again.** An add, a reinvite and a reset look in their transaction whether the caller is
-//! still an admin with a live session ([`still_admin`]): the access check ran before the body was read.
+//! still an admin with a live session (`still_admin`): the access check ran before the body was read.
 //!
 //! **The answers.** A person with its `ETag` (the version; `If-Match` on `PATCH`, `412` on another). An add is
 //! `201` with `Location` and the person with the invitation's code ([`AddedPerson`]); a reinvite `200` with the new
