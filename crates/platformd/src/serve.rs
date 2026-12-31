@@ -33,12 +33,12 @@
 //! ([`krishiv_platform_api::forwarded`]), with [`PUBLIC_TRUSTED_NETWORKS`] required beside it (the networks the
 //! proxies connect from); off by default, and the listener is not served behind a proxy without it.
 //!
-//! **Connections:** one replica opens up to 16 application, 8 + 8 cross-organization and position
+//! **Connections:** one replica opens up to 16 application, 16 + 16 cross-organization and position
 //! connections (the `LISTEN`s of the operations, the housekeeping, the outbox relay, the compute
-//! loop and the volumes' copy worker and, with a router domain, the router table hold up to 6 of
-//! the cross-organization 8), and one housekeeping connection (the records partitions, at start
-//! and in the hourly `records.partitions` work): 33. Size `max_connections` for that times the
-//! replicas.
+//! loop, the volumes' copy worker, the job scheduler's two loops and, with a router domain, the
+//! router table hold up to 8 of the cross-organization 16), and one housekeeping connection (the
+//! records partitions, at start and in the hourly `records.partitions` work): 49. Size
+//! `max_connections` for that times the replicas.
 //!
 //! **Sign-in and access:** the public router authenticates every request with identity's layer
 //! ([`krishiv_platform_identity::authn::authenticate`]: a session cookie or a bearer token gives the
@@ -183,9 +183,10 @@ pub use started::Started;
 
 /// Connections of the application pool.
 const APP_CONNECTIONS: u32 = 16;
-/// Connections of each cross-organization pool: the housekeeping loop's, the outbox relay's and the operations'
-/// `LISTEN` hold one each for the life of the process; the jobs loops, once started here, hold two more.
-const XORG_CONNECTIONS: u32 = 8;
+/// Connections of each cross-organization pool. With every loop on, eight `LISTEN`s hold one each for the life of the
+/// process (the module documentation names them). The rest must be enough for the loops' transactions: a pool that
+/// the listeners fill lets no loop work again. A new listener raises this number with it.
+pub const XORG_CONNECTIONS: u32 = 16;
 /// How long a call waits for a pool's connection.
 pub(crate) const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
 /// The limit on each database step of [`start`] (a connect has none of its own: a host that does not answer would
@@ -483,7 +484,7 @@ fn routes(
         store.clone(),
         Arc::new(mounts::AdminManaged::new(store.clone())),
     );
-    let webhooks = features::webhooks::state(config, store);
+    let webhooks = features::webhooks::state(config, store, root_keys.as_ref());
     let public_state = PublicState::new(
         store.clone(),
         auth,
@@ -720,7 +721,9 @@ async fn finish(
     extra_work.extend(log_retention.map(|work| Arc::new(work) as Arc<dyn Work>));
     extra_work.extend(ext.tenancy.work(&store));
     extra_work.push(Arc::new(features::jobs::project_apply(&store)));
+    let webhooks = features::webhooks::sender(config, &store, root_keys.as_ref())?;
     Ok(Started {
+        webhooks,
         store,
         ops,
         public,

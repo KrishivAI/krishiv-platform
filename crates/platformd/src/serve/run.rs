@@ -336,6 +336,17 @@ impl Started {
                 }
             }
         });
+        // The webhooks' sender, which ends what it is sending.
+        let mut webhooks = tokio::spawn({
+            let stop = at(staged.clone(), 1);
+            let sender = self.webhooks;
+            async move {
+                match sender {
+                    Some(sender) => sender.run(stop).await,
+                    None => stop.await,
+                }
+            }
+        });
         // The secrets' rotations, asked for and stopped the same way.
         let mut rotations = tokio::spawn({
             let stop = at(staged.clone(), 1);
@@ -531,6 +542,9 @@ impl Started {
         }
         if let Err(e) = (&mut rotations).await {
             log("secret_rotations_ended", &e.to_string());
+        }
+        if let Err(e) = (&mut webhooks).await {
+            log("webhook_sender_ended", &e.to_string());
         }
         if let Err(e) = (&mut events).await {
             log("product_events_failed", &e.to_string());

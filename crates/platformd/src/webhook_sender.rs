@@ -11,20 +11,23 @@
 //! admin of the workspace (its own or the organization's): no per-object decision exists for an event yet, so a
 //! member's endpoint is passed over. An owner who was deactivated or left pauses the endpoint (`owner_gone`).
 //!
-//! **Not composed into `serve` yet.** It needs a [`SigningSecrets`] over the secrets store, which does not exist,
-//! and one sender per install at a time (two would each send every event).
+//! **One sender per install.** [`Sender::run`] passes while it holds a lock of a database session; the other copies
+//! of the process ask for the lock again every [`TICK`].
 
 use std::collections::VecDeque;
 use std::fmt;
 use std::future::Future;
-use std::pin::Pin;
+use std::pin::{Pin, pin};
 use std::sync::Arc;
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use krishiv_platform_access::decide::{RoleCheck, Standing};
 use krishiv_platform_http::caller::Caller;
 use krishiv_platform_outbound::{Client, Request, webhook};
-use krishiv_platform_store::outbox::Event;
+use krishiv_platform_store::SessionLock;
+use krishiv_platform_store::listen::Wakes;
+use krishiv_platform_store::outbox::{Event, STAMPED};
 use krishiv_platform_store::webhooks::{self, Attempt, Endpoint, Halt};
 use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_types::{
@@ -33,6 +36,7 @@ use krishiv_platform_types::{
 use tokio::task::JoinSet;
 
 use crate::log_text::log_error;
+use crate::serve::log;
 
 /// The most endpoints sent to at a time.
 pub const CONCURRENT: usize = 8;
@@ -40,10 +44,23 @@ pub const CONCURRENT: usize = 8;
 /// The most events read for one endpoint in a pass.
 pub const BATCH: u32 = 100;
 
-/// The signing secrets of an endpoint could not be opened. It never carries a secret.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("the endpoint's signing secret cannot be opened")]
-pub struct SecretsUnavailable;
+/// How long one endpoint's events are sent in a pass; the rest go in the next one, so a slow receiver does not hold
+/// the others back for a whole batch.
+pub const TURN: Duration = Duration::from_secs(10);
+
+/// The longest wait between two passes, and between two asks for the lock. The first retry is due after 10 seconds.
+pub const TICK: Duration = Duration::from_secs(5);
+
+/// How long a stop waits for the deliveries on their way: an exchange's deadline and the write of its record.
+const STOP_LIMIT: Duration = Duration::from_secs(15);
+
+/// The lock the install's one sender holds.
+const LOCK: &str = "webhook-sender";
+
+/// The signing secrets of an endpoint could not be opened, with why. It never carries a secret.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("the endpoint's signing secret cannot be opened: {0}")]
+pub struct SecretsUnavailable(pub String);
 
 /// What [`SigningSecrets::open`] answers.
 pub type OpenFuture<'a> =
@@ -64,6 +81,8 @@ pub struct Report {
     pub failed: u32,
     /// Endpoints this pass stopped, with why.
     pub halted: Vec<(uuid::Uuid, Halt)>,
+    /// Some endpoint has more to send now.
+    pub more: bool,
 }
 
 /// The sender.
@@ -72,6 +91,8 @@ pub struct Sender {
     store: Store,
     client: Client,
     secrets: Arc<dyn SigningSecrets>,
+    /// Set by a stop: no delivery begins any more.
+    stopping: Arc<AtomicBool>,
 }
 
 impl Sender {
@@ -83,6 +104,75 @@ impl Sender {
             store,
             client,
             secrets,
+            stopping: Arc::default(),
+        }
+    }
+
+    /// Sends what is due until `stop`, while this is the install's one sender: after each stamp of the outbox and
+    /// every [`TICK`]. A stop lets the deliveries on their way end and be recorded.
+    pub async fn run(self, stop: impl Future<Output = ()> + Send) {
+        let mut stop = pin!(stop);
+        let wakes = tokio::select! {
+            () = &mut stop => return,
+            wakes = Wakes::start(&self.store, STAMPED, TICK) => wakes,
+        };
+        let mut lock = None;
+        loop {
+            let more = {
+                let mut turn = pin!(self.turn(&mut lock));
+                tokio::select! {
+                    more = &mut turn => more,
+                    () = &mut stop => {
+                        self.stopping.store(true, Ordering::Release);
+                        if tokio::time::timeout(STOP_LIMIT, turn).await.is_err() {
+                            log("webhook_sender", "stopped before its deliveries ended");
+                        }
+                        break;
+                    }
+                }
+            };
+            if more {
+                continue;
+            }
+            // A copy that waits for the lock is not woken: each ask opens a connection.
+            let stamped = async {
+                if lock.is_some() {
+                    wakes.notified().await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            };
+            tokio::select! {
+                () = &mut stop => break,
+                () = stamped => {}
+                () = tokio::time::sleep(TICK) => {}
+            }
+        }
+        if let Some(lock) = lock {
+            lock.release().await;
+        }
+    }
+
+    /// One pass, if the lock is held or free; whether there is more to send now.
+    async fn turn(&self, lock: &mut Option<SessionLock>) -> bool {
+        let held = match lock.take() {
+            Some(mut held) => held.check().await.map(|()| Some(held)),
+            None => self.store.session_lock(LOCK, uuid::Uuid::nil()).await,
+        };
+        match held {
+            Ok(Some(held)) => *lock = Some(held),
+            Ok(None) => return false,
+            Err(e) => {
+                log_error("webhook_sender_lock", None, &e);
+                return false;
+            }
+        }
+        match self.pass().await {
+            Ok(report) => report.more,
+            Err(e) => {
+                log_error("webhook_sender_pass", None, &e);
+                false
+            }
         }
     }
 
@@ -117,6 +207,7 @@ impl Sender {
                     report.delivered += one.delivered;
                     report.failed += one.failed;
                     report.halted.extend(one.halted);
+                    report.more |= one.more;
                     if let Err(e) = done {
                         log_error("webhook_endpoint_failed", None, &e);
                     }
@@ -127,6 +218,7 @@ impl Sender {
     }
 
     async fn endpoint(&self, endpoint: &Endpoint, report: &mut Report) -> Result<(), StoreError> {
+        let began = Instant::now();
         let standing = self.standing(endpoint).await?;
         if standing == Standing::Gone {
             return self.halt(endpoint, Halt::OwnerGone, report).await;
@@ -136,12 +228,17 @@ impl Sender {
         tx.commit().await?;
         if standing == Standing::Admin {
             for event in &pending.events {
+                if self.stopping.load(Ordering::Acquire) || began.elapsed() >= TURN {
+                    report.more = true;
+                    return Ok(());
+                }
                 if !self.event(endpoint, event, report).await? {
                     return Ok(());
                 }
             }
         }
         self.advance(endpoint, pending.through).await?;
+        report.more = pending.events.len() >= BATCH as usize;
         Ok(())
     }
 

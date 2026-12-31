@@ -295,9 +295,9 @@ async fn a_record_names_its_compute_and_its_program() -> TestResult {
     let mut tx = w.db.store.workspace(w.org, w.ws).await?;
     sqlx::query(
         "INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, \
-         backend, spark_version, owner_principal, created_by, deleted_at) \
+         backend, spark_version, owner_principal, created_by, desired_state, start_refusal, deleted_at) \
          VALUES ($1, $2, $3, 'etl', 'etl', 'abcdefghijklmnopqrstuvwxyz', 'shared', 'small', 'sql', 'local', '4.1', \
-         $4, $4, now())",
+         $4, $4, 'stopped', 'deleted', now())",
     )
     .bind(w.org)
     .bind(w.ws)

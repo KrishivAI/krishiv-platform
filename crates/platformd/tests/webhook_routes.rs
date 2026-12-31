@@ -16,13 +16,17 @@ use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteTable};
 use krishiv_platform_outbound::resolve::{Resolve, ResolveFuture};
 use krishiv_platform_outbound::{Egress, Rules};
+use krishiv_platform_secrets::file_root::create_root_key_file;
+use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{
     PersonId, PlatformId, Secret, ServicePrincipalId, WebhookId, WorkspaceId,
 };
+use platformd::root_key::{RootKeyFiles, RootKeys};
 use platformd::webhook_routes::{
     MintFuture, MintSecrets, Minted, NoSecrets, Webhooks, entries, mount,
 };
+use platformd::webhook_secrets::RootSigning;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -50,7 +54,9 @@ impl MintSecrets for Made {
     fn mint(&self, _: Uuid, _: Uuid, id: Uuid) -> MintFuture<'_> {
         Box::pin(async move {
             Ok(Minted {
-                secret_ref: format!("test:{id}"),
+                sealed: id.as_bytes().to_vec(),
+                org_key_version: 1,
+                generation: 1,
                 shown: Secret::new(SHOWN),
             })
         })
@@ -439,7 +445,7 @@ async fn a_create_is_refused_for_a_bad_name_address_or_event_type_and_leaves_a_r
 }
 
 #[tokio::test]
-async fn without_a_secrets_store_a_create_is_503_and_stores_nothing() -> TestResult {
+async fn without_a_root_key_a_create_is_503_and_stores_nothing() -> TestResult {
     let mut w = world().await?;
     w.secrets = Arc::new(NoSecrets);
     let answered = w.create("orders", "https://hooks.example.com/in").await?;
@@ -451,6 +457,55 @@ async fn without_a_secrets_store_a_create_is_503_and_stores_nothing() -> TestRes
     );
     let listed = w.call(w.admin, "GET", "webhooks", None, None).await?;
     assert_eq!(listed.body["items"], json!([]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_real_secret_is_in_the_create_s_answer_and_nowhere_else() -> TestResult {
+    let mut w = world().await?;
+    let dir = tempfile::tempdir()?;
+    let current = dir.path().join("root.key");
+    create_root_key_file(&current)?;
+    let files = RootKeyFiles {
+        current,
+        old: Vec::new(),
+    };
+    let keys = RootKeys::new(w.db.store.clone(), files, Arc::new(Metrics::new()));
+    w.secrets = Arc::new(RootSigning(Arc::new(keys)));
+    let made = w.create("orders", "https://hooks.example.com/in").await?;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    let secret = made.body["signing_secret"].as_str().ok_or("no secret")?;
+    assert!(secret.starts_with("whsec_"));
+    let id = made.body["id"].as_str().ok_or("no id")?;
+
+    for path in ["webhooks".to_owned(), format!("webhooks/{id}")] {
+        let read = w.call(w.admin, "GET", &path, None, None).await?;
+        assert_eq!(read.status, StatusCode::OK);
+        assert!(!read.body.to_string().contains(secret), "{path}");
+        assert!(!read.body.to_string().contains("sealed"), "{path}");
+    }
+    let mut admin = w.db.connect_admin().await?;
+    for (table, sql) in [
+        (
+            "webhook_endpoints",
+            "SELECT count(*) FROM webhook_endpoints t \
+             WHERE t::text LIKE '%' || $1 || '%' OR position(convert_to($1, 'UTF8') IN signing_sealed) > 0",
+        ),
+        (
+            "audit_records",
+            "SELECT count(*) FROM audit_records t WHERE t::text LIKE '%' || $1 || '%'",
+        ),
+        (
+            "outbox",
+            "SELECT count(*) FROM outbox t WHERE t::text LIKE '%' || $1 || '%'",
+        ),
+    ] {
+        let found: i64 = sqlx::query_scalar(sql)
+            .bind(secret)
+            .fetch_one(&mut admin)
+            .await?;
+        assert_eq!(found, 0, "{table}");
+    }
     Ok(())
 }
 

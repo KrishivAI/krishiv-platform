@@ -8,19 +8,26 @@ use std::collections::VecDeque;
 use std::error::Error;
 use std::io;
 use std::net::SocketAddr;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use jiff::Timestamp;
 use krishiv_platform_outbound::client::{DialFuture, tls_config, webpki_roots};
 use krishiv_platform_outbound::{
     Client, Dial, Egress, Limits, Resolve, ResolveFuture, Rules, webhook,
 };
+use krishiv_platform_secrets::file_root::create_root_key_file;
 use krishiv_platform_store::clock::Clock;
 use krishiv_platform_store::outbox::relay::Relay;
 use krishiv_platform_store::outbox::{self, NewEvent};
 use krishiv_platform_store::webhooks::{Endpoint, Halt};
+use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::Secret;
+use platformd::root_key::{RootKeyFiles, RootKeys};
+use platformd::webhook_routes::MintSecrets as _;
+use platformd::webhook_secrets::RootSigning;
 use platformd::webhook_sender::{OpenFuture, Report, SecretsUnavailable, Sender, SigningSecrets};
 use sqlx::Row as _;
 use sqlx::postgres::PgConnection;
@@ -59,7 +66,7 @@ impl SigningSecrets for Fixed {
             if self.0 {
                 Ok(vec![Secret::new(SECRET)])
             } else {
-                Err(SecretsUnavailable)
+                Err(SecretsUnavailable("a test".into()))
             }
         })
     }
@@ -245,6 +252,10 @@ impl World {
     }
 
     async fn pass(&self, secrets: bool) -> Result<Report, Box<dyn Error>> {
+        Ok(self.sender(Arc::new(Fixed(secrets)))?.pass().await?)
+    }
+
+    fn sender(&self, secrets: Arc<dyn SigningSecrets>) -> Result<Sender, Box<dyn Error>> {
         let client = Client::with_parts(
             Rules {
                 egress: Egress::default(),
@@ -255,8 +266,7 @@ impl World {
             Arc::new(ToLocal(self.addr)),
             tls_config(webpki_roots())?,
         );
-        let sender = Sender::new(self.db.store.clone(), client, Arc::new(Fixed(secrets)));
-        Ok(sender.pass().await?)
+        Ok(Sender::new(self.db.store.clone(), client, secrets))
     }
 
     async fn run(&self, sql: &'static str) -> TestResult {
@@ -310,6 +320,29 @@ impl World {
             .map(|r| Ok((r.try_get(0)?, r.try_get(1)?)))
             .collect()
     }
+}
+
+/// The install's own secrets, over a new root key in `dir`.
+fn root_signing(w: &World, dir: &Path) -> Result<RootSigning, Box<dyn Error>> {
+    let current = dir.join("root.key");
+    create_root_key_file(&current)?;
+    let files = RootKeyFiles {
+        current,
+        old: Vec::new(),
+    };
+    let keys = RootKeys::new(w.db.store.clone(), files, Arc::new(Metrics::new()));
+    Ok(RootSigning(Arc::new(keys)))
+}
+
+/// Waits up to 20 seconds for `count` requests.
+async fn received(w: &World, count: usize) -> TestResult {
+    for _ in 0..400 {
+        if w.receiver.requests().len() >= count {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    Err(format!("{} of {count} requests", w.receiver.requests().len()).into())
 }
 
 fn header<'a>(request: &'a str, name: &str) -> Option<&'a str> {
@@ -476,5 +509,125 @@ async fn the_retry_window_is_the_endpoints_and_a_resume_starts_a_new_one() -> Te
     let report = w.pass(true).await?;
     assert_eq!((report.failed, report.halted), (1, vec![]));
     assert_eq!(w.state().await?.0, "active");
+    Ok(())
+}
+
+/// An endpoint as the sender reads it, with these sealed secrets.
+fn endpoint(
+    org_id: Uuid,
+    workspace_id: Uuid,
+    id: Uuid,
+    current: (&[u8], i64),
+    previous: Option<(&[u8], i64)>,
+) -> Endpoint {
+    Endpoint {
+        org_id,
+        workspace_id,
+        id,
+        url: "http://hooks.example.com/in".into(),
+        event_types: vec!["table.committed".into()],
+        signing_sealed: Some(current.0.to_vec()),
+        signing_generation: Some(current.1),
+        previous_sealed: previous.map(|p| p.0.to_vec()),
+        previous_generation: previous.map(|p| p.1),
+        position: 0,
+        owner_id: Uuid::new_v4(),
+    }
+}
+
+#[tokio::test]
+async fn sealed_bytes_open_in_their_own_row_and_generation_only() -> TestResult {
+    let w = World::new("admin", "active").await?;
+    let dir = tempfile::tempdir()?;
+    let signing = root_signing(&w, dir.path())?;
+    let (org, ws, id) = (w.org, w.ws, w.endpoint);
+    let minted = signing
+        .mint(org, ws, id)
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    let shown = minted.shown.expose().to_owned();
+    let sealed = minted.sealed.as_slice();
+    let other = Uuid::new_v4();
+
+    let own = signing
+        .open(&endpoint(org, ws, id, (sealed, 1), None))
+        .await?;
+    assert_eq!(own.iter().map(|s| s.expose()).collect::<Vec<_>>(), [&shown]);
+    for (what, planted) in [
+        ("organization", endpoint(other, ws, id, (sealed, 1), None)),
+        ("workspace", endpoint(org, other, id, (sealed, 1), None)),
+        ("endpoint", endpoint(org, ws, other, (sealed, 1), None)),
+        ("generation", endpoint(org, ws, id, (sealed, 2), None)),
+        ("bytes", endpoint(org, ws, id, (&sealed[1..], 1), None)),
+    ] {
+        assert!(signing.open(&planted).await.is_err(), "{what}");
+    }
+    // Both sign while a rotation lasts; a previous one that does not open is left out.
+    let both = endpoint(org, ws, id, (sealed, 1), Some((sealed, 1)));
+    assert_eq!(signing.open(&both).await?.len(), 2);
+    let stale = endpoint(org, ws, id, (sealed, 1), Some((sealed, 7)));
+    assert_eq!(signing.open(&stale).await?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_loop_sends_a_sealed_endpoints_events_once_from_one_of_two_copies_until_the_stop()
+-> TestResult {
+    let mut w = World::new("admin", "active").await?;
+    let dir = tempfile::tempdir()?;
+    let signing = Arc::new(root_signing(&w, dir.path())?);
+    let minted = signing
+        .mint(w.org, w.ws, w.endpoint)
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    let mut admin = w.db.connect_admin().await?;
+    sqlx::query(
+        "UPDATE webhook_endpoints SET secret_ref = NULL, signing_sealed = $1, signing_org_key_version = $2, \
+         signing_generation = $3",
+    )
+    .bind(&minted.sealed)
+    .bind(minted.org_key_version)
+    .bind(minted.generation)
+    .execute(&mut admin)
+    .await?;
+
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let mut copies = Vec::new();
+    for _ in 0..2 {
+        let mut stopped = stopped.clone();
+        let sender = w.sender(signing.clone())?;
+        copies.push(tokio::spawn(sender.run(async move {
+            let _ = stopped.wait_for(|s| *s).await;
+        })));
+    }
+    w.publish(1).await?;
+    received(&w, 1).await?;
+    w.publish(2).await?;
+    received(&w, 2).await?;
+    stop.send(true)?;
+    for copy in copies {
+        tokio::time::timeout(Duration::from_secs(20), copy).await??;
+    }
+    w.publish(3).await?;
+
+    let requests = w.receiver.requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(w.attempts().await?, [(1, Some(200)), (1, Some(200))]);
+    let (_, body) = requests[0].split_once("\r\n\r\n").ok_or("no body")?;
+    let at: i64 = header(&requests[0], "krishiv-timestamp")
+        .unwrap_or_default()
+        .parse()?;
+    let key = minted.shown.expose().as_bytes();
+    let signature = webhook::signature(&[key], at, body.as_bytes())?;
+    assert_eq!(
+        header(&requests[0], "krishiv-signature"),
+        Some(signature.as_str())
+    );
+    // The lock is free again.
+    let lock =
+        w.db.store
+            .session_lock("webhook-sender", Uuid::nil())
+            .await?;
+    lock.ok_or("the lock is still held")?.release().await;
     Ok(())
 }

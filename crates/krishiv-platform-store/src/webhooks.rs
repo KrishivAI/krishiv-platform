@@ -57,10 +57,14 @@ pub struct Endpoint {
     pub url: String,
     /// The event types it asked for.
     pub event_types: Vec<String>,
-    /// The signing secret's name in the secrets store.
-    pub secret_ref: String,
-    /// The previous secret's name, while a rotation lasts.
-    pub previous_secret_ref: Option<String>,
+    /// The sealed signing secret; `None` in a row that no create of this release made.
+    pub signing_sealed: Option<Vec<u8>>,
+    /// The generation the sealed bytes are bound to.
+    pub signing_generation: Option<i64>,
+    /// The sealed secret before it, while a rotation lasts.
+    pub previous_sealed: Option<Vec<u8>>,
+    /// The generation of the previous one.
+    pub previous_generation: Option<i64>,
     /// The last outbox position sent or passed over.
     pub position: i64,
     /// Whose view decides what is sent (D 4 b).
@@ -127,9 +131,11 @@ pub enum Halt {
 pub async fn active_endpoints(tx: &mut CrossOrgTx) -> Result<Vec<Endpoint>, StoreError> {
     let endpoints = sqlx::query_as!(
         Endpoint,
-        "SELECT org_id, workspace_id, id, url, event_types, secret_ref, \
-                CASE WHEN previous_secret_until > statement_timestamp() THEN previous_secret_ref END \
-                    AS previous_secret_ref, \
+        "SELECT org_id, workspace_id, id, url, event_types, signing_sealed, signing_generation, \
+                CASE WHEN previous_valid_until > statement_timestamp() THEN previous_sealed END \
+                    AS previous_sealed, \
+                CASE WHEN previous_valid_until > statement_timestamp() THEN previous_generation END \
+                    AS previous_generation, \
                 position, owner_id \
          FROM webhook_endpoints WHERE state = 'active' ORDER BY position"
     )
@@ -147,9 +153,11 @@ pub async fn current(
     endpoint: &Endpoint,
 ) -> Result<Option<Current>, StoreError> {
     let row = sqlx::query!(
-        "SELECT url, event_types, secret_ref, \
-                CASE WHEN previous_secret_until > statement_timestamp() THEN previous_secret_ref END \
-                    AS previous_secret_ref, \
+        "SELECT url, event_types, signing_sealed, signing_generation, \
+                CASE WHEN previous_valid_until > statement_timestamp() THEN previous_sealed END \
+                    AS previous_sealed, \
+                CASE WHEN previous_valid_until > statement_timestamp() THEN previous_generation END \
+                    AS previous_generation, \
                 position, owner_id, \
                 (extract(epoch FROM statement_timestamp() - failing_since) * 1000000)::bigint AS failing_us \
          FROM webhook_endpoints \
@@ -164,8 +172,10 @@ pub async fn current(
         endpoint: Endpoint {
             url: r.url,
             event_types: r.event_types,
-            secret_ref: r.secret_ref,
-            previous_secret_ref: r.previous_secret_ref,
+            signing_sealed: r.signing_sealed,
+            signing_generation: r.signing_generation,
+            previous_sealed: r.previous_sealed,
+            previous_generation: r.previous_generation,
             position: r.position,
             owner_id: r.owner_id,
             ..endpoint.clone()

@@ -4,9 +4,8 @@ description: "Receive a workspace's events over HTTPS: the request, the signatur
 
 # Webhooks
 
-> **Draft.** The `platformd` server does not send webhooks yet. It has no store for signing secrets, so a request to
-> create a webhook answers `503`, and it does not run the sender. This page describes how webhooks are built to work
-> once both are in place.
+Webhooks need the install's [root key](../reference/install.md#the-root-key), which encrypts their signing secrets.
+Without one, a request to create a webhook answers `503`.
 
 A webhook tells your service that something happened in a workspace. You give it an `https` address and a list of
 event types, and the server sends one `POST` for each event of those types.
