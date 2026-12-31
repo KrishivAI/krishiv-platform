@@ -233,44 +233,85 @@ test("a job that may no longer be read leaves nothing in the form, and what was 
   await expect(name).toHaveValue("typed_name");
 });
 
+const GONE = { status: 404, json: { error: { code: "not_found", message: "Not found." } } };
 for (const [by, job] of [
   ["name", "daily_device_stats"],
   ["id", DAILY.id],
-] as const) {
-  test(`a save answered after the job may no longer be read shows nothing of it, opened by ${by}`, async ({ page }) => {
-    await open(page, `/w/acme/jobs/${job}/edit`, {
-      ...EDIT,
-      [`GET ${JOB_PATH}/${job}`]: [
-        { json: DAILY },
-        { status: 404, json: { error: { code: "not_found", message: "Not found." } } },
-      ],
+] as const)
+  for (const late of ["save", "list"] as const) {
+    test(`a job that may no longer be read before the ${late} is answered shows nothing of it, opened by ${by}`, async ({
+      page,
+    }) => {
+      await open(page, `/w/acme/jobs/${job}/edit`, {
+        ...EDIT,
+        [`GET ${JOB_PATH}/${DAILY.id}`]: GONE,
+        [`GET ${JOB_PATH}/${job}`]: [{ json: DAILY }, GONE],
+      });
+      let answer = () => {};
+      const held = new Promise<void>((done) => (answer = done));
+      let saving = false;
+      await page.route(`**${JOB_PATH}/${DAILY.id}`, async (route) => {
+        if (route.request().method() !== "PATCH") return route.fallback();
+        saving = true;
+        if (late === "save") await held;
+        await route.fulfill({ json: { ...DAILY, name: "newer_name", version: 8 } });
+      });
+      let listed = false;
+      await page.route(
+        (url) => url.pathname === JOB_PATH,
+        async (route) => {
+          // The list read again after the save.
+          if (saving && late === "list") {
+            listed = true;
+            await held;
+          }
+          return route.fallback();
+        },
+      );
+      await fields(page, "Settings").getByLabel("Name", { exact: true }).fill("newer_name");
+      await save(page).click();
+      await expect.poll(() => (late === "save" ? saving : listed)).toBe(true);
+      await page.clock.setFixedTime(new Date(Date.parse(NOW) + 600_000));
+      await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+      const gone = page.getByRole("heading", { level: 1, name: "No such job" });
+      await expect(gone).toBeVisible();
+      answer();
+      // Moving on takes a moment: none comes.
+      const moved = page.waitForURL((url) => !url.pathname.endsWith("/edit"), { timeout: 3_000 });
+      expect(await moved.then(() => true).catch(() => false)).toBe(false);
+      await expect(gone).toBeVisible();
+      await expect(page.getByText("newer_name")).toHaveCount(0);
     });
-    let answer = () => {};
-    const held = new Promise<void>((done) => (answer = done));
-    await page.route(`**${JOB_PATH}/${DAILY.id}`, async (route) => {
-      if (route.request().method() !== "PATCH") return route.fallback();
-      await held;
-      await route.fulfill({ json: { ...DAILY, name: "newer_name", version: 8 } });
-    });
-    await fields(page, "Settings").getByLabel("Name", { exact: true }).fill("newer_name");
-    await save(page).click();
-    await page.clock.setFixedTime(new Date(Date.parse(NOW) + 600_000));
-    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
-    const gone = page.getByRole("heading", { level: 1, name: "No such job" });
-    await expect(gone).toBeVisible();
-    const answered = page.waitForResponse((r) => r.request().method() === "PATCH");
-    // The save's last step before it would move on is the list, read again.
-    const list = page.waitForResponse((r) => new URL(r.url()).pathname === JOB_PATH);
-    answer();
-    await (await answered).finished();
-    await (await list).finished();
-    // Moving on takes a moment: none comes.
-    const moved = page.waitForURL((url) => !url.pathname.endsWith("/edit"), { timeout: 2_000 });
-    expect(await moved.then(() => true).catch(() => false)).toBe(false);
-    await expect(gone).toBeVisible();
-    await expect(page.getByText("newer_name")).toHaveCount(0);
+  }
+
+test("a job renamed on its page by name: the old name is read again and shows nothing of it", async ({ page }) => {
+  const renamed = { ...DAILY, name: "newer_name", version: 8 };
+  await open(page, "/w/acme/jobs/daily_device_stats/edit", {
+    ...EDIT,
+    [`GET ${JOB_PATH}/${DAILY.id}`]: { json: renamed },
+    [`PATCH ${JOB_PATH}/${DAILY.id}`]: { json: renamed },
   });
-}
+  await fields(page, "Settings").getByLabel("Name", { exact: true }).fill("newer_name");
+  let answer = () => {};
+  const held = new Promise<void>((done) => (answer = done));
+  let asked = 0;
+  await page.route(`**${JOB_PATH}/daily_device_stats`, async (route) => {
+    asked++;
+    await held;
+    await route.fulfill({ json: { ...DAILY, id: "job_replacement", description: "The new one", version: 1 } });
+  });
+  await save(page).click();
+  await expect(page).toHaveURL(/\/jobs\/job_daily_device_stats$/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("newer_name");
+  await page.goBack();
+  await expect(page).toHaveURL(/\/jobs\/daily_device_stats\/edit$/);
+  await expect.poll(() => asked).toBe(1);
+  // Until that read is answered there is no form to change the renamed job with.
+  await expect(save(page)).toHaveCount(0);
+  answer();
+  await expect(save(page)).toBeVisible();
+  await expect(fields(page, "Settings").getByLabel("Name", { exact: true })).toHaveValue("daily_device_stats");
+});
 
 test("another job that has the name by now is changed from its own definition, not from the one that is gone", async ({
   page,
