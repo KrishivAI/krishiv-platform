@@ -758,6 +758,7 @@ test("attempts asked for before a repair and answered after it are not taken for
   await expect.poll(() => asked).toBe(1);
   overrides[`GET ${WS}/runs`] = { json: { items: [fullRun(212, "failed", { repair_pass: 1 }), older] } };
   await page.clock.runFor(6_000);
+  await expect.poll(() => asked).toBe(2);
   answer();
   await expect(page.getByRole("region", { name: "The table main.ops.readings does not exist." })).toBeVisible();
 });

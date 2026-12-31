@@ -552,11 +552,17 @@ test("leaving asks only when something was changed, and Stay keeps what was type
 });
 
 test("a time limit of its own keeps its field while it is emptied and typed again", async ({ page }) => {
-  await open(page, "/w/acme/jobs/new");
-  await page.getByRole("button", { name: "Add a step" }).click();
-  await page.getByLabel("Stop it after").selectOption("Other…");
+  // Saved with a limit that is not one of the usual answers: nobody chose "Other…" here.
+  const step = { key: "extract", kind: "sql", statements: ["SELECT 1"], timeout_seconds: 420 };
+  await open(page, "/w/acme/jobs/daily_device_stats/edit", {
+    ...EDIT,
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/daily_device_stats": {
+      json: { ...DAILY, definition: { ...DAILY.definition, tasks: [step] } },
+    },
+  });
+  await page.getByRole("button", { name: "extract SQL" }).click();
   const limit = page.getByLabel("Time limit (min)");
-  await limit.fill("7");
+  await expect(limit).toHaveValue("7");
   await limit.fill("");
   await expect(limit).toBeFocused();
   await limit.pressSequentially("60");

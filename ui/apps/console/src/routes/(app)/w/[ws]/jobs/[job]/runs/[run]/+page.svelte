@@ -59,6 +59,7 @@
   const r = $derived(missing ? undefined : run.data);
   const tasks = createQuery(() => ({
     ...runTasksQuery(ws, runId, r),
+    enabled: r !== undefined,
     refetchInterval: () => (busy(run.data) ? LIVE_POLL_MS : false),
   }));
   const attempts = $derived(tasks.data ?? []);

@@ -13,7 +13,7 @@
   import * as c from "#lib/i18n/gen/pipelines-change.ts";
   import * as m from "#lib/i18n/gen/pipelines-edit.ts";
   import * as p from "#lib/i18n/gen/pipelines.ts";
-  import { leavesSession } from "#lib/nav.ts";
+  import { leavesSession } from "#lib/session-over.ts";
   import "#lib/sql/sql.css";
   import SqlEditor from "#lib/sql/SqlEditor.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
