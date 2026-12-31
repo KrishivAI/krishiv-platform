@@ -180,9 +180,13 @@ test("a job that a file starts: its trigger shows as saved and is sent back unch
 });
 
 test("of two file triggers the one to remove can be told from the other", async ({ page }) => {
-  const at = (path: string) => ({ kind: "file_arrived", path, min_interval_seconds: 60 });
-  const [sales, returns] = [at("/Volumes/main/sales/in"), at("/Volumes/main/returns/in")];
-  const saved = { ...DAILY, definition: { ...DAILY.definition, triggers: [sales, returns] } };
+  const at = (seconds: number) => ({
+    kind: "file_arrived",
+    path: "/Volumes/main/sales/in",
+    min_interval_seconds: seconds,
+  });
+  const [often, seldom] = [at(60), at(3600)];
+  const saved = { ...DAILY, definition: { ...DAILY.definition, triggers: [often, seldom] } };
   const stubs = await open(page, "/w/acme/jobs/daily_device_stats/edit", {
     ...EDIT,
     [`GET ${JOB_PATH}/daily_device_stats`]: { json: saved },
@@ -190,14 +194,14 @@ test("of two file triggers the one to remove can be told from the other", async 
   });
   const one = fields(page, "Settings")
     .getByRole("group", { name: /^Schedule/ })
-    .filter({ hasText: "/Volumes/main/sales/in" });
+    .filter({ hasText: "at most once every 1 minute" });
   await one.getByRole("button", { name: /^Remove/ }).click();
   await save(page).click();
   await expect(page).toHaveURL(/\/w\/acme\/jobs\/job_daily_device_stats$/);
   const sent = stubs.sent.find((s) => s.method === "PATCH")?.request.postDataJSON() as {
     definition: { triggers: unknown };
   };
-  expect(sent.definition.triggers).toEqual([returns]);
+  expect(sent.definition.triggers).toEqual([seldom]);
 });
 
 test("a job that may no longer be read leaves nothing in the form, and what was typed is there when it can be again", async ({
@@ -227,6 +231,37 @@ test("a job that may no longer be read leaves nothing in the form, and what was 
   await expect(name).toHaveCount(0);
   await readAgain();
   await expect(name).toHaveValue("typed_name");
+});
+
+test("another job that has the name by now is changed from its own definition, not from the one that is gone", async ({
+  page,
+}) => {
+  const other = { ...DAILY, id: "job_replacement", description: "The new one", version: 1, current_version: 1 };
+  const stubs = await open(page, "/w/acme/jobs/daily_device_stats/edit", {
+    ...EDIT,
+    [`GET ${JOB_PATH}/daily_device_stats`]: [
+      { json: DAILY },
+      { status: 404, json: { error: { code: "not_found", message: "Not found." } } },
+      { json: other },
+    ],
+    [`PATCH ${JOB_PATH}/job_replacement`]: { json: { ...other, name: "newer_name", version: 2 } },
+  });
+  const name = fields(page, "Settings").getByLabel("Name", { exact: true });
+  await name.fill("typed_name");
+  let later = Date.parse(NOW);
+  const readAgain = async () => {
+    await page.clock.setFixedTime(new Date((later += 600_000)));
+    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  };
+  await readAgain();
+  await expect(page.getByRole("heading", { level: 1, name: "No such job" })).toBeVisible();
+  await readAgain();
+  await expect(name).toHaveValue("daily_device_stats");
+  await name.fill("newer_name");
+  await save(page).click();
+  await expect
+    .poll(() => stubs.sent.filter((s) => s.method === "PATCH").map((s) => [s.path, s.request.postDataJSON()]))
+    .toEqual([[`${JOB_PATH}/job_replacement`, { name: "newer_name" }]]);
 });
 
 test("a step that runs nothing itself has no tries and no time limit", async ({ page }) => {

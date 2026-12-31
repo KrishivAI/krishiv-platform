@@ -22,7 +22,7 @@
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { isManaged } from "#lib/jobs/managed.ts";
   import { nextRun, runStateView, unscheduledText, type Job, type Run } from "#lib/jobs/model.ts";
-  import { jobFiresQuery, jobQuery, jobRunsQuery } from "#lib/jobs/queries.ts";
+  import { jobFiresQuery, jobQuery, jobRunsQuery, keepAnswer } from "#lib/jobs/queries.ts";
   import { LIVE_POLL_MS } from "#lib/queries/live.ts";
   import { GRID_RUNS } from "#lib/jobs/run-view.ts";
   import { atText } from "#lib/jobs/when.ts";
@@ -157,12 +157,7 @@
       queued = undefined;
     },
     onSuccess: (done: { run?: Run; job?: Job }, sent: Sent) => {
-      const { job } = done;
-      if (job) {
-        client.setQueryData(jobKeys.job(sent.ws, sent.name), (now: Job | null | undefined) =>
-          now && now.id !== job.id ? now : job,
-        );
-      }
+      if (done.job) keepAnswer(client, jobKeys.job(sent.ws, sent.name), done.job);
       if (!done.run) return;
       runKey.done();
       if (!isShown(sent)) return;

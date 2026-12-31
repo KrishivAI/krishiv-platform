@@ -185,6 +185,7 @@
   "setStarts": "[Štártš ·]",
   "setByHand": "[Whéñ šöméöñé štártš ît ·······]",
   "setFile": "[Whéñ á fîlé árrîvéš îñ {path} ··········]",
+  "setFileEvery": "[{file}, át möšt öñçé évérý {time} ············]",
   "setFileLike": "[Whéñ á fîlé árrîvéš îñ {path}, mátçhîñg {glob} ·················]",
   "setJob": "[Whéñ {job} éñdš: {states} ········]",
   "setSchedule": "[{repeat} {zone} ····]",

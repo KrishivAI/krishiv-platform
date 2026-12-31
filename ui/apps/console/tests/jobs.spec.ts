@@ -544,6 +544,60 @@ for (const [what, path, read] of [
   });
 }
 
+for (const [what, path, read, action, press, answer] of [
+  [
+    "job",
+    "/w/acme/jobs/job_daily_device_stats",
+    `${WS}/jobs/job_daily_device_stats`,
+    ":pause",
+    async (page: Page) => {
+      await page.getByRole("button", { name: "More actions: daily_device_stats" }).click();
+      await page.getByRole("menuitem", { name: "Pause" }).click();
+    },
+    { ...DAILY, paused: true },
+  ],
+  [
+    "run",
+    RUN_PAGE,
+    `${WS}/runs/run_212`,
+    ":cancel",
+    (page: Page) => page.getByRole("button", { name: "Cancel run" }).click(),
+    fullRun(212, "cancelling", { ended_at: null }),
+  ],
+] as const) {
+  test(`a late answer to ${action} does not bring back a ${what} that is gone`, async ({ page }) => {
+    let release = () => {};
+    const late = new Promise<void>((done) => (release = done));
+    let gone = false;
+    await page.clock.setFixedTime(new Date(NOW));
+    await stubApi(page, {});
+    await page.route(`**${read}`, (route) =>
+      gone
+        ? route.fulfill({ status: 404, json: { error: { code: "not_found", message: "Not found." } } })
+        : route.fulfill({ json: what === "job" ? DAILY : fullRun(212, "running", { ended_at: null }) }),
+    );
+    await page.route(`**${read}${action}`, async (route) => {
+      await late;
+      await route.fulfill({ json: answer });
+    });
+    await page.goto(path);
+    const sent = page.waitForRequest(`**${read}${action}`);
+    await press(page);
+    await sent;
+    gone = true;
+    await page.clock.setFixedTime(new Date(Date.parse(NOW) + 600_000));
+    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+    const no = page.getByRole("heading", { level: 1, name: `No such ${what}` });
+    await expect(no).toBeVisible();
+    const answered = page.waitForResponse(`**${read}${action}`);
+    release();
+    await (await answered).finished();
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    await expect(no).toBeVisible();
+    await expect(page.locator(".jb-set")).toHaveCount(0);
+  });
+}
+
 test("a job opened in other capitals leaves the list too when it is gone and the list cannot be read", async ({
   page,
 }) => {
@@ -580,7 +634,7 @@ test("values typed for a job do not go to another job that has its name now", as
   await expect(page.getByLabel("day", { exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Run now" }).click();
   await expect(page.getByLabel("day", { exact: true })).toHaveValue("today");
-  expect(posted(stubs, ":run")).toEqual([]);
+  expect(stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith(":run"))).toEqual([]);
 });
 
 test("a job opened by its name: values for a run stay when a refresh fails, and the run goes to its id", async ({
@@ -617,6 +671,11 @@ test("a run that just ended: Repair waits for its last attempts", async ({ page 
     over = ends;
     await route.fulfill({ json: over ? fullRun(212, "failed") : fullRun(212, "running", { ended_at: null }) });
   });
+  // The job's page says it still runs, too: the attempts of a run that ended are kept as its last ones.
+  await page.route(
+    (url) => url.pathname === `${WS}/runs`,
+    (route) => route.fulfill({ json: { items: [fullRun(212, "running", { ended_at: null })] } }),
+  );
   await page.route(`**${WS}/runs/run_212/tasks*`, async (route) => {
     if (over) {
       held++;
@@ -624,14 +683,18 @@ test("a run that just ended: Repair waits for its last attempts", async ({ page 
     }
     await route.fulfill({ json: RUN_212_TASKS });
   });
-  await page.goto(RUN_PAGE);
-  await expect(page.getByRole("heading", { name: "Steps" })).toBeVisible();
+  // From the job's page, so its definition is there when Repair opens: only the attempts can hold the dialog back.
+  await page.goto("/w/acme/jobs/job_daily_device_stats");
+  await page.getByRole("main").locator('a[href$="/runs/run_212"]').first().click();
+  // The attempts read while it ran are there: these must not be taken for the last ones.
+  await expect(page.getByRole("region", { name: "Steps", exact: true })).toContainText("extract");
   ends = true;
   await page.clock.setFixedTime(new Date(Date.parse(NOW) + 600_000));
   await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
   await expect.poll(() => held).toBeGreaterThan(0);
   await page.getByRole("button", { name: "Repair", exact: true }).click();
   const go = page.getByRole("dialog", { name: "Repair this run" }).getByRole("button", { name: "Repair", exact: true });
+  await expect(go).toBeVisible();
   await expect(go).toBeDisabled();
   answer();
   await expect(go).toBeEnabled();
