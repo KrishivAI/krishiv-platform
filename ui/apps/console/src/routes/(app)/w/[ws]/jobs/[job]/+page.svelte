@@ -119,11 +119,19 @@
     });
   });
   const isShown = (sent: Sent) => sent.ws === ws && sent.name === name;
+  /** The last run asked for: the same values once more are the same write, whatever the job's own are by now, since the
+   *  first try may have started the run. */
+  let asked: { of: string; changed: Record<string, string> } | undefined;
   function send(verb: Verb, of: Job) {
-    // Only the values that differ from the job's: the rest stay its defaults.
-    const defaults = of.definition.parameters ?? {};
-    const changed = Object.entries(given ?? {}).filter(([k, v]) => v !== defaults[k]);
-    act.mutate({ verb, ws, name, id: of.id, changed: verb === "run" ? Object.fromEntries(changed) : {} });
+    if (verb !== "run") return act.mutate({ verb, ws, name, id: of.id, changed: {} });
+    const values = JSON.stringify([ws, of.id, given]);
+    if (asked?.of !== values) {
+      // Only the values that differ from the job's: the rest stay its defaults.
+      const defaults = of.definition.parameters ?? {};
+      const changed = Object.entries(given ?? {}).filter(([k, v]) => v !== defaults[k]);
+      asked = { of: values, changed: Object.fromEntries(changed) };
+    }
+    act.mutate({ verb, ws, name, id: of.id, changed: asked.changed });
   }
   function runNow(of: Job) {
     const defaults = of.definition.parameters ?? {};
@@ -159,11 +167,14 @@
       if (done.job) client.setQueryData(jobKeys.job(sent.ws, sent.name), done.job);
       if (!done.run) return;
       runKey.done();
+      asked = undefined;
       if (!isShown(sent)) return;
       queued = done.run.id;
       given = undefined;
     },
     onError: (error: Error, sent: Sent) => {
+      // The values themselves were refused, so no run came of them.
+      if (error instanceof ApiError && (error.status === 400 || error.status === 422)) asked = undefined;
       if (isShown(sent)) failed = { verb: sent.verb, error };
     },
     onSettled: (_: { run?: Run; job?: Job } | undefined, __: Error | null, sent: Sent) => {

@@ -97,11 +97,13 @@
   const withError = $derived(failure !== undefined && !phone.current);
   /** The statement that failed, from 1, once the log says it. */
   let statement = $state<number>();
-  const editSearch = $derived(
-    failure
-      ? `?${new URLSearchParams({ step: failure.task_key, ...(statement ? { statement: String(statement) } : {}) })}`
-      : "",
-  );
+  /** The statement goes with the version it is counted in: another version may have others. */
+  const editSearch = $derived.by(() => {
+    if (!failure) return "";
+    const at: Record<string, string> = { step: failure.task_key };
+    if (statement) Object.assign(at, { version: r?.job_version, statement });
+    return `?${new URLSearchParams(at)}`;
+  });
   let repairable = $state(false);
   let repairAsked = $state(false);
 
@@ -148,7 +150,8 @@
     mutationFn: async ({ ws, run }: Of) => {
       const of = JSON.stringify([ws, run.id]);
       if (againAsked?.of !== of) {
-        const declared = (await client.fetchQuery(jobQuery(ws, run.job_id))).definition.parameters ?? {};
+        const job = await client.fetchQuery({ ...jobQuery(ws, run.job_id), staleTime: 0 });
+        const declared = job.definition.parameters ?? {};
         const parameters = Object.fromEntries(
           Object.entries(run.parameters).filter(([name]) => Object.hasOwn(declared, name)),
         );

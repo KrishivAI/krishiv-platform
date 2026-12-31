@@ -292,7 +292,7 @@ test("a failed run: the error and what to do first, then its steps, then what th
   await expect(failure).toContainText("In step extract, after 2 minutes.");
   await expect(failure.getByRole("link", { name: "Change this step" })).toHaveAttribute(
     "href",
-    "/w/acme/jobs/job_daily_device_stats/edit?step=extract&statement=2",
+    "/w/acme/jobs/job_daily_device_stats/edit?step=extract&version=3&statement=2",
   );
   await expect(failure.getByRole("button", { name: "Repair" })).toBeVisible();
   await failure.getByText("Details for support").click();
@@ -364,7 +364,7 @@ test("Change this step opens the job at the statement that failed", async ({ pag
     [`GET ${WS}/jobs/job_daily_device_stats`]: { json: { ...DAILY, definition } },
   });
   const change = page.getByRole("link", { name: "Change this step" });
-  await expect(change).toHaveAttribute("href", /&statement=2$/);
+  await expect(change).toHaveAttribute("href", /&version=3&statement=2$/);
   await change.click();
   const step = page.getByRole("complementary", { name: "extract", exact: true });
   await expect(step.getByLabel("Statement 2")).toBeFocused();
@@ -373,6 +373,9 @@ test("Change this step opens the job at the statement that failed", async ({ pag
   await page.reload();
   await expect(step.getByLabel("Statement 2")).toBeFocused();
   await expect(step.getByLabel("Statement 2")).toBeInViewport({ ratio: 1 });
+  // Counted in another version of the job it may be other SQL: the step's first one, as without a statement.
+  await page.goto("/w/acme/jobs/job_daily_device_stats/edit?step=extract&version=2&statement=2");
+  await expect(step.getByLabel("Statement 1")).toBeFocused();
   // Without the statement the step's first one; a step the job no longer has opens the form as ever.
   await page.goto("/w/acme/jobs/job_daily_device_stats/edit?step=extract");
   await expect(step.getByLabel("Statement 1")).toBeFocused();
@@ -472,7 +475,12 @@ test("Run again after a lost answer sends the same write, also when the job has 
   const declares = (of: object) => ({ json: { ...DAILY, definition: { ...DAILY.definition, parameters: of } } });
   const stubs = await open(page, "/w/acme/jobs/daily_device_stats/runs/run_211", {
     [`GET ${WS}/runs/run_211`]: { json: fullRun(211, "succeeded", { parameters }) },
-    [`GET ${WS}/jobs/job_daily_device_stats`]: [declares({ day: "today", region: "eu" }), declares({ day: "today" })],
+    // The page's own read and the first try's; the parameter is dropped after that.
+    [`GET ${WS}/jobs/job_daily_device_stats`]: [
+      declares({ day: "today", region: "eu" }),
+      declares({ day: "today", region: "eu" }),
+      declares({ day: "today" }),
+    ],
     [`POST ${WS}/jobs/job_daily_device_stats:run`]: [
       { status: 503, json: { error: { code: "unavailable", message: "Try again." } } },
       { status: 400, json: { error: { code: "invalid", message: "The job has no parameter region." } } },
@@ -485,8 +493,6 @@ test("Run again after a lost answer sends the same write, also when the job has 
     await again.click();
     await expect.poll(() => posts().length).toBe(n);
     await expect(again).toBeEnabled();
-    // The job is read again once its last read is stale.
-    await page.clock.setFixedTime(new Date(Date.parse(NOW) + n * 600_000));
   }
   await expect(page.getByRole("link", { name: "Open the new run" })).toHaveAttribute("href", /\/runs\/run_215$/);
   const keys = posts().map((s) => s.request.headers()["idempotency-key"]);
@@ -594,6 +600,50 @@ test("Run now again after an answer that did not come sends the same key; the ru
   expect(keys()).toHaveLength(3);
   expect(keys()[1]).toBe(keys()[0]);
   expect(keys()[2]).not.toBe(keys()[0]);
+});
+
+test("Run now again with the same values is the same write, also when the job's own have changed since", async ({
+  page,
+}) => {
+  const job = (day: string, version: number) => ({
+    json: { ...DAILY, version, definition: { ...DAILY.definition, parameters: { day, region: "eu" } } },
+  });
+  const stubs = await open(page, "/w/acme/jobs/job_daily_device_stats", {
+    [`GET ${WS}/jobs/job_daily_device_stats`]: job("today", 8),
+    // Someone has given it another day meanwhile: the answer to Pause holds the job as it is now.
+    [`POST ${WS}/jobs/job_daily_device_stats:pause`]: job("yesterday", 9),
+    [`POST ${WS}/jobs/job_daily_device_stats:run`]: [
+      { status: 503, json: { error: { code: "unavailable", message: "Try again." } } },
+      { status: 503, json: { error: { code: "unavailable", message: "Try again." } } },
+      { status: 202, json: fullRun(215, "queued", { ended_at: null }) },
+    ],
+  });
+  const posts = () => stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith(":run"));
+  await page.getByRole("button", { name: "Run now" }).click();
+  const form = page.getByRole("form", { name: "Parameters of this run" });
+  const start = form.getByRole("button", { name: "Start the run" });
+  await start.click();
+  await expect.poll(() => posts().length).toBe(1);
+  await expect(start).toBeEnabled();
+  await page.getByRole("button", { name: "More actions: daily_device_stats" }).click();
+  await page.getByRole("menuitem", { name: "Pause" }).click();
+  await expect.poll(() => stubs.sent.filter((s) => s.path.endsWith(":pause")).length).toBe(1);
+  await expect(start).toBeEnabled();
+  await start.click();
+  await expect.poll(() => posts().length).toBe(2);
+  await expect(start).toBeEnabled();
+  // Another value is another run; the day that was shown is sent, since it is no longer the job's own.
+  await form.getByLabel("region").fill("us");
+  await start.click();
+  await expect(page.getByRole("link", { name: "Open the new run" })).toHaveAttribute("href", /\/runs\/run_215$/);
+  expect(posts().map((s) => s.request.postDataJSON())).toEqual([
+    {},
+    {},
+    { parameters: { day: "today", region: "us" } },
+  ]);
+  const keys = posts().map((s) => s.request.headers()["idempotency-key"]);
+  expect(keys[1]).toBe(keys[0]);
+  expect(keys[2]).not.toBe(keys[0]);
 });
 
 test("another job chosen beside it: neither the parameters asked nor a late answer goes with it", async ({ page }) => {

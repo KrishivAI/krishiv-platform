@@ -4,19 +4,20 @@
 import * as m from "#lib/i18n/gen/jobs.ts";
 import type { IconName } from "#lib/ui/icons.ts";
 import { isManaged } from "./managed.ts";
-import { lastRun, runStateView, type Job } from "./model.ts";
+import { lastEnded, lastRun, runStateView, type Job } from "./model.ts";
 import { atText } from "./when.ts";
 
-/** The last run failed or ran out of time: what the server's `failing=` asks for. */
+/** The last run that ended failed or ran out of time, as the server's `failing=` asks: one that runs since, or was
+ * skipped, does not make it good. */
 export const isFailing = (job: Job): boolean => {
-  const last = lastRun(job);
+  const last = lastEnded(job);
   return last !== undefined && runStateView(last.state).tone === "err";
 };
 
 export function jobIcon(job: Job): { icon: IconName; tone?: "err" } {
   if (job.paused) return { icon: "pause" };
   if (isFailing(job)) return { icon: "err", tone: "err" };
-  return { icon: lastRun(job)?.state === "succeeded" ? "check" : "jobs" };
+  return { icon: lastEnded(job)?.state === "succeeded" ? "check" : "jobs" };
 }
 
 /** A run in the list has its state and when it was queued, not when it ended nor why it failed. */
@@ -30,6 +31,8 @@ export function jobLine(job: Job, now: number, locale?: string): string {
         job.recent_runs && !job.paused
         ? m.lineNew()
         : "",
+    // The failed run is not the one named: the icon alone would not say it.
+    isFailing(job) && last !== lastEnded(job) ? m.lastEndedFailed() : "",
     isManaged(job) ? m.managed() : "",
   ];
   return parts.filter(Boolean).join(" · ");

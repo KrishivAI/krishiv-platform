@@ -37,6 +37,7 @@
   import PageHead from "#lib/ui/PageHead.svelte";
 
   const ws = $derived(page.params.ws ?? "");
+  const asked = (name: string) => page.url.searchParams.get(name);
   const name = $derived(page.params.job ?? "");
   const job = createQuery(() => ({ ...jobQuery(ws, name), staleTime: 0 }));
   const client = useQueryClient();
@@ -149,8 +150,9 @@
     back={beside.current ? undefined : { href: path, label: before.name }}
     cancel={path}
     start={{
-      step: page.url.searchParams.get("step"),
-      statement: Number(page.url.searchParams.get("statement")),
+      step: asked("step"),
+      // Counted in the version that ran: in another one it may be other SQL.
+      statement: Number(asked("version")) === before.current_version ? Number(asked("statement")) : 0,
     }}
     {changed}
     busy={save.isPending}
