@@ -5,4 +5,4 @@
 - Changed: the list of dashboards has one row per dashboard: its name, when it changed and who made it.
 - Added: a dashboard is changed on its own page: move a chart, set its width, or add one from a saved query. "Done" saves
   the changes as one version. Filters, SQL and compute stay on their own page.
-- Removed: the address for agents on Home. It is on the page "Set up with your agent".
+- Removed: the address for agents on Home. The guided setup shows it, once a release has that page.

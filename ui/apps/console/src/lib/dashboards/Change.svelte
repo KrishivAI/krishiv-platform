@@ -20,6 +20,7 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
+  import { isNumeric } from "#lib/sql/cells.ts";
   import { isTerminal } from "#lib/sql/statement.ts";
   import { complete, needsPeriod, ownPeriod, withValues } from "./bind.ts";
   import { problems } from "./check.ts";
@@ -392,7 +393,11 @@
       if (needs.length === 0) return "";
       const { columns } = await client.fetchQuery(panelRowsQuery(ws, id, MOST[viz.type], true));
       const column = needs.find((name) => columnIndex(columns, name) < 0);
-      return column === undefined ? "" : e.problemColumn({ column });
+      if (column !== undefined) return e.problemColumn({ column });
+      // As the choice of a column offers it: what is drawn over the other axis is a number.
+      const drawn = viz.type === "number" ? [viz.value] : viz.type === "bar" || viz.type === "line" ? viz.y : [];
+      const words = drawn.find((name) => !isNumeric(columns[columnIndex(columns, name)]?.type ?? ""));
+      return words === undefined ? "" : e.problemNoNumber({ column: words });
     } catch {
       await drafts.start(p.source, compute, d);
       return e.problemNotRead();
@@ -400,7 +405,8 @@
   }
   /**
    * Read again right before the save. A filter or the period may have gone with somebody else's version after the chart
-   * was added; it is checked with the period that is saved, not with one chosen on the page. And the query itself may
+   * was added; it is checked with what is saved, as whoever opens the dashboard gets it, not with the period and the
+   * values chosen on the page. And the query itself may
    * have changed: the chart's columns were chosen from the rows of the older one, so it runs again to be looked at, and is
    * saved once its new rows are there and have those columns.
    */
@@ -410,8 +416,12 @@
         if (p.source.type !== "saved_query" || stored(p)) return [];
         try {
           const query = await client.fetchQuery({ ...savedQueryQuery(ws, p.source.name), staleTime: 0 });
-          const bound = withValues(query.document, d, { ...choices, range: null }, Date.now());
-          if (!complete(bound)) return [{ title: nameOf(p), problem: e.problemLacks() }];
+          const has = (variables: Choices["variables"]) =>
+            complete(withValues(query.document, d, { range: null, variables }, Date.now()));
+          if (!has({})) {
+            const problem = has(choices.variables) ? e.problemChosen() : e.problemLacks();
+            return [{ title: nameOf(p), problem }];
+          }
           const mark = savedMark(query);
           if (fits[p.id] === mark) return [];
           const problem = await misfit(p, mark);
@@ -419,8 +429,8 @@
           fits = { ...fits, [p.id]: mark };
           return [];
         } catch {
-          // Its tile says why it has no rows; that is no reason to lose the other changes.
-          return [];
+          // Whether it still fits is not known, and the server does not look.
+          return [{ title: nameOf(p), problem: e.problemUnread() }];
         }
       }),
     );

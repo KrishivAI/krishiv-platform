@@ -142,6 +142,29 @@ test("a chart's own statement is no work to continue, also on a later visit, and
   await expect(link("q_c1")).toHaveCount(0);
 });
 
+test("a chart's statement that the history has only after the run is known on a later visit", async ({ page }) => {
+  const ended = { state: "finished", submitted_at: "2026-11-28T17:20:00Z", ended_at: "2026-11-28T17:20:02Z" };
+  const other = queryRow({ ...ended, query_id: "q_c3", statement_id: "stmt_c3", statement_text: "SELECT mine" });
+  const chart = queryRow({ ...ended, query_id: "q_c1", statement_id: "st-by_day", statement_text: "SELECT ? AS n" });
+  let items = [other];
+  await stubApi(page, {
+    ...BUSY_HOME,
+    [at("queries")]: { json: (params: URLSearchParams) => queryList(params, items) },
+  });
+  const link = (query: string) => rows(page, "Continue").locator(`a[href*="/queries/${query}?"]`);
+  await page.goto("/w/acme");
+  await expect(main(page).locator(".db-panel svg").first()).toBeVisible({ timeout: 15_000 });
+  await expect(link("q_c3")).toHaveCount(1);
+  items = [chart, other];
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem("krishiv.dashboardRuns")), { timeout: 20_000 })
+    .toContain(chart.id);
+  items = [{ ...chart, statement_id: null }, other];
+  await page.reload();
+  await expect(link("q_c3")).toHaveCount(1);
+  await expect(link("q_c1")).toHaveCount(0);
+});
+
 test("the run each of the person's own failing jobs failed with needs them, the last ended first", async ({ page }) => {
   // The job list has an order of its own: the job that failed last is on its second page.
   const names = Array.from("abcdefghijkl");

@@ -7,7 +7,8 @@ import { CAPABILITIES, onboarding } from "./stubs";
 import { pageGates } from "./page-gates";
 
 pageGates([
-  { path: "/w/acme", ready: "Home", controls: 27, part: "#home-attention", overrides: BUSY_HOME },
+  // The two charts come last: their dashboard is read first, and their code is loaded for them.
+  { path: "/w/acme", ready: "Home", controls: 27, part: ".db-panel >> nth=1", overrides: BUSY_HOME },
   {
     path: "/w/acme?state=first-day", // the query only names the state in the titles
     ready: "Home",
