@@ -471,11 +471,15 @@ impl After {
     }
 }
 
-fn action_filter(text: &str) -> Result<ActionFilter, ApiError> {
-    if AUDIT_ACTIONS.iter().any(|a| a.action == text) {
+/// The filter `text` over the platform's actions and `plugins`, the plug-ins'.
+fn action_filter(text: &str, plugins: &[&str]) -> Result<ActionFilter, ApiError> {
+    let known = |is: &dyn Fn(&str) -> bool| {
+        AUDIT_ACTIONS.iter().any(|a| is(a.action)) || plugins.iter().any(|a| is(a))
+    };
+    if known(&|action| action == text) {
         return Ok(ActionFilter::Exact(text.to_owned()));
     }
-    if text.ends_with('.') && AUDIT_ACTIONS.iter().any(|a| a.action.starts_with(text)) {
+    if text.ends_with('.') && known(&|action| action.starts_with(text)) {
         return Ok(ActionFilter::Under(text.to_owned()));
     }
     Err(bad_field(
@@ -495,8 +499,13 @@ fn object_filter(field: &str, text: &str) -> Result<String, ApiError> {
 }
 
 impl Filters {
-    /// The filters of `query` at `now` (microseconds), on the page after `after`.
-    fn of(query: &SearchQuery, now: i64, after: Option<&After>) -> Result<Self, ApiError> {
+    /// The filters of `query` at `now` (microseconds), on the page after `after`; `plugins` are the plug-ins' actions.
+    fn of(
+        query: &SearchQuery,
+        now: i64,
+        after: Option<&After>,
+        plugins: &[&str],
+    ) -> Result<Self, ApiError> {
         let principal = match query.principal.as_deref() {
             Some(p)
                 if p.parse::<PersonId>().is_err() && p.parse::<ServicePrincipalId>().is_err() =>
@@ -555,7 +564,11 @@ impl Filters {
         Ok(Self {
             principal,
             actor,
-            action: query.action.as_deref().map(action_filter).transpose()?,
+            action: query
+                .action
+                .as_deref()
+                .map(|text| action_filter(text, plugins))
+                .transpose()?,
             object_kind: object("object_kind", &query.object_kind)?,
             object_id: object("object_id", &query.object_id)?,
             outcome,
@@ -870,6 +883,8 @@ async fn name_parties(tx: &mut TenantTx, records: &mut [Read]) -> Result<(), Api
 pub struct AuditTrail {
     store: Store,
     admin: Arc<dyn HoldsCheck>,
+    /// The plug-ins' actions a search may name.
+    plugins: Arc<[&'static str]>,
 }
 
 impl std::fmt::Debug for AuditTrail {
@@ -882,7 +897,18 @@ impl AuditTrail {
     /// Over `store`; `admin` is asked whether the caller holds `manage` on the workspace (not recorded).
     #[must_use]
     pub fn new(store: Store, admin: Arc<dyn HoldsCheck>) -> Self {
-        Self { store, admin }
+        Self {
+            store,
+            admin,
+            plugins: Arc::from([]),
+        }
+    }
+
+    /// Lets a search also name the actions `plugins`.
+    #[must_use]
+    pub fn with_actions(mut self, plugins: impl IntoIterator<Item = &'static str>) -> Self {
+        self.plugins = plugins.into_iter().collect();
+        self
     }
 
     async fn seen(&self, caller: &Caller, trail: Trail) -> Result<Seen, ApiError> {
@@ -980,7 +1006,7 @@ impl AuditTrail {
                     .ok_or_else(|| bad_field("page_token", "is not valid"))?,
             ),
         };
-        let filters = Filters::of(query, now.as_microsecond(), after.as_ref())?;
+        let filters = Filters::of(query, now.as_microsecond(), after.as_ref(), &self.plugins)?;
         let seen = self.seen(&caller, trail).await?;
         let own_only = filters
             .principal
@@ -1319,7 +1345,9 @@ mod tests {
     fn bad(f: impl FnOnce(&mut SearchQuery)) -> Option<u16> {
         let mut query = SearchQuery::default();
         f(&mut query);
-        Filters::of(&query, NOW, None).err().map(|e| e.status())
+        Filters::of(&query, NOW, None, &[])
+            .err()
+            .map(|e| e.status())
     }
 
     #[test]
@@ -1339,21 +1367,21 @@ mod tests {
     #[test]
     fn an_action_is_a_registered_one_or_a_prefix_of_one() {
         assert_eq!(
-            action_filter("audit.search").ok(),
+            action_filter("audit.search", &[]).ok(),
             Some(ActionFilter::Exact("audit.search".into()))
         );
         assert_eq!(
-            action_filter("compute.").ok(),
+            action_filter("compute.", &[]).ok(),
             Some(ActionFilter::Under("compute.".into()))
         );
         for unknown in ["", ".", "compute", "computes.", "audit.read"] {
-            assert!(action_filter(unknown).is_err(), "{unknown}");
+            assert!(action_filter(unknown, &[]).is_err(), "{unknown}");
         }
     }
 
     #[test]
     fn a_range_is_at_most_31_days_and_24_hours_by_default() {
-        let filters = Filters::of(&SearchQuery::default(), NOW, None).ok();
+        let filters = Filters::of(&SearchQuery::default(), NOW, None, &[]).ok();
         assert_eq!(
             filters.map(|f| (f.from, f.to)),
             Some((NOW - DEFAULT_RANGE_US, None))
@@ -1386,13 +1414,13 @@ mod tests {
         assert_eq!(After::of_token(&[json!(1), json!("x"), json!(2)]), None);
         assert_eq!(After::of_token(&[]), None);
         // An hour after the first page the range with no `to` is longer than 31 days, and the page is still answered.
-        let later = Filters::of(&SearchQuery::default(), NOW + HOUR_US, Some(&after)).ok();
+        let later = Filters::of(&SearchQuery::default(), NOW + HOUR_US, Some(&after), &[]).ok();
         assert_eq!(later.map(|f| f.from), Some(after.from));
         let far = After {
             from: NOW - 2 * MAX_RANGE_US,
             ..after
         };
-        assert!(Filters::of(&SearchQuery::default(), NOW, Some(&far)).is_err());
+        assert!(Filters::of(&SearchQuery::default(), NOW, Some(&far), &[]).is_err());
     }
 
     #[test]

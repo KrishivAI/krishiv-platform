@@ -184,6 +184,7 @@ pub fn served_entries_with(ext: &Extensions) -> Vec<&'static krishiv_platform_ap
     let public = serve::public_entries_with(ext);
     entries()
         .into_iter()
+        .chain(ext.plugin_entries())
         .filter(|e| {
             e.listener != krishiv_platform_api::Listener::Public
                 || public.iter().any(|p| std::ptr::eq(*p, *e))

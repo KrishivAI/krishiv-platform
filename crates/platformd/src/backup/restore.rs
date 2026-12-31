@@ -32,6 +32,7 @@ use super::db::Ledger;
 use super::load::{PG_RESTORE, compare, connect, has_tables, load};
 use super::targets::BackupSettings;
 use super::worker::database;
+use crate::ext::Extensions;
 use crate::migrate::OWNER_URL_FILE;
 use crate::object_store::ObjectStoreConfig;
 use crate::s3_transport::StoreTransport;
@@ -185,6 +186,19 @@ impl Restorer {
     /// # Errors
     /// [`ServeError`] with what is wrong with the kit, the backup or the database. The database is to be thrown away.
     pub async fn prepare(&self, wanted: &Wanted, kit: Kit) -> Result<Report, ServeError> {
+        self.prepare_with(wanted, kit, &Extensions::open()).await
+    }
+
+    /// [`Restorer::prepare`], with the tables of the plug-ins of `ext`.
+    ///
+    /// # Errors
+    /// As [`Restorer::prepare`].
+    pub async fn prepare_with(
+        &self,
+        wanted: &Wanted,
+        kit: Kit,
+        ext: &Extensions,
+    ) -> Result<Report, ServeError> {
         let place = place(&wanted.backup, &kit)?;
         let kit = Arc::new(kit);
         let (vault, manifest) = self.find(&kit, place).await?;
@@ -223,19 +237,20 @@ impl Restorer {
             tokens_kept: wanted.keep_tokens,
         };
         // Also in a dry run: a migration that cannot follow this backup is what it is to find.
-        crate::migrate::apply(&self.owner.clone().database(&wanted.database)).await?;
+        crate::migrate::apply(&self.owner.clone().database(&wanted.database), ext).await?;
         if wanted.dry_run {
             self.note_verified(place.backup_id).await;
             return Ok(report);
         }
         report.other_keys = self.machine_has_other_keys(&kit).await;
-        let changed = restore::begin(
+        let changed = restore::begin_with(
             &mut conn,
             restore::Restored {
                 taken_at,
                 restored_at: Timestamp::now(),
                 keep_tokens: wanted.keep_tokens,
             },
+            &ext.restore_rules(),
         )
         .await?;
         report.changed = Some(changed);
@@ -366,11 +381,22 @@ impl Restorer {
 pub async fn release(
     var: impl Fn(&str) -> Option<String>,
 ) -> Result<Option<Vec<Changed>>, ServeError> {
+    release_with(var, &Extensions::open()).await
+}
+
+/// [`release`], with the tables of the plug-ins of `ext`.
+///
+/// # Errors
+/// As [`release`].
+pub async fn release_with(
+    var: impl Fn(&str) -> Option<String>,
+    ext: &Extensions,
+) -> Result<Option<Vec<Changed>>, ServeError> {
     let mut conn = database_url(&var, OWNER_URL_FILE)?
         .connect()
         .await
         .map_err(database)?;
-    Ok(restore::release(&mut conn, Timestamp::now()).await?)
+    Ok(restore::release_with(&mut conn, Timestamp::now(), &ext.restore_rules()).await?)
 }
 
 /// Whether the running installation is held.

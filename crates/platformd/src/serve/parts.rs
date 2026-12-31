@@ -131,17 +131,19 @@ pub(super) fn api_routes(
         ))
         .access(Arc::clone(&access))
         .denials(
-            Denials::new(store.clone(), Arc::clone(clock)).settings(
-                krishiv_platform_tenancy::settings::KEYS
-                    .iter()
-                    .map(|(key, ..)| *key)
-                    .chain(krishiv_platform_identity::org_setting_routes::KEYS),
-            ),
+            Denials::new(store.clone(), Arc::clone(clock))
+                .settings(
+                    krishiv_platform_tenancy::settings::KEYS
+                        .iter()
+                        .map(|(key, ..)| *key)
+                        .chain(krishiv_platform_identity::org_setting_routes::KEYS),
+                )
+                .objects(ext.plugin_params()),
         )
         .idempotency(Idempotency::new(store.clone(), Arc::clone(clock)))
         // Before the mounts: only what is mounted after it is recorded.
         .events(events);
-    let router = frame_routes(router, store, limits)?;
+    let router = frame_routes(router, store, limits, ext)?;
     let router = identity::mount(router)?;
     let router = access::mount(router, store, Arc::clone(&access), ext)?;
     let router = computes::mount(router)?;

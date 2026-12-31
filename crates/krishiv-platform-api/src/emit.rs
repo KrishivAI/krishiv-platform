@@ -21,7 +21,7 @@ use krishiv_platform_http::route::{
 };
 use krishiv_platform_http::{Caller, CallerClient, CallerService, CallerSession, HttpError};
 use krishiv_platform_types::events::{
-    ActorKind, ProductEvent, SCHEMA_VERSION, Source, check, is_console_route,
+    ActorKind, EventDef, ProductEvent, SCHEMA_VERSION, Source, check_with, is_console_route,
 };
 use krishiv_platform_types::{ApiError, ErrorCode, WorkspaceId};
 use serde::Deserialize;
@@ -88,9 +88,10 @@ fn refused(message: &str) -> HttpError {
 }
 
 /// The handler of [`PRODUCT_EVENTS`]. `events` is `None` on an install with nowhere to keep events. A batch with
-/// one event that is not allowed is refused whole, whether analytics is on or off.
+/// one event that neither the platform nor `plugins` allow is refused whole, whether analytics is on or off.
 pub(crate) async fn take(
     events: Option<Arc<Events>>,
+    plugins: Arc<[&'static EventDef]>,
     sender: Option<Sender>,
     batch: BeaconBatch,
 ) -> Result<axum::http::StatusCode, HttpError> {
@@ -99,7 +100,8 @@ pub(crate) async fn take(
     }
     let mut taken = Vec::with_capacity(batch.events.len());
     for sent in batch.events {
-        let declared = check(&sent.event, &sent.props).map_err(|e| refused(&e.to_string()))?;
+        let declared =
+            check_with(&plugins, &sent.event, &sent.props).map_err(|e| refused(&e.to_string()))?;
         if !declared.beacon {
             return Err(refused("the event is not one a browser sends"));
         }

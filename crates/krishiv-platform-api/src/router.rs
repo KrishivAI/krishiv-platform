@@ -27,6 +27,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodFilter, MethodRouter, Route, on};
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
+use krishiv_platform_types::events::EventDef;
 use krishiv_platform_types::{AUDIT_ACTIONS, ApiError, AuditAction};
 use serde::Serialize;
 
@@ -398,11 +399,28 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
     /// # Errors
     /// What [`ApiRouter::mount`] refuses.
     pub fn mount_product_events(self) -> Result<Self, MountError> {
+        self.mount_product_events_with(Vec::new())
+    }
+
+    /// [`ApiRouter::mount_product_events`], where the browser may also send the events `plugins`.
+    ///
+    /// # Errors
+    /// As [`ApiRouter::mount_product_events`].
+    pub fn mount_product_events_with(
+        self,
+        plugins: Vec<&'static EventDef>,
+    ) -> Result<Self, MountError> {
+        let plugins: Arc<[&'static EventDef]> = plugins.into();
         let events = self.events.clone();
         self.mount(
             &PRODUCT_EVENTS,
             move |extensions: axum::http::Extensions, ApiJson(batch): ApiJson<BeaconBatch>| {
-                emit::take(events.clone(), Sender::of(&extensions), batch)
+                emit::take(
+                    events.clone(),
+                    Arc::clone(&plugins),
+                    Sender::of(&extensions),
+                    batch,
+                )
             },
         )
     }
@@ -537,8 +555,19 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
     /// # Errors
     /// As [`ApiRouter::mount`].
     pub fn mount_audit_actions(self) -> Result<Self, MountError> {
-        self.mount(&AUDIT_ACTION_LIST, || async {
-            ApiJson(AuditActions::of(AUDIT_ACTIONS))
+        self.mount_audit_actions_with(&[])
+    }
+
+    /// [`ApiRouter::mount_audit_actions`], with the actions `plugins` among the platform's, in order of the name.
+    ///
+    /// # Errors
+    /// As [`ApiRouter::mount`].
+    pub fn mount_audit_actions_with(self, plugins: &[AuditAction]) -> Result<Self, MountError> {
+        let mut all = [AUDIT_ACTIONS, plugins].concat();
+        all.sort_by_key(|entry| entry.action);
+        let all: Arc<[AuditAction]> = all.into();
+        self.mount(&AUDIT_ACTION_LIST, move || async move {
+            ApiJson(AuditActions::of(&all))
         })
     }
 

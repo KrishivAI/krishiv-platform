@@ -21,6 +21,7 @@ pub(super) fn frame_routes(
     router: ApiRouter<mounts::PublicState>,
     store: &Store,
     limits: RequestLimits,
+    ext: &Extensions,
 ) -> Result<ApiRouter<mounts::PublicState>, ServeError> {
     let router = if limits.enabled {
         router.limits(Limits::new(store.clone(), limits))
@@ -29,8 +30,8 @@ pub(super) fn frame_routes(
     };
     let router = router
         .mount_version()?
-        .mount_audit_actions()?
-        .mount_product_events()?;
+        .mount_audit_actions_with(&ext.plugin_actions())?
+        .mount_product_events_with(ext.plugin_events())?;
     Ok(mount_limits(router)?)
 }
 
@@ -41,7 +42,7 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     public_entries_with(&Extensions::open())
 }
 
-/// [`public_entries`] over `ext`: the workspace lifecycle is `ext`'s.
+/// [`public_entries`] over `ext`: the workspace lifecycle is `ext`'s, and its plug-ins' entries come last.
 #[must_use]
 pub fn public_entries_with(ext: &Extensions) -> Vec<&'static RouteEntry> {
     let mut entries = frame_entries();
@@ -63,5 +64,6 @@ pub fn public_entries_with(ext: &Extensions) -> Vec<&'static RouteEntry> {
     entries.extend(jobs::entries());
     entries.extend(krishiv_platform_git::routes::entries());
     entries.extend(krishiv_platform_records::audit::install_audit_entries());
+    entries.extend(ext.plugin_entries());
     entries
 }

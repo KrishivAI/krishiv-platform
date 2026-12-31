@@ -53,12 +53,28 @@ const fn table(table: &'static str, rule: Rule) -> TableRule {
 }
 
 impl TableRule {
-    const fn restore(mut self, statements: &'static [&'static str]) -> Self {
+    /// The rule of a plug-in's table.
+    #[must_use]
+    pub const fn new(name: &'static str, rule: Rule) -> Self {
+        table(name, rule)
+    }
+
+    /// Whether a restore or a release runs a statement on the table.
+    #[must_use]
+    pub const fn has_statements(&self) -> bool {
+        !self.on_restore.is_empty() || !self.on_release.is_empty()
+    }
+
+    /// With the statements of the restore.
+    #[must_use]
+    pub const fn restore(mut self, statements: &'static [&'static str]) -> Self {
         self.on_restore = statements;
         self
     }
 
-    const fn release(mut self, statements: &'static [&'static str]) -> Self {
+    /// With the statements of the release.
+    #[must_use]
+    pub const fn release(mut self, statements: &'static [&'static str]) -> Self {
         self.on_release = statements;
         self
     }

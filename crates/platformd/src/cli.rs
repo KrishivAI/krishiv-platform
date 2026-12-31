@@ -44,15 +44,17 @@ pub async fn run(ext: Extensions) -> ExitCode {
             );
             ExitCode::from(2)
         }
-        Some("migrate") => match crate::migrate::from_vars(|name| std::env::var(name).ok()).await {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(e) => {
-                let _ = writeln!(std::io::stderr().lock(), "platformd migrate: {e}");
-                ExitCode::FAILURE
+        Some("migrate") => {
+            match crate::migrate::from_vars(|name| std::env::var(name).ok(), &ext).await {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    let _ = writeln!(std::io::stderr().lock(), "platformd migrate: {e}");
+                    ExitCode::FAILURE
+                }
             }
-        },
+        }
         Some(word @ ("backup-worker" | "backup")) => backup(word, rest).await,
-        Some("restore") => restore(rest).await,
+        Some("restore") => restore(rest, &ext).await,
         Some("init") => init_main(name, rest.to_vec()).await,
         Some("admin") if rest.first().is_some_and(|w| w == "program-secret") => {
             program_secret_main(name, &rest[1..]).await
@@ -125,7 +127,7 @@ async fn backup_kit(var: impl Fn(&str) -> Option<String>) -> Result<(), crate::s
 }
 
 /// The `restore` commands, which `krishiv-host restore` runs. The kit is on standard input.
-async fn restore(rest: &[String]) -> ExitCode {
+async fn restore(rest: &[String], ext: &Extensions) -> ExitCode {
     use crate::backup::files;
     use crate::backup::restore::{self as work, Restorer, Wanted};
     let var = |name: &str| std::env::var(name).ok();
@@ -148,7 +150,9 @@ async fn restore(rest: &[String]) -> ExitCode {
             };
             async {
                 let kit = read_kit().await?;
-                let report = Restorer::from_vars(var)?.prepare(&wanted, kit).await?;
+                let report = Restorer::from_vars(var)?
+                    .prepare_with(&wanted, kit, ext)
+                    .await?;
                 print(report.to_string().as_bytes())
             }
             .await
@@ -182,7 +186,7 @@ async fn restore(rest: &[String]) -> ExitCode {
             Ok(held) => print(if held { b"held\n" } else { b"released\n" }),
             Err(e) => Err(e),
         },
-        ["release"] => match work::release(var).await {
+        ["release"] => match work::release_with(var, ext).await {
             Ok(Some(_)) => {
                 print(b"The hold is released: schedules, expiry and clean-up run again.\n")
             }

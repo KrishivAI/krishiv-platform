@@ -146,6 +146,8 @@ pub struct WorkspacePurge {
     kinds: Kinds,
     usage_window_us: i64,
     report: Report,
+    /// The deletes of the plug-ins' tables, in order.
+    plugins: Vec<String>,
     /// The last workspace this run has been to.
     after: Mutex<(Uuid, Uuid)>,
 }
@@ -169,6 +171,7 @@ impl WorkspacePurge {
             kinds,
             usage_window_us,
             report,
+            plugins: Vec::new(),
             after: Mutex::default(),
         }
     }
@@ -177,6 +180,19 @@ impl WorkspacePurge {
     #[must_use]
     pub fn with_batch(mut self, batch: i64) -> Self {
         self.batch = batch.max(1);
+        self
+    }
+
+    /// Also empties `tables`, each before the tables it refers to and all before the platform's own. They have the
+    /// columns `org_id` and `workspace_id`.
+    #[must_use]
+    pub fn with_tables(mut self, tables: impl IntoIterator<Item = &'static str>) -> Self {
+        self.plugins.extend(tables.into_iter().map(|table| {
+            format!(
+                "DELETE FROM {table} WHERE (tableoid, ctid) IN (SELECT tableoid, ctid FROM {table} \
+                 WHERE org_id = $1 AND workspace_id = $2 LIMIT $3)"
+            )
+        }));
         self
     }
 
@@ -269,6 +285,17 @@ impl WorkspacePurge {
         .bind(self.kinds.hard)
         .fetch_one(&mut **tx)
         .await?;
+        for sql in &self.plugins {
+            let done = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+                .bind(org)
+                .bind(workspace)
+                .bind(self.batch)
+                .execute(&mut **tx)
+                .await?;
+            if done.rows_affected() >= self.batch.unsigned_abs() {
+                return Ok(true);
+            }
+        }
         if self.delete(tx, ROWS, org, workspace).await? {
             return Ok(true);
         }

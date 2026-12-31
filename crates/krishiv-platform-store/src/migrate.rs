@@ -16,6 +16,7 @@ use sqlx::postgres::PgConnectOptions;
 use sqlx::{Connection, PgConnection};
 
 use crate::StoreError;
+use crate::plugin::{PluginSchema, refuse};
 use crate::roles::{Role, role_faults};
 
 /// A minor release, `<major>.<minor>` (a patch never carries a removing or rewriting migration).
@@ -176,6 +177,24 @@ pub async fn migrate(
     release: Release,
     previous: Release,
 ) -> Result<(), StoreError> {
+    migrate_with(owner, release, previous, &[]).await
+}
+
+/// [`migrate`], then the migrations of each of `plugins` in turn, under the same lock. A plug-in's tables are then held
+/// against the ones it declares.
+///
+/// # Errors
+/// As [`migrate`], and [`StoreError::Schema`] naming the plug-in whose declaration is wrong (before any write) or whose
+/// tables are not the declared ones. The migrations before that one stay applied; the next run goes on after them.
+pub async fn migrate_with(
+    owner: &PgConnectOptions,
+    release: Release,
+    previous: Release,
+    plugins: &[PluginSchema],
+) -> Result<(), StoreError> {
+    for plugin in plugins {
+        refuse(plugin.name, &plugin.faults())?;
+    }
     let mut conn = PgConnection::connect_with(owner).await?;
     // Before sqlx makes `_sqlx_migrations`: a run as another role would leave that table owned by it (and a later
     // migration's tables and definer functions too), so the refusal comes before any statement that writes. The
@@ -250,6 +269,9 @@ pub async fn migrate(
         .execute(&mut conn)
         .await?;
     migrator.run(&mut conn).await?;
+    for plugin in plugins {
+        plugin.apply(&mut conn).await?;
+    }
     conn.unlock().await?;
     conn.close().await?;
     Ok(())

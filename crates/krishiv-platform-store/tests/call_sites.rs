@@ -318,6 +318,15 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/platformd/src/serve/events.rs",
         ".cross_organization()",
     ),
+    // `platformd serve` with plug-ins asks once, at start, whether their tables exist: names against the system catalog,
+    // no table's rows. The open build has no plug-in and asks nothing.
+    ("crates/platformd/src/serve.rs", ".cross_organization()"),
+    // The workspace purge's deletes of the plug-ins' tables: fixed text around names that are constants of the binary
+    // and that the start checks (`ext_<plug-in>_`, then lower case letters, digits and `_`); the values are bound.
+    (
+        "crates/krishiv-platform-tenancy/src/purge.rs",
+        "AssertSqlSafe",
+    ),
     // `platformd purge held | release` counts the dropped tables and volumes of the whole install that the safety stop
     // holds, and writes the install-wide setting that releases them; it changes no tenant row.
     (

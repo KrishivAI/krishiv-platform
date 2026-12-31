@@ -63,7 +63,7 @@ async fn one_workspace_passes_the_suite() -> Result<(), Box<dyn Error>> {
     let db = TestDb::new().await?;
     tenancy_suite(&config(&db)?, || Extensions {
         tenancy: Arc::new(OneWorkspace),
-        events: None,
+        ..Extensions::open()
     })
     .await?;
     Ok(())

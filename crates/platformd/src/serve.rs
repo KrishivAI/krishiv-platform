@@ -98,6 +98,7 @@ use krishiv_platform_jobs::logs::RunLogs;
 use krishiv_platform_records::queries::Queries;
 use krishiv_platform_records::serve::{IngestCounters, IngestService};
 use krishiv_platform_store::migrate::Release;
+use krishiv_platform_store::plugin::missing_tables;
 use krishiv_platform_store::queue::housekeeping::Work;
 use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_types::clock::{Clock, SystemClock};
@@ -307,6 +308,7 @@ async fn prepare(
     ),
     ServeError,
 > {
+    ext.check()?;
     // Before anything else, as `from_vars` does: a config built by hand is checked too.
     if let Some(addr) = config.compute_internal {
         check_compute_internal(addr)?;
@@ -317,6 +319,7 @@ async fn prepare(
     let oidc = Arc::new(oidc_client(config, Arc::clone(&clock))?);
     // Boxed, as every awaited part here: its future would otherwise add to this one's stack frame.
     let store = Box::pin(open_store(config)).await?;
+    Box::pin(check_plugin_tables(&store, ext)).await?;
     // One registry: the public, ops and program-internal frames and the install authority count into it, `/metrics` renders it.
     let metrics = Arc::new(Metrics::new());
     let authority = Box::pin(open_authority(config, &store, &metrics)).await?;
@@ -499,7 +502,7 @@ fn routes(
     let view_lineage = ViewLineage::over(store, &statements, clock);
     let checks = ComputeChecks::over(store, &statements, clock);
     let alert_work = features::dashboards::alert_work(store, &statements, metrics);
-    let router = workspace_routes(router, store, &queries, signer, statements, sizes)?;
+    let router = workspace_routes(router, store, &queries, signer, statements, sizes, ext)?;
     let task_logs = VolumeLogs::open(store, volumes.as_ref());
     let log_retention = LogRetention::new(store, volumes.as_ref(), config.jobs.log_retention_days);
     let ManagedStorage {
@@ -538,6 +541,7 @@ fn routes(
     );
     let (router, run_logs) = features::jobs::mount(router, store, metrics, task_logs, sizes)?;
     let router = features::jobs::mount_pipelines(router, &pipelines)?;
+    let router = ext.mount_plugins(router, store)?;
     Ok(Box::new(Routed {
         router,
         access,
@@ -713,6 +717,7 @@ async fn finish(
     extra_work.extend(temporary_files);
     extra_work.extend(log_retention.map(|work| Arc::new(work) as Arc<dyn Work>));
     extra_work.extend(ext.tenancy.work(&store));
+    extra_work.extend(ext.plugin_work(&store));
     extra_work.push(Arc::new(features::jobs::project_apply(&store)));
     Ok(Started {
         store,
@@ -726,6 +731,7 @@ async fn finish(
         public_router,
         ready,
         extra_work,
+        purged_tables: ext.purged_tables(),
         copies,
         authority,
         events: events.map(|(_, queue, sink)| (queue, sink)),
@@ -750,6 +756,26 @@ async fn finish(
         root_keys,
         sandbox_slot,
     })
+}
+
+/// Refuses a database that lacks a plug-in's table: a plug-in was linked in and `migrate` has not run since.
+async fn check_plugin_tables(store: &Store, ext: &Extensions) -> Result<(), ServeError> {
+    let schemas = ext.schemas();
+    if schemas.is_empty() {
+        return Ok(());
+    }
+    let missing = step("the plug-ins' tables", async {
+        let mut tx = store.cross_organization().await?;
+        missing_tables(&mut tx, &schemas).await
+    })
+    .await?;
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(ServeError::Config(format!(
+        "the database lacks tables of the linked plug-ins ({}): run `platformd migrate`",
+        missing.join(", ")
+    )))
 }
 
 /// The router's routes, when the router is configured: they are mounted on the program listeners.

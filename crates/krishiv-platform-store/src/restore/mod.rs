@@ -48,6 +48,18 @@ pub async fn begin(
     conn: &mut PgConnection,
     restored: Restored,
 ) -> Result<Vec<Changed>, StoreError> {
+    begin_with(conn, restored, &[]).await
+}
+
+/// [`begin`], with the rules of the plug-ins' tables after the platform's.
+///
+/// # Errors
+/// As [`begin`].
+pub async fn begin_with(
+    conn: &mut PgConnection,
+    restored: Restored,
+    plugins: &[TableRule],
+) -> Result<Vec<Changed>, StoreError> {
     let at = restored.restored_at.as_microsecond();
     let mut tx = conn.begin().await?;
     // A backup taken during a hold brings that hold back; this one takes its place.
@@ -66,7 +78,7 @@ pub async fn begin(
     .bind(restored.keep_tokens)
     .execute(&mut *tx)
     .await?;
-    let changed = apply(&mut tx, |rule| {
+    let changed = apply(&mut tx, plugins, |rule| {
         if rule.rule == Rule::Suspend && restored.keep_tokens {
             &[]
         } else {
@@ -87,6 +99,18 @@ pub async fn begin(
 pub async fn release(
     conn: &mut PgConnection,
     now: Timestamp,
+) -> Result<Option<Vec<Changed>>, StoreError> {
+    release_with(conn, now, &[]).await
+}
+
+/// [`release`], with the rules of the plug-ins' tables after the platform's.
+///
+/// # Errors
+/// As [`release`].
+pub async fn release_with(
+    conn: &mut PgConnection,
+    now: Timestamp,
+    plugins: &[TableRule],
 ) -> Result<Option<Vec<Changed>>, StoreError> {
     let mut tx = conn.begin().await?;
     // The install serves while it is held: a release that waits long for a row must not keep others waiting behind it.
@@ -136,7 +160,7 @@ pub async fn release(
         .bind(now.to_string())
         .execute(&mut *tx)
         .await?;
-    let changed = apply(&mut tx, |rule| rule.on_release).await?;
+    let changed = apply(&mut tx, plugins, |rule| rule.on_release).await?;
     sqlx::query(
         "UPDATE restore_epoch SET released_at = to_timestamp($1::bigint / 1000000.0) WHERE released_at IS NULL",
     )
@@ -179,10 +203,12 @@ pub async fn last_release(conn: &mut PgConnection) -> Result<Option<Timestamp>, 
 
 async fn apply(
     tx: &mut PgConnection,
+    plugins: &[TableRule],
     statements: impl Fn(&TableRule) -> &'static [&'static str],
 ) -> Result<Vec<Changed>, StoreError> {
     let work: Vec<(&'static str, &'static [&'static str])> = RULES
         .iter()
+        .chain(plugins)
         .map(|rule| (rule.table, statements(rule)))
         .filter(|(_, statements)| !statements.is_empty())
         .collect();

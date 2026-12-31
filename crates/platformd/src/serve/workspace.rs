@@ -14,6 +14,7 @@ use krishiv_platform_store::Store;
 
 use super::ServeError;
 use super::features::{cost, dashboards, home, notebooks, records};
+use crate::ext::Extensions;
 use crate::{git_mount, mounts};
 
 /// Mounts a workspace's own pages: home, setup, health, queries, alert rules, audit, usage, budgets, dashboards,
@@ -25,9 +26,10 @@ pub(super) fn workspace_routes(
     signer: &TokenSignerSlot,
     statements: Arc<StatementApi>,
     sizes: &SizeList,
+    ext: &Extensions,
 ) -> Result<ApiRouter<mounts::PublicState>, ServeError> {
     let router = home::mount(router, store)?;
-    let router = records::mount(router, store, queries)?;
+    let router = records::mount(router, store, queries, ext)?;
     let router = cost::mount(router, store, sizes)?;
     let router = dashboards::mount(router, store, statements)?;
     let router = notebooks::mount(router, store, signer)?;

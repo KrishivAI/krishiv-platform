@@ -53,6 +53,8 @@ pub struct Started {
     pub(crate) public_router: Router,
     pub(super) ready: Arc<Ready>,
     pub(super) extra_work: Vec<Arc<dyn Work>>,
+    /// The plug-ins' tables that a removed workspace's rows go from.
+    pub(super) purged_tables: Vec<&'static str>,
     /// The worker that copies and clears the volumes' files; `None` without a store for them.
     pub(super) copies: Option<VolumeCopies>,
     pub(super) authority: Option<Arc<InstallAuthority>>,

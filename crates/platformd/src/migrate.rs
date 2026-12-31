@@ -7,12 +7,13 @@
 //! The owner's URL is read from [`OWNER_URL_FILE`], which only this command reads: `serve` never holds the role
 //! that owns every table (Fable 7b6b4e3 finding 1). The release is this binary's `<major>.<minor>`; it upgrades
 //! from the minor before it ([`previous`]) and refuses any other schema
-//! ([`krishiv_platform_store::migrate::migrate`]).
+//! ([`krishiv_platform_store::migrate::migrate_with`]).
 
-use krishiv_platform_store::migrate::{Release, migrate};
+use krishiv_platform_store::migrate::{Release, migrate_with};
 use sqlx::ConnectOptions;
 use sqlx::postgres::PgConnectOptions;
 
+use crate::ext::Extensions;
 use crate::serve::{ServeError, database_url};
 
 /// The file holding the migration owner's database URL (a mounted secret; only `migrate` reads it).
@@ -53,7 +54,15 @@ pub fn previous(release: Release) -> Option<Release> {
 /// [`ServeError::Config`] when the release has no predecessor; [`ServeError::Store`] when the store refused the
 /// role or the schema, or a migration failed.
 pub async fn run(owner: &PgConnectOptions) -> Result<(), ServeError> {
-    match apply(owner).await {
+    run_with(owner, &Extensions::open()).await
+}
+
+/// [`run`], then the migrations of the plug-ins of `ext`.
+///
+/// # Errors
+/// As [`run`], and [`ServeError::Config`] when the plug-ins cannot be linked together ([`Extensions::check`]).
+pub async fn run_with(owner: &PgConnectOptions, ext: &Extensions) -> Result<(), ServeError> {
+    match apply(owner, ext).await {
         Err(ServeError::Store(e)) => Err(match running_backup(owner).await {
             // A dump holds a read lock on every table, so a migration that waits for one gives up.
             Some(id) => ServeError::Config(format!(
@@ -66,19 +75,20 @@ pub async fn run(owner: &PgConnectOptions) -> Result<(), ServeError> {
     }
 }
 
-/// As [`run`], for a database no backup worker reads: one that is being restored holds the backup it came from as
+/// As [`run_with`], for a database no backup worker reads: one that is being restored holds the backup it came from as
 /// running.
 ///
 /// # Errors
-/// As [`run`].
-pub(crate) async fn apply(owner: &PgConnectOptions) -> Result<(), ServeError> {
+/// As [`run_with`].
+pub(crate) async fn apply(owner: &PgConnectOptions, ext: &Extensions) -> Result<(), ServeError> {
+    ext.check()?;
     let release = release()?;
     let previous = previous(release).ok_or_else(|| {
         ServeError::Config(format!(
             "release {release} names no release it upgrades from"
         ))
     })?;
-    Ok(migrate(owner, release, previous).await?)
+    Ok(migrate_with(owner, release, previous, &ext.schemas()).await?)
 }
 
 /// The backup that runs now. `None` as well when the database cannot tell: the migration's own error is shown then.
@@ -90,12 +100,15 @@ async fn running_backup(owner: &PgConnectOptions) -> Option<uuid::Uuid> {
         .ok()?
 }
 
-/// `platformd migrate`: the owner's URL from [`OWNER_URL_FILE`], then [`run`].
+/// `platformd migrate`: the owner's URL from [`OWNER_URL_FILE`], then [`run_with`].
 ///
 /// # Errors
-/// As [`run`], and [`ServeError::Config`] naming the variable (never the URL) when its file is missing or wrong.
-pub async fn from_vars(var: impl Fn(&str) -> Option<String>) -> Result<(), ServeError> {
-    run(&database_url(var, OWNER_URL_FILE)?).await
+/// As [`run_with`], and [`ServeError::Config`] naming the variable (never the URL) when its file is missing or wrong.
+pub async fn from_vars(
+    var: impl Fn(&str) -> Option<String>,
+    ext: &Extensions,
+) -> Result<(), ServeError> {
+    run_with(&database_url(var, OWNER_URL_FILE)?, ext).await
 }
 
 #[cfg(test)]
