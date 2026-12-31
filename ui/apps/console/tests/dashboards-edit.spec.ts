@@ -341,6 +341,17 @@ test("with one compute the settings show it without a list, and another saved on
   expect(saves()[0]?.document).toMatchObject({ compute: "bi" });
 });
 
+test("the button that moves a dashboard to a compute with the longest name fits", async ({ page }) => {
+  const name = "w".repeat(63);
+  const items = COMPUTES.items.filter((c) => c.name === "bi").map((c) => ({ ...c, name }));
+  await open(page, { ...editPage({ compute: "gone" }), [`GET ${WS}/computes`]: { json: { items } } });
+  const button = settings(page).getByRole("button", { name: `Run on ${name}` });
+  await expect(button).toBeVisible();
+  const [at, side] = [await button.boundingBox(), await settings(page).boundingBox()];
+  expect(at!.x + at!.width).toBeLessThanOrEqual(side!.x + side!.width);
+  expect(await button.evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
+});
+
 test("a new dashboard names the only compute, unless the server takes it by itself", async ({ page }) => {
   for (const [name, stored] of [
     ["bi", "bi"],
@@ -368,8 +379,8 @@ test("a new dashboard names the compute there is now, not one that was read befo
   const overrides: Overrides = { ...editPage(), ...only("bi") };
   const { stubs } = await open(page, overrides);
   await expect(settings(page).getByRole("group", { name: "Compute" })).toBeVisible();
+  // At once: the list read before is not out of date by its age.
   Object.assign(overrides, only("etl-m"));
-  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
   await followLink(page, "/w/acme/dashboards");
   await page.getByRole("button", { name: "New dashboard" }).click();
   await page.getByRole("dialog").getByLabel("Title").fill("Weekly sales");

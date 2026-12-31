@@ -47,4 +47,20 @@
     margin: 0;
     overflow-wrap: anywhere;
   }
+  /* A compute's name may be longer than the panel is wide. */
+  .k-btn {
+    max-width: 100%;
+    height: auto;
+    min-height: 28px;
+    padding-block: 4px;
+    line-height: 1.3;
+    text-align: start;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  @media (pointer: coarse), (max-width: 767px) {
+    .k-btn {
+      min-height: var(--ctl-h-touch);
+    }
+  }
 </style>

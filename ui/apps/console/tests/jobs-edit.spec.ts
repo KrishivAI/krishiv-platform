@@ -4,6 +4,7 @@
 // test "create a two-task job with a daily schedule; the next-five-times preview matches the time zone", the
 // server's problems at their fields, and an edit that sends only what changed with `If-Match`.
 import { expect, test, type Page } from "@playwright/test";
+import { ERROR } from "./auth-helpers";
 import { CAPABILITIES_CREATE_JOB, COMPUTES, DAILY, job, JOBS, NOW, stubApi, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
@@ -683,4 +684,31 @@ test("the job editor says where the job will run also when a step is open before
   await expect(page).toHaveURL(/\/jobs\/job_nightly_stats$/);
   const post = stubs.sent.find((s) => s.method === "POST" && s.path.endsWith("/jobs"));
   expect(post?.request.postDataJSON()).toMatchObject({ definition: { compute: "shared:etl-m" } });
+});
+
+test("a new job is not sent when the computes cannot be read at the save", async ({ page }) => {
+  // After a 404 the name in the address may be another workspace's: the job must not go there.
+  const list: Overrides[string] = { ...only("etl-m") };
+  const stubs = await open(page, "/w/acme/jobs?new=query", { ...POST_JOB, [`GET ${COMPUTES_PATH}`]: list });
+  const dialog = page.getByRole("dialog", { name: "New job" });
+  await expect(dialog.getByRole("group", { name: "Runs on" })).toHaveText("Runs on etl-m");
+  await dialog.getByLabel("Query", { exact: true }).fill("SELECT 1");
+  await dialog.getByLabel("Name", { exact: true }).fill("nightly_stats");
+  Object.assign(list, { status: 404, json: ERROR("KRISHIV_NOT_FOUND") });
+  await dialog.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  expect(stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith("/jobs"))).toEqual([]);
+});
+
+test("the button that moves a job to a compute with the longest name fits", async ({ page }) => {
+  const saved = { ...DAILY, definition: { ...DAILY.definition, compute: "job:S" } };
+  const name = "w".repeat(63);
+  await open(page, "/w/acme/jobs/daily_device_stats/edit", {
+    ...EDIT,
+    [`GET ${COMPUTES_PATH}`]: { json: { items: only("etl-m").json.items.map((c) => ({ ...c, name })) } },
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/daily_device_stats": { json: saved },
+  });
+  const runsOn = page.getByRole("group", { name: "Runs on" });
+  await expect(runsOn.getByRole("button", { name: `Run on ${name}` })).toBeVisible();
+  await fitsEverywhere(page, runsOn);
 });

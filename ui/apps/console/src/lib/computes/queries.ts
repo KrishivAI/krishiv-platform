@@ -5,7 +5,6 @@
 import type { QueryClient } from "@tanstack/svelte-query";
 import { ApiError, api, body } from "#lib/api/client.ts";
 import { frameKeys as keys } from "#lib/frame-query.ts";
-import type { Compute } from "./model.ts";
 import { toChoose } from "./only.ts";
 
 /** The sessions tab polls every 10 s while the page is visible. */
@@ -63,13 +62,11 @@ export const usableComputesQuery = (ws: string) => ({
 });
 
 /**
- * The same list for a save: read again when it is out of date, so that a compute deleted meanwhile is not saved. A
- * failed read gives the list the page had, if any.
+ * The same list for a save, always read anew: a compute deleted a moment ago is not saved. A failed read fails the save.
+ * After a 404 the workspace's name may be another workspace's, and the save would go there.
  */
 export async function usableComputesNow(client: QueryClient, ws: string) {
-  const query = usableComputesQuery(ws);
-  const read = await client.fetchQuery(query).catch(() => client.getQueryData<{ items: Compute[] }>(query.queryKey));
-  return read?.items;
+  return (await client.fetchQuery({ ...usableComputesQuery(ws), staleTime: 0 })).items;
 }
 
 /**
