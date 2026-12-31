@@ -1870,7 +1870,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** What the workspace's alert rules and the tables' freshness and volume rules found, newest first. An event whose subject the caller may not see is in the list without the subject and its figures, with `subject_hidden`; a table's figures need `READ` on it, and no row filter or column mask that applies to the caller. */
+        /** What the workspace's alert rules and the tables' freshness and volume rules found, newest first. An event whose subject the caller may not see is in the list without the subject and its figures, with `subject_hidden`; a table's figures need `READ` on it, and no row filter or column mask that applies to the caller. An alert's event is named to who may read the alert. */
         get: operations["list_alert_events"];
         put?: never;
         post?: never;
@@ -1927,7 +1927,7 @@ export interface paths {
         /** The workspace's alerts the caller may read, by name, with their states. */
         get: operations["list_alerts"];
         put?: never;
-        /** Creates an alert on a saved query the caller may read; it runs as the caller, in the version of the query the body names (another is current: `409`). Alerts are not evaluated on their schedule yet, only by `:evaluate`. */
+        /** Creates an alert on a saved query the caller may read; it runs as the caller, in the version of the query the body names (another is current: `409`). The server evaluates an enabled alert every `every_minutes`. */
         post: operations["create_alert"];
         delete?: never;
         options?: never;
@@ -5643,6 +5643,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/usage/size-advice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Which computes of a workspace look too small or too large for their queries. */
+        get: operations["get_size_advice"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/volumes/{vol}/files": {
         parameters: {
             query?: never;
@@ -6291,7 +6308,7 @@ export interface components {
         /** @description `GET /alert-events` item: one finding of an alert rule or of a table's freshness and volume rules. */
         AlertEventItem: {
             /**
-             * @description The numbers the rule compared, by kind; `null` when the caller may not read them (a table's need `READ`,
+             * @description The numbers the rule compared, by kind, none for an alert; `null` when the caller may not read them (a table's need `READ`,
              *     and no row filter or column mask that applies to the caller).
              */
             figures?: Record<string, never> | null;
@@ -6302,19 +6319,22 @@ export interface components {
              * @description The event's id.
              */
             id: number;
-            /** @description What was found, such as `table_late`, `table_volume_drop` or `table_small_load`. */
+            /** @description What was found, such as `table_late`, `table_volume_drop`, `table_small_load`, or `chart` for an alert. */
             kind: string;
             /** @description When it ended, `null` while it is open. */
             resolved_at?: string | null;
-            /** @description The rule that fired; the table's own id for a table rule. `null` when it is a subject the caller may not see. */
+            /** @description The rule that fired; the table's own id for a table rule, the alert's for an alert. `null` when it is a subject the caller may not see. */
             rule_id?: string | null;
-            /** @description The rule's name (`Late`, `Volume drop` or `Small load` for a table rule), `null` as `rule_id` is. */
+            /** @description The rule's name (`Late`, `Volume drop` or `Small load` for a table rule, the alert's name for an alert), `null` as `rule_id` is. */
             rule_name?: string | null;
             /** @description `true` when the caller may not see the subject: the event is listed without what would name it. */
             subject_hidden: boolean;
             /** @description What the event is about, `null` when the caller may not see it. */
             subject_id?: string | null;
-            /** @description What `subject_id` names, such as `table`. */
+            /**
+             * @description What `subject_id` names: `table`, or for an alert `alert` (its condition triggered) or `alert_run_as` (who it
+             *     runs as may not run it).
+             */
             subject_kind: string;
         };
         /** @description What an alert is about. */
@@ -7078,6 +7098,8 @@ export interface components {
             cores_missing_sizes: string[];
             /** @description The sizes that ran and have no rate. */
             cost_missing_sizes: string[];
+            /** @description What the amounts of a `cost` budget are in, as three capital letters; null when the operator set no currency. */
+            currency?: string | null;
             /**
              * Format: int64
              * @description The cancels that got no answer. They are tried again.
@@ -7993,6 +8015,46 @@ export interface components {
             memory_bytes: number;
             /** @description The name a compute's `size` carries. */
             name: string;
+        };
+        /** @description The advice on one compute. */
+        ComputeSizeAdvice: {
+            /** @description The size to change to. */
+            advised_size: string;
+            /** @description The compute. */
+            compute_id: string;
+            /** @description Its name. */
+            compute_name: string;
+            /**
+             * Format: int64
+             * @description The number of queries at a time that Auto last lowered the compute to in the window, for want of memory; null
+             *     when it did not. A larger size can run more at a time again.
+             */
+            concurrency_lowered_to?: number | null;
+            /** @description Whether that is larger or smaller. */
+            direction: components["schemas"]["SizeDirection"];
+            /**
+             * Format: int64
+             * @description What the larger size costs more in 30 days with the same running time, in the smallest unit of the currency.
+             *     Null without a rate for both sizes, and for a smaller size.
+             */
+            extra_cost?: number | null;
+            /** @description The figures behind it. */
+            figures: components["schemas"]["SizeFigures"];
+            /** @description Why. */
+            reason: components["schemas"]["SizeReason"];
+            /**
+             * Format: int64
+             * @description How long the compute ran in the window, in seconds.
+             */
+            running_seconds: number;
+            /**
+             * Format: int64
+             * @description The most that the smaller size saves in 30 days like the window, in the smallest unit of the currency. A smaller
+             *     compute can run longer for the same work. Null without a rate for both sizes, and for a larger size.
+             */
+            saving?: number | null;
+            /** @description Its size. */
+            size: string;
         };
         /** @description The install's sizes. */
         ComputeSizeList: {
@@ -12826,6 +12888,8 @@ export interface components {
              *     work it out).
              */
             cost?: number | null;
+            /** @description What `cost` is in, as three capital letters; null when the operator set no currency. */
+            currency?: string | null;
             /** @description When it ended. */
             ended_at?: string | null;
             /** @description The logical fire time of a cron run. */
@@ -13381,6 +13445,64 @@ export interface components {
         };
         /** @description Where a sign-in stands after a call; an open value. */
         SignInState: ("signed_in" | "second_step" | "enrol") | string;
+        /** @description The computes of a workspace that have advice. */
+        SizeAdvice: {
+            /** @description What the amounts are in, as three capital letters; null when the operator set no currency. */
+            currency?: string | null;
+            /** @description The first day looked at, in UTC. */
+            from: string;
+            /**
+             * @description One item for each compute with advice, by name. A compute that is not here has no advice, which does not say
+             *     that its size is right.
+             */
+            items: components["schemas"]["ComputeSizeAdvice"][];
+            /** @description The last day looked at, in UTC. */
+            to: string;
+        };
+        /** @description Which way the advised size is. */
+        SizeDirection: ("larger" | "smaller") | string;
+        /** @description The figures behind an advice. */
+        SizeFigures: {
+            /**
+             * Format: int64
+             * @description The CPU time of a member's busiest minute, in milliseconds of 60,000 for each core. Only with the advice to go
+             *     smaller.
+             */
+            busiest_minute_cpu_ms?: number | null;
+            /**
+             * Format: int64
+             * @description The days on which a query spilled or was aborted out of memory.
+             */
+            days_short_of_memory: number;
+            /**
+             * Format: int64
+             * @description The days of the window with queries.
+             */
+            days_with_queries: number;
+            /**
+             * Format: int64
+             * @description The queries that were aborted out of memory.
+             */
+            out_of_memory_aborts: number;
+            /**
+             * Format: int64
+             * @description The most memory that queries running together on a member could have used: the sum of their peaks. Only with
+             *     the advice to go smaller.
+             */
+            peak_memory_bytes?: number | null;
+            /**
+             * Format: int64
+             * @description The queries with figures that ended in the window.
+             */
+            queries: number;
+            /**
+             * Format: int64
+             * @description The queries that spilled.
+             */
+            spilled_queries: number;
+        };
+        /** @description Why a size is advised. */
+        SizeReason: ("out_of_memory" | "spill" | "low_use") | string;
         /**
          * @description Where the source runs.
          * @enum {string}
@@ -14324,6 +14446,8 @@ export interface components {
             cost?: number | null;
             /** @description The sizes that ran and have no rate. */
             cost_missing_sizes: string[];
+            /** @description What `cost` is in, as three capital letters; null when the operator set no currency. */
+            currency?: string | null;
             /**
              * Format: date-time
              * @description The range's start (RFC 3339), inclusive.
@@ -14372,6 +14496,8 @@ export interface components {
         UsageForecast: {
             /** @description The sizes that ran this month and have no rate. */
             cost_missing_sizes: string[];
+            /** @description What the amounts are in, as three capital letters; null when the operator set no currency. */
+            currency?: string | null;
             /**
              * Format: int64
              * @description The cost at the month's end: `spent`, and the median daily cost of the last full days for each day after today.
@@ -34521,6 +34647,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UsageForecast"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_size_advice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The advice. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SizeAdvice"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */

@@ -136,7 +136,7 @@ pub(in crate::statement_api) async fn cancel_one(
     recorder: &Recorder,
     of: Cancels,
 ) -> Result<StatementBody, HttpError> {
-    let Some(row) = own_row(api, owner, id).await? else {
+    let Some(row) = own_row(api, owner, id, &Origin::Console).await? else {
         let theirs = statements::belongs_to_another(&api.store, owner, id)
             .await
             .map_err(store_internal)?;
@@ -149,6 +149,21 @@ pub(in crate::statement_api) async fn cancel_one(
     if is_expired(api, &row) {
         return Err(record_failed_cancel(api, owner, recorder, &row, expired()).await);
     }
+    let (row, live) = cancel_row(api, owner, row, Some(recorder), of).await?;
+    let (compute, _) = place(api, owner, &row, None).await?;
+    Ok(body(&row, &compute, live))
+}
+
+/// Cancels a live row and answers it as it then is. `recorder`: where a person's cancel leaves its audit record; the
+/// platform's own cancel of an alert's statement has none.
+pub(in crate::statement_api) async fn cancel_row(
+    api: &StatementApi,
+    owner: &Owner,
+    row: Statement,
+    recorder: Option<&Recorder>,
+    of: Cancels,
+) -> Result<(Statement, Live), HttpError> {
+    let (id, origin) = (row.id, row.origin.clone());
     let (mut row, mut live) = follow(api, owner, row, Duration::ZERO).await?;
     of.check(&row)?;
     if (row.state, row.member_id) == (StatementState::Pending, None) {
@@ -165,12 +180,12 @@ pub(in crate::statement_api) async fn cancel_one(
         )
         .await
         .map_err(store_internal)?;
-        if unsubmitted {
+        if let (true, Some(recorder)) = (unsubmitted, recorder) {
             record_cancel(recorder, &mut tx, &row).await?;
         }
         tx.commit().await.map_err(store_internal)?;
         if !unsubmitted {
-            row = console_row(api, owner, id).await?;
+            row = live_row(api, owner, id, &origin).await?;
             // A repeat with a wider token may have submitted it as one that writes.
             of.check(&row)?;
         }
@@ -192,7 +207,9 @@ pub(in crate::statement_api) async fn cancel_one(
                         statements::finish_in(&mut tx, owner, id, &End::Cancelled, now)
                             .await
                             .map_err(store_internal)?;
-                        record_cancel(recorder, &mut tx, &row).await?;
+                        if let Some(recorder) = recorder {
+                            record_cancel(recorder, &mut tx, &row).await?;
+                        }
                         tx.commit().await.map_err(store_internal)?;
                         release(api, &target).await;
                     }
@@ -209,18 +226,22 @@ pub(in crate::statement_api) async fn cancel_one(
                             ErrorCode::Unavailable,
                             "The compute did not answer the cancel; try again.",
                         ));
-                        return Err(record_failed_cancel(api, owner, recorder, &row, error).await);
+                        return Err(match recorder {
+                            Some(recorder) => {
+                                record_failed_cancel(api, owner, recorder, &row, error).await
+                            }
+                            None => error,
+                        });
                     }
                 }
             }
         }
     }
-    let row = console_row(api, owner, id).await?;
+    let row = live_row(api, owner, id, &origin).await?;
     if row.state != StatementState::Failed {
         live.message = None;
     }
-    let (compute, _) = place(api, owner, &row, None).await?;
-    Ok(body(&row, &compute, live))
+    Ok((row, live))
 }
 
 /// What became of a cancel sent to a member.

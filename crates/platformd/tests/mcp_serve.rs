@@ -137,6 +137,7 @@ fn config(
         backup: platformd::backup::targets::BackupSettings::default(),
         limits: RequestLimits::default(),
         jobs: JobSettings::default(),
+        compute: Default::default(),
         computes: Some(Computes::Local(LocalComputes {
             engine: MemberEngine {
                 artifact: EngineArtifact::Binary(engine.into()),
