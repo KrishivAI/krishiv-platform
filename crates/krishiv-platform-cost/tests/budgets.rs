@@ -181,6 +181,7 @@ impl Fixture {
                 .then(|| ("S".to_owned(), 10))
                 .into_iter()
                 .collect(),
+            steps: Vec::new(),
         }
     }
 
