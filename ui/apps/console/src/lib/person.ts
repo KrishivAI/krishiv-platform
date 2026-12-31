@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+// Whose typing the console holds in memory. A session that ends keeps the page loaded, so another person may sign in
+// over it: what the last one typed is dropped before the new one sees anything (the query client hears who it is: `frame-query.ts`).
+
+/** `undefined` until the first person is known; `null` when the console could not learn who it is. */
+let current: string | null | undefined;
+const drops: (() => void)[] = [];
+
+/** Calls `drop` when somebody else signs in. */
+export function onOtherPerson(drop: () => void): void {
+  drops.push(drop);
+}
+
+/** Notes who is signed in. `null`: `me` could not be read. */
+export function personIs(me: { id: string } | null): void {
+  const id = me && me.id;
+  if (current !== undefined && current !== id) for (const drop of drops) drop();
+  if (me || current) current = id;
+}
+
+/** Whether something in memory may be somebody else's until `me` is read again. */
+export const heldForSomeone = (): boolean => current !== undefined;

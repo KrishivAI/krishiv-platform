@@ -193,9 +193,10 @@ export class Autosave {
   /** Writes now if anything is unsaved (leaving the page, a run, the person's retry). */
   async flush(): Promise<void> {
     this.#cancelTimer();
-    if (this.#disposed) return;
-    if (this.#state === "conflict" || this.#state === "unserved") return;
+    if (this.#stopped()) return;
     while (this.#writing) await this.#writing;
+    // The write waited for may have ended in a conflict, and the typing may have been dropped meanwhile.
+    if (this.#stopped()) return;
     if (this.#text === this.#saved && !this.#unsure) return;
     const epoch = this.#epoch;
     const p = this.#write(this.#text, epoch);
@@ -206,6 +207,11 @@ export class Autosave {
       if (this.#writing === p) this.#writing = undefined;
     }
     this.#rearm(epoch);
+  }
+
+  /** Nothing is written any more: the typing was dropped, or the person decides first. */
+  #stopped(): boolean {
+    return this.#disposed || this.#state === "conflict" || this.#state === "unserved";
   }
 
   /** After a write: typing that arrived meanwhile is saved `AUTOSAVE_IDLE_MS` from now (one timer only). */

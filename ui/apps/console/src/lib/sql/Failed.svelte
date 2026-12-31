@@ -19,6 +19,7 @@
     text,
     at,
     inEditor,
+    canEdit,
     ongo,
     onfix,
   }: {
@@ -28,6 +29,8 @@
     at: { line: number; column?: number | undefined } | null;
     /** Whether the editor still holds that text: only then can a button go to the line or correct it. */
     inEditor: boolean;
+    /** Whether the editor may be written in: a query that is only read is not corrected. */
+    canEdit: boolean;
     ongo: (line: number, column: number | undefined) => void;
     onfix: (fix: { from: number; to: number; insert: string }) => void;
   } = $props();
@@ -42,7 +45,7 @@
 
   const why = $derived(s.error && failureBody(s.error));
   const title = $derived((TITLES[why?.class?.split(".", 1)[0] ?? ""] ?? m.failedTitle)());
-  const fix = $derived(inEditor ? quickFix(s, text) : null);
+  const fix = $derived(inEditor && canEdit ? quickFix(s, text) : null);
   const cls = $derived(
     !why?.class
       ? undefined

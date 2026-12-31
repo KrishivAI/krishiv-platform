@@ -4,7 +4,8 @@
 // workspace), then the resource, its id and its parameters, so signing out or changing workspace drops a whole
 // branch, and a change of a subject invalidates `[...root, subject]`. A workspace's keys sit under `w` so
 // that a workspace named `me`, `org` or `auth` is not one of those roots.
-import { MutationCache, QueryCache, QueryClient } from "@tanstack/svelte-query";
+import { hashKey, MutationCache, QueryCache, QueryClient } from "@tanstack/svelte-query";
+import { personIs } from "./person";
 import { ApiError } from "./api/client";
 
 /**
@@ -35,7 +36,13 @@ export function makeQueryClient(
     else if (needsSecondFactor(error)) onSecondFactor();
   };
   return new QueryClient({
-    queryCache: new QueryCache({ onError: on401 }),
+    queryCache: new QueryCache({
+      onError: on401,
+      // Before a page sees who it is: what another person typed here is dropped.
+      onSuccess: (data, { queryHash }) => {
+        if (queryHash === hashKey(frameKeys.me())) personIs(data as { id: string });
+      },
+    }),
     mutationCache: new MutationCache({ onError: on401 }),
     defaultOptions: {
       queries: {

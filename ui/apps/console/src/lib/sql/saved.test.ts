@@ -368,4 +368,32 @@ describe("autosave", () => {
     expect(h.calls).toHaveLength(0);
     expect(h.save.unsaved).toBe(true);
   });
+
+  it("a flush that waited for a failing write sends nothing once the typing was dropped", async () => {
+    let fail: (e: unknown) => void = () => {};
+    const h = harness(() => new Promise<Written>((_, reject) => (fail = reject)));
+    h.save.opened("a.sql", "SELECT 1", "t0");
+    h.save.change("SELECT 2");
+    const first = h.save.flush();
+    h.save.change("SELECT 3");
+    const waiting = h.save.flush();
+    h.save.dispose();
+    fail(new Error("offline"));
+    await Promise.all([first, waiting]);
+    expect(h.calls).toHaveLength(1);
+  });
+
+  it("a flush that waited for a write refused as changed leaves the choice to the person", async () => {
+    let fail: (e: unknown) => void = () => {};
+    const h = harness(() => new Promise<Written>((_, reject) => (fail = reject)));
+    h.save.opened("a.sql", "SELECT 1", "t0");
+    h.save.change("SELECT 2");
+    const first = h.save.flush();
+    h.save.change("SELECT 3");
+    const waiting = h.save.flush();
+    fail(changed);
+    await Promise.all([first, waiting]);
+    expect(h.calls).toHaveLength(1);
+    expect(h.save.state).toBe("conflict");
+  });
 });

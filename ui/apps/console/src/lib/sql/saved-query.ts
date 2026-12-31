@@ -102,9 +102,13 @@ export function titleOf(q: SavedQueryObject): string {
 /**
  * Writes the open query `q`. The document goes back as it was read, fields this console does not know included, with
  * only its text changed. A write without a token is the copy a conflict asks for: a new query beside this one, the
- * same but for its text and title.
+ * same but for its text and title. `onWritten` hears what is stored now, and whether it is such a new query.
  */
-export function savedQueryIo(ws: string, q: SavedQueryObject): SaveIo {
+export function savedQueryIo(
+  ws: string,
+  q: SavedQueryObject,
+  onWritten: (q: SavedQueryObject, isNew: boolean) => void = () => {},
+): SaveIo {
   let held = q;
   const keys: CreateKeys = new Map();
   return {
@@ -118,6 +122,7 @@ export function savedQueryIo(ws: string, q: SavedQueryObject): SaveIo {
                 body: { document: { ...held.document, sql } as unknown as Sent },
               }),
             );
+      onWritten(held, token === undefined);
       return { path: savedQueryPath(held.name), version_token: String(held.version) };
     },
   };
