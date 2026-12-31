@@ -13,7 +13,7 @@
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
-  import { onDestroy } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
@@ -42,27 +42,32 @@
   const job = createQuery(() => ({ ...jobQuery(ws, name), staleTime: 0 }));
   const client = useQueryClient();
 
-  // The form starts from the job as first read and keeps what is typed when a refresh comes.
+  // The form starts from the job as first read and keeps what is typed when a refresh comes. Another job that has the
+  // address's name by now starts it anew: what was typed is for the job before.
   let values = $state<JobFormValues | undefined>();
   let base = $state<Job | undefined>();
   $effect(() => {
-    if (job.data && !base) {
-      base = job.data;
-      values = jobForm(job.data);
-    }
+    const read = job.data;
+    if (!read || read.id === base?.id) return;
+    base = read;
+    values = jobForm(read);
+    conflict = asking = undefined;
+    askOpen = false;
+    untrack(() => save.reset());
   });
   // Set by a `412`: the version someone else saved.
   let conflict = $state<number | undefined>();
   // Set by a refused `run_as`: the save to send again as the caller once they say yes.
-  let asking = $state<{ v: JobFormValues; before: Job } | undefined>();
+  let asking = $state<Save | undefined>();
   let askOpen = $state(false);
 
-  type Save = { v: JobFormValues; before: Job; asMe?: boolean };
+  /** `at`: the key the page read the job by, which holds the address's name or id. */
+  type Save = { v: JobFormValues; before: Job; at: readonly unknown[]; asMe?: boolean };
   let saved = $state(false);
   let left = false;
   onDestroy(() => (left = true));
   const save = createMutation(() => ({
-    mutationFn: async ({ v, before, asMe = false }: Save): Promise<Job> => {
+    mutationFn: async ({ v, before, at, asMe = false }: Save): Promise<Job> => {
       conflict = undefined;
       const patch = patchOf(v, before);
       if (Object.keys(patch).length === 0) return before;
@@ -75,18 +80,19 @@
           }),
         );
       } catch (error) {
+        if (base?.id !== before.id) throw error;
         if (
           !asMe &&
           error instanceof ApiError &&
           error.status === 403 &&
           error.code === "KRISHIV_JOB_RUN_AS_NOT_ALLOWED"
         ) {
-          asking = { v, before };
+          asking = { v, before, at };
           askOpen = true;
         }
         if (error instanceof ApiError && error.status === 412) {
-          const fresh = await jobQuery(ws, before.id).queryFn();
-          client.setQueryData(jobKeys.job(ws, fresh.id), fresh);
+          const fresh = await client.fetchQuery({ ...jobQuery(ws, before.id), staleTime: 0 });
+          if (!fresh || base?.id !== fresh.id) throw error;
           // The next Save sends this person's form against the version now current.
           base = fresh;
           conflict = fresh.current_version;
@@ -94,18 +100,28 @@
         throw error;
       }
     },
-    onSuccess: async (j: Job) => {
-      client.setQueryData(jobKeys.job(ws, j.id), j);
+    onSuccess: async (j: Job, { at }: Save) => {
+      // The job's page shows what a read begun after the save says, never the save's own answer: the job may no longer
+      // be read by now. When no read says it is there, nothing leads to it.
+      const read = jobQuery(ws, j.id);
       await client.invalidateQueries({ queryKey: jobKeys.jobs(ws) });
-      if (left) return;
-      saved = true;
-      await goto(resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: j.id }));
+      await client.cancelQueries({ queryKey: read.queryKey });
+      const now = await client.fetchQuery({ ...read, staleTime: 0 }).catch(() => undefined);
+      if (!left && base?.id === j.id && (now || client.getQueryData(at) !== null)) {
+        saved = true;
+        await goto(resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: j.id }));
+      }
+      // The name this page was opened by may be another job's from now on.
+      client.removeQueries({ queryKey: at, type: "inactive" });
     },
   }));
 
   const missing = $derived(job.error instanceof ApiError && job.error.status === 404);
+  // What was read before does not show once the job may no longer be read (`jobQuery`); what is typed is kept for when
+  // it can be again.
+  const held = $derived(job.data && job.data.id === base?.id ? base : undefined);
   // The address holds the id: the name shows once the job is read.
-  const shown = $derived(base?.name ?? name);
+  const shown = $derived(held?.name ?? name);
   const path = $derived(resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: name }));
   // The form itself and not the patch, which has no place for what is half typed, such as a parameter without a name.
   const changed = $derived(
@@ -140,8 +156,8 @@
 {/snippet}
 
 <!-- A refresh that failed keeps the form and what is typed in it. -->
-{#if values && base && !missing}
-  {@const before = base}
+{#if values && held}
+  {@const before = held}
   <JobForm
     bind:values
     {ws}
@@ -161,7 +177,7 @@
     readonly={isManaged(before)}
     error={conflict !== undefined || askOpen ? null : save.error}
     {notes}
-    onsubmit={async () => values && save.mutateAsync({ v: $state.snapshot(values), before })}
+    onsubmit={async () => values && save.mutateAsync({ v: $state.snapshot(values), before, at: jobKeys.job(ws, name) })}
   />
 {:else}
   <div class="k-page">
@@ -179,7 +195,7 @@
   </div>
 {/if}
 
-{#if asking}
+{#if asking && held}
   {@const ask = asking}
   <Lazy load={runAsMe} loading={Loading}>
     {#snippet children(RunAsMe)}

@@ -10,6 +10,7 @@ import {
   DAILY,
   fullRun,
   job,
+  JOBS,
   JOB_RUNS,
   ME,
   NOW,
@@ -260,7 +261,7 @@ test("Pause and Resume answer with the job; a refused pause says so", async ({ p
 test("versions of a job; an unknown job says so", async ({ page }) => {
   await open(page, "/w/acme/jobs/daily_device_stats", {
     ...DETAIL,
-    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/daily_device_stats/versions": {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_daily_device_stats/versions": {
       json: {
         items: [
           { number: 3, definition: DAILY.definition, created_at: "2026-11-27T10:00:00Z", created_by: ASHA },
@@ -508,6 +509,8 @@ test("Run again after a lost answer sends the same write, also when the job has 
   expect(keys[2]).not.toBe(keys[0]);
 });
 
+const UNAVAILABLE = { status: 503, json: { error: { code: "unavailable", message: "Try again." } } };
+
 for (const [what, path, read] of [
   ["run", RUN_PAGE, `GET ${WS}/runs/run_212`],
   ["job", "/w/acme/jobs/job_daily_device_stats", `GET ${WS}/jobs/job_daily_device_stats`],
@@ -518,6 +521,7 @@ for (const [what, path, read] of [
       [read]: [
         { json: what === "run" ? fullRun(212, "failed") : DAILY },
         { status: 404, json: { error: { code: "not_found", message: "Not found." } } },
+        UNAVAILABLE,
       ],
     });
     await expect(page.locator(".jb-set")).toBeVisible();
@@ -531,10 +535,107 @@ for (const [what, path, read] of [
       await expect(beside).toContainText("orders_rollup");
       await expect(beside).not.toContainText("daily_device_stats");
     }
+    // An answer that is no read brings nothing of it back.
+    await page.clock.setFixedTime(new Date(Date.parse(NOW) + 1_200_000));
+    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+    await expect(page.getByRole("main").getByText("Try again.")).toBeVisible();
+    await expect(page.locator(".jb-set")).toHaveCount(0);
+    if (what === "job") await expect(beside).not.toContainText("daily_device_stats");
   });
 }
 
-const UNAVAILABLE = { status: 503, json: { error: { code: "unavailable", message: "Try again." } } };
+for (const [what, path, read, action, press, answer] of [
+  [
+    "job",
+    "/w/acme/jobs/job_daily_device_stats",
+    `${WS}/jobs/job_daily_device_stats`,
+    ":pause",
+    async (page: Page) => {
+      await page.getByRole("button", { name: "More actions: daily_device_stats" }).click();
+      await page.getByRole("menuitem", { name: "Pause" }).click();
+    },
+    { ...DAILY, paused: true },
+  ],
+  [
+    "run",
+    RUN_PAGE,
+    `${WS}/runs/run_212`,
+    ":cancel",
+    (page: Page) => page.getByRole("button", { name: "Cancel run" }).click(),
+    fullRun(212, "cancelling", { ended_at: null }),
+  ],
+] as const) {
+  test(`a late answer to ${action} does not bring back a ${what} that is gone`, async ({ page }) => {
+    let release = () => {};
+    const late = new Promise<void>((done) => (release = done));
+    let gone = false;
+    await page.clock.setFixedTime(new Date(NOW));
+    await stubApi(page, {});
+    await page.route(`**${read}`, (route) =>
+      gone
+        ? route.fulfill({ status: 404, json: { error: { code: "not_found", message: "Not found." } } })
+        : route.fulfill({ json: what === "job" ? DAILY : fullRun(212, "running", { ended_at: null }) }),
+    );
+    await page.route(`**${read}${action}`, async (route) => {
+      await late;
+      await route.fulfill({ json: answer });
+    });
+    await page.goto(path);
+    const sent = page.waitForRequest(`**${read}${action}`);
+    await press(page);
+    await sent;
+    gone = true;
+    await page.clock.setFixedTime(new Date(Date.parse(NOW) + 600_000));
+    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+    const no = page.getByRole("heading", { level: 1, name: `No such ${what}` });
+    await expect(no).toBeVisible();
+    const answered = page.waitForResponse(`**${read}${action}`);
+    release();
+    await (await answered).finished();
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    await expect(no).toBeVisible();
+    await expect(page.locator(".jb-set")).toHaveCount(0);
+  });
+}
+
+test("a job opened in other capitals leaves the list too when it is gone and the list cannot be read", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page, "/w/acme/jobs/Daily_Device_Stats", {
+    ...DETAIL,
+    [`GET ${WS}/jobs`]: [{ json: JOBS }, UNAVAILABLE],
+    [`GET ${WS}/jobs/Daily_Device_Stats`]: [
+      { json: DAILY },
+      { status: 404, json: { error: { code: "not_found", message: "Not found." } } },
+    ],
+  });
+  const beside = page.getByRole("navigation", { name: "List of jobs" });
+  await expect(beside).toContainText("daily_device_stats");
+  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 600_000));
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByRole("heading", { level: 1, name: "No such job" })).toBeVisible();
+  await expect(beside).toContainText("orders_rollup");
+  await expect(beside).not.toContainText("daily_device_stats");
+});
+
+test("values typed for a job do not go to another job that has its name now", async ({ page }) => {
+  const withDay = { ...DAILY, definition: { ...DAILY.definition, parameters: { day: "today" } } };
+  const stubs = await open(page, "/w/acme/jobs/daily_device_stats", {
+    ...DETAIL,
+    [`GET ${WS}/jobs/daily_device_stats`]: [{ json: withDay }, { json: { ...withDay, id: "job_replacement" } }],
+    [`GET ${WS}/runs`]: { json: { items: [] } },
+    [`POST ${WS}/jobs/job_replacement:run`]: { status: 202, json: fullRun(215, "queued", { ended_at: null }) },
+  });
+  await page.getByRole("button", { name: "Run now" }).click();
+  await page.getByLabel("day", { exact: true }).fill("2026-11-20");
+  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 600_000));
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByLabel("day", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Run now" }).click();
+  await expect(page.getByLabel("day", { exact: true })).toHaveValue("today");
+  expect(stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith(":run"))).toEqual([]);
+});
 
 test("a job opened by its name: values for a run stay when a refresh fails, and the run goes to its id", async ({
   page,
@@ -560,26 +661,46 @@ test("a job opened by its name: values for a run stay when a refresh fails, and 
 test("a run that just ended: Repair waits for its last attempts", async ({ page }) => {
   let answer = () => {};
   const last = new Promise<void>((done) => (answer = done));
-  const overrides: Overrides = {
-    [`GET ${WS}/runs/run_212`]: [
-      { json: fullRun(212, "running", { ended_at: null }) },
-      { json: fullRun(212, "failed") },
-    ],
-  };
+  // The run ends when the test says so. Every read of its attempts that begins after that waits for `answer`.
+  let ends = false;
+  let over = false;
+  let held = 0;
   await page.clock.setFixedTime(new Date(NOW));
-  await stubApi(page, overrides);
-  let reads = 0;
+  await stubApi(page, {});
+  await page.route(`**${WS}/runs/run_212`, async (route) => {
+    over = ends;
+    await route.fulfill({ json: over ? fullRun(212, "failed") : fullRun(212, "running", { ended_at: null }) });
+  });
+  // The job's page says it still runs, too: the attempts of a run that ended are kept as its last ones.
+  await page.route(
+    (url) => url.pathname === `${WS}/runs`,
+    (route) => route.fulfill({ json: { items: [fullRun(212, "running", { ended_at: null })] } }),
+  );
   await page.route(`**${WS}/runs/run_212/tasks*`, async (route) => {
-    if (++reads > 1) await last;
+    if (over) {
+      held++;
+      await last;
+    }
     await route.fulfill({ json: RUN_212_TASKS });
   });
-  await page.goto(RUN_PAGE);
-  await expect(page.getByRole("heading", { name: "Steps" })).toBeVisible();
+  // From the job's page, so its definition is there when Repair opens: only the attempts can hold the dialog back.
+  await page.goto("/w/acme/jobs/job_daily_device_stats");
+  await page.getByRole("main").locator('a[href$="/runs/run_212"]').first().click();
+  // The attempts read while it ran are there: these must not be taken for the last ones. The job's page has a region
+  // Steps too, so the run's own page comes first; only it can cancel the run.
+  await expect(page).toHaveURL(/\/runs\/run_212$/);
+  await expect(page.getByRole("button", { name: "Cancel run" })).toBeVisible();
+  // A step is a link once its attempts are read.
+  await expect(
+    page.getByRole("region", { name: "Steps", exact: true }).locator('a[href*="task=extract"]'),
+  ).toBeVisible();
+  ends = true;
   await page.clock.setFixedTime(new Date(Date.parse(NOW) + 600_000));
   await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
-  await expect.poll(() => reads).toBe(2);
+  await expect.poll(() => held).toBeGreaterThan(0);
   await page.getByRole("button", { name: "Repair", exact: true }).click();
   const go = page.getByRole("dialog", { name: "Repair this run" }).getByRole("button", { name: "Repair", exact: true });
+  await expect(go).toBeVisible();
   await expect(go).toBeDisabled();
   answer();
   await expect(go).toBeEnabled();

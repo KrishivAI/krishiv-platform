@@ -20,6 +20,8 @@
   import { limitOptions, triesFrom, triesOf, triesOptions } from "#lib/jobs/fails.ts";
   import { ownZone, zoneChoices } from "#lib/zones.ts";
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
+  // Apart, so that the page does not wait for texts that only this part shows.
+  import * as ep from "#lib/i18n/gen/jobs-edit-part.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import Choice from "./Choice.svelte";
   import ComputeSelect from "./ComputeSelect.svelte";
@@ -57,9 +59,9 @@
   const id = $props.id();
   /** The one text field of each step type that is not SQL: its name, label and help. */
   const ONE_FIELD = {
-    python: ["file", em.formFile, em.formFileHelp],
-    condition: ["expression", em.formExpression, em.formExpressionHelp],
-    run_job: ["job", em.formRunJob, em.formRunJobHelp],
+    python: ["file", em.formFile, ep.formFileHelp],
+    condition: ["expression", em.formExpression, ep.formExpressionHelp],
+    run_job: ["job", em.formRunJob, ep.formRunJobHelp],
   } as const;
 
   const task = $derived(part === "settings" ? undefined : values.tasks[part]);
@@ -107,7 +109,7 @@
     queue: em.formOverlapQueue,
     replace: em.formOverlapReplace,
   };
-  const overlapLabel = (i: number) => (values.triggers.length > 1 ? em.formOverlapOf({ n: i + 1 }) : em.formOverlap());
+  const overlapLabel = (i: number) => (values.triggers.length > 1 ? ep.formOverlapOf({ n: i + 1 }) : em.formOverlap());
   const jobSet = $derived([
     ...values.triggers.flatMap((t, i) =>
       t.overlap === "skip" ? [] : [em.formSet({ label: overlapLabel(i), value: OVERLAP_LABELS[t.overlap]() })],
@@ -221,7 +223,7 @@
                 aria-describedby={described("st", sp)}></textarea>
               {#if task.statements.length > 1}
                 <button type="button" class="k-btn k-btn--ghost k-btn--sm" onclick={() => task.statements.splice(s, 1)}>
-                  {em.formRemoveStatement({ n: s + 1 })}
+                  {ep.formRemoveStatement({ n: s + 1 })}
                 </button>
               {/if}
             </div>
@@ -232,9 +234,9 @@
           </button>
         </div>
       {:else if task.kind === "ingest"}
-        <p class="help">{em.formIngestKept()}</p>
+        <p class="help">{ep.formIngestKept()}</p>
       {:else if task.kind === "for_each"}
-        <p class="help">{em.formForEachHelp()}</p>
+        <p class="help">{ep.formForEachHelp()}</p>
       {:else}
         {@const [f, label, help] = ONE_FIELD[task.kind]}
         {@const fp = `${at}/${f}`}
@@ -323,7 +325,7 @@
           {#if several}<h3>{em.formSchedule({ n: i + 1 })}</h3>{/if}
           {#if trigger.saved}
             <p>{startsText([trigger.saved], locale()).join("")}</p>
-            <p class="help">{em.formTriggerKept()}</p>
+            <p class="help">{ep.formTriggerKept()}</p>
           {:else}
             <ScheduleFields
               {ws}
@@ -345,7 +347,7 @@
           </button>
         </fieldset>
       {:else}
-        <p class="help">{em.formManualOnly()}</p>
+        <p class="help">{ep.formManualOnly()}</p>
       {/each}
       <button type="button" class="k-btn k-btn--sm jb-add" onclick={() => values.triggers.push(emptyTrigger(here))}>
         {em.formAddSchedule()}
@@ -395,7 +397,7 @@
             {@const p = `/definition/parameters/${i}`}
             <div class="jb-param" class:k-field--error={invalid(p)}>
               <div class="k-field">
-                <label for="{id}-p{i}-name">{em.formParameterName({ n: i + 1 })}</label>
+                <label for="{id}-p{i}-name">{ep.formParameterName({ n: i + 1 })}</label>
                 <input
                   id="{id}-p{i}-name"
                   class="k-input mono"
@@ -407,7 +409,7 @@
                 />
               </div>
               <div class="k-field">
-                <label for="{id}-p{i}-value">{em.formParameterValue({ n: i + 1 })}</label>
+                <label for="{id}-p{i}-value">{ep.formParameterValue({ n: i + 1 })}</label>
                 <input id="{id}-p{i}-value" class="k-input mono" bind:value={param.value} autocomplete="off" />
               </div>
               <button
@@ -415,7 +417,7 @@
                 class="k-btn k-btn--ghost k-btn--sm jb-add"
                 onclick={() => values.parameters.splice(i, 1)}
               >
-                {em.formRemoveParameter({ n: i + 1 })}
+                {ep.formRemoveParameter({ n: i + 1 })}
               </button>
               {#if invalid(p)}<p class="k-field-msg" id="{id}-p{i}-e">{problems[p]}</p>{/if}
             </div>

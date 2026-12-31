@@ -175,7 +175,7 @@ test("a job that a file starts: its trigger shows as saved and is sent back unch
     [`PATCH ${JOB_PATH}/job_daily_device_stats`]: { json: { ...saved, version: 8 } },
   });
   const settings = fields(page, "Settings");
-  await expect(settings).toContainText("When a file arrives");
+  await expect(settings).toContainText("When a file arrives in /Volumes/main/sales/in, matching *.csv");
   await expect(settings).toContainText("This is kept as saved; it cannot be changed here.");
   await expect(settings.getByLabel("Repeats")).toHaveCount(0);
   await expect(page.getByRole("main").getByRole("listitem").filter({ hasText: "Settings" })).toContainText(
@@ -189,6 +189,171 @@ test("a job that a file starts: its trigger shows as saved and is sent back unch
     definition: { triggers: unknown };
   };
   expect(sent.definition.triggers).toEqual([event]);
+});
+
+test("of two file triggers the one to remove can be told from the other", async ({ page }) => {
+  const at = (seconds: number) => ({
+    kind: "file_arrived",
+    path: "/Volumes/main/sales/in",
+    min_interval_seconds: seconds,
+  });
+  const [often, seldom] = [at(60), at(3600)];
+  const saved = { ...DAILY, definition: { ...DAILY.definition, triggers: [often, seldom] } };
+  const stubs = await open(page, "/w/acme/jobs/daily_device_stats/edit", {
+    ...EDIT,
+    [`GET ${JOB_PATH}/daily_device_stats`]: { json: saved },
+    [`PATCH ${JOB_PATH}/job_daily_device_stats`]: { json: { ...saved, version: 8 } },
+  });
+  const one = fields(page, "Settings")
+    .getByRole("group", { name: /^Schedule/ })
+    .filter({ hasText: "at most once every 1 minute" });
+  await one.getByRole("button", { name: /^Remove/ }).click();
+  await save(page).click();
+  await expect(page).toHaveURL(/\/w\/acme\/jobs\/job_daily_device_stats$/);
+  const sent = stubs.sent.find((s) => s.method === "PATCH")?.request.postDataJSON() as {
+    definition: { triggers: unknown };
+  };
+  expect(sent.definition.triggers).toEqual([seldom]);
+});
+
+test("a job that may no longer be read leaves nothing in the form, and what was typed is there when it can be again", async ({
+  page,
+}) => {
+  await open(page, "/w/acme/jobs/daily_device_stats/edit", {
+    ...EDIT,
+    [`GET ${JOB_PATH}/daily_device_stats`]: [
+      { json: DAILY },
+      { status: 404, json: { error: { code: "not_found", message: "Not found." } } },
+      { status: 503, json: { error: { code: "unavailable", message: "Try again." } } },
+      { json: DAILY },
+    ],
+  });
+  const name = fields(page, "Settings").getByLabel("Name", { exact: true });
+  await name.fill("typed_name");
+  let later = Date.parse(NOW);
+  const readAgain = async () => {
+    await page.clock.setFixedTime(new Date((later += 600_000)));
+    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  };
+  await readAgain();
+  await expect(page.getByRole("heading", { level: 1, name: "No such job" })).toBeVisible();
+  await expect(name).toHaveCount(0);
+  await readAgain();
+  await expect(page.getByRole("main").getByText("Try again.")).toBeVisible();
+  await expect(name).toHaveCount(0);
+  await readAgain();
+  await expect(name).toHaveValue("typed_name");
+});
+
+const GONE = { status: 404, json: { error: { code: "not_found", message: "Not found." } } };
+for (const [by, job] of [
+  ["name", "daily_device_stats"],
+  ["id", DAILY.id],
+] as const)
+  for (const late of ["save", "list"] as const) {
+    test(`a job that may no longer be read before the ${late} is answered shows nothing of it, opened by ${by}`, async ({
+      page,
+    }) => {
+      await open(page, `/w/acme/jobs/${job}/edit`, {
+        ...EDIT,
+        [`GET ${JOB_PATH}/${DAILY.id}`]: GONE,
+        [`GET ${JOB_PATH}/${job}`]: [{ json: DAILY }, GONE],
+      });
+      let answer = () => {};
+      const held = new Promise<void>((done) => (answer = done));
+      let saving = false;
+      await page.route(`**${JOB_PATH}/${DAILY.id}`, async (route) => {
+        if (route.request().method() !== "PATCH") return route.fallback();
+        saving = true;
+        if (late === "save") await held;
+        await route.fulfill({ json: { ...DAILY, name: "newer_name", version: 8 } });
+      });
+      let listed = false;
+      await page.route(
+        (url) => url.pathname === JOB_PATH,
+        async (route) => {
+          // The list read again after the save.
+          if (saving && late === "list") {
+            listed = true;
+            await held;
+          }
+          return route.fallback();
+        },
+      );
+      await fields(page, "Settings").getByLabel("Name", { exact: true }).fill("newer_name");
+      await save(page).click();
+      await expect.poll(() => (late === "save" ? saving : listed)).toBe(true);
+      await page.clock.setFixedTime(new Date(Date.parse(NOW) + 600_000));
+      await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+      const gone = page.getByRole("heading", { level: 1, name: "No such job" });
+      await expect(gone).toBeVisible();
+      answer();
+      // Moving on takes a moment: none comes.
+      const moved = page.waitForURL((url) => !url.pathname.endsWith("/edit"), { timeout: 3_000 });
+      expect(await moved.then(() => true).catch(() => false)).toBe(false);
+      await expect(gone).toBeVisible();
+      await expect(page.getByText("newer_name")).toHaveCount(0);
+    });
+  }
+
+test("a job renamed on its page by name: the old name is read again and shows nothing of it", async ({ page }) => {
+  const renamed = { ...DAILY, name: "newer_name", version: 8 };
+  await open(page, "/w/acme/jobs/daily_device_stats/edit", {
+    ...EDIT,
+    [`GET ${JOB_PATH}/${DAILY.id}`]: { json: renamed },
+    [`PATCH ${JOB_PATH}/${DAILY.id}`]: { json: renamed },
+  });
+  await fields(page, "Settings").getByLabel("Name", { exact: true }).fill("newer_name");
+  let answer = () => {};
+  const held = new Promise<void>((done) => (answer = done));
+  let asked = 0;
+  await page.route(`**${JOB_PATH}/daily_device_stats`, async (route) => {
+    asked++;
+    await held;
+    await route.fulfill({ json: { ...DAILY, id: "job_replacement", description: "The new one", version: 1 } });
+  });
+  await save(page).click();
+  await expect(page).toHaveURL(/\/jobs\/job_daily_device_stats$/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("newer_name");
+  await page.goBack();
+  await expect(page).toHaveURL(/\/jobs\/daily_device_stats\/edit$/);
+  await expect.poll(() => asked).toBe(1);
+  // Until that read is answered there is no form to change the renamed job with.
+  await expect(save(page)).toHaveCount(0);
+  answer();
+  await expect(save(page)).toBeVisible();
+  await expect(fields(page, "Settings").getByLabel("Name", { exact: true })).toHaveValue("daily_device_stats");
+});
+
+test("another job that has the name by now is changed from its own definition, not from the one that is gone", async ({
+  page,
+}) => {
+  const other = { ...DAILY, id: "job_replacement", description: "The new one", version: 1, current_version: 1 };
+  const stubs = await open(page, "/w/acme/jobs/daily_device_stats/edit", {
+    ...EDIT,
+    [`GET ${JOB_PATH}/daily_device_stats`]: [
+      { json: DAILY },
+      { status: 404, json: { error: { code: "not_found", message: "Not found." } } },
+      { json: other },
+    ],
+    [`PATCH ${JOB_PATH}/job_replacement`]: { json: { ...other, name: "newer_name", version: 2 } },
+  });
+  const name = fields(page, "Settings").getByLabel("Name", { exact: true });
+  await name.fill("typed_name");
+  let later = Date.parse(NOW);
+  const readAgain = async () => {
+    await page.clock.setFixedTime(new Date((later += 600_000)));
+    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  };
+  await readAgain();
+  await expect(page.getByRole("heading", { level: 1, name: "No such job" })).toBeVisible();
+  await readAgain();
+  await expect(name).toHaveValue("daily_device_stats");
+  await name.fill("newer_name");
+  await save(page).click();
+  await expect
+    .poll(() => stubs.sent.filter((s) => s.method === "PATCH").map((s) => [s.path, s.request.postDataJSON()]))
+    .toEqual([[`${JOB_PATH}/job_replacement`, { name: "newer_name" }]]);
 });
 
 test("a step that runs nothing itself has no tries and no time limit", async ({ page }) => {
