@@ -19,6 +19,7 @@
   import ListRow from "#lib/ui/ListRow.svelte";
   import CatalogTables from "./CatalogTables.svelte";
   import { Tally } from "./found.svelte.ts";
+  import { BUILT_IN } from "./tables.ts";
 
   let {
     ws,
@@ -62,7 +63,17 @@
   const none = $derived(ready && catalogs.isSuccess && tally.tables === 0 && !tally.failed && !tally.waiting);
   const some = $derived(none && (tally.more || moreCatalogs));
   const empty = $derived(none && !some);
-  $effect(() => onempty(empty));
+  // Everything else somebody made is reached by the tree and the search, so these stay for it.
+  const nothing = $derived(
+    empty &&
+      tally.others === 0 &&
+      own.filter((c) => !BUILT_IN.has(c.name)).length <= 1 &&
+      databases.length === 0 &&
+      linked.length === 0 &&
+      !connections.isPending &&
+      !connectionsFailed,
+  );
+  $effect(() => onempty(nothing));
 
   function next() {
     most += STEP;
@@ -83,7 +94,7 @@
         heading={2}
       >
         {#snippet actions()}
-          {#if mayAdd}
+          {#if mayAdd && nothing}
             <a
               class="k-btn k-btn--primary"
               href={resolve("/(app)/w/[ws]/catalog/[...path]", { ws, path: "__new-table" })}

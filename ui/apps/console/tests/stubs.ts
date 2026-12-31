@@ -1898,8 +1898,6 @@ export const QUERIES = [
     query_id: "q_wait1",
     state: "queued",
     compute_id: "cmp-1",
-    // The API tags a live row only as job run, agent or other (no tags yet): what a person sees while a statement runs.
-    source: "other",
     statement_text: "SELECT region, percentile(temp_c, 0.95) FROM samples.fleet.readings GROUP BY region",
     submitted_at: "2026-11-28T17:40:40Z",
     // Asha's console statement runs it: its `:cancel` stops the query.
@@ -2754,6 +2752,8 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
         return HOME;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries":
         return queryList(url.searchParams);
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_wait1":
+        return QUERIES.find((r) => r.query_id === "q_wait1");
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_7f3a91":
         return QUERY_RECORD;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs":
@@ -3017,7 +3017,7 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
   // By name for the one table the Access page asks about, and by id for any page of the catalog (its owner's name).
   if (path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants")
     return method === "POST" ||
-      /^(table\/main\.ops\.readings|(catalog|schema|table|view|metric_view|function|volume|secret)\/[a-z]+_\w+)$/.test(
+      /^(table\/main\.ops\.readings|compute\/cmp-\d|(catalog|schema|table|view|metric_view|function|volume|secret)\/[a-z]+_\w+)$/.test(
         url.searchParams.get("object") ?? "",
       )
       ? GRANTS

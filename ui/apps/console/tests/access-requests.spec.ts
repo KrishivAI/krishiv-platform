@@ -209,23 +209,18 @@ servedTest("what waits for the person comes first, and what they asked for says 
   await expect(side.getByRole("button", { name: /Give access|Decline/ })).toHaveCount(0);
 });
 
-servedTest("Give access gives what was asked for, once, and the row keeps the result", async ({ page }) => {
+servedTest("Give access gives what was asked for, once, and the details keep the result", async ({ page }) => {
   const { posts } = await open(page, LIST, {
     ...ACCESS_REQUESTS_PAGE,
     [`POST ${REQUESTS}/arq_1:approve`]: answered("arq_1", "approved"),
     [`POST ${REQUESTS}/arq_2:decline`]: answered("arq_2", "declined"),
   });
   await page.route(`**${REQUESTS}`, async (route) => {
-    // The list the server has after each answer.
+    // The list the server has after each answer: a request that is decided is not in the reviewer's any more.
     const items = (ACCESS_REQUESTS_PAGE[`GET ${REQUESTS}`] as { json: { items: { id: string }[] } }).json.items;
     const done = posts().map((p) => p.path);
-    const state = (id: string) =>
-      done.includes(`/access-requests/${id}:approve`)
-        ? { state: "approved" }
-        : done.includes(`/access-requests/${id}:decline`)
-          ? { state: "declined" }
-          : {};
-    await route.fulfill({ json: { items: items.map((r) => ({ ...r, ...state(r.id) })) } });
+    const open = items.filter((r) => !done.some((path) => path.startsWith(`/access-requests/${r.id}:`)));
+    await route.fulfill({ json: { items: open } });
   });
   let side = await openRequest(page, ASKS_RUN);
   await expect(side).toContainText("Run fleet-health");
@@ -233,7 +228,8 @@ servedTest("Give access gives what was asked for, once, and the row keeps the re
   await side.getByRole("button", { name: "Give access" }).dblclick();
   await expect(side.getByRole("status")).toContainText("Access given");
   await expect(side.getByRole("button", { name: /Give access|Decline/ })).toHaveCount(0);
-  await expect(row(page, "fleet-health")).toContainText("Access given");
+  await expect(row(page, "fleet-health")).toHaveCount(0);
+  await expect(side.getByRole("status")).toContainText("Access given");
 
   side = await openRequest(page, "Sales overview");
   await side.getByRole("button", { name: "Decline" }).click();
@@ -265,14 +261,42 @@ servedTest("a request somebody else answered says so, and the list is read again
     },
   });
   const side = await openRequest(page, ASKS_RUN);
-  const run = asked("arq_1", "notebook/nb_health", "fleet-health", ["READ", "RUN"]);
-  await page.route(`**${REQUESTS}`, (route) => route.fulfill({ json: { items: [{ ...run, state: "declined" }] } }));
+  await page.route(`**${REQUESTS}`, (route) => route.fulfill({ json: { items: [] } }));
   await side.getByRole("button", { name: "Give access" }).click();
   await expect(side.getByRole("alert")).toContainText("The answer was not sent");
   await expect(side.getByRole("alert")).toContainText("The request has been decided already.");
-  await expect(side.getByRole("status")).toContainText("Declined");
+  await expect(side.getByRole("status")).toContainText("Somebody else has answered it.");
+  await expect(row(page, "fleet-health")).toHaveCount(0);
   await expect(side.getByRole("button", { name: /Give access|Decline/ })).toHaveCount(0);
 });
+
+servedTest(
+  "a refusal of a request that is still open keeps both answers, with what the server says",
+  async ({ page }) => {
+    const { posts } = await open(page, LIST, {
+      ...ACCESS_REQUESTS_PAGE,
+      [`POST ${REQUESTS}/arq_1:approve`]: {
+        status: 409,
+        json: {
+          error: {
+            ...ERROR("KRISHIV_CONFLICT").error,
+            message: "Ravi Shah is suspended.",
+            hint: "Decline the request, or approve it once they are back.",
+          },
+        },
+      },
+      [`POST ${REQUESTS}/arq_1:decline`]: answered("arq_1", "declined"),
+    });
+    const side = await openRequest(page, ASKS_RUN);
+    await side.getByRole("button", { name: "Give access" }).click();
+    await expect(side.getByRole("alert")).toContainText("Ravi Shah is suspended.");
+    await expect(side.getByRole("alert")).toContainText("Decline the request, or approve it once they are back.");
+    await expect(side).not.toContainText("Somebody else has answered it.");
+    await side.getByRole("button", { name: "Decline" }).click();
+    await expect(side.getByRole("status")).toContainText("Declined");
+    expect(posts().map((p) => p.path)).toEqual(["/access-requests/arq_1:approve", "/access-requests/arq_1:decline"]);
+  },
+);
 
 servedTest("an answer that fails says so and can be sent again", async ({ page }) => {
   const { posts } = await open(page, LIST, {

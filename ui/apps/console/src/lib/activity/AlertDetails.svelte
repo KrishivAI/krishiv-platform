@@ -6,13 +6,14 @@
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
-  import { readAlert } from "#lib/alerts/document.ts";
-  import NotNotified from "#lib/alerts/NotNotified.svelte";
+  import { readAlert, type Condition } from "#lib/alerts/document.ts";
   import { liveAlertQuery, queryVersionQuery } from "#lib/alerts/queries.ts";
   import { readQuery } from "#lib/alerts/query.ts";
   import { alertView } from "#lib/alerts/state.ts";
   import { everyText } from "#lib/alerts/text.ts";
   import { ApiError } from "#lib/api/client.ts";
+  import { savedQueryQuery } from "#lib/dashboards/edit-queries.ts";
+  import { capital } from "#lib/format.ts";
   import { title } from "#lib/i18n/gen/activity.ts";
   import * as m from "#lib/i18n/gen/activity-details.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
@@ -30,25 +31,37 @@
     $props();
 
   const client = useQueryClient();
+  /** With a capital letter, but not where the first word is a column's name. */
+  function tellWhen(c: Condition | null): string {
+    const what = whatHolds(c, locale()) ?? "";
+    return c?.type === "threshold" && c.reduce === "first" ? what : capital(what, locale());
+  }
   const alert = createQuery(() => ({ ...liveAlertQuery(ws, id), retry: false }));
   const a = $derived(alert.data);
   const doc = $derived(a && readAlert(a.document));
+  /** The alert has the query's name only. After a change of the query, the name may be another query's. */
+  const asIs = $derived(a !== undefined && !a.query_changed);
   const facts = $derived(
     a && doc
       ? (
           [
             [m.now(), alertView(a).word],
             [m.since(), atText(a.state_since, Date.now(), locale())],
-            [m.tellWhen(), whatHolds(doc.condition, locale()) ?? ""],
+            [m.tellWhen(), tellWhen(doc.condition)],
             [m.checks(), everyText(doc.everyMinutes)],
+            [m.tells(), m.tellsNobody()],
           ] as const
-        ).filter((f) => f[1] !== "")
+        )
+          .filter((f) => f[1] !== "")
+          .map(([label, value]) => [label, label === m.tellWhen() ? value : capital(value, locale())] as const)
       : [],
   );
   const rows = createMutation(() => ({
     mutationFn: async (o: { query: string; version: number }) => {
       const mine = sameSession();
-      const version = await client.fetchQuery(queryVersionQuery(ws, o.query, o.version));
+      // The alert names its query; the server reads a version by the query's id.
+      const { id: query } = await client.fetchQuery(savedQueryQuery(ws, o.query));
+      const version = await client.fetchQuery(queryVersionQuery(ws, query, o.version));
       return openText(ws, `${readQuery(version.document).sql}\n`, mine);
     },
     onSuccess: (path: string) => goto(resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: encodePath(path) })),
@@ -60,7 +73,7 @@
   {#if a && may(a, "WRITE")}
     <a class="k-btn" href={resolve("/(app)/w/[ws]/alerts/[alert]/edit", { ws, alert: id })}>{m.change()}</a>
   {/if}
-  {#if a && doc?.query}
+  {#if a && asIs && doc?.query}
     {@const of = { query: doc.query, version: a.saved_query_version }}
     <button
       class={["k-btn", phone && "k-btn--primary"]}
@@ -80,7 +93,7 @@
   {phone}
   {list}
   {close}
-  actions={a && (doc?.query || may(a, "WRITE")) ? actions : undefined}
+  actions={a && ((asIs && doc?.query) || may(a, "WRITE")) ? actions : undefined}
 >
   {#if a}
     {#if !phone}<p><strong>{alertName(a)}</strong></p>{/if}
@@ -90,7 +103,6 @@
           <dd>{value}</dd>
         </div>{/each}
     </dl>
-    <NotNotified />
     {#if rows.isError}<ErrorState error={rows.error} title={m.openFailed()} />{/if}
     <p><a href={resolve("/(app)/w/[ws]/alerts/[alert]", { ws, alert: id })}>{m.alertPage()}</a></p>
   {:else if gone}

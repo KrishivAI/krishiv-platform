@@ -25,6 +25,8 @@
   "since": "Since",
   "tellWhen": "Tell me when",
   "checks": "Checks",
+  "tells": "Tells",
+  "tellsNobody": "Nobody yet, alerts cannot send messages",
   "change": "Change",
   "seeRows": "See the rows",
   "alertPage": "All checks of this alert",
@@ -45,5 +47,8 @@
   "mustPick": "Choose the access to give in the “…” menu.",
   "answerFailed": "The answer was not sent",
   "gone": "It is not here any more",
-  "goneBody": "It was removed, or you may not see it now."
+  "goneBody": "It was removed, or you may not see it now.",
+  "reported": "Reported by the compute",
+  "gotTo": "Was given",
+  "answeredBefore": "Somebody else has answered it."
 }

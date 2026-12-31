@@ -20,11 +20,21 @@
 .ac-sql {
   max-height: 320px;
   margin: 0 0 var(--space-2);
-  padding: var(--space-3);
   overflow: auto;
-  border-radius: 8px;
-  background: var(--surface-2);
   font: var(--t-data);
+  line-height: 22px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.ac-word {
+  color: var(--syn-kw);
+}
+.ac-text {
+  color: var(--syn-str);
+}
+.ac-number {
+  color: var(--syn-num);
+}
+.ac-comment {
+  color: var(--syn-com);
 }

@@ -50,14 +50,27 @@ test("the person's own files come last as My files, once, and another person's v
     /landing\s*In main\.raw/,
     /invoices\s*In main\.sales/,
     /^\s*files\s*In users\.ben\s*$/,
-    /^\s*My files\s*Only you can see them\s*$/,
+    /^\s*My files\s*Your own volume\s*$/,
   ]);
   await places(page).getByRole("link", { name: "My files" }).click();
   await expect(page).toHaveURL(/\/w\/acme\/files\/users\/asha\/files$/);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("My files");
-  await expect(page.getByText("Only you can see these files")).toBeVisible();
+  // An owner of what is above the volume can read it too, and the list of grants does not name them.
+  await expect(page.getByRole("main").getByText("Your own volume", { exact: true })).toBeVisible();
+  await expect(page.getByText(/only you/i)).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "No files here" })).toBeVisible();
   await expect(tree(page).getByRole("link", { name: "My files" })).toHaveAttribute("aria-current", "page");
+});
+
+test("the short address of the person's own files opens them, and leads on to the Catalog", async ({ page }) => {
+  await open(page, "/w/acme/files/me/files", MY_FILES_PAGE);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("My files");
+  await expect(page.getByRole("heading", { name: "No files here" })).toBeVisible();
+  await page.getByRole("button", { name: "More actions: My files" }).click();
+  await expect(page.getByRole("menuitem", { name: "Open in Catalog" })).toHaveAttribute(
+    "href",
+    "/w/acme/catalog/users/asha/files",
+  );
 });
 
 test("My files is there with no other volume, and while the others fail", async ({ page }) => {

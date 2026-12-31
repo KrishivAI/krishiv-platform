@@ -52,6 +52,15 @@ const query = (more: Partial<QuerySummary>): QuerySummary => ({
 });
 
 describe("queryRow", () => {
+  it("shows the start of a long query, up to a whole word", () => {
+    const text = "SELECT region, percentile(temp_c, 0.95) FROM main.ops.device_stats GROUP BY region";
+    expect(queryRow(query({ text }), "en").name).toBe("SELECT region, percentile(temp_c, 0.95) FROM…");
+    // Nothing to end at: the text is cut inside the word. What a person searches is still the whole text.
+    const word = `SELECT ${"x".repeat(80)}`;
+    expect(queryRow(query({ text: word }), "en").name).toBe(`SELECT ${"x".repeat(52)}…`);
+    expect(queryRow(query({ text: word }), "en").words).toContain(word);
+  });
+
   it("says who and how long, and never the rows it read as if they were its result", () => {
     expect(queryRow(query({ mine: true }), "en")).toMatchObject({ name: "SELECT 1", line: "You, took 0.8 seconds" });
     expect(queryRow(query({ wall_ms: null }), "en").line).toBe("Jonas Berg");
@@ -63,6 +72,17 @@ describe("queryRow", () => {
     const agent = { ...running, source: "agent" as const, source_name: "report-agent", mine: true };
     expect(queryRow(agent, "en").line).toBe("report-agent, AI agent");
     expect(queryRow({ ...running, state: "queued", started_at: null }, "en").line).toBe("Jonas Berg, waits to start");
+  });
+
+  it("says when the compute itself reported it, as nobody else has seen it", () => {
+    expect(queryRow(query({ mine: true, reported: true }), "en").line).toBe(
+      "You, took 0.8 seconds, reported by the compute",
+    );
+  });
+
+  it("two queries with the engine's same id are two rows", () => {
+    const ids = [query({ key: "a/s/q1" }), query({ key: "b/s/q1" })].map((x) => queryRow(x, "en").id);
+    expect(ids).toEqual(["a/s/q1", "b/s/q1"]);
   });
 
   it("is a problem only when it failed", () => {
@@ -197,7 +217,7 @@ const proposal: Proposal = {
   id: "prp_1",
   kind: "api",
   proposer: { kind: "agent", id: "agt_1", name: "report-agent" },
-  target: "dropTable",
+  target: "drop_table",
   summary: "Tidy\u202e up",
   object_type: "table",
   object_id: "tbl_1",
@@ -208,14 +228,15 @@ const proposal: Proposal = {
 };
 
 describe("proposalRow", () => {
-  it("names the operation the platform read, not the agent's words", () => {
+  it("quotes the agent's words, and names the operation the platform read", () => {
     const row = proposalRow(proposal, NOW);
     expect(row).toMatchObject({
-      name: "report-agent asks to make a change",
-      line: "Waits for you, dropTable",
+      // A sign that would turn the text around is shown, not obeyed.
+      name: "report-agent asks: “Tidy\\u202e up”",
+      line: "Waits for you, drop table",
       waits: true,
     });
-    expect(`${row.name}${row.line}`).not.toContain("Tidy");
+    expect(proposalRow({ ...proposal, summary: " " }, NOW).name).toBe("report-agent asks to make a change");
   });
 
   it("waits for nobody once its time is over", () => {

@@ -12,11 +12,10 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
 
-  let { ws, name, job, tab, now }: { ws: string; name: string; job: Job; tab: "tasks" | "settings"; now: number } =
-    $props();
+  let { ws, job, tab, now }: { ws: string; job: Job; tab: "tasks" | "settings"; now: number } = $props();
 
   const loc = $derived(locale());
-  const versions = createInfiniteQuery(() => jobVersionsQuery(ws, name, tab === "settings"));
+  const versions = createInfiniteQuery(() => jobVersionsQuery(ws, job.id, tab === "settings"));
   const time = (iso: string | null | undefined) => (iso ? nameText(iso, now, loc) : m.noValue());
 
   let copied = $state(false);

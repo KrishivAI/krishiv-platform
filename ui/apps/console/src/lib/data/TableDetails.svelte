@@ -16,6 +16,7 @@
   import { statsQuery } from "#lib/catalog/tablestats.ts";
   import RowDetails from "#lib/frame/RowDetails.svelte";
   import { menuLabel } from "#lib/frame/labels.ts";
+  import { capital } from "#lib/format.ts";
   import * as m from "#lib/i18n/gen/data-table.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { nodeKey, usedByQuery } from "#lib/lineage/lineage.ts";
@@ -57,7 +58,7 @@
     if (o.kind !== "table") rows.push([m.factKind(), kindWord(o.kind)]);
     if (o.comment) rows.push([m.factAbout(), o.comment]);
     if (now.rows !== undefined) rows.push([m.factRows(), amountText(now.rows, locale())]);
-    if (when) rows.push([m.factUpdated(), when.charAt(0).toLocaleUpperCase(locale()) + when.slice(1)]);
+    if (when) rows.push([m.factUpdated(), capital(when, locale())]);
     if (uses.length > 0) rows.push([m.factUsedBy(), namesText(uses)]);
     if (grants.data) rows.push([m.factCanRead(), namesText(readers(grants.data))]);
     return rows;

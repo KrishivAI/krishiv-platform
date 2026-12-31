@@ -119,7 +119,7 @@
     return undefined;
   };
   const target = (r: Row): Opened | undefined =>
-    r.kind === "query" || r.kind === "alert" || r.kind === "request" ? { kind: r.kind, id: r.read ?? r.id } : undefined;
+    r.kind === "query" || r.kind === "alert" || r.kind === "request" ? { kind: r.kind, id: r.id } : undefined;
 </script>
 
 {#if kinds.length === 0 && !reads.pending && !reads.blocked}

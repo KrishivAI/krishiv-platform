@@ -2044,7 +2044,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** One query by the engine's id: the running or queued one, else the newest that ended. */
+    /** One query by the engine's id: the running or queued one, else the newest that ended. `compute` and `session` narrow it to one query key (an engine query id is unique only within its session). */
     get: operations["get_query"];
     put?: never;
     post?: never;
@@ -18281,7 +18281,12 @@ export interface operations {
   };
   get_query: {
     parameters: {
-      query?: never;
+      query?: {
+        /** @description The compute's id (the record's `compute_id`, or the `cmp_` id of the computes list): only a query on that compute. */
+        compute?: string;
+        /** @description The session's id (the record's `session_id`): only a query of that session. With `compute`, the query key names exactly one query. */
+        session?: string;
+      };
       header?: never;
       path: {
         /** @description The workspace's id or its name. */

@@ -146,11 +146,11 @@ test("Open in SQL opens a query's text in the editor, and never runs the masked 
   expect(
     stubs.sent.some((s) => s.method === "POST" && s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements"),
   ).toBe(false);
-  // The server reads a record by the engine's id alone.
+  // The engine's id is unique within a session only, so the compute and the session go with it.
   const read = stubs.sent.find(
     (s) => s.method === "GET" && s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_cx1",
   );
-  expect(new URL(read?.request.url() ?? "http://x").search).toBe("");
+  expect(new URL(read?.request.url() ?? "http://x").search).toBe("?compute=cmp-1&session=s-1");
 });
 
 test("Open in SQL on a server without files opens the text in a new tab of the editor, and shows no error", async ({

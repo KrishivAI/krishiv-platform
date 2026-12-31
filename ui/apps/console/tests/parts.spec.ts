@@ -125,7 +125,7 @@ test("a form's buttons stay in the window, and the page fits every screen", asyn
   expect((await bar.boundingBox())?.height).toBeGreaterThan(100);
   const covered = await page.locator(".k-formpage-cols").evaluate((cols) => {
     const buttons = document.querySelector(".k-formpage-actions");
-    const fields = [...cols.querySelectorAll<HTMLElement>("input, select, textarea, summary")];
+    const fields = [...cols.querySelectorAll<HTMLElement>("input:enabled, select:enabled, textarea, summary")];
     const under = fields.filter((field) => {
       window.scrollTo({ top: 0, behavior: "instant" });
       field.focus();

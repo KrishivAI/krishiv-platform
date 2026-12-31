@@ -8,7 +8,7 @@
   import { ApiError } from "#lib/api/client.ts";
   import * as m from "#lib/i18n/gen/sql-save.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
-  import { jobQuery } from "#lib/jobs/queries.ts";
+  import { jobQuery } from "#lib/jobs/one.ts";
   import { repeatText } from "#lib/jobs/schedule-text.ts";
   import type { Made } from "./scheduled.ts";
 

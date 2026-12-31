@@ -4,6 +4,7 @@
 import type { components } from "#lib/api/schema.gen.ts";
 import { rowCount, type StatsItem } from "#lib/catalog/tablestats.ts";
 import * as m from "#lib/i18n/gen/data-table.ts";
+import { timeZone } from "#lib/i18n/runtime.svelte.ts";
 import { atText, daysFrom } from "#lib/jobs/when.ts";
 
 /** The kinds that are read as a table is. */
@@ -32,8 +33,10 @@ export function updatedText(iso: string, now: number, locale?: string): string {
   const t = Date.parse(iso);
   if (!Number.isFinite(t)) return "";
   if (Math.abs(daysFrom(now, t)) < 2) return atText(iso, now, locale);
-  const year = new Date(t).getFullYear() === new Date(now).getFullYear() ? undefined : ("numeric" as const);
-  return new Intl.DateTimeFormat(locale, { day: "numeric", month: "long", ...(year ? { year } : {}) }).format(t);
+  const zone = { timeZone: timeZone() };
+  const yearOf = (at: number) => new Intl.DateTimeFormat("en", { ...zone, year: "numeric" }).format(at);
+  const year = yearOf(t) === yearOf(now) ? {} : { year: "numeric" as const };
+  return new Intl.DateTimeFormat(locale, { ...zone, day: "numeric", month: "long", ...year }).format(t);
 }
 
 const DATA = new Set(["append", "overwrite", "delete"]);
@@ -69,14 +72,37 @@ export function namesText(names: readonly string[], most = 5): string {
   return more > 0 ? m.others({ names: each.slice(0, most).join(", "), count: more }) : each.join(", ");
 }
 
+const idOf = (p: { kind: string; id: string }): string => `${p.kind}/${p.id}`;
+
 /** The verbs that let somebody read what is in a table. */
 const READS: ReadonlySet<string> = new Set(["READ", "MANAGE"]);
 
-/** The owner, then everybody a grant lets read. */
-export function readers(of: Pick<components["schemas"]["ObjectGrants"], "items" | "owner">): string[] {
+/** The owner, then everybody a grant lets read. One who may not use the schema or catalog above cannot use the grant. */
+export function readers(of: Pick<components["schemas"]["ObjectGrants"], "items" | "owner" | "warnings">): string[] {
+  const shut = new Set(of.warnings.filter((w) => w.code === "parent_not_visible").map((w) => idOf(w.grantee)));
   const who = [
     ...(of.owner ? [of.owner] : []),
-    ...of.items.filter((g) => READS.has(g.verb.toUpperCase())).map((g) => g.grantee),
+    ...of.items.filter((g) => READS.has(g.verb.toUpperCase()) && !shut.has(idOf(g.grantee))).map((g) => g.grantee),
   ];
   return [...new Set(who.map((p) => p.name || p.id))];
 }
+
+/** The catalogs that every workspace has beside its own one. */
+export const BUILT_IN: ReadonlySet<string> = new Set(["users", "admin", "system"]);
+/** The schema that a new workspace starts with. */
+export const SHARED = "shared";
+/** The volume that every person's own schema starts with. */
+const OWN_FILES = "files";
+/** How many volumes, functions and the like somebody made in a schema: nothing that is there from the start. */
+export function othersIn(
+  schema: { name: string; personal_of?: string | null },
+  items: readonly { kind: string; name: string }[],
+): number {
+  if (schema.name.startsWith("__")) return 0;
+  const given = (o: { kind: string; name: string }) =>
+    !!schema.personal_of && o.kind === "volume" && o.name.toLowerCase() === OWN_FILES;
+  return items.filter((o) => !READ_AS_TABLE.has(o.kind) && !given(o)).length;
+}
+/** Whether somebody made this schema: not a person's own, not the one a workspace starts with, not a hidden one. */
+export const madeBySomebody = (s: { name: string; personal_of?: string | null }): boolean =>
+  !s.personal_of && s.name !== SHARED && !s.name.startsWith("__");

@@ -1,6 +1,6 @@
 {
   "title": "Alerts",
-  "notNotified": "Alerts do not send messages yet. Open one to see its state.",
+  "notNotified": "Alerts do not send messages yet.",
   "newAlert": "New alert",
   "noRightCreate": "You cannot create alerts in this workspace.",
   "you": "You",

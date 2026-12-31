@@ -22,8 +22,6 @@ export type Kind = (typeof KINDS)[number];
 export type Row = {
   kind: Kind;
   id: string;
-  /** What one read of a query is asked with: `id` is the key of its row. */
-  read?: string;
   /** A run's job, whose page the run is under. */
   job?: string;
   /** It goes on now; `at` is then when it began. */
@@ -81,24 +79,37 @@ function queryLine(q: QuerySummary, who: string, locale?: string): string {
   }
 }
 
+/** The longest query text a row shows: two or three lines on a phone. The whole text is one press away. */
+const MOST = 60;
+
+/** The start of a long text, up to a space where one is near, and "…". */
+function startOf(text: string): string {
+  const letters = Array.from(text);
+  if (letters.length <= MOST) return text;
+  const start = letters.slice(0, MOST - 1).join("");
+  const space = start.lastIndexOf(" ");
+  return `${(space > start.length / 2 ? start.slice(0, space) : start).trimEnd()}…`;
+}
+
 export function queryName(q: Pick<QuerySummary, "text" | "text_hidden">): string {
   // A text that begins with a comment is named by it.
-  return q.text_hidden ? m.textHidden() : listText(q.text).replace(/^--\s*/, "") || m.noText();
+  return q.text_hidden ? m.textHidden() : startOf(listText(q.text).replace(/^--\s*/, "")) || m.noText();
 }
 
 export function queryRow(q: QuerySummary, locale?: string): Row {
+  const line = queryLine(q, queryWho(q), locale);
   const now = q.state === "queued" || q.state === "running";
   const bad = q.state === "failed";
   return {
     kind: "query",
     id: q.key,
-    read: q.id,
     now,
     at: time(now ? (q.started_at ?? q.submitted_at) : (q.ended_at ?? q.started_at ?? q.submitted_at)),
     icon: bad ? "err" : "code",
     ...(bad ? { tone: "err" as const } : {}),
     name: queryName(q),
-    line: queryLine(q, queryWho(q), locale),
+    // Nothing of such a record is checked by the platform, who ran it included.
+    line: q.reported ? m.reported({ line }) : line,
     bad,
     words: `${q.text} ${q.person} ${q.source_name ?? ""} ${q.compute} ${q.query_tag ?? ""}`,
   };
@@ -247,6 +258,10 @@ export function requestRow(r: AccessRequest, me: string | undefined): Row {
 export function proposalRow(p: Proposal, now: number): Row {
   const state = stateAt(p, now);
   const waits = state === "open";
+  const who = whoText(p.proposer);
+  // The summary is the agent's own claim, so it stands in quotes, and what would really run stands under it.
+  const summary = plainText(p.summary).trim();
+  const what = plainText(p.target).replaceAll("_", " ");
   return {
     kind: "proposal",
     id: p.id,
@@ -254,10 +269,10 @@ export function proposalRow(p: Proposal, now: number): Row {
     at: time(p.created_at),
     icon: state === "failed" ? "err" : "users",
     ...(state === "failed" ? { tone: "err" as const } : {}),
-    name: m.agentAsks({ who: whoText(p.proposer) }),
-    line: m.proposal({ target: plainText(p.target), state: waits ? m.waitsForYou() : proposalState(state).word }),
+    name: summary ? m.agentAsksTo({ who, summary }) : m.agentAsks({ who }),
+    line: m.proposal({ state: waits ? m.waitsForYou() : proposalState(state).word, what }),
     bad: state === "failed",
-    words: plainText(p.summary),
+    words: plainText(p.target),
   };
 }
 

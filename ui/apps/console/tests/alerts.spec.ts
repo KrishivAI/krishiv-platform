@@ -84,7 +84,7 @@ test("a person who may not create alerts is offered none, and the form's page sa
 
 test("every alert page says that alerts send no messages yet", async ({ page }) => {
   await open(page, "/w/acme/alerts");
-  const said = page.getByText("Alerts do not send messages yet. Open one to see its state.");
+  const said = page.getByText("Alerts do not send messages yet.");
   for (const path of ["/w/acme/alerts", "/w/acme/alerts/new", LATE_PAGE, `${LATE_PAGE}/edit`]) {
     await page.goto(path);
     await expect(said, path).toBeVisible();

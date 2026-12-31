@@ -14,6 +14,8 @@ export const jobKeys = {
   // The coming fires of the jobs' schedules (`GET …/jobs/fires`), all or one job's; under the list's key, so whatever
   // refreshes the list after a job is created, saved, paused or resumed refreshes them too.
   jobFires: (ws: string, job?: string) => ["w", ws, "run", "job", "list", "fires", job ?? ""] as const,
+  // Every job read on its own, each by the id or the name its address holds.
+  eachJob: (ws: string) => ["w", ws, "run", "job", "one"] as const,
   job: (ws: string, job: string) => ["w", ws, "run", "job", "one", job] as const,
   jobVersions: (ws: string, job: string) => ["w", ws, "run", "job", "versions", job] as const,
   // One version by its number (it never changes): what a repair would run again, and what two compared runs ran.

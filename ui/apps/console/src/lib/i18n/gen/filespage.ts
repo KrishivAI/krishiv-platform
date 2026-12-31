@@ -7,10 +7,8 @@ import { msg, plural, register } from "../runtime.svelte";
 register("filespage", { "en-XA": () => import("./filespage.en-XA.json") });
 
 export const filesMine = (): string => msg("filespage", "filesMine", "My files");
-export const filesMineLine = (): string => msg("filespage", "filesMineLine", "Only you can see them");
-export const filesMineLead = (): string => msg("filespage", "filesMineLead", "Only you can see these files");
+export const filesMineLine = (): string => msg("filespage", "filesMineLine", "Your own volume");
 export const filesIn = (values: { schema: string | number }): string => msg("filespage", "filesIn", "In {schema}", values);
-export const filesInOnlyYou = (values: { schema: string | number }): string => msg("filespage", "filesInOnlyYou", "In {schema}, only you can read it", values);
 export const filesVolumes = (): string => msg("filespage", "filesVolumes", "Volumes");
 export const filesNoVolumes = (): string => msg("filespage", "filesNoVolumes", "No volumes yet");
 export const filesNoVolumesBody = (): string => msg("filespage", "filesNoVolumesBody", "A volume holds files next to your tables. The volumes you may read show here.");

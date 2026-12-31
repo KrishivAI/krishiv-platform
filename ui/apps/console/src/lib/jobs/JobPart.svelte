@@ -20,6 +20,8 @@
   import { limitOptions, triesFrom, triesOf, triesOptions } from "#lib/jobs/fails.ts";
   import { ownZone, zoneChoices } from "#lib/zones.ts";
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
+  // Apart, so that the page does not wait for texts that only this part shows.
+  import * as ep from "#lib/i18n/gen/jobs-edit-part.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import Choice from "./Choice.svelte";
   import ComputeSelect from "./ComputeSelect.svelte";
@@ -27,6 +29,7 @@
   import MoreOptions from "./MoreOptions.svelte";
   import type { Ask, Part } from "./part.ts";
   import ScheduleFields from "./ScheduleFields.svelte";
+  import { startsText } from "./settings.ts";
 
   let {
     values = $bindable(),
@@ -56,9 +59,9 @@
   const id = $props.id();
   /** The one text field of each step type that is not SQL: its name, label and help. */
   const ONE_FIELD = {
-    python: ["file", em.formFile, em.formFileHelp],
-    condition: ["expression", em.formExpression, em.formExpressionHelp],
-    run_job: ["job", em.formRunJob, em.formRunJobHelp],
+    python: ["file", em.formFile, ep.formFileHelp],
+    condition: ["expression", em.formExpression, ep.formExpressionHelp],
+    run_job: ["job", em.formRunJob, ep.formRunJobHelp],
   } as const;
 
   const task = $derived(part === "settings" ? undefined : values.tasks[part]);
@@ -77,12 +80,19 @@
         (k === "ingest" && t.saved?.ingest),
     );
 
+  /** These run nothing themselves, and the server refuses tries and a time limit on them. */
+  const runsNothing = (kind: string) => kind === "condition" || kind === "for_each";
+  /** What was typed for another type would be sent from fields that no longer show. */
+  function kindChosen(t: TaskValues, kind: string) {
+    if (runsNothing(kind)) Object.assign(t, { retries: "0", backoff: "", timeoutMin: "" });
+  }
+
   const browserZones = Intl.supportedValuesOf("timeZone");
   // The saved schedules' zones stay choosable even when this browser does not list them.
   const zones = $derived(
     zoneChoices(
       browserZones,
-      values.triggers.map((t) => t.timeZone),
+      values.triggers.flatMap((t) => (t.saved ? [] : [t.timeZone])),
     ),
   );
   const here = $derived(ownZone());
@@ -99,7 +109,7 @@
     queue: em.formOverlapQueue,
     replace: em.formOverlapReplace,
   };
-  const overlapLabel = (i: number) => (values.triggers.length > 1 ? em.formOverlapOf({ n: i + 1 }) : em.formOverlap());
+  const overlapLabel = (i: number) => (values.triggers.length > 1 ? ep.formOverlapOf({ n: i + 1 }) : em.formOverlap());
   const jobSet = $derived([
     ...values.triggers.flatMap((t, i) =>
       t.overlap === "skip" ? [] : [em.formSet({ label: overlapLabel(i), value: OVERLAP_LABELS[t.overlap]() })],
@@ -188,6 +198,7 @@
             id="{id}-kind"
             class="k-select"
             bind:value={task.kind}
+            onchange={(e) => kindChosen(task, e.currentTarget.value)}
             aria-invalid={invalid(`${at}/kind`)}
             aria-describedby={described("kind", `${at}/kind`)}
           >
@@ -212,7 +223,7 @@
                 aria-describedby={described("st", sp)}></textarea>
               {#if task.statements.length > 1}
                 <button type="button" class="k-btn k-btn--ghost k-btn--sm" onclick={() => task.statements.splice(s, 1)}>
-                  {em.formRemoveStatement({ n: s + 1 })}
+                  {ep.formRemoveStatement({ n: s + 1 })}
                 </button>
               {/if}
             </div>
@@ -223,9 +234,9 @@
           </button>
         </div>
       {:else if task.kind === "ingest"}
-        <p class="help">{em.formIngestKept()}</p>
+        <p class="help">{ep.formIngestKept()}</p>
       {:else if task.kind === "for_each"}
-        <p class="help">{em.formForEachHelp()}</p>
+        <p class="help">{ep.formForEachHelp()}</p>
       {:else}
         {@const [f, label, help] = ONE_FIELD[task.kind]}
         {@const fp = `${at}/${f}`}
@@ -265,27 +276,29 @@
           {/if}
         </fieldset>
       {/if}
-      <Choice
-        id="{id}-fails"
-        label={em.formFails()}
-        value={triesOf(task)}
-        options={triesOptions()}
-        problem={!!(invalid(`${at}/retries`) || invalid(`${at}/retry_backoff_seconds`))}
-        onchoose={(v) => Object.assign(task, triesFrom(v))}
-      >
-        {@render number(task, at, "retries", "retries", em.formRetries())}
-        {@render number(task, at, "backoff", "retry_backoff_seconds", em.formBackoff())}
-      </Choice>
-      <Choice
-        id="{id}-limit"
-        label={em.formStopAfter()}
-        value={task.timeoutMin.trim()}
-        options={limitOptions(locale(), task.kind)}
-        problem={!!invalid(`${at}/timeout_seconds`)}
-        onchoose={(v) => (task.timeoutMin = v)}
-      >
-        {@render number(task, at, "timeoutMin", "timeout_seconds", em.formTimeLimit())}
-      </Choice>
+      {#if !runsNothing(task.kind)}
+        <Choice
+          id="{id}-fails"
+          label={em.formFails()}
+          value={triesOf(task)}
+          options={triesOptions()}
+          problem={!!(invalid(`${at}/retries`) || invalid(`${at}/retry_backoff_seconds`))}
+          onchoose={(v) => Object.assign(task, triesFrom(v))}
+        >
+          {@render number(task, at, "retries", "retries", em.formRetries())}
+          {@render number(task, at, "backoff", "retry_backoff_seconds", em.formBackoff())}
+        </Choice>
+        <Choice
+          id="{id}-limit"
+          label={em.formStopAfter()}
+          value={task.timeoutMin.trim()}
+          options={limitOptions(locale(), task.kind)}
+          problem={!!invalid(`${at}/timeout_seconds`)}
+          onchoose={(v) => (task.timeoutMin = v)}
+        >
+          {@render number(task, at, "timeoutMin", "timeout_seconds", em.formTimeLimit())}
+        </Choice>
+      {/if}
       <button type="button" class="k-btn k-btn--ghost jb-remove" onclick={onremove}>{em.formRemoveTask()}</button>
     {:else}
       <div class="k-field" class:k-field--error={invalid("/name")}>
@@ -310,16 +323,21 @@
         {@const several = values.triggers.length > 1}
         <fieldset class="jb-form-task stack" aria-label={em.formSchedule({ n: i + 1 })}>
           {#if several}<h3>{em.formSchedule({ n: i + 1 })}</h3>{/if}
-          <ScheduleFields
-            {ws}
-            id="{id}-g{i}"
-            {trigger}
-            {zones}
-            overlaps={false}
-            problem={problems[`${at}/expression`]}
-            zoneProblem={problems[`${at}/time_zone`]}
-            onchange={(change) => Object.assign(trigger, change)}
-          />
+          {#if trigger.saved}
+            <p>{startsText([trigger.saved], locale()).join("")}</p>
+            <p class="help">{ep.formTriggerKept()}</p>
+          {:else}
+            <ScheduleFields
+              {ws}
+              id="{id}-g{i}"
+              {trigger}
+              {zones}
+              overlaps={false}
+              problem={problems[`${at}/expression`]}
+              zoneProblem={problems[`${at}/time_zone`]}
+              onchange={(change) => Object.assign(trigger, change)}
+            />
+          {/if}
           <button
             type="button"
             class="k-btn k-btn--ghost k-btn--sm jb-add"
@@ -329,7 +347,7 @@
           </button>
         </fieldset>
       {:else}
-        <p class="help">{em.formManualOnly()}</p>
+        <p class="help">{ep.formManualOnly()}</p>
       {/each}
       <button type="button" class="k-btn k-btn--sm jb-add" onclick={() => values.triggers.push(emptyTrigger(here))}>
         {em.formAddSchedule()}
@@ -349,12 +367,14 @@
           problemsUnder(problems, "/definition/parameters").length > 0}
       >
         {#each values.triggers as trigger, i (trigger)}
-          <div class="k-field">
-            <label for="{id}-overlap{i}">{overlapLabel(i)}</label>
-            <select id="{id}-overlap{i}" class="k-select" bind:value={trigger.overlap}>
-              {#each OVERLAPS as o (o)}<option value={o}>{OVERLAP_LABELS[o]()}</option>{/each}
-            </select>
-          </div>
+          {#if !trigger.saved}
+            <div class="k-field">
+              <label for="{id}-overlap{i}">{overlapLabel(i)}</label>
+              <select id="{id}-overlap{i}" class="k-select" bind:value={trigger.overlap}>
+                {#each OVERLAPS as o (o)}<option value={o}>{OVERLAP_LABELS[o]()}</option>{/each}
+              </select>
+            </div>
+          {/if}
         {/each}
         <div class="k-field" class:k-field--error={invalid("/definition/timeout_seconds")}>
           <label for="{id}-timeout">{em.formJobTimeLimit()}</label>
@@ -377,7 +397,7 @@
             {@const p = `/definition/parameters/${i}`}
             <div class="jb-param" class:k-field--error={invalid(p)}>
               <div class="k-field">
-                <label for="{id}-p{i}-name">{em.formParameterName({ n: i + 1 })}</label>
+                <label for="{id}-p{i}-name">{ep.formParameterName({ n: i + 1 })}</label>
                 <input
                   id="{id}-p{i}-name"
                   class="k-input mono"
@@ -389,7 +409,7 @@
                 />
               </div>
               <div class="k-field">
-                <label for="{id}-p{i}-value">{em.formParameterValue({ n: i + 1 })}</label>
+                <label for="{id}-p{i}-value">{ep.formParameterValue({ n: i + 1 })}</label>
                 <input id="{id}-p{i}-value" class="k-input mono" bind:value={param.value} autocomplete="off" />
               </div>
               <button
@@ -397,7 +417,7 @@
                 class="k-btn k-btn--ghost k-btn--sm jb-add"
                 onclick={() => values.parameters.splice(i, 1)}
               >
-                {em.formRemoveParameter({ n: i + 1 })}
+                {ep.formRemoveParameter({ n: i + 1 })}
               </button>
               {#if invalid(p)}<p class="k-field-msg" id="{id}-p{i}-e">{problems[p]}</p>{/if}
             </div>

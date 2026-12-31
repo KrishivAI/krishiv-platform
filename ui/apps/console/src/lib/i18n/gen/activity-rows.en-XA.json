@@ -50,12 +50,14 @@
   "declinedBy": "[Déçlîñéd bý {who} ·····]",
   "withdrawn": "[Wîthdráwñ ··]",
   "agentAsks": "[{who} áškš tö máké á çháñgé ·········]",
-  "proposal": "[{state}, {target} ·····]",
+  "agentAsksTo": "[{who} áškš: “{summary}” ········]",
+  "proposal": "[{state}, {what} ····]",
   "alertLimit": "[Ålért, îtš lîmît îš páššéd ·········]",
   "whatRows": "[thé qüérý föüñd röwš ······]",
   "whatFirst": "[{column} {test} ····]",
   "whatMin": "[thé löwéšt {column} {test} ·········]",
   "whatMax": "[thé hîghéšt {column} {test} ·········]",
   "whatSum": "[thé šüm öf {column} {test} ·········]",
-  "whatAvg": "[thé ávérágé {column} {test} ·········]"
+  "whatAvg": "[thé ávérágé {column} {test} ·········]",
+  "reported": "[{line}, répörtéd bý thé çömpüté ···········]"
 }

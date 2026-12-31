@@ -3,8 +3,8 @@
 // Activity: one page with the tabs All, Queries, Runs, Alerts and Requests. Which tabs a person gets, that each has its
 // own address, what All puts together, the search and its rows, and the runs of every job.
 import { expect, test, type Page } from "@playwright/test";
-import { alertPages } from "./alerts-stubs";
-import { CAPABILITIES, fullRun, JOB_RUNS, MONITORING_OVERRIDES, NOW, stubApi, type Overrides } from "./stubs";
+import { alertPages, QUERY } from "./alerts-stubs";
+import { CAPABILITIES, fullRun, JOB_RUNS, MONITORING_OVERRIDES, NOW, queryRow, stubApi, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 const WS = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
@@ -115,6 +115,126 @@ test("a row opens beside the list, by the keyboard too, and Close gives the focu
   await expect(side).toHaveCount(0);
   await expect(page).toHaveURL("/w/acme/queries");
   await expect(name).toBeFocused();
+});
+
+test("two queries with the engine's same id open each its own", async ({ page }) => {
+  await wide(page);
+  const twin = (compute_id: string, statement_text: string) =>
+    queryRow({
+      query_id: "q_1",
+      state: "finished",
+      compute_id,
+      statement_text,
+      submitted_at: "2026-11-28T17:30:00Z",
+      ended_at: "2026-11-28T17:30:01Z",
+    });
+  const [first, second] = [twin("cmp-1", "SELECT 'first'"), twin("cmp-2", "SELECT 'second'")];
+  await open(page, "/w/acme/queries", { [`GET ${WS}/queries`]: { json: { items: [first, second] } } });
+  // As the server does: the compute and the session name one of them, the id alone the first.
+  const asked: string[] = [];
+  await page.route(
+    (url) => url.pathname === `${WS}/queries/q_1`,
+    (route) => {
+      const search = new URL(route.request().url()).searchParams;
+      asked.push(`${search.get("compute")} ${search.get("session")}`);
+      return route.fulfill({ json: search.get("compute") === second.compute_id ? second : first });
+    },
+  );
+  const side = page.getByRole("complementary", { name: "Query" });
+  await row(page, "'second'").getByRole("button").click();
+  await expect(side).toContainText("SELECT 'second'");
+  await row(page, "'first'").getByRole("button").click();
+  await expect(side).toContainText("SELECT 'first'");
+  // The address leads to the same query again.
+  await page.reload();
+  await expect(side).toContainText("SELECT 'first'");
+  // So does its own page, for the one the id alone does not find.
+  await row(page, "'second'").getByRole("button").click();
+  await expect(side).toContainText("SELECT 'second'");
+  await side.getByRole("link", { name: "All details" }).click();
+  await expect(page).toHaveURL(/\/queries\/q_1\?compute=cmp-2&session=/);
+  await expect(page.getByRole("main")).toContainText("SELECT 'second'");
+  await expect(page.getByRole("main")).not.toContainText("SELECT 'first'");
+  expect(new Set(asked)).toEqual(new Set([`cmp-1 ${first.session_id}`, `cmp-2 ${second.session_id}`]));
+});
+
+test("a query that may no longer be read shows no text, though the list beside still has it", async ({ page }) => {
+  await wide(page);
+  const lost = queryRow({ query_id: "q_1", state: "finished", statement_text: "SELECT 'secret'" });
+  await open(page, "/w/acme/queries", {
+    [`GET ${WS}/queries`]: { json: { items: [lost] } },
+    [`GET ${WS}/queries/q_1`]: { status: 404, json: { error: { code: "not_found", message: "No such query." } } },
+  });
+  await row(page, "'secret'").getByRole("button").click();
+  const side = page.getByRole("complementary", { name: "Query" });
+  await expect(side).toBeVisible();
+  await expect(side.getByRole("link", { name: "All details" })).toHaveCount(0);
+  await expect(side).not.toContainText("secret");
+});
+
+test("a statement that is not the SQL page's own has no Stop, which the server would refuse", async ({ page }) => {
+  await wide(page);
+  const at = { submitted_at: "2026-11-28T17:40:40Z", state: "running" as const, source: "other" };
+  const load = queryRow({ ...at, query_id: "q_l", statement_text: "COPY INTO t", statement_id: "stmt_l" });
+  await open(page, "/w/acme/queries", {
+    [`GET ${WS}/queries`]: { json: { items: [load] } },
+    [`GET ${WS}/queries/q_l`]: { json: load },
+  });
+  await row(page, "COPY INTO t").getByRole("button").click();
+  const side = page.getByRole("complementary", { name: "Query" });
+  await expect(side.getByRole("link", { name: "All details" })).toBeVisible();
+  await expect(side.getByRole("button", { name: "Stop" })).toHaveCount(0);
+});
+
+test("an alert whose query changed since offers no rows: the name may be another query's now", async ({ page }) => {
+  await wide(page);
+  await open(page, "/w/acme/alerts", { ...alertPages({ query_changed: true }), ...may("alerts", "sql") });
+  await row(page, "Late orders").getByRole("button").click();
+  const side = page.getByRole("complementary", { name: "Alert" });
+  await expect(side).toContainText("Tell me when");
+  await expect(side.getByRole("button", { name: "See the rows" })).toHaveCount(0);
+});
+
+test("only a statement of the person's own can be stopped, and what a compute reported says so", async ({ page }) => {
+  await wide(page);
+  const at = { submitted_at: "2026-11-28T17:40:40Z", state: "running" as const };
+  const mine = queryRow({ ...at, query_id: "q_a", statement_text: "SELECT 'mine'", statement_id: "stmt_a" });
+  const other = queryRow({
+    ...at,
+    query_id: "q_b",
+    statement_text: "SELECT 'other'",
+    statement_id: "stmt_b",
+    principal_id: "usr_priya",
+    principal_name: "Priya Shah",
+    reported_by: "compute",
+  });
+  await open(page, "/w/acme/queries", {
+    [`GET ${WS}/queries`]: { json: { items: [mine, other] } },
+    [`GET ${WS}/queries/q_a`]: { json: mine },
+    [`GET ${WS}/queries/q_b`]: { json: other },
+  });
+  const side = page.getByRole("complementary", { name: "Query" });
+  await expect(row(page, "'other'")).toContainText("reported by the compute");
+  await expect(row(page, "'mine'")).not.toContainText("reported by the compute");
+  await row(page, "'other'").getByRole("button").click();
+  await expect(side).toContainText("SELECT 'other'");
+  await expect(side).toContainText("Reported by the compute");
+  await expect(side.getByRole("button", { name: "Stop" })).toHaveCount(0);
+  await row(page, "'mine'").getByRole("button").click();
+  await expect(side).toContainText("SELECT 'mine'");
+  await expect(side.getByRole("button", { name: "Stop" })).toBeVisible();
+});
+
+test("See the rows opens the text the alert runs, which is a version of a saved query named by it", async ({
+  page,
+}) => {
+  await wide(page);
+  const stubs = await open(page, "/w/acme/alerts", { ...alertPages(), ...may("alerts", "sql") });
+  await row(page, "Late orders").getByRole("button").click();
+  await page.getByRole("complementary", { name: "Alert" }).getByRole("button", { name: "See the rows" }).click();
+  await expect(page).toHaveURL(/\/w\/acme\/sql$/);
+  // By its id: the alert's document has the name only.
+  await expect.poll(() => stubs.sent.some((s) => s.path === `${WS}/saved-queries/${QUERY}/versions/2`)).toBe(true);
 });
 
 test("on a phone a row opens a page of its own, and Back is the list", async ({ page }) => {
