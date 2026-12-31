@@ -12,10 +12,10 @@ function minutes(seconds: number | null | undefined): string {
 
 /** The form of a saved job, as its current version reads. */
 export function jobForm(job: Job): JobFormValues {
-  const d = job.definition;
+  const { tasks, triggers, parameters, timeout_seconds, compute, ...saved } = job.definition;
   return {
     name: job.name,
-    tasks: d.tasks.map((t) => ({
+    tasks: tasks.map((t) => ({
       key: t.key,
       known: t.key,
       kind: TASK_KINDS.find((k) => k === t.kind) ?? "sql",
@@ -32,22 +32,25 @@ export function jobForm(job: Job): JobFormValues {
         run_if: t.run_if,
         capture_result: t.capture_result,
         ingest: t.ingest,
+        image: t.image,
+        command: t.command,
         parameters: t.parameters,
         items: t.items,
         concurrency: t.concurrency,
         task: t.task,
       },
     })),
-    triggers: (d.triggers ?? []).map((t) => ({
+    triggers: (triggers ?? []).map((t) => ({
       // The API's schema names only `cron`: a trigger of another kind has none of these.
       expression: t.expression ?? "",
       timeZone: t.time_zone ?? "",
       overlap: OVERLAPS.find((o) => o === t.overlap) ?? "skip",
       ...((t.kind as string) === "cron" ? {} : { saved: t }),
     })),
-    parameters: Object.entries(d.parameters ?? {}).map(([name, value]) => ({ name, value })),
-    timeoutMin: minutes(d.timeout_seconds),
-    compute: d.compute ?? "auto",
+    parameters: Object.entries(parameters ?? {}).map(([name, value]) => ({ name, value })),
+    timeoutMin: minutes(timeout_seconds),
+    compute: compute ?? "auto",
+    saved,
   };
 }
 

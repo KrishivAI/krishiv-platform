@@ -10,6 +10,7 @@ export const formForEachHelp = (): string => msg("jobs-edit-part", "formForEachH
 export const formRunJobHelp = (): string => msg("jobs-edit-part", "formRunJobHelp", "The id or name of the job to run; this step ends as that job's run does.");
 export const formTriggerKept = (): string => msg("jobs-edit-part", "formTriggerKept", "This is kept as saved; it cannot be changed here.");
 export const formIngestKept = (): string => msg("jobs-edit-part", "formIngestKept", "This step's source and tables are kept as saved.");
+export const formContainerKept = (): string => msg("jobs-edit-part", "formContainerKept", "This step's image and command are kept as saved.");
 export const formExpressionHelp = (): string => msg("jobs-edit-part", "formExpressionHelp", "True or false, as params.mode == 'full'.");
 export const formFileHelp = (): string => msg("jobs-edit-part", "formFileHelp", "A path, as jobs/aggregate.py.");
 export const formManualOnly = (): string => msg("jobs-edit-part", "formManualOnly", "Runs only when someone starts it.");

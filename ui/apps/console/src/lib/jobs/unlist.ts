@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+// What a job or run that is gone leaves behind in the lists. Loaded only when a read says so (`orGone` in `one.ts`).
+import type { Query, QueryClient } from "@tanstack/svelte-query";
+
+/** The key the server finds a name by (`names.rs`): an address in other capitals opens the same job. */
+export const nameKey = (name: string): string => name.normalize("NFC").toLowerCase().normalize("NFC");
+
+type Listed = { id?: string; name?: string; job_id?: string };
+/** Jobs, runs or fires as they are kept: pages of them, a list, or the job list's fires. */
+type Kept = Listed[] | { pages: { items: Listed[] }[] } | { fires: Listed[] };
+
+/** Takes a job or run that is gone, and a job's runs and fires, out of the lists read before, which are due to be read
+ *  again: its name does not come back when that fails. `at` is its address, `id` what was read there. */
+export function unlist(client: QueryClient, ws: string, at: string, id: string | undefined): void {
+  const others = (all: Listed[]) =>
+    all.filter(
+      (x) =>
+        ![x.id, x.job_id].some((of) => of !== undefined && (of === at || of === id)) &&
+        (x.name === undefined || nameKey(x.name) !== nameKey(at)),
+    );
+  const lists = {
+    // Jobs, runs and fires (`jobKeys`), and the home page's runs.
+    queryKey: ["w", ws, "run"],
+    predicate: (q: Query) => {
+      const kept = q.state.data as object | null | undefined;
+      return !!kept && (Array.isArray(kept) || "pages" in kept || "fires" in kept);
+    },
+  };
+  client.setQueriesData<Kept>(lists, (now) => {
+    if (!now) return now;
+    if (Array.isArray(now)) return others(now);
+    if ("fires" in now) return { ...now, fires: others(now.fires) };
+    return { ...now, pages: now.pages.map((p) => ({ ...p, items: others(p.items) })) };
+  });
+  void client.invalidateQueries(lists);
+}
