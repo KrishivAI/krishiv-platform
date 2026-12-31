@@ -5609,6 +5609,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/usage/size-advice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Which computes of a workspace look too small or too large for their queries. */
+        get: operations["get_size_advice"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/volumes/{vol}/files": {
         parameters: {
             query?: never;
@@ -7964,6 +7981,46 @@ export interface components {
             memory_bytes: number;
             /** @description The name a compute's `size` carries. */
             name: string;
+        };
+        /** @description The advice on one compute. */
+        ComputeSizeAdvice: {
+            /** @description The size to change to. */
+            advised_size: string;
+            /** @description The compute. */
+            compute_id: string;
+            /** @description Its name. */
+            compute_name: string;
+            /**
+             * Format: int64
+             * @description The number of queries at a time that Auto last lowered the compute to in the window, for want of memory; null
+             *     when it did not. A larger size can run more at a time again.
+             */
+            concurrency_lowered_to?: number | null;
+            /** @description Whether that is larger or smaller. */
+            direction: components["schemas"]["SizeDirection"];
+            /**
+             * Format: int64
+             * @description What the larger size costs more in 30 days with the same running time, in the smallest unit of the currency.
+             *     Null without a rate for both sizes, and for a smaller size.
+             */
+            extra_cost?: number | null;
+            /** @description The figures behind it. */
+            figures: components["schemas"]["SizeFigures"];
+            /** @description Why. */
+            reason: components["schemas"]["SizeReason"];
+            /**
+             * Format: int64
+             * @description How long the compute ran in the window, in seconds.
+             */
+            running_seconds: number;
+            /**
+             * Format: int64
+             * @description The most that the smaller size saves in 30 days like the window, in the smallest unit of the currency. A smaller
+             *     compute can run longer for the same work. Null without a rate for both sizes, and for a larger size.
+             */
+            saving?: number | null;
+            /** @description Its size. */
+            size: string;
         };
         /** @description The install's sizes. */
         ComputeSizeList: {
@@ -13336,6 +13393,64 @@ export interface components {
         };
         /** @description Where a sign-in stands after a call; an open value. */
         SignInState: ("signed_in" | "second_step" | "enrol") | string;
+        /** @description The computes of a workspace that have advice. */
+        SizeAdvice: {
+            /** @description What the amounts are in, as three capital letters; null when the operator set no currency. */
+            currency?: string | null;
+            /** @description The first day looked at, in UTC. */
+            from: string;
+            /**
+             * @description One item for each compute with advice, by name. A compute that is not here has no advice, which does not say
+             *     that its size is right.
+             */
+            items: components["schemas"]["ComputeSizeAdvice"][];
+            /** @description The last day looked at, in UTC. */
+            to: string;
+        };
+        /** @description Which way the advised size is. */
+        SizeDirection: ("larger" | "smaller") | string;
+        /** @description The figures behind an advice. */
+        SizeFigures: {
+            /**
+             * Format: int64
+             * @description The CPU time of a member's busiest minute, in milliseconds of 60,000 for each core. Only with the advice to go
+             *     smaller.
+             */
+            busiest_minute_cpu_ms?: number | null;
+            /**
+             * Format: int64
+             * @description The days on which a query spilled or was aborted out of memory.
+             */
+            days_short_of_memory: number;
+            /**
+             * Format: int64
+             * @description The days of the window with queries.
+             */
+            days_with_queries: number;
+            /**
+             * Format: int64
+             * @description The queries that were aborted out of memory.
+             */
+            out_of_memory_aborts: number;
+            /**
+             * Format: int64
+             * @description The most memory that queries running together on a member could have used: the sum of their peaks. Only with
+             *     the advice to go smaller.
+             */
+            peak_memory_bytes?: number | null;
+            /**
+             * Format: int64
+             * @description The queries with figures that ended in the window.
+             */
+            queries: number;
+            /**
+             * Format: int64
+             * @description The queries that spilled.
+             */
+            spilled_queries: number;
+        };
+        /** @description Why a size is advised. */
+        SizeReason: ("out_of_memory" | "spill" | "low_use") | string;
         /**
          * @description Where the source runs.
          * @enum {string}
@@ -34292,6 +34407,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UsageForecast"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_size_advice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The advice. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SizeAdvice"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */

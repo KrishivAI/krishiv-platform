@@ -74,18 +74,19 @@
 </script>
 
 <div class="k-error" role="alert">
-  <svelte:element this={`h${heading}`}><Icon name="err" />{words()}</svelte:element>
+  <Icon name="err" />
+  <svelte:element this={`h${heading}`}>{words()}</svelte:element>
   {#if text()}<p>{text()}</p>{/if}
   {#if api?.body?.hint || hint}<p class="muted">{api?.body?.hint || hint}</p>{/if}
   {#if detail}<p class="cls">{detail}</p>{/if}
-  {#if api?.supportId}<SupportId id={api.supportId} />{/if}
   {#if later}
-    <div><a class="k-btn" href={resolve("/")}>{home()}</a></div>
+    <div class="acts"><a class="k-btn" href={resolve("/")}>{home()}</a></div>
   {:else if onRetry}
-    <div>
+    <div class="acts">
       <button class="k-btn" type="button" onclick={onRetry}>{retryLabel ?? (changed ? m.reload() : m.retry())}</button>
     </div>
   {:else if read}
-    <div><button class="k-btn" type="button" onclick={() => location.reload()}>{m.reload()}</button></div>
+    <div class="acts"><button class="k-btn" type="button" onclick={() => location.reload()}>{m.reload()}</button></div>
   {/if}
+  {#if api?.supportId}<SupportId id={api.supportId} />{/if}
 </div>

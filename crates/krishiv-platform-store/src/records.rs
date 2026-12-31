@@ -14,6 +14,7 @@ pub mod counters;
 pub mod denials;
 pub mod job_query;
 pub mod partitions;
+pub mod query_rules;
 pub mod retention;
 pub mod settings;
 pub mod usage;
