@@ -66,8 +66,8 @@
 
   const task = $derived(part === "settings" ? undefined : values.tasks[part]);
   // The server does not run Python steps yet, and the form cannot set the branches of a condition: only a step saved as
-  // one of these (it has a file, an expression, a job, items) offers its type. An ingest step likewise, and the form
-  // sends its definition back as it was saved.
+  // one of these (it has a file, an expression, a job, items) offers its type. An ingest or a container step likewise,
+  // and the form sends its definition back as it was saved.
   const kindsOf = (t: TaskValues) =>
     TASK_KINDS.filter(
       (k) =>
@@ -77,7 +77,8 @@
         (k === "condition" && t.expression !== "") ||
         (k === "run_job" && t.job !== "") ||
         (k === "for_each" && t.saved?.items !== undefined) ||
-        (k === "ingest" && t.saved?.ingest),
+        (k === "ingest" && t.saved?.ingest) ||
+        (k === "container" && t.saved?.image),
     );
 
   /** These run nothing themselves, and the server refuses tries and a time limit on them. */
@@ -235,6 +236,8 @@
         </div>
       {:else if task.kind === "ingest"}
         <p class="help">{ep.formIngestKept()}</p>
+      {:else if task.kind === "container"}
+        <p class="help">{ep.formContainerKept()}</p>
       {:else if task.kind === "for_each"}
         <p class="help">{ep.formForEachHelp()}</p>
       {:else}
