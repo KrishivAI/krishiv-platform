@@ -541,6 +541,10 @@ code {
 .k-part-head > .k-btn {
   margin-block: -6px;
 }
+/* Its words end where the rows under it end. */
+.k-part-head > .k-btn--ghost:last-child {
+  margin-right: -13px;
+}
 /* Text lines stay readable however wide the page is; a callout is a box, as wide as its neighbours. */
 .k-main p:where(:not(.k-callout)) {
   max-width: var(--w-text);

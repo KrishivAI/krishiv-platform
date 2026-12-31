@@ -18,7 +18,7 @@
   import { type Line, type Lines, computesLine, systemLine, usageLine } from "#lib/settings/lines.ts";
   import { joined } from "#lib/settings/joined.ts";
   import { methodWord } from "#lib/signin/model.ts";
-  import { budgetsQuery, budgetStatusQuery } from "#lib/usage/budgets.ts";
+  import { budgetsQuery, budgetStatusQuery, wholeBudget } from "#lib/usage/budget-queries.ts";
   import { usageKeys } from "#lib/usage/keys.ts";
   import { rangeOf } from "#lib/usage/model.ts";
 
@@ -40,7 +40,7 @@
   }));
   const computes = createQuery(() => ({ ...computesQuery(ws), enabled: shown.has("computes") }));
   const budgets = createQuery(() => ({ ...budgetsQuery(ws), enabled: shown.has("usage") }));
-  const budget = $derived(budgets.data?.find((b) => b.scope.kind === "workspace"));
+  const budget = $derived(wholeBudget(budgets.data));
   const status = createQuery(() => ({ ...budgetStatusQuery(ws, budget?.id ?? ""), enabled: budget !== undefined }));
   // Without a budget for everything, what the month used so far.
   const month = createQuery(() => ({

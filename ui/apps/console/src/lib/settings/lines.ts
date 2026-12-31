@@ -6,7 +6,8 @@ import * as m from "#lib/i18n/gen/settings-overview.ts";
 import { locale } from "#lib/i18n/runtime.svelte.ts";
 import type { Overview } from "#lib/org/overview.ts";
 import { joined } from "#lib/settings/joined.ts";
-import { amountText, type Budget, spentText } from "#lib/usage/budgets.ts";
+import type { Budget } from "#lib/usage/budget-queries.ts";
+import { amountText, spentText } from "#lib/usage/budgets.ts";
 
 type ComputeState = components["schemas"]["ComputeState"];
 
