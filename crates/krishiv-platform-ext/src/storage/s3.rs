@@ -82,6 +82,11 @@ impl Endpoint {
                 reason: "an endpoint has a host and nothing after it",
             });
         }
+        // A client names the host in lower case and leaves the scheme's own port out, and the signature covers what
+        // it sends.
+        let host = host.to_ascii_lowercase();
+        let default_port = if scheme == "https" { ":443" } else { ":80" };
+        let host = host.strip_suffix(default_port).unwrap_or(&host);
         Ok(Self {
             scheme: scheme.to_owned(),
             host: host.to_owned(),

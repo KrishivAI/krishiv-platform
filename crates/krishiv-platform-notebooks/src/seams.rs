@@ -27,6 +27,8 @@ pub struct FileFacts {
     pub volume: Uuid,
     /// Its path, `/Volumes/<catalog>/<schema>/<volume>/<path>`.
     pub path: String,
+    /// Its volume's name, `<catalog>.<schema>.<volume>`. A name may hold `/`, so it is not cut out of the path.
+    pub volume_name: String,
     /// Whether the caller may also write it.
     pub may_write: bool,
 }

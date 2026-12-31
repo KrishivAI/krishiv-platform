@@ -127,15 +127,9 @@ impl Notebooks {
                 &recorder.by(caller),
             )
             .await?;
-        let volume = volume_name(&facts.path, &read.path).ok_or_else(|| {
-            ApiError::new(
-                ErrorCode::Internal,
-                "This did not finish. Try again. If it keeps happening, send the support id to your admin.",
-            )
-        })?;
         Ok(NotebookFileRead {
             url: read.url,
-            volume,
+            volume: facts.volume_name,
             volume_id: VolumeId::from_uuid(facts.volume).to_string(),
             path: read.path,
             size: read.size,
@@ -144,16 +138,6 @@ impl Notebooks {
             modified_by: read.modified_by,
         })
     }
-}
-
-/// The volume's full name, of `/Volumes/<catalog>/<schema>/<volume>/<path>` and that path. A name may hold `/`, so
-/// the path is taken off the end.
-fn volume_name(full: &str, path: &str) -> Option<String> {
-    let volume = full
-        .strip_prefix("/Volumes/")?
-        .strip_suffix(path)?
-        .strip_suffix('/')?;
-    Some(volume.splitn(3, '/').collect::<Vec<_>>().join("."))
 }
 
 /// The entries [`mount`] mounts.

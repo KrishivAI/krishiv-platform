@@ -263,6 +263,17 @@ async fn bytes_read_while_another_save_lands_are_not_given_the_version() {
 }
 
 #[tokio::test]
+async fn bytes_read_while_the_file_moves_are_not_given_to_it() {
+    let mut later = found(NOTEBOOK.len());
+    later["path"] = json!("b.ipynb");
+    let answers = vec![("200 OK", found(NOTEBOOK.len())), ("200 OK", later)];
+    let world = in_turn("moved", answers, NOTEBOOK).await;
+    let (_, ticket) = ticket();
+    let refused = world.files.open(&ticket, &VersionName::Head, 1024).await;
+    assert_eq!(refused.expect_err("moved"), FilesError::Unavailable);
+}
+
+#[tokio::test]
 async fn an_earlier_version_is_not_read_yet() {
     let world = world("earlier", "200 OK", found(1), NOTEBOOK).await;
     let (_, ticket) = ticket();
