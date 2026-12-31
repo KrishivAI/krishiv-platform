@@ -154,8 +154,7 @@ impl Settings for StoredSettings {
                 } else {
                     WorkspaceNetwork::Allowlist(set.hosts)
                 },
-                // No setting lists package hosts yet.
-                package_hosts: std::collections::BTreeSet::new(),
+                package_hosts: set.package_hosts,
                 // No setting names an image yet: the backend's own.
                 image: None,
                 min_isolation: set.min_isolation,
@@ -488,17 +487,18 @@ mod tests {
         assert_eq!(default.min_isolation, None);
         assert_eq!(default.idle_limit, Some(Duration::from_secs(3600)));
         assert_eq!(default.limits, SESSIONS);
+        assert_eq!(default.package_hosts, BTreeSet::new());
 
         w.set("kernel_internet", "false").await?;
         w.set("kernel_internet.hosts", r#"["pypi.org"]"#).await?;
         w.set("sandbox.min_isolation", r#""gvisor""#).await?;
         w.set("sandbox.idle_limits", r#"{"session": 1800}"#).await?;
+        w.set("package_hosts", r#"[{"name": "pypi.org"}]"#).await?;
         let closed = w.settings().await?;
         let pypi = AllowedHost::parse("pypi.org").ok_or("a host")?;
-        assert_eq!(
-            closed.network,
-            WorkspaceNetwork::Allowlist(BTreeSet::from([pypi]))
-        );
+        let pypi = BTreeSet::from([pypi]);
+        assert_eq!(closed.package_hosts, pypi);
+        assert_eq!(closed.network, WorkspaceNetwork::Allowlist(pypi));
         assert_eq!(closed.min_isolation, Some(Isolation::Gvisor));
         assert_eq!(closed.idle_limit, Some(Duration::from_secs(1800)));
         Ok(())

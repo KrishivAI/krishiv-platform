@@ -13,6 +13,7 @@ import {
   JOB_RUNS,
   ME,
   NOW,
+  RUN_211_TASKS,
   RUN_212_TASKS,
   stubApi,
   type Overrides,
@@ -371,26 +372,9 @@ test("a task's output that is gone says why", async ({ page }) => {
 test("a dbt task's models: those that failed first, with what dbt said", async ({ page }) => {
   const stubs = await open(page, "/w/acme/jobs/daily_device_stats/runs/run_211?task=extract", {
     [`GET ${WS}/runs/run_211`]: { json: fullRun(211, "succeeded") },
-    [`GET ${WS}/jobs/job_daily_device_stats/versions`]: {
-      json: {
-        items: [
-          {
-            id: "jv_3",
-            number: 3,
-            source: "ui",
-            definition: {
-              ...DAILY.definition,
-              tasks: DAILY.definition.tasks.map((t) =>
-                t.key === "extract"
-                  ? { key: "extract", kind: "dbt", dbt: { project: "/Volumes/main/etl/shop", target_schema: "marts" } }
-                  : t,
-              ),
-            },
-            created_at: "2026-11-27T10:00:00Z",
-            created_by: ASHA,
-          },
-        ],
-      },
+    // The attempt says what ran: the job's version has another task under this key.
+    [`GET ${WS}/runs/run_211/tasks`]: {
+      json: { items: RUN_211_TASKS.items.map((a) => (a.task_key === "extract" ? { ...a, task_kind: "dbt" } : a)) },
     },
     [`GET ${WS}/runs/run_211/tasks/extract/dbt-results`]: {
       json: {

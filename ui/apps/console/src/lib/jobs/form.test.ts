@@ -401,6 +401,13 @@ describe("a dbt task", () => {
     expect(check(jobForm(job))).toEqual({});
     expect(patchOf(jobForm(job), job)).toEqual({});
   });
+  it("takes a project in both forms of a volume's path", () => {
+    const problem = (project: string) =>
+      check(edited((t) => (t.dbt.project = project)))["/definition/tasks/0/dbt/project"];
+    for (const path of ["/Volumes/main/etl/shop", "vol://main.etl.shop", "vol://main.etl.shop/dbt"])
+      expect(problem(path)).toBeUndefined();
+    for (const path of ["", "/Volumes/main/etl", "vol://", "main.etl.shop"]) expect(problem(path)).toBeDefined();
+  });
   it("sends only what was filled in", () => {
     const v = emptyJobForm();
     v.name = "shop";

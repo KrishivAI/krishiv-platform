@@ -9,6 +9,7 @@ environment of the dbt process that needs it: not in an argument, not in the pro
 It exits with what dbt exits with, except for the codes below; `krishiv-platform-jobs/src/dbt.rs` knows them too.
 """
 
+import contextlib
 import importlib.util
 import json
 import os
@@ -26,6 +27,9 @@ EXIT_NO_DBT = 67
 # dbt hides the values of variables with this prefix in what it prints.
 TOKEN = "DBT_ENV_SECRET_KRISHIV_TOKEN"
 RESULTS = "run_results.json"
+# The most bytes of it that are kept, and how many are read at a time.
+MAX_RESULTS = 10 << 20
+BLOCK = 1 << 20
 
 
 def say(text):
@@ -74,6 +78,35 @@ def start(command, project, env):
     signal.signal(signal.SIGTERM, lambda *_: child.send_signal(signal.SIGINT))
     code = child.wait()
     return code if code >= 0 else 128 - code
+
+
+def holds(path, text):
+    """Whether the file has `text` in it, also where two blocks meet."""
+    with path.open("rb") as file:
+        end = b""
+        while block := file.read(BLOCK):
+            if text in end + block:
+                return True
+            end = (end + block)[-len(text) :]
+    return False
+
+
+def keep(results, kept, token):
+    """Copies dbt's results to where the sandbox keeps files. dbt is over: nothing here changes how it ended."""
+    part = results.with_suffix(".part")
+    try:
+        if results.stat().st_size > MAX_RESULTS:
+            say(f"dbt's results have more than {MAX_RESULTS >> 20} MiB and are not kept")
+        elif holds(results, token.encode()):
+            say("dbt's results hold the token of this run and are not kept")
+        else:
+            # Under its own name only when it is whole.
+            shutil.copyfile(results, part)
+            part.replace(kept)
+    except OSError as error:
+        say(f"dbt's results cannot be kept: {error}")
+        with contextlib.suppress(OSError):
+            part.unlink(missing_ok=True)
 
 
 def main():
@@ -125,11 +158,8 @@ def main():
     code = start([dbt, *run["arguments"], *places], project, {**env, TOKEN: token})
 
     results = target / RESULTS
-    if results.is_file():
-        if token.encode() in results.read_bytes():
-            say("dbt's results hold the token of this run and are not kept")
-        else:
-            shutil.copyfile(results, home / RESULTS)
+    if os.path.isfile(results):
+        keep(results, home / RESULTS, token)
     elif code == 2 and not (target / "manifest.json").is_file():
         if not has_adapter():
             say("this sandbox's image has no dbt adapter for krishiv")

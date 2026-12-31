@@ -186,7 +186,7 @@ impl DbtDefinition {
             at("vars", format!("at most {MAX_VARS_BYTES} bytes as JSON"));
         }
         // Whether a name has a value is known only in the run.
-        if let Err(Unfilled::Open) = filled(&self.vars, &|_| Some(String::new())) {
+        if let Err(Unfilled::Open) = filled(&self.vars, &|_| Some("")) {
             at("vars", Unfilled::Open.to_string());
         }
         problems
@@ -208,14 +208,14 @@ impl DbtDefinition {
             arguments.push("--full-refresh".to_owned());
         }
         if !self.vars.is_empty() {
-            let vars = filled(&self.vars, &|name| parameters.get(name).cloned())
+            let vars = filled(&self.vars, &|name| parameters.get(name).map(String::as_str))
+                .map(|vars| json(&vars))
+                // As JSON it is longer than its texts.
+                .and_then(|vars| match vars.len() {
+                    0..=MAX_VARS_BYTES => Ok(vars),
+                    _ => Err(Unfilled::TooLong),
+                })
                 .map_err(|problem| format!("`vars`: {problem}"))?;
-            let vars = json(&vars);
-            if vars.len() > MAX_VARS_BYTES {
-                return Err(format!(
-                    "`vars`: more than {MAX_VARS_BYTES} bytes with the run's parameters"
-                ));
-            }
             arguments.push(format!("--vars={vars}"));
         }
         arguments.push(format!("--threads={}", self.threads));
@@ -257,6 +257,8 @@ enum Unfilled {
     Open,
     /// The run has no parameter of this name.
     NoValue(String),
+    /// The variables are too large with the parameters in them.
+    TooLong,
 }
 
 impl fmt::Display for Unfilled {
@@ -264,35 +266,42 @@ impl fmt::Display for Unfilled {
         match self {
             Self::Open => f.write_str("a `{{` has no `}}`"),
             Self::NoValue(name) => write!(f, "the run has no parameter `{name}`"),
+            Self::TooLong => write!(
+                f,
+                "more than {MAX_VARS_BYTES} bytes with the run's parameters"
+            ),
         }
     }
 }
 
-type Lookup<'a> = &'a dyn Fn(&str) -> Option<String>;
+type Lookup<'a> = &'a dyn Fn(&str) -> Option<&'a str>;
 
+/// `vars` with the parameters in them. A parameter may be named many times, so the texts are counted while they are
+/// put together: together they have at most [`MAX_VARS_BYTES`].
 fn filled(
     vars: &BTreeMap<String, Value>,
     value_of: Lookup<'_>,
 ) -> Result<BTreeMap<String, Value>, Unfilled> {
+    let mut left = MAX_VARS_BYTES;
     vars.iter()
-        .map(|(name, value)| Ok((name.clone(), fill(value, value_of)?)))
+        .map(|(name, value)| Ok((name.clone(), fill(value, value_of, &mut left)?)))
         .collect()
 }
 
 /// `value` with the parameters in its strings; the names of an object are left as they are.
-fn fill(value: &Value, value_of: Lookup<'_>) -> Result<Value, Unfilled> {
+fn fill(value: &Value, value_of: Lookup<'_>, left: &mut usize) -> Result<Value, Unfilled> {
     Ok(match value {
-        Value::String(text) => Value::String(fill_text(text, value_of)?),
+        Value::String(text) => Value::String(fill_text(text, value_of, left)?),
         Value::Array(items) => Value::Array(
             items
                 .iter()
-                .map(|item| fill(item, value_of))
+                .map(|item| fill(item, value_of, left))
                 .collect::<Result<_, _>>()?,
         ),
         Value::Object(fields) => Value::Object(
             fields
                 .iter()
-                .map(|(name, field)| Ok((name.clone(), fill(field, value_of)?)))
+                .map(|(name, field)| Ok((name.clone(), fill(field, value_of, left)?)))
                 .collect::<Result<_, _>>()?,
         ),
         Value::Null | Value::Bool(_) | Value::Number(_) => value.clone(),
@@ -300,17 +309,23 @@ fn fill(value: &Value, value_of: Lookup<'_>) -> Result<Value, Unfilled> {
 }
 
 /// A value that is put in is not read again: a `{{` in it stays text.
-fn fill_text(text: &str, value_of: Lookup<'_>) -> Result<String, Unfilled> {
-    let mut out = String::with_capacity(text.len());
+fn fill_text(text: &str, value_of: Lookup<'_>, left: &mut usize) -> Result<String, Unfilled> {
+    let mut put = |out: &mut String, part: &str| -> Result<(), Unfilled> {
+        *left = left.checked_sub(part.len()).ok_or(Unfilled::TooLong)?;
+        out.push_str(part);
+        Ok(())
+    };
+    let mut out = String::new();
     let mut rest = text;
     while let Some((before, after)) = rest.split_once("{{") {
         let (name, after) = after.split_once("}}").ok_or(Unfilled::Open)?;
         let name = name.trim();
-        out.push_str(before);
-        out.push_str(&value_of(name).ok_or_else(|| Unfilled::NoValue(name.to_owned()))?);
+        put(&mut out, before)?;
+        let value = value_of(name).ok_or_else(|| Unfilled::NoValue(name.to_owned()))?;
+        put(&mut out, value)?;
         rest = after;
     }
-    out.push_str(rest);
+    put(&mut out, rest)?;
     Ok(out)
 }
 
@@ -477,12 +492,15 @@ fn node(entry: ResultEntry) -> DbtNode {
             .and_then(|n| n.as_u64()),
         message: entry
             .message
-            .map(|m| cut(m.trim(), MAX_MESSAGE_CHARS))
+            .map(|m| cut(&m, MAX_MESSAGE_CHARS))
             .filter(|m| !m.is_empty()),
     }
 }
 
+/// The first `most` characters of `text`, without NUL, which PostgreSQL stores in no text.
 fn cut(text: &str, most: usize) -> String {
+    let text = text.replace('\0', "");
+    let text = text.trim();
     match text.char_indices().nth(most) {
         Some((end, _)) => format!("{}…", text.get(..end).unwrap_or_default()),
         None => text.to_owned(),
@@ -505,8 +523,8 @@ pub(crate) fn failure(code: i32, summary: Option<&DbtSummary>) -> Option<(&'stat
         ),
         EXIT_PACKAGES => (
             PACKAGES_FAILED,
-            "the project's packages could not be installed; the log says why. A sandbox reaches only the package \
-             hosts an admin of the install listed",
+            "the project's packages could not be installed; the log says why. dbt reaches only the hosts in the \
+             workspace's setting `package_hosts` that its network settings allow too",
         ),
         EXIT_NO_DBT => (
             crate::sandbox_task::TASK_FAILED,
@@ -661,6 +679,23 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_large_parameter_named_many_times_is_refused_before_it_is_put_in() {
+        let many = "{{p}}".repeat(1_000);
+        let task = task(json!({"vars": {"a": many, "b": [many, {"c": many}]}}));
+        assert!(task.check().is_empty());
+        let half = "x".repeat(MAX_VARS_BYTES / 2);
+        let given = |name: &str| (name == "p").then_some(half.as_str());
+        assert_eq!(filled(&task.vars, &given), Err(Unfilled::TooLong));
+        // The limit is that of all texts together, and JSON's escapes count too.
+        let small = "x".repeat(MAX_VARS_BYTES / 2_500);
+        let refused = |value: &str| task.arguments(&parameters(&[("p", value)])).unwrap_err();
+        for value in [half.as_str(), &small, &"\u{1}".repeat(15)] {
+            assert!(refused(value).contains("more than 65536 bytes"));
+        }
+        assert!(task.arguments(&parameters(&[("p", "0123456789")])).is_ok());
+    }
+
     fn results(results: Value) -> Option<DbtSummary> {
         DbtSummary::parse(
             json!({"metadata": {}, "results": results})
@@ -743,6 +778,25 @@ mod tests {
         );
         let (_, message) = failure(1, Some(&summary)).unwrap();
         assert_eq!(message.chars().count(), MAX_FAILURE_CHARS + 1);
+    }
+
+    #[test]
+    fn no_text_of_a_result_holds_a_nul() {
+        let summary = results(json!([{
+            "unique_id": "mo\0del.shop.or\0ders",
+            "status": "error",
+            "message": "\0 a\0b \0",
+        }, {"unique_id": "model.shop.x", "status": "error", "message": "\0"}]))
+        .unwrap();
+        let node = &summary.nodes[0];
+        assert_eq!(
+            (node.kind.as_str(), node.name.as_str()),
+            ("model", "orders")
+        );
+        assert_eq!(node.message.as_deref(), Some("ab"));
+        assert_eq!(summary.nodes[1].message, None);
+        let (_, message) = failure(1, Some(&summary)).unwrap();
+        assert_eq!(message, "model orders failed (2 of 2 failed): ab");
     }
 
     #[test]

@@ -736,6 +736,7 @@ async fn the_sandbox_settings_are_read_together_with_their_defaults() -> TestRes
         SandboxSettings {
             internet: true,
             hosts: BTreeSet::new(),
+            package_hosts: BTreeSet::new(),
             min_isolation: None,
             session_idle: Duration::from_secs(3_600),
         }
@@ -745,6 +746,10 @@ async fn the_sandbox_settings_are_read_together_with_their_defaults() -> TestRes
         (
             "kernel_internet.hosts",
             json!(["pypi.org", "db.example:5432"]),
+        ),
+        (
+            "package_hosts",
+            json!([{"name": "hub.getdbt.com", "port": 443}, {"name": "pypi.org"}]),
         ),
         ("sandbox.min_isolation", json!("microvm")),
         ("sandbox.idle_limits", json!({"session": 600})),
@@ -780,6 +785,13 @@ async fn the_sandbox_settings_are_read_together_with_their_defaults() -> TestRes
                     name: "db.example".to_owned(),
                     port: Some(5432),
                 },
+            ]),
+            package_hosts: BTreeSet::from([
+                AllowedHost {
+                    name: "hub.getdbt.com".to_owned(),
+                    port: Some(443),
+                },
+                AllowedHost::web("pypi.org"),
             ]),
             min_isolation: Some(Isolation::Microvm),
             session_idle: Duration::from_secs(600),

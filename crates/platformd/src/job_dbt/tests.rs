@@ -286,7 +286,8 @@ impl Home {
         let at = self.0.path();
         let path = std::env::var("PATH").unwrap();
         Command::new("python3")
-            .arg("run_dbt.py")
+            // Without the machine's own packages, which may have an adapter.
+            .args(["-S", "run_dbt.py"])
             .current_dir(at)
             .env("PATH", format!("{}:{path}", at.join("bin").display()))
             .env("TEST_HOME", at)
@@ -381,6 +382,47 @@ fn results_that_hold_the_token_are_not_kept() {
     let ran = home.run();
     assert_eq!(ran.status.code(), Some(0), "{ran:?}");
     assert!(home.kept().is_none());
+
+    // Where two of the blocks it is read in meet.
+    let home = Home::new(
+        &[PROJECT],
+        "(target / 'run_results.json').write_text('x' * ((1 << 20) - 3) + token)",
+    );
+    let ran = home.run();
+    assert_eq!(ran.status.code(), Some(0), "{ran:?}");
+    assert!(home.kept().is_none());
+}
+
+#[test]
+fn results_that_cannot_be_kept_leave_dbts_end_as_it_is() {
+    let printed = |ran: &Output| String::from_utf8(ran.stderr.clone()).unwrap();
+    for (more, kept) in [(0, true), (1, false)] {
+        let size = MAX_RESULTS + more;
+        let home = Home::new(
+            &[PROJECT],
+            &format!("(target / 'run_results.json').write_bytes(b'x' * {size})"),
+        );
+        let ran = home.run();
+        assert_eq!(ran.status.code(), Some(0), "{ran:?}");
+        assert_eq!(home.kept().is_some(), kept, "{size}");
+        assert_eq!(printed(&ran).contains("more than 10 MiB"), !kept);
+    }
+
+    // A folder in the copy's place: the copy fails, as on a full disk.
+    for code in [0, 1] {
+        let home = Home::new(
+            &[PROJECT],
+            &format!(
+                "(target / 'run_results.json').write_text('{{}}')\n\
+                 (home / 'run_results.json').mkdir()\n\
+                 sys.exit({code})"
+            ),
+        );
+        let ran = home.run();
+        assert_eq!(ran.status.code(), Some(code), "{ran:?}");
+        assert!(printed(&ran).contains("cannot be kept"), "{ran:?}");
+        assert!(!home.0.path().join("work/target/run_results.part").exists());
+    }
 }
 
 #[test]
@@ -405,7 +447,6 @@ fn packages_are_installed_without_the_token_unless_the_project_brings_them() {
 
 #[test]
 fn a_project_dbt_cannot_read_and_an_image_without_dbt_have_their_own_ends() {
-    // The host that runs this test has no adapter.
     let home = Home::new(&[PROJECT], "sys.exit(2)");
     assert_eq!(home.run().status.code(), Some(EXIT_NO_DBT));
 

@@ -189,7 +189,7 @@
             {/snippet}
           </Lazy>
         {/if}
-        {#if shown.ended_at && defined.find((d) => d.key === task.key)?.kind === "dbt"}
+        {#if shown.ended_at && shown.task_kind === "dbt"}
           <Lazy load={dbtResults} loading={Loading}>
             {#snippet children(DbtResults)}
               {#key `${of.task} ${of.pass}.${of.attempt}`}

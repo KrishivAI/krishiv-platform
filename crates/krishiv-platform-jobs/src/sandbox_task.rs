@@ -607,7 +607,7 @@ impl Attempt<'_> {
     }
 }
 
-/// Who asks for the attempt's sandbox. dbt reaches the compute through the router, and the package hosts an admin listed;
+/// Who asks for the attempt's sandbox. dbt reaches the compute through the router, and the workspace's package hosts;
 /// any other task has the sandbox's own endpoint.
 fn requested_by(claim: &Claim, started: &Started) -> RequestedBy {
     let job = JobId::from_uuid(started.job_id);

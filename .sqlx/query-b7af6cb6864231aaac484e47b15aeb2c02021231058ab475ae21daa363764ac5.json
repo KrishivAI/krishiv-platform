@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT key, value FROM workspace_settings WHERE org_id = $1 AND workspace_id = $2 AND key IN ('kernel_internet', 'kernel_internet.hosts', 'sandbox.min_isolation', 'sandbox.idle_limits')",
+  "query": "SELECT key, value FROM workspace_settings WHERE org_id = $1 AND workspace_id = $2 AND key IN ('kernel_internet', 'kernel_internet.hosts', 'package_hosts', 'sandbox.min_isolation', 'sandbox.idle_limits')",
   "describe": {
     "columns": [
       {
@@ -37,5 +37,5 @@
       false
     ]
   },
-  "hash": "4f88f1201cfd2ba82d2130436e44919a16ff5adbebfffea9f2711233484cab14"
+  "hash": "b7af6cb6864231aaac484e47b15aeb2c02021231058ab475ae21daa363764ac5"
 }

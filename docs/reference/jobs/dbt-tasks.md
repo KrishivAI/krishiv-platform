@@ -27,7 +27,7 @@ Here `day` is a parameter of the job.
 
 | Field | |
 |---|---|
-| `project` | The folder of the volume that holds `dbt_project.yml`. |
+| `project` | The folder of the volume that holds `dbt_project.yml`: `/Volumes/<catalog>/<schema>/<volume>/<folder>` or `vol://<catalog>.<schema>.<volume>/<folder>`. |
 | `command` | `build` (the default), `run`, `test`, `seed` or `snapshot`. |
 | `select`, `exclude` | dbt's `--select` and `--exclude`, 8 KiB each at most. A word cannot start with `-`. |
 | `full_refresh` | `true` builds incremental models and seeds anew. For `build`, `run` and `seed`. |
@@ -45,8 +45,9 @@ runs as decide where dbt can write.
 - An image with Python, dbt and the Krishiv adapter for dbt in it, for the workspace or for the install. The `local`
   backend uses the Python of the machine. The platform has no such image of its own yet.
 - For a project with a `packages.yml` or `dependencies.yml`: the hosts its packages come from, in the workspace's
-  [network access](../sandboxes/network.md). None are allowed by default. A project whose `dbt_packages/` folder is in the
-  volume needs none, because nothing is installed then.
+  setting [`package_hosts`](../sandboxes/network.md#package-hosts). None are listed by default. While `kernel_internet` is
+  `false`, `kernel_internet.hosts` must allow them too. A project whose `dbt_packages/` folder is in the volume needs none,
+  because nothing is installed then.
 
 ## What runs
 
@@ -85,12 +86,12 @@ you set them: a model that appends rows can append them twice.
 | `KRISHIV_DBT_MODEL_FAILED` | A model, test, seed or snapshot failed. |
 | `KRISHIV_DBT_PROJECT_INVALID` | dbt could not read the project, or it is not there or too large. |
 | `KRISHIV_DBT_ARGUMENT_REFUSED` | A selection or a variable cannot be given to dbt. |
-| `KRISHIV_DBT_PACKAGES_FAILED` | The project's packages could not be installed. |
+| `KRISHIV_DBT_PACKAGES_FAILED` | The project's packages could not be installed. Often a host is missing in `package_hosts`. |
 
 The run page lists each model, test, seed and snapshot of an attempt, those that failed first, with its time and dbt's
 message. For programs, `GET /api/v1/w/{ws}/runs/{run}/tasks/{task_key}/dbt-results` answers the same, with the number of
 models, how many failed and the first that did. It reads the latest attempt, or the one named by `pass` and `attempt`.
-Whoever may read the run may read it. It is removed with the task's log.
+Whoever may read the run may read it. Results over 10 MiB are not kept, and the log says so. They are removed with the task's log.
 
 ## Not there yet
 
