@@ -28,6 +28,7 @@ use crate::billing::{self, BillReason, StartRoute};
 use crate::claims::{
     self, ComputeClaim, ComputeKey, ComputeRow, Fenced, FirstInterval, IdleMark, KILL_REFUSED,
     LEASE, MemberRow, NewMember, OpenInterval, STOP_SENT, Snapshot, StartCause, TIMER, Turn,
+    USER_TAKEN,
 };
 use crate::compute_state::{DesiredState, StopReason};
 use crate::customer_code::ActAsPath;
@@ -951,7 +952,10 @@ where
             && row.local_uid.is_none()
         {
             match self.take_user(claim, snap, &row, range).await? {
-                Ok(uid) => row.local_uid = Some(uid),
+                Ok(uid) => {
+                    row.local_uid = Some(uid);
+                    row.state_reason = None;
+                }
                 Err(step) => return Ok(step),
             }
         }
@@ -963,7 +967,7 @@ where
             };
             let r = match made {
                 Ok(r) => r,
-                Err(e) => return self.start_error(claim, snap, m, &e).await,
+                Err(e) => return self.start_error(claim, snap, &row, &e).await,
             };
             let Some(mut f) = self.fence(claim).await? else {
                 return Ok(Step::Lost);
@@ -998,7 +1002,8 @@ where
     /// Gives a pending member its user of `compute.local_users` in its own fence: the user, or the step the pass
     /// ends on. With none free, the member waits (`pending`, `local_user_freeing`) while a final member of its
     /// own compute still holds one, and otherwise fails at once with `local_users_exhausted`; the wait is
-    /// bounded by the start timeout ([`Self::time_out`]).
+    /// bounded by the start timeout ([`Self::time_out`]). A member that waited and gets its user ends the wait in
+    /// the same fence: no reason on its row, and an event that is newer than the one of the wait.
     async fn take_user(
         &self,
         claim: &ComputeClaim,
@@ -1010,6 +1015,20 @@ where
             return Ok(Err(Step::Lost));
         };
         if let Some(uid) = f.take_local_uid(m.id, range).await? {
+            if m.state_reason.as_deref() == Some(StateReason::LocalUserFreeing.as_str()) {
+                let mut row = m.clone();
+                row.state_reason = None;
+                f.update_member(&row, (self.clock)()).await?;
+                let text = "a user of compute.local_users is free; the start goes on";
+                f.event(
+                    &snap.compute.name,
+                    Some(m.id),
+                    USER_TAKEN,
+                    text,
+                    (self.clock)(),
+                )
+                .await?;
+            }
             f.commit().await?;
             return Ok(Ok(uid));
         }

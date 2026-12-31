@@ -39,7 +39,7 @@ use uuid::Uuid;
 
 mod waits;
 
-pub use waits::START_WAITING;
+pub use waits::{START_WAITING, USER_TAKEN};
 
 use crate::ParseError;
 use crate::auto::Auto;

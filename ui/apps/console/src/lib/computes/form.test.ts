@@ -56,6 +56,10 @@ describe("validate (not default)", () => {
     expect(validate(form({ channel: "pin", pin: "0.4" }), false)).toEqual({});
     expect(validate(form({ channel: "pin", pin: "0.4.0" }), false)).toEqual({});
     expect(validate(form({ channel: "pin", pin: "latest" }), false).pin).toBeDefined();
+    for (const pin of ["0.4.0-rc.1", "0.4.0-rc.0", "0.4.0-0a-b"])
+      expect(validate(form({ channel: "pin", pin }), true)).toEqual({});
+    for (const pin of ["0.4-rc.1", "0.4.0-", "0.4.0-rc..1", "0.4.0-rc.01"])
+      expect(validate(form({ channel: "pin", pin }), true).pin).toBeDefined();
     expect(validate(form({ concurrency: "0" }), false).concurrency).toBeDefined();
     expect(validate(form({ memoryGib: "1.5", timeLimitMin: "1.5" }), false)).toEqual({});
     expect(validate(form({ memoryGib: "0.25" }), false)).toEqual({});

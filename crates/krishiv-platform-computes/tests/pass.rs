@@ -1719,7 +1719,7 @@ async fn a_refused_graceful_stop_and_a_refused_kill_are_each_recorded_once() -> 
 
     // The kill at the grace's end is refused, and again on the timer: one `kill_refused`, one more event.
     fake.state.lock().await.kill_error = Some(refused());
-    pass(&exec, &clock, key, 301).await?;
+    pass(&exec, &clock, key, 316).await?;
     let rows = members(&db, key).await?;
     assert_eq!(one(&rows)?.2.as_deref(), Some("kill_refused"));
     assert_eq!(refusals(&events(&db, key).await?), 2);
@@ -2930,6 +2930,27 @@ async fn a_start_waits_for_the_user_its_own_compute_is_freeing_and_takes_it() ->
         local_user(&db, key, old).await?,
         (Some(50_000), true, false)
     );
+    // It takes the user, and that wait is over although its object is not made yet: what it waits for now is the
+    // backend, in the backend's words.
+    fake.state.lock().await.create_error = Some(BackendError::Unavailable {
+        reason: "disk full".into(),
+    });
+    pass(&exec, &clock, key, 1).await?;
+    let rows = members(&db, key).await?;
+    let m = started(&rows, old)?;
+    assert_eq!((m.1.as_str(), m.2.as_deref()), ("pending", None));
+    assert_eq!(local_uid(&db, key, m.0).await?, Some(50_000));
+    let told = events(&db, key).await?;
+    let told: Vec<&str> = told.iter().map(|(reason, _)| reason.as_str()).collect();
+    assert!(
+        told.ends_with(&[
+            "MemberStartWaiting",
+            "MemberUserTaken",
+            "MemberStartWaiting"
+        ]),
+        "{told:?}"
+    );
+    fake.state.lock().await.create_error = None;
     pass(&exec, &clock, key, 1).await?;
     let rows = members(&db, key).await?;
     let m = started(&rows, old)?;

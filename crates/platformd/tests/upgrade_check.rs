@@ -191,7 +191,8 @@ async fn the_binary_prints_the_list_and_refuses_arguments() -> TestResult {
     std::fs::create_dir_all(&dir)?;
     let server = db.admin_options();
     let mut command = Command::new(env!("CARGO_BIN_EXE_platformd"));
-    command.arg("upgrade-check");
+    // Nothing of the caller's environment: its compute settings would add lines to the list.
+    command.arg("upgrade-check").env_clear();
     for (file, role) in [
         (APP_URL_FILE, Role::App),
         (XORG_URL_FILE, Role::CrossOrg),

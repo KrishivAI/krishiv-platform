@@ -13,6 +13,9 @@ use super::Fenced;
 /// The event of a start that is put off and tried again until the start timeout.
 pub const START_WAITING: &str = "MemberStartWaiting";
 
+/// The event of a member that waited for a user of `compute.local_users` and has it now: the wait is over.
+pub const USER_TAKEN: &str = "MemberUserTaken";
+
 impl Fenced {
     /// What the member's start waits for, when its newest event says that it waits.
     ///

@@ -2580,7 +2580,7 @@ async fn a_member_with_a_user_has_its_event_file_in_its_own_directory_read_throu
         path.as_str(),
         &format!("{}={}", events::MAX_BYTES_KEY, 16 << 20),
         &format!("{}={}", events::MAX_FILES_KEY, 2),
-        "krishiv.server.shutdownTimeout=285s",
+        "krishiv.server.shutdownTimeout=300s",
     ] {
         assert!(args.contains(&want), "{want} not in {args:?}");
     }

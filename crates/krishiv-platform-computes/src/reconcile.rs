@@ -81,7 +81,7 @@ pub struct Policy {
     pub crash_restarts: usize,
     /// The wait before each crash restart, by how many came before it (10 s, 60 s).
     pub crash_backoff: [SignedDuration; 3],
-    /// The drain's grace period (default 5 minutes; one value per loop until the compute's own grace is
+    /// The drain's grace period (default 5 minutes and 15 s; one value per loop until the compute's own grace is
     /// read).
     pub drain_grace: SignedDuration,
     /// Timed-out waits for a user of `compute.local_users` allowed in the window before the compute is stopped
@@ -1220,10 +1220,10 @@ mod tests {
         assert_eq!(p.next_due, at(15), "delivered: the timer");
         let p = plan(
             &snap(STOP, vec![d.clone()], None),
-            at(295),
+            at(310),
             &Policy::default(),
         );
-        assert_eq!(p.next_due, at(300), "the grace's end, when it comes first");
+        assert_eq!(p.next_due, at(315), "the grace's end, when it comes first");
         d.state_reason = Some(KILL_REFUSED.to_owned());
         let p = plan(&snap(STOP, vec![d], None), at(400), &Policy::default());
         assert_eq!(p.next_due, at(410), "past the grace: the timer");
