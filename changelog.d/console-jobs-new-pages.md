@@ -16,3 +16,5 @@
   On a phone a step is a page of its own. A problem leads to its field, in the step or the settings that have it.
 - Changed: console, a new job starts with a schedule (every day at 02:00, in the person's time zone); "Only run it by
   hand" takes it away.
+- Added: console, leaving a new or changed job that is not saved asks first.
+- Changed: console, a step's "Runs after" offers only steps that do not wait for it themselves.

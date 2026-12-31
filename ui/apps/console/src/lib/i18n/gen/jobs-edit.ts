@@ -69,6 +69,7 @@ export const formCron = (): string => msg("jobs-edit", "formCron", "Cron");
 export const formCronHelp = (): string => msg("jobs-edit", "formCronHelp", "Minute, hour, day, month, weekday.");
 export const formZone = (): string => msg("jobs-edit", "formZone", "Time zone");
 export const formOverlap = (): string => msg("jobs-edit", "formOverlap", "If the last run is still going");
+export const formOverlapOf = (values: { n: string | number }): string => msg("jobs-edit", "formOverlapOf", "If the last run of schedule {n} is still going", values);
 export const formAddSchedule = (): string => msg("jobs-edit", "formAddSchedule", "Add a schedule");
 export const formCompute = (): string => msg("jobs-edit", "formCompute", "Runs on");
 export const formJobTimeLimit = (): string => msg("jobs-edit", "formJobTimeLimit", "Time limit of a run (min)");

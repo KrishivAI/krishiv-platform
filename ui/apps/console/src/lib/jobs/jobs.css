@@ -413,6 +413,10 @@
 .jb-add-step {
   margin-top: var(--space-4);
 }
+/* The first step stands where the steps will. */
+.jb-editor > .k-empty {
+  padding: var(--space-2) 0 0;
+}
 .jb-settings-row {
   margin-top: var(--space-6);
 }

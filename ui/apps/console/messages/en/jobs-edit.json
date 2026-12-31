@@ -65,6 +65,7 @@
   "formCronHelp": "Minute, hour, day, month, weekday.",
   "formZone": "Time zone",
   "formOverlap": "If the last run is still going",
+  "formOverlapOf": "If the last run of schedule {n} is still going",
   "formAddSchedule": "Add a schedule",
   "formCompute": "Runs on",
   "formJobTimeLimit": "Time limit of a run (min)",

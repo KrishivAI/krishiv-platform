@@ -145,6 +145,7 @@
       step: page.url.searchParams.get("step"),
       statement: Number(page.url.searchParams.get("statement")),
     }}
+    {changed}
     busy={save.isPending}
     readonly={isManaged(before)}
     error={conflict !== undefined || askOpen ? null : save.error}

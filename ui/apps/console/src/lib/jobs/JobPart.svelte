@@ -7,10 +7,12 @@
   import {
     afterChoices,
     emptyTrigger,
+    OVERLAPS,
     problemsUnder,
     settleKeys,
     TASK_KINDS,
     type JobFormValues,
+    type Overlap,
     type Problems,
     type TaskValues,
   } from "#lib/jobs/form.ts";
@@ -88,7 +90,16 @@
       .join(" ") || undefined;
   const invalid = (pointer: string) => (problemsUnder(problems, pointer).length > 0 ? "true" : undefined);
 
+  const OVERLAP_LABELS: Record<Overlap, () => string> = {
+    skip: em.formOverlapSkip,
+    queue: em.formOverlapQueue,
+    replace: em.formOverlapReplace,
+  };
+  const overlapLabel = (i: number) => (values.triggers.length > 1 ? em.formOverlapOf({ n: i + 1 }) : em.formOverlap());
   const jobSet = $derived([
+    ...values.triggers.flatMap((t, i) =>
+      t.overlap === "skip" ? [] : [em.formSet({ label: overlapLabel(i), value: OVERLAP_LABELS[t.overlap]() })],
+    ),
     ...(values.timeoutMin.trim() !== ""
       ? [em.formSet({ label: em.formJobTimeLimit(), value: values.timeoutMin.trim() })]
       : []),
@@ -300,6 +311,7 @@
             id="{id}-g{i}"
             {trigger}
             {zones}
+            overlaps={false}
             problem={problems[`${at}/expression`]}
             zoneProblem={problems[`${at}/time_zone`]}
             onchange={(change) => Object.assign(trigger, change)}
@@ -331,6 +343,14 @@
         problem={invalid("/definition/timeout_seconds") !== undefined ||
           problemsUnder(problems, "/definition/parameters").length > 0}
       >
+        {#each values.triggers as trigger, i (trigger)}
+          <div class="k-field">
+            <label for="{id}-overlap{i}">{overlapLabel(i)}</label>
+            <select id="{id}-overlap{i}" class="k-select" bind:value={trigger.overlap}>
+              {#each OVERLAPS as o (o)}<option value={o}>{OVERLAP_LABELS[o]()}</option>{/each}
+            </select>
+          </div>
+        {/each}
         <div class="k-field" class:k-field--error={invalid("/definition/timeout_seconds")}>
           <label for="{id}-timeout">{em.formJobTimeLimit()}</label>
           <input

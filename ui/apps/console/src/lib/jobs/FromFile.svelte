@@ -13,8 +13,16 @@
     ws,
     from,
     values = $bindable(),
+    start = $bindable(),
     note = $bindable(),
-  }: { ws: string; from: string; values: JobFormValues; note: string } = $props();
+  }: {
+    ws: string;
+    from: string;
+    values: JobFormValues;
+    /** The form as it was before the person typed in it: what comes from the file belongs to that. */
+    start: JobFormValues;
+    note: string;
+  } = $props();
 
   let failed = $state(false);
   $effect(() => {
@@ -32,12 +40,13 @@
       const { text } = await readFile(w, path);
       if (!current()) return;
       if (values.name === "")
-        values.name = tabName(path)
+        values.name = start.name = tabName(path)
           .replace(/\.sql$/i, "")
           .slice(0, 128);
       const task = values.tasks[0];
       if (task?.kind === "sql" && task.statements.length === 1 && task.statements[0] === "") {
         task.statements = [text];
+        if (start.tasks[0]) start.tasks[0].statements = [text];
         note = em.fileFilled({ name: tabName(path) });
       } else note = "";
     } catch {

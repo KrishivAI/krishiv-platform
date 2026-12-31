@@ -515,3 +515,42 @@ test("a step is taken out, and the ones after it no longer wait for it", async (
   await card(page, "aggregate").click();
   await expect(page.getByRole("checkbox")).toHaveCount(0);
 });
+
+test("leaving asks only when something was changed, and Stay keeps what was typed", async ({ page }) => {
+  await open(page, "/w/acme/jobs/new");
+  const cancel = page.getByRole("link", { name: "Cancel", exact: true });
+  const ask = page.getByRole("dialog", { name: "Leave without saving?" });
+  await cancel.click();
+  await expect(page).toHaveURL(/\/w\/acme\/jobs$/);
+  await page.goBack();
+  const name = page.getByLabel("Name", { exact: true });
+  await name.fill("nightly_stats");
+  await cancel.click();
+  await ask.getByRole("button", { name: "Stay" }).click();
+  await expect(ask).toBeHidden();
+  await expect(page).toHaveURL(/\/jobs\/new$/);
+  await expect(name).toHaveValue("nightly_stats");
+  await page.getByRole("navigation").getByRole("link", { name: "Data", exact: true }).first().click();
+  await ask.getByRole("button", { name: "Leave" }).click();
+  await expect(page).toHaveURL(/\/w\/acme\/catalog/);
+});
+
+test("what happens while the last run is going is under More options, and is sent", async ({ page }) => {
+  const stubs = await open(page, "/w/acme/jobs/daily_device_stats/edit", {
+    ...EDIT,
+    "PATCH /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_daily_device_stats": {
+      json: { ...DAILY, current_version: 4, version: 8 },
+    },
+  });
+  const going = page.getByLabel("If the last run is still going");
+  await expect(going).toBeHidden();
+  await page.getByText("More options").click();
+  await going.selectOption("Queue it");
+  await expect(page.locator("summary")).toContainText("If the last run is still going: Queue it");
+  // Saving is no leaving: nothing asks.
+  await save(page).click();
+  await expect(page).toHaveURL(/\/w\/acme\/jobs\/job_daily_device_stats$/);
+  const patch = stubs.sent.find((s) => s.method === "PATCH");
+  const sent = patch?.request.postDataJSON() as { definition: { triggers: { overlap: string }[] } };
+  expect(sent.definition.triggers.map((t) => t.overlap)).toEqual(["queue"]);
+});

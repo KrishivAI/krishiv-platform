@@ -2263,6 +2263,14 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   position: absolute;
   inset: 0;
 }
+.k-item--link .name:focus-visible {
+  outline: none;
+}
+.k-item--link .name:focus-visible::after {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
 .k-item--link:hover .name {
   text-decoration: underline;
 }

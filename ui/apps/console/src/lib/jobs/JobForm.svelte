@@ -5,7 +5,7 @@
      page of its own. Problems are held by JSON pointer (`form.ts`): the form's checks and the server's take the person
      to the same field, in the part that has it. -->
 <script lang="ts">
-  import { goto } from "$app/navigation";
+  import { beforeNavigate, goto } from "$app/navigation";
   import { page } from "$app/state";
   import { onMount, tick, type Snippet } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
@@ -45,6 +45,7 @@
     back,
     cancel,
     start,
+    changed,
     busy,
     readonly = false,
     error,
@@ -61,6 +62,8 @@
     cancel: string;
     /** The step to open at, by its key, and its statement from 1: the one that broke a run. */
     start?: { step: string | null; statement: number };
+    /** Something is typed that is not saved: leaving asks first. */
+    changed: boolean;
     busy: boolean;
     /** It is shown, not changed: a project deploys it. */
     readonly?: boolean;
@@ -97,6 +100,19 @@
       } else if (part === "settings" && page.state.jobStep) history.back();
     } else if (layout.width.right === 0) layout.toggle("right");
   }
+
+  // A step on a phone has the same address, so it is no leaving; nor is the way on after a save.
+  const leave = () => import("./Leave.svelte");
+  let asking = $state(false);
+  let target = $state.raw<URL>();
+  let passing = false;
+  beforeNavigate(({ willUnload, cancel, to }) => {
+    if (passing || busy || !changed || to?.url.pathname === page.url.pathname) return;
+    cancel();
+    if (willUnload || !to) return;
+    target = to.url;
+    asking = true;
+  });
 
   // The part's code comes with the page, so that a step opens at once.
   void loadPart(jobPart).catch(() => undefined);
@@ -343,3 +359,20 @@
     {/if}
   {/if}
 </div>
+
+{#if target}
+  {@const to = target}
+  <Lazy load={leave} loading={Loading}>
+    {#snippet children(Leave)}
+      <Leave
+        bind:open={asking}
+        onleave={() => {
+          asking = false;
+          passing = true;
+          // eslint-disable-next-line svelte/no-navigation-without-resolve -- the move the person started, let through
+          void goto(to);
+        }}
+      />
+    {/snippet}
+  </Lazy>
+{/if}

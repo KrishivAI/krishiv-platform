@@ -65,6 +65,7 @@
   "formCronHelp": "[Mîñüté, höür, dáý, möñth, wéékdáý. ············]",
   "formZone": "[Tîmé zöñé ··]",
   "formOverlap": "[Îf thé lášt rüñ îš štîll göîñg ··········]",
+  "formOverlapOf": "[Îf thé lášt rüñ öf šçhédülé {n} îš štîll göîñg ·················]",
   "formAddSchedule": "[Ådd á šçhédülé ····]",
   "formCompute": "[Rüñš öñ ·]",
   "formJobTimeLimit": "[Tîmé lîmît öf á rüñ (mîñ) ········]",

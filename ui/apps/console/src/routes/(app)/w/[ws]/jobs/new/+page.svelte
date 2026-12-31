@@ -32,11 +32,15 @@
   // As a job mostly is: with a schedule, and its steps still to add. A file is the first step.
   const zone = zoneName(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
   const empty = emptyJobForm();
-  let values = $state<JobFormValues>({
+  const first: JobFormValues = {
     ...empty,
     tasks: untrack(() => from) ? empty.tasks : [],
     triggers: [emptyTrigger(zone)],
-  });
+  };
+  let values = $state(structuredClone(first));
+  /** The form before the person typed in it: with what the file filled in. */
+  let start = $state(first);
+  const changed = $derived(JSON.stringify(values) !== JSON.stringify(start));
   let note = $state("");
 
   const jobList = () => import("#lib/jobs/JobList.svelte");
@@ -72,7 +76,7 @@
   <p role="status" class="sub">{note}</p>
   {#if from}
     {#await import("#lib/jobs/FromFile.svelte") then file}
-      <file.default {ws} {from} bind:values bind:note />
+      <file.default {ws} {from} bind:values bind:start bind:note />
     {:catch}
       <p role="alert" class="k-callout k-callout--warn">{frame.errorBody()}</p>
     {/await}
@@ -87,6 +91,7 @@
   back={beside.current ? undefined : { href: list, label: em.crumb() }}
   cancel={list}
   {...from ? { notes: file, start: { step: "main", statement: 1 } } : {}}
+  {changed}
   busy={create.isPending}
   error={create.error}
   onsubmit={() => create.mutateAsync($state.snapshot(values))}

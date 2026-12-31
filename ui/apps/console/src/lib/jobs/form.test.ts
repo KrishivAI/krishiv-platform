@@ -229,9 +229,15 @@ describe("patchOf", () => {
 });
 
 describe("task list edits", () => {
-  it("offer every other valid key to run after", () => {
-    const v = form((v) => v.tasks.push(emptyTask("Bad key")));
-    expect(afterChoices(v, 0)).toEqual(["aggregate"]);
+  it("offer the valid keys of the tasks that do not wait for this one", () => {
+    const v = form((v) => v.tasks.push(emptyTask("Bad key"), emptyTask("other")));
+    expect(afterChoices(v, 0)).toEqual(["other"]);
+    expect(afterChoices(v, 1)).toEqual([v.tasks[0]!.key, "other"]);
+    // Through another task too, and a circle that was saved ends.
+    v.tasks[3]!.after = ["aggregate"];
+    expect(afterChoices(v, 0)).toEqual([]);
+    v.tasks[0]!.after = ["other"];
+    expect(afterChoices(v, 0)).toEqual([]);
   });
   it("keep the graph when a key is renamed", () => {
     const v = form();

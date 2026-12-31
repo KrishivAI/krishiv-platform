@@ -9,7 +9,7 @@ register("jobs-new", { "en-XA": () => import("./jobs-new.en-XA.json") });
 export const title = (): string => msg("jobs-new", "title", "New job");
 export const ask = (): string => msg("jobs-new", "ask", "What should run?");
 export const query = (): string => msg("jobs-new", "query", "A query");
-export const queryLine = (): string => msg("jobs-new", "queryLine", "Fills a table, or checks one");
+export const queryLine = (): string => msg("jobs-new", "queryLine", "Runs one query, once or on a schedule");
 export const steps = (): string => msg("jobs-new", "steps", "Several steps");
 export const stepsLine = (): string => msg("jobs-new", "stepsLine", "SQL steps, one after the other");
 export const pipeline = (): string => msg("jobs-new", "pipeline", "A pipeline");

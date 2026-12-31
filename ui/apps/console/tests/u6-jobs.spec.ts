@@ -45,13 +45,13 @@ pageGates([
     controls: 22,
     overrides: COMPARE_PAGE,
   },
-  { path: "/w/acme/jobs/new", ready: "New job", controls: 32, part: ".jb-fields" },
+  { path: "/w/acme/jobs/new", ready: "New job", controls: 31, part: ".jb-fields" },
   { path: "/w/acme/jobs/schedule", ready: "Schedule", controls: 16 },
   {
     path: "/w/acme/jobs/daily_device_stats/edit",
     ready: "daily_device_stats",
     longReady: "daily_device_stats",
-    controls: 35,
+    controls: 34,
     part: ".jb-fields",
   },
 ]);

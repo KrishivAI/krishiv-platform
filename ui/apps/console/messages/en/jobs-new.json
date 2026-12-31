@@ -2,7 +2,7 @@
   "title": "New job",
   "ask": "What should run?",
   "query": "A query",
-  "queryLine": "Fills a table, or checks one",
+  "queryLine": "Runs one query, once or on a schedule",
   "steps": "Several steps",
   "stepsLine": "SQL steps, one after the other",
   "pipeline": "A pipeline",
