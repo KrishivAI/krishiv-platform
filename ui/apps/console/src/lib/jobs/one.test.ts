@@ -11,7 +11,7 @@ afterEach(() => vi.restoreAllMocks());
 
 const WS = "acme";
 const job = (id: string, name: string, version = 1) => ({ id, name, version }) as Job;
-const refused = (status: number) => new ApiError(status, { code: "x", message: "x" });
+const refused = (status: number) => new ApiError(status, { code: "x", message: "x", support_id: "s" });
 const key = (at: string) => jobKeys.job(WS, at);
 const data = (client: QueryClient, at: string) => client.getQueryData(key(at));
 
