@@ -3,7 +3,7 @@
 // The SQL page: the person's own queries of the last week, under History.
 import { expect, test, type Page } from "@playwright/test";
 import { NOW, queryRow, type Overrides } from "./stubs";
-import { type Json, WS, open, statement, typeSql } from "./sql-page";
+import { gate, type Json, WS, open, statement, typeSql } from "./sql-page";
 
 const LAST_TEXT = "SELECT region, count(*) FROM samples.fleet.devices WHERE model = ? GROUP BY region";
 
@@ -94,6 +94,28 @@ test("History goes on past its first page, with the same week", async ({ page })
   await expect(past.locator(".sqlx-hist")).toBeFocused();
   expect(asked.map(([token]) => token)).toEqual([null, "p2", "p3", "p3"]);
   expect(new Set(asked.map(([, from]) => from)).size).toBe(1);
+});
+
+test("the end of History does not take the focus from where the person went on to", async ({ page }) => {
+  const last = gate();
+  await open(page, {}, lastList());
+  await page.route(
+    (url) => url.pathname === `${WS}/queries`,
+    async (route) => {
+      const first = !new URL(route.request().url()).searchParams.has("page_token");
+      if (!first) await last.held;
+      const row = lastRow({ id: `cmp-2/s-1/${first}`, statement_text: first ? "SELECT 1" : "SELECT 2" });
+      await route.fulfill({ json: { items: [row], next_page_token: first ? "p2" : null } });
+    },
+  );
+  const past = await history(page);
+  await past.getByRole("button", { name: "Show more" }).click();
+  const editor = page.getByRole("textbox", { name: "SQL statement" });
+  await editor.click();
+  last.open();
+  await expect(past.getByRole("button", { name: "SELECT 2" })).toBeVisible();
+  await expect(past.getByRole("button", { name: "Show more" })).toHaveCount(0);
+  await expect(editor).toBeFocused();
 });
 
 test("a kept query of History offers its text also to somebody who may use no compute any more", async ({ page }) => {

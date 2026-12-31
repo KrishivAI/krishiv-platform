@@ -2,7 +2,8 @@
 // Copyright 2026 Krishiv AI
 // The SQL page: an engine error, the line it marks, and an expired result.
 import { expect, test } from "@playwright/test";
-import { statement, type Script, open, typeSql } from "./sql-page";
+import { COMPUTES, nextPoll, runningClock } from "./stubs";
+import { statement, type Script, open, typeSql, WS } from "./sql-page";
 
 test("an engine error says what and where, marks the line, and keeps its class and SQLSTATE for support", async ({
   page,
@@ -163,6 +164,44 @@ test("an expired result says so and runs again", async ({ page }) => {
   const posts = calls.filter((c) => c.method === "POST");
   expect(posts[1]?.body?.text).toBe(posts[0]?.body?.text);
   expect(posts[1]?.body?.text).not.toBe("SELECT 'something else'");
+});
+
+test("a result whose compute was stopped says that, not that an hour has passed", async ({ page }) => {
+  const items = COMPUTES.items.map((c) => (c.name === "default" ? { ...c, state: "stopped" } : c));
+  const entry = { json: COMPUTES as unknown };
+  await runningClock(page);
+  await open(
+    page,
+    {
+      result: () => {
+        entry.json = { ...COMPUTES, items };
+        return { status: 410, json: { error: { code: "KRISHIV_STATEMENT_EXPIRED", message: "expired" } } };
+      },
+    },
+    { [`GET ${WS}/computes`]: entry },
+  );
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.getByText("A result is kept for an hour at most, and only while its compute runs.")).toBeVisible();
+  // The list of computes is read again when the page is.
+  await nextPoll(page);
+  await expect(page.getByRole("heading", { name: "The compute no longer holds these rows" })).toBeVisible();
+  await expect(page.getByText("It was stopped, and a stopped compute keeps no results.")).toBeVisible();
+});
+
+test("a compute deleted since the page read it: the page says so and reads the list again", async ({ page }) => {
+  const entry = { json: COMPUTES as unknown };
+  const calls = await open(
+    page,
+    { refuse: { status: 404, json: { error: { code: "KRISHIV_COMPUTE_NOT_FOUND", message: "no such compute" } } } },
+    { [`GET ${WS}/computes`]: entry },
+  );
+  const bar = page.getByRole("toolbar", { name: "Query actions" });
+  await expect(bar.getByRole("button", { name: /default/ })).toBeVisible();
+  entry.json = { ...COMPUTES, items: COMPUTES.items.filter((c) => c.name !== "default") };
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.getByRole("alert")).toHaveText("This compute was deleted. Choose another one.");
+  await expect(bar.getByRole("button", { name: /default/ })).toHaveCount(0);
+  expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
 });
 
 /** A promise the test settles: `open()` lets a held call answer. */

@@ -18,11 +18,14 @@
     what,
     actions,
     stoppedByBudget,
+    computeStopped = false,
   }: {
     what: "file" | "expired" | "rows" | "next" | "unread" | "cancelled";
     actions?: Snippet;
     /** The budget that cancelled the statement, if one did. */
     stoppedByBudget?: { name: string; month: string } | null;
+    /** The compute that ran the statement is stopped now: that is why its rows are gone. */
+    computeStopped?: boolean;
   } = $props();
 </script>
 
@@ -43,6 +46,8 @@
   </p>
 {:else if what === "file"}
   <Empty icon="folder" title={m.fileMissingTitle()} body={m.fileMissingBody()} {actions} />
+{:else if computeStopped}
+  <Empty icon="hist" title={m.goneTitle()} body={m.stoppedBody()} {actions} />
 {:else if what === "expired"}
   <Empty icon="hist" title={m.expiredTitle()} body={m.expiredBody()} {actions} />
 {:else}

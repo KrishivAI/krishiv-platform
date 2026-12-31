@@ -487,8 +487,18 @@
     }),
   );
 
+  // With no text there is nothing to run, and what went wrong before is no longer about anything here.
+  let blank = $state(false);
+  $effect(() => {
+    if (editor) blank = editor.read().doc.trim() === "";
+  });
   function edited(text: string) {
     docVersion++;
+    blank = text.trim() === "";
+    if (blank && !busy) {
+      callError = undefined;
+      if (s?.state === "failed") runId = undefined;
+    }
     if (opening || missing || openError !== undefined) return;
     if (!save?.path) drafts[ws] = text;
     save?.change(text);
@@ -662,10 +672,14 @@
   // Loaded when a run meets a stopped compute: the page stays inside its size budget (U5).
   const stoppedRunPart = () => import("#lib/computes/StoppedRun.svelte");
   const stopped = $derived(stoppedRun(runError, lastRun?.compute === compute?.name ? compute : null));
+  const computeGone = $derived(runError?.class === "KRISHIV_COMPUTE_NOT_FOUND");
   // The listed state may be older than the refusal.
   $effect(() => {
-    if (runError?.class === COMPUTE_STOPPED) void client.invalidateQueries({ queryKey: keys.computeAll(ws) });
+    if (runError?.class === COMPUTE_STOPPED || computeGone)
+      void client.invalidateQueries({ queryKey: keys.computeAll(ws) });
   });
+  // A compute that stopped has dropped its results.
+  const computeStopped = $derived(usable.data?.items.some((c) => c.name === s?.compute && c.state === "stopped"));
   const command = $derived(s?.state === "succeeded" && s.statement_kind === "command");
 
   // The rows are read while the statement still runs: the engine holds a bounded part of an unread result, so a
@@ -968,7 +982,7 @@
     <button
       class="k-btn k-btn--primary"
       onclick={() => void run()}
-      disabled={!compute || fileBlocked}
+      disabled={!compute || fileBlocked || blank}
       aria-keyshortcuts="Control+Enter Meta+Enter"
       title={touch() ? undefined : m.runKey()}
     >
@@ -1160,7 +1174,15 @@
           {:else if opening}
             <p class="sqlx-ok" role="status" aria-live="polite">{m.opening({ name: tabName(file) })}</p>
           {:else if noCompute && !reopened}
-            <Empty icon="cpu" title={m.noComputeTitle()} body={m.noComputeBody()} />
+            {#snippet add()}
+              <a class="k-btn k-btn--primary" href={resolve("/(app)/w/[ws]/computes/new", { ws })}>{m.newCompute()}</a>
+            {/snippet}
+            {@const mayAdd = caps.data?.create.includes("compute") ?? false}
+            <Empty
+              title={m.noComputeTitle()}
+              body={mayAdd ? m.noComputeAdd() : m.noComputeBody()}
+              actions={mayAdd ? add : undefined}
+            />
           {:else if stopped && runError}
             {@const compute = stopped}
             {@const failure = runError}
@@ -1169,6 +1191,8 @@
                 <StoppedRun {ws} {compute} {failure} onStarted={() => void run(lastRun)} />
               {/snippet}
             </Lazy>
+          {:else if computeGone}
+            <p class="sqlx-note" role="alert">{m.computeGone()}</p>
           {:else if callError}
             <SqlError error={callError} onRetry={reopened ? undefined : run} />
           {:else if early && usable.isError}
@@ -1380,7 +1404,7 @@
 {#snippet goneState(what: "file" | "expired" | "rows" | "next" | "unread" | "cancelled", actions?: Snippet)}
   <Lazy load={() => import("#lib/sql/Gone.svelte")}>
     {#snippet children(Gone)}
-      <Gone {what} {actions} stoppedByBudget={s?.stopped_by_budget} />
+      <Gone {what} {actions} stoppedByBudget={s?.stopped_by_budget} {computeStopped} />
     {/snippet}
   </Lazy>
 {/snippet}

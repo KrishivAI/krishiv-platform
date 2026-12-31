@@ -34,12 +34,14 @@
   const me = createQuery(() => meQuery());
   const recent = createInfiniteQuery(() => recentQuery(ws, me.data?.id));
 
-  let list: HTMLElement;
+  let list = $state<HTMLElement>();
   async function more(): Promise<void> {
     if (recent.isFetchingNextPage) return;
+    const pressed = document.activeElement;
     const read = await recent.fetchNextPage();
-    // The button goes with the last page, and must not take the focus along.
-    if (!read.hasNextPage) list.focus();
+    // The button goes with the last page, and must not take the focus along; a focus that moved on stays there.
+    const now = document.activeElement;
+    if (!read.hasNextPage && (now === pressed || now === document.body)) list?.focus();
   }
 
   // The statement is read before the panel turns to it: it may have expired since the list was read.

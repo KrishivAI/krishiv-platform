@@ -513,7 +513,13 @@
     {:else if tab === "sample"}
       <Lazy load={sampleView} loading={Loading}>
         {#snippet children(SampleView)}
-          <SampleView {ws} parts={nameParts(o.full_name)} bind:runId={sampleRun} {allowed} />
+          <SampleView
+            {ws}
+            parts={nameParts(o.full_name)}
+            bind:runId={sampleRun}
+            {allowed}
+            accessHref={toTab("grants")}
+          />
         {/snippet}
       </Lazy>
     {:else}

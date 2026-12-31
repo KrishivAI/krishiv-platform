@@ -1,8 +1,9 @@
 {
   "expiredTitle": "This result has expired",
-  "expiredBody": "A result is kept for an hour after its last page was read. Run the statement again to see it.",
+  "expiredBody": "A result is kept for an hour at most, and only while its compute runs. Run the statement again to see it.",
   "goneTitle": "The compute no longer holds these rows",
   "goneBody": "Run the statement again to see its result.",
+  "stoppedBody": "It was stopped, and a stopped compute keeps no results. Run the statement again.",
   "fileMissingTitle": "This file is not in your files",
   "fileMissingBody": "It may have been moved or deleted. Start a new query, or find it in Files.",
   "pageGone": "The compute no longer holds the next rows. Run the statement again to read them.",

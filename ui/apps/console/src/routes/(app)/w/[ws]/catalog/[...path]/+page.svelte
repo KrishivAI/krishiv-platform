@@ -99,35 +99,33 @@
   let certifyFor = $state.raw({ object: "", time: 0 });
   let certifySaid = $state("");
   let copied = $state("");
-  let nameFailed = $state(false);
-  /** The page's address, shown to copy by hand when it could not be copied. */
-  let linkFailed = $state("");
+  /** The name or the page's address, shown to copy by hand when it could not be copied. */
+  let byHand = $state<{ label: string; text: string }>();
   // The page stays mounted from object to object: neither the open form nor what was said belongs to the next one.
   beforeNavigate(({ to }) => {
     if (to?.url.pathname === page.url.pathname) return;
     certifying = false;
     certifySaid = "";
     copied = "";
-    nameFailed = false;
-    linkFailed = "";
+    byHand = undefined;
     lead = undefined;
     more = [];
     ask = undefined;
   });
   async function copyName(text: string) {
-    copied = linkFailed = "";
-    nameFailed = false;
+    copied = "";
+    byHand = undefined;
     // On a server opened without https the browser has no clipboard at all, which throws here too.
     try {
       await navigator.clipboard.writeText(text);
       copied = m.nameCopied();
     } catch {
-      nameFailed = true;
+      byHand = { label: b.nameCopyFailed(), text };
     }
   }
   async function copyLink() {
-    copied = linkFailed = "";
-    nameFailed = false;
+    copied = "";
+    byHand = undefined;
     const at = new URL(page.url.href);
     at.searchParams.delete("share");
     const address = at.origin + at.pathname + at.search;
@@ -135,7 +133,7 @@
       await navigator.clipboard.writeText(address);
       copied = b.copied();
     } catch {
-      linkFailed = address;
+      byHand = { label: b.copyFailed(), text: address };
     }
   }
   function share() {
@@ -273,11 +271,10 @@
       {/snippet}
     </PageHead>
     <span class="sr-only" role="status">{copied || certifySaid}</span>
-    {#if nameFailed}<p role="alert">{b.nameCopyFailed()}</p>{/if}
-    {#if linkFailed}
+    {#if byHand}
       <div class="k-field o-link" role="alert">
-        <label for="o-link">{b.copyFailed()}</label>
-        <input id="o-link" class="k-input" readonly value={linkFailed} onfocus={(e) => e.currentTarget.select()} />
+        <label for="o-link">{byHand.label}</label>
+        <input id="o-link" class="k-input" readonly value={byHand.text} onfocus={(e) => e.currentTarget.select()} />
       </div>
     {/if}
     {#if markable && certifyFor.object === markable}

@@ -59,8 +59,9 @@ other people find the job under **Jobs**.
 
 With one compute that you may use, queries run on it and nothing is asked. Its name stands beside **Run**, with its
 state when it is not running. With two or more, the name is a picker. It starts at the compute you chose last in this
-workspace, or at the workspace's default. With no compute shared with you, the editor is read-only: ask a workspace
-admin for one.
+workspace, or at the workspace's default. With no compute that you may use, the editor is read-only: ask a
+workspace admin for one, or add one with **New compute** if you may. If the chosen compute was deleted meanwhile, the
+page says so and you choose another one.
 
 A statement sent to a stopped compute starts it and waits. While it waits, the results area says what for:
 
@@ -87,7 +88,7 @@ the rows read so far, for example **First 10,000 rows**, and says that there may
 |---|---|
 | Rows the console holds | The first 100,000 |
 | One page of rows | 10,000 rows or 16 MiB, whichever comes first |
-| How long a result is kept | One hour after its last page was read |
+| How long a result is kept | One hour after its last page was read, and only while its compute runs |
 | How many results are kept | Your 50 most recent on each compute |
 
 A single row larger than 16 MiB is shown alone. When a result has expired, or newer statements have replaced it, run the statement again.
@@ -104,7 +105,7 @@ before you scroll.
 | CSV | UTF-8 text with a header row. `NULL` is an empty field, an empty string is `""` |
 | Parquet | The columns with the engine's own types |
 
-Download within an hour of reading the last page; a download reads the result too, so the hour starts again. The compute
+Download within an hour of reading the last page, while the compute still runs; a download reads the result too, so the hour starts again. The compute
 keeps a large result (more than about 10 MiB) only from the last page read. After you scroll past its first page, or
 download it once, a download is refused: run the statement again and download before you scroll. A download of such a
 result also ends scrolling through it.
