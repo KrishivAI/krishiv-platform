@@ -61,7 +61,6 @@
     "other": "{count} credits"
   },
   "savedOk": "Saved",
-  "savedTitle": "Saved to My files",
   "notSavedYet": "Not saved yet",
   "saving": "Saving…",
   "saveFailed": "Couldn't save",
@@ -93,7 +92,6 @@
     "other": "{count} rows."
   },
   "openQueries": "Open queries",
-  "newQueryTab": "New query",
   "newQueryTabLabel": "New query tab",
   "closeTab": "Close {name}",
   "reopenTab": "Reopen closed tab",

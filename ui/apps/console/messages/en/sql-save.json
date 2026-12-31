@@ -24,7 +24,6 @@
   "readOnly": "Read only",
   "copyToEdit": "Copy to edit",
   "scheduleValues": "Every run uses these values: {values}",
-  "inFiles": "Saved in My files",
   "noResult": "No result yet",
   "runsOn": "Runs on",
   "chooseCompute": "Choose the compute",

@@ -29,7 +29,7 @@
     note = em.fileReading({ name: tabName(path) });
     try {
       if (pathProblem(path)) throw new Error("not a path of My files");
-      const { text } = await readFile(w, path);
+      const text = await readFile(w, path);
       if (!current()) return;
       if (values.name === "")
         values.name = tabName(path)

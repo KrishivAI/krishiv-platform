@@ -2,7 +2,7 @@
 <!-- Copyright 2026 Krishiv AI -->
 <!--
   @component
-  Why the open file is not saved: a save that holds back a move elsewhere, or a change made to the file by someone else.
+  Why the open query is not saved: a save that holds back a move elsewhere, or a change made to it by someone else.
   Loaded once there is such a problem.
 -->
 <script lang="ts">

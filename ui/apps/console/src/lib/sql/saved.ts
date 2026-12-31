@@ -1,33 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// The editor's saved files (UI1-5b): a tab's text lives in the person's `me.files` volume, written 2 s after the
-// last keystroke with the version token the file last showed. A token that is no longer the head answers `409
-// KRISHIV_FILE_CHANGED`: the tab stops saving and says "Changed since you opened it"; nothing is written over
+// The editor's saving (UI1-5b): a saved query is written 2 s after the last keystroke with the version token it last
+// showed. A token that is no longer the head answers `409 KRISHIV_FILE_CHANGED` or `412`: the tab stops saving and
+// says "Changed since you opened it"; nothing is written over
 // another's change without the person's word. No browser framework here, so the controller is tested with plain
 // timers.
 
-/** The volume of My files. */
-export const MY_FILES = "me.files";
 /** Write this long after the last change. */
 export const AUTOSAVE_IDLE_MS = 2_000;
-/** The name a new tab's file gets, then "Untitled 2.sql" and on while a name is taken. */
-export const UNTITLED = "Untitled";
-/** A create stops looking for a free name after this many taken ones (then it says it could not save). */
-export const UNTITLED_TRIES = 20;
-
-/**
- * Where a tab stands with its file; `idle` is a tab with no file and nothing typed yet. `unserved`: the server does not
- * serve files: nothing is written, the tab keeps its text and it counts as unsaved.
- */
-export type SaveState = "idle" | "saved" | "dirty" | "saving" | "failed" | "conflict" | "unserved";
-
-/** A write's ticket was answered `404`: this server does not serve My files (0.1 has no files route). */
-export class FilesNotServed extends Error {
-  constructor() {
-    super("files are not served");
-    this.name = "FilesNotServed";
-  }
-}
+/** Where a tab stands with what is stored; `idle` is a new query nobody has typed in yet. */
+export type SaveState = "idle" | "saved" | "dirty" | "saving" | "failed" | "conflict";
 
 /** What a write answers: the path the file now has and the token the next write sends. */
 export type Written = { path: string; version_token: string };
@@ -45,24 +27,8 @@ export function pathProblem(path: string): "empty" | "segment" | "reserved" | "l
   return null;
 }
 
-/** The `n`-th name a new tab's file tries: "Untitled.sql", "Untitled 2.sql", … */
-export function untitledName(n: number): string {
-  return n <= 1 ? `${UNTITLED}.sql` : `${UNTITLED} ${n}.sql`;
-}
-
-/** The copy a conflicted tab saves to: "late devices.sql" → "late devices (copy).sql", then "(copy 2)". */
-export function copyName(path: string, n: number): string {
-  const slash = path.lastIndexOf("/");
-  const dir = path.slice(0, slash + 1);
-  const file = path.slice(slash + 1);
-  const dot = file.lastIndexOf(".");
-  const [stem, ext] = dot > 0 ? [file.slice(0, dot), file.slice(dot)] : [file, ""];
-  return `${dir}${stem} (${n <= 1 ? "copy" : `copy ${n}`})${ext}`;
-}
-
-/** The tab's label: the file's name without its folders, or "Untitled" before the first save. */
-export function tabName(path: string | undefined): string {
-  if (!path) return UNTITLED;
+/** A file's name without its folders. */
+export function tabName(path: string): string {
   return path.slice(path.lastIndexOf("/") + 1);
 }
 
@@ -85,7 +51,7 @@ function refused(e: unknown): boolean {
 }
 
 export type SaveIo = {
-  /** Writes `text` at `path`; `token` undefined is a create that must not replace a file there. */
+  /** Writes `text` at `path`; `token` undefined asks for a new one beside it. */
   write(path: string, text: string, token: string | undefined): Promise<Written>;
 };
 
@@ -100,26 +66,9 @@ const realTimers: Timers = {
 };
 
 /**
- * Creates `text` at the first free `name(n)`, n from 1 to `UNTITLED_TRIES` ("Untitled.sql", "Untitled 2.sql", …): a
- * name already taken answers "changed" and the next is tried.
- */
-export async function createFree(io: SaveIo, name: (n: number) => string, text: string): Promise<Written> {
-  let last: unknown;
-  for (let n = 1; n <= UNTITLED_TRIES; n++) {
-    try {
-      return await io.write(name(n), text, undefined);
-    } catch (e) {
-      if (!isChanged(e)) throw e;
-      last = e;
-    }
-  }
-  throw last;
-}
-
-/**
  * One tab's autosave. `change()` on every edit; a write starts `AUTOSAVE_IDLE_MS` after the last one, one at a time,
- * and another follows if the text moved on meanwhile. A tab with no file creates "Untitled.sql" (or the first free
- * "Untitled n.sql") on its first save and reports the path through `onPath`. `onState` hears every change of state.
+ * and another follows if the text moved on meanwhile. A new query has no path and is never written: it is saved under a
+ * name the person gives it. `onPath` hears the path of a copy, `onState` every change of state.
  */
 export class Autosave {
   #io: SaveIo;
@@ -140,7 +89,7 @@ export class Autosave {
 
   constructor(options: {
     io: SaveIo;
-    /** The text a tab with no file starts with: unchanged, it is never saved. */
+    /** The text a new query starts with: unchanged, nothing is unsaved. */
     starter: string;
     onState: (s: SaveState, error?: unknown) => void;
     onPath?: (path: string) => void;
@@ -180,14 +129,14 @@ export class Autosave {
   change(text: string): void {
     if (this.#disposed) return;
     this.#text = text;
-    if (this.#state === "conflict" || this.#state === "unserved") return;
+    if (this.#state === "conflict") return;
     this.#cancelTimer();
     if (text === this.#saved && !this.#unsure) {
       if (!this.#writing) this.#set(this.#path ? "saved" : "idle");
       return;
     }
     if (!this.#writing) this.#set("dirty");
-    this.#timer = this.#timers.set(() => void this.flush(), AUTOSAVE_IDLE_MS);
+    if (this.#path) this.#timer = this.#timers.set(() => void this.flush(), AUTOSAVE_IDLE_MS);
   }
 
   /** Writes now if anything is unsaved (leaving the page, a run, the person's retry). */
@@ -199,7 +148,7 @@ export class Autosave {
     if (this.#stopped()) return;
     if (this.#text === this.#saved && !this.#unsure) return;
     const epoch = this.#epoch;
-    const p = this.#write(this.#text, epoch);
+    const p = this.#write(this.#path!, this.#text, epoch);
     this.#writing = p;
     try {
       await p;
@@ -209,9 +158,9 @@ export class Autosave {
     this.#rearm(epoch);
   }
 
-  /** Nothing is written any more: the typing was dropped, or the person decides first. */
+  /** Nothing is written: a new query, typing that was dropped, or the person decides first. */
   #stopped(): boolean {
-    return this.#disposed || this.#state === "conflict" || this.#state === "unserved";
+    return !this.#path || this.#disposed || this.#state === "conflict";
   }
 
   /** After a write: typing that arrived meanwhile is saved `AUTOSAVE_IDLE_MS` from now (one timer only). */
@@ -223,7 +172,7 @@ export class Autosave {
     }
   }
 
-  /** "Save as a copy" from a conflict: the tab's text goes to a new file next to the old one, and the tab follows. */
+  /** "Save as a copy" from a conflict: the tab's text goes to a new query beside the old one, and the tab follows. */
   async saveCopy(): Promise<void> {
     if (this.#state !== "conflict" || !this.#path) return;
     const base = this.#path;
@@ -232,10 +181,10 @@ export class Autosave {
     this.#set("saving");
     const text = this.#text;
     // The copy counts as the write in flight: typing meanwhile waits for it and then goes to the copy, never to
-    // the file that conflicted.
+    // the one that conflicted.
     const p = (async () => {
       try {
-        const w = await createFree(this.#io, (n) => copyName(base, n), text);
+        const w = await this.#io.write(base, text, undefined);
         if (epoch !== this.#epoch) return;
         this.#done(w, text);
       } catch (e) {
@@ -267,27 +216,21 @@ export class Autosave {
     this.#cancelTimer();
   }
 
-  async #write(text: string, epoch: number): Promise<void> {
+  async #write(path: string, text: string, epoch: number): Promise<void> {
     this.#set("saving");
     try {
-      const w = this.#path
-        ? await this.#io.write(this.#path, text, this.#token)
-        : await createFree(this.#io, untitledName, text);
+      const w = await this.#io.write(path, text, this.#token);
       if (epoch !== this.#epoch) return;
       this.#done(w, text);
     } catch (e) {
       if (epoch !== this.#epoch) return;
-      if (e instanceof FilesNotServed) {
-        this.#set("unserved");
-        return;
-      }
-      if (this.#path && isChanged(e)) {
+      if (isChanged(e)) {
         this.#set("conflict", e);
         return;
       }
-      if (this.#path && !refused(e)) this.#unsure = true;
+      if (!refused(e)) this.#unsure = true;
       // Refused, and undone since: what is stored is what shows.
-      if (this.#path && !this.#unsure && this.#text === this.#saved) this.#set("saved");
+      if (!this.#unsure && this.#text === this.#saved) this.#set("saved");
       else this.#set("failed", e);
     }
   }

@@ -15,7 +15,6 @@ import { BACKFILL_SERVED, REPLAY_SERVED } from "#lib/jobs/served.ts";
 import { ONBOARDING_SERVED } from "#lib/onboarding-served.ts";
 import { DRIFT_SERVED } from "#lib/projects/served.ts";
 import { ACCESS_REQUESTS_SERVED } from "#lib/requests/served.ts";
-import { MY_FILES_SERVED } from "#lib/sql/served.ts";
 
 const SRC = join(import.meta.dirname, "../..");
 const DESCRIPTION = join(SRC, "../../../../openapi.json");
@@ -44,7 +43,7 @@ function sources(): { file: string; text: string }[] {
 const WAITING: Record<string, readonly string[]> = {
   // Replay from a task: `jobs/served.ts` keeps its button off the run page.
   "JB-2 replay": ["POST /w/{}/runs/{}:replay"],
-  // My files. The SQL editor asks once, takes the 404 as "no files here" and keeps the text in the page.
+  // My files. Only a job started from a file (`jobs/new?file=`) reads one.
   "DI1-b1b": ["POST /w/{}/tickets"],
   // What a connection's test found, its sessions, and the foreign catalogs of outside databases.
   "PG-1 piece 12": [
@@ -118,10 +117,6 @@ describe("the routes the console calls", () => {
       .filter(([c]) => !served.has(c) && !waiting.has(c) && !closed.has(c))
       .map(([c, files]) => `${c} (${files.join(", ")})`);
     expect(missing.sort()).toEqual([]);
-  });
-
-  it("list the query files exactly when the server opens them", () => {
-    expect(MY_FILES_SERVED).toBe(served.has("POST /w/{}/tickets"));
   });
 
   it("leave the waiting list once they are served or nothing calls them", () => {

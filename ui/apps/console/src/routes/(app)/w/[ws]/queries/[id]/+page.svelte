@@ -33,7 +33,6 @@
   import CopyLink from "#lib/share/CopyLink.svelte";
   import { errorHint } from "#lib/sql/hint.ts";
   import { planLines } from "#lib/sql/plan.ts";
-  import { encodePath } from "#lib/sql/saved.ts";
   import Empty from "#lib/states/Empty.svelte";
   import { offerOf } from "#lib/requests/offer.ts";
   import Refused from "#lib/requests/Refused.svelte";
@@ -116,7 +115,7 @@
   const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
   const again = createMutation(() => ({
     mutationFn: () => openAgain(ws, { id }),
-    onSuccess: (path: string) => goto(resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: encodePath(path) })),
+    onSuccess: () => goto(resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: "" })),
   }));
 </script>
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // What a person does with a query of the list: cancel it, run it again.
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { NOW, QUERIES, stubApi } from "./stubs";
 import { open, listCalls } from "./queries-page";
 import { fitsEverywhere } from "./widths";
@@ -46,42 +46,6 @@ test("a refused cancel names why", async ({ page }) => {
   await expect(page.getByText("Could not cancel the query. The compute is not reachable.")).toBeVisible();
 });
 
-/** My files on the data plane for a test that only creates: tickets, then `PUT` with `If-None-Match: *`. */
-
-async function myFiles(page: Page, taken: readonly string[] = []) {
-  const files = new Map<string, string>(taken.map((p) => [p, ""]));
-  const puts: { path: string; text: string }[] = [];
-  await page.route(
-    (url) => url.pathname === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tickets",
-    async (route) => {
-      const path = encodeURIComponent(String((route.request().postDataJSON() as { path: string }).path));
-      await route.fulfill({
-        json: { ticket: "tk-1", url: `/data/v1/acme/me.files/${path}`, expires_at: "2026-11-29T18:00:00Z" },
-      });
-    },
-  );
-  await page.route(
-    (url) => url.pathname.startsWith("/data/v1/acme/me.files/"),
-    async (route) => {
-      const req = route.request();
-      const path = decodeURIComponent(new URL(req.url()).pathname.slice("/data/v1/acme/me.files/".length));
-      if (req.method() === "GET") {
-        const text = files.get(path);
-        return text === undefined
-          ? route.fulfill({ status: 404, json: { error: { code: "KRISHIV_NOT_FOUND", message: "gone" } } })
-          : route.fulfill({ body: text, headers: { "Content-Type": "text/plain", ETag: '"v1"' } });
-      }
-      const text = req.postData() ?? "";
-      if (files.has(path))
-        return route.fulfill({ status: 409, json: { error: { code: "KRISHIV_FILE_CHANGED", message: "taken" } } });
-      puts.push({ path, text });
-      files.set(path, text);
-      return route.fulfill({ json: { file_id: `fil-${path}`, path, version: "s1", version_token: "v1" } });
-    },
-  );
-  return puts;
-}
-
 test("a query's page shows its tag, and a query without one shows none", async ({ page }) => {
   const cx = QUERIES.find((r) => r.query_id === "q_cx1");
   await page.clock.setFixedTime(new Date(NOW));
@@ -124,17 +88,17 @@ test("run again opens a cancelled query's text in the SQL editor, never runs the
   const stubs = await stubApi(page, {
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_cx1": { json: { ...cx, statement_text: text } },
   });
-  // The person's own "Untitled.sql" is there already: the text takes the next free name.
-  const puts = await myFiles(page, ["Untitled.sql"]);
   await page.goto("/w/acme/queries");
   await stubs.settled();
   await page
     .getByRole("button", { name: /^Run again: open the query SELECT \* FROM samples\.orders_10gb.* in the SQL editor/ })
     .click();
-  await expect(page).toHaveURL(/\/w\/acme\/sql\/Untitled%202\.sql$/);
+  await expect(page).toHaveURL(/\/w\/acme\/sql$/);
   const masked = "-- The text as the query's record keeps it: its values are masked. Check them before you run it.";
-  expect(puts).toEqual([{ path: "Untitled 2.sql", text: `${masked}\n${text}\n` }]);
-  await expect(page.getByRole("textbox", { name: /SQL/ })).toContainText(text);
+  const editor = page.getByRole("textbox", { name: /SQL/ });
+  await expect(editor).toContainText(masked);
+  await expect(editor).toContainText(text);
+  await expect(page.getByRole("alert")).toHaveCount(0);
   // Nothing ran: the person checks the text and runs it there.
   expect(
     stubs.sent.some((s) => s.method === "POST" && s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements"),
@@ -144,30 +108,6 @@ test("run again opens a cancelled query's text in the SQL editor, never runs the
     (s) => s.method === "GET" && s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_cx1",
   );
   expect(new URL(read?.request.url() ?? "http://x").search).toBe("");
-});
-
-test("run again on a server without files opens the text in a new tab of the editor, and shows no error", async ({
-  page,
-}) => {
-  const text = "DELETE FROM main.ops.readings WHERE day < ?";
-  const cx = QUERIES.find((r) => r.query_id === "q_cx1");
-  await page.clock.setFixedTime(new Date(NOW));
-  const stubs = await stubApi(page, {
-    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_cx1": { json: { ...cx, statement_text: text } },
-    "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tickets": {
-      status: 404,
-      json: { error: { code: "not_found", message: "not found", support_id: "s-404" } },
-    },
-  });
-  await page.goto("/w/acme/queries");
-  await stubs.settled();
-  await page
-    .getByRole("button", { name: /^Run again: open the query SELECT \* FROM samples\.orders_10gb.* in the SQL editor/ })
-    .click();
-  await expect(page).toHaveURL(/\/w\/acme\/sql$/);
-  await expect(page.getByRole("textbox", { name: /SQL/ })).toContainText(text);
-  await expect(page.getByRole("alert")).toHaveCount(0);
-  expect(stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith("/statements"))).toEqual([]);
 });
 
 test("a record with no text cannot run again, and says so in words", async ({ page }) => {

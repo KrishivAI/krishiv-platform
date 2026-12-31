@@ -1,5 +1,5 @@
 ---
-description: "Write and run SQL in the Krishiv console: the editor and its files, choosing a compute, reading results, and the history of queries."
+description: "Write and run SQL in the Krishiv console: the editor and its saved queries, choosing a compute, reading results, and the history of queries."
 ---
 
 # SQL editor and queries
@@ -19,10 +19,10 @@ The SQL itself is the engine's, which follows Spark SQL: see the
 
 - `Ctrl Enter` (`Cmd Enter` on a Mac) or **Run** runs the statement. With text selected, only the selection runs.
   While the list of computes is still loading, the statement waits and runs once it is there.
-- A new query is not saved by itself yet: the server does not take files from the editor. Its text stays while you move
-  about in the console, and the browser asks before you close or refresh the page. Choose **Save** to keep it.
-- Each open file has a tab. `Alt Shift T` opens the tab you closed last.
-- If someone else saved the file after you opened it, your text is not saved over theirs. Open their version, or save
+- A new query is not saved by itself. Its text stays while you move about in the console, and the browser asks before you
+  close or refresh the page. Choose **Save** to keep it as a saved query.
+- Each open query has a tab. `Alt Shift T` opens the tab you closed last.
+- If someone else saved the query after you opened it, your text is not saved over theirs. Open their version, or save
   yours as a copy.
 - The left section lists the tables you may use and, below them, the queries and notebooks. Choosing a table's name puts
   it in the statement at the cursor. The buttons in the top bar show and hide the section, and its border can be
@@ -136,7 +136,7 @@ On a phone the same menu has **Choose the compute**, which shows the choice agai
 lists older ones.
 
 A query goes on when you leave the page. When you come back, click it in the history: its result shows while it is
-kept. When it is not, or when the query failed or was cancelled, **Open its text** opens the text as a new file. The
+kept. When it is not, or when the query failed or was cancelled, **Open its text** opens the text as a new query. The
 text has its values masked, so put the values back before you run it.
 
 ## Share a result

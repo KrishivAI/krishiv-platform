@@ -1,20 +1,19 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- "Queries and notebooks", under the tables: the saved queries by title, then the query files (once the server
-     opens them) and notebooks at the top of My files. Each is a link to its page; the open one is marked. Loaded after the editor. -->
+<!-- "Queries and notebooks", under the tables: the saved queries by title, then the notebooks at the top of My files.
+     Each is a link to its page; the open one is marked. Loaded after the editor. -->
 <script lang="ts">
   import { createInfiniteQuery, createQuery } from "@tanstack/svelte-query";
-  import { untrack } from "svelte";
   import { resolve } from "$app/paths";
   import { filesQuery, levelOf } from "#lib/catalog/files.ts";
   import { lookupQuery } from "#lib/catalog/objects.ts";
   import { savedQueriesQuery } from "#lib/dashboards/edit-queries.ts";
+  import { MY_FILES } from "#lib/files/places.ts";
   import * as m from "#lib/i18n/gen/sql-save.ts";
   import * as q from "#lib/i18n/gen/sql.ts";
   import Icon from "#lib/ui/Icon.svelte";
-  import { encodePath, MY_FILES } from "./saved.ts";
+  import { encodePath } from "./saved.ts";
   import { savedQueryPath } from "./saved-query.ts";
-  import { MY_FILES_SERVED } from "./served.ts";
 
   let {
     ws,
@@ -22,7 +21,7 @@
     onleave,
   }: {
     ws: string;
-    /** The open query: a file of My files, `query:<name>`, or "" for a new one. */
+    /** The open query: `query:<name>`, or "" for a new one. */
     active: string;
     /** A row was followed (the drawer closes). */
     onleave?: () => void;
@@ -39,20 +38,10 @@
     retry: false,
   }));
 
-  const OPENS = MY_FILES_SERVED ? /\.(sql|ipynb)$/i : /\.ipynb$/i;
-  const mine = $derived(levelOf(files.data?.pages ?? [], "").files.filter((f) => OPENS.test(f.path)));
+  const notebooks = $derived(levelOf(files.data?.pages ?? [], "").files.filter((f) => /\.ipynb$/i.test(f.path)));
   const none = $derived(
-    queries.isSuccess && queries.data.length === 0 && mine.length === 0 && !files.isLoading && !files.hasNextPage,
+    queries.isSuccess && queries.data.length === 0 && notebooks.length === 0 && !files.isLoading && !files.hasNextPage,
   );
-
-  // A new query became a file since the list was read.
-  $effect(() => {
-    const path = active;
-    if (!MY_FILES_SERVED || !path.endsWith(".sql") || path.includes("/")) return;
-    untrack(() => {
-      if (files.isSuccess && !files.hasNextPage && !mine.some((f) => f.path === path)) void files.refetch();
-    });
-  });
 
   const sql = (path: string) => resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: encodePath(path) });
   const notebook = (id: string) => resolve("/(app)/w/[ws]/notebooks/[file]", { ws, file: id });
@@ -93,12 +82,8 @@
       {@const path = savedQueryPath(q.name)}
       {@render row(sql(path), "code", q.title || q.name, path === active)}
     {/each}
-    {#each mine as f (f.path)}
-      {#if /\.ipynb$/i.test(f.path)}
-        {@render row(notebook(f.file_id), "file", f.path.replace(/\.ipynb$/i, ""), false)}
-      {:else}
-        {@render row(sql(f.path), "file", f.path, f.path === active)}
-      {/if}
+    {#each notebooks as f (f.path)}
+      {@render row(notebook(f.file_id), "file", f.path.replace(/\.ipynb$/i, ""), false)}
     {/each}
   </ul>
   {#if files.hasNextPage}

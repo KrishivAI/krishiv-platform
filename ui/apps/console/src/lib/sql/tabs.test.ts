@@ -87,16 +87,19 @@ describe("closed tabs", () => {
 
 describe("remembered tabs", () => {
   it("read back what was stored", () => {
-    const tabs = ["a.sql", DRAFT, "f/b.sql"];
-    expect(parseTabs(storeTabs(tabs, "f/b.sql"))).toEqual({ tabs, active: "f/b.sql" });
+    const tabs = ["query:a", DRAFT, "query:f_b"];
+    expect(parseTabs(storeTabs(tabs, "query:f_b"))).toEqual({ tabs, active: "query:f_b" });
     expect(parseTabs(storeTabs(tabs, DRAFT))).toEqual({ tabs, active: DRAFT });
   });
 
-  it("drop what is not a path, repeats, and anything past the limit", () => {
-    const many = Array.from({ length: MAX_TABS + 5 }, (_, i) => `q${i}.sql`);
-    const odd = JSON.stringify({ tabs: ["a.sql", "a.sql", "../x", 3, null, ".versions/v"], active: "../x" });
-    expect(parseTabs(odd)).toEqual({ tabs: ["a.sql"], active: undefined });
-    expect(parseTabs(storeTabs(many, `q${MAX_TABS + 2}.sql`))).toEqual({
+  it("drop what is no saved query, repeats, and anything past the limit", () => {
+    const many = Array.from({ length: MAX_TABS + 5 }, (_, i) => `query:q${i}`);
+    const odd = JSON.stringify({
+      tabs: ["query:a", "query:a", "late devices.sql", "../x", 3, null, ".versions/v"],
+      active: "../x",
+    });
+    expect(parseTabs(odd)).toEqual({ tabs: ["query:a"], active: undefined });
+    expect(parseTabs(storeTabs(many, `query:q${MAX_TABS + 2}`))).toEqual({
       tabs: many.slice(0, MAX_TABS),
       active: undefined,
     });
@@ -107,7 +110,7 @@ describe("remembered tabs", () => {
     expect(parseTabs(null)).toEqual(none);
     expect(parseTabs("{")).toEqual(none);
     expect(parseTabs("null")).toEqual(none);
-    expect(parseTabs('["a.sql"]')).toEqual(none);
+    expect(parseTabs('["query:a"]')).toEqual(none);
     expect(parseTabs('{"tabs":1}')).toEqual(none);
   });
 });

@@ -59,7 +59,6 @@ export const elapsed = (values: { time: string | number }): string => msg("sql",
 export const noComputeShort = (): string => msg("sql", "noComputeShort", "No compute");
 export const cost = (values: { count: number }): string => plural("sql", "cost", {"one":"{count} credit","other":"{count} credits"} as { other: string }, values);
 export const savedOk = (): string => msg("sql", "savedOk", "Saved");
-export const savedTitle = (): string => msg("sql", "savedTitle", "Saved to My files");
 export const notSavedYet = (): string => msg("sql", "notSavedYet", "Not saved yet");
 export const saving = (): string => msg("sql", "saving", "Saving…");
 export const saveFailed = (): string => msg("sql", "saveFailed", "Couldn't save");
@@ -88,7 +87,6 @@ export const msgStarted = (): string => msg("sql", "msgStarted", "Started runnin
 export const msgFinished = (values: { time: string | number }): string => msg("sql", "msgFinished", "Finished in {time}.", values);
 export const msgRows = (values: { count: number }): string => plural("sql", "msgRows", {"one":"{count} row.","other":"{count} rows."} as { other: string }, values);
 export const openQueries = (): string => msg("sql", "openQueries", "Open queries");
-export const newQueryTab = (): string => msg("sql", "newQueryTab", "New query");
 export const newQueryTabLabel = (): string => msg("sql", "newQueryTabLabel", "New query tab");
 export const closeTab = (values: { name: string | number }): string => msg("sql", "closeTab", "Close {name}", values);
 export const reopenTab = (): string => msg("sql", "reopenTab", "Reopen closed tab");

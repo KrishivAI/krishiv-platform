@@ -61,7 +61,6 @@
     "other": "[{count} çrédîtš ····]"
   },
   "savedOk": "[Šávéd ·]",
-  "savedTitle": "[Šávéd tö Mý fîléš ·····]",
   "notSavedYet": "[Ñöt šávéd ýét ····]",
   "saving": "[Šávîñg… ·]",
   "saveFailed": "[Çöüldñ't šávé ····]",
@@ -93,7 +92,6 @@
     "other": "[{count} röwš. ····]"
   },
   "openQueries": "[Öpéñ qüérîéš ···]",
-  "newQueryTab": "[Ñéw qüérý ··]",
   "newQueryTabLabel": "[Ñéw qüérý táb ····]",
   "closeTab": "[Çlöšé {name} ···]",
   "reopenTab": "[Réöpéñ çlöšéd táb ·····]",

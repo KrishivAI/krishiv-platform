@@ -202,9 +202,7 @@ test("a name that is taken gets a number", async ({ page }) => {
   await expect(page).toHaveURL(new RegExp(`/w/acme/sql/query(:|%3A)${NAME}_2$`));
 });
 
-test("notebooks of My files open by their file id; query files are not listed while they cannot be opened", async ({
-  page,
-}) => {
+test("notebooks of My files open by their file id; SQL files are not listed", async ({ page }) => {
   const file = (path: string, file_id: string) => ({ path, file_id, size: 10, version: "v", modified_at: NOW });
   await stubApi(page, {
     [`GET ${WS}/lookup?name=me.files&kind=volume`]: {

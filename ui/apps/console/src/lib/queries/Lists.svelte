@@ -120,13 +120,13 @@
 
   const again = createMutation(() => ({
     // Never a run from here: the record's text is masked, so the SQL editor opens it for the person to check.
-    // Loaded on the click: it brings the editor's files and drafts along, which these lists do not need (U5).
+    // Loaded on the click: it brings the editor's drafts along, which these lists do not need (U5).
     mutationFn: async (q: QuerySummary) => {
-      const { openAgain, encodePath } = await loadPart(() => import("#lib/queries/again.ts"));
-      return encodePath(await openAgain(ws, q));
+      const { openAgain } = await loadPart(() => import("#lib/queries/again.ts"));
+      await openAgain(ws, q);
     },
     onMutate: () => onfailed(undefined),
-    onSuccess: (file: string) => goto(resolve("/(app)/w/[ws]/sql/[...file]", { ws, file })),
+    onSuccess: () => goto(resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: "" })),
     onError: (error: unknown) => onfailed({ title: lm.runAgainFailed({ reason: reason(error) }), error }),
   }));
 

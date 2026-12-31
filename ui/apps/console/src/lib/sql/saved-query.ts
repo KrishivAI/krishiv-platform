@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// The SQL page's saved queries. One opens beside the files of My files, under an address of its own
+// The SQL page's saved queries. One opens under an address of its own
 // (`…/sql/query:<name>`), and saves itself through the same `Autosave`: its path is that key and its token is the
 // object's version, so a save after somebody else's is refused (412) and nothing is written over.
 import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
@@ -21,7 +21,7 @@ const NAME_TRIES = 20;
 /** The page's key of a saved query, which is also the last part of its address. */
 export const savedQueryPath = (name: string): string => PREFIX + name;
 
-/** The saved query a key names; undefined for a file of My files. */
+/** The saved query a key names; undefined for anything else. */
 export function savedQueryName(path: string): string | undefined {
   const name = path.startsWith(PREFIX) ? path.slice(PREFIX.length) : "";
   return NAME.test(name) ? name : undefined;

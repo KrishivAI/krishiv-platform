@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// The SQL editor's file tabs (UI1-5b): a tab is a file of My files by its path, or the workspace's new query
-// (`DRAFT`, at most one) until its first save names it. The list is layout state, so the console remembers it per
-// workspace (`prefs.ts`; paths only, never a query's text), and a returning person finds their tabs as they left
+// The SQL editor's tabs (UI1-5b): a tab is a saved query by its key (`query:<name>`), or the workspace's new query
+// (`DRAFT`, at most one) until it is saved under a name. The list is layout state, so the console remembers it per
+// workspace (`prefs.ts`; keys only, never a query's text), and a returning person finds their tabs as they left
 // them. A closed tab can be opened again from a short in-memory list. Plain functions over arrays: the page keeps
 // the state, these decide it.
-import { pathProblem } from "./saved.ts";
+import { savedQueryName } from "./saved-query.ts";
 
-/** The new query's tab: the editor route without a file. */
+/** The new query's tab: the editor route without a name. */
 export const DRAFT = "";
-/** Tabs kept open; opening one more drops the oldest other tab (its file is saved, nothing is lost). */
+/** Tabs kept open; opening one more drops the oldest other tab (it is saved, nothing is lost). */
 export const MAX_TABS = 20;
 /** Closed tabs that can be opened again, newest last. */
 export const CLOSED_KEPT = 10;
@@ -34,7 +34,7 @@ export function closeTab(tabs: readonly string[], path: string, active: string):
   return { tabs: rest, next: rest[Math.min(i, rest.length - 1)] ?? DRAFT };
 }
 
-/** A tab's file got a new path (a draft's first save, "Save as a copy"): the tab keeps its place. */
+/** A tab's query got a new key (the new query saved, "Save as a copy"): the tab keeps its place. */
 export function renameTab(tabs: readonly string[], from: string, to: string): string[] {
   const i = tabs.indexOf(from);
   if (i < 0) return [...tabs];
@@ -72,7 +72,7 @@ export function storeTabs(tabs: readonly string[], active: string): string {
 }
 
 /**
- * The remembered tabs: paths the catalog's rules allow (or the new query), once each, at most `MAX_TABS`; `active`
+ * The remembered tabs: saved queries (or the new query), once each, at most `MAX_TABS`; `active`
  * only when it is one of them. Anything else reads as nothing remembered.
  */
 export function parseTabs(raw: string | null): Remembered {
@@ -90,7 +90,7 @@ export function parseTabs(raw: string | null): Remembered {
   const tabs: string[] = [];
   for (const v of o.tabs) {
     if (typeof v !== "string" || tabs.includes(v)) continue;
-    if (v !== DRAFT && pathProblem(v) !== null) continue;
+    if (v !== DRAFT && savedQueryName(v) === undefined) continue;
     tabs.push(v);
   }
   const kept = tabs.slice(0, MAX_TABS);

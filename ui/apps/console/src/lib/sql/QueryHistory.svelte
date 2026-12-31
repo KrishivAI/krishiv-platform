@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- What stands under "History": the queries this person ran in the last week, newest first. A row shows the query's result
-     while it is kept; when it is not, the row offers the text, which opens as a new file (the record's text is masked,
+     while it is kept; when it is not, the row offers the text, which goes into the new query (the record's text is masked,
      so it is never run from here). Loaded when it is first opened. -->
 <script lang="ts">
   import { createInfiniteQuery, createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";

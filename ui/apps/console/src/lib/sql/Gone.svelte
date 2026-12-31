@@ -2,7 +2,7 @@
 <!-- Copyright 2026 Krishiv AI -->
 <!--
   @component
-  What can no longer be shown: a file that is not there, a result that expired, or rows the compute dropped
+  What can no longer be shown: a query that is not there, a result that expired, or rows the compute dropped
   or that could not be read, all of them ("rows") or those after the shown ones ("next", "unread"),
   and a statement that was cancelled before it finished.
   Loaded once one of them is.
@@ -20,7 +20,7 @@
     stoppedByBudget,
     computeStopped = false,
   }: {
-    what: "file" | "expired" | "rows" | "next" | "unread" | "cancelled";
+    what: "query" | "expired" | "rows" | "next" | "unread" | "cancelled";
     actions?: Snippet;
     /** The budget that cancelled the statement, if one did. */
     stoppedByBudget?: { name: string; month: string } | null;
@@ -44,8 +44,8 @@
     {what === "next" ? m.pageGone() : m.pageFailed()}
     {@render actions?.()}
   </p>
-{:else if what === "file"}
-  <Empty icon="folder" title={m.fileMissingTitle()} body={m.fileMissingBody()} {actions} />
+{:else if what === "query"}
+  <Empty icon="code" title={m.queryMissingTitle()} body={m.queryMissingBody()} {actions} />
 {:else if computeStopped}
   <Empty icon="hist" title={m.goneTitle()} body={m.stoppedBody()} {actions} />
 {:else if what === "expired"}

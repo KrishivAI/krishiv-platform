@@ -5,3 +5,4 @@
 - Changed: on a table's Data tab, an admin who may not read the rows is taken to Access to give themselves SELECT.
 - Fixed: the Data tab says when a query could not be cancelled and still runs.
 - Changed: a table's name that could not be copied is shown in a field to copy it by hand.
+- Changed: the SQL page keeps queries as saved queries only. The parts that stored them as files are gone.
