@@ -41,6 +41,7 @@ test("the menu holds its groups, and says how many requests wait", async ({ page
     "SQL",
     "Dashboards",
     "Files",
+    "Jobs",
     "Activity",
     "Computes",
     "Requests 2",

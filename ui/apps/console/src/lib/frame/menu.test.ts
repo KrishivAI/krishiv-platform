@@ -92,6 +92,7 @@ describe("entries without a page in this build", () => {
       "sql",
       "dashboards",
       "files",
+      "jobs",
       "activity",
       "computes",
       "requests",
@@ -103,6 +104,7 @@ describe("entries without a page in this build", () => {
       "/dashboards?new=dashboard",
       "/catalog?new=catalog",
       "/catalog/__connect",
+      "/jobs/new",
       "/alerts/new",
       "/computes/new",
     ]);
@@ -110,9 +112,8 @@ describe("entries without a page in this build", () => {
     expect(created.includes("/catalog/__new-table")).toBe(TABLE_LOADS_SERVED);
   });
 
-  // The entries that stay hidden although their pages are here. Jobs: the pinned engine cannot run a job's SQL task;
-  // row CN-E1, which moves the pin, removes it. Pipelines: the same engine cannot check or deploy one.
-  const HIDDEN_UNTIL_SERVED = ["jobs", "pipelines"];
+  // The entries that stay hidden although their pages are here. Pipelines: the server cannot deploy one yet.
+  const HIDDEN_UNTIL_SERVED = ["pipelines"];
 
   it("are exactly the ones whose route is missing, and those the server cannot fill yet", () => {
     // Requests are a tab of the Access page, not a page of their own.
@@ -121,7 +122,7 @@ describe("entries without a page in this build", () => {
       expect(WORKSPACE_PAGES.has(e.id), e.id).toBe(page && !HIDDEN_UNTIL_SERVED.includes(e.id));
     }
     expect(HIDDEN_UNTIL_SERVED.filter((p) => !pages.has(p))).toEqual([]);
-    expect(NEW_PAGES.has("job")).toBe(false);
+    expect(NEW_PAGES.has("job")).toBe(true);
   });
 });
 

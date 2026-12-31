@@ -11,12 +11,13 @@ test("the menu shows only what the capability report names and this build has a 
   await page.goto("/w/acme");
   await stubs.settled();
   const nav = page.getByRole("navigation", { name: "Workspace" });
-  // The report also names jobs and pipelines, whose pages wait for the server or the engine: no entry.
+  // The report also names pipelines, whose pages wait for the server: no entry.
   await expect(nav.getByRole("link")).toHaveText([
     "Home",
     "Catalog",
     "SQL",
     "Files",
+    "Jobs",
     "Activity",
     "Computes",
     ...(ACCESS_REQUESTS_SERVED ? ["Requests"] : []),
