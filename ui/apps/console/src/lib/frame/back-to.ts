@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// The workspace a page outside every workspace (Admin, `/me`) leads back to.
+// The workspace whose menu stands beside a page outside every workspace (`/org`, `/me`).
 import { lastWorkspace } from "#lib/prefs.ts";
 import type { WorkspaceList } from "./several.svelte.ts";
 

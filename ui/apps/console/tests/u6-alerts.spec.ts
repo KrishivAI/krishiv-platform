@@ -10,28 +10,28 @@ pageGates([
   {
     path: "/w/acme/monitoring",
     ready: "Activity",
-    controls: ACCESS_REQUESTS_SERVED ? 20 : 19,
+    controls: ACCESS_REQUESTS_SERVED ? 16 : 15,
     overrides: MONITORING_OVERRIDES,
   },
-  { path: "/w/acme/alerts", ready: "Activity", controls: ACCESS_REQUESTS_SERVED ? 27 : 26, overrides: alertPages() },
+  { path: "/w/acme/alerts", ready: "Activity", controls: ACCESS_REQUESTS_SERVED ? 23 : 22, overrides: alertPages() },
   {
     path: "/w/acme/alerts/new",
     ready: "New alert",
-    controls: ACCESS_REQUESTS_SERVED ? 25 : 24,
+    controls: ACCESS_REQUESTS_SERVED ? 20 : 19,
     overrides: alertPages(),
   },
   {
     path: LATE_PAGE,
     ready: "Late orders",
     longReady: /Late orders/,
-    controls: ACCESS_REQUESTS_SERVED ? 34 : 33,
+    controls: ACCESS_REQUESTS_SERVED ? 29 : 28,
     overrides: alertPages({ query_changed: true }, 3),
   },
   {
     path: `${LATE_PAGE}/edit`,
     ready: "Edit Late orders",
     longReady: /Late orders/,
-    controls: ACCESS_REQUESTS_SERVED ? 28 : 27,
+    controls: ACCESS_REQUESTS_SERVED ? 23 : 22,
     overrides: alertPages(),
   },
 ]);
