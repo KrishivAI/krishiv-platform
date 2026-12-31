@@ -1,0 +1,217 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv AI
+# The parts of release.yml that build something, run without a tag: weekly on main, by hand, and on a pull request that
+# changes them. It publishes nothing: the images go to a registry on the job's own loopback address, no job may write a
+# package or gets an OIDC token, and nothing is signed. What it cannot show: the push to GHCR, the signatures and the draft.
+#   images          the third-party scan, the engine's image and its provenance, the compute and postgres images, and
+#                   Trivy on both, for amd64 and arm64.
+#   postgres-arm64  our postgres image on an arm64 machine: CI starts the amd64 one only.
+#   binaries        the full build (release-binaries.sh: its log has the disk space and time of each part), then the
+#                   sample bundle and every image made from the binaries, with Trivy on each. On a pull request it runs
+#                   only when a file it is made of changed.
+# It runs on a draft too: it is rare, and its result is what such a pull request is for. Not a required check.
+name: release-rehearsal
+on:
+  schedule:
+    - cron: "47 18 * * 0" # Sunday evening: a week's bumps are in, a failure is seen on Monday
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - .github/workflows/release-rehearsal.yml
+      - .github/scripts/release-binaries.sh
+      - .github/scripts/postgres-push.sh
+      - .github/scripts/sample-bundle.sh
+      - .github/scripts/third-party-scan.sh
+      - deploy/images/**
+      - deploy/samples/**
+      - engine-version.toml
+permissions: {}
+concurrency:
+  group: release-rehearsal-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  VERSION: 0.0.0-rehearsal
+  TRIVY_SEVERITY: HIGH,CRITICAL
+  TRIVY_IGNORE_UNFIXED: "true"
+  TRIVY_EXIT_CODE: "1"
+jobs:
+  images:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    outputs:
+      binaries: ${{ steps.changed.outputs.binaries }}
+    steps:
+      - name: Harden the runner (audit egress)
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: changed
+        name: does this run build the binaries
+        # On a pull request HEAD is its merge commit, so its first parent is the base.
+        run: |
+          binaries=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && git diff --quiet HEAD^1 HEAD -- \
+            .github/workflows/release-rehearsal.yml .github/scripts/release-binaries.sh .github/scripts/sample-bundle.sh \
+            deploy/samples deploy/images/platformd-image.sh deploy/images/program-image.sh deploy/images/engine-files.sh; then
+            binaries=false
+          fi
+          echo "binaries=$binaries" >> "$GITHUB_OUTPUT"
+      - name: the tools and a registry of this job
+        run: |
+          crane="$(.github/scripts/ci-tool.sh crane)"
+          trivy="$(.github/scripts/ci-tool.sh trivy)"
+          "$crane" registry serve --address 127.0.0.1:5000 > "$RUNNER_TEMP/registry.log" 2>&1 &
+          {
+            echo "CRANE=$crane"
+            echo "TRIVY=$trivy"
+            echo "TRIVY_CACHE_DIR=$RUNNER_TEMP/trivy"
+            echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)"
+          } >> "$GITHUB_ENV"
+      - name: Trivy on the third-party images
+        run: .github/scripts/third-party-scan.sh "$RUNNER_TEMP/known-issues.md"
+      - name: the engine image and its provenance, then the compute image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' engine-version.toml)
+          digest=$("$CRANE" digest "ghcr.io/krishivai/krishiv:$version")
+          engine="ghcr.io/krishivai/krishiv@$digest"
+          gh attestation verify "oci://$engine" -R KrishivAI/krishiv-engine --bundle-from-oci \
+            --signer-workflow KrishivAI/krishiv-engine/.github/workflows/publish-docker.yml \
+            --source-ref "refs/tags/v$version" > /dev/null
+          deploy/images/compute-image.sh 127.0.0.1:5000/compute "$VERSION" "$GITHUB_SHA" "$engine" >> "$RUNNER_TEMP/images"
+      - name: the postgres image
+        run: |
+          .github/scripts/postgres-push.sh "$RUNNER_TEMP/postgres" 127.0.0.1:5000/postgres "$VERSION" "$GITHUB_SHA" \
+            >> "$RUNNER_TEMP/images"
+      - name: Trivy on the images
+        run: |
+          [ "$(wc -l < "$RUNNER_TEMP/images")" = 2 ] || { echo "::error::not two images"; exit 1; }
+          while read -r image; do
+            for arch in amd64 arm64; do "$TRIVY" image --platform "linux/$arch" --scanners vuln,secret "$image"; done
+          done < "$RUNNER_TEMP/images"
+      - name: the postgres image for arm64, as a file `docker load` takes
+        run: |
+          deploy/images/postgres-image.sh "$RUNNER_TEMP/postgres-arm64" krishiv-postgres:rehearsal "$VERSION" "$GITHUB_SHA" arm64
+          tar -C "$RUNNER_TEMP/postgres-arm64" -cf "$RUNNER_TEMP/postgres-arm64.tar" .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rehearsal-postgres-arm64
+          path: ${{ runner.temp }}/postgres-arm64.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  postgres-arm64:
+    needs: images
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - name: Harden the runner (audit egress)
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rehearsal-postgres-arm64
+          path: ${{ runner.temp }}
+      - name: the image runs as an install runs it
+        run: |
+          docker load -i "$RUNNER_TEMP/postgres-arm64.tar"
+          [ "$(docker image inspect -f '{{.Architecture}}' krishiv-postgres:rehearsal)" = arm64 ] \
+            || { echo "::error::the loaded image is not for arm64"; exit 1; }
+          deploy/images/postgres-image-test.sh krishiv-postgres:rehearsal
+
+  binaries:
+    needs: images
+    if: needs.images.outputs.binaries == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    # release.yml gives the build 150 minutes and the images 45.
+    timeout-minutes: 195
+    steps:
+      - name: Harden the runner (audit egress)
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: build the console and the binaries (as release.yml)
+        env:
+          NODE_IMAGE: node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214
+          IMAGE: rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d
+        run: |
+          timeout 150m .github/scripts/release-binaries.sh "$RUNNER_TEMP/rel"
+          for pair in x86_64:amd64 aarch64:arm64; do
+            to="$RUNNER_TEMP/bin/${pair#*:}"
+            mkdir -p "$to"
+            cp "$RUNNER_TEMP/rel/target/${pair%%:*}-unknown-linux-gnu/release/"{platformd,krishiv-logwriter,krishiv-egress-proxy,krishiv-sandboxd,krishiv-sandbox-files,krishiv-dataplane,krishiv-collector,krishiv-router} \
+              ui/apps/console/build/THIRD-PARTY-NOTICES.txt "$to/"
+          done
+          rm -rf "$RUNNER_TEMP/rel"
+      - name: the sample bundle
+        env:
+          IMAGE: rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d
+        run: .github/scripts/sample-bundle.sh "$RUNNER_TEMP/samples"
+      - name: every image made from the binaries
+        run: |
+          CRANE="$(.github/scripts/ci-tool.sh crane)"
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          export CRANE SOURCE_DATE_EPOCH
+          "$CRANE" registry serve --address 127.0.0.1:5000 > "$RUNNER_TEMP/registry.log" 2>&1 &
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' engine-version.toml)
+          digest=$("$CRANE" digest "ghcr.io/krishivai/krishiv:$version")
+          engine="ghcr.io/krishivai/krishiv@$digest"
+          deploy/images/engine-files.sh "$engine" "$RUNNER_TEMP/engine"
+          deploy/images/platformd-image.sh 127.0.0.1:5000/platformd "$VERSION" "$GITHUB_SHA" "$RUNNER_TEMP/bin" \
+            "$RUNNER_TEMP/samples" "$RUNNER_TEMP/engine" "$version" "$engine" >> "$RUNNER_TEMP/images"
+          for program in egress-proxy sandbox-probe dataplane collector router; do
+            deploy/images/program-image.sh "$program" "127.0.0.1:5000/$program" "$VERSION" "$GITHUB_SHA" "$RUNNER_TEMP/bin" \
+              >> "$RUNNER_TEMP/images"
+          done
+      - name: Trivy on the images
+        env:
+          TRIVY_CACHE_DIR: ${{ runner.temp }}/trivy
+        run: |
+          trivy="$(.github/scripts/ci-tool.sh trivy)"
+          [ "$(wc -l < "$RUNNER_TEMP/images")" = 6 ] || { echo "::error::not six images"; exit 1; }
+          while read -r image; do
+            for arch in amd64 arm64; do "$trivy" image --platform "linux/$arch" --scanners vuln,secret "$image"; done
+          done < "$RUNNER_TEMP/images"
+
+  report:
+    needs: [images, postgres-arm64, binaries]
+    if: (failure() || cancelled()) && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    timeout-minutes: 5
+    steps:
+      - name: Harden the runner (audit egress)
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: open or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          .github/scripts/report-failure.sh "release rehearsal: failing on main"
