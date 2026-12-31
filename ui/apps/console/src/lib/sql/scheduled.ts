@@ -5,7 +5,12 @@
 import { DRAFT } from "./tabs.ts";
 
 /** A job, and when it runs as it was made: said until the job itself is read. */
-export type Made = { job: string; expression: string };
+export type Made = {
+  job: string;
+  expression: string;
+  /** The saved query's id: another one may get its name later. */
+  query?: string;
+};
 export type Jobs = Readonly<Record<string, Made>>;
 
 /** Queries remembered in a workspace; the ones scheduled first are forgotten first. */
@@ -26,7 +31,7 @@ export function parseJobs(stored: string | null): Jobs {
   );
 }
 
-/** A new query has no name to be found by later. */
+/** Without the new query's: its text is not stored either (`draftJobs`). */
 export const storeJobs = (jobs: Jobs): string =>
   JSON.stringify(
     Object.fromEntries(
@@ -41,8 +46,10 @@ export const withoutJob = (jobs: Jobs, path: string): Jobs =>
 
 export const withJob = (jobs: Jobs, path: string, made: Made): Jobs => ({ ...withoutJob(jobs, path), [path]: made });
 
-/** The query got another path: its job goes with it. */
-export function moveJob(jobs: Jobs, from: string, to: string): Jobs {
+/** The query got another path, and as a saved query an id: its job goes with it. */
+export function moveJob(jobs: Jobs, from: string, to: string, query?: string): Jobs {
   const made = jobs[from];
-  return made && from !== to ? withJob(withoutJob(jobs, from), to, made) : jobs;
+  return made && from !== to
+    ? withJob(withoutJob(jobs, from), to, query === undefined ? made : { ...made, query })
+    : jobs;
 }

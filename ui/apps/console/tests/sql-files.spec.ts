@@ -6,7 +6,10 @@
 // opens their version or saves theirs as a copy. File tabs hold the open files, are remembered per workspace, and a
 // closed one comes back.
 import { expect, test, type Page, type Route } from "@playwright/test";
-import { followLink, stubApi } from "./stubs";
+import { followLink, ME, stubApi } from "./stubs";
+
+/** Where the browser keeps the open queries: one key for each person and workspace. */
+const TABS_KEY = `krishiv.sqlTabs.${ME.id}.acme`;
 
 type Json = Record<string, unknown>;
 type Stored = { text: string; token: string };
@@ -507,7 +510,7 @@ test("file tabs: a new query's tab takes its file's name in place, and the tabs 
   await expect(tabNames(page)).toHaveText(["a.sql", "Untitled.sql"]);
 
   // The list and the tab that showed are remembered (paths only); the editor's bare address opens that tab.
-  const stored = await page.evaluate(() => localStorage.getItem("krishiv.sqlTabs.acme"));
+  const stored = await page.evaluate((key) => localStorage.getItem(key), TABS_KEY);
   expect(JSON.parse(stored ?? "null")).toEqual({ tabs: ["a.sql", "Untitled.sql"], active: "Untitled.sql" });
   await page.goto("/w/acme/sql");
   await expect(page).toHaveURL(/\/w\/acme\/sql\/Untitled\.sql$/);
@@ -561,7 +564,7 @@ test("coming back on a file's address while a new query's first save is on its w
   await expect(fs.editor).toContainText("SELECT 'a'");
   await expect(tabNames(page)).toHaveText(["a.sql", "Untitled.sql"], { timeout: 5_000 });
   await expect(page).toHaveURL(/\/w\/acme\/sql\/a\.sql$/);
-  const stored = await page.evaluate(() => localStorage.getItem("krishiv.sqlTabs.acme"));
+  const stored = await page.evaluate((key) => localStorage.getItem(key), TABS_KEY);
   expect(JSON.parse(stored ?? "null")).toEqual({ tabs: ["a.sql", "Untitled.sql"], active: "a.sql" });
   await tablist(page).getByRole("tab", { name: "Untitled.sql" }).click();
   await expect(fs.editor).toContainText("SELECT 42");

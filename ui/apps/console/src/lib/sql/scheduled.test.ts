@@ -17,6 +17,7 @@ it("reads what it did not write as nothing", () => {
 it("follows the query to its new path, and leaves the old one free", () => {
   expect(moveJob({ "": made }, "", "query:a")).toEqual({ "query:a": made });
   expect(moveJob({ "query:a": made }, "", "query:b")).toEqual({ "query:a": made });
+  expect(moveJob({ "": made }, "", "query:a", "sqry_1")).toEqual({ "query:a": { ...made, query: "sqry_1" } });
   expect(withoutJob({ "query:a": made }, "query:a")).toEqual({});
 });
 

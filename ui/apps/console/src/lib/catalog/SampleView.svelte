@@ -116,7 +116,11 @@
   const again = () => void sample(true);
   /** The run or its rows are no longer kept: asking for them again cannot help, only another run can. */
   const lost = $derived(
-    [run.error, result.error].some((e) => e instanceof ApiError && (e.status === 404 || e.status === 410)),
+    [run.error, result.error].some(
+      (e) =>
+        e instanceof ApiError &&
+        (e.status === 404 || e.status === 410 || e.errorClass === "KRISHIV_STATEMENT_PAGE_GONE"),
+    ),
   );
 
   const asks = $derived(confirm && stopped);

@@ -5,6 +5,7 @@
 // object's version, so a save after somebody else's is refused (412) and nothing is written over.
 import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
 import type { components, paths } from "#lib/api/schema.gen.ts";
+import { sameSession } from "#lib/person.ts";
 import type { SaveIo, Written } from "./saved.ts";
 
 type SavedQueryObject = components["schemas"]["SavedQueryObject"];
@@ -63,6 +64,7 @@ export async function createSavedQuery(
   like?: Like,
 ): Promise<SavedQueryObject> {
   const document = { version: DOCUMENT_VERSION, ...like, title: title.trim(), sql } as unknown as Sent;
+  const mine = sameSession();
   let taken: unknown;
   const numbered = (n: number) => {
     const write = { name: nameOfTitle(title, n), document };
@@ -86,6 +88,7 @@ export async function createSavedQuery(
       return made;
     } catch (e) {
       if (!(e instanceof ApiError) || e.errorClass !== "KRISHIV_OBJECT_NAME_TAKEN") throw e;
+      mine(e);
       keys.delete(of);
       taken = e;
     }
@@ -102,9 +105,13 @@ export function titleOf(q: SavedQueryObject): string {
 /**
  * Writes the open query `q`. The document goes back as it was read, fields this console does not know included, with
  * only its text changed. A write without a token is the copy a conflict asks for: a new query beside this one, the
- * same but for its text and title.
+ * same but for its text and title. `onWritten` hears what is stored now, and whether it is such a new query.
  */
-export function savedQueryIo(ws: string, q: SavedQueryObject): SaveIo {
+export function savedQueryIo(
+  ws: string,
+  q: SavedQueryObject,
+  onWritten: (q: SavedQueryObject, isNew: boolean) => void = () => {},
+): SaveIo {
   let held = q;
   const keys: CreateKeys = new Map();
   return {
@@ -118,6 +125,7 @@ export function savedQueryIo(ws: string, q: SavedQueryObject): SaveIo {
                 body: { document: { ...held.document, sql } as unknown as Sent },
               }),
             );
+      onWritten(held, token === undefined);
       return { path: savedQueryPath(held.name), version_token: String(held.version) };
     },
   };
