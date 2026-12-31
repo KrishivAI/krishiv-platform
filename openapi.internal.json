@@ -1688,6 +1688,13 @@
             }
           },
           "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
             "description": "The body is not a report, or it has an unknown check or reason, or a malformed SQLSTATE.",
             "headers": {
               "X-Request-Id": {
@@ -1700,6 +1707,13 @@
             }
           },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
             "description": "The instance has no such task.",
             "headers": {
               "X-Request-Id": {
@@ -1712,6 +1726,13 @@
             }
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
             "description": "The test passed, but its secret was never given out.",
             "headers": {
               "X-Request-Id": {
@@ -1797,8 +1818,72 @@
               }
             }
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The instance's name cannot be used.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
             "description": "The instance has no such task, or the secret was given out already.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The install has more than one organization.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The secret cannot be opened now.",
             "headers": {
               "X-Request-Id": {
                 "description": "The request's support id.",
@@ -1883,7 +1968,33 @@
               }
             }
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The instance's name cannot be used.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
             "description": "The install has more than one organization.",
             "headers": {
               "X-Request-Id": {

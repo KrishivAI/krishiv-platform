@@ -78,7 +78,7 @@ fn words(reason: &str) -> Option<(&'static str, &'static str)> {
         ),
         "tls_name_mismatch" => (
             "The server's certificate is for another name.",
-            "Use the host name of the certificate, or set `tls` to `verify-ca`.",
+            "Use a host name that the certificate has, or give the server a certificate for this one.",
         ),
         "auth_failed" => (
             "The server refused the user or the password.",

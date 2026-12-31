@@ -4,7 +4,8 @@
 //! The data plane signs in with it as a test of the connection does ([`super::external`]), and only a test that
 //! passes makes it the secret's value ([`super::rotation`]). Until then every reader gets the old one.
 //!
-//! It needs `MANAGE` on the connection and on the secret, as a rotation of the secret itself does.
+//! It needs `MANAGE` on the connection and on the secret, as a rotation of the secret itself does, and the caller to
+//! be in the workspace, whose operations only its members read.
 
 use axum::Extension;
 use axum::body::Bytes;
@@ -20,12 +21,15 @@ use krishiv_platform_api::{
     ApiRouter, Audit, Caller, HttpError, IfMatch, Method, MountError, RouteEntry, VersionField,
 };
 use krishiv_platform_store::TenantTx;
-use krishiv_platform_types::{ApiError, ConnectionId, ErrorCode, PlatformId, Secret, WorkspaceId};
+use krishiv_platform_types::{
+    ApiError, ConnectionId, ErrorCode, ErrorEnvelope, PlatformId, Secret, WorkspaceId,
+};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::binding::BindingKind;
+use super::object::object_in;
 use super::rotation::{self, NewValue, SealingKey};
 use super::routes::{Asked, MANAGER, changed, connection_of, manifest_of, object};
 use super::tasks::{self, NewTask, ROTATE, SECRET_UNAVAILABLE};
@@ -77,7 +81,7 @@ pub static ROTATE_CONNECTION: RouteEntry = RouteEntry::new(
     operation_id: "rotate_connection",
     summary: "Replaces the password of the connection's secret, when a test of the connection passes with the new \
               one. Until then, and when the test does not pass, the old password stays in use. It needs `MANAGE` on \
-              the connection and on its secret. Every connection with the same secret gets the new password; the \
+              the connection and on its secret, and `USE` on the workspace. Every connection with the same secret gets the new password; the \
               answer names the others, which are not tested. The password for replication is not rotated here. \
               `Idempotency-Key` is ignored, so that nothing of the password is kept: a repeat while the rotation has \
               not ended is `409`. The operation's `progress` is the one of a test, and a rotation counts as one of \
@@ -85,25 +89,27 @@ pub static ROTATE_CONNECTION: RouteEntry = RouteEntry::new(
     request: Some(schema::<RotateConnection>),
     answers: &[
         Answer::json(202, "The rotation's operation.", schema::<RotationStarted>),
-        Answer::empty(
+        Answer::json(
             400,
             "This kind of connection has no test yet, the value is empty, or `If-Match` is missing or `*`.",
+            schema::<ErrorEnvelope>,
         ),
-        Answer::empty(
+        Answer::json(
             409,
             "The connection has no secret to sign in with, its secret is gone or not a generic one, the \
              connection has the same secret for replication too, or a rotation of the secret has not ended.",
+            schema::<ErrorEnvelope>,
         ),
-        Answer::empty(412, "The connection was changed since the version in `If-Match`."),
-        Answer::empty(413, "`KRISHIV_SECRET_TOO_LARGE`: the value is past 64 KiB."),
-        Answer::empty(429, "Too many tests; `Retry-After` says when the next one may begin."),
-        Answer::empty(503, "`KRISHIV_CONNECTION_SECRET_UNAVAILABLE`: no value can be stored now."),
+        Answer::json(412, "The connection was changed since the version in `If-Match`.", schema::<ErrorEnvelope>),
+        Answer::json(413, "`KRISHIV_SECRET_TOO_LARGE`: the value is past 64 KiB.", schema::<ErrorEnvelope>),
+        Answer::json(429, "Too many tests; `Retry-After` says when the next one may begin.", schema::<ErrorEnvelope>),
+        Answer::json(503, "`KRISHIV_CONNECTION_SECRET_UNAVAILABLE`: no value can be stored now.", schema::<ErrorEnvelope>),
     ],
 });
 
 /// The new password. The text of a refusal does not repeat the body.
 fn asked_value(body: &Bytes) -> Result<Secret, ApiError> {
-    let asked: RotateConnection = serde_json::from_slice(body).map_err(|_| {
+    let asked: RotateConnection = object_in(body).map_err(|_| {
         field(
             "body",
             "It must be a JSON object with the new password in `value`, and nothing else.",
@@ -198,6 +204,13 @@ impl Connections {
     ) -> Result<Option<StoredAnswer>, HttpError> {
         let (row, view) = self.locked(tx, asked, id, if_match).await?;
         let tenant = asked.tenant();
+        // An organization admin manages every connection, and reads the operations of a workspace only from inside.
+        if !view.uses_workspace() {
+            return Err(HttpError(ApiError::new(
+                ErrorCode::PermissionDenied,
+                "The result of a rotation is read in the workspace, so this needs USE on the workspace. Join it first.",
+            )));
+        }
         if row.kind != TESTED {
             return Err(HttpError(field(
                 "kind",
@@ -402,6 +415,7 @@ mod tests {
             "\"hunter2\"",
             "{\"password\":\"hunter2\"}",
             "{\"value\":[\"hunter2\"]}",
+            "[\"hunter2\"]",
             "{\"value\":\"hunter2\",\"slot\":\"replication_password\"}",
             "{\"value\":\"\"}",
         ] {

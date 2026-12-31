@@ -257,6 +257,8 @@ struct Side {
     /// A connection of the workspace, and a replication slot watched on it.
     connection: Uuid,
     slot: Uuid,
+    /// A test of the connection that waits.
+    connection_task: Uuid,
     /// A storage credential of the workspace, and the external location on it.
     storage_credential: Uuid,
     location: Uuid,
@@ -298,6 +300,7 @@ impl Side {
             self.branch,
             self.connection,
             self.slot,
+            self.connection_task,
             self.storage_credential,
             self.location,
         ] {
@@ -694,6 +697,7 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         figure,
         connection,
         slot,
+        connection_task,
         storage_credential,
         location,
         token: made.text.expose().to_owned(),

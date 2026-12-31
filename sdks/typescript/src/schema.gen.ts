@@ -2764,7 +2764,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Tests whether the connection reaches its database, signs in and may read, from the platform's data plane. It needs `USE` on the connection. A body tests changes that are not saved, which needs `MANAGE`, and `READ` on the secret when they send it to another place. `read.replica_host` is not tested. The operation's `progress` has `checked_from` and `checks`: each with `name`, `result` (`passed`, `failed` or `not_run`) and, when it failed, `reason`, `message`, `fix` and perhaps `sqlstate`. A workspace may begin 10 tests a minute. */
+        /** Tests whether the connection reaches its database, signs in and may read, from the platform's data plane. It needs `USE` on the connection and on the workspace. A body tests changes that are not saved, which needs `MANAGE`, and `READ` on the secret when they send it to another place. `read.replica_host` is not tested. The operation's `progress` has `checked_from` and `checks`: each with `name`, `result` (`passed`, `failed` or `not_run`) and, when it failed, `reason`, `message`, `fix` and perhaps `sqlstate`. A workspace may begin 10 tests a minute. */
         post: operations["test_connection"];
         delete?: never;
         options?: never;
@@ -24489,7 +24489,9 @@ export interface operations {
                     "X-Request-Id"?: string;
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
             };
             /** @description The connection has no secret to sign in with, or its secret is gone. */
             409: {
@@ -24498,7 +24500,9 @@ export interface operations {
                     "X-Request-Id"?: string;
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
             };
             /** @description Too many tests; `Retry-After` says when the next one may begin. */
             429: {
@@ -24507,7 +24511,9 @@ export interface operations {
                     "X-Request-Id"?: string;
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
             };
             /** @description An error: `code` is what a program branches on. */
             default: {

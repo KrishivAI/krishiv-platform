@@ -364,6 +364,43 @@ async fn a_rotation_needs_manage_on_the_connection_and_on_the_secret() -> TestRe
 }
 
 #[tokio::test]
+async fn an_organization_admin_rotates_only_from_inside_the_workspace() -> TestResult {
+    let b = bench().await?;
+    let admin = b.w.other;
+    b.edit(
+        "INSERT INTO org_role_bindings (org_id, principal_id, role, bound_by) \
+         SELECT org_id, id, 'org_admin', id FROM principals WHERE id = $1",
+        admin,
+    )
+    .await?;
+    b.let_rotate(admin).await?;
+    b.edit(
+        "DELETE FROM workspace_members WHERE principal_id = $1",
+        admin,
+    )
+    .await?;
+    let body = || json!({"value": NEW});
+    let told = b.rotation_of(admin, &b.path, body()).await?;
+    assert_eq!(code(&told), (403, "permission_denied"), "{}", told.body);
+    assert!(
+        told.body.to_string().contains("USE on the workspace"),
+        "{}",
+        told.body
+    );
+    b.assert_old().await?;
+
+    b.edit(
+        "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) \
+         SELECT p.org_id, w.id, p.id, p.id FROM principals p JOIN workspaces w ON w.org_id = p.org_id WHERE p.id = $1",
+        admin,
+    )
+    .await?;
+    let told = b.rotation_of(admin, &b.path, body()).await?;
+    assert_eq!(told.status, 202, "{}", told.body);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_rotation_that_cannot_run_is_refused() -> TestResult {
     let mut b = bench().await?;
     let maker = b.w.maker;
@@ -373,6 +410,7 @@ async fn a_rotation_that_cannot_run_is_refused() -> TestResult {
         json!({"value": ""}),
         json!({"password": NEW}),
         json!({"value": NEW, "slot": "replication_password"}),
+        json!([NEW]),
     ] {
         let told = b.rotation_of(maker, &b.path, body.clone()).await?;
         assert_eq!(told.status, 400, "{body}: {}", told.body);

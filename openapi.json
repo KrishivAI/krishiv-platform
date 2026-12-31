@@ -41096,6 +41096,13 @@
             }
           },
           "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
             "description": "This kind of connection has no test yet, or a change cannot be used.",
             "headers": {
               "X-Request-Id": {
@@ -41108,6 +41115,13 @@
             }
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
             "description": "The connection has no secret to sign in with, or its secret is gone.",
             "headers": {
               "X-Request-Id": {
@@ -41120,6 +41134,13 @@
             }
           },
           "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
             "description": "Too many tests; `Retry-After` says when the next one may begin.",
             "headers": {
               "X-Request-Id": {
@@ -41151,7 +41172,7 @@
             }
           }
         },
-        "summary": "Tests whether the connection reaches its database, signs in and may read, from the platform's data plane. It needs `USE` on the connection. A body tests changes that are not saved, which needs `MANAGE`, and `READ` on the secret when they send it to another place. `read.replica_host` is not tested. The operation's `progress` has `checked_from` and `checks`: each with `name`, `result` (`passed`, `failed` or `not_run`) and, when it failed, `reason`, `message`, `fix` and perhaps `sqlstate`. A workspace may begin 10 tests a minute.",
+        "summary": "Tests whether the connection reaches its database, signs in and may read, from the platform's data plane. It needs `USE` on the connection and on the workspace. A body tests changes that are not saved, which needs `MANAGE`, and `READ` on the secret when they send it to another place. `read.replica_host` is not tested. The operation's `progress` has `checked_from` and `checks`: each with `name`, `result` (`passed`, `failed` or `not_run`) and, when it failed, `reason`, `message`, `fix` and perhaps `sqlstate`. A workspace may begin 10 tests a minute.",
         "x-krishiv-needs": {
           "resource_kind": "connection",
           "verb": "use"

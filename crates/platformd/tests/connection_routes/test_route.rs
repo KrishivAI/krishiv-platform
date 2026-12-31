@@ -422,6 +422,21 @@ async fn a_report_that_cannot_be_is_refused() -> TestResult {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{told}");
         assert!(!told.to_string().contains(MARK), "{told}");
     }
+    // An array is no object, though its items would fit the fields in their order.
+    let resolve = format!("tasks/{}:resolve", OperationId::from_uuid(id));
+    for (path, body) in [
+        ("tasks:claim", json!([ONE])),
+        (resolve.as_str(), json!([ONE])),
+        (path.as_str(), json!([ONE, []])),
+        (
+            path.as_str(),
+            json!({"instance": ONE, "checks": [["reach", "passed"]]}),
+        ),
+    ] {
+        let (status, told) = b.call(path, &body).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path} {body}: {told}");
+    }
+    assert_eq!(b.releases().await?, 0);
     // It cannot have signed in without the password.
     assert_eq!(b.finish(id, ONE, all_passed()).await?, StatusCode::CONFLICT);
     assert_eq!(b.operation(id).await?.0, "running");
@@ -592,6 +607,9 @@ async fn a_test_that_cannot_run_is_refused() -> TestResult {
         json!({"secret_refs": {"password": MARK}}),
         json!({"secret_refs": MARK}),
         json!({"options": {"port": 0}}),
+        json!([]),
+        json!([{}, {}]),
+        json!({"options": []}),
     ] {
         let told = b.test(maker, Some(body.clone())).await?.answer;
         assert_eq!(told.status, 400, "{body}: {}", told.body);
@@ -835,6 +853,214 @@ async fn an_install_with_two_organizations_gives_no_task() -> TestResult {
     let (status, body) = b.call("tasks:claim", &ask).await?;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(b.releases().await?, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_second_organization_stops_a_password_whose_task_is_claimed() -> TestResult {
+    let b = bench().await?;
+    let id = b.begun().await?;
+    assert_eq!(b.claim(ONE).await?, Some(id));
+    b.edit(
+        "INSERT INTO organizations (id, name, name_key) VALUES ($1, 'p', 'p')",
+        Uuid::new_v4(),
+    )
+    .await?;
+    let (status, body) = b.resolve(id, ONE).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(!body.to_string().contains(MARK));
+    assert_eq!(b.releases().await?, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_deleted_workspace_or_organization_gives_no_task_and_no_password() -> TestResult {
+    for (gone, back) in [
+        (
+            "UPDATE workspaces SET deleted_at = now(), state = 'deleting' WHERE id = $1",
+            "UPDATE workspaces SET deleted_at = NULL, state = 'active' WHERE id = $1",
+        ),
+        (
+            "UPDATE organizations SET deleted_at = now(), state = 'deleting' WHERE id = $1",
+            "UPDATE organizations SET deleted_at = NULL, state = 'active' WHERE id = $1",
+        ),
+    ] {
+        let b = bench().await?;
+        let of = if gone.contains("workspaces") {
+            b.w.ws
+        } else {
+            b.w.org
+        };
+        let id = b.begun().await?;
+        b.edit(gone, of).await?;
+        assert_eq!(b.claim(ONE).await?, None, "{gone}");
+        assert_eq!(b.operation(id).await?.0, "pending");
+
+        b.edit(back, of).await?;
+        assert_eq!(b.claim(ONE).await?, Some(id));
+        b.edit(gone, of).await?;
+        let (status, body) = b.resolve(id, ONE).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+        assert!(!body.to_string().contains(MARK));
+        assert_eq!(b.releases().await?, 0, "{gone}");
+        b.assert_failed(id, "KRISHIV_CONNECTION_CHANGED").await?;
+    }
+    Ok(())
+}
+
+/// Waits until the task's password is being opened.
+async fn until_released(b: &Bench, id: Uuid) -> TestResult {
+    let released =
+        "SELECT count(*) FROM connection_tasks WHERE id = $1::uuid AND released_at IS NOT NULL";
+    for _ in 0..1_000 {
+        if b.w.count(released, &id.to_string()).await? == 1 {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    Err("the password was not asked for".into())
+}
+
+#[tokio::test]
+async fn what_happens_while_the_password_opens_decides_who_gets_it() -> TestResult {
+    let mut b = bench().await?;
+    let slow = Slow(RootConnectionSecrets::new(Some(Arc::clone(&b.keys))));
+    b.external = External::new(b.w.db.store.clone(), Arc::new(slow)).with_wait(Duration::ZERO);
+
+    // It is not open yet, so nobody signed in with it.
+    let id = b.begun().await?;
+    assert_eq!(b.claim(ONE).await?, Some(id));
+    let early = async {
+        until_released(&b, id).await?;
+        b.finish(id, ONE, all_passed()).await
+    };
+    let (told, early) = tokio::join!(b.resolve(id, ONE), early);
+    assert_eq!(early?, StatusCode::CONFLICT);
+    assert_eq!(told?.0, StatusCode::OK);
+    assert_eq!(
+        b.finish(id, ONE, all_passed()).await?,
+        StatusCode::NO_CONTENT
+    );
+
+    // The instance gave the test up.
+    let id = b.begun().await?;
+    assert_eq!(b.claim(ONE).await?, Some(id));
+    let end = async {
+        until_released(&b, id).await?;
+        let checks = json!([{"name": "reach", "result": "failed", "reason": "tcp_timeout"}]);
+        b.finish(id, ONE, checks).await
+    };
+    let (told, end) = tokio::join!(b.resolve(id, ONE), end);
+    assert_eq!(end?, StatusCode::NO_CONTENT);
+    let (status, body) = told?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert!(!body.to_string().contains(MARK));
+    b.assert_failed(id, "KRISHIV_CONNECTION_TEST_FAILED")
+        .await?;
+
+    // The connection went.
+    let id = b.begun().await?;
+    assert_eq!(b.claim(ONE).await?, Some(id));
+    let delete = async {
+        until_released(&b, id).await?;
+        b.w.delete(b.w.maker, &b.path).await
+    };
+    let (told, deleted) = tokio::join!(b.resolve(id, ONE), delete);
+    assert_eq!(deleted?.status, 204);
+    let (status, body) = told?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert!(!body.to_string().contains(MARK));
+    b.assert_failed(id, "KRISHIV_CONNECTION_CHANGED").await
+}
+
+#[tokio::test]
+async fn a_claim_that_comes_second_leaves_the_first_ones_task() -> TestResult {
+    let b = bench().await?;
+    let id = b.begun().await?;
+    let connection = uuid_of(&b.path)?;
+    let mut first = b.w.db.connect_admin().await?;
+    sqlx::query("BEGIN").execute(&mut first).await?;
+    sqlx::query("SELECT 1 FROM connections WHERE id = $1 FOR UPDATE")
+        .bind(connection)
+        .execute(&mut first)
+        .await?;
+    let other = async {
+        b.w.until_one_waits().await?;
+        for (sql, id) in [
+            (
+                "UPDATE connection_tasks SET state = 'claimed', claimed_by = 'two', claimed_at = clock_timestamp(), \
+                 deadline = clock_timestamp() + interval '30 seconds' WHERE id = $1",
+                id,
+            ),
+            ("DELETE FROM connections WHERE id = $1", connection),
+        ] {
+            sqlx::query(sql).bind(id).execute(&mut first).await?;
+        }
+        sqlx::query("COMMIT").execute(&mut first).await?;
+        TestResult::Ok(())
+    };
+    let (claimed, other) = tokio::join!(b.claim(ONE), other);
+    other?;
+    assert_eq!(claimed?, None);
+    let held = "SELECT count(*) FROM connection_tasks WHERE state = 'claimed' AND claimed_by = $1";
+    assert_eq!(b.w.count(held, TWO).await?, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_wait_for_a_lock_takes_nothing_from_a_tests_time() -> TestResult {
+    let b = bench().await?;
+    let mut held = b.w.db.connect_admin().await?;
+    sqlx::query("BEGIN").execute(&mut held).await?;
+    sqlx::query("SELECT 1 FROM connections WHERE id = $1 FOR UPDATE")
+        .bind(uuid_of(&b.path)?)
+        .execute(&mut held)
+        .await?;
+    let hold = async {
+        b.w.until_one_waits().await?;
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        sqlx::query("COMMIT").execute(&mut held).await?;
+        TestResult::Ok(())
+    };
+    let (begun, hold) = tokio::join!(b.begun(), hold);
+    hold?;
+    let id = begun?;
+    // The operation has the time at which the transaction began, before the wait.
+    let whole = "SELECT count(*) FROM connection_tasks t JOIN operations o ON o.id = t.id \
+                 WHERE t.id = $1::uuid AND t.deadline - o.created_at >= interval '11.9 seconds' \
+                 AND t.created_at - o.created_at >= interval '1.9 seconds'";
+    assert_eq!(b.w.count(whole, &id.to_string()).await?, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_organization_admin_tests_only_from_inside_the_workspace() -> TestResult {
+    let b = bench().await?;
+    let admin = b.w.other;
+    b.edit(
+        "INSERT INTO org_role_bindings (org_id, principal_id, role, bound_by) \
+         SELECT org_id, id, 'org_admin', id FROM principals WHERE id = $1",
+        admin,
+    )
+    .await?;
+    b.edit(
+        "DELETE FROM workspace_members WHERE principal_id = $1",
+        admin,
+    )
+    .await?;
+    assert_eq!(b.w.get(admin, &b.path).await?.status, 200);
+    let told = b.test(admin, None).await?.answer;
+    assert_eq!(code(&told), (403, "permission_denied"), "{}", told.body);
+    let all = "SELECT count(*) FROM connection_tasks WHERE kind = $1";
+    assert_eq!(b.w.count(all, "test").await?, 0);
+
+    b.edit(
+        "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) \
+         SELECT p.org_id, w.id, p.id, p.id FROM principals p JOIN workspaces w ON w.org_id = p.org_id WHERE p.id = $1",
+        admin,
+    )
+    .await?;
+    assert_eq!(b.test(admin, None).await?.answer.status, 202);
     Ok(())
 }
 
