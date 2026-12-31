@@ -104,6 +104,17 @@ export const WORKSPACES = {
   ],
 };
 
+/** The settings for agents and MCP of the workspace acme. */
+export const AGENT_SETTINGS = {
+  mcp_enabled: true,
+  mcp_data_tools: "metadata_only",
+  approval_expiry_seconds: 86_400,
+  default_mcp_compute: null as string | null,
+  defaults: { max_result_rows: 500 },
+  person_tool_calls_per_minute: 30,
+  version: 2,
+};
+
 /** Each workspace setting the settings page edits: the defaults of tenancy section 5, two of them set. */
 export const SETTINGS: Record<string, { key: string; value: unknown; version: number; set_at: string }> =
   Object.fromEntries(
@@ -2052,6 +2063,7 @@ export const CAPABILITIES_CREATE_JOB = {
 export const CAPABILITIES_BUDGETS = {
   ...CAPABILITIES,
   verbs: { ...CAPABILITIES.verbs, budget: ["CREATE"] },
+  pages: [...CAPABILITIES.pages, "usage"],
 };
 
 const STEPS = ["installed", "organization", "mcp_connected", "data_connected", "first_query"] as const;
@@ -2991,6 +3003,10 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
     return { id: binding[1], principal: { id: binding[1], kind: "person" }, name: "", roles };
   }
   if (method === "GET" && path === WORKSPACE_MAINTENANCE_PATH) return WORKSPACE_MAINTENANCE;
+  if (path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/settings/agents") {
+    if (method === "GET") return AGENT_SETTINGS;
+    if (method === "PUT") return { ...(request.postDataJSON() as object), version: AGENT_SETTINGS.version + 1 };
+  }
   const setting = SETTINGS[/^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/settings\/([^/]+)$/.exec(path)?.[1] ?? ""];
   if (setting && method === "GET") return setting;
   if (setting && method === "PUT")

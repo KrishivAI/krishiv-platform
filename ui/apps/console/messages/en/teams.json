@@ -1,5 +1,6 @@
 {
   "nameLabel": "Name",
+  "nameInvalid": "Use 1 to 63 letters, digits, - and _, starting with a letter.",
   "nameRequired": "Enter a name for the team.",
   "nameTaken": "There is already a team named {name}. Pick another name.",
   "rename": "Rename",

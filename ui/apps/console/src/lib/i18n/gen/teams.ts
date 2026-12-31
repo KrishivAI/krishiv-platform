@@ -7,6 +7,7 @@ import { msg, plural, register } from "../runtime.svelte";
 register("teams", { "en-XA": () => import("./teams.en-XA.json") });
 
 export const nameLabel = (): string => msg("teams", "nameLabel", "Name");
+export const nameInvalid = (): string => msg("teams", "nameInvalid", "Use 1 to 63 letters, digits, - and _, starting with a letter.");
 export const nameRequired = (): string => msg("teams", "nameRequired", "Enter a name for the team.");
 export const nameTaken = (values: { name: string | number }): string => msg("teams", "nameTaken", "There is already a team named {name}. Pick another name.", values);
 export const rename = (): string => msg("teams", "rename", "Rename");

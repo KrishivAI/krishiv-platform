@@ -4,7 +4,7 @@
      chosen. Typing on lets go of the choice, so the form never sends another thing than the one named in the field. -->
 <script lang="ts" generics="T extends { id: string; name: string }">
   import { untrack } from "svelte";
-  import * as m from "#lib/i18n/gen/states.ts";
+  import * as m from "#lib/i18n/gen/combo.ts";
   import Field from "./Field.svelte";
   import Icon from "./Icon.svelte";
 

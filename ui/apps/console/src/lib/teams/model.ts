@@ -34,9 +34,13 @@ export function addable(people: readonly Person[], members: readonly Member[]): 
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** The server's rule for a name (`resource_name_key`), without the names it keeps for itself. */
+const NAME = /^[A-Za-z][A-Za-z0-9_-]{0,62}$/;
+
 /** A team name: trimmed; the reason it cannot be sent, or `undefined`. */
 export function nameProblem(name: string): string | undefined {
   if (name.trim() === "") return m.nameRequired();
+  if (!NAME.test(name.trim())) return m.nameInvalid();
   return undefined;
 }
 

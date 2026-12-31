@@ -15,7 +15,8 @@
   import { OVERVIEW_WATCH, overviewQuery } from "#lib/org/overview.ts";
   import { ACCESS_REQUESTS_SERVED } from "#lib/requests/served.ts";
   import { meQuery } from "#lib/session.ts";
-  import { type Line, type Lines, computesLine, systemLine, usageLine } from "#lib/settings/lines.ts";
+  import { type Line, computesLine } from "#lib/settings/computes-line.ts";
+  import { type Lines, systemLine, usageLine } from "#lib/settings/lines.ts";
   import { joined } from "#lib/settings/joined.ts";
   import { methodWord } from "#lib/signin/model.ts";
   import { budgetsQuery, budgetStatusQuery, wholeBudget } from "#lib/usage/budget-queries.ts";

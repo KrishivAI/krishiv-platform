@@ -1676,6 +1676,24 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/w/{ws}/settings/agents": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The workspace's settings for agents and MCP. */
+    get: operations["get_agent_settings"];
+    /** Sets all of the workspace's settings for agents and MCP. A limit left out is the platform's default. */
+    put: operations["update_agent_settings"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/w/{ws}/computes": {
     parameters: {
       query?: never;
@@ -11750,6 +11768,189 @@ export interface components {
            */
           seconds: number;
         };
+    /** @description `GET /w/{ws}/settings/agents`. */
+    AgentSettingsAnswer: {
+      /**
+       * Format: int64
+       * @description How long a proposal waits for a person.
+       */
+      approval_expiry_seconds: number;
+      default_mcp_compute?: components["schemas"]["ComputeId"] | null;
+      /** @description The defaults of every agent of the workspace. */
+      defaults: components["schemas"]["Limits"];
+      /** @description Which data tools it serves. */
+      mcp_data_tools: components["schemas"]["McpDataTools"];
+      /** @description Whether the workspace's MCP address answers at all. */
+      mcp_enabled: boolean;
+      /**
+       * Format: int64
+       * @description A person's tool calls at once.
+       */
+      person_max_calls_at_once?: number | null;
+      /**
+       * Format: int64
+       * @description A person's tool calls a minute.
+       */
+      person_tool_calls_per_minute?: number | null;
+      /**
+       * Format: int64
+       * @description For `If-Match`; 0 while nothing was set.
+       */
+      version: number;
+    };
+    /** @description The limits of an agent, or a workspace's defaults. `None`: not set here. */
+    Limits: {
+      /**
+       * Format: int64
+       * @description Memory of the agent's queries together; past it new ones wait.
+       */
+      agent_memory_bytes?: number | null;
+      /**
+       * Format: int64
+       * @description Tool calls at once.
+       */
+      max_calls_at_once?: number | null;
+      /**
+       * Format: int64
+       * @description Queries at once on one compute.
+       */
+      max_concurrent?: number | null;
+      /**
+       * Format: int64
+       * @description Seconds one query may run. The session cannot raise it.
+       */
+      max_query_seconds?: number | null;
+      /**
+       * Format: int64
+       * @description Queries that may wait on one compute.
+       */
+      max_queued?: number | null;
+      /**
+       * Format: int64
+       * @description Bytes one query may return, over every protocol.
+       */
+      max_result_bytes?: number | null;
+      /**
+       * Format: int64
+       * @description Rows one query may return, over every protocol.
+       */
+      max_result_rows?: number | null;
+      /**
+       * Format: int64
+       * @description Bytes one query may scan.
+       */
+      max_scan_bytes?: number | null;
+      /**
+       * Format: int64
+       * @description Memory of one query.
+       */
+      per_query_memory_bytes?: number | null;
+      /**
+       * Format: int64
+       * @description Bytes scanned in a period. Charged when a query ends, so it is a budget and no cap on one query.
+       */
+      scan_budget_bytes?: number | null;
+      scan_budget_period?: components["schemas"]["BudgetPeriod"] | null;
+      /**
+       * Format: int64
+       * @description Tool calls a minute.
+       */
+      tool_calls_per_minute?: number | null;
+    };
+    /** @description The period of a scan budget. */
+    BudgetPeriod: ("hour" | "day") | string;
+    /** @description Which data tools the platform MCP serves. */
+    McpDataTools: ("on" | "metadata_only" | "off") | string;
+    /**
+     * @description A compute id.
+     * @example cmp_01jde6x3rgf8xsrbaebxn7q34x
+     */
+    ComputeId: string;
+    /** @description `PUT /w/{ws}/settings/agents`, the whole state, with `If-Match`. */
+    AgentSettings: {
+      /**
+       * Format: int64
+       * @description How long a proposal waits for a person.
+       */
+      approval_expiry_seconds: number;
+      default_mcp_compute?: components["schemas"]["ComputeId"] | null;
+      /** @description The limits of an agent, or a workspace's defaults. `None`: not set here. */
+      defaults: {
+        /**
+         * Format: int64
+         * @description Memory of the agent's queries together; past it new ones wait.
+         */
+        agent_memory_bytes?: number | null;
+        /**
+         * Format: int64
+         * @description Tool calls at once.
+         */
+        max_calls_at_once?: number | null;
+        /**
+         * Format: int64
+         * @description Queries at once on one compute.
+         */
+        max_concurrent?: number | null;
+        /**
+         * Format: int64
+         * @description Seconds one query may run. The session cannot raise it.
+         */
+        max_query_seconds?: number | null;
+        /**
+         * Format: int64
+         * @description Queries that may wait on one compute.
+         */
+        max_queued?: number | null;
+        /**
+         * Format: int64
+         * @description Bytes one query may return, over every protocol.
+         */
+        max_result_bytes?: number | null;
+        /**
+         * Format: int64
+         * @description Rows one query may return, over every protocol.
+         */
+        max_result_rows?: number | null;
+        /**
+         * Format: int64
+         * @description Bytes one query may scan.
+         */
+        max_scan_bytes?: number | null;
+        /**
+         * Format: int64
+         * @description Memory of one query.
+         */
+        per_query_memory_bytes?: number | null;
+        /**
+         * Format: int64
+         * @description Bytes scanned in a period. Charged when a query ends, so it is a budget and no cap on one query.
+         */
+        scan_budget_bytes?: number | null;
+        scan_budget_period?: ("hour" | "day") | null;
+        /**
+         * Format: int64
+         * @description Tool calls a minute.
+         */
+        tool_calls_per_minute?: number | null;
+      };
+      /**
+       * @description Which data tools it serves.
+       * @enum {string}
+       */
+      mcp_data_tools: "on" | "metadata_only" | "off";
+      /** @description Whether the workspace's MCP address answers at all. */
+      mcp_enabled: boolean;
+      /**
+       * Format: int64
+       * @description A person's tool calls at once.
+       */
+      person_max_calls_at_once?: number | null;
+      /**
+       * Format: int64
+       * @description A person's tool calls a minute.
+       */
+      person_tool_calls_per_minute?: number | null;
+    };
   };
   responses: never;
   parameters: never;
@@ -17265,6 +17466,91 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_agent_settings: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The settings. */
+      200: {
+        headers: {
+          /** @description The resource's `version`. */
+          ETag?: string;
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AgentSettingsAnswer"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  update_agent_settings: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+        "If-Match"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["AgentSettings"];
+      };
+    };
+    responses: {
+      /** @description The settings as they are now. */
+      200: {
+        headers: {
+          /** @description The resource's `version`. */
+          ETag?: string;
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AgentSettingsAnswer"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };

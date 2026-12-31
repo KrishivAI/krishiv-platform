@@ -6,6 +6,7 @@
      what was typed: in `notice` when the fields may be longer than the screen. -->
 <script lang="ts">
   import { type Snippet, tick } from "svelte";
+  import { close } from "#lib/i18n/gen/dialog.ts";
   import * as m from "#lib/i18n/gen/states.ts";
   import { followHidden } from "./hidden.ts";
   import Icon from "./Icon.svelte";
@@ -115,7 +116,7 @@
         <button
           type="button"
           class="k-btn k-btn--ghost k-btn--icon"
-          aria-label={m.close()}
+          aria-label={close()}
           disabled={locked}
           onclick={() => (open = false)}
         >

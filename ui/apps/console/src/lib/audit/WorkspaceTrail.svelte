@@ -9,4 +9,4 @@
     $props();
 </script>
 
-<Trail scope={ws} read={workspacePage(ws)} readOne={workspaceRecord(ws)} {path} {keep} {principal} />
+<Trail scope={ws} read={workspacePage(ws)} readOne={workspaceRecord(ws)} {path} {keep} {principal} {ws} />

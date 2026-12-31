@@ -27,6 +27,7 @@
   import PageHead from "#lib/ui/PageHead.svelte";
   import { budgetsQuery, budgetStatusQuery, percentOf, wholeBudget } from "#lib/usage/budget-queries.ts";
   import { csvName, csvOf } from "#lib/usage/csv.ts";
+  import { saveCsv } from "#lib/csv.ts";
   import { usageKeys as keys } from "#lib/usage/keys.ts";
   import {
     GROUPS,
@@ -186,12 +187,7 @@
 
   function download() {
     if (!u) return;
-    const url = URL.createObjectURL(new Blob([csvOf(rows, groupWord(view.by), u)], { type: "text/csv;charset=utf-8" }));
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = csvName(ws, view.by, u);
-    a.click();
-    URL.revokeObjectURL(url);
+    saveCsv(csvOf(rows, groupWord(view.by), u), csvName(ws, view.by, u));
   }
 
   function choose(change: Partial<View>) {
@@ -204,8 +200,8 @@
 <svelte:head><title>{m.title()} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 
 {#snippet actions()}
-  <button type="button" class="k-btn k-btn--ghost file" disabled={!u} onclick={download}>
-    <Icon name="down" />{m.download()}
+  <button type="button" class="k-btn file" disabled={!u} onclick={download}>
+    {m.download()}
   </button>
 {/snippet}
 

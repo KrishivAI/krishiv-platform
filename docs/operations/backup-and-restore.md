@@ -8,7 +8,7 @@ This page puts an install back to a backup. [Install: Backups](../reference/inst
 
 You need three things: the backup's id, the **kit** that `backup init` wrote, and an install of the same minor version
 as the one that made the backup, at the same patch version or a later one. The console lists the ids under
-**Admin → System health → Backups**, and so does `GET /api/v1/org/system/backups`; the backup's folder in the store,
+**Settings → System → Last backup**, and so does `GET /api/v1/org/system/backups`; the backup's folder in the store,
 `_krishiv_backups/<installation id>/<backup id>/`, works in place of the id.
 
 ## What a backup brings back

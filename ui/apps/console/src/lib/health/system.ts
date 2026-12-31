@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// What the System health page shows of the install's health answer: a part's name, its reason as a sentence, its
-// figures in their units and the server's advice with its commands marked. The server's lists are open, so a name this
-// console does not know is shown as it is, never dropped. Pure functions, so every case is tested without a page.
+// What the System page shows of the install's health answer: a row for each part, what is wrong with one as a sentence,
+// its figures in their units and the server's advice. The server's lists are open, so a name this console does not know
+// is shown as it is, never dropped. Pure functions, so every case is tested without a page.
 import type { components } from "#lib/api/schema.gen.ts";
 import { dataBytes, durationText } from "#lib/format.ts";
 import * as m from "#lib/i18n/gen/system.ts";
-import { reasonText, type Part } from "./model.ts";
+import type { IconName } from "#lib/ui/icons.ts";
+import { fixPieces } from "./fix.ts";
+import type { Part } from "./model.ts";
+import { plainReason, stateView } from "./state.ts";
 
 export type SystemHealth = components["schemas"]["SystemHealthBody"];
 
@@ -52,22 +55,19 @@ const known = (table: Record<string, () => string>, key: string) =>
 
 export const systemPart = (part: string): string => known(PARTS, part) ?? part;
 
-const ORDER = ["failing", "attention"];
+const RANK: Partial<Record<string, number>> = { failing: 0, attention: 1, ok: 3 };
+/** Failed first, then what needs attention, then what is not known; what passed last. */
+const rank = (state: string): number => RANK[state] ?? 2;
 
-/** The parts that did not pass: failed first, then those that need attention, then those that could not be read. */
-export const needLook = <P extends Pick<Part, "state">>(parts: readonly P[]): P[] => {
-  const rank = (p: P) => {
-    const at = ORDER.indexOf(p.state);
-    return at === -1 ? ORDER.length : at;
-  };
-  return parts.filter((p) => p.state !== "ok").sort((a, b) => rank(a) - rank(b));
-};
+/** The parts something is wrong with, failed ones first. What could not be read is not one: its row says so. */
+export const wrongParts = <P extends Pick<Part, "state">>(parts: readonly P[]): P[] =>
+  parts.filter((p) => rank(p.state) < 2).sort((a, b) => rank(a.state) - rank(b.state));
 
-/** Why a part is in its state; the reasons every health page shares come from the Monitoring page's list. */
-export const systemReason = (p: Partial<Pick<Part, "part">> & Pick<Part, "reason" | "counts">): string | undefined =>
+/** Why a part is in its state; a reason any part can have is worded as on the Health page. */
+export const systemReason = (p: Partial<Pick<Part, "part">> & Pick<Part, "reason">): string | undefined =>
   (p.reason
     ? ((p.part === "backup" ? known(BACKUP_REASONS, p.reason) : undefined) ?? known(REASONS, p.reason))
-    : undefined) ?? reasonText(p);
+    : undefined) ?? plainReason(p.reason);
 
 /** `12 days`, `5 hours`, `1 minute`: whole units, rounded down, so a key never seems to last longer than it does. */
 export function spanText(seconds: number, locale?: string): string {
@@ -123,6 +123,106 @@ export function figures(p: Pick<Part, "state" | "counts">, locale?: string): Fig
   for (const [key, n] of [...left].sort(([a], [b]) => a.localeCompare(b)))
     rows.push({ key, name: key, value: number.format(n) });
   return rows;
+}
+
+/** The server renews the signing key by itself when less than this is left of it. */
+const RENEW_LEFT_S = 30 * 86_400;
+
+/** There is nothing to check, and nothing to do about it. */
+const idle = (p: Pick<Part, "state" | "reason">) =>
+  p.state === "unavailable" && (p.reason === "not_configured" || p.reason === "not_running");
+
+export interface HealthRow {
+  id: string;
+  icon: IconName;
+  tone?: "err" | "warn";
+  name: string;
+  line?: string;
+  end?: string;
+}
+
+type Shown = Pick<Part, "part" | "state" | "reason" | "counts">;
+
+/** The day of an instant, as the page writes days. */
+type Day = (iso: string) => string;
+
+/** What a row says of its part when the part has no figure of its own. */
+const plainLine = (p: Shown): string | undefined =>
+  p.state === "ok" ? m.works() : p.state === "unavailable" && !idle(p) ? stateView(p.state).word : systemReason(p);
+
+function keyLine(p: Shown, checkedAt: string, day: Day, locale: string | undefined): string | undefined {
+  const left = p.counts?.["seconds_left"];
+  if (left === undefined || p.state === "unavailable") return plainLine(p);
+  if (left < 0) return m.keyEnded({ time: spanText(left, locale) });
+  if (p.state !== "ok" || left < RENEW_LEFT_S) return m.keyLeft({ time: spanText(left, locale) });
+  return m.renews({ day: day(new Date(Date.parse(checkedAt) + (left - RENEW_LEFT_S) * 1000).toISOString()) });
+}
+
+function freeLine(p: Shown, locale: string | undefined): string | undefined {
+  const [bytes, percent] = [p.counts?.["free_bytes"], p.counts?.["free_percent"]];
+  if (bytes === undefined || percent === undefined || p.state === "unavailable") return undefined;
+  const share = new Intl.NumberFormat(locale, { style: "percent" }).format(percent / 100);
+  return m.freeOf({ size: dataBytes(bytes, locale), share });
+}
+
+function databaseLine(p: Shown, locale: string | undefined): string | undefined {
+  const ms = p.counts?.["answer_ms"];
+  return ms === undefined || p.state === "unavailable" ? plainLine(p) : m.answersIn({ time: durationText(ms, locale) });
+}
+
+/** At the right of a row whose part is not well: a word or two. */
+function endOf(p: Shown): string | undefined {
+  if (rank(p.state) > 1) return undefined;
+  if (p.reason === "low" || p.reason === "very_low") return m.nearlyFull();
+  return p.reason === "full" ? m.full() : stateView(p.state).word;
+}
+
+const toneOf = (p: Shown): "err" | "warn" | undefined =>
+  p.state === "failing" ? "err" : p.state === "ok" || idle(p) ? undefined : "warn";
+
+/** One row for each part. The storage folder and the disk under it are one; the backups have rows of their own. */
+export function healthRows(
+  h: { parts: readonly Shown[]; checked_at: string },
+  day: Day,
+  locale: string | undefined,
+): HealthRow[] {
+  const row = (p: Shown, icon: IconName, line: string | undefined): HealthRow => {
+    const [tone, end] = [toneOf(p), endOf(p)];
+    return {
+      id: p.part,
+      icon,
+      name: systemPart(p.part),
+      ...(tone && { tone }),
+      ...(line !== undefined && { line }),
+      ...(end !== undefined && { end }),
+    };
+  };
+  const by = (id: string) => h.parts.find((p) => p.part === id);
+  const [database, disk, key] = [by("database"), by("disk"), by("signing_key")];
+  const kept = [by("storage"), disk].filter((p) => p !== undefined);
+  const worst = [...kept].sort((a, b) => Number(idle(a)) - Number(idle(b)) || rank(a.state) - rank(b.state))[0];
+  const own = new Set(["database", "storage", "disk", "signing_key", "backup"]);
+  return [
+    ...(database ? [row(database, "db", databaseLine(database, locale))] : []),
+    ...(worst
+      ? [
+          {
+            ...row(worst, "layers", (disk && freeLine(disk, locale)) ?? plainLine(worst)),
+            id: "storage",
+            name: m.partStorage(),
+          },
+        ]
+      : []),
+    ...(key ? [row(key, "key", keyLine(key, h.checked_at, day, locale))] : []),
+    ...h.parts.filter((p) => !own.has(p.part) && !idle(p)).map((p) => row(p, "pulse", plainLine(p))),
+  ].map((r) => (r.tone ? { ...r, icon: r.tone } : r));
+}
+
+/** The server's advice as a sentence of its own, its commands marked. */
+export function advice(fix: string): ReturnType<typeof fixPieces> {
+  const said = fix.trim();
+  const whole = /[.!?:]$/.test(said) ? said : `${said}.`;
+  return fixPieces(whole.charAt(0).toUpperCase() + whole.slice(1));
 }
 
 /** Says whether the install is ready, and the cause on standard error: run in the install folder on the machine itself. */

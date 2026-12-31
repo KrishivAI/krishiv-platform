@@ -16,6 +16,8 @@ export interface SectionOf {
   readonly body: Snippet;
   /** A right section that a phone shows under the page. */
   readonly phone?: boolean;
+  /** The details of something the page has open: they are open as long as they are there, and closing them is this. */
+  readonly onclose?: () => void;
 }
 
 class Sections {

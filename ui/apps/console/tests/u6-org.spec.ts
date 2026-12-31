@@ -23,16 +23,16 @@ pageGates([
     longReady: "sales-helper",
     controls: 15,
   },
-  { path: "/org/sign-in", ready: "Sign-in", controls: 21 },
+  { path: "/org/sign-in", ready: "Sign-in", controls: 18 },
   { path: "/org/workspaces", ready: "Workspaces", controls: 10 },
   { path: "/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a", ready: "acme", longReady: "acme", controls: 16 },
   { path: "/org/settings", ready: "Settings", controls: 14 },
   { path: "/org/quotas", ready: "Quotas", controls: 10 },
   { path: "/org/flags", ready: "Feature flags", controls: 18 },
   { path: "/org/flags/new_editor", ready: "new_editor", longReady: "new_editor", controls: 15 },
-  { path: "/org/audit", ready: "Audit", controls: 24 },
-  { path: "/org/system", ready: "System health", controls: 11 },
-  { path: "/org/system/backups", ready: "Backups", controls: 21 },
+  { path: "/org/audit", ready: "Audit log", controls: 18 },
+  { path: "/org/system", ready: "System", controls: 17 },
+  { path: "/org/system/backups", ready: "Backups", controls: 11 },
   // The Admin area for anyone but an organization administrator: no frame, one link home. The query only keeps its
   // test titles apart from the Overview's.
   {

@@ -16,8 +16,6 @@
   "newJob": "Job",
   "newDashboard": "Dashboard",
   "newAlert": "Alert",
-  "groupOperate": "Running",
-  "groupPeople": "Access",
   "workspaceChoose": "{ws}. Change workspace",
   "waiting": {
     "one": "{count} request waiting",

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
-import { computesLine, systemLine, usageLine } from "./lines.ts";
+import { computesLine } from "./computes-line.ts";
+import { systemLine, usageLine } from "./lines.ts";
 import { joined } from "#lib/settings/joined.ts";
 
 const nf = new Intl.NumberFormat("en");

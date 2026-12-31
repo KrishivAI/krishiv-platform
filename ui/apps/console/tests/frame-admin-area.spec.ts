@@ -1,10 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // Settings: one list of pages for who administers the workspace, the organization or both, each with one line on how
-// it stands, and the organization's name and the default compute changed in place.
+// it stands, and the organization's name, the default compute and the compute for agents changed in place.
 import { expect, type Page, test } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
-import { CAPABILITIES, COMPUTES, ME, NOW, ORGANIZATION, type Overrides, OVERVIEW, stubApi, WORKSPACE } from "./stubs";
+import {
+  AGENT_SETTINGS,
+  CAPABILITIES,
+  COMPUTES,
+  ME,
+  NOW,
+  ORGANIZATION,
+  type Overrides,
+  OVERVIEW,
+  stubApi,
+  WORKSPACE,
+} from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 const W = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
@@ -203,6 +214,41 @@ test("the default compute is changed in place, on its version", async ({ page })
   const [put] = stubs.sent.filter((s) => s.method === "PUT");
   expect(put?.path).toBe(`${W}/settings/compute.default`);
   expect(put?.request.postDataJSON()).toEqual({ value: other?.id });
+});
+
+test("the compute for agents is changed in place, and the other settings for agents go back as they were", async ({
+  page,
+}) => {
+  const path = `${W}/settings/agents`;
+  const overrides: Overrides = { ...ONE, ...ADMIN };
+  const stubs = await open(page, overrides);
+  const other = COMPUTES.items[0];
+  await expect(row(page, "Compute for agents")).toContainText("None");
+  await page.getByRole("button", { name: "Change the compute for agents" }).click();
+  const dialog = page.getByRole("dialog", { name: "Compute for agents" });
+  await dialog.getByRole("combobox").selectOption(other?.id ?? "");
+  await fitsEverywhere(page, dialog, { modal: true });
+
+  // Someone chose another one meanwhile: it is named, and nothing is written over it.
+  const theirs = COMPUTES.items[1];
+  overrides[`PUT ${path}`] = { status: 412, json: ERROR("precondition_failed") };
+  overrides[`GET ${path}`] = { json: { ...AGENT_SETTINGS, default_mcp_compute: theirs?.id, version: 3 } };
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toContainText(theirs?.name ?? "");
+  expect(stubs.sent.filter((s) => s.method === "PUT")).toHaveLength(1);
+
+  delete overrides[`PUT ${path}`];
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(row(page, "Compute for agents")).toContainText(other?.name ?? "");
+  const put = stubs.sent.filter((s) => s.method === "PUT").at(-1);
+  expect(await put?.request.headerValue("If-Match")).toBe('"3"');
+  // `toEqual` leaves out what is undefined: the version goes in the header only.
+  expect(put?.request.postDataJSON()).toEqual({
+    ...AGENT_SETTINGS,
+    version: undefined,
+    default_mcp_compute: other?.id,
+  });
 });
 
 test("the search and its keys work on the settings of the workspace and of the organization", async ({ page }) => {

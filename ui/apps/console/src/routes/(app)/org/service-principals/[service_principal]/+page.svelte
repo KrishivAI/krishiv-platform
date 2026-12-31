@@ -18,8 +18,6 @@
   import { keys } from "#lib/query.ts";
   import CanUse from "#lib/serviceprincipals/CanUse.svelte";
   import {
-    nameProblem,
-    nameRefusal,
     type ServicePrincipal,
     SERVICE_PRINCIPAL_EVENTS,
     SERVICE_TOKEN_EVENTS,
@@ -71,75 +69,10 @@
 
   let done = $state("");
 
-  // Rename: the name only, based on the version read when the form opened (`base`). A 412 reads it again, says so
-  // and bases the typed name, which stays, on that read.
+  // Rename: a window of its own, loaded when it is first opened. What a save answered goes to the next one.
   let renaming = $state(false);
-  let base = $state<ServicePrincipal | undefined>();
-  let newName = $state("");
-  let nameError = $state("");
-  let stale = $state(false);
-  // Each opening of the form has its own number; a save carries the one it was sent from.
-  let opened = $state(0);
-  const forms = () => import("#lib/ui/forms.ts");
-  type Rename = { one: ServicePrincipal; name: string; form: number };
-  const rename = createMutation(() => ({
-    mutationFn: async ({ one, name }: Rename) =>
-      body(
-        await api.PATCH("/api/v1/org/service-principals/{service_principal}", {
-          params: { path: { service_principal: one.id }, header: ifMatch(one.version) },
-          body: { name },
-        }),
-      ),
-    onMutate: () => {
-      stale = false;
-      done = "";
-    },
-    onSuccess: (updated: ServicePrincipal, { form }: Rename) => {
-      client.setQueryData(keys.servicePrincipal(updated.id), updated);
-      // A form opened again on this holder while the save was in flight saves on top of it, not of the read before.
-      if (base?.id === updated.id) base = updated;
-      if (spId !== updated.id) return;
-      if (form === opened) renaming = false;
-      done = m.renamed({ name: updated.name });
-    },
-    onError: async (error: unknown, { one }: Rename) => {
-      if (!(error instanceof ApiError && error.status === 412) || spId !== one.id) return;
-      stale = true;
-      try {
-        const fresh = await client.fetchQuery({ ...servicePrincipalQuery(one.id), staleTime: 0 });
-        if (base?.id === fresh.id) base = fresh;
-      } catch {
-        // Not read again: the next save sends the old version and is refused the same way.
-      }
-    },
-    onSettled: () => client.invalidateQueries({ queryKey: keys.servicePrincipalAll() }),
-  }));
-
-  const renameRefused = $derived(rename.isError ? nameRefusal(rename.error, rename.variables?.name ?? "") : undefined);
-
-  function openRename() {
-    if (!s) return;
-    base = s;
-    newName = s.name;
-    nameError = "";
-    stale = false;
-    rename.reset();
-    opened += 1;
-    renaming = true;
-  }
-
-  function submitRename() {
-    const from = base;
-    if (!from) return;
-    const problem = nameProblem(newName);
-    nameError = problem ?? "";
-    if (problem) return;
-    if (newName.trim() === from.name) {
-      renaming = false;
-      return;
-    }
-    rename.mutate({ one: from, name: newName.trim(), form: opened });
-  }
+  let saved = $state.raw<ServicePrincipal | undefined>();
+  const renameWindow = () => import("#lib/serviceprincipals/Rename.svelte");
 
   // Delete asks once; a 412 (changed since read) says so and reads it again.
   let deleteOpen = $state(false);
@@ -208,17 +141,12 @@
     if (spId === holder) return;
     holder = spId;
     renaming = false;
-    newName = "";
-    base = undefined;
-    nameError = "";
-    stale = false;
     done = "";
     deleteOpen = false;
     deleteStale = false;
     suspendOpen = false;
     untrack(() => {
       change.reset();
-      rename.reset();
       remove.reset();
     });
   });
@@ -254,7 +182,8 @@
               role="menuitem"
               onclick={() => {
                 close();
-                openRename();
+                done = "";
+                renaming = true;
               }}
             >
               {m.rename()}
@@ -339,32 +268,18 @@
       </ul>
     </section>
 
-    {#if opened > 0}
-      <!-- Loaded when the form is first opened; it then stays, with what was typed. -->
-      <Lazy load={forms}>
-        {#snippet children(ui)}
-          <ui.FormDialog
-            bind:open={renaming}
-            title={m.rename()}
-            action={rename.isPending ? m.saving() : m.save()}
-            busy={rename.isPending}
-            onsubmit={submitRename}
-          >
-            {#snippet notice()}
-              {#if stale}
-                <div class="k-callout k-callout--warn" role="alert">
-                  <Icon name="warn" />{m.renameStale({ name: s.name })}
-                </div>
-              {:else if renameRefused}
-                <div class="k-callout k-callout--warn" role="alert"><Icon name="warn" />{renameRefused}</div>
-              {:else if rename.isError}
-                <ErrorState error={rename.error} title={m.renameFailed({ reason: reason(rename.error) })} />
-              {/if}
-            {/snippet}
-            <ui.Field label={m.renameLabel()} help={m.nameHelp()} error={nameError}>
-              {#snippet control(at)}<input class="k-input" {...at} bind:value={newName} autocomplete="off" />{/snippet}
-            </ui.Field>
-          </ui.FormDialog>
+    {#if renaming}
+      <Lazy load={renameWindow}>
+        {#snippet children(Rename)}
+          <Rename
+            account={s}
+            {saved}
+            onrenamed={(updated) => {
+              saved = updated;
+              if (spId === updated.id) done = m.renamed({ name: updated.name });
+            }}
+            onclose={() => (renaming = false)}
+          />
         {/snippet}
       </Lazy>{/if}
 

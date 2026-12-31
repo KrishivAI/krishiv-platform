@@ -77,7 +77,6 @@ export function settingsPages({ ws, ids, org, several }: SettingsOf): SettingsPa
       org && own.has("access") && page("access", "users", `${base}/access`, m.access()),
       org && page("teams", "users", "/org/teams", m.teams()),
       settings && page("settings", "sliders", `${base}/settings/general`, m.general()),
-      settings && page("tags", "layers", `${base}/settings/tags`, m.tags()),
       settings && SECRETS_SERVED && page("secrets", "key", `${base}/settings/secrets`, m.secrets()),
       settings && WEBHOOKS_SERVED && page("webhooks", "bell", `${base}/settings/webhooks`, m.webhooks()),
       settings &&

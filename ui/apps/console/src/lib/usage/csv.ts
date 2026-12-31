@@ -1,14 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The Usage page's answer as a CSV file.
+import { csvText, textCell } from "#lib/csv.ts";
 import * as m from "#lib/i18n/gen/usage.ts";
 import { figureOf, measuresOf, measureWord, type GroupKey, type Measure, type Row, type UsageBody } from "./model.ts";
-
-/** One cell of text. A spreadsheet runs a cell that starts like a formula, so such a name gets a `'` before it. */
-function textCell(text: string): string {
-  const safe = /^\s*[=+\-@\t\r]/.test(text) ? `'${text}` : text;
-  return /[",\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
-}
 
 /** The unit is in the header, as the file has plain numbers. */
 function header(x: Measure): string {
@@ -32,8 +27,7 @@ export function csvOf(rows: readonly Row[], group: string, u: UsageBody): string
       ...measures.map((x) => cell(r, x)),
     ]),
   ];
-  // The mark at the start tells spreadsheets that the file is UTF-8.
-  return `\uFEFF${lines.map((l) => l.join(",")).join("\r\n")}\r\n`;
+  return csvText(lines);
 }
 
 /** `usage-acme-tag-team-2026-11-01-2026-11-28.csv`; `-partial` at the end when the server left rows out. */

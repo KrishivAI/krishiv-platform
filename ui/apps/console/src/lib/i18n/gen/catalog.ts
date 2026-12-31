@@ -173,5 +173,4 @@ export const connectedSchema = (): string => msg("catalog", "connectedSchema", "
 export const connectedChange = (): string => msg("catalog", "connectedChange", "Last change");
 export const connectedAccess = (): string => msg("catalog", "connectedAccess", "Who has access");
 export const sampleFirst = (values: { count: number }): string => msg("catalog", "sampleFirst", "First {count} rows", values);
-export const openTags = (): string => msg("catalog", "openTags", "Tags");
 export const openSecrets = (): string => msg("catalog", "openSecrets", "Secrets");

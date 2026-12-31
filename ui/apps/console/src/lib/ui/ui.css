@@ -826,7 +826,9 @@ code {
   .k-page-head .actions:not(.actions--bar) > :last-child:has(> .k-btn--icon) {
     margin-right: -13px;
   }
-  .k-page-head .actions--bar {
+  :is(.k-page-head, form) .actions--bar {
+    display: flex;
+    gap: var(--space-2);
     position: fixed;
     inset: auto 0 var(--bar-b);
     z-index: var(--z-sticky);
@@ -835,7 +837,7 @@ code {
     border-top: 1px solid var(--border);
     background: var(--bg);
   }
-  .k-page-head .actions--bar > .k-btn {
+  :is(.k-page-head, form) .actions--bar > .k-btn {
     flex: 1;
     justify-content: center;
     min-height: 44px;
@@ -2327,6 +2329,11 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
 /* The words of a button without a border end where the row ends. */
 .k-item div.end > .k-btn--ghost:last-child {
   margin-right: -13px;
+}
+.k-item--open {
+  margin-inline: calc(-1 * var(--space-3));
+  padding-inline: var(--space-3);
+  background: var(--surface-2);
 }
 /* In a wide window the line stands beside the name, so that the eye does not cross an empty middle. */
 @container (min-width: 1500px) {

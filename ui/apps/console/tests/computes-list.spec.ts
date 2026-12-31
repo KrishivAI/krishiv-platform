@@ -60,13 +60,14 @@ test("the filters narrow the list and say so when nothing matches", async ({ pag
   await expect(page).toHaveURL(/\/computes$/);
 });
 
-test("the navigation's link to Computes clears the filters", async ({ page }) => {
+test("coming back to Computes through Settings clears the filters", async ({ page }) => {
   await open(page, "/w/acme/computes");
   const grid = page.getByRole("region", { name: "Computes" });
   await page.getByLabel("State").selectOption("stopped");
   await expect(grid.getByRole("link")).toHaveText(["bi"]);
   await expect(page).toHaveURL(/\?state=stopped$/);
-  await page.getByRole("navigation").getByRole("link", { name: "Computes", exact: true }).click();
+  await page.getByRole("navigation").getByRole("link", { name: "Settings", exact: true }).click();
+  await page.getByRole("main").getByRole("link", { name: "Computes", exact: true }).click();
   await expect(grid.getByRole("link")).toHaveCount(3);
   await expect(page.getByLabel("State")).toHaveValue("");
   await expect(page).toHaveURL(/\/computes$/);

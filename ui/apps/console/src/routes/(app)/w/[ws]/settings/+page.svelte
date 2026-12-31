@@ -17,6 +17,7 @@
   import * as m from "#lib/i18n/gen/settings-overview.ts";
   import * as s from "#lib/i18n/gen/settings.ts";
   import { capabilitiesQuery, meQuery } from "#lib/session.ts";
+  import { agentSettingsQuery } from "#lib/settings/agent-settings.ts";
   import { settingsQuery, textOf } from "#lib/settings/model.ts";
   import Pages from "#lib/settings/Pages.svelte";
   import Empty from "#lib/states/Empty.svelte";
@@ -39,17 +40,24 @@
 
   const organization = createQuery(() => ({ ...organizationQuery(), enabled: admin }));
   const values = createQuery(() => ({ ...settingsQuery(ws), enabled: mayChange }));
+  const agents = createQuery(() => ({ ...agentSettingsQuery(ws), enabled: mayChange }));
   const computes = createQuery(() => ({ ...computesQuery(ws), enabled: mayChange }));
   $effect(() =>
     getLive()?.watch([...(admin ? ["organization.renamed"] : []), ...(mayChange ? ["workspace_setting.set"] : [])]),
   );
-  const compute = $derived.by(() => {
-    if (values.isError) return m.notRead();
-    if (!values.data) return undefined;
-    const id = textOf("compute", values.data.compute.value);
+  function named(id: string): string | undefined {
     if (id === "") return m.computeNone();
     const name = computes.data?.items.find((c) => c.id === id)?.name;
     return name ?? (computes.isPending ? undefined : s.computeGone({ compute: id }));
+  }
+  const compute = $derived.by(() => {
+    if (values.isError) return m.notRead();
+    if (!values.data) return undefined;
+    return named(textOf("compute", values.data.compute.value));
+  });
+  const agentCompute = $derived.by(() => {
+    if (agents.isError) return m.notRead();
+    return agents.data && named(agents.data.default_mcp_compute ?? "");
   });
 
   const nameForm = () => import("#lib/settings/OrganizationName.svelte");
@@ -58,6 +66,9 @@
   let nameOpen = $state(false);
   let computeAsked = $state(false);
   let computeOpen = $state(false);
+  const agentForm = () => import("#lib/settings/AgentCompute.svelte");
+  let agentAsked = $state(false);
+  let agentOpen = $state(false);
 </script>
 
 <svelte:head>
@@ -84,6 +95,16 @@
     {m.change()}
   </button>
 {/snippet}
+{#snippet agentEnd()}
+  <button
+    class="k-btn k-btn--ghost"
+    type="button"
+    aria-label={m.changeAgentCompute()}
+    onclick={() => (agentAsked = agentOpen = true)}
+  >
+    {m.change()}
+  </button>
+{/snippet}
 {#snippet first()}
   {#if admin || mayChange}
     <section class="k-part">
@@ -99,6 +120,9 @@
         {/if}
         {#if mayChange}
           <ListRow icon="cpu" name={m.compute()} line={compute} end={values.data && computeEnd} />
+          {#if !isNotServed(agents.error)}
+            <ListRow icon="cpu" name={m.agentCompute()} line={agentCompute} end={agents.data && agentEnd} />
+          {/if}
         {/if}
       </ul>
     </section>
@@ -135,5 +159,10 @@
 {#if computeAsked}
   <Lazy load={computeForm}>
     {#snippet children(DefaultCompute)}<DefaultCompute bind:open={computeOpen} {ws} />{/snippet}
+  </Lazy>
+{/if}
+{#if agentAsked}
+  <Lazy load={agentForm}>
+    {#snippet children(AgentCompute)}<AgentCompute bind:open={agentOpen} {ws} />{/snippet}
   </Lazy>
 {/if}

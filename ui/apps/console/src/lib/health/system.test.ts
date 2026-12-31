@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
-import { figures, spanText, systemPart, systemReason, needLook } from "./system";
+import { advice, figures, healthRows, spanText, systemPart, systemReason, wrongParts } from "./system";
 
 const rows = (counts: Record<string, number>, state = "ok") =>
   figures({ state, counts }, "en").map((f) => [f.name, f.value]);
@@ -68,7 +68,75 @@ it("a span is rounded down to whole units", () => {
   expect(spanText(3599, "en")).toBe("59 minutes");
 });
 
-it("what did not pass comes failed first, then attention, then what could not be read", () => {
+it("what is wrong comes failed first; what could not be read is not said to be wrong", () => {
   const parts = ["ok", "unavailable", "attention", "new_state", "failing"].map((state) => ({ state }));
-  expect(needLook(parts).map((p) => p.state)).toEqual(["failing", "attention", "unavailable", "new_state"]);
+  expect(wrongParts(parts).map((p) => p.state)).toEqual(["failing", "attention"]);
+});
+
+it("the advice is a sentence of its own", () => {
+  expect(advice("run `krishiv doctor` on the host").map((p) => p.text)).toEqual([
+    "Run ",
+    "krishiv doctor",
+    " on the host.",
+  ]);
+});
+
+describe("the rows", () => {
+  const checked_at = "2026-11-28T17:40:56Z";
+  const day = (iso: string) => iso.slice(0, 10);
+  const of = (...parts: { part: string; state: string; reason?: string; counts?: Record<string, number> }[]) =>
+    healthRows({ parts, checked_at }, day, "en");
+  const disk = { free_bytes: 4 * 1024 ** 3, free_percent: 2 };
+
+  it("say how each part is, in a fixed order", () => {
+    expect(
+      of(
+        { part: "signing_key", state: "ok", counts: { seconds_left: 40 * 86_400 } },
+        { part: "disk", state: "ok", counts: disk },
+        { part: "storage", state: "ok" },
+        { part: "database", state: "ok", counts: { answer_ms: 3 } },
+      ),
+    ).toEqual([
+      { id: "database", icon: "db", name: "Database", line: "Answers in 3 ms" },
+      { id: "storage", icon: "layers", name: "Storage", line: "4 GiB free, 2%" },
+      { id: "signing_key", icon: "key", name: "Signing key", line: "Renews by itself on 2026-12-08" },
+    ]);
+  });
+
+  it("have one row for the folder and the disk under it, as bad as the worse of them", () => {
+    const full = { part: "disk", state: "attention", reason: "low", counts: disk };
+    expect(of({ part: "storage", state: "ok" }, full)).toEqual([
+      { id: "storage", icon: "warn", tone: "warn", name: "Storage", line: "4 GiB free, 2%", end: "Nearly full" },
+    ]);
+    expect(of(full, { part: "storage", state: "failing", reason: "not_writable" })[0]).toMatchObject({
+      tone: "err",
+      line: "4 GiB free, 2%",
+      end: "Failing",
+    });
+    expect(of(full, { part: "storage", state: "unavailable", reason: "not_configured" })[0]).toMatchObject({
+      end: "Nearly full",
+    });
+    expect(of({ part: "storage", state: "ok" })[0]).toMatchObject({ line: "Works" });
+  });
+
+  it("say when the signing key ends once it did not renew itself", () => {
+    const key = (state: string, seconds_left: number) =>
+      of({ part: "signing_key", state, reason: "renewal_due", counts: { seconds_left } })[0]?.line;
+    expect(key("attention", 12 * 86_400)).toBe("Ends in 12 days");
+    expect(key("failing", -2 * 86_400)).toBe("Ended 2 days ago");
+  });
+
+  it("say what could not be read, and leave out what is not set up and the backups", () => {
+    expect(
+      of(
+        { part: "database", state: "unavailable", reason: "timeout", counts: { answer_ms: 3 } },
+        { part: "collector", state: "unavailable", reason: "not_running" },
+        { part: "backup", state: "failing", reason: "failures" },
+        { part: "mail", state: "ok" },
+      ),
+    ).toEqual([
+      { id: "database", icon: "warn", tone: "warn", name: "Database", line: "Could not be read" },
+      { id: "mail", icon: "pulse", name: "mail", line: "Works" },
+    ]);
+  });
 });

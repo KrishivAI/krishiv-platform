@@ -1,5 +1,6 @@
 {
   "nameLabel": "[Ñámé ·]",
+  "nameInvalid": "[Üšé 1 tö 63 léttérš, dîgîtš, - áñd _, štártîñg wîth á léttér. ·······················]",
   "nameRequired": "[Éñtér á ñámé för thé téám. ·········]",
   "nameTaken": "[Théré îš álréádý á téám ñáméd {name}. Pîçk áñöthér ñámé. ·····················]",
   "rename": "[Réñámé ·]",

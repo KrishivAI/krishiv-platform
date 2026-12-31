@@ -8,7 +8,7 @@ pagePictures([
   { name: "org-overview", path: "/org", ready: "Overview", at: NOW },
   { name: "people", path: "/org/people", ready: "People", at: NOW },
   { name: "person", path: "/org/people/usr_01jde6x3rgf8xsrbaebxn7q35d", ready: "Priya Shah", at: NOW },
-  { name: "teams", path: "/org/teams", ready: "Teams", at: NOW },
+  { name: "teams", path: "/org/teams", ready: "People", at: NOW },
   { name: "team", path: "/org/teams/team_01jde6x3rgf8xsrbaebxn7q36b", ready: "data-eng", at: NOW },
   { name: "service-principals", path: "/org/service-principals", ready: "Service accounts", at: NOW },
   {
@@ -25,7 +25,7 @@ pagePictures([
   { name: "org-quotas", path: "/org/quotas", ready: "Quotas", at: NOW },
   { name: "flags", path: "/org/flags", ready: "Feature flags", at: NOW },
   { name: "flag", path: "/org/flags/new_editor", ready: "new_editor", at: NOW },
-  { name: "org-audit", path: "/org/audit", ready: "Audit", at: NOW },
-  { name: "org-system", path: "/org/system", ready: "System health", at: NOW },
+  { name: "org-audit", path: "/org/audit", ready: "Audit log", at: NOW },
+  { name: "org-system", path: "/org/system", ready: "System", at: NOW },
   { name: "org-backups", path: "/org/system/backups", ready: "Backups", at: NOW },
 ]);

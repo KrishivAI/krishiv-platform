@@ -77,6 +77,11 @@ describe("nameProblem and nameRefusal", () => {
     expect(nameProblem("  ")).toBe("Enter a name for the team.");
     expect(nameProblem(" ok ")).toBeUndefined();
   });
+  it("says the rule for a name the server would refuse", () => {
+    for (const name of ["data team", "1st", "-ops", "équipe", "a".repeat(64)])
+      expect(nameProblem(name)).toBe("Use 1 to 63 letters, digits, - and _, starting with a letter.");
+    for (const name of ["a", "Data-eng_2", "a".repeat(63)]) expect(nameProblem(name)).toBeUndefined();
+  });
   it("reads a 409 as a name another team has, and nothing else", () => {
     expect(nameRefusal(new ApiError(409, { code: "conflict", message: "taken", support_id: "s-1" }), "ops")).toBe(
       "There is already a team named ops. Pick another name.",

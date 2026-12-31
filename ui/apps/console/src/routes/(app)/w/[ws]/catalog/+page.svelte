@@ -127,7 +127,6 @@
           <a role="menuitem" href={resolve("/(app)/w/[ws]/catalog/[...path]", { ws, path: "__deleted" })}>
             {m.deletedTitle()}
           </a>
-          <a role="menuitem" href={resolve("/(app)/w/[ws]/settings/tags", { ws })}>{m.openTags()}</a>
           {#if SECRETS_SERVED}
             <a role="menuitem" href={resolve("/(app)/w/[ws]/settings/secrets", { ws })}>{m.openSecrets()}</a>
           {/if}

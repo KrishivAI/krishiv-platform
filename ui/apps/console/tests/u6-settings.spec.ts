@@ -6,7 +6,7 @@ import { SECRETS_SERVED } from "../src/lib/secrets/served";
 import { pageGates } from "./page-gates";
 
 pageGates([
-  { path: "/w/acme/settings", ready: "Settings", controls: 27 },
+  { path: "/w/acme/settings", ready: "Settings", controls: 26 },
   { path: "/w/acme/settings/general", ready: "General settings", controls: 23 },
   // Not found until its routes are served (`secrets-unserved.spec.ts`).
   ...(SECRETS_SERVED ? [{ path: "/w/acme/settings/secrets", ready: "Secrets", controls: 18 }] : []),
