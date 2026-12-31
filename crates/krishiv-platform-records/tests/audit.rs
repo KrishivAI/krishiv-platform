@@ -21,7 +21,9 @@ use krishiv_platform_store::records::audit::{
     write_record,
 };
 use krishiv_platform_testkit::TestDb;
-use krishiv_platform_types::{PersonId, PlatformId, ServicePrincipalId, WorkspaceId};
+use krishiv_platform_types::{
+    ComputeId, McpClientId, PersonId, PlatformId, ServicePrincipalId, WorkspaceId,
+};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -281,6 +283,101 @@ async fn an_admin_sees_every_record_and_each_page_of_it_leaves_one() -> TestResu
     assert_eq!(refused["outcome"], "denied");
     assert_eq!(refused["chain"], json!({"steps": ["no grant"]}));
     assert_eq!(refused["client_ip"], "192.0.2.7");
+    Ok(())
+}
+
+/// A record keeps the ids of a compute and of a connected program; the answer gives their names beside them, for a
+/// deleted compute and for the bare UUID of the engine's records too.
+#[tokio::test]
+async fn a_record_names_its_compute_and_its_program() -> TestResult {
+    let w = World::new().await?;
+    let (compute, program, gone) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query(
+        "INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, \
+         backend, spark_version, owner_principal, created_by, deleted_at) \
+         VALUES ($1, $2, $3, 'etl', 'etl', 'abcdefghijklmnopqrstuvwxyz', 'shared', 'small', 'sql', 'local', '4.1', \
+         $4, $4, now())",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(compute)
+    .bind(w.ann)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let mut tx = w.db.store.organization(w.org).await?;
+    sqlx::query(
+        "INSERT INTO oauth_clients (org_id, id, name, redirect_uris) \
+         VALUES ($1, $2, 'Desk helper', ARRAY['http://127.0.0.1/cb'])",
+    )
+    .bind(w.org)
+    .bind(program)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    let actor = McpClientId::from_uuid(program).to_string();
+    let typed = ComputeId::from_uuid(compute).to_string();
+    let (bare, unknown) = (compute.to_string(), ComputeId::from_uuid(gone).to_string());
+    for (action, id) in [
+        ("compute.stop", &typed),
+        ("mcp.query", &bare),
+        ("compute.run", &unknown),
+    ] {
+        let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+        let mut record = AuditRecord::new(
+            Uuid::new_v4(),
+            RecordTable::Workspace,
+            action,
+            Outcome::Allowed,
+        );
+        record.actor = Some(Party {
+            id: &actor,
+            name: None,
+            kind: ActorKind::Agent,
+        });
+        record.object = Some(Object {
+            kind: "compute",
+            id: Some(id),
+            name: None,
+        });
+        record.compute_id = Some(id);
+        write_record(&mut tx, &record).await?;
+        tx.commit().await?;
+    }
+
+    let (status, body) = get(&w.app(w.ann, true)?, &w.home()).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let of = |action: &str| {
+        body["items"]
+            .as_array()
+            .and_then(|items| items.iter().find(|i| i["action"] == action))
+            .cloned()
+            .unwrap_or_default()
+    };
+    for (action, id, name) in [
+        ("compute.stop", &typed, json!("etl")),
+        ("mcp.query", &bare, json!("etl")),
+        ("compute.run", &unknown, Value::Null),
+    ] {
+        let r = of(action);
+        assert_eq!(r["compute_id"], json!(id), "{action}");
+        assert_eq!(r["compute_name"], name, "{action}");
+        assert_eq!(r["object"]["id"], json!(id), "{action}");
+        assert_eq!(r["object"]["name"], name, "{action}");
+        assert_eq!(r["actor"]["id"], json!(actor), "{action}");
+        assert_eq!(r["actor"]["name"], "Desk helper", "{action}");
+    }
+
+    // One record by its id has them too.
+    let one = of("compute.stop")["id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let (status, body) = get(&w.app(w.ann, true)?, &format!("{}/{one}", w.home())).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["compute_name"], "etl");
     Ok(())
 }
 
