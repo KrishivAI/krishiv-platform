@@ -190,7 +190,6 @@
   "connectedChange": "Last change",
   "connectedAccess": "Who has access",
   "sampleFirst": "First {count} rows",
-  "openTags": "Tags",
   "openSecrets": "Secrets",
   "sampleHidden": "You can see this table, but not its rows",
   "sampleHiddenBody": "Ask its owner for access to the data.",
