@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! Advice on the size of a workspace's computes, from the last [`WINDOW_DAYS`] full UTC days of their queries. It is
+//! Advice on the size of a workspace's computes, from the last `WINDOW_DAYS` full UTC days of their queries. It is
 //! made when it is read: nothing is stored, sent or resized.
 //!
-//! **One step** ([`step`]): to the next available size of the operator's list, up or down.
-//! - **Larger**, when on at least [`SHORT_DAYS`] days a query spilled or was aborted out of memory.
+//! **One step** (`step`): to the next available size of the operator's list, up or down.
+//! - **Larger**, when on at least `SHORT_DAYS` days a query spilled or was aborted out of memory.
 //! - **Smaller**, when no query spilled, was aborted out of memory or waited for a slot, and the queries that ran
-//!   together on a member would fit [`FULL_PERCENT`] of the smaller size, in memory at every moment and in CPU time in
-//!   every minute ([`Load`]).
+//!   together on a member would fit `FULL_PERCENT` of the smaller size, in memory at every moment and in CPU time in
+//!   every minute (`Load`).
 //!
 //! The thresholds are first choices, not measured ones, so the answer has the figures behind each advice.
 //!
 //! **Which queries count** is Auto's rule (`krishiv_platform_computes::auto_concurrency`): figures count when the
 //! engine ended the query and it is no replay of a stored result. An out-of-memory abort always counts.
 //!
-//! **No advice is not "the size is right"** ([`Facts::usable`]): a compute is left out when its figures are few, partly
+//! **No advice is not "the size is right"** (`Facts::usable`): a compute is left out when its figures are few, partly
 //! missing, its own word, of another size, or not of all the work that it ran.
 
 use std::collections::{BTreeMap, HashMap};
