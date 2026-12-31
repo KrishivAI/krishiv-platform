@@ -20,6 +20,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use krishiv_platform_api::AnswerBy;
 use krishiv_platform_mail::{Encryption, Mail, Reason, Sender, Server, escape_html};
 use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_types::Secret;
@@ -30,6 +31,7 @@ use zeroize::Zeroizing;
 
 use crate::auth::InvitationPurpose;
 use crate::org::{EmailReason, EmailResult, MailServer, OneUseCode};
+use crate::routes::AuthApi;
 
 /// The emails an organization may send in a day, unless the operator sets another number.
 pub const DAILY_LIMIT: u32 = 50;
@@ -37,6 +39,14 @@ pub const DAILY_LIMIT: u32 = 50;
 /// The time an email may take with the reads of its settings: the sender's own deadline and some room, well within a
 /// request's, so the answer with the one-use link is never lost to a store that hangs.
 const DEADLINE: Duration = Duration::from_secs(15);
+
+/// What an email leaves of its request's time: the answer with the one-use link still has to be written.
+const ROOM: Duration = Duration::from_secs(2);
+
+/// The time an email of a request may take that must be answered at `due`: a slow change before it leaves it less.
+fn time_left(due: AnswerBy) -> Duration {
+    due.left(ROOM).min(DEADLINE)
+}
 
 /// What a sealed password is bound to.
 #[derive(Debug, Clone, Copy)]
@@ -222,9 +232,17 @@ impl OrgMailer {
     }
 
     /// Sends `mail` through the server that [`OrgMailer::reserve`] gave: whoever records the server records the one
-    /// that is used.
-    pub(crate) async fn deliver(&self, org_id: Uuid, row: Row, mail: &Mail) -> EmailResult {
-        in_time(async { Ok(self.speak(org_id, row, mail).await) }).await
+    /// that is used. Ends in time for an answer at `due`.
+    pub(crate) async fn deliver(
+        &self,
+        org_id: Uuid,
+        row: Row,
+        mail: &Mail,
+        due: AnswerBy,
+    ) -> EmailResult {
+        tokio::time::timeout(time_left(due), self.speak(org_id, row, mail))
+            .await
+            .unwrap_or_else(|_| EmailResult::failed(EmailReason::Timeout))
     }
 
     async fn speak(&self, org_id: Uuid, row: Row, mail: &Mail) -> EmailResult {
@@ -320,19 +338,20 @@ pub(crate) enum Letter {
 }
 
 /// Sends `code` to its person, by the admin `by`, and puts what happened in it. Called after the code's transaction
-/// is committed; never fails.
+/// is committed; never fails, and ends in time for an answer at `due`: that answer is the only one with the link.
 pub(crate) async fn send_code(
-    mailer: Option<&OrgMailer>,
-    store: &Store,
+    api: &AuthApi,
     org_id: Uuid,
     person: Uuid,
     by: Uuid,
     what: Letter,
     code: &mut OneUseCode,
+    due: AnswerBy,
 ) {
-    let Some(mailer) = mailer else { return };
+    let Some(mailer) = api.mailer() else { return };
+    let store = api.store();
     // One deadline for the names and the email: the answer with the link waits for both.
-    let sent = tokio::time::timeout(DEADLINE, async {
+    let sent = tokio::time::timeout(time_left(due), async {
         match names(store, org_id, person, by).await {
             Ok(Some(mut names)) => {
                 let purpose = match what {

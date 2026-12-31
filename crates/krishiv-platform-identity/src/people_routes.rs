@@ -31,8 +31,9 @@
 //!
 //! **The answers.** A person with its `ETag` (the version; `If-Match` on `PATCH`, `412` on another). An add is
 //! `201` with `Location` and the person with the invitation's code ([`AddedPerson`]); a reinvite `200` with the new
-//! code ([`OneUseCode`]). **Neither honours `Idempotency-Key`:** its answer holds a code shown once, which a stored
-//! answer would keep in clear text (as a token's create); a retried add is `409` [`PERSON_EMAIL_TAKEN`] and the admin
+//! code ([`OneUseCode`]). **`Idempotency-Key`:** the answers hold a code shown once, which a stored answer would keep in
+//! clear text. A reinvite and a reset store that they are done ([`StoredAnswer::shown_once`]), so a retry is `409` and
+//! neither voids the first link nor sends a second email; a retried add is `409` [`PERSON_EMAIL_TAKEN`] and the admin
 //! reinvites. An address another person who is not deactivated has is `409` [`PERSON_EMAIL_TAKEN`]; a reinvite of
 //! a person who is not `pending` `409` [`PERSON_NOT_PENDING`]; an unknown or malformed `{person}` `404`.
 
@@ -46,8 +47,10 @@ use axum::http::header::{IF_MATCH, LOCATION};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use krishiv_platform_api::audited::Recorder;
+use krishiv_platform_api::idempotency::{self, IdempotentRequest, Reservation, StoredAnswer};
 use krishiv_platform_api::{
-    ApiJson, ApiQuery, ApiRouter, ETag, HttpError, IfMatch, MountError, OptionalJson, RouteEntry,
+    AnswerBy, ApiJson, ApiQuery, ApiRouter, ETag, HttpError, IfMatch, MountError, OptionalJson,
+    RouteEntry,
 };
 use krishiv_platform_store::records::audit::Object;
 use krishiv_platform_store::{StoreError, TenantTx};
@@ -390,6 +393,7 @@ async fn add(
     signed_in: Option<Extension<Signed>>,
     recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    due: AnswerBy,
     headers: HeaderMap,
     ApiJson(body): ApiJson<NewPerson>,
 ) -> Result<Response, HttpError> {
@@ -430,13 +434,13 @@ async fn add(
         .end(attempt, &org::PERSON_ADD, object, &[], made)
         .await?;
     org_mail::send_code(
-        api.mailer(),
-        api.store(),
+        &api,
         org_id,
         added.id.as_uuid(),
         context.signed.principal_id,
         Letter::Invitation,
         &mut invitation,
+        due,
     )
     .await;
     let tag = tag(&added)?;
@@ -503,6 +507,7 @@ async fn reinvite(
     signed_in: Option<Extension<Signed>>,
     recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    (IdempotentRequest(reservation), due): (IdempotentRequest, AnswerBy),
     headers: HeaderMap,
     path: Result<Path<String>, PathRejection>,
 ) -> Result<ApiJson<OneUseCode>, HttpError> {
@@ -533,6 +538,7 @@ async fn reinvite(
         .await
         .map_err(db)?;
         record(&context, tx, &org::PERSON_REINVITE, id, &name, &[]).await?;
+        done_once(tx, reservation.as_ref()).await?;
         Ok((code, was_deactivated))
     }
     .await;
@@ -549,13 +555,13 @@ async fn reinvite(
         return Ok(ApiJson(code));
     }
     org_mail::send_code(
-        api.mailer(),
-        api.store(),
+        &api,
         org_id,
         id,
         context.signed.principal_id,
         Letter::Invitation,
         &mut code,
+        due,
     )
     .await;
     Ok(ApiJson(code))
@@ -569,11 +575,12 @@ async fn reset(
     signed_in: Option<Extension<Signed>>,
     recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    frame: (IdempotentRequest, AnswerBy),
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Result<ApiJson<OneUseCode>, HttpError> {
     let context = Context::new(signed(signed_in)?, request.headers(), peer, recorder);
-    reset_sign_in(&api, context, path, request, Reset::All).await
+    reset_sign_in(&api, context, frame, path, request, Reset::All).await
 }
 
 /// `POST /api/v1/org/people/{person}:reset-second-step`: the same, but the password and the tokens stay
@@ -583,11 +590,20 @@ async fn reset_second(
     signed_in: Option<Extension<Signed>>,
     recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    frame: (IdempotentRequest, AnswerBy),
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Result<ApiJson<OneUseCode>, HttpError> {
     let context = Context::new(signed(signed_in)?, request.headers(), peer, recorder);
-    reset_sign_in(&api, context, path, request, Reset::SecondStep).await
+    reset_sign_in(&api, context, frame, path, request, Reset::SecondStep).await
+}
+
+/// Makes a retry with the same `Idempotency-Key` a `409`: a second code would void the first, which may be on its way by
+/// email, and the first cannot be answered again.
+async fn done_once(tx: &mut TenantTx, reservation: Option<&Reservation>) -> Result<(), HttpError> {
+    idempotency::store_answer(tx, reservation, &StoredAnswer::shown_once())
+        .await
+        .map_err(HttpError)
 }
 
 /// What a reset removes.
@@ -637,6 +653,7 @@ fn same_address(one: &str, other: &str) -> bool {
 async fn reset_sign_in(
     api: &AuthApi,
     context: Context,
+    (IdempotentRequest(reservation), due): (IdempotentRequest, AnswerBy),
     path: Result<Path<String>, PathRejection>,
     request: Request,
     what: Reset,
@@ -721,6 +738,7 @@ async fn reset_sign_in(
             None => &[],
         };
         record(&context, tx, entry, id, &name, details).await?;
+        done_once(tx, reservation.as_ref()).await?;
         Ok((code, to))
     }
     .await;
@@ -735,13 +753,13 @@ async fn reset_sign_in(
         return Ok(ApiJson(code));
     };
     org_mail::send_code(
-        api.mailer(),
-        api.store(),
+        api,
         org_id,
         id,
         context.signed.principal_id,
         Letter::Reset { to },
         &mut code,
+        due,
     )
     .await;
     Ok(ApiJson(code))

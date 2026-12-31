@@ -241,6 +241,15 @@ pub struct NewPerson {
     pub email: String,
 }
 
+/// A field that may be absent but not `null`: a client that sends `null` meant a value, so it is told.
+fn given<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(d).map(Some)
+}
+
 /// `POST /api/v1/org/people/{person}:reset-credentials` and `:reset-second-step`; the body is optional.
 #[derive(Debug, Clone, Default, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -248,7 +257,7 @@ pub struct ResetSignIn {
     /// Emails the link to this address, which must be the person's own. Whoever reads that mailbox can take over the
     /// account, and the platform does not check whose it is: give it only when you know it is theirs. Absent: no
     /// email, only the link of the answer.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "given")]
     #[schema(nullable = false)]
     pub email_to: Option<String>,
 }
@@ -406,11 +415,11 @@ pub struct NewMailServer {
     /// How the connection is protected.
     pub encryption: krishiv_platform_mail::Encryption,
     /// The user name to sign in with; absent for a server that asks for none.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "given")]
     #[schema(nullable = false)]
     pub username: Option<String>,
     /// The password. Absent with a user name: the stored one is kept, while host, port and user name stay the same.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "given")]
     #[schema(nullable = false)]
     pub password: Option<krishiv_platform_types::Secret>,
     /// The address the emails come from.
@@ -831,7 +840,8 @@ entry!(
         "Deletes a person's passkeys, authenticator app and recovery codes, keeps their password, API tokens and \
          MCP token ids, ends their sessions, and makes a reset code, shown once, that is redeemed together with \
          the password. To cut off the tokens too, use `:reset-credentials`. The body is optional: with `email_to` \
-         the link is emailed too. A console session only: a token is `403 session_required`.",
+         the link is emailed too. A retry with the same `Idempotency-Key` resets nothing again: it is \
+         `409 answer_shown_once`. A console session only: a token is `403 session_required`.",
         Some(schema::<ResetSignIn>),
         &[Answer::json(200, "The reset code.", schema::<OneUseCode>)]
     ),
@@ -846,8 +856,8 @@ entry!(
     doc(
         "reset_person_credentials",
         "Deletes a person's credentials, ends their sessions and tokens, and makes a reset code, shown once. The \
-         body is optional: with `email_to` the link is emailed too. A console session only: a token is \
-         `403 session_required`.",
+         body is optional: with `email_to` the link is emailed too. A retry with the same `Idempotency-Key` resets \
+         nothing again: it is `409 answer_shown_once`. A console session only: a token is `403 session_required`.",
         Some(schema::<ResetSignIn>),
         &[Answer::json(200, "The reset code.", schema::<OneUseCode>)]
     ),
@@ -863,7 +873,8 @@ entry!(
         "reinvite_person",
         "Makes a new invitation for a `pending` person and voids the earlier one; another state is \
          `409 person_not_pending`. The link is emailed as an add's is, except to a person who was deactivated before: \
-         `email` is then `not_requested`, and the admin gives them the link. A console session only: a token is \
+         `email` is then `not_requested`, and the admin gives them the link. A retry with the same \
+         `Idempotency-Key` makes no second one: it is `409 answer_shown_once`. A console session only: a token is \
          `403 session_required`.",
         None,
         &[Answer::json(200, "The invitation.", schema::<OneUseCode>)]
