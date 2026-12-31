@@ -499,7 +499,6 @@ impl End {
             Some(Settled::Dropped) if *self != Self::Changed => {
                 " The old password is still in use."
             }
-            Some(Settled::Gone) if *self != Self::Changed => " The new password was not saved.",
             _ => "",
         };
         let again = if rotates {
@@ -604,7 +603,8 @@ pub(super) async fn end(
         ),
         None => None,
     };
-    if how == End::Passed && rotation.is_some_and(|settled| settled != Settled::Kept) {
+    // Whatever the test said: it was a test of what is not there any more.
+    if rotation == Some(Settled::Changed) {
         how = End::Changed;
     }
     let scope = Scope::Workspace(tenant.workspace_id);

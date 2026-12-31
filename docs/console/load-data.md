@@ -381,10 +381,10 @@ the test passes. Until then, and when the test fails or does not run, the old pa
 operation; ask for it until it has ended.
 
 - The password is a value of the connection's secret, so every connection with the same secret gets the new one. Only
-  the connection that you name is tested. The answer lists the others that you may see in `shared_with`, and counts the
-  rest in `shared_with_others`.
+  the connection that you name is tested. The answer lists the others that you manage in `shared_with`, at most 20. Other people's
+  connections may have the secret too; the answer does not tell you.
 - A secret has one rotation at a time. Another one meanwhile is answered with `409`. So is a repeat of the same request:
-  `Idempotency-Key` is ignored here, so that nothing of the password is kept.
+  the call takes no `Idempotency-Key`, so that nothing of the password is kept.
 - If the connection is changed, or the secret gets another value, before the rotation ends, the new password is not
   saved and the operation ends with `KRISHIV_CONNECTION_CHANGED`. Start again.
 - If the platform cannot store a value now, the answer is `503` with `KRISHIV_CONNECTION_SECRET_UNAVAILABLE`.

@@ -101,7 +101,6 @@ async fn a_rotation_that_passes_gives_every_reader_the_new_password() -> TestRes
     assert_eq!(told.status, 202, "{}", told.body);
     assert_eq!(told.body["kind"], "connection.rotate");
     assert_eq!(told.body["shared_with"], json!([]));
-    assert_eq!(told.body["shared_with_others"], 0);
     let id = operation_of(&told.body["id"])?;
 
     // Nobody else gets it early: not a reader, and not a test asked for meanwhile.
@@ -292,6 +291,89 @@ async fn a_change_of_the_connection_ends_the_rotation_with_the_old_password() ->
 }
 
 #[tokio::test]
+async fn a_change_that_has_not_committed_is_waited_for() -> TestResult {
+    let b = bench().await?;
+    for change in [
+        "UPDATE connections SET version = version + 1 WHERE id = $1",
+        "DELETE FROM connections WHERE id = $1",
+    ] {
+        let id = b.rotating().await?;
+        assert_eq!(b.claim(ONE).await?, Some(id));
+        assert_eq!(b.resolve(id, ONE).await?.0, StatusCode::OK);
+        let mut admin = b.w.db.connect_admin().await?;
+        let mut tx = admin.begin().await?;
+        sqlx::query(change)
+            .bind(uuid_of(&b.path)?)
+            .execute(&mut *tx)
+            .await?;
+        let finish = async { b.finish(id, ONE, all_passed()).await };
+        let commit = async {
+            let mut watch = b.w.db.connect_admin().await?;
+            for _ in 0..500 {
+                let waits: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() \
+                     AND wait_event_type = 'Lock' AND query LIKE '%FROM connections%FOR SHARE%')",
+                )
+                .fetch_one(&mut watch)
+                .await?;
+                if waits {
+                    tx.commit().await?;
+                    return Ok(());
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            Err(Box::<dyn Error>::from(
+                "the end did not wait for the change",
+            ))
+        };
+        let (finished, committed) = tokio::join!(finish, commit);
+        committed?;
+        assert_eq!(finished?, StatusCode::NO_CONTENT);
+        b.assert_failed(id, CHANGED).await?;
+        b.assert_old().await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_replaced_password_is_a_change_whatever_the_test_said() -> TestResult {
+    let b = bench().await?;
+    // The test fails.
+    let id = b.rotating().await?;
+    assert_eq!(b.claim(ONE).await?, Some(id));
+    assert_eq!(b.resolve(id, ONE).await?.0, StatusCode::OK);
+    b.rotate("third").await?;
+    let refused = json!([{"name": "sign_in", "result": "failed", "reason": "credentials_refused"}]);
+    assert_eq!(
+        b.finish(id, ONE, refused.clone()).await?,
+        StatusCode::NO_CONTENT
+    );
+    b.assert_failed(id, CHANGED).await?;
+    // The same after a change of the connection, and the new password goes.
+    let id = b.rotating().await?;
+    assert_eq!(b.claim(ONE).await?, Some(id));
+    assert_eq!(b.resolve(id, ONE).await?.0, StatusCode::OK);
+    let edit = json!({"name": "shop two"});
+    assert_eq!(b.w.patch(b.w.maker, &b.path, edit).await?.status, 200);
+    assert_eq!(b.finish(id, ONE, refused).await?, StatusCode::NO_CONTENT);
+    b.assert_failed(id, CHANGED).await?;
+    assert_eq!(b.value().await?, "third");
+    assert_eq!(b.versions().await?.len(), 1);
+    // Nobody takes it in time.
+    let id = b.rotating().await?;
+    b.rotate("fourth").await?;
+    b.edit(
+        "UPDATE connection_tasks SET deadline = now() - interval '1 second' WHERE id = $1",
+        id,
+    )
+    .await?;
+    b.keep_house().await?;
+    b.assert_failed(id, CHANGED).await?;
+    assert_eq!(b.value().await?, "fourth");
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_secret_has_one_rotation_at_a_time() -> TestResult {
     let b = bench().await?;
     b.let_rotate(b.w.maker).await?;
@@ -327,7 +409,7 @@ async fn a_secret_has_one_rotation_at_a_time() -> TestResult {
 }
 
 #[tokio::test]
-async fn the_answer_names_the_others_with_the_secret_that_the_caller_sees() -> TestResult {
+async fn the_answer_names_the_others_with_the_secret_that_the_caller_manages() -> TestResult {
     let b = bench().await?;
     b.let_rotate(b.w.maker).await?;
     b.connection("till").await?;
@@ -336,12 +418,18 @@ async fn the_answer_names_the_others_with_the_secret_that_the_caller_sees() -> T
     b.w.let_read(b.w.other, b.secret).await?;
     let hidden = b.w.create(b.w.other, "ledger", "main.sales.live").await?;
     assert_eq!(hidden.status, 201, "{}", hidden.body);
+    // One that they may use, whose secret no read tells them.
+    let used = b.w.create(b.w.other, "orders", "main.sales.live").await?;
+    assert_eq!(used.status, 201, "{}", used.body);
+    let used = ConnectionId::parse(used.body["id"].as_str().ok_or("no id")?)?.as_uuid();
+    b.w.grant(b.w.maker, "USE", "", "connection", used).await?;
     let told = b
         .rotation_of(b.w.maker, &b.path, json!({"value": NEW}))
         .await?;
     assert_eq!(told.status, 202, "{}", told.body);
     assert_eq!(told.body["shared_with"], json!(["till"]));
-    assert_eq!(told.body["shared_with_others"], 1);
+    assert!(told.body.get("shared_with_others").is_none());
+    assert!(!told.body.to_string().contains("orders"), "{}", told.body);
     assert!(!told.body.to_string().contains("ledger"), "{}", told.body);
     Ok(())
 }
@@ -613,7 +701,15 @@ async fn the_new_password_is_written_nowhere() -> TestResult {
     let _on = tracing::subscriber::set_default(tracing_subscriber::registry().with(log.clone()));
     let b = bench().await?;
     b.let_rotate(b.w.maker).await?;
-    // One that is refused, and one sent twice under a key, which is not kept: the second finds the first one open.
+    // No key is ever reserved with a hash of the request, not even while the call runs: here that would fail it.
+    let mut admin = b.w.db.connect_admin().await?;
+    sqlx::raw_sql(
+        "CREATE FUNCTION no_key() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'a key'; END $$; \
+         CREATE TRIGGER no_key BEFORE INSERT ON idempotency_keys FOR EACH ROW EXECUTE FUNCTION no_key()",
+    )
+    .execute(&mut admin)
+    .await?;
+    // One that is refused, and one sent twice under a key: the second finds the first one open.
     let refused = b
         .rotation_of(b.w.maker, &b.path, json!({"value": NEW, NEW: 1}))
         .await?;

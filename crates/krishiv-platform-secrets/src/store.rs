@@ -95,35 +95,24 @@ pub async fn insert_secret(
     Ok(true)
 }
 
-/// Locks a secret and tells the number of its next version: above the current one and above one that waits, so a number
-/// never names two values that are there one after the other.
+/// Locks a secret and takes the number of its next version. The secret keeps the last number it gave, so no number names
+/// two values, not even when the first one was deleted unused.
 async fn next_version(
     tx: &mut TenantTx,
     active: &ActiveKey,
     id: SecretId,
 ) -> Result<i64, SecretError> {
-    let current: i64 = sqlx::query_scalar(
-        "SELECT current_version FROM secrets WHERE org_id = $1 AND workspace_id = $2 AND object_id = $3 FOR UPDATE",
+    // `last_version` is behind on a secret whose versions were all written before the column was there.
+    sqlx::query_scalar(
+        "UPDATE secrets SET last_version = greatest(last_version, current_version) + 1 \
+         WHERE org_id = $1 AND workspace_id = $2 AND object_id = $3 RETURNING last_version",
     )
     .bind(active.organization)
     .bind(id.workspace)
     .bind(id.secret)
     .fetch_optional(&mut **tx)
     .await?
-    .ok_or(SecretError::NotFound(id.secret))?;
-    // A statement of its own: it sees what the transaction that held the lock before did.
-    let last: Option<i64> = sqlx::query_scalar(
-        "SELECT max(version) FROM secret_versions WHERE org_id = $1 AND workspace_id = $2 AND secret_id = $3",
-    )
-    .bind(active.organization)
-    .bind(id.workspace)
-    .bind(id.secret)
-    .fetch_one(&mut **tx)
-    .await?;
-    last.unwrap_or(current)
-        .max(current)
-        .checked_add(1)
-        .ok_or(SecretError::BadRow("secret version"))
+    .ok_or(SecretError::NotFound(id.secret))
 }
 
 /// Stores a new value beside the current one, as a version that waits: every read by the secret alone still gets the

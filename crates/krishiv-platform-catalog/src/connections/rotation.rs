@@ -3,7 +3,7 @@
 //! What the rotation of a connection's password does to the secret that holds it.
 //!
 //! The new value is stored as a version that waits, above the secret's current one. A task of [`super::tasks`] tries
-//! it, and nothing else can read it. The transaction that ends the task settles it ([`settle`]): the waiting version
+//! it, and nothing else can read it. The transaction that ends the task settles it (`settle`): the waiting version
 //! becomes the current one, or it is deleted. A direct rotation of the secret deletes it too, and so wins.
 
 use std::pin::Pin;
@@ -62,19 +62,31 @@ pub(super) enum Settled {
     Kept,
     /// It is deleted; the current one is what it was.
     Dropped,
-    /// It was not there any more: the secret was rotated or deleted meanwhile.
-    Gone,
+    /// It is not there: the connection or the secret was changed or deleted since the task was made.
+    Changed,
 }
 
 /// Makes the version that waits the current one when it `passed` and the connection is still the one it was tried for,
-/// and deletes it otherwise.
+/// and deletes it otherwise. The task's row may be locked already; the connection's comes before the secret's, as when a
+/// rotation begins.
 pub(super) async fn settle(
     conn: &mut PgConnection,
     tenant: Tenant,
     tried: Tried,
     passed: bool,
 ) -> Result<Settled, sqlx::Error> {
-    // The secret's row is locked first, as every write of a version does, so what follows sees the last of them.
+    // Locked until the transaction ends: an edit or a deletion that began before is waited for and seen, and one that
+    // comes now follows the rotation.
+    let connection: Option<i64> = sqlx::query_scalar(
+        "SELECT version FROM connections WHERE org_id = $1 AND workspace_id = $2 AND id = $3 FOR SHARE",
+    )
+    .bind(tenant.org_id)
+    .bind(tenant.workspace_id)
+    .bind(tried.connection)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let same = connection == Some(tried.connection_version);
+    // Every write of a version locks the secret's row, so what follows sees the last of them.
     let current: Option<i64> = sqlx::query_scalar(
         "SELECT current_version FROM secrets WHERE org_id = $1 AND workspace_id = $2 AND object_id = $3 FOR UPDATE",
     )
@@ -84,24 +96,20 @@ pub(super) async fn settle(
     .fetch_optional(&mut *conn)
     .await?;
     if current.is_none_or(|current| current >= tried.version) {
-        return Ok(Settled::Gone);
+        return Ok(Settled::Changed);
     }
-    // The connection's row is not locked: an edit that commits after this read comes after the rotation.
     let kept = passed
+        && same
         && sqlx::query(
             "UPDATE secrets SET current_version = $4, rotated_at = now(), updated_at = now(), version = version + 1 \
              WHERE org_id = $1 AND workspace_id = $2 AND object_id = $3 \
              AND EXISTS (SELECT 1 FROM secret_versions v WHERE v.org_id = $1 AND v.workspace_id = $2 \
-                 AND v.secret_id = $3 AND v.version = $4) \
-             AND EXISTS (SELECT 1 FROM connections c WHERE c.org_id = $1 AND c.workspace_id = $2 \
-                 AND c.id = $5 AND c.version = $6)",
+                 AND v.secret_id = $3 AND v.version = $4)",
         )
         .bind(tenant.org_id)
         .bind(tenant.workspace_id)
         .bind(tried.secret)
         .bind(tried.version)
-        .bind(tried.connection)
-        .bind(tried.connection_version)
         .execute(&mut *conn)
         .await?
         .rows_affected()
@@ -120,8 +128,8 @@ pub(super) async fn settle(
     .rows_affected();
     Ok(match (kept, deleted) {
         (true, _) => Settled::Kept,
-        (false, 0) => Settled::Gone,
-        (false, _) => Settled::Dropped,
+        (false, 1..) if same => Settled::Dropped,
+        (false, _) => Settled::Changed,
     })
 }
 
@@ -158,15 +166,15 @@ pub(super) async fn lock_kind(
     .await
 }
 
-/// The other connections that hold the secret: at most `most` names of those that the caller sees, and how many more
-/// there are.
+/// The names of the other connections that hold the secret, at most `most`. Only those that the caller manages: whoever
+/// does not is never told which secret a connection holds, and so not that there are more.
 pub(super) async fn also_with(
     conn: &mut PgConnection,
     tenant: Tenant,
     view: &dyn RightsView,
     (secret, connection): (Uuid, Uuid),
     most: usize,
-) -> Result<(Vec<String>, usize), sqlx::Error> {
+) -> Result<Vec<String>, sqlx::Error> {
     let rows = sqlx::query(
         "SELECT id, owner_id, name FROM connections WHERE org_id = $1 AND workspace_id = $2 AND id <> $3 \
          AND EXISTS (SELECT 1 FROM jsonb_each_text(secret_refs) r WHERE r.value = $4::uuid::text) \
@@ -180,11 +188,13 @@ pub(super) async fn also_with(
     .await?;
     let mut names = Vec::new();
     for row in &rows {
-        let seen = view.connection(row.try_get("id")?, row.try_get("owner_id")?, Need::Use);
-        if seen != Right::Hidden && names.len() < most {
+        if names.len() == most {
+            break;
+        }
+        let right = view.connection(row.try_get("id")?, row.try_get("owner_id")?, Need::Manage);
+        if right == Right::Allowed {
             names.push(row.try_get("name")?);
         }
     }
-    let others = rows.len().saturating_sub(names.len());
-    Ok((names, others))
+    Ok(names)
 }

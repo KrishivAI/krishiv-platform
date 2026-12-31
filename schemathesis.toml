@@ -225,6 +225,7 @@ include-name = [
   "PATCH /api/v1/w/{ws}/computes/{compute}",
   "DELETE /api/v1/w/{ws}/connections/{con}",
   "PATCH /api/v1/w/{ws}/connections/{con}",
+  "POST /api/v1/w/{ws}/connections/{con}:rotate",
   "PUT /api/v1/w/{ws}/context/{item}",
   "DELETE /api/v1/w/{ws}/dashboards/{dashboard}",
   "PATCH /api/v1/w/{ws}/dashboards/{dashboard}",
@@ -266,9 +267,7 @@ checks.positive_data_acceptance.expected-statuses = [
 # The other operations that take an `Idempotency-Key`: `422` as above, and no `400`.
 [[operations]]
 include-name = [
-  "POST /api/v1/me/credentials/password:change",
   "POST /api/v1/me/credentials/totp:begin",
-  "POST /api/v1/me/credentials/totp:finish",
   "POST /api/v1/me/credentials/{credential}:rename",
   "POST /api/v1/me/notices/{notice}:dismiss",
   "POST /api/v1/me/product-events",
@@ -411,7 +410,6 @@ checks.positive_data_acceptance.expected-statuses = [
 # The operations that take both headers: `412` and `422`, and no `400`.
 [[operations]]
 include-name = [
-  "POST /api/v1/w/{ws}/connections/{con}:rotate",
   "POST /api/v1/w/{ws}/dashboards/{dashboard}:restore",
   "POST /api/v1/w/{ws}/saved-queries/{saved_query}:restore",
 ]

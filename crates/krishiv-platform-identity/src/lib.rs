@@ -78,7 +78,7 @@ pub mod workspace_member_routes;
 
 pub use common::{
     ANSWER_NOT_STORED, CreatedToken, NewToken, PUBLIC_SECRET_ANSWERS, Presented, PrincipalKind,
-    PrincipalRef, REQUEST_NOT_HASHED, Setting, SettingValue, Token, TokenKind, TokenScope,
+    PrincipalRef, Setting, SettingValue, Token, TokenKind, TokenScope,
 };
 use krishiv_platform_api::RouteEntry;
 

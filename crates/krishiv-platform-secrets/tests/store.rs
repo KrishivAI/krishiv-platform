@@ -261,6 +261,14 @@ async fn a_waiting_version_changes_no_read_and_a_rotation_removes_it() -> TestRe
     }
     assert_eq!(wait("four").await?, 4);
     assert_eq!(f.read(at, secret).await?, "three");
+    // One that is deleted unused leaves its number taken: the next value is not what the first reader asked for.
+    let mut admin = f.db.connect_admin().await?;
+    sqlx::query("DELETE FROM secret_versions WHERE secret_id = $1 AND version = 4")
+        .bind(secret)
+        .execute(&mut admin)
+        .await?;
+    assert_eq!(wait("five").await?, 5);
+    assert!(matches!(read(4).await, Err(SecretError::NotFound(_))));
     Ok(())
 }
 

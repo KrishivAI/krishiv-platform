@@ -60,11 +60,10 @@ pub struct RotationStarted {
     /// The rotation's operation.
     #[serde(flatten)]
     pub operation: Operation,
-    /// The other connections with the same secret, by name, at most 20 of them. They get the new password too, and
-    /// it is not tested for them.
+    /// The other connections with the same secret that the caller manages, by name, at most 20 of them. They get the
+    /// new password too, and it is not tested for them. Connections that the caller does not manage may have the secret
+    /// as well; the answer does not say so.
     pub shared_with: Vec<String>,
-    /// How many more connections have the same secret and are not named.
-    pub shared_with_others: usize,
 }
 
 /// `POST /api/v1/w/{ws}/connections/{con}:rotate`.
@@ -77,15 +76,16 @@ pub static ROTATE_CONNECTION: RouteEntry = RouteEntry::new(
 .phase(2)
 .versioned(VersionField::Version)
 .needs_version()
+.secret_request()
 .doc(Doc {
     operation_id: "rotate_connection",
     summary: "Replaces the password of the connection's secret, when a test of the connection passes with the new \
               one. Until then, and when the test does not pass, the old password stays in use. It needs `MANAGE` on \
-              the connection and on its secret, and `USE` on the workspace. Every connection with the same secret gets the new password; the \
-              answer names the others, which are not tested. The password for replication is not rotated here. \
-              `Idempotency-Key` is ignored, so that nothing of the password is kept: a repeat while the rotation has \
-              not ended is `409`. The operation's `progress` is the one of a test, and a rotation counts as one of \
-              the 10 tests that a workspace may begin a minute.",
+              the connection and on its secret, and `USE` on the workspace. Every connection with the same secret \
+              gets the new password and is not tested with it; the answer names those that the caller manages. The \
+              password for replication is not rotated here. A repeat while the rotation has not ended is `409`. The \
+              operation's `progress` is the one of a test, and a rotation counts as one of the 10 tests that a \
+              workspace may begin a minute.",
     request: Some(schema::<RotateConnection>),
     answers: &[
         Answer::json(202, "The rotation's operation.", schema::<RotationStarted>),
@@ -321,14 +321,12 @@ impl Connections {
             ..changed(object(Some(&con), Some(&row.name)), &[])
         };
         asked.recorder.record(tx, &ROTATE_CONNECTION, &on).await?;
-        let (shared_with, shared_with_others) =
-            rotation::also_with(tx, tenant, view.as_ref(), (secret, id), MOST_NAMED)
-                .await
-                .map_err(failed)?;
+        let shared_with = rotation::also_with(tx, tenant, view.as_ref(), (secret, id), MOST_NAMED)
+            .await
+            .map_err(failed)?;
         let started = RotationStarted {
             operation: made,
             shared_with,
-            shared_with_others,
         };
         let body = serde_json::to_value(&started)
             .map_err(|_| HttpError(internal("the operation cannot be written as JSON".into())))?;

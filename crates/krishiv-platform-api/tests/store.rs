@@ -68,6 +68,26 @@ static START: RouteEntry = RouteEntry::new(
 )
 .body_limit(256);
 
+/// A route with no credential, as a sign-in, which a client may call with the token it still has.
+static OPEN: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/auth/open-things",
+    Credential::Public,
+    Audit::Action("test.start"),
+);
+
+/// A route whose body carries a secret.
+static SECRET: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/org/secret-things",
+    Credential::Needs {
+        verb: "manage",
+        resource_kind: "organization",
+    },
+    Audit::Action("test.start"),
+)
+.secret_request();
+
 /// A gate the next handler waits at: it says it has entered, then waits to be let go.
 type Gate = (oneshot::Sender<()>, oneshot::Receiver<()>);
 
@@ -179,13 +199,15 @@ async fn fixture_with(config: FrameConfig) -> Result<Fixture, Box<dyn Error>> {
     tx.commit().await?;
     let clock = Arc::new(ManualClock::at(Timestamp::now()));
     let gate = Arc::new(Mutex::new(None));
-    let table = RouteTable::new(vec![&START]).map_err(|p| format!("{p:?}"))?;
+    let table = RouteTable::new(vec![&START, &OPEN, &SECRET]).map_err(|p| format!("{p:?}"))?;
     // The caller as the authentication layer would insert it, inside the frame.
     let app = ApiRouter::new(table, Listener::Public)
         .idempotency(Idempotency::new(db.store.clone(), clock.clone()))
         .authenticate(Extension(caller))
         .access(Arc::new(Allow))
         .mount(&START, start)
+        .and_then(|r| r.mount(&OPEN, start))
+        .and_then(|r| r.mount(&SECRET, start))
         .and_then(|r| {
             r.finish(
                 App {
@@ -221,7 +243,17 @@ async fn post_location(
     key: &str,
     body: Value,
 ) -> Result<(StatusCode, bool, Option<String>, Value), Box<dyn Error>> {
-    let request = Request::post("/api/v1/org/test-things")
+    post_to(app, START.path, key, body).await
+}
+
+/// As [`post_location`], to `path`.
+async fn post_to(
+    app: &Router,
+    path: &str,
+    key: &str,
+    body: Value,
+) -> Result<(StatusCode, bool, Option<String>, Value), Box<dyn Error>> {
+    let request = Request::post(path)
         .header("content-type", "application/json")
         .header(IDEMPOTENCY_KEY, key)
         .header("authorization", "Bearer test")
@@ -311,6 +343,34 @@ async fn a_first_handler_past_its_lease_and_the_take_over_make_exactly_one_chang
         1,
         "a replay starts no second operation"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_public_post_and_one_with_a_secret_keep_no_key() -> TestResult {
+    let f = fixture().await?;
+    for (path, made) in [(OPEN.path, 2), (SECRET.path, 4)] {
+        let (entered, go) = hold_next(&f)?;
+        let app = f.app.clone();
+        let first = tokio::spawn(async move {
+            post_to(&app, path, "k", json!({"fail": false}))
+                .await
+                .map_err(|e| e.to_string())
+        });
+        entered.await?;
+        // Not even while the call runs.
+        let mut tx = f.db.store.organization(f.caller.org_id).await?;
+        let keys: i64 = sqlx::query_scalar("SELECT count(*) FROM idempotency_keys")
+            .fetch_one(&mut *tx)
+            .await?;
+        tx.rollback().await?;
+        assert_eq!(keys, 0, "{path}");
+        let _ = go.send(());
+        assert_eq!(first.await??.0, StatusCode::ACCEPTED, "{path}");
+        let (status, replayed, ..) = post_to(&f.app, path, "k", json!({"fail": false})).await?;
+        assert_eq!((status, replayed), (StatusCode::ACCEPTED, false), "{path}");
+        assert_eq!(org_operations(&f).await?, made, "{path}");
+    }
     Ok(())
 }
 
