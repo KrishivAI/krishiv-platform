@@ -12,16 +12,19 @@
   import { page } from "$app/state";
   import { onDestroy, untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
-  import { createMutation, useQueryClient } from "@tanstack/svelte-query";
-  import { api, body } from "#lib/api/client.ts";
+  import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
+  import { newJobCompute } from "#lib/computes/only.ts";
+  import { usableComputesQuery } from "#lib/computes/queries.ts";
+  import { savingTo } from "#lib/computes/saving.ts";
   import { showSection } from "#lib/frame/sections.svelte.ts";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
-  import { definitionOf, emptyJobForm, emptyTrigger, type JobFormValues } from "#lib/jobs/form.ts";
+  import { emptyJobForm, emptyTrigger, type JobFormValues } from "#lib/jobs/form.ts";
   import JobForm from "#lib/jobs/JobForm.svelte";
   import { jobKeys } from "#lib/jobs/keys.ts";
   import { followOwnZone } from "#lib/jobs/own-zone.svelte.ts";
+  import { loadPart } from "#lib/nav.ts";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import { ownZone } from "#lib/zones.ts";
@@ -41,7 +44,12 @@
   /** The form before the person typed in it: with what the file filled in. */
   let start = $state(first);
   followOwnZone(() => [...start.triggers, ...values.triggers]);
-  const changed = $derived(JSON.stringify(values) !== JSON.stringify(start));
+  const idIn = savingTo();
+  // Choosing what the job would run on anyway is no change.
+  const computes = createQuery(() => usableComputesQuery(ws, idIn));
+  const own = $derived(newJobCompute(computes.data?.items));
+  const withCompute = (v: JobFormValues) => JSON.stringify({ ...v, compute: v.compute || own });
+  const changed = $derived(withCompute(values) !== withCompute(start));
   let note = $state("");
 
   const jobList = () => import("#lib/jobs/JobList.svelte");
@@ -52,20 +60,23 @@
 
   let saved = $state(false);
   let left = false;
+  const saver = () => loadPart(() => import("#lib/jobs/create.ts"));
+  // Both are asked for again by the save.
+  $effect(() => void idIn(ws).catch(() => undefined));
+  $effect(() => void saver().catch(() => undefined));
   onDestroy(() => (left = true));
   const create = createMutation(() => ({
-    mutationFn: async (v: JobFormValues) =>
-      body(
-        await api.POST("/api/v1/w/{ws}/jobs", {
-          params: { path: { ws } },
-          body: { name: v.name.trim(), definition: definitionOf(v) },
-        }),
-      ),
-    onSuccess: async (job: { id: string }) => {
-      await client.invalidateQueries({ queryKey: jobKeys.jobs(ws) });
-      if (left) return;
+    // `to` is the workspace of the click: another one may be open once the computes are read.
+    mutationFn: async ({ to, v }: { to: string; v: JobFormValues }) => {
+      const id = await idIn(to);
+      return (await saver()).createJob(client, to, id, v);
+    },
+    onSuccess: async ({ job, at }, { to }) => {
+      await client.invalidateQueries({ queryKey: jobKeys.jobs(to) });
+      // Of a page that was left, `ws` stays the old one: the address tells.
+      if (left || to !== page.params.ws) return;
       saved = true;
-      await goto(resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: job.id }));
+      await goto(resolve("/(app)/w/[ws]/jobs/[job]", { ws: at, job: job.id }));
     },
   }));
 </script>
@@ -82,7 +93,7 @@
   <p role="status" class="sub">{note}</p>
   {#if from}
     {#await import("#lib/jobs/FromFile.svelte") then file}
-      <file.default {ws} {from} bind:values bind:start bind:note />
+      <file.default {ws} {idIn} {from} bind:values bind:start bind:note />
     {:catch}
       <p role="alert" class="k-callout k-callout--warn">{frame.errorBody()}</p>
     {/await}
@@ -92,14 +103,16 @@
 <JobForm
   bind:values
   {ws}
+  {idIn}
   title={em.newTitle()}
   help={em.formRunAs()}
   back={beside.current ? undefined : { href: list, label: em.crumb() }}
   cancel={list}
   {...from ? { notes: file, start: { step: "main", statement: 1 } } : {}}
+  unchosen={computes.isPending ? undefined : own}
   {changed}
   busy={create.isPending}
   {saved}
   error={create.error}
-  onsubmit={() => create.mutateAsync($state.snapshot(values))}
+  onsubmit={() => create.mutateAsync({ to: ws, v: $state.snapshot(values) })}
 />

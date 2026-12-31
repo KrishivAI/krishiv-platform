@@ -46,5 +46,5 @@ it("asks again for the try that had no answer, not for the names before it", asy
   expect(sent[3]?.key).toBe(sent[1]?.key);
   expect(sent[1]?.key).not.toBe(sent[0]?.key);
   // The other title still waits for its own answer.
-  expect([...held.keys()]).toEqual([JSON.stringify(["acme", "Stock"])]);
+  expect([...held.keys()]).toEqual([JSON.stringify(["acme", "Stock", null])]);
 });

@@ -5,6 +5,7 @@
      page of its own. Problems are held by JSON pointer (`form.ts`): the form's checks and the server's take the person
      to the same field, in the part that has it. -->
 <script lang="ts">
+  import type { IdIn } from "#lib/computes/queries.ts";
   import { beforeNavigate, goto, type BeforeNavigate } from "$app/navigation";
   import { page } from "$app/state";
   import { onMount, tick, type Snippet } from "svelte";
@@ -40,12 +41,14 @@
   let {
     values = $bindable(),
     ws,
+    idIn,
     title,
     lead,
     help,
     back,
     cancel,
     start,
+    unchosen,
     changed,
     busy,
     saved = false,
@@ -56,6 +59,8 @@
   }: {
     values: JobFormValues;
     ws: string;
+    /** Of a new job: the workspace it is saved in. */
+    idIn?: IdIn | undefined;
     title: string;
     lead?: string | undefined;
     help?: string | undefined;
@@ -64,6 +69,8 @@
     cancel: string;
     /** The step to open at, by its key, and its statement from 1: the one that broke a run. */
     start?: { step: string | null; statement: number };
+    /** Where a new job runs while nobody chose a compute, once that is known. */
+    unchosen?: string | undefined;
     /** Something is typed that is not saved: leaving asks first. */
     changed: boolean;
     busy: boolean;
@@ -231,6 +238,7 @@
       }),
     );
   });
+  const runsOn = $derived(values.compute || unchosen);
   const settingsLine = $derived.by(() => {
     if (wrong.has("settings")) return em.formNeedsChange();
     const [first, second] = values.triggers;
@@ -239,7 +247,7 @@
       : second
         ? em.formSchedules({ count: values.triggers.length })
         : repeatText(first.expression, locale());
-    return `${when} · ${computeText(values.compute)}`;
+    return runsOn === undefined ? when : `${when} · ${computeText(runsOn)}`;
   });
 
   showSection("right", () =>
@@ -254,6 +262,7 @@
         <JobPart
           bind:values
           {ws}
+          {idIn}
           part={shown}
           {problems}
           disabled={busy || readonly}

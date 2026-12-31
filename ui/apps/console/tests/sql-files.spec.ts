@@ -6,7 +6,7 @@
 // opens their version or saves theirs as a copy. File tabs hold the open files, are remembered per workspace, and a
 // closed one comes back.
 import { expect, test, type Page, type Route } from "@playwright/test";
-import { followLink, stubApi } from "./stubs";
+import { followLink, stubApi, WORKSPACES } from "./stubs";
 
 type Json = Record<string, unknown>;
 type Stored = { text: string; token: string };
@@ -801,6 +801,40 @@ test("the note on the file is announced: its live region is there before the tex
   await expect(note).toBeVisible();
   const silent = await page.evaluate(() => (window as unknown as { silent: string[] }).silent);
   expect(silent.filter((t) => t.includes("a.sql"))).toEqual([]);
+});
+
+test("a new job's file is read in the workspace the job is saved in, also when the name goes to another one", async ({
+  page,
+}) => {
+  await openEditor(page, "/w/acme/sql/a.sql", {
+    "a.sql": { text: "SELECT 1", token: "t1" },
+    "b.sql": { text: "SELECT 2", token: "t2" },
+  });
+  await page.goto("/w/acme/jobs/new");
+  await expect(page.getByLabel("Runs on")).toBeVisible();
+  const [acme, beta] = WORKSPACES.items;
+  let names = 0;
+  await page.route(
+    (url) => url.pathname === "/api/v1/org/workspaces",
+    (route) => {
+      names++;
+      return route.fulfill({
+        json: {
+          items: [
+            { ...acme, name: "acme-old" },
+            { ...beta, name: "acme" },
+          ],
+        },
+      });
+    },
+  );
+  // The names are read anew once the person is back on the page.
+  await page.clock.setFixedTime(new Date(Date.now() + 120_000));
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect.poll(() => names).toBeGreaterThan(0);
+  const ticket = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/tickets"));
+  await followLink(page, "/w/acme/jobs/new?file=b.sql");
+  expect(new URL((await ticket).url()).pathname).toBe(`/api/v1/w/${acme?.id}/tickets`);
 });
 
 test("a statement typed while the file is read stays, and is not called a copy of the file", async ({ page }) => {

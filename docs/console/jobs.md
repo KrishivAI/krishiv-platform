@@ -66,7 +66,12 @@ parameter `item`, which is the item's name.
 
 **Compute, time limit and parameters** holds the settings of the whole job:
 
-- **Compute** is `auto`, `shared:<name>` for a compute of the workspace, or `job:<size>` for one made for each run.
+- **Compute** is `auto`, `shared:<name>` for a compute of the workspace, or `job:<size>` for one made for each run. If
+  there is only one compute that you may use, a new job runs on it and there is nothing to choose. Without the
+  permission to run jobs on it, a new job is `auto`. The list stays, with `auto` chosen, when that compute is a
+  registered server, waits for a person to start it or has an engine before 0.4.0, which runs no SQL
+  tasks. A stopped compute with the engine `lts` counts as one, as its version is known only once it runs. A saved job
+  that runs elsewhere stays there until you choose **Run on** that compute.
 - **Time limit of a run** counts for all tasks together.
 - **Parameters** have a name and a default. A statement reads one as `:name`. The value is bound as a string, never
   pasted into the text.

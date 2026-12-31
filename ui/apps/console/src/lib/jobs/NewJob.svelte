@@ -13,6 +13,9 @@
   import { savedQueryQuery, sqlOf } from "#lib/dashboards/saved.ts";
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
   import * as m from "#lib/i18n/gen/jobs-new.ts";
+  import { newJobCompute } from "#lib/computes/only.ts";
+  import { addressOf, usableComputesNow } from "#lib/computes/at-save.ts";
+  import { savingTo } from "#lib/computes/saving.ts";
   import { leavesSession } from "#lib/session-over.ts";
   import { NoSuchTable, RowsTo as Rows, tableIsThere } from "#lib/sql/rows-to.svelte.ts";
   import RowsTo from "#lib/sql/RowsTo.svelte";
@@ -100,35 +103,42 @@
 
   // Back and Escape work while the job is saved. Its page then opens only for someone who still waits for it here.
   let left = false;
+  let idIn = $state.raw(savingTo());
+  $effect(() => void idIn(ws).catch(() => undefined)); // The save asks again.
   onDestroy(() => (left = true));
   let looked = $state<string>();
   const create = createMutation(() => ({
-    mutationFn: async (ws: string) => {
+    // `into` is the workspace of the click: another one may be open once the table and the computes are read.
+    mutationFn: async (into: string) => {
       const now = $state.snapshot(values);
       const { statements, table } = to.sent();
       const sent = { ...now, tasks: now.tasks.map((t) => ({ ...t, statements })) };
       looked = table;
-      await tableIsThere(client, ws, table);
-      return body(
+      const id = await idIn(into);
+      await tableIsThere(client, id, table);
+      if (sent.compute === "") sent.compute = newJobCompute(await usableComputesNow(client, into, id));
+      const job = body(
         await api.POST("/api/v1/w/{ws}/jobs", {
-          params: { path: { ws } },
+          params: { path: { ws: id } },
           body: { name: sent.name.trim(), definition: definitionOf(sent) },
         }),
       );
+      return { job, at: await addressOf(into, id) };
     },
-    onSuccess: async (job: { id: string }, ws: string) => {
-      await client.invalidateQueries({ queryKey: jobKeys.jobs(ws) });
+    onSuccess: async ({ job, at }, into) => {
+      await client.invalidateQueries({ queryKey: jobKeys.jobs(into) });
       if (left) return;
-      if (view !== "query") {
+      if (view !== "query" || into !== page.params.ws) {
         // Saved: the window starts empty the next time, so that the same job is not made twice.
         values = empty();
         chosen = given = to.table = "";
         to.rows = "replace";
         tried = false;
+        idIn = savingTo();
         return;
       }
       passing = true;
-      await goto(resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: job.id }));
+      await goto(resolve("/(app)/w/[ws]/jobs/[job]", { ws: at, job: job.id }));
     },
   }));
 
@@ -244,6 +254,7 @@
         <div class="jb-grid">
           <ComputeSelect
             {ws}
+            {idIn}
             id="{id}-c"
             value={values.compute}
             problem={problems["/definition/compute"]}

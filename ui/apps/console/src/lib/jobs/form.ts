@@ -56,6 +56,7 @@ export type JobFormValues = {
   triggers: TriggerValues[];
   parameters: ParameterValues[];
   timeoutMin: string;
+  /** Empty in a new job until the person chooses: it then runs on `newJobCompute`, as the form says. */
   compute: string;
 };
 /** Problems by JSON pointer. */
@@ -82,7 +83,7 @@ export function emptyTrigger(timeZone: string): TriggerValues {
 }
 
 export function emptyJobForm(): JobFormValues {
-  return { name: "", tasks: [emptyTask("main")], triggers: [], parameters: [], timeoutMin: "", compute: "auto" };
+  return { name: "", tasks: [emptyTask("main")], triggers: [], parameters: [], timeoutMin: "", compute: "" };
 }
 
 /** A whole number at least `min`, or undefined for text that is not one. */

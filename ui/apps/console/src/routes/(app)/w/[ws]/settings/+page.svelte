@@ -18,6 +18,7 @@
   import { tick } from "svelte";
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
   import { getLive } from "#lib/api/live.svelte.ts";
+  import { toChoose } from "#lib/computes/only.ts";
   import { computesQuery, defaultComputeQuery } from "#lib/computes/queries.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import { severalWorkspaces } from "#lib/frame/several.svelte.ts";
@@ -77,13 +78,14 @@
   const changed = $derived(
     (["name", ...SETTING_FIELDS] as const).filter((f) => edits[f] !== undefined && edits[f]?.text !== base(f)),
   );
-  // The default compute's options: those there are, and the one set when it is not among them.
+  // The default compute's options: those to choose, and the one set when it is not among them.
   const computeItems = $derived(computes.data?.items ?? []);
+  const computeOptions = $derived(computeItems.filter(toChoose));
   const computeName = (c: string) =>
     computeItems.find((x) => x.id === c)?.name ?? (computes.data ? m.computeGone({ compute: c }) : c);
   const orphan = $derived.by(() => {
     const c = shown("compute");
-    return computes.data && c !== "" && !computeItems.some((x) => x.id === c) ? c : undefined;
+    return computes.data && c !== "" && !computeOptions.some((x) => x.id === c) ? c : undefined;
   });
 
   function type(f: FieldName, text: string) {
@@ -299,8 +301,8 @@
                       {#if !computes.data && shown("compute") !== ""}
                         <option value={shown("compute")}>{shown("compute")}</option>
                       {/if}
-                      {#if orphan}<option value={orphan}>{m.computeGone({ compute: orphan })}</option>{/if}
-                      {#each computeItems as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
+                      {#if orphan}<option value={orphan}>{computeName(orphan)}</option>{/if}
+                      {#each computeOptions as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
                     </select>
                     <Icon name="cd" small />
                   </span>

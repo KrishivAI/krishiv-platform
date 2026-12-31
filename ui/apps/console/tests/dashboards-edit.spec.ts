@@ -5,7 +5,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { NOT_LOADED, refuseNewChunks } from "./chunks";
 import { ALL_RIGHTS, DOCUMENT, editPage, LATE, MEERA, SALES, SALES_PAGE, WS } from "./dashboards-stubs";
-import { NOW, stubApi, type Overrides } from "./stubs";
+import { COMPUTES, followLink, NOW, stubApi, WORKSPACES, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 const ONE = `${WS}/dashboards/${SALES}`;
@@ -475,4 +475,157 @@ test("a phone is sent to the view", async ({ page }) => {
   await expect(page.getByText("Editing needs a wider screen")).toBeVisible();
   await page.getByRole("link", { name: "Open the dashboard" }).click();
   await expect(page).toHaveURL(SALES_PAGE);
+});
+
+/** The workspace has this one compute. */
+const only = (name: string): Overrides => ({
+  [`GET ${WS}/computes`]: { json: { items: COMPUTES.items.filter((c) => c.name === name) } },
+});
+
+test("with one compute the settings show it without a list, and another saved one can be moved to it", async ({
+  page,
+}) => {
+  const { saves } = await open(page, { ...editPage({ compute: "gone" }), ...only("bi") });
+  const compute = settings(page).getByRole("group", { name: "Compute" });
+  await expect(compute.getByText("gone", { exact: true })).toBeVisible();
+  await expect(settings(page).getByRole("combobox", { name: "Compute" })).toHaveCount(0);
+  await compute.getByRole("button", { name: "Run on bi" }).click();
+  await expect(compute).toHaveText("Compute bi");
+  await save(page).click();
+  await expect.poll(() => saves().length).toBe(1);
+  expect(saves()[0]?.document).toMatchObject({ compute: "bi" });
+});
+
+test("the button that moves a dashboard to a compute with the longest name fits", async ({ page }) => {
+  const name = "w".repeat(63);
+  const items = COMPUTES.items.filter((c) => c.name === "bi").map((c) => ({ ...c, name }));
+  await open(page, { ...editPage({ compute: "gone" }), [`GET ${WS}/computes`]: { json: { items } } });
+  const button = settings(page).getByRole("button", { name: `Run on ${name}` });
+  await expect(button).toBeVisible();
+  const [at, side] = [await button.boundingBox(), await settings(page).boundingBox()];
+  expect(at!.x + at!.width).toBeLessThanOrEqual(side!.x + side!.width);
+  expect(await button.evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
+});
+
+test("a new dashboard names the only compute, unless the server takes it by itself", async ({ page }) => {
+  for (const [name, stored] of [
+    ["bi", "bi"],
+    ["default", undefined],
+  ] as const) {
+    const { stubs } = await open(page, { ...editPage(), ...only(name) }, "/w/acme/dashboards");
+    await page.getByRole("main").getByRole("button", { name: "New", exact: true }).click();
+    await page.getByRole("dialog").getByLabel("Name").fill("Weekly sales");
+    await page.getByRole("dialog").getByRole("button", { name: "Create", exact: true }).click();
+    const sent = () => stubs.sent.find((s) => s.path === `${WS}/dashboards` && s.request.method() === "POST");
+    await expect.poll(sent).toBeDefined();
+    const { document } = sent()?.request.postDataJSON() as { document: { compute?: string } };
+    expect(document.compute).toBe(stored);
+  }
+});
+
+test("a registered server is not offered to a dashboard, nor taken for a new one", async ({ page }) => {
+  const items = COMPUTES.items.filter((c) => c.name === "bi").map((c) => ({ ...c, backend: "registered" }));
+  // Saved with another compute: the list always keeps the saved one.
+  const { stubs } = await open(page, {
+    ...editPage({ compute: "gone" }),
+    [`GET ${WS}/computes`]: { json: { items } },
+  });
+  const list = settings(page).getByRole("combobox", { name: "Compute" });
+  await expect(list.getByRole("option", { name: "gone", exact: true })).toHaveCount(1);
+  await expect(list.getByRole("option", { name: "bi", exact: true })).toHaveCount(0);
+  await followLink(page, "/w/acme/dashboards");
+  await page.getByRole("main").getByRole("button", { name: "New", exact: true }).click();
+  await page.getByRole("dialog").getByLabel("Name").fill("Weekly sales");
+  await page.getByRole("dialog").getByRole("button", { name: "Create", exact: true }).click();
+  const sent = () => stubs.sent.find((s) => s.path === `${WS}/dashboards` && s.request.method() === "POST");
+  await expect.poll(sent).toBeDefined();
+  expect((sent()?.request.postDataJSON() as { document: object }).document).not.toHaveProperty("compute");
+});
+
+test("a dashboard saved with the name default runs on it already: nothing to move", async ({ page }) => {
+  await open(page, { ...editPage({ compute: "default" }), ...only("default") });
+  const compute = settings(page).getByRole("group", { name: "Compute" });
+  await expect(compute).toHaveText("Compute default");
+  await expect(compute.getByRole("button")).toHaveCount(0);
+});
+
+test("a new dashboard names the compute there is now, not one that was read before and is gone", async ({ page }) => {
+  const overrides: Overrides = { ...editPage(), ...only("bi") };
+  const { stubs } = await open(page, overrides);
+  await expect(settings(page).getByRole("group", { name: "Compute" })).toBeVisible();
+  // At once: the list read before is not out of date by its age.
+  Object.assign(overrides, only("etl-m"));
+  await followLink(page, "/w/acme/dashboards");
+  await page.getByRole("main").getByRole("button", { name: "New", exact: true }).click();
+  await page.getByRole("dialog").getByLabel("Name").fill("Weekly sales");
+  await page.getByRole("dialog").getByRole("button", { name: "Create", exact: true }).click();
+  const sent = () => stubs.sent.find((s) => s.path === `${WS}/dashboards` && s.request.method() === "POST");
+  await expect.poll(sent).toBeDefined();
+  expect(sent()?.request.postDataJSON()).toMatchObject({ document: { compute: "etl-m" } });
+});
+
+const MADE = { status: 201, json: held(1, { ...DOCUMENT, title: "Weekly sales", panels: [], variables: [] }) };
+/** Holds the reads of the computes from now on; the answer to the first is let go with `free`. */
+async function holdComputes(page: Page) {
+  const free: (() => void)[] = [];
+  await page.route(
+    (url) => url.pathname === `${WS}/computes`,
+    async (route) => {
+      await new Promise<void>((done) => free.push(done));
+      await route.fallback();
+    },
+  );
+  return free;
+}
+
+test("a new dashboard stays in its workspace when another one is opened while it is made", async ({ page }) => {
+  const made = { ...editPage(), ...only("bi"), [`POST ${WS}/dashboards`]: MADE };
+  const { stubs } = await open(page, made, "/w/acme/dashboards");
+  const free = await holdComputes(page);
+  await page.getByRole("main").getByRole("button", { name: "New", exact: true }).click();
+  await page.getByRole("dialog").getByLabel("Name").fill("Weekly sales");
+  await page.getByRole("dialog").getByRole("button", { name: "Create", exact: true }).click();
+  await expect.poll(() => free.length).toBe(1);
+  await followLink(page, "/w/beta");
+  const answer = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/dashboards"));
+  free[0]!();
+  expect((await answer).status()).toBe(201);
+  // Time for a move to its page, which must not come.
+  await page.waitForTimeout(500);
+  await stubs.settled();
+  await expect(page).toHaveURL(/\/w\/beta$/);
+  const posts = stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith("/dashboards"));
+  expect(posts.map((s) => s.path)).toEqual([`${WS}/dashboards`]);
+});
+
+test("a new dashboard stays in its workspace when the name goes to another one while it is made", async ({ page }) => {
+  const overrides: Overrides = { ...editPage(), ...only("bi"), [`POST ${WS}/dashboards`]: MADE };
+  const { stubs } = await open(page, overrides, "/w/acme/dashboards");
+  const free = await holdComputes(page);
+  await page.getByRole("main").getByRole("button", { name: "New", exact: true }).click();
+  await page.getByRole("dialog").getByLabel("Name").fill("Weekly sales");
+  await page.getByRole("dialog").getByRole("button", { name: "Create", exact: true }).click();
+  await expect.poll(() => free.length).toBe(1);
+  // A read answered 404 makes the page look the names up anew: acme is the other workspace now.
+  const [acme, beta] = WORKSPACES.items;
+  overrides["GET /api/v1/org/workspaces"] = {
+    json: {
+      items: [
+        { ...acme, name: "acme-old" },
+        { ...beta, name: "acme" },
+      ],
+    },
+  };
+  overrides[`GET ${WS}/dashboards`] = { status: 404, json: { error: { code: "KRISHIV_NOT_FOUND", message: "none" } } };
+  const names = () => stubs.sent.filter((s) => s.path === "/api/v1/org/workspaces").length;
+  const before = names();
+  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect.poll(names).toBeGreaterThan(before);
+  await stubs.settled().catch(() => undefined);
+  free[0]!();
+  const posts = () => stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith("/dashboards"));
+  await expect.poll(() => posts().map((s) => s.path)).toEqual([`${WS}/dashboards`]);
+  // Its page opens by the workspace's id: the name leads to the other one.
+  await expect(page).toHaveURL(new RegExp(`${WS.replace("/api/v1", "")}/dashboards/[^/]+\\?change=1$`));
 });
