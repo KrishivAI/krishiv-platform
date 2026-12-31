@@ -576,7 +576,8 @@ async fn a_password_that_a_rotation_tried_goes_with_the_rotation() -> TestResult
         seed(&mut admin, "secret_versions", &row).await?;
     }
     let mut owner = db.connect(Role::Owner).await?;
-    restore::begin(&mut owner, times()?).await?;
+    let changed = restore::begin(&mut owner, times()?).await?;
+    assert_eq!(rows(&changed, "secret_versions"), Some(1), "{changed:?}");
     let left: Vec<i64> = sqlx::query_scalar("SELECT version FROM secret_versions")
         .fetch_all(&mut admin)
         .await?;

@@ -101,13 +101,9 @@ pub const RULES: &[TableRule] = &[
         "DELETE FROM pipeline_checks",
     ]),
     // A task is over in under a minute; one that was open at the backup has nobody left who runs it.
-    // The password that a rotation tried goes with it: no task is left that keeps or deletes it.
     table("connection_tasks", Rule::Delete).restore(&[
         "DELETE FROM connection_tasks",
-        "DELETE FROM secret_versions v USING secrets s \
-         WHERE s.org_id = v.org_id AND s.workspace_id = v.workspace_id AND s.object_id = v.secret_id \
-         AND v.version > s.current_version",
-    ]).also(&["secrets", "secret_versions"]),
+    ]),
     table("compute_start_queue", Rule::Delete).restore(&[
         "DELETE FROM compute_start_queue",
     ]),
@@ -528,7 +524,12 @@ pub const RULES: &[TableRule] = &[
     table("saved_queries", Rule::Keep),
     table("schema_byte_deltas", Rule::Keep),
     table("schema_compat", Rule::Keep),
-    table("secret_versions", Rule::Keep),
+    // The versions in use stay. The password that a rotation tried goes: no task is left that keeps or deletes it.
+    table("secret_versions", Rule::Delete).restore(&[
+        "DELETE FROM secret_versions v USING secrets s \
+         WHERE s.org_id = v.org_id AND s.workspace_id = v.workspace_id AND s.object_id = v.secret_id \
+         AND v.version > s.current_version",
+    ]).also(&["secrets"]),
     table("secrets", Rule::Keep),
     // As the sessions they signed are gone, they only sign new ones.
     table("signing_keys", Rule::Keep),
