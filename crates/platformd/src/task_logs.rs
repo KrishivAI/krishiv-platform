@@ -291,8 +291,11 @@ impl Results for VolumeLogs {
             match self.put(&path, content).await {
                 Ok(()) | Err(StorageError::AlreadyExists { .. }) => Ok(()),
                 Err(e) => {
-                    // This says why in the log.
-                    failed("task_result_write", &key, &e);
+                    // The error's own text names the file, which is the customer's word.
+                    log(
+                        "task_result_write",
+                        &format!("{}: {}", key.attempt.run_id, nameless(&e)),
+                    );
                     Err(unavailable("its volume did not take it"))
                 }
             }
@@ -381,6 +384,25 @@ fn no_volume() -> String {
 fn failed(event: &str, key: &LogKey, error: &(dyn std::error::Error + 'static)) -> LogStoreError {
     log_error(event, Some(&key.attempt.run_id.to_string()), error);
     LogStoreError(event.to_owned())
+}
+
+/// What kind of failure `error` is, without the key it is about.
+fn nameless(error: &StorageError) -> String {
+    match error {
+        StorageError::Io { source, .. } => format!("storage I/O failed: {}", source.kind()),
+        StorageError::Refused { status, .. } => format!("the store refused it: HTTP {status}"),
+        StorageError::WriteTimeout { .. } | StorageError::KeyTimeout { .. } => {
+            "the store did not answer in time".to_owned()
+        }
+        StorageError::WriteUnknown { source, .. } => {
+            format!("it may or may not have been written: {}", nameless(source))
+        }
+        StorageError::BadResponse { .. } => "the store's answer cannot be read".to_owned(),
+        StorageError::InvalidPrefix { .. } | StorageError::PrefixTooLong { .. } => {
+            "its path is not valid".to_owned()
+        }
+        _ => "the store failed".to_owned(),
+    }
 }
 
 #[cfg(test)]

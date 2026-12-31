@@ -18,6 +18,9 @@ use axum::middleware::Next;
 use axum::response::Response;
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::access::{AccessCheck, CheckFuture};
+use krishiv_platform_api::alert_statement::{
+    AlertStatement, AlertStatements, Progress as AlertProgress,
+};
 use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::statement_read::{
@@ -298,7 +301,7 @@ impl StatementAccess for Access {
         Box::pin(async { Ok(()) })
     }
 
-    fn outside<'a>(&'a self, _caller: &'a Caller) -> BoxFuture<'a, Result<Outside, ApiError>> {
+    fn outside(&self, _org_id: Uuid) -> BoxFuture<'_, Result<Outside, ApiError>> {
         Box::pin(async { Ok(CLEAR) })
     }
 }
@@ -3072,30 +3075,33 @@ fn readable_rows(fake: &Fake) -> Result<(), Box<dyn Error>> {
 #[tokio::test]
 async fn more_statements_than_the_session_cap_run_and_recent_results_are_read_again() -> TestResult
 {
-    // Room for the 50 results (the running statement's among them), one lineage row's session and one job task.
-    let (w, fake) = on_fake("stmtapicap", 52).await?;
-    // A `lineage` row, the newest of all: it has no session to keep, so it takes none of the 50 places.
-    let (status, body) = w.run(select("SELECT 1"), Some("other")).await?;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    let other = id_of(&body)?;
-    w.state_until(&other, |b| {
-        b["state"] != "pending" && b["state"] != "running"
-    })
-    .await?;
-    let mut tx =
-        w.db.store
-            .workspace(w.key.org_id, w.key.workspace_id)
-            .await?;
-    sqlx::query(
-        "UPDATE console_statements SET origin = 'lineage', expires_at = expires_at + interval '1 day' \
+    // Room for the 50 results (the running statement's among them), the sessions of two other rows and one job task.
+    let (w, fake) = on_fake("stmtapicap", 53).await?;
+    // A `lineage` and an `alert` row, the newest of all: they take none of the 50 places.
+    for origin in ["lineage", "alert"] {
+        let (status, body) = w.run(select("SELECT 1"), Some(origin)).await?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let other = id_of(&body)?;
+        w.state_until(&other, |b| {
+            b["state"] != "pending" && b["state"] != "running"
+        })
+        .await?;
+        let mut tx =
+            w.db.store
+                .workspace(w.key.org_id, w.key.workspace_id)
+                .await?;
+        sqlx::query(
+            "UPDATE console_statements SET origin = $4, expires_at = expires_at + interval '1 day' \
          WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
-    )
-    .bind(w.key.org_id)
-    .bind(w.key.workspace_id)
-    .bind(other.parse::<StatementId>()?.as_uuid())
-    .execute(&mut *tx)
-    .await?;
-    tx.commit().await?;
+        )
+        .bind(w.key.org_id)
+        .bind(w.key.workspace_id)
+        .bind(other.parse::<StatementId>()?.as_uuid())
+        .bind(origin)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+    }
     let mut ids = Vec::new();
     for n in 0..53 {
         let (status, body) = w.run(select("SELECT 1"), Some(&format!("k{n}"))).await?;
@@ -3149,5 +3155,292 @@ async fn more_statements_than_the_session_cap_run_and_recent_results_are_read_ag
     };
     let opened = sessions.open(&task).await;
     assert!(matches!(opened, OpenAnswer::Open(_)), "{opened:?}");
+    Ok(())
+}
+
+/// An alert's statement over the world's compute, its row committed.
+async fn alert(w: &World, api: &StatementApi) -> Result<AlertStatement, Box<dyn Error>> {
+    let mut tx =
+        w.db.store
+            .workspace(w.key.org_id, w.key.workspace_id)
+            .await?;
+    let compute = api
+        .compute(&mut tx, w.key.workspace_id, Some("ETL"))
+        .await?;
+    assert_eq!(compute, Some(w.key.compute_id));
+    assert_eq!(
+        api.compute(&mut tx, w.key.workspace_id, Some("absent"))
+            .await?,
+        None
+    );
+    let statement = AlertStatement {
+        id: StatementId::from_uuid(Uuid::now_v7()),
+        org_id: w.key.org_id,
+        workspace_id: w.key.workspace_id,
+        principal: w.principal,
+        compute: w.key.compute_id,
+        statement: StartStatement {
+            text: "SELECT 'marker-4410'".to_owned(),
+            parameters: Parameters::default(),
+        },
+    };
+    api.insert(&mut tx, &statement).await?;
+    tx.commit().await?;
+    Ok(statement)
+}
+
+impl World {
+    fn alerts(&self) -> StatementApi {
+        StatementApi::new(
+            self.db.store.clone(),
+            self.access.clone(),
+            self.engine.clone(),
+            self.clock.clone(),
+        )
+    }
+
+    /// Waits until no task of `api` is left: each holds a clone, so the engine's count is back at `idle`.
+    async fn quiet(&self, idle: usize) -> TestResult {
+        for _ in 0..500 {
+            if Arc::strong_count(&self.engine) <= idle {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        Err("a detached task did not end".into())
+    }
+
+    async fn look(
+        &self,
+        api: &StatementApi,
+        id: StatementId,
+    ) -> Result<AlertProgress, Box<dyn Error>> {
+        Ok(api.look(self.key.org_id, self.key.workspace_id, id).await?)
+    }
+
+    /// Looks until the statement has ended.
+    async fn alert_end(
+        &self,
+        api: &StatementApi,
+        id: StatementId,
+    ) -> Result<AlertProgress, Box<dyn Error>> {
+        for _ in 0..500 {
+            match self.look(api, id).await? {
+                AlertProgress::Running => tokio::time::sleep(Duration::from_millis(20)).await,
+                ended => return Ok(ended),
+            }
+        }
+        Err("the alert's statement did not end".into())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_alerts_statement_runs_to_its_rows_and_no_person_reads_it() -> TestResult {
+    let w = World::new("stmtapialert").await?;
+    serving(&w).await?;
+    let api = w.alerts();
+    let idle = Arc::strong_count(&w.engine);
+    {
+        let mut script = w.engine.script();
+        script.progress = Some(Progress::Succeeded { row_count: None });
+        script.pages = [page(2, Some("1")), page(1, None)].into();
+    }
+    let statement = alert(&w, &api).await?;
+    let id = statement.id;
+    assert_eq!(
+        w.look(&api, id).await?,
+        AlertProgress::Running,
+        "committed, not submitted"
+    );
+    api.submit(statement);
+    let AlertProgress::Rows(rows) = w.alert_end(&api, id).await? else {
+        return Err("the alert's statement has no rows".into());
+    };
+    assert_eq!((rows.columns, rows.whole), (vec!["n".to_owned()], true));
+    assert_eq!(rows.rows.len(), 3);
+    {
+        let script = w.engine.script();
+        assert_eq!(script.submitted.len(), 1);
+        assert!(
+            script
+                .submitted
+                .iter()
+                .all(|s| s.target.mode == SessionMode::Read)
+        );
+    }
+
+    // Its own principal finds it by no route.
+    let text = id.to_string();
+    assert_eq!(w.state(&text, 0).await?.0, StatusCode::NOT_FOUND);
+    assert_eq!(w.result(&text, None).await?.0, StatusCode::NOT_FOUND);
+    assert_eq!(w.cancel(&text).await?.0, StatusCode::NOT_FOUND);
+
+    // The other way round, a person's statement is no alert's.
+    let (_, body) = w.run(select("SELECT 1"), None).await?;
+    let own: StatementId = id_of(&body)?.parse()?;
+    let expired = AlertProgress::Failed {
+        class: "KRISHIV_STATEMENT_EXPIRED".to_owned(),
+    };
+    assert_eq!(w.look(&api, own).await?, expired);
+    api.cancel(w.key.org_id, w.key.workspace_id, own).await?;
+    assert!(w.engine.script().cancelled.is_empty());
+
+    // Released, it frees its session once, and its rows are read no more.
+    let before = w.engine.script().released.len();
+    for _ in 0..2 {
+        api.release(w.key.org_id, w.key.workspace_id, id);
+        api.release(w.key.org_id, w.key.workspace_id, own);
+    }
+    w.quiet(idle).await?;
+    let released: Vec<_> = w.engine.script().released[before..]
+        .iter()
+        .map(|target| target.session_id)
+        .collect();
+    let session = w.engine.script().submitted[0].target.session_id;
+    assert_eq!(released, [session], "the alert's, and not the person's");
+    assert_eq!(w.look(&api, id).await?, expired);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_alerts_row_lives_and_dies_with_the_callers_transaction() -> TestResult {
+    let w = World::new("stmtapialerttx").await?;
+    let api = w.alerts();
+    let idle = Arc::strong_count(&w.engine);
+    let mut tx =
+        w.db.store
+            .workspace(w.key.org_id, w.key.workspace_id)
+            .await?;
+    let statement = AlertStatement {
+        id: StatementId::from_uuid(Uuid::now_v7()),
+        org_id: w.key.org_id,
+        workspace_id: w.key.workspace_id,
+        principal: w.principal,
+        compute: w.key.compute_id,
+        statement: StartStatement {
+            text: "SELECT 1".to_owned(),
+            parameters: Parameters::default(),
+        },
+    };
+    api.insert(&mut tx, &statement).await?;
+    tx.rollback().await?;
+    assert!(matches!(
+        w.look(&api, statement.id).await?,
+        AlertProgress::Failed { .. }
+    ));
+    // Nothing is submitted for a row that is not there.
+    api.submit(statement);
+    w.quiet(idle).await?;
+    assert!(w.engine.script().submitted.is_empty());
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_alerts_statement_ends_with_a_class_and_never_the_message() -> TestResult {
+    let w = World::new("stmtapialertfail").await?;
+    let api = w.alerts();
+    // A stopped compute: the gate's refusal.
+    ask_stop(&w.db.store, &w.key, &CLEAR).await?;
+    let statement = alert(&w, &api).await?;
+    let id = statement.id;
+    api.submit(statement);
+    let stopped = AlertProgress::Failed {
+        class: "KRISHIV_COMPUTE_STOPPED".to_owned(),
+    };
+    assert_eq!(w.alert_end(&api, id).await?, stopped);
+
+    let w = World::new("stmtapialerterr").await?;
+    let api = w.alerts();
+    serving(&w).await?;
+    w.engine.script().progress = Some(Progress::Failed(failure("DIVIDE_BY_ZERO", "marker-7319")));
+    let statement = alert(&w, &api).await?;
+    let id = statement.id;
+    assert!(!format!("{statement:?}").contains("marker-4410"));
+    api.submit(statement);
+    let failed = AlertProgress::Failed {
+        class: "DIVIDE_BY_ZERO".to_owned(),
+    };
+    assert_eq!(w.alert_end(&api, id).await?, failed);
+    // Nor does the query record take it.
+    let mut tx =
+        w.db.store
+            .workspace(w.key.org_id, w.key.workspace_id)
+            .await?;
+    let kept: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM query_errors WHERE org_id = $1 AND workspace_id = $2",
+    )
+    .bind(w.key.org_id)
+    .bind(w.key.workspace_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    assert_eq!(kept, 0);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_alerts_statement_never_submitted_ends_not_run() -> TestResult {
+    let w = World::new("stmtapialertnotrun").await?;
+    let api = w.alerts();
+    let statement = alert(&w, &api).await?;
+    let id = statement.id;
+    // No member serves: the submit asks for the start and waits for it, past the window.
+    api.submit(statement);
+    let mut asked = false;
+    for _ in 0..500 {
+        asked = matches!(desired(&w).await?.as_str(), "queued" | "running");
+        if asked {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(asked, "the submit asks for the start");
+    starting(&w).await?;
+    w.clock.advance(RESUBMIT_WINDOW);
+    let not_run = AlertProgress::Failed {
+        class: NOT_RUN.to_owned(),
+    };
+    assert_eq!(w.alert_end(&api, id).await?, not_run);
+    assert!(w.engine.script().submitted.is_empty());
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_alerts_statement_is_cancelled_without_a_record_of_a_person() -> TestResult {
+    let w = World::new("stmtapialertcancel").await?;
+    let api = w.alerts();
+    let cancelled = AlertProgress::Failed {
+        class: "KRISHIV_STATEMENT_CANCELLED".to_owned(),
+    };
+    let (org, workspace) = (w.key.org_id, w.key.workspace_id);
+    // Before its submit.
+    let pending = alert(&w, &api).await?.id;
+    api.cancel(org, workspace, pending).await?;
+    assert_eq!(w.look(&api, pending).await?, cancelled);
+
+    serving(&w).await?;
+    w.engine.script().progress = Some(Progress::Running);
+    let statement = alert(&w, &api).await?;
+    let id = statement.id;
+    api.submit(statement);
+    for _ in 0..500 {
+        if !w.engine.script().submitted.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // No answer from the member: nothing is known, so the evaluator asks again.
+    assert!(api.cancel(org, workspace, id).await.is_err());
+    assert_eq!(w.look(&api, id).await?, AlertProgress::Running);
+    w.engine.script().cancel = Some(CancelAnswer::Cancelled);
+    api.cancel(org, workspace, id).await?;
+    assert_eq!(w.look(&api, id).await?, cancelled);
+    let calls = w.engine.script().cancelled.len();
+    api.cancel(org, workspace, id).await?;
+    assert_eq!(
+        w.engine.script().cancelled.len(),
+        calls,
+        "a repeat asks nothing"
+    );
+    assert_eq!(audit(&w).await?, Vec::<Value>::new());
     Ok(())
 }

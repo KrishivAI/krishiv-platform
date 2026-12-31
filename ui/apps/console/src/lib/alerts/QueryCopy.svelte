@@ -22,7 +22,8 @@
     version,
     changed,
     every,
-  }: { ws: string; name: string; version: number; changed: boolean; every: number } = $props();
+    on,
+  }: { ws: string; name: string; version: number; changed: boolean; every: number; on: boolean } = $props();
   const query = createQuery(() => savedQueryQuery(ws, name));
   const copy = createQuery(() => ({
     ...queryVersionQuery(ws, query.data?.id ?? "", version),
@@ -63,6 +64,6 @@
 {#if text}
   <section class="k-panel" aria-labelledby="al-cost">
     <div class="k-panel-head"><h2 id="al-cost">{m.costTitle()}</h2></div>
-    <div class="k-panel-body"><Cost {ws} compute={text.compute} {every} /></div>
+    <div class="k-panel-body"><Cost {ws} compute={text.compute} {every} {on} /></div>
   </section>
 {/if}

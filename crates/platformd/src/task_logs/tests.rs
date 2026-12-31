@@ -214,7 +214,7 @@ async fn a_result_lies_beside_the_log_of_its_attempt_and_is_written_once() -> Te
         "{folder}jobs/{}/load/0-1/result-run_results.json",
         log.attempt.run_id
     ));
-    assert_eq!(std::fs::read(stored)?, b"first");
+    assert_eq!(tokio::fs::read(stored).await?, b"first");
     assert!(logs.chunks(&log).await?.is_empty(), "it is no chunk");
 
     // What the sandbox printed is the log itself.
@@ -243,6 +243,33 @@ async fn a_result_lies_beside_the_log_of_its_attempt_and_is_written_once() -> Te
     let other = RequestedBy::Notebook(Uuid::nil());
     assert!(logs.output_end(sandbox, &other).await.is_err());
     Ok(())
+}
+
+/// The line of a result that was not kept says why, and never the file's name.
+#[test]
+fn a_failed_result_write_is_told_without_the_files_name() {
+    let key = || "v/jobs/r/load/0-1/result-salaries.csv".to_owned();
+    let denied = || std::io::Error::new(std::io::ErrorKind::PermissionDenied, key());
+    for (error, said) in [
+        (
+            StorageError::Io {
+                key: key(),
+                source: denied(),
+            },
+            "storage I/O failed: permission denied",
+        ),
+        (
+            StorageError::WriteUnknown {
+                key: key(),
+                source: Box::new(StorageError::WriteTimeout { key: key() }),
+            },
+            "it may or may not have been written: the store did not answer in time",
+        ),
+        (StorageError::NotFound { key: key() }, "the store failed"),
+    ] {
+        assert!(error.to_string().contains("salaries"), "{error}");
+        assert_eq!(nameless(&error), said);
+    }
 }
 
 #[test]
