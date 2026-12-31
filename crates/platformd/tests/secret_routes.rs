@@ -12,6 +12,7 @@ use axum::http::Request;
 use axum::{Extension, Router};
 use krishiv_platform_access::cache::Cache;
 use krishiv_platform_access::check::DecisionCheck;
+use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteTable};
 use krishiv_platform_catalog::api::browse::secrets::{SecretOf, SecretVault, VaultError, VaultKey};
@@ -330,7 +331,8 @@ impl World {
                 org_id: self.org,
                 principal_id: who,
             }))
-            .idempotency(Idempotency::new(store.clone(), Arc::new(SystemClock)));
+            .idempotency(Idempotency::new(store.clone(), Arc::new(SystemClock)))
+            .denials(Denials::new(store.clone(), Arc::new(SystemClock)));
         let mut browse = browse_routes(store, Arc::new(NoFiles));
         if let Some(vault) = &self.vault {
             browse = browse.with_vault(Arc::clone(vault) as Arc<dyn SecretVault>);
@@ -480,6 +482,23 @@ impl World {
                 .fetch_all(&mut *tx)
                 .await?,
         );
+        tx.rollback().await?;
+        Ok(all)
+    }
+}
+
+impl World {
+    /// `outcome reason_class privilege object_kind object_id object_name` of the records of `action`, in their order.
+    async fn records(&self, action: &str) -> Result<Vec<String>, Box<dyn Error>> {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        let all = sqlx::query_scalar(
+            "SELECT concat_ws(' ', outcome, coalesce(reason_class, '-'), object_kind, coalesce(object_id, '-'), \
+                              coalesce(object_name, '-')) \
+             FROM audit_records WHERE action = $1 ORDER BY at, id",
+        )
+        .bind(action)
+        .fetch_all(&mut *tx)
+        .await?;
         tx.rollback().await?;
         Ok(all)
     }
@@ -649,7 +668,7 @@ async fn a_secret_is_changed_only_by_who_manages_it() -> TestResult {
     assert_eq!(names(&w.ok(w.reader, "secrets").await?), [""; 0]);
 
     w.enter().await?;
-    w.grant(w.reader, "USE", "secret", id).await?;
+    w.grant(w.reader, "READ", "secret", id).await?;
     assert_eq!(names(&w.ok(w.reader, "secrets").await?), ["a"]);
     let (status, _, body) = w.rotate(w.reader, id, json!({"value": "w"})).await?;
     assert_eq!(status, 403, "{body}");
@@ -971,7 +990,18 @@ async fn a_key_replaced_before_the_write_is_taken_again() -> TestResult {
         "{body}"
     );
     assert_eq!(w.value(id, &Binding::Generic).await?, "w");
-    assert_eq!(w.traces().await?[2..], traces[2..]);
+    // Each ended call left one `failed` record, and no event.
+    let failed = ["secret.rotate failed"; 2];
+    let [made, turned, events @ ..] = &traces;
+    let mut left = vec![*made, *turned];
+    left.extend(failed);
+    left.extend(events);
+    assert_eq!(w.traces().await?, left);
+    assert_eq!(
+        w.records("secret.rotate").await?[1..],
+        ["internal", "KRISHIV_SECRET_KEY_REFUSED"]
+            .map(|why| format!("failed {why} secret {id} main.sales.a"))
+    );
     Ok(())
 }
 
@@ -1057,5 +1087,225 @@ async fn a_secret_of_another_workspace_is_absent() -> TestResult {
     assert_eq!(status, 404);
     w.ws = home;
     assert_eq!(w.value(id, &Binding::Generic).await?, "v");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_secret_is_made_only_with_use_on_its_schema() -> TestResult {
+    let w = world().await?;
+    w.grant(w.reader, "USE", "catalog", w.catalog).await?;
+    w.grant_create(w.reader, "secret", "schema", w.schema)
+        .await?;
+    let (status, _, body) = w.make(w.reader, "a", "v").await?;
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(w.traces().await?, ["secret.create denied"]);
+    assert_eq!(names(&w.ok(w.boss, "secrets").await?), [""; 0]);
+
+    w.grant(w.reader, "USE", "schema", w.schema).await?;
+    let (status, _, body) = w.make(w.reader, "a", "v").await?;
+    assert_eq!(status, 201, "{body}");
+    Ok(())
+}
+
+/// One record for each refusal, also of what the caller does not see; none for what is not there.
+#[tokio::test]
+async fn a_refusal_leaves_one_record_and_an_absent_secret_none() -> TestResult {
+    let w = world().await?;
+    let id = w.made("a", "v").await?;
+    let view = w.object(w.schema, "view", "relation", "v").await?;
+    let change = async |id: Uuid, status: u16| -> Result<[Value; 2], Box<dyn Error>> {
+        let turned = w.rotate(w.reader, id, json!({"value": "w"})).await?;
+        let body = json!({"comment": "x"});
+        let path = format!("secrets/{id}");
+        let patched = w
+            .write(w.reader, "PATCH", &path, Some("\"1\""), Some(&body))
+            .await?;
+        assert_eq!((turned.0, patched.0), (status, status), "{}", turned.2);
+        Ok([turned, patched].map(|answer| answer.2["error"]["message"].clone()))
+    };
+    let absent = change(Uuid::new_v4(), 404).await?;
+    let body = json!({"schema_id": Uuid::new_v4(), "name": "b", "kind": "generic", "value": "v"});
+    let (status, ..) = w
+        .write(w.reader, "POST", "secrets", None, Some(&body))
+        .await?;
+    assert_eq!(status, 404);
+    // A view is no secret, seen or not.
+    assert_eq!(change(view, 404).await?, absent);
+    assert_eq!(
+        w.traces().await?,
+        ["secret.create allowed", "object.created 1"]
+    );
+
+    assert_eq!(change(id, 404).await?, absent);
+    let (status, ..) = w.make(w.reader, "b", "v").await?;
+    assert_eq!(status, 404);
+    let hidden = [
+        "secret.create allowed",
+        "secret.create denied",
+        "secret.rotate denied",
+        "secret.update denied",
+        "object.created 1",
+    ];
+    assert_eq!(w.traces().await?, hidden);
+    for action in ["secret.rotate", "secret.update"] {
+        let records = w.records(action).await?;
+        assert!(
+            records[0].contains(&format!("secret {id}")),
+            "{action}: {records:?}"
+        );
+    }
+    let made = w.records("secret.create").await?;
+    assert!(
+        made[1].contains(&format!("schema {}", w.schema)),
+        "{made:?}"
+    );
+
+    // Seen, but not the caller's to change: the handler records it, and the access check no second time.
+    w.enter().await?;
+    w.grant(w.reader, "READ", "secret", id).await?;
+    change(id, 403).await?;
+    let (status, ..) = w.make(w.reader, "b", "v").await?;
+    assert_eq!(status, 403);
+    for action in ["secret.create", "secret.rotate", "secret.update"] {
+        let records = w.records(action).await?;
+        let denied = records.iter().filter(|r| r.starts_with("denied")).count();
+        // One while the secret was hidden, one now.
+        assert_eq!(denied, 2, "{action}: {records:?}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_allowed_write_that_fails_leaves_a_failed_record_without_the_value() -> TestResult {
+    let w = world().await?;
+    let id = w.made("a", "v").await?;
+    let (status, ..) = w.make(w.boss, "A", "hunter2").await?;
+    assert_eq!(status, 409);
+    let body = json!({"value": "hunter2", "host": "h.example"});
+    let (status, ..) = w.rotate(w.boss, id, body).await?;
+    assert_eq!(status, 400);
+    let (status, ..) = w
+        .write(
+            w.boss,
+            "PATCH",
+            &format!("secrets/{id}"),
+            Some("\"7\""),
+            Some(&json!({"comment": "x"})),
+        )
+        .await?;
+    assert_eq!(status, 412);
+    assert_eq!(
+        w.records("secret.create").await?,
+        [
+            format!("allowed - secret {id} main.sales.a"),
+            "failed conflict secret - main.sales.A".to_owned(),
+        ]
+    );
+    assert_eq!(
+        w.records("secret.rotate").await?,
+        [format!("failed invalid_request secret {id} main.sales.a")]
+    );
+    assert_eq!(
+        w.records("secret.update").await?,
+        [format!(
+            "failed precondition_failed secret {id} main.sales.a"
+        )]
+    );
+    assert!(!w.trail().await?.contains("hunter2"));
+    assert_eq!(w.value(id, &Binding::Generic).await?, "v");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_body_without_names_is_refused_and_not_repeated() -> TestResult {
+    let w = world().await?;
+    let id = w.made("a", "v").await?;
+    let rotate = format!("secrets/{id}:rotate");
+    for body in [
+        json!(["hunter2"]),
+        json!("hunter2"),
+        json!(90210777),
+        json!(-90210777),
+        json!(9021.0777),
+        json!(true),
+        json!(null),
+        json!([w.schema, "b", "generic", null, "hunter2", null]),
+    ] {
+        for path in [rotate.as_str(), "secrets"] {
+            let (status, _, said) = w.write(w.boss, "POST", path, None, Some(&body)).await?;
+            assert_eq!(status, 400, "{path} {body}: {said}");
+            let said = said.to_string();
+            for value in ["hunter2", "90210777", "9021.0777"] {
+                assert!(!said.contains(value), "{path} {body}: {said}");
+            }
+        }
+    }
+    assert_eq!(w.value(id, &Binding::Generic).await?, "v");
+    assert_eq!(names(&w.ok(w.boss, "secrets").await?), ["a"]);
+    Ok(())
+}
+
+/// More hidden secrets come first than one page reads rows: the page goes on to the one the caller sees.
+#[tokio::test]
+async fn a_secret_behind_many_hidden_ones_is_listed() -> TestResult {
+    let w = world().await?;
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query(
+        "WITH made AS ( \
+             INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, \
+                                  created_by) \
+             SELECT $1, $2, gen_random_uuid(), $3, 'secret', 'secret', 'h' || n, 'h' || n, $4, $4 \
+             FROM generate_series(1, 10500) n RETURNING id) \
+         INSERT INTO secrets (org_id, workspace_id, object_id, secret_kind, current_version, created_by) \
+         SELECT $1, $2, id, 'generic', 1, $4 FROM made",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(w.schema)
+    .bind(w.boss)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    w.enter().await?;
+    let page = w.ok(w.reader, "secrets").await?;
+    assert_eq!(
+        (names(&page), page["next_page_token"].as_str()),
+        (vec![], None)
+    );
+
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let last: Uuid = sqlx::query_scalar("SELECT id FROM objects WHERE name = 'h9999'")
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.rollback().await?;
+    w.grant(w.reader, "READ", "secret", last).await?;
+    assert_eq!(names(&w.ok(w.reader, "secrets").await?), ["h9999"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refusal_in_the_system_catalog_is_recorded_once() -> TestResult {
+    let w = world().await?;
+    let id = w.made("a", "v").await?;
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query(
+        "UPDATE catalogs SET kind = 'system', role = 'system', location_id = NULL WHERE id = $1",
+    )
+    .bind(w.catalog)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let (made, _, body) = w.make(w.boss, "b", "v").await?;
+    let (turned, ..) = w.rotate(w.boss, id, json!({"value": "w"})).await?;
+    assert_eq!((made, turned), (403, 403), "{body}");
+    assert_eq!(
+        w.traces().await?,
+        [
+            "secret.create allowed",
+            "secret.create denied",
+            "secret.rotate denied",
+            "object.created 1"
+        ]
+    );
     Ok(())
 }

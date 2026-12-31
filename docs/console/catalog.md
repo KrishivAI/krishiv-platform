@@ -225,9 +225,9 @@ The **Access** tab lists:
 **Permissions one by one** opens the list of single grants, where you can give or take one verb. Without `MANAGE` you
 can read the tab but change nothing.
 
-Computes, jobs, volumes, connections, external databases and tags have the same tab. Secrets have none in this release,
-because the secrets page is not served yet. The Access tab is not on dashboards, alerts, notebooks, saved queries,
-pipelines, apps and deployments: one of them cannot be shared by itself yet.
+Computes, jobs, volumes, connections, external databases and tags have the same tab. For a secret, open **Access** in its
+**…** menu on the secrets page. The Access tab is not on dashboards, alerts, notebooks, saved queries, pipelines, apps
+and deployments: one of them cannot be shared by itself yet.
 
 > **Draft.** The `platformd` binary does not serve grants on catalogs, schemas, tables and volumes yet, only on the
 > workspace itself.

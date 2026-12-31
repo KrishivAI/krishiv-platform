@@ -947,7 +947,9 @@ impl BrowseRoutes {
                 .record(&self.store, self.clock.now())
                 .await
                 .map_err(|e| HttpError(failure(&e)))?;
-                let hint = if policies.is_empty() {
+                let hint = if message == writes::SYSTEM {
+                    "Use another catalog.".to_owned()
+                } else if policies.is_empty() {
                     format!("Ask its owner for {privilege} on it.")
                 } else {
                     "Ask who manages the tag's policy to except one of your teams.".to_owned()
@@ -1063,7 +1065,13 @@ async fn altered(
 /// The live securable `id` whatever the caller's rights: the answer of a write that just made or moved it, which
 /// the caller may no longer see by the new path (a move out of the schema its right came from).
 async fn live(tx: &mut TenantTx, level: Level, id: Uuid) -> Result<Row, Stop> {
-    let row: Option<Row> = sqlx::query_as(match level {
+    let row = found(tx, level, id).await?;
+    row.ok_or_else(|| internal(Cause::new("a row just written is not live")).into())
+}
+
+/// The live securable `id`, if there is one, whatever the caller's rights.
+async fn found(tx: &mut TenantTx, level: Level, id: Uuid) -> Result<Option<Row>, Stop> {
+    let row = sqlx::query_as(match level {
         Level::Catalog => catalogs!("AND c.id = $1"),
         Level::Schema => schemas!("AND s.id = $1"),
         Level::Object => objects!("AND o.id = $1"),
@@ -1071,7 +1079,7 @@ async fn live(tx: &mut TenantTx, level: Level, id: Uuid) -> Result<Row, Stop> {
     .bind(id)
     .fetch_optional(&mut **tx)
     .await?;
-    row.ok_or_else(|| internal(Cause::new("a row just written is not live")).into())
+    Ok(row)
 }
 
 /// The live securable `id` the caller sees, else `404`.
@@ -1081,15 +1089,7 @@ pub(super) async fn seen(
     level: Level,
     id: Uuid,
 ) -> Result<Row, Stop> {
-    let row: Option<Row> = sqlx::query_as(match level {
-        Level::Catalog => catalogs!("AND c.id = $1"),
-        Level::Schema => schemas!("AND s.id = $1"),
-        Level::Object => objects!("AND o.id = $1"),
-    })
-    .bind(id)
-    .fetch_optional(&mut **tx)
-    .await?;
-    match row {
+    match found(tx, level, id).await? {
         Some(row) if row.may(rights, Need::See)? => Ok(row),
         _ => Err(ApiError::not_found().into()),
     }
