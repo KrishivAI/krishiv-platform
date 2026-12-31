@@ -23,7 +23,7 @@ use krishiv_platform_types::log::Cause;
 use crate::api::{
     CreatePipeline, DeployPipeline, PatchPipeline, Pipeline, PipelineChanges, PipelineEvent,
     PipelineGraph, PipelinePlan, PipelineRun, PipelineTriggers, PipelineVersion, RunPipeline,
-    SetPipelineTriggers, StoppedRuns,
+    SetPipelineTriggers, StoppedRuns, TransferPipeline,
 };
 use crate::checks::{internal, object_body, signed_in, workspace_of};
 use crate::dataset_pages::{DatasetRefreshEntry, DatasetState, DatasetUsage, UsageQuery};
@@ -312,6 +312,24 @@ pub(crate) static RESUME: RouteEntry = RouteEntry::new(
     answers: &[Answer::json(200, "The pipeline.", schema::<Pipeline>)],
 });
 
+pub(crate) static TRANSFER: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/pipelines/{pipeline}:transfer",
+    WORKSPACE_USE,
+    Audit::Action("pipeline.transfer"),
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "transfer_pipeline",
+    summary: "Give a pipeline to another owner. A deployed one starts no run until the new owner resumes it",
+    request: Some(request_schema::<TransferPipeline>),
+    answers: &[Answer::json(
+        200,
+        "The pipeline with its new owner.",
+        schema::<Pipeline>,
+    )],
+});
+
 pub(crate) static TRIGGERS: RouteEntry = RouteEntry::new(
     Method::Get,
     "/api/v1/w/{ws}/pipelines/{pipeline}/triggers",
@@ -520,6 +538,7 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &SET_TRIGGERS,
         &PAUSE,
         &RESUME,
+        &TRANSFER,
         &UPDATES,
         &UPDATE,
         &DATASET_STATE,
@@ -566,7 +585,7 @@ where
         pipelines.clone(),
     );
     let (events, graph) = (pipelines.clone(), pipelines.clone());
-    let (pause, unpause) = (pipelines.clone(), pipelines.clone());
+    let (pause, unpause, transfer) = (pipelines.clone(), pipelines.clone(), pipelines.clone());
     let (triggers, set_triggers) = (pipelines.clone(), pipelines.clone());
     let (validate, deploy, resume, plan) = (
         pipelines.clone(),
@@ -815,6 +834,21 @@ where
                 let ws = workspace_of(&ws).map_err(HttpError)?;
                 unpause
                     .set_paused(by, ws, &pipeline, false, reservation)
+                    .await
+                    .map_err(HttpError)
+            },
+        )?
+        .mount(
+            &TRANSFER,
+            move |caller: Option<Extension<Caller>>,
+                  recorder: Recorder,
+                  Path((ws, pipeline)): Path<(String, String)>,
+                  IdempotentRequest(reservation): IdempotentRequest,
+                  body: Bytes| async move {
+                let by = By::of(caller, recorder).map_err(HttpError)?;
+                let ws = workspace_of(&ws).map_err(HttpError)?;
+                transfer
+                    .transfer(by, ws, &pipeline, &body, reservation)
                     .await
                     .map_err(HttpError)
             },

@@ -36,12 +36,14 @@ mod settle;
 pub mod storage;
 mod supervisor;
 mod sweeper;
+mod transfer;
 mod triggers;
 
 use krishiv_platform_store::owned::OwnedKind;
 
 pub use advance::{
-    COMPUTE_LOST, DRIVER_REPLACED, Progress, RUN_ENDED, RUN_FAILED, RUN_LOST, RUN_STALE,
+    COMPUTE_LOST, DRIVER_REPLACED, OWNER_DIFFERS, Progress, RUN_ENDED, RUN_FAILED, RUN_LOST,
+    RUN_STALE,
 };
 pub use checks::NOT_FOUND;
 pub use dataset_use::Rolled;
@@ -65,7 +67,9 @@ pub const OWNED_KINDS: &[OwnedKind] = &[OwnedKind {
     table: "pipelines",
     kind: "'pipeline'",
     owner: "owner_principal",
-    touch: "version = version + 1, updated_at = now()",
+    // Its runs use the owner's rights, so a deployed one waits until the new owner has started it.
+    touch: "version = version + 1, updated_at = now(), \
+            engine_state = CASE WHEN engine_state IS NOT NULL THEN 'awaiting_owner' END",
     live: "deleted_at IS NULL",
 }];
 

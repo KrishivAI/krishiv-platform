@@ -4297,6 +4297,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/pipelines/{pipeline}:transfer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Give a pipeline to another owner. A deployed one starts no run until the new owner resumes it */
+        post: operations["transfer_pipeline"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/pipelines/{pipeline}:undelete": {
         parameters: {
             query?: never;
@@ -13991,6 +14008,11 @@ export interface components {
         TransferAgent: {
             /** @description The new owner. */
             owner: components["schemas"]["AgentOwner"];
+        };
+        /** @description Gives a pipeline to another owner. */
+        TransferPipeline: {
+            /** @description The id of the new owner, `usr_…` or `sp_…`: an active member of the workspace, or a service principal. */
+            owner: string;
         };
         /**
          * @description What an event trigger's run was started for: the ended runs, or the files. What came while the run had not
@@ -29582,6 +29604,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StoppedRuns"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    transfer_pipeline: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description The id, not a name. */
+                pipeline: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransferPipeline"];
+            };
+        };
+        responses: {
+            /** @description The pipeline with its new owner. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Pipeline"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */

@@ -363,6 +363,7 @@ include-name = [
   "POST /api/v1/w/{ws}/pipelines/{pipeline}:resume-deploy",
   "POST /api/v1/w/{ws}/pipelines/{pipeline}:run",
   "POST /api/v1/w/{ws}/pipelines/{pipeline}:stop",
+  "POST /api/v1/w/{ws}/pipelines/{pipeline}:transfer",
   "POST /api/v1/w/{ws}/pipelines/{pipeline}:undelete",
   "POST /api/v1/w/{ws}/pipelines/{pipeline}:validate",
   "POST /api/v1/w/{ws}/projects/{project}/targets/{target}/deployments",

@@ -67,6 +67,9 @@ pub const RUN_STALE: &str = "KRISHIV_PIPELINE_RUN_STALE";
 /// The class of a continuous run that the engine ended without being asked to.
 pub const RUN_ENDED: &str = "KRISHIV_PIPELINE_RUN_ENDED";
 
+/// The class of a start that the engine would run as another owner than the pipeline's.
+pub const OWNER_DIFFERS: &str = "KRISHIV_PIPELINE_OWNER_DIFFERS";
+
 /// The class of a step by a driver that no longer carries the run on.
 pub const DRIVER_REPLACED: &str = "KRISHIV_PIPELINE_DRIVER_REPLACED";
 
@@ -565,7 +568,7 @@ impl Pipelines {
         if !run.unstarted() {
             return Ok(run.progress());
         }
-        if run.cancel || pipeline.deleted_us.is_some() {
+        if run.cancel || pipeline.deleted_us.is_some() || changed_owner(&pipeline, subject) {
             return over(tx, &run, &run.stopped()).await;
         }
         if asks::unproven(&mut tx, run.pipeline).await? {
@@ -748,7 +751,7 @@ impl Pipelines {
         if !run.unstarted() {
             return Ok(run.progress());
         }
-        if run.cancel || pipeline.deleted_us.is_some() {
+        if run.cancel || pipeline.deleted_us.is_some() || changed_owner(&pipeline, subject) {
             return over(tx, &run, &run.stopped()).await;
         }
         let deploying: bool = sqlx::query_scalar(
@@ -1350,6 +1353,12 @@ async fn waits(mut tx: TenantTx, run: &Run, reason: &'static str) -> Result<Prog
     }
     tx.commit().await.map_err(store_error)?;
     Ok(Progress::Waiting(reason))
+}
+
+/// Whether the pipeline was given to another owner since the run was asked for. A run of the owner before starts nothing
+/// more, and one of the new owner needs their start of the pipeline first.
+fn changed_owner(pipeline: &Row, subject: &Subject) -> bool {
+    pipeline.owner != subject.owner || pipeline.engine_state.as_deref() == Some("awaiting_owner")
 }
 
 /// Ends `run`, and with it each of its datasets that was not over.

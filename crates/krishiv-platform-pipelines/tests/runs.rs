@@ -18,6 +18,8 @@ mod common;
 mod deployed;
 #[path = "runs/supervisor.rs"]
 mod supervisor;
+#[path = "runs/transfer.rs"]
+mod transfer;
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};

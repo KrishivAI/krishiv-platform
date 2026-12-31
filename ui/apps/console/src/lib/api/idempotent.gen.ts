@@ -111,6 +111,7 @@ w/{ws}/pipelines/{pipeline}:resume
 w/{ws}/pipelines/{pipeline}:resume-deploy
 w/{ws}/pipelines/{pipeline}:run
 w/{ws}/pipelines/{pipeline}:stop
+w/{ws}/pipelines/{pipeline}:transfer
 w/{ws}/pipelines/{pipeline}:undelete
 w/{ws}/pipelines/{pipeline}:validate
 w/{ws}/projects/{project}/targets/{target}/deployments

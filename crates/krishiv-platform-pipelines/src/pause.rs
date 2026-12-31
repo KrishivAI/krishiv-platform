@@ -118,7 +118,8 @@ impl Pipelines {
         let next = if paused { "paused" } else { "active" };
         if state != next {
             let mut cancelled = None;
-            if paused {
+            // A run that waits since before a change of owner was asked for in the name of the one before.
+            if paused || state == "awaiting_owner" {
                 let waiting = sqlx::query(
                     "SELECT id, job_run_id FROM updates \
                      WHERE pipeline_id = $1 AND state IN ('queued', 'waiting') FOR UPDATE",

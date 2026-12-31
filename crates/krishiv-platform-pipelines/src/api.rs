@@ -384,6 +384,14 @@ impl From<PipelineTrigger> for CurrentPipelineTrigger {
     }
 }
 
+/// Gives a pipeline to another owner.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TransferPipeline {
+    /// The id of the new owner, `usr_…` or `sp_…`: an active member of the workspace, or a service principal.
+    pub owner: String,
+}
+
 /// Replaces the triggers of a pipeline.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]

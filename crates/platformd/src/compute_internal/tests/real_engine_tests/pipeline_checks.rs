@@ -104,21 +104,27 @@ async fn nothing_is_live(task: &mut Task, storage: &str) -> TestResult {
 /// Makes the tables of [`GOOD`]'s datasets, which ben may write: the engine makes none in a workspace's catalog.
 async fn tables(task: &Task) -> TestResult {
     for (table, column) in [("doubled", "b"), ("total", "s")] {
-        let fields = serde_json::json!([
-            {"id": 1, "name": column, "required": false, "type": "long"}]);
-        task.lab
-            .post(
-                "/namespaces/n/tables",
-                &serde_json::json!({"name": table,
-                    "schema": {"type": "struct", "schema-id": 0, "fields": fields}}),
-            )
-            .await?;
+        table_of(task, table, column).await?;
         for verb in ["READ", "WRITE"] {
             task.lab
                 .grant(task.session.run_as, verb, "table", table)
                 .await?;
         }
     }
+    Ok(())
+}
+
+/// Makes a table of one column that ben holds nothing on.
+async fn table_of(task: &Task, table: &str, column: &str) -> TestResult {
+    let fields = serde_json::json!([
+        {"id": 1, "name": column, "required": false, "type": "long"}]);
+    task.lab
+        .post(
+            "/namespaces/n/tables",
+            &serde_json::json!({"name": table,
+                "schema": {"type": "struct", "schema-id": 0, "fields": fields}}),
+        )
+        .await?;
     Ok(())
 }
 
@@ -170,17 +176,18 @@ async fn a_check_plans_as_its_caller_with_the_state_in_the_managed_folder() -> T
         Some(("PARSE_SYNTAX_ERROR", Some("b.sql"))),
         "{broken:?}"
     );
-    // A table that the caller may not read is not planned over.
-    let hidden = check(
-        &task,
-        &storage,
-        &[(
-            "a.sql",
-            "CREATE MATERIALIZED VIEW a AS SELECT * FROM lab.n.hidden",
-        )],
-    )
-    .await?;
+    // A table that the caller may not read is not planned over, and only for that reason: with READ it is.
+    table_of(&task, "hidden", "b").await?;
+    let over_hidden = &[(
+        "a.sql",
+        "CREATE MATERIALIZED VIEW doubled AS SELECT b FROM lab.n.hidden",
+    )];
+    let hidden = check(&task, &storage, over_hidden).await?;
     assert!(refusal(&hidden).is_some(), "{hidden:?}");
+    task.lab
+        .grant(task.session.run_as, "READ", "table", "hidden")
+        .await?;
+    planned(&task, check(&task, &storage, over_hidden).await?)?;
     Ok(())
 }
 

@@ -4578,6 +4578,12 @@ class TransferAgent(TypedDict):
     owner: Required["AgentOwner"]
 
 
+class TransferPipeline(TypedDict):
+    """Gives a pipeline to another owner."""
+
+    owner: Required[str]
+
+
 class TriggerRef(TypedDict):
     """What an event trigger's run was started for: the ended runs, or the files. What came while the run had not
     started joined it."""
@@ -5836,6 +5842,7 @@ __all__ = [
     "TotpConfirm",
     "TotpEnrolment",
     "TransferAgent",
+    "TransferPipeline",
     "TriggerRef",
     "TrustProvider",
     "TrustRule",
@@ -6307,6 +6314,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "test_network_allowlist": ("POST", "/api/v1/w/{ws}/network/allowlist:test"),
     "test_oidc_provider": ("POST", "/api/v1/org/oidc-providers/{provider}:test"),
     "transfer_agent": ("POST", "/api/v1/org/agents/{agent}:transfer"),
+    "transfer_pipeline": ("POST", "/api/v1/w/{ws}/pipelines/{pipeline}:transfer"),
     "unassign_tag": ("DELETE", "/api/v1/w/{ws}/objects/{type}/{id}/tags/{tag}"),
     "undelete_pipeline": ("POST", "/api/v1/w/{ws}/pipelines/{pipeline}:undelete"),
     "undrop_catalog": ("POST", "/api/v1/w/{ws}/catalogs/{cat}:undrop"),

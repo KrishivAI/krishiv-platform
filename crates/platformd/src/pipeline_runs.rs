@@ -27,7 +27,9 @@ use krishiv_platform_pipelines::seams::{
     Answer, AttemptLease, DatasetRun, EngineRun, Found, Generation, Guard, JobEnd, Place, Queue,
     RunAsk, Runs, SeamFuture, SentAsk, Subject,
 };
-use krishiv_platform_pipelines::{NOT_DEPLOYED, Pipelines, Progress, RUN_FAILED, RUN_UNAVAILABLE};
+use krishiv_platform_pipelines::{
+    NOT_DEPLOYED, OWNER_DIFFERS, Pipelines, Progress, RUN_FAILED, RUN_UNAVAILABLE,
+};
 use krishiv_platform_store::{Store, TenantTx};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ErrorCode};
@@ -442,6 +444,7 @@ impl EngineRuns {
             .await
             .map_err(call_error)?
             .ok_or_else(not_deployed)?;
+        same_owner(&live.owner, subject.owner)?;
         if live.awaiting_owner {
             return Err(ApiError::new(
                 ErrorCode::Conflict,
@@ -704,6 +707,20 @@ pub(crate) fn unavailable() -> ApiError {
     .with_hint("Use a compute with engine 0.4.0 or later.")
 }
 
+/// The engine runs a pipeline as the owner that it knows, by the id the platform calls it with. A run is refused while
+/// that is not the pipeline's own: it would use the rights of somebody who gave the pipeline away.
+fn same_owner(engine: &str, owner: Uuid) -> Result<(), ApiError> {
+    if engine == owner.to_string() {
+        return Ok(());
+    }
+    Err(ApiError::new(
+        ErrorCode::Conflict,
+        "The engine does not have this pipeline's owner, so its runs would use the rights of another.",
+    )
+    .with_class(OWNER_DIFFERS, None)
+    .with_hint("Give the pipeline back to its former owner to run it."))
+}
+
 /// The engine does not know the pipeline.
 fn not_deployed() -> ApiError {
     ApiError::new(ErrorCode::Conflict, "This pipeline is not deployed.")
@@ -725,6 +742,15 @@ mod tests {
             member: "daily".to_owned(),
             status: status.to_owned(),
             ..PipelineMemberRun::default()
+        }
+    }
+
+    #[test]
+    fn a_run_is_refused_while_the_engine_has_another_owner_or_none() {
+        let owner = Uuid::new_v4();
+        assert!(same_owner(&owner.to_string(), owner).is_ok());
+        for engine in [Uuid::new_v4().to_string(), String::new()] {
+            assert!(same_owner(&engine, owner).is_err(), "{engine:?}");
         }
     }
 

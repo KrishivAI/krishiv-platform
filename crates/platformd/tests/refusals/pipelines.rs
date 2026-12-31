@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 //! Pipelines.
 
-use krishiv_platform_types::{PipelineId, PipelineUpdateId, PlatformId as _};
+use krishiv_platform_types::{PersonId, PipelineId, PipelineUpdateId, PlatformId as _};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -16,6 +16,7 @@ pub(crate) const AREA: Area = Area {
         "create_pipeline" => Some(json!({"name": "walked"})),
         "deploy_pipeline" | "run_pipeline" => Some(json!({})),
         "set_pipeline_triggers" => Some(json!({"triggers": []})),
+        "transfer_pipeline" => Some(json!({"owner": PersonId::from_uuid(Uuid::nil()).to_string()})),
         "update_pipeline" => Some(json!({"description": "new"})),
         _ => None,
     },
@@ -49,6 +50,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("run_pipeline", [404, 404, 404, 404]),
     ("set_pipeline_triggers", [404, 404, 404, 404]),
     ("stop_pipeline", [404, 404, 404, 404]),
+    ("transfer_pipeline", [404, 404, 404, 404]),
     ("undelete_pipeline", [404, 404, 404, 404]),
     ("update_pipeline", [404, 404, 404, 404]),
     ("validate_pipeline", [404, 404, 404, 404]),
