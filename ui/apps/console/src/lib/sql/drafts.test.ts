@@ -5,6 +5,7 @@ import { personIs } from "#lib/person.ts";
 import {
   addToDraft,
   drafts,
+  draftTurn,
   draftValues,
   givenValues,
   onDraftAdded,
@@ -12,6 +13,7 @@ import {
   starterOf,
   startText,
 } from "./drafts.ts";
+import { QueryValues } from "./query-values.svelte.ts";
 
 it("a text given to the new query never replaces what the person typed", () => {
   addToDraft("acme", "SELECT 1\n");
@@ -84,4 +86,24 @@ it("keeps what was typed for the same person, and drops it when another one is k
   type();
   personIs(null);
   expect(held()).toEqual([undefined, undefined, undefined]);
+});
+
+it("counts the same text with other values as another query", () => {
+  const least = (value: string) => new QueryValues([{ name: "least", type: "long", default: value }]);
+  const text = "SELECT :least";
+  expect(startDraft("eta", text, "starter", least("1"))).toBe(true);
+  draftValues["eta"] = least("1");
+  const turn = draftTurn("eta");
+  expect(startDraft("eta", text, "starter", least("1"))).toBe(false);
+  expect(draftTurn("eta")).toBe(turn);
+  draftValues["eta"] = least("1");
+  expect(startDraft("eta", text, "starter", least("2"))).toBe(true);
+  expect(draftTurn("eta")).not.toBe(turn);
+});
+
+it("gives the new query of another person another number", () => {
+  personIs({ id: "asha" });
+  const turn = draftTurn("theta");
+  personIs({ id: "ben" });
+  expect(draftTurn("theta")).not.toBe(turn);
 });

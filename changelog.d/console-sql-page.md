@@ -30,3 +30,6 @@
   the text a dashboard uses at once. "Copy to edit" adds a query whose text is only a part of yours, and does not take
   over the schedule of the query before. A query that you may only read offers the line of a division by zero, not a
   correction. A statement without rows says its cost again.
+- Fixed: when another person signs in in another tab, or after the console could not learn who is signed in, the open
+  page starts afresh with nothing of the last one. A late answer of a save does not put an older text back, and a job
+  made for the new query stays with that query when another one takes its place.

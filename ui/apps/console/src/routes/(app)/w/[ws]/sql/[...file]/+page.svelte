@@ -38,7 +38,7 @@
 
 <script lang="ts">
   import "#lib/sql/sql.css";
-  import { tick, untrack } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import { beforeNavigate, goto } from "$app/navigation";
   import { resolve } from "$app/paths";
@@ -84,7 +84,16 @@
     runText,
     type ResultView,
   } from "#lib/sql/model.ts";
-  import { drafts, draftValues, givenValues, onDraftAdded, startDraft, starterOf, startText } from "#lib/sql/drafts.ts";
+  import {
+    drafts,
+    draftTurn,
+    draftValues,
+    givenValues,
+    onDraftAdded,
+    startDraft,
+    starterOf,
+    startText,
+  } from "#lib/sql/drafts.ts";
   import { readFile, writeFile } from "#lib/sql/files.ts";
   import { cancelStatement, resultQuery, runStatement, statementQuery } from "#lib/sql/queries.ts";
   import { Autosave, encodePath, pathProblem, tabName, type SaveIo, type SaveState } from "#lib/sql/saved.ts";
@@ -204,8 +213,13 @@
   // After a session ended here, what is held shows only once the console knows that the same person came back.
   const me = createQuery(() => meQuery());
   const waits = $derived(me.isPending && heldForSomeone());
+  // Nor is anything typed for a person the console could not learn: the next one known may be another.
+  const unknown = $derived(me.isError && !me.data);
+  // Another person signed in elsewhere while the page is open: nothing typed is written for them (`+layout.svelte`
+  // then starts the page afresh).
+  onDestroy(onOtherPerson(() => save?.dispose()));
   // The editor holds no file text Run may send: opening, missing or failed to open.
-  const fileBlocked = $derived(waits || opening || missing || openError !== undefined);
+  const fileBlocked = $derived(waits || unknown || opening || missing || openError !== undefined);
 
   // The file tabs: paths of My files in order, `DRAFT` for the new query. A workspace's first address
   // without a file opens the tab that showed last time, unless it names a table to start from (`?from=`).
@@ -229,6 +243,8 @@
     sql: string;
     from: string;
     autosave: Autosave | undefined;
+    /** Which new query it is of, when it is of one. */
+    turn: number;
     /** What a saved query declares with the text, and what a job binds. */
     like?: { parameters: ReturnType<QueryValues["declared"]> };
     parameters?: { name: string; value: string }[];
@@ -246,6 +262,7 @@
       sql,
       from: file,
       autosave: save,
+      turn: draftTurn(ws),
       ...(what === "schedule" ? values?.forJob(sql) : values && { like: { parameters: values.declared(sql) } }),
     };
     asks.push(asking);
@@ -295,6 +312,8 @@
   }
   function scheduled(asked: Asked, job: { id: string; expression: string }): void {
     answered(asked);
+    // Another query took the place of the new one meanwhile: the job does not run that.
+    if (asked.from === DRAFT && asked.turn !== draftTurn(asked.ws)) return;
     changeJobs(asked.ws, (held) => withJob(held, asked.from, { job: job.id, expression: job.expression }));
   }
 
@@ -515,7 +534,11 @@
     const found = await client.fetchQuery({ ...savedQueryQuery(w, name), staleTime: 0 });
     target.io = savedQueryIo(w, found, (written, isNew) => {
       // The dashboard's editor reads the same entry; one that is not held is read when it is asked for.
-      client.setQueryData(savedQueryQuery(w, written.name).queryKey, (held) => held && written);
+      // A write of a page left long ago may answer after a newer one.
+      client.setQueryData<typeof written>(
+        savedQueryQuery(w, written.name).queryKey,
+        (held) => held && (held.version > written.version ? held : written),
+      );
       if (isNew) void client.invalidateQueries({ queryKey: ["w", w, "saved-query"] });
     });
     titles[path] = titleOf(found);
@@ -547,7 +570,7 @@
   async function copyToEdit(): Promise<void> {
     const [w, own] = [ws, values];
     // The job of the text that was there does not run this one.
-    if (startDraft(w, editor?.read().doc ?? "", starter())) setJobs(withoutJob(jobs, DRAFT));
+    if (startDraft(w, editor?.read().doc ?? "", starter(), own)) setJobs(withoutJob(jobs, DRAFT));
     if (own) draftValues[w] = own.with(draftValues[w]);
     await go(w, DRAFT);
     editor?.focus();
@@ -555,8 +578,8 @@
 
   $effect(() => {
     const key = `${ws}\n${file}`;
-    if (!editor || waits || key === openedKey) return;
-    if (me.isError && !me.data) personIs(null);
+    if (unknown) untrack(() => personIs(null));
+    if (!editor || waits || unknown || key === openedKey) return;
     openedKey = key;
     const [w, f] = [ws, file];
     untrack(() => void open(w, f));
@@ -1247,7 +1270,7 @@
         <SqlEditor
           bind:this={editor}
           grow
-          initial={waits ? "" : (drafts[ws] ?? starter())}
+          initial={waits || unknown ? "" : (drafts[ws] ?? starter())}
           label={m.editorLabel()}
           {readOnly}
           onRun={() => void run()}
@@ -1261,7 +1284,9 @@
           </div>
         {/if}
         <div class="sqlx-res">
-          {#if missing}
+          {#if unknown}
+            <ErrorState read error={me.error} onRetry={() => void me.refetch()} />
+          {:else if missing}
             {#snippet toNew()}
               <a class="k-btn k-btn--primary" href={resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: "" })}>
                 {m.newQuery()}
