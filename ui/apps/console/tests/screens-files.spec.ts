@@ -8,7 +8,7 @@ pagePictures([
   {
     name: "files",
     path: "/w/acme/files/main/raw/landing",
-    ready: "Files",
+    ready: "Data",
     at: NOW,
     part: ".fp-files input[type=file]",
     overrides: FILES_PAGE,
@@ -20,5 +20,5 @@ pagePictures([
     at: NOW,
     overrides: SHARED_PAGE,
   },
-  { name: "files-empty", path: "/w/acme/files", ready: "Files", at: NOW, part: ".k-empty", overrides: NO_VOLUMES },
+  { name: "files-empty", path: "/w/acme/files", ready: "Data", at: NOW, part: ".k-empty", overrides: NO_VOLUMES },
 ]);
