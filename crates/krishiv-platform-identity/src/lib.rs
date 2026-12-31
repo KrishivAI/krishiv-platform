@@ -49,6 +49,7 @@ pub mod person;
 pub mod picker;
 mod principal_state;
 pub mod profile;
+pub mod provider_sign_in;
 pub mod recovery_routes;
 pub mod routes;
 pub mod sandbox_key;
