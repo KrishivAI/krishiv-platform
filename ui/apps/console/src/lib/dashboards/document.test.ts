@@ -24,7 +24,7 @@ describe("computeOf", () => {
 describe("computeKey", () => {
   it("is one for the names the server takes for one compute", () => {
     expect(computeKey("ETL")).toBe(computeKey("etl"));
-    expect(computeKey("CAFE\u0301")).toBe(computeKey("caf\u00e9"));
+    expect(computeKey("E\u0301TL")).toBe(computeKey("\u00e9tl"));
     expect(computeKey("etl-m")).not.toBe(computeKey("etl_m"));
   });
 });
