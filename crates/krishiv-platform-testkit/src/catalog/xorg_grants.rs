@@ -253,6 +253,11 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
     },
     XorgGrant {
         table: "compute_members",
+        privilege: "UPDATE (declared_catalogs)",
+        why: "the reconcile loop's record of the catalogs a member was started with (computes.md section 6.1)",
+    },
+    XorgGrant {
+        table: "compute_members",
         privilege: "UPDATE (engine_version)",
         why: "the reconcile loop's member transitions and observations (computes.md sections 3, 6.1)",
     },

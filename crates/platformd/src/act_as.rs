@@ -641,15 +641,24 @@ mod tests {
             tx.commit().await?;
             Ok(())
         };
+        let key = krishiv_platform_computes::claims::ComputeKey {
+            org_id: w.org,
+            workspace_id: w.ws,
+            compute_id: w.compute,
+        };
+        let open = async || crate::compute_specs::has_open_work(&w.db.store, &key, w.member).await;
+        assert!(!open().await?, "no session is stored");
         assert_eq!(scope(w.member, w.asha).await, None, "no session is stored");
         set("UPDATE task_attempts SET engine_session_id = gen_random_uuid(), engine_server_session_id = 's', \
              engine_member_id = $1")
         .await?;
         assert_eq!(scope(w.member, w.asha).await, Some(CapScope::Write));
+        assert!(open().await?, "a running attempt");
         assert_eq!(scope(other, w.asha).await, None, "another member");
         assert_eq!(scope(w.member, other).await, None, "another principal");
         set("UPDATE task_attempts SET session_closed_at = now() WHERE engine_member_id = $1")
             .await?;
+        assert!(!open().await?, "the session is closed");
         assert_eq!(scope(w.member, w.asha).await, None, "the session is closed");
         set(
             "UPDATE task_attempts SET session_closed_at = NULL, state = 'failed', ended_at = now() \
@@ -741,6 +750,13 @@ mod tests {
             tx.commit().await?;
             Ok(())
         };
+        let key = krishiv_platform_computes::claims::ComputeKey {
+            org_id: w.org,
+            workspace_id: w.ws,
+            compute_id: w.compute,
+        };
+        let open = async || crate::compute_specs::has_open_work(&w.db.store, &key, w.member).await;
+        assert!(open().await?, "a run of a pipeline");
         // The start has not answered: the run names no member yet.
         assert_eq!(scope(w.member, w.asha).await, Some(CapScope::Write));
         assert_eq!(scope(w.member, other).await, None, "another principal");
@@ -755,6 +771,7 @@ mod tests {
         set("UPDATE updates SET state = 'completed', ended_at = now() \
              WHERE compute_id = (SELECT compute_id FROM compute_members WHERE id = $1)")
         .await?;
+        assert!(!open().await?, "the run is over");
         assert_eq!(scope(w.member, w.asha).await, None, "the run is over");
         Ok(())
     }
@@ -805,6 +822,80 @@ mod tests {
         assert_eq!(scope(w.member, w.asha).await, Some(CapScope::Read));
         set("DELETE FROM pipeline_checks WHERE member_id = $1").await?;
         assert_eq!(scope(w.member, w.asha).await, None, "the check is over");
+        Ok(())
+    }
+
+    /// The rows that keep a member from being replaced for a new catalog
+    /// ([`has_open_work`](crate::compute_specs::has_open_work)), each opened and ended in turn.
+    #[tokio::test]
+    async fn open_work_is_seen_on_its_member_until_it_ends()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let member = Uuid::new_v4();
+        let w = world(&[("running", member)]).await?;
+        member_row(&w, member, "statement").await?;
+        let key = krishiv_platform_computes::claims::ComputeKey {
+            org_id: w.org,
+            workspace_id: w.ws,
+            compute_id: w.compute,
+        };
+        let open = async |member: Uuid| {
+            crate::compute_specs::has_open_work(&w.db.store, &key, member).await
+        };
+        let set = async |change: &'static str| -> Result<(), Box<dyn std::error::Error>> {
+            let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+            let done = sqlx::query(change)
+                .bind(member)
+                .bind(w.org)
+                .bind(w.ws)
+                .bind(w.asha)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| format!("{change}: {e}"))?;
+            assert_eq!(done.rows_affected(), 1, "{change}");
+            tx.commit().await?;
+            Ok(())
+        };
+        assert!(open(member).await?, "a running statement");
+        assert!(!open(Uuid::new_v4()).await?, "another member");
+        for (begin, end) in [
+            // The statement ends with pages left to read, then nobody reads them.
+            (
+                "UPDATE console_statements SET state = 'succeeded', finished_at = now(), page_cursor = 'p', \
+                 updated_at = now() WHERE member_id = $1 AND org_id = $2 AND workspace_id = $3 \
+                 AND owner_principal = $4",
+                "UPDATE console_statements SET updated_at = now() - interval '6 minutes' WHERE member_id = $1 \
+                 AND org_id = $2 AND workspace_id = $3 AND owner_principal = $4",
+            ),
+            (
+                "INSERT INTO pipeline_checks (org_id, workspace_id, id, member_id, principal, expires_at) \
+                 VALUES ($2, $3, gen_random_uuid(), $1, $4, now() + interval '2 minutes')",
+                "UPDATE pipeline_checks SET expires_at = now() WHERE member_id = $1 AND org_id = $2 \
+                 AND workspace_id = $3 AND principal = $4",
+            ),
+            (
+                "INSERT INTO session_grants (org_id, workspace_id, member_id, session_id, id_sha256, principal_id) \
+                 VALUES ($2, $3, $1, gen_random_uuid()::text, sha256('g'::bytea), $4)",
+                "UPDATE session_grants SET renewed_at = now() - interval '11 minutes' WHERE member_id = $1 \
+                 AND org_id = $2 AND workspace_id = $3 AND principal_id = $4",
+            ),
+        ] {
+            set(begin).await?;
+            assert!(open(member).await?, "{begin}");
+            set(end).await?;
+            assert!(!open(member).await?, "{end}");
+        }
+        // A query of the console's own session is over with its statement; a direct client's session is not.
+        set("INSERT INTO query_history (org_id, workspace_id, compute_id, session_id, query_id, ended_at, member_id, \
+             principal_id, state, ended_by, seq) \
+             SELECT $2, $3, compute_id::text, session_id::text, 'q1', now(), $1::text, $4::text, 'finished', \
+             'engine', 1 FROM console_statements WHERE member_id = $1")
+        .await?;
+        assert!(!open(member).await?, "the console's own query");
+        set("INSERT INTO query_history (org_id, workspace_id, compute_id, session_id, query_id, ended_at, member_id, \
+             principal_id, state, ended_by, seq) \
+             VALUES ($2, $3, 'c', gen_random_uuid()::text, 'q2', now(), $1::text, $4::text, 'finished', 'engine', 1)")
+        .await?;
+        assert!(open(member).await?, "a direct client's session");
         Ok(())
     }
 

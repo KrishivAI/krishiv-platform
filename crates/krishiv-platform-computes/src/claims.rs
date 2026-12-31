@@ -113,7 +113,7 @@ pub enum StartCause {
     Resize,
     /// The new member of an upgrade.
     Upgrade,
-    /// A replacement the platform made (a lost log writer).
+    /// A replacement the platform made: a member that lacks a catalog made since its start.
     PlatformReplace,
     /// A scheduled start.
     Scheduled,
@@ -1522,6 +1522,77 @@ impl Fenced {
         .bind(k.workspace_id)
         .bind(member_id)
         .bind(version)
+        .execute(&mut *self.tx)
+        .await?;
+        Ok(done.rows_affected() == 1)
+    }
+
+    /// Records the engine names of the catalogs the member's settings declare: written with its object's reference and
+    /// kept for its life. Only this column, as in [`Fenced::groups_applied`].
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn declares(
+        &mut self,
+        member_id: Uuid,
+        catalogs: &[String],
+    ) -> Result<(), StoreError> {
+        let k = self.claim.key;
+        sqlx::query(
+            "UPDATE compute_members SET declared_catalogs = $4 \
+             WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        )
+        .bind(k.org_id)
+        .bind(k.workspace_id)
+        .bind(member_id)
+        .bind(catalogs)
+        .execute(&mut *self.tx)
+        .await?;
+        Ok(())
+    }
+
+    /// The catalogs the member was started with ([`Fenced::declares`]); `None` when they are not known or the row is
+    /// not there.
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn declared_catalogs(
+        &mut self,
+        member_id: Uuid,
+    ) -> Result<Option<Vec<String>>, StoreError> {
+        let k = self.claim.key;
+        let row: Option<Option<Vec<String>>> = sqlx::query_scalar(
+            "SELECT declared_catalogs FROM compute_members \
+             WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        )
+        .bind(k.org_id)
+        .bind(k.workspace_id)
+        .bind(member_id)
+        .fetch_optional(&mut *self.tx)
+        .await?;
+        Ok(row.flatten())
+    }
+
+    /// Asks the replacement of the compute's member (the cause `platform_replace`), when no start is asked or queued,
+    /// no person's operation is in flight, and the compute still should run at `generation`, the snapshot's. `false`
+    /// when one of these no longer holds: nothing is written.
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn ask_replace(&mut self, generation: i64) -> Result<bool, StoreError> {
+        let k = self.claim.key;
+        let done = sqlx::query(
+            "UPDATE compute_claims SET start_cause = $5 \
+             WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 \
+               AND start_cause IS NULL AND start_turn IS NULL AND operation_id IS NULL \
+               AND EXISTS (SELECT 1 FROM computes c WHERE c.org_id = $1 AND c.workspace_id = $2 AND c.id = $3 \
+                           AND c.generation = $4 AND c.desired_state = 'running' AND c.deleted_at IS NULL)",
+        )
+        .bind(k.org_id)
+        .bind(k.workspace_id)
+        .bind(k.compute_id)
+        .bind(generation)
+        .bind(StartCause::PlatformReplace.as_str())
         .execute(&mut *self.tx)
         .await?;
         Ok(done.rows_affected() == 1)

@@ -166,6 +166,12 @@ pub enum Action {
     /// `Observe` of every `running` member with an object, after [`Action::RenewTrust`]. The pass compares the
     /// document's version with [`MemberRow::groups_version`] first, so a member that holds it costs no call.
     ApplyGroups(Uuid),
+    /// Ask a successor for the member when it lacks a catalog of its workspace and runs nothing: beside the `Observe`
+    /// of the compute's one live member while it is `running` with an object and takes new sessions, and while no start,
+    /// operation or replace is under way. The pass compares the names with those the member was started with, so a member
+    /// that has them all costs two reads and no call. The next pass finds the cause `platform_replace` and treats it as a
+    /// `:restart`.
+    TakeCatalogs(Uuid),
     /// The member did not become ready within the start timeout: `StartTimedOut`, and its object is stopped.
     TimeOut(Uuid),
     /// Stop a member. `drain` for a running one (`draining`, then the backend's graceful stop with the grace period,
@@ -251,9 +257,12 @@ pub fn plan(s: &Snapshot, now: Timestamp, policy: &Policy) -> Plan {
     let mut next_due = after(now, TIMER);
     let in_motion = after(now, IN_MOTION);
     let run = !s.compute.deleted && s.compute.desired == DesiredState::Running;
-    // : a member of another size than the compute's is the old member of a resize. While a `:restart` is
-    // asked every live member is an old one (its new member takes the cause when it is inserted).
-    let restarting = s.asked == Some(StartCause::Restart);
+    // : a member of another size than the compute's is the old member of a resize. While a `:restart` (or the
+    // platform's own replacement) is asked every live member is an old one (its new member takes the cause when it is inserted).
+    let restarting = matches!(
+        s.asked,
+        Some(StartCause::Restart | StartCause::PlatformReplace)
+    );
     // Router on: a serving member of another size or engine is replaced beside, so it is not "resized out" (it serves
     // until the switch, and drains after it).
     let replace = upgrade::verdict(s, policy.router_on, run && !restarting);
@@ -360,6 +369,13 @@ pub fn plan(s: &Snapshot, now: Timestamp, policy: &Policy) -> Plan {
             actions.push(Action::RenewTrust(m.id));
             if m.state == MemberState::Running {
                 actions.push(Action::ApplyGroups(m.id));
+                let settled = s.asked.is_none()
+                    && s.operation.is_none()
+                    && s.start_turn.is_none()
+                    && !replacing;
+                if run && settled && live.len() == 1 && takes_new(m) {
+                    actions.push(Action::TakeCatalogs(m.id));
+                }
             }
         }
     }
@@ -408,7 +424,7 @@ pub fn plan(s: &Snapshot, now: Timestamp, policy: &Policy) -> Plan {
         }
         (Step::Abandon { member }, _) => {
             actions.retain(|a| {
-                !matches!(a, Action::Launch(id) | Action::Observe(id) | Action::RenewToken(id) | Action::RenewTrust(id) | Action::ApplyGroups(id) | Action::TimeOut(id) if *id == member)
+                !matches!(a, Action::Launch(id) | Action::Observe(id) | Action::RenewToken(id) | Action::RenewTrust(id) | Action::ApplyGroups(id) | Action::TakeCatalogs(id) | Action::TimeOut(id) if *id == member)
             });
             actions.push(Action::Stop {
                 member,
@@ -632,6 +648,8 @@ mod tests {
     use crate::member::StateReason;
     use crate::settings::Profile;
 
+    mod catalogs;
+
     fn at(s: i64) -> Timestamp {
         Timestamp::from_second(1_800_000_000 + s).unwrap_or(Timestamp::UNIX_EPOCH)
     }
@@ -737,6 +755,7 @@ mod tests {
             Action::RenewToken(id),
             Action::RenewTrust(id),
             Action::ApplyGroups(id),
+            Action::TakeCatalogs(id),
         ];
         // No mint time yet: the first pass after the start.
         assert_eq!(planned(&m, 1), both);
@@ -746,7 +765,8 @@ mod tests {
             [
                 Action::Observe(id),
                 Action::RenewTrust(id),
-                Action::ApplyGroups(id)
+                Action::ApplyGroups(id),
+                Action::TakeCatalogs(id)
             ]
         );
         assert_eq!(planned(&m, 301), both);
