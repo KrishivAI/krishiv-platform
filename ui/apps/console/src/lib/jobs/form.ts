@@ -43,10 +43,19 @@ export type TaskValues = {
   retries: string;
   backoff: string;
   timeoutMin: string;
-  /** What the saved task says that the form does not show: sent back as it came. */
+  /** What the saved task says that the form does not show: sent back as it came. Its `key` tells which one it was. */
   saved?: Pick<
     TaskDefinition,
-    "run_if" | "parameters" | "items" | "concurrency" | "task" | "capture_result" | "ingest" | "image" | "command"
+    | "key"
+    | "run_if"
+    | "parameters"
+    | "items"
+    | "concurrency"
+    | "task"
+    | "capture_result"
+    | "ingest"
+    | "image"
+    | "command"
   >;
 };
 export type TriggerValues = {

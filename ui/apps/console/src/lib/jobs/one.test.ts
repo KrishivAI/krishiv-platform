@@ -177,3 +177,37 @@ it("a job that is gone leaves every list read before, its runs too, and these ar
     expect(client.getQueryData<{ fires: object[] }>(jobKeys.jobFires(WS))?.fires).toHaveLength(rest);
   }
 });
+
+it("a list's answer from before a job was gone does not bring it back, its first one neither", async () => {
+  const sent = reads();
+  const client = new QueryClient();
+  const lists: { q: string; answer: (items: object[]) => void }[] = [];
+  const watch = (q: string) =>
+    new QueryObserver(client, {
+      queryKey: [...jobKeys.jobs(WS), { q }],
+      queryFn: () => new Promise<object[]>((answer) => lists.push({ q, answer })),
+      staleTime: Infinity,
+    }).subscribe(() => undefined);
+  const list = (q: string) => client.getQueryData([...jobKeys.jobs(WS), { q }]);
+  const stop = [watch("first"), watch("again"), watch("left")];
+  await vi.waitFor(() => expect(lists).toHaveLength(3));
+  lists[1]?.answer([job("job_1", "a"), job("job_2", "b")]);
+  await vi.waitFor(() => expect(list("again")).toHaveLength(2));
+  void client.invalidateQueries({ queryKey: [...jobKeys.jobs(WS), { q: "again" }] });
+  await vi.waitFor(() => expect(lists).toHaveLength(4));
+  // Its page is left while it is read.
+  stop[2]?.();
+  const read = client.fetchQuery(jobQuery(WS, "job_1")).catch(() => undefined);
+  await vi.waitFor(() => expect(sent).toHaveLength(1));
+  sent[0]?.answer(refused(404));
+  await read;
+  await vi.waitFor(() => expect(lists.map((l) => l.q)).toEqual(["first", "again", "left", "again", "first", "again"]));
+  for (const l of lists.slice(0, 4)) l.answer([job("job_1", "a"), job("job_2", "b")]);
+  await settled();
+  expect(list("first")).toBeUndefined();
+  expect(list("again")).toEqual([job("job_2", "b")]);
+  expect(list("left")).toBeUndefined();
+  for (const l of lists.slice(4)) l.answer([job("job_2", "b")]);
+  await vi.waitFor(() => expect(list("first")).toEqual([job("job_2", "b")]));
+  for (const s of stop) s();
+});

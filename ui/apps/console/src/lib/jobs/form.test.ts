@@ -15,7 +15,7 @@ import {
   settleKeys,
   type JobFormValues,
 } from "./form";
-import { jobForm, patchOf } from "./saved.ts";
+import { jobForm, patchOf, rebase } from "./saved.ts";
 import type { Job } from "./model";
 
 const JOB: Job = {
@@ -424,5 +424,59 @@ describe("a saved for_each task", () => {
     expect(definitionOf(v).tasks[1]).toMatchObject(each);
     expect(definitionOf(v).tasks[1]).not.toHaveProperty("statements");
     expect(check(v)).toEqual({});
+  });
+});
+
+describe("rebase: a save after someone else's", () => {
+  const theirs = (change: (d: typeof JOB.definition) => void, name = JOB.name) => {
+    const fresh = { ...structuredClone(JOB), name, version: JOB.version + 1 };
+    change(fresh.definition);
+    return fresh;
+  };
+  it("sends a new name alone, and none of the older definition", () => {
+    const fresh = theirs((d) => {
+      Object.assign(d, { pause_after_failures: 5, timeout_seconds: 900 });
+      d.tasks[1]!.run_if = "any_failed";
+    });
+    const v = { ...jobForm(JOB), name: "renamed" };
+    expect(patchOf(rebase(v, JOB, fresh), fresh)).toEqual({ name: "renamed" });
+  });
+  it("keeps their name when only a step was changed here", () => {
+    const fresh = theirs(() => undefined, "theirs");
+    const v = jobForm(JOB);
+    v.tasks[0]!.retries = "7";
+    const patch = patchOf(rebase(v, JOB, fresh), fresh);
+    expect(patch.name).toBeUndefined();
+    expect(patch.definition?.tasks[0]?.retries).toBe(7);
+  });
+  it("puts a change to a step on the step as they saved it, also when it has another key here", () => {
+    const fresh = theirs((d) => {
+      Object.assign(d, { pause_after_failures: 5 });
+      Object.assign(d.tasks[0]!, { retries: 4, capture_result: true });
+      d.tasks[1]!.run_if = "any_failed";
+    });
+    const v = jobForm(JOB);
+    v.tasks[0]!.key = "renamed";
+    settleKeys(v);
+    v.tasks[0]!.statements = ["SELECT 2"];
+    const now = patchOf(rebase(v, JOB, fresh), fresh).definition;
+    expect(now).toMatchObject({ pause_after_failures: 5 });
+    expect(now?.tasks[0]).toMatchObject({
+      key: "renamed",
+      statements: ["SELECT 2"],
+      retries: 4,
+      capture_result: true,
+    });
+    expect(now?.tasks[1]).toMatchObject({ after: ["renamed"], run_if: "any_failed" });
+  });
+  it("keeps a step that is new here, and one they removed or made another kind while it was changed here", () => {
+    const fresh = theirs((d) => {
+      d.tasks = [{ key: "extract", kind: "python", file: "x.py" }];
+    });
+    const v = jobForm(JOB);
+    v.tasks[0]!.statements = ["SELECT 2"];
+    v.tasks.push(emptyTask("more"));
+    const out = rebase(v, JOB, fresh);
+    expect(out.tasks).toEqual(v.tasks);
   });
 });
