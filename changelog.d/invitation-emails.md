@@ -7,5 +7,7 @@
   deactivated before.
 - Changed: adding a person, a new invitation and a sign-in reset check again, in the same transaction as the change, that
   the caller is still an administrator and signed in.
+- Fixed: a new invitation or a sign-in reset that is retried with the same `Idempotency-Key` is not done twice. The retry
+  is `409` with the class `KRISHIV_ANSWER_SHOWN_ONCE`, and the first link stays valid.
 - Added: `[mail] daily_limit` in `platformd.toml` limits the emails of one organization a day (50 unless set).
 - Upgrade: a mail server at a private address needs its host name in `KRISHIV_EGRESS_PRIVATE_HOSTS`.

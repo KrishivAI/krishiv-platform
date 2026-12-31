@@ -17,6 +17,9 @@
 //! (housekeeping deletes it later). One statement inserts the key or locks the row that holds it, so a second
 //! request never finds the row gone between two statements.
 //!
+//! **An answer with a secret that is shown once** is never stored: its change stores [`StoredAnswer::shown_once`], and
+//! the same key again is `409` [`ANSWER_SHOWN_ONCE`] with `Idempotency-Replayed: true`. Nothing is done a second time.
+//!
 //! A `POST` without a [`Caller`] (sign-in) or without the header is not touched. **A request that ends before
 //! its answer** (the frame's deadline, or the client gone, both of which drop the handler) frees its key too: a
 //! guard spawns the release when the middleware is dropped. A release is always safe: it deletes only a row still
@@ -52,6 +55,9 @@ pub const MAX_KEY_LEN: usize = 255;
 pub const LEASE: Duration = Duration::from_secs(60);
 /// How often the middleware renews a running request's lease.
 pub const RENEW_EVERY: Duration = Duration::from_secs(20);
+
+/// The class of the `409` that a retry gets when the first answer held a secret shown once.
+pub const ANSWER_SHOWN_ONCE: &str = "KRISHIV_ANSWER_SHOWN_ONCE";
 
 /// A key reserved for one request: what [`commit`] needs to store the answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,6 +120,36 @@ impl StoredAnswer {
             location: None,
             etag: None,
         }
+    }
+
+    /// What a change stores in place of an answer that holds a secret shown once: a retry is refused with
+    /// [`ANSWER_SHOWN_ONCE`], and the secret is not kept in clear text.
+    #[must_use]
+    pub fn shown_once() -> Self {
+        Self::without_body(StatusCode::CONFLICT)
+    }
+
+    /// The answer to a retry. No change answers `409` without a body, so that is [`StoredAnswer::shown_once`].
+    fn replayed(self) -> Response {
+        let mut response = if self.status == StatusCode::CONFLICT && self.body.is_none() {
+            HttpError(
+                ApiError::new(
+                    ErrorCode::Conflict,
+                    "This was done already. Its answer held a link or code that is shown once.",
+                )
+                .with_class(ANSWER_SHOWN_ONCE, None)
+                .with_hint(
+                    "If the answer was lost, send the request with another Idempotency-Key.",
+                ),
+            )
+            .into_response()
+        } else {
+            self.into_response()
+        };
+        response
+            .headers_mut()
+            .insert(IDEMPOTENCY_REPLAYED, HeaderValue::from_static("true"));
+        response
     }
 
     /// Sets `Location`.
@@ -510,11 +546,7 @@ pub async fn idempotency(
     let reservation = match keys.reserve(caller, &key, &hashed).await {
         Ok(Reserved::Fresh(reservation)) => reservation,
         Ok(Reserved::Replay(answer)) => {
-            let mut response = answer.into_response();
-            response
-                .headers_mut()
-                .insert(IDEMPOTENCY_REPLAYED, HeaderValue::from_static("true"));
-            return response;
+            return answer.replayed();
         }
         Err(error) => return HttpError(error).into_response(),
     };
