@@ -36,7 +36,7 @@ use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::log::Cause;
-use krishiv_platform_types::{ApiError, ErrorCode, Secret};
+use krishiv_platform_types::{ApiError, ErrorCode, PersonId, PlatformId as _, Secret};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
@@ -397,6 +397,58 @@ impl World {
         Ok(opened.text.expose().to_owned())
     }
 
+    /// Makes [`World::other`] a second admin of the first organization; their session.
+    async fn colleague(&self) -> Result<String, Box<dyn Error>> {
+        let mut tx = self.db.store.organization(self.org).await?;
+        sqlx::query(
+            "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
+             VALUES ($1, $2, 'person', 'Bea', 'bea', 'bea@example.com', 'bea@example.com')",
+        )
+        .bind(self.org)
+        .bind(self.other)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO org_role_bindings (org_id, principal_id, role, bound_by) \
+             VALUES ($1, $2, 'org_admin', $2)",
+        )
+        .bind(self.org)
+        .bind(self.other)
+        .execute(&mut *tx)
+        .await?;
+        let origin = Origin {
+            client: Some("browser"),
+            address: Some("192.0.2.8"),
+        };
+        let opened = session::open(&mut tx, self.org, self.other, Stage::Full, &origin).await?;
+        tx.commit().await?;
+        Ok(opened.text.expose().to_owned())
+    }
+
+    /// Holds the admin roles until `waiting` requests wait for them, runs `change` and lets them go: the requests
+    /// passed the access check before the change and look at the role and the session after it.
+    async fn between(&self, waiting: i64, change: Option<&'static str>) -> TestResult {
+        let mut held = self.db.store.organization(self.org).await?;
+        sqlx::query("SELECT 1 FROM org_role_bindings WHERE org_id = $1 FOR UPDATE")
+            .bind(self.org)
+            .execute(&mut *held)
+            .await?;
+        self.until(async |w: &World| {
+            let sql = "SELECT count(*) FROM pg_stat_activity WHERE $1::uuid IS NOT NULL \
+                       AND datname = current_database() AND wait_event_type = 'Lock'";
+            Ok(w.number(sql).await? >= waiting)
+        })
+        .await?;
+        if let Some(change) = change {
+            sqlx::query(change)
+                .bind(self.org)
+                .execute(&mut *held)
+                .await?;
+        }
+        held.commit().await?;
+        Ok(())
+    }
+
     /// The recipients the mail server was given.
     fn recipients(&self) -> Vec<String> {
         let seen = self.seen().into_iter();
@@ -586,8 +638,8 @@ async fn a_reset_is_emailed_only_to_the_address_the_admin_gives() -> TestResult 
         let codes = "SELECT count(*) FROM invitations WHERE org_id = $1";
         let before = w.number(codes).await?;
 
-        // Another address, and none at all, change nothing.
-        for wrong in ["bo@elsewhere.example", ""] {
+        // Another address, and none at all, change nothing; `Bo@` can be someone else's mailbox than `bo@`.
+        for wrong in ["bo@elsewhere.example", "Bo@example.com", ""] {
             let body = json!({ "email_to": wrong });
             let refused = w.call("POST", &uri, None, Some(body)).await?;
             assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
@@ -602,9 +654,14 @@ async fn a_reset_is_emailed_only_to_the_address_the_admin_gives() -> TestResult 
             assert_eq!(email(&quiet), json!({"outcome": "not_requested"}));
             assert!(quiet.body["url"].is_string());
         }
+        // Many clients send the header with no body.
+        let json = (header::CONTENT_TYPE, "application/json");
+        let empty = w.send(&w.session, "POST", &uri, Some(json), None).await?;
+        assert_eq!(empty.status, StatusCode::OK, "{}", empty.body);
+        assert_eq!(email(&empty), json!({"outcome": "not_requested"}));
         assert_eq!(w.taken(), sent - 1);
 
-        let body = json!({"email_to": "Bo@Example.com"});
+        let body = json!({"email_to": "bo@Example.com"});
         let asked = w.call("POST", &uri, None, Some(body)).await?;
         assert_eq!(email(&asked), json!({"outcome": "sent"}), "{}", asked.body);
         assert_eq!(w.taken(), sent);
@@ -895,6 +952,8 @@ async fn a_test_whose_client_goes_away_is_recorded_and_not_sent_again() -> TestR
 #[tokio::test]
 async fn an_admin_whose_role_ended_after_the_access_check_changes_nothing() -> TestResult {
     let w = World::new(Mailer::Limit(50)).await?;
+    let added = w.invite("bo", "example.com").await?;
+    let bo = added.body["person"]["id"].as_str().unwrap_or_default();
     w.put(0, relay()).await?;
     let read = "SELECT version FROM org_mail WHERE org_id = $1";
     let version = w.number(read).await?;
@@ -902,17 +961,123 @@ async fn an_admin_whose_role_ended_after_the_access_check_changes_nothing() -> T
     w.sql("DELETE FROM org_role_bindings WHERE org_id = $1")
         .await?;
     let moved = with(relay(), "from_address", json!("other@example.com"));
+    let people = "SELECT count(*) + (SELECT count(*) FROM invitations WHERE org_id = $1) \
+                  FROM principals WHERE org_id = $1";
+    let before = w.number(people).await?;
+    let person = |verb: &str| format!("{PEOPLE}/{bo}:{verb}");
+    let (reinvite, reset, second) = (
+        person("reinvite"),
+        person("reset-credentials"),
+        person("reset-second-step"),
+    );
     for (method, uri, body) in [
         ("PUT", MAIL, Some(moved)),
         ("DELETE", MAIL, None),
         ("POST", TEST, None),
+        (
+            "POST",
+            PEOPLE,
+            Some(json!({"name": "Cy", "email": "cy@example.com"})),
+        ),
+        ("POST", &reinvite, None),
+        ("POST", &reset, None),
+        ("POST", &second, None),
     ] {
         let refused = w.call(method, uri, Some("\"1\""), body).await?;
-        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{method}");
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{method} {uri}");
         assert_eq!(refused.body["error"]["code"], json!("permission_denied"));
     }
     assert_eq!(w.number(read).await?, version);
+    assert_eq!(w.number(people).await?, before);
     assert_eq!((w.taken(), w.count_of().await?), (0, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_admin_whose_session_ends_after_the_access_check_changes_nothing() -> TestResult {
+    let w = World::new(Mailer::Limit(50)).await?;
+    w.put(0, relay()).await?;
+    let added = w.invite("bo", "example.com").await?;
+    let bo = added.body["person"]["id"].as_str().unwrap_or_default();
+    let taken = w.taken();
+    let rows = "SELECT (SELECT count(*) FROM principals WHERE org_id = $1) \
+                + (SELECT count(*) FROM invitations WHERE org_id = $1) \
+                + (SELECT version FROM org_mail WHERE org_id = $1)";
+    let before = w.number(rows).await?;
+    let origin = Origin {
+        client: Some("browser"),
+        address: Some("192.0.2.7"),
+    };
+    let person = |verb: &str| format!("{PEOPLE}/{bo}:{verb}");
+    for (method, uri, body) in [
+        ("PUT", MAIL.to_owned(), Some(relay())),
+        ("DELETE", MAIL.to_owned(), None),
+        ("POST", TEST.to_owned(), None),
+        (
+            "POST",
+            PEOPLE.to_owned(),
+            Some(json!({"name": "Cy", "email": "cy@example.com"})),
+        ),
+        ("POST", person("reinvite"), None),
+        ("POST", person("reset-credentials"), None),
+        ("POST", person("reset-second-step"), None),
+    ] {
+        let mut tx = w.db.store.organization(w.org).await?;
+        let opened = session::open(&mut tx, w.org, w.asha, Stage::Full, &origin).await?;
+        tx.commit().await?;
+        let (refused, changed) = tokio::join!(
+            w.call_as(opened.text.expose(), method, &uri, Some("\"1\""), body),
+            w.between(1, Some("DELETE FROM sessions WHERE org_id = $1")),
+        );
+        changed?;
+        let refused = refused?;
+        assert_eq!(refused.status, 401, "{method} {uri}: {}", refused.body);
+    }
+    assert_eq!(w.number(rows).await?, before);
+    assert_eq!(w.taken(), taken);
+    Ok(())
+}
+
+#[tokio::test]
+async fn of_two_admins_who_reset_each_other_at_once_one_does() -> TestResult {
+    let w = World::new(Mailer::Absent).await?;
+    let bea = w.colleague().await?;
+    let reset = |id: Uuid| format!("{PEOPLE}/{}:reset-credentials", PersonId::from_uuid(id));
+    let (hers, mine) = (reset(w.asha), reset(w.other));
+    let (one, two, held) = tokio::join!(
+        w.call("POST", &mine, None, None),
+        w.call_as(&bea, "POST", &hers, None, None),
+        w.between(2, None),
+    );
+    held?;
+    let mut answers = [one?.status.as_u16(), two?.status.as_u16()];
+    answers.sort_unstable();
+    // The first reset ended the other admin's session.
+    assert_eq!(answers, [200, 401]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_new_invitation_of_a_person_who_was_active_is_not_emailed() -> TestResult {
+    let w = World::new(Mailer::Limit(50)).await?;
+    w.put(0, relay()).await?;
+    let signed_in =
+        "UPDATE principals SET last_sign_in_at = now() WHERE org_id = $1 AND name = 'bo'";
+    let was_reset = "UPDATE invitations i SET kind = 'reset' FROM principals p \
+                     WHERE i.org_id = $1 AND p.org_id = i.org_id AND p.id = i.principal_id AND p.name = 'cy'";
+    for (name, sign) in [("bo", signed_in), ("cy", was_reset)] {
+        let added = w.invite(name, "example.com").await?;
+        assert_eq!(email(&added), json!({"outcome": "sent"}));
+        let person = added.body["person"]["id"].as_str().unwrap_or_default();
+        let taken = w.taken();
+        w.sql(sign).await?;
+        let uri = format!("{PEOPLE}/{person}:reinvite");
+        let again = w.call("POST", &uri, None, None).await?;
+        assert_eq!(again.status, StatusCode::OK, "{}", again.body);
+        assert_eq!(email(&again), json!({"outcome": "not_requested"}), "{name}");
+        assert!(again.body["url"].is_string());
+        assert_eq!(w.taken(), taken);
+    }
     Ok(())
 }
 
@@ -1010,6 +1175,16 @@ async fn only_a_console_session_of_an_admin_changes_it() -> TestResult {
     }
     assert_eq!(w.call_as("", "GET", MAIL, None, None).await?.status, 401);
     assert_eq!(w.taken(), 0);
+    // Not the answer that the same person's session got under the key either.
+    assert_eq!(w.test_with("one").await?.status, StatusCode::OK);
+    let key = (HeaderName::from_static("idempotency-key"), "one");
+    let replayed = w.send(token, "POST", TEST, Some(key), None).await?;
+    assert_eq!(replayed.status, 403, "{}", replayed.body);
+    assert_eq!(
+        replayed.body["error"]["class"],
+        json!("KRISHIV_SESSION_REQUIRED")
+    );
+    assert_eq!(w.taken(), 1);
     let read = w.call("GET", MAIL, None, None).await?;
     assert_eq!(read.etag.as_deref(), Some("\"1\""));
     Ok(())

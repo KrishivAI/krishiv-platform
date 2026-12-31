@@ -57,7 +57,12 @@ it arrived. If it was not sent, the answer says why, and the person is still inv
 platform does not check that a stored address still belongs to the person. So the console gives you the link and
 sends no email. To email it, name the person's address in the request, once you know it is theirs:
 `POST /api/v1/org/people/{person}:reset-credentials` or `:reset-second-step` with `{"email_to": "ana@example.com"}`.
-Any address other than the one stored for the person is refused and nothing is reset.
+Any address other than the one stored for the person is refused and nothing is reset. Capital letters count before the
+`@`, because `Ana@` and `ana@` can be two mailboxes.
+
+**Resend** follows the same rule for a person who has used the account before, for example one whose sign-in was reset
+before they were deactivated and restored. You get the link and no email is sent. A person who never accepted their
+invitation gets the new link by email.
 
 ### Suspend and restore
 

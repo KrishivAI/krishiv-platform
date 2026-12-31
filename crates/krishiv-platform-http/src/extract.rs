@@ -4,6 +4,7 @@
 //! `400 invalid_request` (request types say `#[serde(deny_unknown_fields)]`, so an unknown field is one), a
 //! body over the limit is `413`, and `If-Match` against a resource's version is `412`.
 
+use axum::body::{Body, Bytes};
 use axum::extract::rejection::{FormRejection, JsonRejection, QueryRejection};
 use axum::extract::{FromRequest, FromRequestParts, Request};
 use axum::http::request::Parts;
@@ -30,6 +31,38 @@ where
             Ok(axum::Json(value)) => Ok(Self(value)),
             Err(rejection) => Err(HttpError(json_refusal(&rejection))),
         }
+    }
+}
+
+/// A JSON body that may be left out: a body of no bytes is `T`'s default, whatever its `Content-Type` says (many
+/// clients send the header always). Any other body is read as [`ApiJson`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct OptionalJson<T>(pub T);
+
+impl<T, S> FromRequest<S> for OptionalJson<T>
+where
+    T: DeserializeOwned + Default,
+    S: Send + Sync,
+{
+    type Rejection = HttpError;
+
+    async fn from_request(request: Request, state: &S) -> Result<Self, Self::Rejection> {
+        let (parts, body) = request.into_parts();
+        let bytes = Bytes::from_request(Request::from_parts(parts.clone(), body), state)
+            .await
+            .map_err(|rejection| {
+                HttpError(if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {
+                    ApiError::payload_too_large()
+                } else {
+                    ApiError::new(ErrorCode::InvalidRequest, "The body cannot be read.")
+                })
+            })?;
+        if bytes.is_empty() {
+            return Ok(Self(T::default()));
+        }
+        let request = Request::from_parts(parts, Body::from(bytes));
+        let ApiJson(value) = ApiJson::from_request(request, state).await?;
+        Ok(Self(value))
     }
 }
 

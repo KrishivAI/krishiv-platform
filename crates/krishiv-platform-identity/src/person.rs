@@ -240,6 +240,28 @@ pub async fn pending(
     })
 }
 
+/// Whether the person has been active before, so that a new invitation gives access to an account which was in use: a
+/// full session of theirs was opened, or an admin reset their sign-in, which only an active person's can be.
+///
+/// # Errors
+/// The database.
+pub(crate) async fn was_active(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT p.last_sign_in_at IS NOT NULL OR EXISTS ( \
+             SELECT 1 FROM invitations i \
+             WHERE i.org_id = p.org_id AND i.principal_id = p.id AND i.kind = 'reset') \
+         FROM principals p WHERE p.org_id = $1 AND p.id = $2",
+    )
+    .bind(org_id)
+    .bind(id)
+    .fetch_one(conn)
+    .await
+}
+
 /// Locks an `active` person's row for a reset and answers their name; [`Refused::NotActive`] for another state (a
 /// `pending` person is reinvited, a deactivated one reactivated first).
 ///
@@ -485,6 +507,24 @@ async fn lock_admin_bindings(conn: &mut PgConnection, org_id: Uuid) -> Result<()
     .map(|_| ())
 }
 
+/// Locks two principals for a change, in id order.
+async fn lock_both(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    one: Uuid,
+    other: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "SELECT id FROM principals WHERE org_id = $1 AND id IN ($2, $3) ORDER BY id FOR NO KEY UPDATE",
+    )
+    .bind(org_id)
+    .bind(one)
+    .bind(other)
+    .execute(conn)
+    .await
+    .map(|_| ())
+}
+
 /// Whether `person` holds `org_admin`; the caller holds [`lock_admin_bindings`].
 async fn is_admin(
     conn: &mut PgConnection,
@@ -503,7 +543,8 @@ async fn is_admin(
 
 /// Whether `person` is an active organization admin, held so until the transaction ends: a role change or a
 /// deactivation that committed first is seen, and one that comes later waits. The role is locked before the person,
-/// as [`lock_admin_bindings`] says.
+/// as [`lock_admin_bindings`] says. With `other`, whom the caller goes on to change, both rows are locked for a
+/// change and in id order, as [`deactivate`] locks its two: two admins who change each other wait and do not deadlock.
 ///
 /// # Errors
 /// The database.
@@ -511,6 +552,7 @@ pub(crate) async fn holds_admin(
     conn: &mut PgConnection,
     org_id: Uuid,
     person: Uuid,
+    other: Option<Uuid>,
 ) -> Result<bool, sqlx::Error> {
     let bound: Option<i32> = sqlx::query_scalar(
         "SELECT 1 FROM org_role_bindings \
@@ -520,6 +562,9 @@ pub(crate) async fn holds_admin(
     .bind(person)
     .fetch_optional(&mut *conn)
     .await?;
+    if let Some(other) = other {
+        lock_both(conn, org_id, person, other).await?;
+    }
     let state: Option<String> = sqlx::query_scalar(
         "SELECT state FROM principals WHERE org_id = $1 AND id = $2 AND kind = 'person' FOR SHARE",
     )
@@ -613,14 +658,7 @@ pub async fn deactivate(
 ) -> Result<Result<Deactivated, Refused>, StoreError> {
     lock_admin_bindings(tx, org_id).await?;
     if let Some((other, _)) = reassign_to.and_then(parse_target) {
-        sqlx::query(
-            "SELECT id FROM principals WHERE org_id = $1 AND id IN ($2, $3) ORDER BY id FOR NO KEY UPDATE",
-        )
-        .bind(org_id)
-        .bind(id)
-        .bind(other)
-        .execute(&mut **tx)
-        .await?;
+        lock_both(tx, org_id, id, other).await?;
     }
     let Some((state, name, _)) = locked(tx, org_id, id).await? else {
         return Ok(Err(Refused::NotFound));

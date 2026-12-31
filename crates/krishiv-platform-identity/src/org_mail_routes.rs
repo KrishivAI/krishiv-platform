@@ -37,8 +37,7 @@ use uuid::Uuid;
 use crate::authn::Signed;
 use crate::org::{self, EmailReason, EmailResult, MailServer, NewMailServer};
 use crate::org_mail::{self, OrgMailer, PasswordOf, Row};
-use crate::own::{Context, open, session_only, signed};
-use crate::person;
+use crate::own::{Context, open, session_only, signed, still_admin};
 use crate::routes::{AuthApi, commit, internal, store_failure};
 
 /// The entries this module mounts.
@@ -145,25 +144,6 @@ async fn locked(conn: &mut PgConnection, org_id: Uuid) -> Result<i64, sqlx::Erro
         .await
 }
 
-/// Refuses a caller who is no longer an active organization admin: the access check ran before this transaction, and
-/// whoever sets the server gets the links that are sent through it. `403`, as the access check answers it.
-async fn still_admin(conn: &mut PgConnection, context: &Context) -> Result<(), HttpError> {
-    let caller = &context.signed;
-    if person::holds_admin(conn, caller.org_id, caller.principal_id)
-        .await
-        .map_err(db)?
-    {
-        return Ok(());
-    }
-    Err(HttpError(
-        ApiError::new(
-            ErrorCode::PermissionDenied,
-            "Only an organization admin can do this.",
-        )
-        .with_hint("Ask an organization admin."),
-    ))
-}
-
 fn matches(if_match: &IfMatch, version: i64) -> Result<(), HttpError> {
     if_match
         .check(u64::try_from(version).unwrap_or_default())
@@ -260,7 +240,7 @@ async fn put(
     let mut attempt = context.attempt(&api).await?;
     let made = async {
         let tx = attempt.tx();
-        still_admin(tx, &context).await?;
+        still_admin(tx, &context, None).await?;
         matches(&if_match, locked(tx, org_id).await.map_err(db)?)?;
         let sealed = if keeps {
             let stored = org_mail::read(tx, org_id).await.map_err(db)?;
@@ -329,7 +309,7 @@ async fn delete(
     let mut attempt = context.attempt(&api).await?;
     let made = async {
         let tx = attempt.tx();
-        still_admin(tx, &context).await?;
+        still_admin(tx, &context, None).await?;
         let version = locked(tx, org_id).await.map_err(db)?;
         let row = org_mail::read(tx, org_id)
             .await
@@ -381,7 +361,7 @@ async fn test(
     let mut attempt = context.attempt(&api).await?;
     let made = async {
         let tx = attempt.tx();
-        still_admin(tx, &context).await?;
+        still_admin(tx, &context, None).await?;
         let (organization, address): (String, Option<String>) = sqlx::query_as(
             "SELECT o.name, p.email FROM principals p JOIN organizations o ON o.id = p.org_id \
              WHERE p.org_id = $1 AND p.id = $2",

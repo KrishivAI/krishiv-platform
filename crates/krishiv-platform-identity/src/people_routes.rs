@@ -23,7 +23,11 @@
 //!
 //! **The email.** Where the organization has a mail server, an add and a reinvite send their link to the person after
 //! the commit ([`crate::org_mail`]), and a reset does when the admin gives the person's address with it
-//! ([`ResetSignIn`]); the answer says what happened and always has the link.
+//! ([`ResetSignIn`]); the answer says what happened and always has the link. A reinvite of a person who was active
+//! before sends none.
+//!
+//! **The role and the session again.** An add, a reinvite and a reset look in their transaction whether the caller is
+//! still an admin with a live session ([`still_admin`]): the access check ran before the body was read.
 //!
 //! **The answers.** A person with its `ETag` (the version; `If-Match` on `PATCH`, `412` on another). An add is
 //! `201` with `Location` and the person with the invitation's code ([`AddedPerson`]); a reinvite `200` with the new
@@ -43,7 +47,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::{
-    ApiJson, ApiQuery, ApiRouter, ETag, HttpError, IfMatch, MountError, RouteEntry,
+    ApiJson, ApiQuery, ApiRouter, ETag, HttpError, IfMatch, MountError, OptionalJson, RouteEntry,
 };
 use krishiv_platform_store::records::audit::Object;
 use krishiv_platform_store::{StoreError, TenantTx};
@@ -66,7 +70,7 @@ use crate::org::{
 use crate::org_mail::{self, Letter};
 use crate::own::{
     Context, ListQuery, Paging, asked_name, may_change, next_token, open, paging, session_only,
-    signed,
+    signed, still_admin,
 };
 use crate::people::{self, After};
 use crate::person::{self, Refused};
@@ -396,6 +400,7 @@ async fn add(
     let mut attempt = context.attempt(&api).await?;
     let made = async {
         let tx = attempt.tx();
+        still_admin(tx, &context, None).await?;
         let added = person::add(tx, org_id, &body)
             .await
             .map_err(db)?
@@ -490,7 +495,9 @@ async fn update(
     answer(StatusCode::OK, reread(&api, org_id, id).await?)
 }
 
-/// `POST /api/v1/org/people/{person}:reinvite`: a new code for a `pending` person; the earlier one is void.
+/// `POST /api/v1/org/people/{person}:reinvite`: a new code for a `pending` person; the earlier one is void. A person
+/// who was active before ([`person::was_active`]) gets no email: the link opens an account that was in use, so it goes
+/// only to the admin, as a reset's does.
 async fn reinvite(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
@@ -508,10 +515,12 @@ async fn reinvite(
     let mut attempt = context.attempt(&api).await?;
     let made = async {
         let tx = attempt.tx();
+        still_admin(tx, &context, Some(id)).await?;
         let name = person::pending(tx, org_id, id)
             .await
             .map_err(db)?
             .map_err(refusal)?;
+        let was_active = person::was_active(tx, org_id, id).await.map_err(db)?;
         let code = invitation::issue(
             tx,
             org_id,
@@ -524,7 +533,7 @@ async fn reinvite(
         .await
         .map_err(db)?;
         record(&context, tx, &org::PERSON_REINVITE, id, &name, &[]).await?;
-        Ok(code)
+        Ok((code, was_active))
     }
     .await;
     let object = Object {
@@ -532,9 +541,13 @@ async fn reinvite(
         id: Some(&person),
         name: None,
     };
-    let mut code = context
+    let (mut code, was_active) = context
         .end(attempt, &org::PERSON_REINVITE, object, &[], made)
         .await?;
+    if was_active {
+        code.email = EmailResult::not_requested();
+        return Ok(ApiJson(code));
+    }
     org_mail::send_code(
         api.mailer(),
         api.store(),
@@ -597,7 +610,7 @@ async fn address_to_email(
         return Ok(None);
     };
     let own = person::address(tx, org_id, id).await.map_err(db)?;
-    own.filter(|own| own.eq_ignore_ascii_case(given.trim()))
+    own.filter(|own| same_address(own, given.trim()))
         .map(Some)
         .ok_or_else(|| {
             HttpError(ApiError::invalid_fields(
@@ -608,6 +621,17 @@ async fn address_to_email(
                 }],
             ))
         })
+}
+
+/// Whether two addresses are one mailbox: the domain in any case, the part before it exactly, because a mail server
+/// may give `Ana@` and `ana@` to two people.
+fn same_address(one: &str, other: &str) -> bool {
+    match (one.rsplit_once('@'), other.rsplit_once('@')) {
+        (Some((name, domain)), Some((other_name, other_domain))) => {
+            name == other_name && domain.eq_ignore_ascii_case(other_domain)
+        }
+        _ => false,
+    }
 }
 
 async fn reset_sign_in(
@@ -623,18 +647,14 @@ async fn reset_sign_in(
     };
     session_only(&context.signed)?;
     let id = person_id(path)?;
-    let asked = if bodiless(request.headers()) {
-        ResetSignIn::default()
-    } else {
-        let ApiJson(body) = ApiJson::<ResetSignIn>::from_request(request, &()).await?;
-        body
-    };
+    let OptionalJson(asked) = OptionalJson::<ResetSignIn>::from_request(request, &()).await?;
     let org_id = context.signed.org_id;
     let code = invitation::generate(org_id)?;
     let person = PersonId::from_uuid(id).to_string();
     let mut attempt = context.attempt(api).await?;
     let made = async {
         let tx = attempt.tx();
+        still_admin(tx, &context, Some(id)).await?;
         if id == context.signed.principal_id {
             return Err(HttpError(
                 ApiError::new(

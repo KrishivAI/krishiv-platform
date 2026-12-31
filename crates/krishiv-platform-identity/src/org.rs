@@ -277,7 +277,8 @@ pub enum EmailOutcome {
     Failed,
     /// The organization has no mail server.
     NotConfigured,
-    /// The request did not ask for one: a reset is emailed only to an address that the admin gives.
+    /// None was asked for: a reset is emailed only to an address that the admin gives, and a new invitation of a person
+    /// who was active before is not emailed.
     NotRequested,
 }
 
@@ -685,6 +686,13 @@ macro_rules! entry {
             .optional_body()
             .doc($doc);
     };
+    ($(#[$meta:meta])* $name:ident, $method:ident, $path:literal, $audit:expr, $doc:expr, console_session) => {
+        $(#[$meta])*
+        pub static $name: RouteEntry = RouteEntry::new(Method::$method, $path, ORG_ADMIN, $audit)
+            .phase(1)
+            .console_session()
+            .doc($doc);
+    };
     ($(#[$meta:meta])* $name:ident, $method:ident, $path:literal, $audit:expr, $doc:expr, versioned) => {
         $(#[$meta])*
         pub static $name: RouteEntry = RouteEntry::new(Method::$method, $path, ORG_ADMIN, $audit)
@@ -854,7 +862,9 @@ entry!(
     doc(
         "reinvite_person",
         "Makes a new invitation for a `pending` person and voids the earlier one; another state is \
-         `409 person_not_pending`. A console session only: a token is `403 session_required`.",
+         `409 person_not_pending`. The link is emailed as an add's is, except to a person who was active before: \
+         `email` is then `not_requested`, and the admin gives them the link. A console session only: a token is \
+         `403 session_required`.",
         None,
         &[Answer::json(200, "The invitation.", schema::<OneUseCode>)]
     )
@@ -1303,7 +1313,8 @@ entry!(
             "What happened to the email.",
             schema::<EmailResult>
         )]
-    )
+    ),
+    console_session
 );
 
 /// The organization admin's entries.

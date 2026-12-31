@@ -57,10 +57,10 @@ pub use krishiv_platform_http::{
     AnswerCause, ApiForm, ApiJson, ApiQuery, Audit, BODY_LIMIT, CSRF_HEADER, Caller, CallerClient,
     CallerService, CallerSession, CallerToken, CapScope, ClientIds, Credential,
     DEFAULT_SQL_STATEMENTS, ETag, ErrorLine, ErrorLog, FrameConfig, HttpError, IfMatch, Listener,
-    Method, Metrics, OwnErrors, PathShape, ProtocolErrors, QueryKind, QueryParam, REQUEST_DEADLINE,
-    REQUEST_ID, Restricted, RouteEntry, RouteProblem, RouteTable, SECOND_FACTOR_REQUIRED,
-    STATE_CHANGING_GETS, Stability, Stage, TOKEN_SCOPE, TextParam, TokenCap, VersionField, frame,
-    new_support_id,
+    Method, Metrics, OptionalJson, OwnErrors, PathShape, ProtocolErrors, QueryKind, QueryParam,
+    REQUEST_DEADLINE, REQUEST_ID, Restricted, RouteEntry, RouteProblem, RouteTable,
+    SECOND_FACTOR_REQUIRED, SESSION_REQUIRED, STATE_CHANGING_GETS, Stability, Stage, TOKEN_SCOPE,
+    TextParam, TokenCap, VersionField, frame, new_support_id,
 };
 pub use router::{
     AUDIT_ACTION_LIST, ApiRouter, AuditActionInfo, AuditActions, AuditFieldInfo, Deprecated,
