@@ -569,7 +569,7 @@ pub static ALERT_EVENTS: RouteEntry = RouteEntry::new(
     summary: "What the workspace's alert rules and the tables' freshness and volume rules found, newest first. An event \
               whose subject the caller may not see is in the list without the subject and its figures, with \
               `subject_hidden`; a table's figures need `READ` on it, and no row filter or column mask \
-              that applies to the caller.",
+              that applies to the caller. An alert's event is named to who may read the alert.",
     request: None,
     answers: &[
         Answer::json(200, "A page of events.", page_of::<AlertEventItem>),
