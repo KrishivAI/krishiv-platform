@@ -376,6 +376,53 @@ test("a job opened by its name and renamed: that name is read again, and another
   );
 });
 
+test("Pause answered late, and the job cannot be read then: its editor keeps what is typed, and leaving asks", async ({
+  page,
+}) => {
+  await open(page, "/w/acme/jobs/daily_device_stats", EDIT);
+  let down = false;
+  let refused = 0;
+  await page.route(`**${JOB_PATH}/${DAILY.id}`, (route) => {
+    if (!down || route.request().method() !== "GET") return route.fallback();
+    refused += 1;
+    return route.fulfill({ status: 503, json: { error: { code: "unavailable", message: "Try again." } } });
+  });
+  const waiting = Promise.withResolvers<void>();
+  await page.route(`**${JOB_PATH}/${DAILY.id}:pause`, async (route) => {
+    await waiting.promise;
+    await route.fulfill({ json: { ...DAILY, paused: true } });
+  });
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name: "Pause" }).click();
+  await page.getByRole("link", { name: "Change", exact: true }).click();
+  const typed = fields(page, "Settings").getByLabel("Name", { exact: true });
+  await typed.fill("typed_meanwhile");
+  down = true;
+  waiting.resolve();
+  await expect.poll(() => refused).toBeGreaterThan(0);
+  await expect(typed).toHaveValue("typed_meanwhile");
+  await page.goBack();
+  await expect(page.getByRole("dialog", { name: "Leave without saving?" })).toBeVisible();
+  await expect(page).toHaveURL(/\/edit$/);
+});
+
+test("a job that is gone while its form has changes: leaving still asks", async ({ page }) => {
+  await open(page, `/w/acme/jobs/${DAILY.id}/edit`, {
+    ...EDIT,
+    [`GET ${JOB_PATH}/${DAILY.id}`]: [{ json: DAILY }, GONE],
+  });
+  await fields(page, "Settings").getByLabel("Name", { exact: true }).fill("typed_meanwhile");
+  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 600_000));
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  const gone = page.getByRole("heading", { level: 1, name: "No such job" });
+  await expect(gone).toBeVisible();
+  const ask = page.getByRole("dialog", { name: "Leave without saving?" });
+  await page.getByRole("link", { name: "Activity" }).click();
+  await expect(ask).toBeVisible();
+  await ask.getByRole("button", { name: "Leave" }).click();
+  await expect(page).toHaveURL(/\/w\/acme\/queries$/);
+});
+
 test("another job that has the name by now is changed from its own definition, not from the one that is gone", async ({
   page,
 }) => {
