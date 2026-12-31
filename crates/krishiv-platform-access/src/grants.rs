@@ -16,7 +16,10 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 /// `?object=&grantee=` of `GET …/grants`.
 const GRANTS_QUERY: &[QueryParam] = &[
-    QueryParam::required("object", "The object, `<kind>/<id>`."),
+    QueryParam::required(
+        "object",
+        "The object, `<kind>/<id>` or `<kind>/<name>` (`table/main.ops.readings`).",
+    ),
     QueryParam::optional(
         "grantee",
         "Only the rows of this principal's id (and of the teams it is in); the owner and warnings likewise.",
@@ -143,7 +146,7 @@ pub struct ObjectGrants {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GrantChange {
-    /// The object, `<kind>/<id>`.
+    /// The object, `<kind>/<id>` or `<kind>/<name>` (`table/main.ops.readings`).
     pub object: String,
     /// The grantee's id.
     pub grantee: String,
@@ -184,7 +187,7 @@ pub struct ExplainRequest {
     pub principal: Option<String>,
     /// The verb.
     pub verb: String,
-    /// The object, `<kind>/<id>`.
+    /// The object, `<kind>/<id>` or `<kind>/<name>` (`table/main.ops.readings`).
     pub object: String,
 }
 

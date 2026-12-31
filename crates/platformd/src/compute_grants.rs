@@ -14,8 +14,9 @@ use krishiv_platform_access::grant_routes::{Listed, ListedFuture, ObjectPath, Pa
 use krishiv_platform_access::read::{Read, read_workspace_in};
 use krishiv_platform_api::Caller;
 use krishiv_platform_computes::compute_api::Privilege;
+use krishiv_platform_computes::statements::compute_named;
 use krishiv_platform_store::{Store, StoreError};
-use krishiv_platform_types::{ComputeId, PlatformId as _};
+use krishiv_platform_types::{ComputeId, PlatformId as _, names};
 use uuid::Uuid;
 
 use crate::statement_access::compute_path;
@@ -60,10 +61,14 @@ impl ObjectPath for ComputeObject {
         id: &'a str,
     ) -> PathFuture<'a> {
         Box::pin(async move {
-            let Ok(id) = id.parse::<ComputeId>() else {
-                return Ok(None);
+            let id = match id.parse::<ComputeId>() {
+                Ok(id) => id.as_uuid(),
+                // The database takes no U+0000, and no name has one.
+                Err(_) if id.contains('\0') => return Ok(None),
+                Err(_) => compute_named(store, org, workspace, &names::name_key(id))
+                    .await?
+                    .map_or_else(Uuid::nil, |(id, _)| id),
             };
-            let id = id.as_uuid();
             let found = computes_by_id(store, org, workspace, &[id]).await?;
             Ok(found
                 .get(&id)

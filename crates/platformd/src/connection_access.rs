@@ -29,7 +29,7 @@ use krishiv_platform_catalog::connections::{
 };
 use krishiv_platform_catalog::context::store::Tenant;
 use krishiv_platform_store::{Store, StoreError, TenantTx};
-use krishiv_platform_types::{ConnectionId, PlatformId as _};
+use krishiv_platform_types::{ConnectionId, PlatformId as _, names};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -175,6 +175,27 @@ async fn read_row(
     Ok(row)
 }
 
+/// The id of the connection `name` names, or the nil id, which is no connection's: a name that names nothing is read
+/// as one that does, so the two cost the same.
+async fn id_named(
+    store: &Store,
+    org: Uuid,
+    workspace: Uuid,
+    name: &str,
+) -> Result<Uuid, StoreError> {
+    if name.contains('\0') {
+        return Ok(Uuid::nil());
+    }
+    let mut tx = store.workspace(org, workspace).await?;
+    let tenant = Tenant {
+        org_id: org,
+        workspace_id: workspace,
+    };
+    let id = rows::id_of_name(&mut tx, tenant, &names::name_key(name)).await?;
+    tx.commit().await?;
+    Ok(id.unwrap_or_default())
+}
+
 /// The path of the connection a route names by `{con}`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ConnectionResolver;
@@ -229,10 +250,11 @@ impl ObjectPath for ConnectionObject {
         id: &'a str,
     ) -> PathFuture<'a> {
         Box::pin(async move {
-            let Ok(id) = id.parse::<ConnectionId>() else {
-                return Ok(None);
+            let id = match id.parse::<ConnectionId>() {
+                Ok(id) => id.as_uuid(),
+                Err(_) => id_named(store, org, workspace, id).await?,
             };
-            let row = read_row(store, org, workspace, id.as_uuid()).await?;
+            let row = read_row(store, org, workspace, id).await?;
             Ok(row.map(|row| named(workspace, &row)))
         })
     }

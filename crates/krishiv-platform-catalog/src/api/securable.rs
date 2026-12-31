@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! Securables by id, with the path they lie on and whether they are in the trash: what
+//! Securables by id and by name, with the path they lie on and whether they are in the trash: what
 //! `platformd` builds the paths of the grants routes from. It decides nothing about the caller.
 
 use std::collections::BTreeMap;
@@ -9,8 +9,10 @@ use jiff::Timestamp;
 use krishiv_platform_store::{StoreError, TenantTx};
 use uuid::Uuid;
 
+use super::browse::parts;
 use super::trash_gate::Step;
 use super::wire::SecurableKind;
+use crate::Name;
 
 /// A securable and where it lies.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,4 +118,55 @@ pub async fn securables(
             },
         )
         .collect())
+}
+
+/// The id of the live securable of kind `kind` that `name` names as SQL writes it: `main`, `main.ops` or
+/// `main.ops.readings`, a part with a `.` in backquotes. `None` for no such securable, and for a name with more or
+/// fewer parts than the kind has. One in the trash has no name: a new one may have taken it.
+///
+/// # Errors
+/// The database refused the read.
+pub async fn securable_named(
+    tx: &mut TenantTx,
+    kind: SecurableKind,
+    name: &str,
+) -> Result<Option<Uuid>, StoreError> {
+    let keys: Option<Vec<String>> = parts(name).and_then(|parts| {
+        parts
+            .iter()
+            .map(|part| Name::lookup(part).map(|n| n.key))
+            .collect()
+    });
+    let Some(keys) = keys else {
+        return Ok(None);
+    };
+    let (sql, depth) = match kind {
+        SecurableKind::Catalog => (
+            "SELECT c.id FROM catalogs c WHERE c.name_key = $1[1] AND c.deleted_at IS NULL \
+               AND $2 = 'catalog'",
+            1,
+        ),
+        SecurableKind::Schema => (
+            "SELECT s.id FROM catalogs c JOIN schemas s ON s.catalog_id = c.id \
+             WHERE c.name_key = $1[1] AND c.deleted_at IS NULL \
+               AND s.name_key = $1[2] AND s.deleted_at IS NULL AND $2 = 'schema'",
+            2,
+        ),
+        _ => (
+            "SELECT o.id FROM catalogs c JOIN schemas s ON s.catalog_id = c.id \
+               JOIN objects o ON o.schema_id = s.id \
+             WHERE c.name_key = $1[1] AND c.deleted_at IS NULL \
+               AND s.name_key = $1[2] AND s.deleted_at IS NULL \
+               AND o.name_key = $1[3] AND o.deleted_at IS NULL AND o.state = 'live' AND o.kind = $2",
+            3,
+        ),
+    };
+    if keys.len() != depth {
+        return Ok(None);
+    }
+    Ok(sqlx::query_scalar(sql)
+        .bind(keys)
+        .bind(kind.word())
+        .fetch_optional(&mut **tx)
+        .await?)
 }

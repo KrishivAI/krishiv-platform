@@ -568,7 +568,7 @@ impl CertificationRoutes {
             table: RecordTable::Workspace,
             object: Object {
                 kind: target.kind.word(),
-                id: Some(target.id),
+                id: Some(&node_id),
                 name: None,
             },
             changes: &[],
@@ -611,12 +611,13 @@ impl CertificationRoutes {
                 &certifications::CERTIFICATION_REMOVE,
             )
             .await?;
+        let node_id = allowed.node_id();
         let mut attempt = Attempt::begin(tx).await.map_err(|e| e.0)?;
         let removed: Result<Option<(String, String)>, ApiError> = sqlx::query_as(
             "DELETE FROM certifications WHERE object_type = $1 AND object_id = $2 RETURNING status, note",
         )
         .bind(target.kind.word())
-        .bind(allowed.node_id())
+        .bind(&node_id)
         .fetch_optional(&mut **attempt.tx())
         .await
         .map_err(db);
@@ -626,7 +627,7 @@ impl CertificationRoutes {
             table: RecordTable::Workspace,
             object: Object {
                 kind: target.kind.word(),
-                id: Some(target.id),
+                id: Some(&node_id),
                 name: None,
             },
             changes: &[],

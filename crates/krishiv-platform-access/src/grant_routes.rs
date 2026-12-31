@@ -79,7 +79,8 @@ pub const GRANT_EXPIRY_ON_MANAGE: &str = "KRISHIV_GRANT_EXPIRY_ON_MANAGE";
 pub type PathFuture<'a> =
     Pin<Box<dyn Future<Output = Result<Option<Vec<Named>>, StoreError>> + Send + 'a>>;
 
-/// Names an object of one kind, by its wire id, as a path from its workspace down.
+/// Names an object of one kind, by its wire id or its name, as a path from its workspace down. An id is read first; a
+/// text that is none is a name, and names a live object only. What a route stores is the id of the path's end.
 pub trait ObjectPath: Send + Sync + 'static {
     /// Refuses an `id` that no object of this kind can have, with the reason, before it is looked up.
     ///
@@ -90,8 +91,8 @@ pub trait ObjectPath: Send + Sync + 'static {
         Ok(())
     }
 
-    /// The path of the object `id` (its wire id, the part after `<kind>/`) in `workspace` of `org`, owners
-    /// included; `path[0]` is the workspace. `None` when there is no such object or `id` does not parse.
+    /// The path of the object `id` (its wire id or its name, the part after `<kind>/`) in `workspace` of `org`, owners
+    /// included; `path[0]` is the workspace. `None` when there is no such object.
     ///
     /// # Errors
     /// The store read's.
@@ -105,7 +106,7 @@ pub trait ObjectPath: Send + Sync + 'static {
 
     /// The object `id` as [`ObjectPath::path`] answers it, and one in its module's trash too: `DELETE …/grants`
     /// reads its object here, because a grant on an object in the trash can still be revoked (`catalog.md`
-    /// section 10). One read either way, so a live, a dropped and an absent object cost the same. A kind without a
+    /// section 10). The same reads either way, so a live, a dropped and an absent object cost the same. A kind without a
     /// trash keeps this default.
     ///
     /// # Errors
@@ -896,8 +897,8 @@ pub(crate) fn parse_object(object: &str) -> Result<(Kind, &str), ApiError> {
         })
         .ok_or_else(|| {
             ApiError::invalid_fields(
-                "The object is not `<kind>/<id>`.",
-                vec![problem("object", "not <kind>/<id> of a known kind")],
+                "The object is not `<kind>/<id or name>`.",
+                vec![problem("object", "not <kind>/<id or name> of a known kind")],
             )
         })
 }

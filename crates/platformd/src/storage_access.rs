@@ -30,7 +30,7 @@ use krishiv_platform_catalog::storage::{
     CredentialNeed, LocationNeed, StorageKind, StorageRights, StorageView,
 };
 use krishiv_platform_store::{Store, StoreError, TenantTx};
-use krishiv_platform_types::{ExternalLocationId, PlatformId as _, StorageCredentialId};
+use krishiv_platform_types::{ExternalLocationId, PlatformId as _, StorageCredentialId, names};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -203,6 +203,31 @@ fn parsed(kind: StorageKind, id: &str) -> Option<Uuid> {
     }
 }
 
+/// The id of the storage object of `kind` that `name` names, or the nil id, which is no object's: a name that names
+/// nothing is read as one that does, so the two cost the same.
+async fn id_named(
+    store: &Store,
+    (org, workspace): (Uuid, Uuid),
+    kind: StorageKind,
+    name: &str,
+) -> Result<Uuid, StoreError> {
+    if name.contains('\0') {
+        return Ok(Uuid::nil());
+    }
+    let key = names::name_key(name);
+    let mut tx = store.workspace(org, workspace).await?;
+    let tenant = Tenant {
+        org_id: org,
+        workspace_id: workspace,
+    };
+    let id = match kind {
+        StorageKind::Credential => rows::credential_id_of_name(&mut tx, tenant, &key).await?,
+        StorageKind::Location => rows::location_id_of_name(&mut tx, tenant, &key).await?,
+    };
+    tx.commit().await?;
+    Ok(id.unwrap_or_default())
+}
+
 fn resolve_param<'a>(
     store: &'a Store,
     within: (Uuid, Uuid),
@@ -294,8 +319,9 @@ impl ObjectPath for StorageObject {
         id: &'a str,
     ) -> PathFuture<'a> {
         Box::pin(async move {
-            let Some(id) = parsed(self.0, id) else {
-                return Ok(None);
+            let id = match parsed(self.0, id) {
+                Some(id) => id,
+                None => id_named(store, (org, workspace), self.0, id).await?,
             };
             let found = read_one(store, (org, workspace), self.0, id).await?;
             Ok(found.map(|f| self.named(workspace, id, f.owner)))
