@@ -20,7 +20,7 @@ use std::time::Duration;
 use axum::body::Bytes;
 use axum::extract::Path;
 use axum::http::StatusCode;
-use axum::http::header::CONTENT_TYPE;
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use axum::response::{IntoResponse, Response};
 use krishiv_platform_api::audited::{Changed, record_for};
 use krishiv_platform_api::internal::{CallerKind, Object, Program};
@@ -345,6 +345,7 @@ impl External {
                 ("slot", &release.slot),
                 ("secret", &secret),
                 ("secret_version", &version),
+                ("instance", instance),
             ],
             ..changed(object(Some(&connection), Some(&row.name)), &[])
         };
@@ -507,7 +508,10 @@ where
                 let task = task_of(&op).map_err(HttpError)?;
                 let body = resolve.resolve(task, instance).await.map_err(HttpError)?;
                 Ok::<_, HttpError>((
-                    [(CONTENT_TYPE, "application/json")],
+                    [
+                        (CONTENT_TYPE, "application/json"),
+                        (CACHE_CONTROL, "no-store"),
+                    ],
                     Bytes::from_owner(body),
                 ))
             },

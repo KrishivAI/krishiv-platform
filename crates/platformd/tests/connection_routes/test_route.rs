@@ -212,6 +212,9 @@ impl Bench {
             .body(Body::from(body.to_string()))?;
         let response = app.oneshot(request).await?;
         let status = response.status();
+        if path.ends_with(":resolve") && status == StatusCode::OK {
+            assert_eq!(response.headers()["cache-control"], "no-store");
+        }
         let bytes = to_bytes(response.into_body(), 1 << 20).await?;
         let body = if bytes.is_empty() {
             Value::Null
@@ -709,6 +712,14 @@ async fn only_the_external_role_takes_tasks() -> TestResult {
     assert_eq!(b.releases().await?, 0);
     assert_eq!(b.operation(id).await?.0, "running");
     assert_eq!(b.resolve(id, ONE).await?.0, StatusCode::OK);
+    // The record says which process got the password.
+    let mut tx = b.w.db.store.workspace(b.w.org, b.w.ws).await?;
+    let to: Option<String> = sqlx::query_scalar(
+        "SELECT details ->> 'instance' FROM audit_records WHERE action = 'connection.secret_released'",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    assert_eq!(to.as_deref(), Some(ONE));
     Ok(())
 }
 
