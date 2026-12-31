@@ -119,7 +119,8 @@ test("every form of panel shows its rows, and a broken one fails alone", async (
   const margin = tile(page, "Margin");
   await expect(margin).toContainText("This chart failed");
   await expect(margin).toContainText(BROKEN.message);
-  await expect(margin).toContainText(BROKEN.class);
+  // Its query's page has the code of the error.
+  await expect(margin).not.toContainText(BROKEN.class);
   await expect(margin.getByRole("link", { name: "Open query: Margin" })).toHaveAttribute(
     "href",
     "/w/acme/queries/st-margin",
@@ -215,6 +216,38 @@ test("the choices are in the address and go to the run", async ({ page }) => {
 
   await period(page).selectOption({ label: "Last 7 days" });
   await expect(page).toHaveURL(/\?v\.shop=K%C3%B6ln(\+|%20)1$/);
+});
+
+test("a chart whose query does not read the period says so, and none does on a dashboard without one", async ({
+  page,
+}) => {
+  const note = "The period does not change this chart.";
+  const saved = "sqry_01jf0rev00000000000000000";
+  const panels = DOCUMENT.panels.map((p) =>
+    p.id === "revenue"
+      ? { ...p, source: { type: "saved_query", name: "revenue" } }
+      : p.id === "orders"
+        ? { ...p, source: { type: "saved_query", name: "gone" } }
+        : p,
+  );
+  const reads = {
+    [`GET ${WS}/saved-queries`]: { json: { items: [{ id: saved, name: "revenue" }] } },
+    [`GET ${WS}/saved-queries/${saved}`]: {
+      json: { id: saved, name: "revenue", document: { version: 1, title: "Revenue", sql: "SELECT sum(x) FROM t" } },
+    },
+  };
+  await open(page, SALES_PAGE, { ...salesPage({ panels }), ...reads });
+  await expect(tile(page, "Late orders")).toContainText(note);
+  await expect(tile(page, "Revenue")).toContainText(note);
+  // One that reads it, and one whose query the caller cannot see.
+  await expect(tile(page, "Orders by day").getByRole("group", { name: /line chart/ })).toBeVisible();
+  await expect(tile(page, "Orders by day")).not.toContainText(note);
+  await expect(tile(page, "Orders")).toContainText("1,284");
+  await expect(tile(page, "Orders")).not.toContainText(note);
+
+  await open(page, SALES_PAGE, salesPage({ time_range: null }));
+  await expect(tile(page, "Late orders")).toContainText("Brook & Co");
+  await expect(page.getByText(note)).toHaveCount(0);
 });
 
 test("a custom range needs its end after its start", async ({ page }) => {

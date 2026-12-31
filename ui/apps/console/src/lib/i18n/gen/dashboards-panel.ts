@@ -29,6 +29,7 @@ export const up = (values: { by: string | number }): string => msg("dashboards-p
 export const down = (values: { by: string | number }): string => msg("dashboards-panel", "down", "Down {by} vs previous period", values);
 export const firstRows = (values: { shown: string | number }): string => msg("dashboards-panel", "firstRows", "First {shown} rows. Open the query for the rest.", values);
 export const firstSeries = (values: { hidden: string | number }): string => msg("dashboards-panel", "firstSeries", "{hidden} more columns are in the table.", values);
+export const notByPeriod = (): string => msg("dashboards-panel", "notByPeriod", "The period does not change this chart.");
 export const lineLabel = (values: { title: string | number; points: string | number }): string => msg("dashboards-panel", "lineLabel", "{title}: line chart, {points} points. The arrow keys read the values.", values);
 export const barLabel = (values: { title: string | number; points: string | number }): string => msg("dashboards-panel", "barLabel", "{title}: bar chart, {points} bars. The arrow keys read the values.", values);
 export const tableLabel = (values: { title: string | number }): string => msg("dashboards-panel", "tableLabel", "{title}: rows", values);

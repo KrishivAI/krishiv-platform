@@ -34,7 +34,10 @@ const panel = (id: string, title: string, [x, y, w, h]: Grid, viz: object, sourc
   id,
   title,
   grid: { x, y, w, h },
-  source: source ?? { type: "sql", sql: "SELECT 1" },
+  source: source ?? {
+    type: "sql",
+    sql: "SELECT * FROM sales.orders WHERE paid_at >= :time_from AND paid_at < :time_to",
+  },
   viz,
 });
 
@@ -59,7 +62,7 @@ export const DOCUMENT = {
     ),
     panel("by_day", "Orders by day", [0, 2, 8, 5], { type: "line", x: "day", y: ["eu", "us"] }),
     panel("by_region", "Revenue by region", [8, 2, 4, 5], { type: "bar", x: "region", y: ["revenue"] }),
-    panel("late", "Late orders", [0, 7, 8, 5], { type: "table" }),
+    panel("late", "Late orders", [0, 7, 8, 5], { type: "table" }, { type: "sql", sql: "SELECT * FROM sales.late" }),
     panel("margin", "Margin", [8, 7, 4, 5], { type: "bar", x: "region", y: ["margin"] }),
   ],
 };

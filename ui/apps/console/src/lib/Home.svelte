@@ -16,6 +16,7 @@
   import type { Panel } from "#lib/dashboards/document.ts";
   import { runQuery } from "#lib/dashboards/queries.ts";
   import {
+    agoStart,
     agoText,
     attentionRows,
     boardTexts,
@@ -204,6 +205,7 @@
     t !== undefined && (t.kind !== "query" || opens("queries"));
   const hrefOf = (t: Target | undefined) => (opensTarget(t) ? address(t) : undefined);
   const ago = (at: string) => agoText(at, clock, locale());
+  const began = (at: string) => agoStart(at, clock, locale());
 </script>
 
 <!-- eslint-disable svelte/no-navigation-without-resolve -- address() and consolePath() resolve them -->
@@ -227,7 +229,10 @@
         <h2 id="home-attention">{m.homeAttention()}</h2>
         <ul class="k-list needs" aria-labelledby="home-attention">
           {#each attention as row (row.id)}
-            <ListRow name={row.what} line={row.why ? m.homeSince({ time: ago(row.at), why: row.why }) : ago(row.at)}>
+            <ListRow
+              name={row.what}
+              line={row.why ? m.homeSince({ time: began(row.at), why: row.why }) : began(row.at)}
+            >
               {#snippet end()}
                 {#if opensTarget(row.target)}
                   {@const action = row.target.kind === "requests" ? m.homeDecide() : m.homeOpen()}
@@ -293,7 +298,7 @@
                   name={(askedLevel(r.object, r.verbs) === "view" ? m.homeAskedRow : m.homeAskedOther)({
                     name: r.name,
                   })}
-                  line={m.homeAskedLine({ time: ago(r.created_at) })}
+                  line={m.homeAskedLine({ time: began(r.created_at) })}
                 />
               {/each}
             </ul>
@@ -331,7 +336,7 @@
                 icon={row.icon}
                 name={row.title}
                 href={hrefOf(row.target)}
-                line={row.title === row.kind ? ago(row.at) : m.homeKindAgo({ kind: row.kind, time: ago(row.at) })}
+                line={row.title === row.kind ? began(row.at) : m.homeKindAgo({ kind: row.kind, time: ago(row.at) })}
               />
             {/each}
           </ul>
@@ -392,6 +397,10 @@
     min-height: 36px;
     margin: 0;
     font: var(--t-section);
+  }
+  /* The start stands as close under the title as any first part. */
+  .part > :global(.k-empty) {
+    padding-top: 0;
   }
   .after {
     margin-top: 32px;

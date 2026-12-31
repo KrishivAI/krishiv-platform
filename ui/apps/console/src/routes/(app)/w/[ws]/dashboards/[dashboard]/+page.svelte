@@ -13,6 +13,7 @@
   import { ApiError } from "#lib/api/client.ts";
   import { choiceSearch, readChoices, runBody, type Choices } from "#lib/dashboards/choices.ts";
   import { hasRows, phoneOrder, readDashboard } from "#lib/dashboards/document.ts";
+  import { fixedPanels, savedTextsQuery } from "#lib/dashboards/fixed.ts";
   import { fills, WIDE_COLUMNS } from "#lib/dashboards/flow.ts";
   import Filters from "#lib/dashboards/Filters.svelte";
   import PageMenu from "#lib/dashboards/PageMenu.svelte";
@@ -63,6 +64,9 @@
   let now = $state(Date.now());
 
   const client = useQueryClient();
+  const texts = createQuery(() => savedTextsQuery(ws, d, client));
+  /** The charts that stay as they are when another period is chosen: each says so. */
+  const fixed = $derived(d && d.time_range !== null ? fixedPanels(d, texts.data ?? new Map()) : new Set<string>());
   const history = $derived(page.url.searchParams.has("history"));
   /** The version whose row is open in the panel. */
   const opened = $derived(Number(page.url.searchParams.get("version")) || undefined);
@@ -235,6 +239,7 @@
                 renewing={run.isFetching && run.data !== undefined}
                 {now}
                 retry={() => run.refetch()}
+                fixed={fixed.has(p.id)}
                 flow
               />
             {/each}

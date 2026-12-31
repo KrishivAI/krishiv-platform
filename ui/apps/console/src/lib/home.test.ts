@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { AlertObject } from "./alerts/document";
 import type { Panel } from "./dashboards/document";
 import {
+  agoStart,
   agoText,
   attentionRows,
   chartsOf,
@@ -124,6 +125,8 @@ describe("agoText", () => {
     // A server clock a little ahead.
     expect(ago(-5000)).toBe("now");
     expect(agoText("soon", now, "en")).toBe("");
+    expect(agoStart("soon", now, "en")).toBe("");
+    expect(agoStart(new Date(now - 86_400_000).toISOString(), now, "en")).toBe("Yesterday");
   });
 });
 

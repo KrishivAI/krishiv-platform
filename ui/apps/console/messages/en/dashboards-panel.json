@@ -22,6 +22,7 @@
   "down": "Down {by} vs previous period",
   "firstRows": "First {shown} rows. Open the query for the rest.",
   "firstSeries": "{hidden} more columns are in the table.",
+  "notByPeriod": "The period does not change this chart.",
   "lineLabel": "{title}: line chart, {points} points. The arrow keys read the values.",
   "barLabel": "{title}: bar chart, {points} bars. The arrow keys read the values.",
   "tableLabel": "{title}: rows",

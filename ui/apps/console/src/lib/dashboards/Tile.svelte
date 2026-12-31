@@ -32,6 +32,7 @@
     chosen = false,
     flow = false,
     still = false,
+    fixed = false,
     hint,
     href,
   }: {
@@ -53,6 +54,8 @@
     flow?: boolean;
     /** Its rows are only looked at: the dashboard is being arranged. */
     still?: boolean;
+    /** Its query does not read the dashboard's period. */
+    fixed?: boolean;
     /** Said in place of the rows while there is no run to wait for. */
     hint?: string | undefined;
     /** On another page than its dashboard: where the title leads. What one does with the panel is done there. */
@@ -87,8 +90,7 @@
     <Icon name="warn" small />
     <div>
       <strong>{head}</strong>
-      {#if body}<p>{body}</p>{/if}
-      {#if cls}<code>{cls}</code>{/if}
+      {#if body}<p>{body}</p>{:else if cls}<code>{cls}</code>{/if}
       {#if flow && id}
         <p>
           <a href={resolve("/(app)/w/[ws]/queries/[id]", { ws, id })} aria-label={m.openQueryOf({ title })}>
@@ -228,6 +230,7 @@
       {/if}
       {#if !("missing" in d) && d.hidden > 0}<p class="db-note">{m.firstSeries({ hidden: d.hidden })}</p>{/if}
     {/if}
+    {#if fixed && rows.data && !failure}<p class="db-note">{m.notByPeriod()}</p>{/if}
   </div>
   {#if id && hasRows(panel) && !flow}
     <footer class="db-foot">

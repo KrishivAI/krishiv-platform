@@ -104,6 +104,12 @@ export function agoText(iso: string, now: number, locale?: string): string {
   return format.format(-Math.floor(past / size) || 0, unit);
 }
 
+/** The same at the start of a line: `Yesterday`. */
+export function agoStart(iso: string, now: number, locale?: string): string {
+  const [first = "", ...rest] = agoText(iso, now, locale);
+  return first.toLocaleUpperCase(locale) + rest.join("");
+}
+
 /** `8 min`, `3 hr`: how long something runs so far, in whole units; under a minute in seconds. */
 export function forText(ms: number, locale?: string): string {
   const [unit, size] =

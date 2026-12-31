@@ -463,6 +463,8 @@
 }
 .db-flow .db-table :is(th, td):first-child {
   padding-left: 0;
+  /* A number too: the column that names the rows starts on the page's edge. */
+  text-align: left;
 }
 .db-flow .db-table :is(th, td):last-child {
   padding-right: 0;
