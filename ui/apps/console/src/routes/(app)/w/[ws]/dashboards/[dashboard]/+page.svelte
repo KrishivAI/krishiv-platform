@@ -13,7 +13,7 @@
   import { MediaQuery } from "svelte/reactivity";
   import { ApiError } from "#lib/api/client.ts";
   import { choiceSearch, readChoices, runBody, type Choices } from "#lib/dashboards/choices.ts";
-  import { hasRows, phoneOrder, readDashboard } from "#lib/dashboards/document.ts";
+  import { hasRows, readDashboard } from "#lib/dashboards/document.ts";
   import { fixedPanels, savedTextsQuery } from "#lib/dashboards/fixed.ts";
   import { fills, WIDE_COLUMNS } from "#lib/dashboards/flow.ts";
   import Filters from "#lib/dashboards/Filters.svelte";
@@ -61,7 +61,7 @@
   });
   const parts = $derived(new Map(newer ? [] : run.data?.panels.map((p) => [p.panel, p])));
   const phone = new MediaQuery("(max-width: 767px)");
-  const panels = $derived(d ? (phone.current ? phoneOrder(d.panels) : d.panels) : []);
+  const panels = $derived(d?.panels ?? []);
   const title = $derived(d?.title || object.data?.name || panelText.untitled());
   const refused = $derived(noCompute(run.error));
   const offer = $derived(object.data ? undefined : offerOf(object.error));

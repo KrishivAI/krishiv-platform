@@ -27,19 +27,23 @@ export const createDashboard = async (ws: string, name: string, doc: Raw, key?: 
 /** A 409 says it too of a request that still runs under its key: that one is asked for again, not passed over. */
 const nameTaken = (error: unknown) => error instanceof ApiError && error.errorClass === "KRISHIV_OBJECT_NAME_TAKEN";
 
-/** How many names are tried for a new dashboard before the server's refusal is shown. */
-const TRIES = 20;
+/** How many numbered names are tried for a new dashboard; the names after those end in chance, not in a number. */
+const NUMBERED = 5;
+/** How many names are tried before the server's refusal is shown. */
+const TRIES = 8;
 
 /** Creates an empty dashboard from its title. The server also wants a name of its own kind: where the one made from
- * the title is taken, the next one is tried. `held` keeps each try's key until one succeeds: when no answer came, the
+ * the title is taken, the next one is tried; a title without a Latin letter gives the same name as every other such one,
+ * so counting on would end somewhere. `held` keeps each try's name and key until one succeeds: when no answer came, the
  * dashboard may have been made, and the same try again then gets that one and not a second. */
 export async function createNamed(ws: string, title: string, held: Map<string, string>): Promise<DashboardObject> {
   const base = nameOf(title).slice(0, 60) || "dashboard";
   for (let n = 1; ; n += 1) {
-    const name = n === 1 ? base : `${base}_${n}`;
-    const of = JSON.stringify([ws, name, title]);
+    const of = JSON.stringify([ws, title, n]);
     const key = held.get(of) ?? crypto.randomUUID();
     held.set(of, key);
+    // The end is taken from the key, so the same try has the same name.
+    const name = n === 1 ? base : `${base}_${n <= NUMBERED ? n : key.slice(0, 8)}`;
     try {
       const made = await createDashboard(ws, name, blankDocument(title), key);
       held.clear();

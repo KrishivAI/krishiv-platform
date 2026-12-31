@@ -10,7 +10,7 @@
     add,
     close,
   }: {
-    /** Says why it cannot be added. */ add: (panel: { title: string; source: Source; viz: Viz }) => string;
+    /** Says why it cannot be added. */ add: (panel: { title: string; source: Source; viz: Viz }) => Promise<string>;
     close: () => void;
   } = $props();
 
@@ -28,10 +28,10 @@
   title={e.newText()}
   action={e.add()}
   onclose={close}
-  onsubmit={() => {
+  onsubmit={async () => {
     sent = true;
     if (title.trim() && text.trim())
-      refused = add({ title: title.trim(), source: { type: "none" }, viz: { type: "text", markdown: text } });
+      refused = await add({ title: title.trim(), source: { type: "none" }, viz: { type: "text", markdown: text } });
   }}
 >
   {#snippet notice()}{#if refused}<p class="k-field-msg db-wrong" role="alert">{refused}</p>{/if}{/snippet}

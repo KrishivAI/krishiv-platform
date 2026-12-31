@@ -17860,6 +17860,15 @@
               "type": "string"
             },
             "type": "object"
+          },
+          "version": {
+            "description": "Only this version of the dashboard: when another one is stored, nothing starts (`412`). The stored one,\nwhichever it is, when absent.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "type": "object"

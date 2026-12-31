@@ -122,11 +122,5 @@ export function readDashboard(document: unknown): Dashboard {
   };
 }
 
-/** The order on a phone, where the panels stack: the numbers first, then the rest as they were. */
-export function phoneOrder(panels: readonly Panel[]): Panel[] {
-  const number = (p: Panel) => p.viz.type === "number";
-  return [...panels.filter(number), ...panels.filter((p) => !number(p))];
-}
-
 /** Whether a panel has rows to read (a text panel has none, and the run leaves it out). */
 export const hasRows = (p: Panel): boolean => p.viz.type !== "text" && p.source.type !== "none";

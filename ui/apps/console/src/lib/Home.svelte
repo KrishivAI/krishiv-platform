@@ -9,6 +9,7 @@
   import { createInfiniteQuery, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import type { Attachment } from "svelte/attachments";
   import { alertsQuery } from "#lib/alerts/queries.ts";
+  import { ApiError } from "#lib/api/client.ts";
   import { TABLE_LOADS_SERVED } from "#lib/catalog/served.ts";
   import { usableComputesQuery } from "#lib/computes/queries.ts";
   import { readChoices, runBody } from "#lib/dashboards/choices.ts";
@@ -111,7 +112,8 @@
   /**
    * What is known here may be minutes old, and a run starts a compute that sleeps: both are read again right before
    * it, and one that is to stop within a minute is left to stop. The run itself cannot ask for that, so a compute that
-   * somebody stops in between is still started. A read that differs lands in the cache, which takes the charts away or
+   * somebody stops in between is still started. The run names the version, so that a dashboard which changed in between,
+   * and may have another compute, starts nothing. A read that differs lands in the cache, which takes the charts away or
    * runs those of the newer version.
    */
   async function stillRuns(of: NonNullable<typeof board>): Promise<void> {
@@ -137,19 +139,24 @@
       refresh: "off",
       enabled: of !== undefined && awake,
       request: of
-        ? { ...runBody(readChoices(new URLSearchParams(), of.board)), panels: of.charts.map((p) => p.id) }
+        ? {
+            ...runBody(readChoices(new URLSearchParams(), of.board)),
+            panels: of.charts.map((p) => p.id),
+            version: of.version,
+          }
         : {},
     });
     return {
       ...run,
       queryFn: async () => {
         if (of) await stillRuns(of);
-        const ran = await run.queryFn();
-        if (of && ran.version !== of.version) {
-          void client.invalidateQueries({ queryKey: [...dashboardsKey(ws), "home"] });
-          throw new Error("another version ran");
+        try {
+          return await run.queryFn();
+        } catch (error) {
+          if (error instanceof ApiError && error.status === 412)
+            void client.invalidateQueries({ queryKey: [...dashboardsKey(ws), "home"] });
+          throw error;
         }
-        return ran;
       },
       staleTime: 10 * 60_000,
     };
@@ -245,7 +252,7 @@
     if (t.kind === "alert") return resolve("/(app)/w/[ws]/alerts/[alert]", { ws, alert: t.alert });
     if (t.kind === "run") return resolve("/(app)/w/[ws]/jobs/[job]/runs/[run]", { ws, job: t.job, run: t.run });
     if (t.kind === "requests") return page("/access?tab=requests");
-    return resolve("/(app)/w/[ws]/queries/[id]", { ws, id: t.query });
+    return `${resolve("/(app)/w/[ws]/queries/[id]", { ws, id: t.query })}?${new URLSearchParams(t.at).toString()}`;
   }
   const opensTarget = (t: Target | undefined): t is Target =>
     t !== undefined && (t.kind !== "query" || opens("queries"));

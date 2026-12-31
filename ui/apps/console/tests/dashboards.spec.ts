@@ -301,19 +301,19 @@ test("the arrow keys read a chart, and its rows are a table away", async ({ page
   await expect(bars.locator("[aria-live]")).toHaveText(/Germany.*18,400/);
 });
 
-test("on a phone the numbers come first and the panels stack", async ({ page }) => {
+test("on a phone the panels stack in the order the editor has", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const last = DOCUMENT.panels.map((p) => (p.id === "revenue" ? { ...p, grid: { x: 0, y: 20, w: 3, h: 2 } } : p));
   await open(page, SALES_PAGE, salesPage({ panels: last }));
   await expect(tile(page, "Orders")).toContainText("1,284");
   await expect(page.locator(".db-panel h2")).toHaveText([
     "Orders",
-    "Revenue",
     "About",
     "Orders by day",
     "Revenue by region",
     "Late orders",
     "Margin",
+    "Revenue",
   ]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });

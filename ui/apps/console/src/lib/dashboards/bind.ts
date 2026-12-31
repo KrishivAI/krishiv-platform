@@ -95,6 +95,10 @@ export const needsPeriod = (document: unknown, d: Dashboard): boolean =>
   readsPeriod(document, d) ||
   declared(document).some((p) => typeof p.default !== "string" && fromPeriod(String(p.name), d));
 
+/** Whether an end of the period has a value of the query's own, which it reads as long as the dashboard has no period. */
+export const ownPeriod = (document: unknown, d: Dashboard): boolean =>
+  declared(document).some((p) => typeof p.default === "string" && fromPeriod(String(p.name), d));
+
 /**
  * The text of a saved query's document, as it is saved, with its parameters' values. Null when a declared parameter has
  * no value of its type, read or not: the server's run refuses that. A name that is not declared gets no value.

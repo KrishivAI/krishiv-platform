@@ -8,7 +8,9 @@ import { addToDraft } from "#lib/sql/drafts.ts";
 import { writeFile } from "#lib/sql/files.ts";
 import { createFree, FilesNotServed, untitledName } from "#lib/sql/saved.ts";
 import { DRAFT } from "#lib/sql/tabs.ts";
+import type { QueryAt } from "#lib/query.ts";
 import type { QuerySummary } from "./model.ts";
+import { readRecord } from "./record.ts";
 
 export { encodePath } from "#lib/sql/saved.ts";
 
@@ -18,8 +20,8 @@ export { encodePath } from "#lib/sql/saved.ts";
  * file of My files ("Untitled n.sql"), so an unsaved new query in the editor is left as it is. Answers the path.
  * A server without files gets it under the new query's own text instead.
  */
-export async function openAgain(ws: string, q: Pick<QuerySummary, "id">): Promise<string> {
-  const record = body(await api.GET("/api/v1/w/{ws}/queries/{query_id}", { params: { path: { ws, query_id: q.id } } }));
+export async function openAgain(ws: string, q: Pick<QuerySummary, "id">, at?: QueryAt): Promise<string> {
+  const record = await readRecord(ws, q.id, at);
   if (!record.statement_text) throw new Error(m.runAgainNoText());
   const text = `-- ${m.againMasked()}\n${record.statement_text}\n`;
   try {

@@ -12908,6 +12908,12 @@ export interface components {
             variables?: {
                 [key: string]: string;
             };
+            /**
+             * Format: int64
+             * @description Only this version of the dashboard: when another one is stored, nothing starts (`412`). The stored one,
+             *     whichever it is, when absent.
+             */
+            version?: number | null;
         };
         /** @description One move in `GET /runs/{run}/events`, the run's timeline. */
         RunEvent: {

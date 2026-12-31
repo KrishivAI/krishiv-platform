@@ -3,6 +3,7 @@
 <!-- "New chart": a saved query, how to show it and its name, with its rows below. The columns are chosen from the
      result: the first that is not a number across, the first number up. -->
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import { createQuery } from "@tanstack/svelte-query";
   import * as e from "#lib/i18n/gen/dashboards-edit.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -36,8 +37,12 @@
     /** It runs as soon as the compute is known. */
     waiting: boolean;
     start: (source: Source) => void;
-    /** Takes the panel and the query it reads; says why it cannot be added. */
-    add: (panel: { title: string; source: Source; viz: Viz }, document: unknown) => string;
+    /** Takes the panel, the query it reads and whether this window is still open; says why it cannot be added. */
+    add: (
+      panel: { title: string; source: Source; viz: Viz },
+      document: unknown,
+      still: () => boolean,
+    ) => Promise<string>;
     close: () => void;
   } = $props();
 
@@ -51,6 +56,9 @@
   let number = $state<string | null>(null);
   let sent = $state(false);
   let refused = $state("");
+  let adding = $state(false);
+  let open = true;
+  onDestroy(() => (open = false));
 
   const query = $derived(queries.data?.find((q) => q.name === name));
   const title = $derived(typed ?? (query ? query.title || query.name : ""));
@@ -115,6 +123,16 @@
     refused = "";
   }
 
+  async function submit() {
+    if (adding) return;
+    sent = true;
+    refused = "";
+    if (wrong !== "") return;
+    adding = true;
+    refused = await add({ title: title.trim(), source, viz }, saved.data?.document, () => open);
+    adding = false;
+  }
+
   const FORMS: readonly [Form, () => string][] = [
     ["bar", e.formBar],
     ["line", e.formLine],
@@ -123,16 +141,7 @@
   ];
 </script>
 
-<FormDialog
-  open
-  title={e.newChart()}
-  action={e.add()}
-  onclose={close}
-  onsubmit={() => {
-    sent = true;
-    refused = wrong === "" ? add({ title: title.trim(), source, viz }, saved.data?.document) : "";
-  }}
->
+<FormDialog open title={e.newChart()} action={e.add()} busy={adding} onclose={close} onsubmit={submit}>
   {#snippet notice()}
     {#if refused || (sent && wrong)}<p class="k-field-msg db-wrong" role="alert">{refused || wrong}</p>{/if}
   {/snippet}

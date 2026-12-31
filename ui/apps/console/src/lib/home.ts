@@ -12,9 +12,10 @@ import type { components } from "#lib/api/schema.gen.ts";
 import { readDashboard, type Dashboard, type Panel } from "#lib/dashboards/document.ts";
 import { dashboardsKey } from "#lib/dashboards/queries.ts";
 import * as m from "#lib/i18n/gen/home.ts";
-import type { JobFire, Run } from "#lib/jobs/model.ts";
+import type { Job, JobFire, Run } from "#lib/jobs/model.ts";
 import { stateView, type QueryRecord } from "#lib/queries/model.ts";
 import { listText } from "#lib/queries/words.ts";
+import type { QueryAt } from "#lib/query.ts";
 import type { AccessRequest } from "#lib/requests/queries.ts";
 import { askedLevel } from "#lib/share/levels.ts";
 import { levelWord } from "#lib/share/words.ts";
@@ -26,6 +27,8 @@ export type RecentItem = components["schemas"]["RecentItem"];
 /** The rows a panel of Home shows; the lists have the rest. */
 export const ROWS_SHOWN = 4;
 const RUNS_POLL_MS = 10_000;
+/** How many pages of a list are read to find its newest. */
+const MOST_PAGES = 5;
 
 export const homeQuery = (ws: string) => ({
   queryKey: ["w", ws, "home"],
@@ -59,28 +62,55 @@ export const homeRunsQuery = (ws: string, enabled: boolean) => ({
   refetchInterval: RUNS_POLL_MS,
 });
 
-const FAILED = new Set(["failed", "timed_out"]);
+const FAILED = ["failed", "timed_out"];
+/** How many jobs are asked for their failed run. */
+const JOBS_ASKED = 2 * ROWS_SHOWN;
+
+/**
+ * When a failing job's last failure was queued, and how it ended. A job has its ten newest runs with it; where none of
+ * them failed (they were skipped, or still run), it was before the oldest of them.
+ */
+function lastFailure({ recent_runs: runs = [] }: Job): { at: number; state?: string } {
+  const run = runs.find((r) => FAILED.includes(r.state));
+  if (run) return { at: Date.parse(run.queued_at), state: run.state };
+  return { at: Math.min(...runs.map((r) => Date.parse(r.queued_at))) };
+}
 
 /**
  * The caller's jobs whose last run failed, each as that run, newest first. Home's own `failed_runs` is always empty, and
- * the run list has no filter for the caller's jobs, so each job is asked for its run.
+ * the run list has no filter for the caller's jobs, so the jobs that failed last are asked for that run. The job list
+ * has its own order, so all of the failing ones are read.
  */
 export const failedRunsQuery = (ws: string, enabled: boolean) => ({
   queryKey: ["w", ws, "run", "list", "home", "failed"],
   queryFn: async (): Promise<Run[]> => {
     const path = { ws };
-    const mine = { owner: "me", failing: true, page_size: 2 * ROWS_SHOWN };
-    const { items } = body(await api.GET("/api/v1/w/{ws}/jobs", { params: { path, query: mine } }));
+    const jobs: Job[] = [];
+    let token: string | undefined;
+    for (let i = 0; i < MOST_PAGES; i += 1) {
+      const query = { owner: "me", failing: true, page_size: 1_000, ...(token ? { page_token: token } : {}) };
+      const page = body(await api.GET("/api/v1/w/{ws}/jobs", { params: { path, query } }));
+      jobs.push(...page.items);
+      token = page.next_page_token ?? undefined;
+      if (!token) break;
+    }
+    const last = jobs
+      .map((job) => ({ job: job.id, ...lastFailure(job) }))
+      .sort((a, b) => b.at - a.at)
+      .slice(0, JOBS_ASKED);
+    const newest = (runs: Run[]) => runs.sort((a, b) => Date.parse(endOf(b)) - Date.parse(endOf(a)));
     const runs = await Promise.all(
-      items.map(async ({ id }) => {
-        // The newest may still run, or was skipped.
-        const query = { job: id, page_size: 20 };
-        return body(await api.GET("/api/v1/w/{ws}/runs", { params: { path, query } })).items.find((r) =>
-          FAILED.has(r.state),
+      last.map(async ({ job, state }) => {
+        const found = await Promise.all(
+          (state ? [state] : FAILED).map(async (one) => {
+            const query = { job, state: one as Run["state"], page_size: 1 };
+            return body(await api.GET("/api/v1/w/{ws}/runs", { params: { path, query } })).items;
+          }),
         );
+        return newest(found.flat()).slice(0, 1);
       }),
     );
-    return runs.filter((r) => r !== undefined).sort((a, b) => Date.parse(endOf(b)) - Date.parse(endOf(a)));
+    return newest(runs.flat());
   },
   enabled,
   staleTime: 0,
@@ -122,7 +152,8 @@ export function forText(ms: number, locale?: string): string {
 export type Target =
   | { kind: "alert"; alert: string }
   | { kind: "run"; job: string; run: string }
-  | { kind: "query"; query: string }
+  /** The engine's id names one query only with the compute and the session it ran in. */
+  | { kind: "query"; query: string; at: QueryAt }
   | { kind: "requests" };
 
 /** A row of "Needs you". */
@@ -211,8 +242,13 @@ function nameOf(text?: string | null): string {
   return `${(word > NAME_TEXT / 2 ? cut.slice(0, word) : cut).replace(/[\s,(]+$/, "")}…`;
 }
 
-/** What Home's own answer calls a query: its statement, or the engine's query when it was not sent as one. */
-export const recentId = (q: QueryRecord): string => q.statement_id ?? q.query_id;
+/** What Home's own answer calls a query, its statement; one that was not sent as a statement has its whole key. */
+export const recentId = (q: QueryRecord): string => q.statement_id ?? q.id;
+const queryTarget = (q: QueryRecord): Target => ({
+  kind: "query",
+  query: q.query_id,
+  at: { compute: q.compute_id, session: q.session_id },
+});
 
 export function recentRow(item: RecentItem, queries: readonly QueryRecord[]): RecentRow {
   const record = item.kind === "query" ? queries.find((q) => recentId(q) === item.id) : undefined;
@@ -224,7 +260,7 @@ export function recentRow(item: RecentItem, queries: readonly QueryRecord[]): Re
     kind,
     icon: (KIND_ICON[item.kind] as IconName | undefined) ?? "file",
     at: item.at,
-    ...(record && { target: { kind: "query" as const, query: record.query_id } }),
+    ...(record && { target: queryTarget(record) }),
   };
 }
 
@@ -304,7 +340,7 @@ export function runningRows(
           word: stateView(q.state).word,
           on: q.compute_name ?? "",
           ...(q.started_at && { since: q.started_at }),
-          target: { kind: "query", query: q.query_id },
+          target: queryTarget(q),
         };
       }),
   ];
@@ -393,7 +429,6 @@ export const holdsQuery = (ws: string) => ({
 /** A dashboard as Home needs it: up to two of its charts. */
 export type HomeBoard = { id: string; version: number; board: Dashboard; charts: Panel[] };
 const BOARDS_READ = 3;
-const MOST_PAGES = 5;
 export const CHARTS_SHOWN = 2;
 
 /** The dashboards changed last; Home shows the charts of the first that has any. */

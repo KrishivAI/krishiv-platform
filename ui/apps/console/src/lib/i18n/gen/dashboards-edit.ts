@@ -78,7 +78,7 @@ export const needName = (): string => msg("dashboards-edit", "needName", "Give i
 export const needNumbers = (): string => msg("dashboards-edit", "needNumbers", "This query has no column with numbers. Show it as a table.");
 export const needQuery = (): string => msg("dashboards-edit", "needQuery", "Choose a query.");
 export const needReads = (): string => msg("dashboards-edit", "needReads", "This query may change data, and a chart only reads. Choose another query.");
-export const needRows = (): string => msg("dashboards-edit", "needRows", "A chart needs the query's rows first. Show it as a table, or open the query in the SQL editor.");
+export const needRows = (): string => msg("dashboards-edit", "needRows", "A chart needs the query's rows first. Show it as a table, or run it again.");
 export const needRun = (): string => msg("dashboards-edit", "needRun", "Run the query first.");
 export const needText = (): string => msg("dashboards-edit", "needText", "Write the text.");
 export const needValue = (): string => msg("dashboards-edit", "needValue", "This query reads a value this dashboard does not have. Add a filter with its name first.");
@@ -88,8 +88,9 @@ export const newFromQuery = (): string => msg("dashboards-edit", "newFromQuery",
 export const newText = (): string => msg("dashboards-edit", "newText", "New text");
 export const noPanelsBody = (): string => msg("dashboards-edit", "noPanelsBody", "Add a chart from a saved query or from SQL, then choose how to show it.");
 export const noPanelsTitle = (): string => msg("dashboards-edit", "noPanelsTitle", "Nothing on this dashboard yet");
-export const noQueriesYet = (): string => msg("dashboards-edit", "noQueriesYet", "There is no saved query you can read. Save one from the SQL editor first.");
+export const noQueriesYet = (): string => msg("dashboards-edit", "noQueriesYet", "There is no saved query you can read. Write the SQL yourself under “Filters, SQL and compute”.");
 export const panelSettings = (): string => msg("dashboards-edit", "panelSettings", "Chart settings");
+export const periodChanges = (values: { names: string | number }): string => msg("dashboards-edit", "periodChanges", "This chart needs a period, and these would then show other rows: {names}. Set the dashboard’s period first, under “Filters, SQL and compute”.", values);
 export const placeLabel = (): string => msg("dashboards-edit", "placeLabel", "Place and size");
 export const placeSaid = (values: { title: string | number; n: string | number; of: string | number }): string => msg("dashboards-edit", "placeSaid", "{title}: {n} of {of}", values);
 export const placedAt = (values: { title: string | number; x: string | number; y: string | number; w: string | number; h: string | number }): string => msg("dashboards-edit", "placedAt", "{title}: column {x}, row {y}, {w} wide, {h} high", values);
@@ -112,7 +113,7 @@ export const problemValue = (): string => msg("dashboards-edit", "problemValue",
 export const problemValues = (): string => msg("dashboards-edit", "problemValues", "give the list at least one value");
 export const problemVariables = (): string => msg("dashboards-edit", "problemVariables", "a dashboard has at most 16 filters");
 export const problemsTitle = (): string => msg("dashboards-edit", "problemsTitle", "Not saved yet. First:");
-export const queriesNone = (): string => msg("dashboards-edit", "queriesNone", "There are no saved queries you can read. Write SQL here, or save a query from the SQL editor.");
+export const queriesNone = (): string => msg("dashboards-edit", "queriesNone", "There are no saved queries you can read. Write SQL here.");
 export const queryLabel = (): string => msg("dashboards-edit", "queryLabel", "Saved query");
 export const rangeLabel = (): string => msg("dashboards-edit", "rangeLabel", "Time range");
 export const rangeNone = (): string => msg("dashboards-edit", "rangeNone", "None");

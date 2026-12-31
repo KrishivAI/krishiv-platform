@@ -229,6 +229,36 @@ test("a new dashboard whose answer was lost is asked for again, not made twice",
   expect(tries[1]).toEqual(tries[0]);
 });
 
+test("a name that is taken many times over is left for one that ends in chance", async ({ page }) => {
+  const overrides = editPage({ title: "売上", panels: [], variables: [] });
+  await open(page, overrides, "/w/acme/dashboards");
+  const tries: { name: string; key: string | undefined }[] = [];
+  let lost = false;
+  await page.route(`**${WS}/dashboards`, (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const { name, document } = route.request().postDataJSON() as { name: string; document: object };
+    tries.push({ name, key: route.request().headers()["idempotency-key"] });
+    if (/^[a-z]+(_\d)?$/.test(name))
+      return route.fulfill({
+        status: 409,
+        json: { error: { code: "CONFLICT", class: "KRISHIV_OBJECT_NAME_TAKEN", message: "in use" } },
+      });
+    if (lost) return route.fulfill({ status: 201, json: { ...held(1, document), name } });
+    lost = true;
+    return route.abort();
+  });
+  await page.getByRole("main").getByRole("button", { name: "New", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "New dashboard" });
+  await dialog.getByLabel("Name").fill("売上");
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  expect(tries).toHaveLength(6);
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(page).toHaveURL(`${SALES_PAGE}?change=1`);
+  expect(tries.at(-1)).toEqual(tries[5]);
+  expect(tries[5]?.name).toMatch(/_[0-9a-f]{8}$/);
+});
+
 test("a new dashboard whose first request still runs is asked for again under the same name", async ({ page }) => {
   await open(page, editPage({ title: "Weekly sales", panels: [], variables: [] }), "/w/acme/dashboards");
   const running = { error: { code: "CONFLICT", class: "KRISHIV_IDEMPOTENCY_IN_PROGRESS", message: "still running" } };

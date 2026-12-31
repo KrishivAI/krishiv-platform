@@ -8942,6 +8942,12 @@ export interface components {
       variables?: {
         [key: string]: string;
       };
+      /**
+       * Format: int64
+       * @description Only this version of the dashboard: when another one is stored, nothing starts (`412`). The stored one, whichever
+       *     it is, when absent.
+       */
+      version?: number | null;
     };
     /** @description The answer of a run: what each panel reads its rows from. */
     DashboardRun: {
@@ -18141,7 +18147,12 @@ export interface operations {
   };
   get_query: {
     parameters: {
-      query?: never;
+      query?: {
+        /** @description The compute's id (the record's `compute_id`, or the `cmp_` id of the computes list): only a query on that compute. */
+        compute?: string;
+        /** @description The session's id (the record's `session_id`): only a query of that session. With `compute`, the query key names exactly one query. */
+        session?: string;
+      };
       header?: never;
       path: {
         /** @description The workspace's id or its name. */

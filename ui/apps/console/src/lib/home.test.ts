@@ -49,7 +49,7 @@ describe("recentRow", () => {
       kind: "Query",
       icon: "code",
       at: AT,
-      target: { kind: "query", query: "q1" },
+      target: { kind: "query", query: "q1", at: { compute: record.compute_id, session: record.session_id } },
     });
   });
   it("ends a long first line", () => {
@@ -115,8 +115,12 @@ describe("runningRows", () => {
   it("has the compute of a query and no start before it starts", () => {
     const [row] = runningRows([{ ...record, state: "queued", started_at: null } as QueryRecord], [], new Set());
     expect(row).toMatchObject({ title: "Late devices", word: "Queued", on: "default" });
-    // The query's page reads by the engine's id, not by the list's key.
-    expect(row?.target).toEqual({ kind: "query", query: "q1" });
+    // The query's page reads by the engine's id, in the compute and the session it is unique in.
+    expect(row?.target).toEqual({
+      kind: "query",
+      query: "q1",
+      at: { compute: record.compute_id, session: record.session_id },
+    });
     expect(row).not.toHaveProperty("since");
   });
 });
@@ -205,7 +209,16 @@ describe("continueRows", () => {
   it("has an earlier query that was not sent as a statement, with its page", () => {
     const direct = query(6, "SELECT 6", AT, { statement_id: undefined, id: "c/s/q6", query_id: "q6" });
     expect(continueRows([], [direct], none)).toMatchObject([
-      { id: "q6", title: "SELECT 6", target: { kind: "query", query: "q6" } },
+      { id: "c/s/q6", title: "SELECT 6", target: { kind: "query", query: "q6" } },
+    ]);
+  });
+  it("keeps two such queries apart that have one engine id in two sessions", () => {
+    const direct = (session_id: string, text: string) =>
+      query(6, text, AT, { statement_id: undefined, id: `c/${session_id}/q6`, query_id: "q6", session_id });
+    const rows = continueRows([], [direct("s1", "SELECT 6"), direct("s2", "SELECT 7")], none);
+    expect(rows.map((r) => [r.id, r.target])).toEqual([
+      ["c/s1/q6", expect.objectContaining({ at: expect.objectContaining({ session: "s1" }) })],
+      ["c/s2/q6", expect.objectContaining({ at: expect.objectContaining({ session: "s2" }) })],
     ]);
   });
   it("leaves out what a dashboard ran, by its statement or its text", () => {

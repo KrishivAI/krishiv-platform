@@ -19,7 +19,7 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
-  import { needsPeriod, withValues } from "./bind.ts";
+  import { needsPeriod, ownPeriod, withValues } from "./bind.ts";
   import { problems } from "./check.ts";
   import type { Choices } from "./choices.ts";
   import {
@@ -193,8 +193,40 @@
     await tick();
     document.getElementById(`panel-${panel}`)?.closest(".db-panel")?.scrollIntoView({ block: "nearest" });
   }
-  /** Adds it and closes its window, or says why it cannot. `document`: the saved query the panel reads. */
-  function add(panel: { title: string; source: Source; viz: Viz }, document?: unknown): string {
+  /**
+   * The charts and filters, by name, whose query has times of its own: a first period would take their place and change
+   * their rows. One whose query cannot be read may be such a one; one whose query is gone has no rows to change.
+   */
+  async function ownTimes(panels: readonly Panel[], variables: Dashboard["variables"] = []): Promise<string[]> {
+    const reads = [
+      ...panels.flatMap((p) => (p.source.type === "saved_query" ? [{ name: nameOf(p), query: p.source.name }] : [])),
+      ...variables.flatMap((v) => (v.kind.type === "query" ? [{ name: v.label, query: v.kind.saved_query }] : [])),
+    ];
+    const found = await Promise.all(
+      reads.map(async ({ name, query }) => {
+        try {
+          return ownPeriod((await client.fetchQuery(savedQueryQuery(ws, query))).document, d) ? [name] : [];
+        } catch (error) {
+          return error instanceof ApiError && error.status === 404 ? [] : [name];
+        }
+      }),
+    );
+    return found.flat();
+  }
+  /**
+   * Adds it and closes its window, or says why it cannot. `document`: the saved query the panel reads. `still`: whether
+   * the window that asks is still open once the other charts' queries are read.
+   */
+  async function add(
+    panel: { title: string; source: Source; viz: Viz },
+    document?: unknown,
+    still: () => boolean = () => true,
+  ): Promise<string> {
+    if (d.time_range === null && needsPeriod(document, d)) {
+      const names = await ownTimes(d.panels, d.variables);
+      if (!still()) return "";
+      if (names.length > 0) return e.periodChanges({ names: names.join(", ") });
+    }
     const made = flow.appendNew(
       doc,
       panel,
@@ -208,7 +240,17 @@
     void shown(made.id);
     return "";
   }
-  function putBack(p: Panel) {
+  async function putBack(p: Panel) {
+    // Its own times were in use before a new chart brought the period.
+    if (savedD.time_range === null && d.time_range !== null) {
+      const names = await ownTimes([p]);
+      // Pressed twice, or saved, while its query was read.
+      if (saving || !removed.some((one) => one.id === p.id)) return;
+      if (names.length > 0 && d.time_range !== null) {
+        full = e.periodChanges({ names: names.join(", ") });
+        return;
+      }
+    }
     const raw = panelsOf(saved.doc).find((one) => one.id === p.id);
     const next = raw && flow.append(doc, raw);
     if (!next) {
@@ -284,6 +326,7 @@
     if (saving) return;
     failed = null;
     clashes = null;
+    target = null;
     if (dirty) {
       checked = problems(doc).length > 0;
       if (checked) return;
@@ -294,6 +337,8 @@
         doc = next.document as Raw;
         await onSaved();
       } catch (error) {
+        // It is not saved: the person stays with it, wherever they were going.
+        target = null;
         if (error instanceof ApiError && error.status === 412) await takeIn();
         else failed = error;
         return;
@@ -302,8 +347,10 @@
       }
     }
     passing = true;
+    // eslint-disable-next-line svelte/no-navigation-without-resolve -- the move the person started while it was saved
+    if (target) await goto(target);
     // eslint-disable-next-line svelte/no-navigation-without-resolve -- the page's own address, from the page
-    await goto(back, { replace: true, reset: false });
+    else await goto(back, { replace: true, reset: false });
   }
   /** Somebody saved meanwhile: their version with the changes made here on top, to be looked at and saved again. */
   async function takeIn() {
@@ -323,11 +370,12 @@
   let target: URL | null = null;
   let passing = false;
   beforeNavigate(({ willUnload, cancel, to }) => {
-    if (passing || !dirty) return;
+    if (passing || (!dirty && !saving)) return;
     cancel();
     if (willUnload || !to) return;
     target = to.url;
-    asking = true;
+    // What is being saved cannot be left unsaved any more: the move goes on when the answer is there.
+    if (!saving) asking = true;
   });
   function leave() {
     asking = false;
@@ -347,14 +395,14 @@
   };
 </script>
 
-{#snippet row(name: string, body: string, press: () => void)}
+{#snippet row(name: string, body: string, press: () => unknown)}
   <li>
     <div><b>{name}</b><span>{body}</span></div>
     <button
       type="button"
       class="k-btn k-btn--ghost k-btn--icon"
       aria-label={e.addNamed({ title: name })}
-      onclick={press}
+      onclick={() => void press()}
     >
       <Icon name="plus" small />
     </button>

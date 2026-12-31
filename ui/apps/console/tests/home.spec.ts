@@ -6,7 +6,18 @@ import { expect, test, type Page } from "@playwright/test";
 import { LATE_PAGE } from "./alerts-stubs";
 import { DASHBOARDS, SALES, SALES_PAGE } from "./dashboards-stubs";
 import { BUSY_HOME, FIRST_DAY, INVITED } from "./home-stubs";
-import { ACCESS_REQUESTS_PAGE, CATALOGS, COMPUTES, fullRun, HOME, job, NOW, stubApi, WORKSPACE } from "./stubs";
+import {
+  ACCESS_REQUESTS_PAGE,
+  CATALOGS,
+  COMPUTES,
+  fullRun,
+  HOME,
+  job,
+  NOW,
+  stubApi,
+  WORKSPACE,
+  type Overrides,
+} from "./stubs";
 
 type Stubs = Awaited<ReturnType<typeof stubApi>>;
 
@@ -89,11 +100,11 @@ test("a normal day has what needs the person, two charts of a dashboard, and wha
   const running = main(page).getByRole("region", { name: "Running now" });
   await expect(running.getByRole("link", { name: /^SELECT region, percentile/ })).toHaveAttribute(
     "href",
-    "/w/acme/queries/q_h1",
+    "/w/acme/queries/q_h1?compute=cmp-2&session=s-1",
   );
   await expect(rows(page, "Continue").getByRole("link", { name: /Which devices reported late/ })).toHaveAttribute(
     "href",
-    "/w/acme/queries/q_h3",
+    "/w/acme/queries/q_h3?compute=cmp-2&session=s-1",
   );
   await expect(running.getByRole("link", { name: "All queries" })).toHaveAttribute("href", "/w/acme/queries");
   const reads = stubs.sent.map((s) => new URL(s.request.url()));
@@ -102,42 +113,71 @@ test("a normal day has what needs the person, two charts of a dashboard, and wha
 });
 
 test("the newest failed run of each of the person's own failing jobs needs them", async ({ page }) => {
-  const names = ["a", "b", "c", "d", "e"];
+  // The job list has an order of its own: the job that failed last is on its second page.
+  const names = Array.from("abcdefghijkl");
+  const ended = (name: string) => `2026-11-28T${names.indexOf(name) + 10}:00:00Z`;
+  const failing = (name: string) => ({
+    ...job(name, ["failed"]),
+    // Only skipped runs are left of one job's newest: it is asked for either end.
+    recent_runs: [{ id: `r_${name}`, state: name === "k" ? "skipped" : "timed_out", queued_at: ended(name) }],
+  });
   const stubs = await stubApi(page, {
     [at("jobs")]: {
-      json: (params: URLSearchParams) =>
-        params.get("owner") === "me" && params.get("failing") === "true"
-          ? { items: names.map((n) => job(n, ["failed"])) }
-          : { items: [] },
+      json: (params: URLSearchParams) => {
+        if (params.get("owner") !== "me" || params.get("failing") !== "true") return { items: [] };
+        if (params.get("page_token") === "two") return { items: names.slice(6).map(failing) };
+        return { items: names.slice(0, 6).map(failing), next_page_token: "two" };
+      },
     },
     [at("runs")]: {
       json: (params: URLSearchParams) => {
         const id = params.get("job");
-        if (!id) return { items: [] };
-        const of = { job_id: id, job_name: id.slice(4) };
-        const hour = names.indexOf(of.job_name) + 10;
-        return {
-          items: [
-            fullRun(3, "running", { ...of, id: `${id}_3`, ended_at: null }),
-            fullRun(2, "timed_out", { ...of, id: `${id}_2`, ended_at: `2026-11-28T${hour}:00:00Z` }),
-            fullRun(1, "failed", { ...of, id: `${id}_1` }),
-          ],
-        };
+        const state = params.get("state");
+        if (!id || !state) return { items: [] };
+        const name = id.slice(4);
+        const of = { job_id: id, job_name: name, id: `${id}_${state}` };
+        const ended_at = state === "timed_out" ? ended(name) : "2026-11-27T10:00:00Z";
+        return { items: [fullRun(1, state, { ...of, ended_at })] };
       },
     },
   });
   await page.goto("/w/acme");
   const needs = rows(page, "Needs you");
   await expect(needs.filter({ hasText: "timed out" })).toHaveCount(4);
-  await expect(needs.first().getByRole("link", { name: "Open: e timed out" })).toHaveAttribute(
-    "href",
-    "/w/acme/jobs/job_e/runs/job_e_2",
-  );
+  await expect(needs.getByRole("link", { name: /^Open: . timed out$/ })).toHaveCount(4);
+  for (const [i, name] of ["l", "k", "j", "i"].entries())
+    await expect(needs.nth(i).getByRole("link", { name: `Open: ${name} timed out` })).toHaveAttribute(
+      "href",
+      `/w/acme/jobs/job_${name}/runs/job_${name}_timed_out`,
+    );
   await expect(main(page).getByRole("link", { name: "All failed jobs" })).toHaveAttribute(
     "href",
     "/w/acme/jobs?failing=1",
   );
   await stubs.idle();
+  const asked = stubs.sent.map((s) => new URL(s.request.url())).filter((u) => u.searchParams.has("job"));
+  expect(asked.filter((u) => u.searchParams.get("job") === "job_k")).toHaveLength(2);
+  expect(new Set(asked.map((u) => u.searchParams.get("job"))).size).toBe(8);
+});
+
+test("a dashboard that changed right before its charts run is read again, and the newer one runs", async ({ page }) => {
+  const overrides: Overrides = { ...BUSY_HOME };
+  const stubs = await stubApi(page, overrides);
+  const sales = at(`dashboards/${SALES}`);
+  const read = (overrides[sales] as unknown as { json: { version: number } }).json;
+  const asked: (number | undefined)[] = [];
+  await page.route("**/dashboards/*:run", (route) => {
+    asked.push((route.request().postDataJSON() as { version?: number }).version);
+    if (asked.length > 1) return route.fallback();
+    // Somebody saved it after Home's last look: the server starts nothing.
+    overrides[sales] = { json: { ...read, version: read.version + 1 } };
+    const error = { code: "stale_version", message: "it changed" };
+    return route.fulfill({ status: 412, json: { error } });
+  });
+  await page.goto("/w/acme");
+  await expect(main(page).locator(".db-panel svg").first()).toBeVisible({ timeout: 15_000 });
+  await stubs.idle();
+  expect(asked).toEqual([read.version, read.version + 1]);
 });
 
 test("Home starts no compute for its charts", async ({ page }) => {

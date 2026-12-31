@@ -1008,6 +1008,15 @@ async fn a_run_starts_one_statement_a_panel() -> TestResult {
     );
     assert_eq!(statements[2].parameters, Parameters::Named(vec![us]));
 
+    // A run of one version starts nothing once another one is stored.
+    let asked_for = |version: u64| json!({"panels": ["d"], "version": version});
+    let stale = send(&app, "POST", &uri, Some(asked_for(2)), None).await?;
+    assert_eq!(stale.status, StatusCode::PRECONDITION_FAILED);
+    assert!(!f.starts.was_asked());
+    let current = send(&app, "POST", &uri, Some(asked_for(1)), None).await?;
+    assert_eq!(current.status, StatusCode::OK, "{}", current.body);
+    assert_eq!(f.starts.asked().len(), 1);
+
     // Only the panels asked for; a text panel starts nothing, and then no compute is asked.
     let only = json!({"panels": ["d"]});
     let run = send(&app, "POST", &uri, Some(only), None).await?;

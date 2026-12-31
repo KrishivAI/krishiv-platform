@@ -3974,6 +3974,7 @@ class RunDashboard(TypedDict):
     panels: NotRequired[Union[list[str], None]]
     time_range: NotRequired[Union[str, None]]
     variables: NotRequired[dict[str, str]]
+    version: NotRequired[Union[int, None]]
 
 
 class RunEvent(TypedDict):

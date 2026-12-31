@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
-import { instantsOf, namesIn, needsPeriod, readsPeriod, withValues } from "./bind.ts";
+import { instantsOf, namesIn, needsPeriod, ownPeriod, readsPeriod, withValues } from "./bind.ts";
 import { readDashboard } from "./document.ts";
 
 const NOW = Date.parse("2026-12-30T12:00:00Z");
@@ -129,5 +129,20 @@ describe("withValues", () => {
     expect(withValues(query("n > :least", { ...least, default: "x" }), d, none, NOW)).toBeNull();
     expect(withValues(query("n > :least", least), d, none, NOW)).toBeNull();
     expect(withValues(query("SELECT 1", least), d, none, NOW)).toBeNull();
+  });
+});
+
+describe("ownPeriod", () => {
+  const from = { name: "time_from", type: "timestamp" };
+  const document = (p: object) => ({ sql: "at >= :time_from", parameters: [p] });
+  it("is a default of the query's own for an end of the period", () => {
+    expect(ownPeriod(document({ ...from, default: "2026-12-01T00:00:00Z" }), d)).toBe(true);
+    expect(ownPeriod(document(from), d)).toBe(false);
+    expect(ownPeriod(document({ name: "least", type: "long", default: "5" }), d)).toBe(false);
+  });
+  it("is not one that a filter of the same name gives", () => {
+    const own = { name: "time_from", label: "From", kind: { type: "text" }, default: null };
+    const filtered = readDashboard({ panels: [], variables: [own] });
+    expect(ownPeriod(document({ ...from, default: "2026-12-01T00:00:00Z" }), filtered)).toBe(false);
   });
 });

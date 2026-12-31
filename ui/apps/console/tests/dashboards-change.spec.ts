@@ -198,6 +198,70 @@ test("nothing can be moved while it is being saved", async ({ page }) => {
   await expect(page).toHaveURL(SALES_PAGE);
 });
 
+test("a move made while it is being saved goes on once it is saved, and not when it is refused", async ({ page }) => {
+  const overrides = editPage();
+  await open(page, overrides);
+  let answer = () => {};
+  let refuse = true;
+  await page.route(`**${ONE}`, async (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback();
+    await new Promise<void>((go) => (answer = go));
+    if (refuse) return route.fulfill({ status: 500, json: { error: { code: "internal", message: "x" } } });
+    return route.fallback();
+  });
+  const leave = page.getByRole("dialog", { name: "Leave without saving?" });
+  const saveAndGo = async () => {
+    await button(page, "Done").click();
+    await expect(page.locator(".db-arrange")).toHaveAttribute("inert");
+    await page.getByRole("link", { name: "Dashboards", exact: true }).first().click();
+    await expect(leave).toHaveCount(0);
+    await expect(page).toHaveURL(CHANGE);
+    answer();
+  };
+  await button(page, "Remove: About").click();
+  await saveAndGo();
+  await expect(page.locator(".db-arrange")).not.toHaveAttribute("inert");
+  await expect(page).toHaveURL(CHANGE);
+  await expect(page.getByRole("main").getByRole("alert").first()).toBeVisible();
+  refuse = false;
+  await saveAndGo();
+  await expect(page).toHaveURL("/w/acme/dashboards");
+});
+
+test("a chart that needs a period is not added while another chart has times of its own", async ({ page }) => {
+  const own = "sqry_01jf0wnt1me500000000000000";
+  const list = (editPage()[`GET ${WS}/saved-queries`] as { json: { items: object[] } }).json.items;
+  const at = { name: "time_from", type: "timestamp" };
+  const sql = "SELECT * FROM late WHERE at >= :time_from";
+  const kept = { ...DOCUMENT.panels[0], id: "kept", title: "Orders since May" };
+  const { sent } = await open(page, {
+    ...editPage({
+      panels: [{ ...kept, source: { type: "saved_query", name: "own_times" } }],
+      variables: [],
+      time_range: null,
+    }),
+    [`GET ${WS}/saved-queries/${LATE}`]: {
+      json: { ...held(1, { version: 1, title: "Late", sql, parameters: [at] }), id: LATE },
+    },
+    [`GET ${WS}/saved-queries`]: { json: { items: [...list, { ...list[0], id: own, name: "own_times" }] } },
+    [`GET ${WS}/saved-queries/${own}`]: {
+      json: {
+        ...held(1, { version: 1, title: "Own", sql, parameters: [{ ...at, default: "2026-05-01T00:00:00Z" }] }),
+        id: own,
+      },
+    },
+  });
+  await button(page, "New chart from a query").click();
+  const dialog = page.getByRole("dialog", { name: "New chart" });
+  await dialog.getByLabel("Query").selectOption({ label: "Late orders by customer" });
+  await dialog.getByRole("button", { name: "Run" }).click();
+  await expect(dialog.getByRole("group", { name: /bar chart, 3 bars/ })).toBeVisible();
+  await dialog.getByRole("button", { name: "Add" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("these would then show other rows: Orders since May.");
+  await expect(order(page)).toHaveCount(1);
+  expect(sent).toHaveLength(0);
+});
+
 test("a chart that reads the period gives a new dashboard its period", async ({ page }) => {
   const late = `GET ${WS}/saved-queries/${LATE}`;
   const sql = "SELECT * FROM late WHERE at >= :time_from AND at < :time_to";
