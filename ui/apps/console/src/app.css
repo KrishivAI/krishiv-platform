@@ -122,63 +122,38 @@ dialog.k-palette::backdrop {
   content: attr(data-initials);
 }
 
-/* Pages before sign-in (sign-in.html, setup.html, invite.html, device.html). `.auth-or` and `.auth-foot` are the
-   wireframes' pages.css rules, not yet in @krishiv/ui; the rest are the console's. */
-.auth-or {
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
-  align-items: center;
-  gap: 12px;
-  color: var(--muted);
-  font-size: 13px;
-}
-.auth-or::before,
-.auth-or::after {
-  content: "";
-  height: 1px;
-  background: var(--border);
-}
+/* Pages before sign-in: the parts `.auth-card` (@krishiv/ui) holds. */
 .auth-foot {
-  display: grid;
-  gap: var(--space-2);
+  margin-top: var(--space-6);
   color: var(--muted);
   font-size: 13px;
-  text-align: center;
 }
-.auth-choice {
+.auth-notice {
   display: grid;
-  gap: var(--space-2);
-  margin: 0;
-  padding: 0;
-  border: 0;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-3);
 }
-.auth-choice legend {
-  padding: 0;
-  margin-bottom: var(--space-1);
+.auth-notice > .i {
+  margin-top: 2px;
+  color: var(--err);
 }
-/* On a form with fields above it, the choice is its own framed group, set apart from the field help. */
-.auth-choice--framed {
+.auth-notice.warn > .i {
+  color: var(--warn);
+}
+.auth-notice p {
+  color: var(--text-2);
+}
+.auth-notice .k-btn {
   margin-top: var(--space-2);
-  padding: var(--space-3);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
 }
-.auth-choice--framed legend {
-  padding: 0 var(--space-1);
+/* A code to compare with the terminal's, and one to type. */
+.auth-code {
+  font: 600 24px/32px var(--font-mono);
+  letter-spacing: 0.12em;
 }
-.auth-choice .k-check {
-  min-height: var(--ctl-h-touch);
-}
-/* Where a multi-page flow is (setup: account, second step, recovery codes), a short line above the title. */
-.auth-step {
-  margin: 0 0 var(--space-1);
-  color: var(--muted);
-  font-size: 13px;
-}
-/* The second step's switch between the app's code and a recovery code, under the field it changes. */
-.auth-switch {
-  display: flex;
-  width: fit-content;
+.auth-card .auth-digits {
+  font: 500 20px/28px var(--font-mono);
+  letter-spacing: 0.3em;
 }
 .auth-secret {
   overflow-wrap: anywhere;

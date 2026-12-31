@@ -14,12 +14,13 @@
   import { api, ApiError, body } from "#lib/api/client.ts";
   import AuthCard from "#lib/auth/AuthCard.svelte";
   import AuthHead from "#lib/auth/AuthHead.svelte";
+  import AuthNotice from "#lib/auth/AuthNotice.svelte";
   import { tooLong, tooShort } from "#lib/auth/password.ts";
   import Enrol from "#lib/auth/Enrol.svelte";
   import FormError from "#lib/auth/FormError.svelte";
   import SecondStep from "#lib/auth/SecondStep.svelte";
   import { httpsUrl } from "#lib/auth/ceremony.ts";
-  import { AUTHENTICATOR_APP_SERVED, RECOVERY_CODES_SERVED } from "#lib/auth/served.ts";
+  import { AUTHENTICATOR_APP_SERVED } from "#lib/auth/served.ts";
   import { passkeysAvailable } from "#lib/auth/webauthn.ts";
   import { stageOf, type SignIn, type Stage } from "#lib/auth/flow.ts";
   import { forgetSetupRedirects } from "#lib/prefs.ts";
@@ -59,8 +60,6 @@
   );
   // A reset of someone's sign-in uses the same link and is never worded as "you were added".
   const reset = $derived(inv?.purpose === "reset");
-  // Someone new who sets a password goes through three pages, as in setup: the account, the second step, the codes.
-  const numbered = $derived(mode === "password" && !reset);
   // A reset of the second step only: the password stays, and the page asks for the one the person has.
   const keeps = $derived(inv?.keeps_password === true);
   const until = $derived(
@@ -155,47 +154,44 @@
     <Enrol
       kind={mode === "passkey" ? "passkey" : undefined}
       app={inv?.methods.authenticator_app}
-      steps={numbered}
       onDone={signedIn}
       onSessionEnded={sessionEnded}
     />
   {:else if stage?.kind === "second_step"}
     <SecondStep {onStep} steps={stage.steps} />
   {:else if stage?.kind === "unknown"}
-    <h1>{m.titleNoOrg()}</h1>
-    <p role="alert">{auth.unknownStep()}</p>
+    <AuthHead title={m.titleNoOrg()} />
+    <AuthNotice title={auth.unknownStep()} line={auth.unknownStepLine()} />
   {:else if invitation.isPending}
-    <h1>{m.titleNoOrg()}</h1>
+    <AuthHead title={m.titleNoOrg()} />
     <Loading stage={m.loading()} />
   {:else if notFound}
-    <h1>{m.notFoundTitle()}</h1>
-    <p>{m.notFoundBody()}</p>
+    <AuthHead title={m.notFoundTitle()} lead={m.notFoundBody()} />
+    <p>{m.notFoundAsk()}</p>
+    <a class="k-btn k-btn--primary" href={resolve("/(public)/login")}>{m.signIn()}</a>
   {:else if invitation.isError}
-    <h1>{m.titleNoOrg()}</h1>
+    <AuthHead title={m.titleNoOrg()} />
     <ErrorState error={invitation.error} onRetry={() => invitation.refetch()} />
   {:else if inv && mode}
-    <AuthHead
-      title={reset ? m.resetTitle() : m.title({ organization: inv.organization })}
-      step={numbered ? (RECOVERY_CODES_SERVED ? auth.stepAccount() : auth.stepAccountOfTwo()) : undefined}
-    >
-      <p class="muted">
+    <AuthHead title={reset ? m.resetTitle() : m.title({ organization: inv.organization })}>
+      <p>
         {reset ? m.resetBy({ inviter: inv.inviter, organization: inv.organization }) : m.by({ inviter: inv.inviter })}
         {#if until}{reset ? m.resetUntil({ date: until }) : m.until({ date: until })}{/if}
       </p>
     </AuthHead>
     {#if mode === "oidc"}
-      <button class="k-btn k-btn--primary k-btn--lg" type="button" disabled={busy} onclick={withoutPassword}>
-        <Icon name="key" />{provider ? auth.provider({ provider }) : m.submitProvider()}
+      <button class="k-btn k-btn--primary" type="button" disabled={busy} onclick={withoutPassword}>
+        {provider ? auth.provider({ provider }) : m.submitProvider()}
       </button>
     {:else if noPasskey}
       <!-- Said before anything is accepted: the link still works in a browser that can add a passkey. -->
-      <div class="k-callout k-callout--err" role="alert">
-        <Icon name="err" />
-        <p>{mode === "passkey" ? auth.passkeyNeeded() : auth.passkeyRequired()}</p>
-      </div>
+      <AuthNotice
+        title={auth.noPasskeyTitle()}
+        line={mode === "passkey" ? auth.passkeyNeeded() : auth.passkeyRequired()}
+      />
     {:else if mode === "passkey"}
-      <button class="k-btn k-btn--primary k-btn--lg" type="button" disabled={busy} onclick={withoutPassword}>
-        <Icon name="lock" />{m.submitPasskey()}
+      <button class="k-btn k-btn--primary" type="button" disabled={busy} onclick={withoutPassword}>
+        <Icon name="key" />{m.submitPasskey()}
       </button>
     {:else}
       <form class="stack" onsubmit={withPassword}>
@@ -206,9 +202,9 @@
           {/snippet}
         </Field>
         <Field
-          label={keeps ? profile.passwordCurrent() : auth.newPassword()}
+          label={keeps ? profile.passwordCurrent() : auth.choosePassword()}
           id="password"
-          help={keeps ? undefined : auth.passwordHelp()}
+          hint={keeps ? undefined : auth.passwordHelp()}
           error={passwordMsg}
         >
           {#snippet control(at)}
@@ -222,19 +218,20 @@
             />
           {/snippet}
         </Field>
-        <button class="k-btn k-btn--primary" disabled={busy}>{m.submit()}</button>
+        <button class="k-btn k-btn--primary" disabled={busy}>{auth.next()}</button>
       </form>
     {/if}
     {#if timedOut}
-      <div class="k-callout k-callout--warn" role="status">
-        <Icon name="warn" />
-        <p>{m.timedOut()}</p>
-      </div>
+      <AuthNotice tone="warn" role="status" title={m.timedOut()} line={m.timedOutLine()} />
     {/if}
-    {#if error !== undefined}<FormError {error} invalid={m.invalid()} taken={m.taken()} />{/if}
+    {#if error !== undefined}<FormError
+        {error}
+        invalid={{ title: m.invalid(), line: m.invalidLine() }}
+        taken={{ title: m.taken(), line: m.takenLine() }}
+      />{/if}
   {:else}
-    <h1>{m.titleNoOrg()}</h1>
-    <p role="alert">{auth.unknownStep()}</p>
+    <AuthHead title={m.titleNoOrg()} />
+    <AuthNotice title={auth.unknownStep()} line={auth.unknownStepLine()} />
   {/if}
-  {#snippet foot()}<p>{reset && inv ? m.resetNotYou({ inviter: inv.inviter }) : m.notYou()}</p>{/snippet}
+  {#if reset && inv && stage === undefined}<p class="auth-foot">{m.resetNotYou({ inviter: inv.inviter })}</p>{/if}
 </AuthCard>

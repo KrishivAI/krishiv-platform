@@ -12,22 +12,22 @@ afterEach(async () => {
 
 describe("message catalog", () => {
   it("fills a value", () => {
-    expect(m.until({ date: "Dec 8, 2026" })).toBe("This invitation expires on Dec 8, 2026.");
+    expect(m.until({ date: "Dec 8, 2026" })).toBe("The link works until Dec 8, 2026.");
   });
 
   it("chooses the plural form by the locale's rules and formats the count", () => {
-    expect(auth.rateLimited({ count: 1 })).toBe("Too many attempts. Try again in 1 minute.");
-    expect(auth.rateLimited({ count: 3 })).toBe("Too many attempts. Try again in 3 minutes.");
-    expect(auth.rateLimited({ count: 1200 })).toBe("Too many attempts. Try again in 1,200 minutes.");
+    expect(auth.rateLimitedWait({ count: 1 })).toBe("Try again in 1 minute.");
+    expect(auth.rateLimitedWait({ count: 3 })).toBe("Try again in 3 minutes.");
+    expect(auth.rateLimitedWait({ count: 1200 })).toBe("Try again in 1,200 minutes.");
   });
 
   it("switches to the generated pseudo-locale, about 40% longer, placeholders kept", async () => {
     const en = m.until({ date: "x" });
     await setLocale("en-XA");
     const xa = m.until({ date: "x" });
-    expect(xa).toMatch(/^\[Thîš .* x\. ·+\]$/);
+    expect(xa).toMatch(/^\[Thé .* x\. ·+\]$/);
     expect(xa.length).toBeGreaterThanOrEqual(Math.floor(en.length * 1.4));
-    expect(auth.rateLimited({ count: 2 })).toBe("[Töö máñý áttémptš. Trý ágáîñ îñ 2 mîñütéš. ··················]");
+    expect(auth.rateLimitedWait({ count: 2 })).toBe("[Trý ágáîñ îñ 2 mîñütéš. ··········]");
   });
 
   it("picks a supported locale from the browser's list", () => {

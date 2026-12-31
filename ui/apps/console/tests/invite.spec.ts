@@ -16,8 +16,8 @@ const NO_PASSWORD = { ...AUTH_METHODS, password: false };
 test("says who invited, to which organization and until when", async ({ page }) => {
   await stubApi(page);
   await page.goto("/invite/c0de");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("You were added to Acme");
-  await expect(page.getByText("Dana Ito invited you. This invitation expires on Dec 1, 2026.")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Join Acme");
+  await expect(page.getByText("Dana Ito invited you. The link works until Dec 1, 2026.")).toBeVisible();
   await expect(page.getByLabel("Email")).toHaveValue("m***@example.com");
   await expect(page.getByLabel("Email")).toHaveAttribute("readonly", "");
 });
@@ -30,10 +30,9 @@ test("a reset of someone's sign-in is worded as a reset, never as an addition", 
   await expect(
     page.getByText(/^Dana Ito reset your sign-in to Acme\. .* This link works once, until Dec 1, 2026\.$/),
   ).toBeVisible();
-  await expect(page.getByText(/You were added|invited you/)).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Set password and continue" })).toBeVisible();
+  await expect(page.getByText(/Join|invited you/)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Continue" })).toBeVisible();
   await fitsEverywhere(page, page.getByRole("main"));
-  await expect(page.locator("main")).not.toContainText("Step 1 of");
 });
 
 test("a second-step reset asks for the current password, whatever its length", async ({ page }) => {
@@ -44,11 +43,11 @@ test("a second-step reset asks for the current password, whatever its length", a
   await page.goto("/invite/c0de");
   const password = page.getByLabel("Current password");
   await expect(password).toHaveAttribute("autocomplete", "current-password");
-  await expect(page.getByLabel("New password")).toHaveCount(0);
+  await expect(page.getByLabel("Choose a password")).toHaveCount(0);
   await password.fill("short");
   await fitsEverywhere(page, page.getByRole("main"));
   const sent = page.waitForRequest("**/api/v1/auth/invitations/c0de:accept");
-  await page.getByRole("button", { name: "Set password and continue" }).click();
+  await page.getByRole("button", { name: "Continue" }).click();
   expect((await sent).postDataJSON()).toEqual({ password: "short" });
 });
 
@@ -58,9 +57,9 @@ test("an email that already has an account says so, and to sign in instead", asy
     r.fulfill({ status: 409, json: ERROR("conflict") }),
   );
   await page.goto("/invite/c0de");
-  await page.getByLabel("New password").fill("a long enough password");
-  await page.getByRole("button", { name: "Set password and continue" }).click();
-  await expect(page.getByRole("alert")).toContainText("An account with this email already exists. Sign in instead.");
+  await page.getByLabel("Choose a password").fill("a long enough password");
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByRole("alert")).toContainText("An account with this email already exists Sign in instead.");
   await fitsEverywhere(page, page.getByRole("main"));
 });
 
@@ -71,8 +70,8 @@ test("a short password is refused before any call", async ({ page }) => {
     if (r.url().endsWith(":accept")) accepted = true;
   });
   await page.goto("/invite/c0de");
-  await page.getByLabel("New password", { exact: true }).fill("short");
-  await page.getByRole("button", { name: "Set password and continue" }).click();
+  await page.getByLabel("Choose a password").fill("short");
+  await page.getByRole("button", { name: "Continue" }).click();
   await expect(page.getByText("Use 8 characters or more.")).toBeVisible();
   expect(accepted).toBe(false);
 });
@@ -85,13 +84,13 @@ test("a password over the server's 1,024 bytes is refused before any call, under
   });
   await page.goto("/invite/c0de");
   // 256 emoji are 1,024 bytes; one more character is over.
-  await page.getByLabel("New password", { exact: true }).fill("😀".repeat(256) + "a");
-  await page.getByRole("button", { name: "Set password and continue" }).click();
-  await expect(page.getByLabel("New password", { exact: true })).toHaveAccessibleDescription(
+  await page.getByLabel("Choose a password").fill("😀".repeat(256) + "a");
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByLabel("Choose a password")).toHaveAccessibleDescription(
     "8 characters or more. Use a shorter password.",
   );
-  await expect(page.getByLabel("New password", { exact: true })).toHaveAttribute("aria-invalid", "true");
-  await expect(page.getByText("This invitation link did not work.", { exact: false })).toHaveCount(0);
+  await expect(page.getByLabel("Choose a password")).toHaveAttribute("aria-invalid", "true");
+  await expect(page.getByText("This invitation link did not work", { exact: false })).toHaveCount(0);
   expect(accepted).toBe(false);
 });
 
@@ -102,10 +101,10 @@ test("a 400 that names no field says the invitation did not work and whom to ask
     json: ERROR("invalid_request"),
   });
   await page.goto("/invite/c0de");
-  await page.getByLabel("New password", { exact: true }).fill("a long enough password");
-  await page.getByRole("button", { name: "Set password and continue" }).click();
+  await page.getByLabel("Choose a password").fill("a long enough password");
+  await page.getByRole("button", { name: "Continue" }).click();
   await expect(page.getByRole("alert")).toHaveText(
-    "This invitation link did not work. Ask the person who invited you to send a new one.",
+    "This invitation link did not work Ask the person who invited you to send a new one.",
   );
 });
 
@@ -117,21 +116,19 @@ test("a password and a one-time code, then the codes and the console", async ({ 
   await answerWith(page, "POST", "/api/v1/me/credentials/totp:finish", { status: 201, json: ENROLLED("totp") });
   await page.addInitScript(() => localStorage.setItem("krishiv.lastWorkspace", "acme"));
   await page.goto("/invite/c0de");
-  await expect(page.locator("main")).toContainText("Step 1 of 3: your account");
-  await page.getByLabel("New password", { exact: true }).fill("a long enough password");
+  await page.getByLabel("Choose a password").fill("a long enough password");
   const sent = await bodyOf(page, "/api/v1/auth/invitations/c0de:accept", () =>
-    page.getByRole("button", { name: "Set password and continue" }).click(),
+    page.getByRole("button", { name: "Continue" }).click(),
   );
   expect(sent).toEqual({ password: "a long enough password" });
-  await expect(page.locator("main")).toContainText("Step 2 of 3: two-step sign-in");
-  await page.getByLabel("One-time code from an authenticator app").check();
-  await page.getByRole("button", { name: "Continue" }).click();
-  await page.getByLabel("Code from your authenticator app").fill("123456");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Add a second step");
+  await page.getByRole("button", { name: /^Authenticator app/ }).click();
+  await page.getByLabel("Code", { exact: true }).fill("123456");
   const code = await bodyOf(page, "/api/v1/me/credentials/totp:finish", () =>
     page.getByRole("button", { name: "Continue" }).click(),
   );
   expect(code).toEqual({ challenge_id: "ch-totp", code: "123456" });
-  await expect(page.locator("main")).toContainText("Step 3 of 3: recovery codes");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Your recovery codes");
   await page.getByRole("button", { name: "I have saved them, continue" }).click();
   await expect(page).toHaveURL(/\/w\/acme$/);
 });
@@ -143,7 +140,7 @@ test("oidc only: accepting sends the browser to the provider", async ({ page }) 
     route.fulfill({ contentType: "text/html", body: "<title>Okta</title>" }),
   );
   await page.goto("/invite/c0de");
-  await expect(page.getByLabel("New password", { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel("Choose a password")).toHaveCount(0);
   const sent = await bodyOf(page, "/api/v1/auth/invitations/c0de:accept", () =>
     page.getByRole("button", { name: "Continue with Okta" }).click(),
   );
@@ -188,10 +185,13 @@ test("passkey only: accepting enrols a passkey, then the codes and the console",
 test("an unknown, used or expired code is one state, not an error page", async ({ page }) => {
   await stubApi(page, { "GET /api/v1/auth/invitations/c0de": { status: 404, json: ERROR("not_found") } });
   await page.goto("/invite/c0de");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("This invitation link does not work");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("This link no longer works");
+  await expect(page.getByText("It was used already, or it is too old.")).toBeVisible();
   await expect(
-    page.getByText("It may have ended or been used already. Ask the person who invited you to send a new one."),
+    page.getByText("Ask the person who invited you for a new one. If you have an account, sign in."),
   ).toBeVisible();
+  await page.getByRole("link", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(/\/login$/);
 });
 
 test("passkey only: a step that timed out comes back to the invitation, which accepts again", async ({ page }) => {
@@ -209,9 +209,7 @@ test("passkey only: a step that timed out comes back to the invitation, which ac
   await page.goto("/invite/c0de");
   await page.getByRole("button", { name: "Accept and add a passkey" }).click();
   await page.getByRole("button", { name: "Add passkey" }).click();
-  await expect(page.getByRole("status").locator("p")).toHaveText(
-    "Adding a passkey was not finished. Accept again to continue.",
-  );
+  await expect(page.getByRole("status")).toHaveText("Adding a passkey was not finished Accept again to continue.");
   await expect(page).toHaveURL(/\/invite\/c0de$/);
   const again = await bodyOf(page, "/api/v1/auth/invitations/c0de:accept", () =>
     page.getByRole("button", { name: "Accept and add a passkey" }).click(),
@@ -235,7 +233,7 @@ test("passkey only on a browser without passkeys: the invitation says so before 
   });
   await page.goto("/invite/c0de");
   await expect(page.getByRole("alert")).toHaveText(
-    "This organization signs in only with passkeys, and this browser cannot add one. Open this page in a browser that can.",
+    "This browser cannot use a passkey This organization signs in only with passkeys. Open this page in a browser that has them.",
   );
   await expect(page.getByRole("button", { name: "Accept and add a passkey" })).toHaveCount(0);
   expect(accepts).toEqual([]);

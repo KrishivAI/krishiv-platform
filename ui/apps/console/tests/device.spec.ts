@@ -8,17 +8,20 @@ import { stubApi } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 test("shows where the request came from, and Confirm lets the CLI in", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-11-28T18:22:00Z"));
   await stubApi(page);
   await answerWith(page, "POST", "/api/v1/me/device-requests/WDJB-MJHT:approve", { status: 204, json: null });
   await page.goto("/device?code=wdjbmjht");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Confirm the sign-in from your terminal");
-  await expect(page.getByText("Signed in as Asha Rao")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Is this you?");
+  await expect(page.getByText("A program wants to sign in as Asha Rao.")).toBeVisible();
   await expect(page.getByText("WDJB-MJHT")).toBeVisible();
-  await expect(page.getByRole("term")).toHaveText(["Computer", "Network address", "Near", "Asked at"]);
-  await expect(page.getByRole("definition")).toHaveText(["priya-mbp", "203.0.113.24", "Pune, India", /\d/]);
+  // The computer, then where it is, its address and how long ago it asked.
+  await expect(page.getByRole("main").getByRole("listitem")).toHaveText(
+    /priya-mbp\s*Pune, India · 203\.0\.113\.24 · 1 minute ago/,
+  );
   await Promise.all([
     page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/WDJB-MJHT:approve")),
-    page.getByRole("button", { name: "Confirm sign-in" }).click(),
+    page.getByRole("button", { name: "Yes, sign in" }).click(),
   ]);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Confirmed");
   await expect(page.getByRole("status")).toHaveText("Go back to your terminal. You can close this tab.");
@@ -30,7 +33,7 @@ test("the CLI's link fills the code in and approves nothing until Confirm", asyn
   const stubs = await stubApi(page);
   await page.goto("/device?user_code=WDJB-MJHT");
   await expect(page.getByText("WDJB-MJHT")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Confirm sign-in" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Yes, sign in" })).toBeVisible();
   expect(stubs.sent.some((s) => s.path.endsWith(":approve"))).toBe(false);
 });
 
@@ -38,7 +41,7 @@ test("Deny ends the request", async ({ page }) => {
   const stubs = await stubApi(page);
   await answerWith(page, "POST", "/api/v1/me/device-requests/WDJB-MJHT:deny", { status: 204, json: null });
   await page.goto("/device?code=WDJB-MJHT");
-  await page.getByRole("button", { name: "Deny, this was not me" }).click();
+  await page.getByRole("button", { name: "No, this is not me" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Denied");
   expect(stubs.sent.some((s) => s.path.endsWith("WDJB-MJHT:approve"))).toBe(false);
 });
@@ -48,7 +51,7 @@ test("a typed code is looked up in the CLI's form", async ({ page }) => {
   await page.goto("/device");
   await page.getByLabel("Code shown in your terminal").fill("wdjb mjht");
   await page.getByRole("button", { name: "Continue" }).click();
-  await expect(page.getByRole("button", { name: "Confirm sign-in" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Yes, sign in" })).toBeVisible();
 });
 
 test("an expired or used code says to run krishiv login again", async ({ page }) => {
@@ -57,7 +60,7 @@ test("an expired or used code says to run krishiv login again", async ({ page })
   const alert = page.getByRole("alert");
   await expect(alert).toContainText("This code has expired or was already used");
   await expect(alert).toContainText("Run “krishiv login” again in your terminal for a new code.");
-  await expect(page.getByRole("button", { name: "Confirm sign-in" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Yes, sign in" })).toHaveCount(0);
 });
 
 const REQUEST = "GET /api/v1/me/device-requests/WDJB-MJHT";
@@ -96,7 +99,7 @@ test("after an expired link, another code can be typed", async ({ page }) => {
   await expect(field).toHaveValue("");
   await field.fill("WDJB-MJHT");
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("button", { name: "Confirm sign-in" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Yes, sign in" })).toBeVisible();
 });
 
 test("too many lookups offer no button that would only fail again", async ({ page }) => {

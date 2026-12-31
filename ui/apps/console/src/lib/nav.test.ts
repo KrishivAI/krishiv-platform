@@ -56,6 +56,10 @@ describe("loginHref", () => {
     expect(loginHref("/")).toBe("/login");
     expect(loginHref("/login?next=/x")).toBe("/login");
   });
+  it("says that the person was signed out, with and without a page to come back to", () => {
+    expect(loginHref("/w/a", true)).toBe("/login?next=%2Fw%2Fa&session=out");
+    expect(loginHref("/", true)).toBe("/login?session=out");
+  });
 });
 
 describe("enrolHref", () => {

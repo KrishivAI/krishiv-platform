@@ -1,16 +1,10 @@
 {
-  "title": "Confirm the sign-in from your terminal",
+  "title": "Sign in to your terminal",
   "signedInAs": "Signed in as {name}",
   "codeLabel": "Code shown in your terminal",
-  "codeHelp": "Check it matches the code in your terminal.",
-  "next": "Continue",
-  "host": "Computer",
-  "address": "Network address",
-  "place": "Near",
-  "time": "Asked at",
-  "confirm": "Confirm sign-in",
-  "deny": "Deny, this was not me",
-  "denyNote": "Denying ends the request. Your admin can see it in the audit log.",
+  "codeHelp": "The same code must stand in your terminal.",
+  "confirm": "Yes, sign in",
+  "deny": "No, this is not me",
   "confirmedTitle": "Confirmed",
   "confirmedBody": "Go back to your terminal. You can close this tab.",
   "deniedTitle": "Denied",
@@ -19,5 +13,9 @@
   "expiredBody": "Run “krishiv login” again in your terminal for a new code.",
   "unknownCode": "No sign-in request has this code. Check the code in your terminal and type it again.",
   "anotherCode": "Use another code",
-  "loading": "Looking up the request…"
+  "loading": "Looking up the request…",
+  "askTitle": "Is this you?",
+  "askLead": "A program wants to sign in as {name}.",
+  "from": "{where} · {address} · {ago}",
+  "fromNoPlace": "{address} · {ago}"
 }

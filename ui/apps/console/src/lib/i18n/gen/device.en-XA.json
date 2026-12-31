@@ -1,16 +1,10 @@
 {
-  "title": "[Çöñfîrm thé šîgñ-îñ fröm ýöür térmîñál ··············]",
+  "title": "[Šîgñ îñ tö ýöür térmîñál ········]",
   "signedInAs": "[Šîgñéd îñ áš {name} ······]",
   "codeLabel": "[Çödé šhöwñ îñ ýöür térmîñál ·········]",
-  "codeHelp": "[Çhéçk ît mátçhéš thé çödé îñ ýöür térmîñál. ················]",
-  "next": "[Çöñtîñüé ··]",
-  "host": "[Çömpütér ··]",
-  "address": "[Ñétwörk áddréšš ····]",
-  "place": "[Ñéár ·]",
-  "time": "[Åškéd át ··]",
-  "confirm": "[Çöñfîrm šîgñ-îñ ····]",
-  "deny": "[Déñý, thîš wáš ñöt mé ·······]",
-  "denyNote": "[Déñýîñg éñdš thé réqüéšt. Yöür ádmîñ çáñ šéé ît îñ thé áüdît lög. ························]",
+  "codeHelp": "[Thé šámé çödé müšt štáñd îñ ýöür térmîñál. ···············]",
+  "confirm": "[Yéš, šîgñ îñ ···]",
+  "deny": "[Ñö, thîš îš ñöt mé ······]",
   "confirmedTitle": "[Çöñfîrméd ··]",
   "confirmedBody": "[Gö báçk tö ýöür térmîñál. Yöü çáñ çlöšé thîš táb. ··················]",
   "deniedTitle": "[Déñîéd ·]",
@@ -19,5 +13,9 @@
   "expiredBody": "[Rüñ “krîšhîv lögîñ” ágáîñ îñ ýöür térmîñál för á ñéw çödé. ······················]",
   "unknownCode": "[Ñö šîgñ-îñ réqüéšt háš thîš çödé. Çhéçk thé çödé îñ ýöür térmîñál áñd týpé ît ágáîñ. ································]",
   "anotherCode": "[Üšé áñöthér çödé ·····]",
-  "loading": "[Löökîñg üp thé réqüéšt… ········]"
+  "loading": "[Löökîñg üp thé réqüéšt… ········]",
+  "askTitle": "[Îš thîš ýöü? ···]",
+  "askLead": "[Å prögrám wáñtš tö šîgñ îñ áš {name}. ·············]",
+  "from": "[{where} · {address} · {ago} ·········]",
+  "fromNoPlace": "[{address} · {ago} ·····]"
 }

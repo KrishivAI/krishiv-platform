@@ -31,10 +31,15 @@ export function safeNext(next: string | null | undefined, origin: string): strin
   return path === undefined || BEFORE_SIGN_IN.test(path) ? undefined : path;
 }
 
-/** The sign-in address that comes back to `here` (a path with its query) afterwards. */
-export function loginHref(here: string): string {
+/**
+ * The sign-in address that comes back to `here` (a path with its query) afterwards. `signedOut`: the person was signed
+ * in on this page and is not any more, which the sign-in page says (`session=out`).
+ */
+export function loginHref(here: string, signedOut = false): string {
   const login = resolve("/(public)/login");
-  return here === "/" || BEFORE_SIGN_IN.test(here) ? login : `${login}?next=${encodeURIComponent(here)}`;
+  const next = here === "/" || BEFORE_SIGN_IN.test(here) ? "" : `next=${encodeURIComponent(here)}`;
+  const query = [next, signedOut && "session=out"].filter(Boolean).join("&");
+  return query ? `${login}?${query}` : login;
 }
 
 /**
