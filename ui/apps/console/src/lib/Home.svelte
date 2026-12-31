@@ -6,7 +6,7 @@
      demand: the frame around it stays within its script budget. The start stays when the rest cannot be read. -->
 <script lang="ts">
   import { resolve } from "$app/paths";
-  import { createInfiniteQuery, createQuery } from "@tanstack/svelte-query";
+  import { createInfiniteQuery, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import type { Attachment } from "svelte/attachments";
   import { alertsQuery } from "#lib/alerts/queries.ts";
   import { TABLE_LOADS_SERVED } from "#lib/catalog/served.ts";
@@ -14,7 +14,7 @@
   import { readChoices, runBody } from "#lib/dashboards/choices.ts";
   import "#lib/dashboards/dashboards.css";
   import type { Panel } from "#lib/dashboards/document.ts";
-  import { runQuery } from "#lib/dashboards/queries.ts";
+  import { dashboardQuery, dashboardsKey, runQuery } from "#lib/dashboards/queries.ts";
   import {
     agoStart,
     agoText,
@@ -30,6 +30,7 @@
     nextFires,
     ownQueriesQuery,
     partWidths,
+    recentId,
     requestRows,
     ROWS_SHOWN,
     runningRows,
@@ -55,6 +56,7 @@
   import ListRow from "#lib/ui/ListRow.svelte";
 
   const { ws }: { ws: string } = $props();
+  const client = useQueryClient();
 
   const caps = createQuery(() => capabilitiesQuery(ws));
   const me = createQuery(() => meQuery());
@@ -82,6 +84,10 @@
   const running = createQuery(() => homeRunsQuery(ws, opens("jobs")));
   const failed = createQuery(() => failedRunsQuery(ws, opens("jobs")));
   const requests = createInfiniteQuery(() => ({ ...requestsQuery(ws), enabled: ACCESS_REQUESTS_SERVED }));
+  // As the alerts: one this person decides may be on a later page.
+  $effect(() => {
+    if (requests.hasNextPage && !requests.isFetching && !requests.isError) void requests.fetchNextPage();
+  });
   const fires = createQuery(() => ({ ...jobFiresQuery(ws), enabled: opens("jobs") }));
   const holds = createQuery(() => ({ ...holdsQuery(ws), enabled: opens("catalog") }));
 
@@ -98,17 +104,47 @@
   const awake = $derived(
     (elsewhere ? computes.data?.items.find((c) => c.name === compute)?.state : home.data?.compute?.state) === "running",
   );
-  const charts = createQuery(() => ({
-    ...runQuery(ws, board?.id ?? "", {
-      version: board?.version,
+  /**
+   * What is known here may be minutes old, and a run starts a compute that sleeps: both are read again right before
+   * it. The run itself cannot ask for that, so a compute that stops in between is still started. A read that differs
+   * lands in the cache, which takes the charts away or runs those of the newer version.
+   */
+  async function stillRuns(of: NonNullable<typeof board>): Promise<void> {
+    const [stored, mine] = await Promise.all([
+      client.fetchQuery({ ...dashboardQuery(ws, of.id), staleTime: 0 }),
+      client.fetchQuery({ ...homeQuery(ws), staleTime: 0 }),
+    ]);
+    if (stored.version !== of.version) {
+      void client.invalidateQueries({ queryKey: [...dashboardsKey(ws), "home"] });
+      throw new Error("the dashboard has a newer version");
+    }
+    const on = of.board.compute ?? mine.compute?.name;
+    const state =
+      on === mine.compute?.name
+        ? mine.compute?.state
+        : (await client.fetchQuery({ ...usableComputesQuery(ws), staleTime: 0 })).items.find((c) => c.name === on)
+            ?.state;
+    if (state !== "running") throw new Error("the compute does not run");
+  }
+  const charts = createQuery(() => {
+    const of = board;
+    const run = runQuery(ws, of?.id ?? "", {
+      version: of?.version,
       refresh: "off",
-      enabled: board !== undefined && awake,
-      request: board
-        ? { ...runBody(readChoices(new URLSearchParams(), board.board)), panels: board.charts.map((p) => p.id) }
+      enabled: of !== undefined && awake,
+      request: of
+        ? { ...runBody(readChoices(new URLSearchParams(), of.board)), panels: of.charts.map((p) => p.id) }
         : {},
-    }),
-    staleTime: 10 * 60_000,
-  }));
+    });
+    return {
+      ...run,
+      queryFn: async () => {
+        if (of) await stillRuns(of);
+        return run.queryFn();
+      },
+      staleTime: 10 * 60_000,
+    };
+  });
   const chartRuns = $derived(new Map(charts.data?.panels.map((p) => [p.panel, p])));
 
   const asked = $derived(requests.data?.pages.flatMap((p) => p.items) ?? []);
@@ -131,7 +167,7 @@
       : continueRows(
           // What still runs has a part of its own.
           (home.data?.recent ?? []).filter(
-            (r) => !live.data?.some((q) => q.statement_id === r.id) && !running.data?.some((run) => run.id === r.id),
+            (r) => !live.data?.some((q) => recentId(q) === r.id) && !running.data?.some((run) => run.id === r.id),
           ),
           queries.data ?? [],
           {
@@ -153,7 +189,7 @@
   // Nothing is said to be missing before every list that is read has answered; one that is not read stays idle.
   const reading = $derived(
     [home, caps, me, alerts, live, running, failed, holds, requests, fires, boards, queries].some((q) => q.isLoading) ||
-      (alerts.hasNextPage && !alerts.isError),
+      [alerts, requests].some((q) => q.hasNextPage && !q.isError),
   );
 
   const mayBring = $derived(mayCreate("connection") || !sampleRefused(caps.data));

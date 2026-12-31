@@ -23,10 +23,10 @@ export class Drafts {
   /** A plain record: svelte/reactivity would land in the file that every page loads. */
   #held = $state.raw<Record<string, Draft>>({});
   #ws: string;
-  /** Reads a saved query's text. */
-  #read: (name: string) => Promise<string>;
+  /** Reads a saved query's text; null when one of its parameters has no value. */
+  #read: (name: string) => Promise<string | null>;
 
-  constructor(ws: string, read: (name: string) => Promise<string>) {
+  constructor(ws: string, read: (name: string) => Promise<string | null>) {
     this.#ws = ws;
     this.#read = read;
   }
@@ -46,7 +46,7 @@ export class Drafts {
     this.#keep(key, { state: "starting" });
     try {
       const sql = source.type === "sql" ? source.sql : await this.#read(source.name);
-      if (readsParameters(sql)) {
+      if (sql === null || readsParameters(sql)) {
         this.#keep(key, { state: "parameters" });
         return;
       }

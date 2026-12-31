@@ -1,8 +1,6 @@
 {
   "untitled": "Untitled",
   "loadingPanel": "Loading {title}",
-  "openQuery": "Open query",
-  "openQueryOf": "Open query: {title}",
   "asOf": "As of {time}",
   "showTable": "Show as a table",
   "showChart": "Show as a chart",
@@ -20,7 +18,7 @@
   "noChange": "No change vs previous period",
   "up": "Up {by} vs previous period",
   "down": "Down {by} vs previous period",
-  "firstRows": "First {shown} rows. Open the query for the rest.",
+  "firstRows": "First {shown} rows",
   "firstSeries": "{hidden} more columns are in the table.",
   "notByPeriod": "The period does not change this chart.",
   "lineLabel": "{title}: line chart, {points} points. The arrow keys read the values.",

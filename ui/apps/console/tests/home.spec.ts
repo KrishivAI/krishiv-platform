@@ -89,7 +89,11 @@ test("a normal day has what needs the person, two charts of a dashboard, and wha
   const running = main(page).getByRole("region", { name: "Running now" });
   await expect(running.getByRole("link", { name: /^SELECT region, percentile/ })).toHaveAttribute(
     "href",
-    /^\/w\/acme\/queries\/./,
+    "/w/acme/queries/q_h1",
+  );
+  await expect(rows(page, "Continue").getByRole("link", { name: /Which devices reported late/ })).toHaveAttribute(
+    "href",
+    "/w/acme/queries/q_h3",
   );
   await expect(running.getByRole("link", { name: "All queries" })).toHaveAttribute("href", "/w/acme/queries");
   const reads = stubs.sent.map((s) => new URL(s.request.url()));
@@ -146,6 +150,38 @@ test("Home starts no compute for its charts", async ({ page }) => {
   await stubs.idle();
   expect(runsOf(stubs)).toHaveLength(0);
   await expect(main(page).locator(".db-panel")).toHaveCount(0);
+});
+
+test("a compute that stopped since Home was read is not started by the charts", async ({ page }) => {
+  const overrides = { ...BUSY_HOME };
+  const stubs = await stubApi(page, overrides);
+  // The first answer says it runs; every later one that it stopped.
+  let reads = 0;
+  await page.route(`**/api/v1/w/${WORKSPACE.id}/home`, (route) => {
+    reads += 1;
+    if (reads === 1) return route.fulfill({ json: { ...HOME, compute: { ...HOME.compute, state: "running" } } });
+    return route.fulfill({ json: { ...HOME, compute: { ...HOME.compute, state: "stopped" } } });
+  });
+  await page.goto("/w/acme");
+  await expect.poll(() => reads).toBeGreaterThan(1);
+  await expect(rows(page, "Next runs")).toHaveCount(2);
+  await stubs.idle();
+  expect(runsOf(stubs)).toHaveLength(0);
+  await expect(main(page).locator(".db-panel")).toHaveCount(0);
+});
+
+test("a request to decide on a later page needs the person too", async ({ page }) => {
+  const [first, ...others] = (ACCESS_REQUESTS_PAGE[at("access-requests")] as { json: { items: object[] } }).json.items;
+  await stubApi(page, {
+    ...BUSY_HOME,
+    [at("access-requests")]: {
+      json: (params: URLSearchParams) =>
+        params.get("page_token") === "two" ? { items: [first] } : { items: others, next_page_token: "two" },
+    },
+  });
+  await page.goto("/w/acme");
+  await expect(main(page).getByRole("link", { name: /^Decide: / })).toHaveCount(2);
+  await expect(rows(page, "Needs you").filter({ hasText: "fleet-health" })).toHaveCount(1);
 });
 
 for (const width of [1440, 2560, 3440]) {

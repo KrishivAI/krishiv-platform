@@ -35,6 +35,7 @@ describe("onlyReads", () => {
     "WITH a AS (SELECT 1) -- x\rINSERT INTO t SELECT * FROM a",
     // Comments inside comments: what follows the first end counts.
     "WITH a AS (SELECT 1) /* /* */ INSERT INTO t SELECT 1 */",
+    "WITH a AS (SELECT 1) /* /* */ ' */ INSERT INTO t SELECT '1'",
     // Where a raw text ends is not known here, so nothing is taken for a text.
     "WITH a AS (SELECT r'\\') INSERT INTO t SELECT '1'",
     "SELECT r'\\'; DROP TABLE t --'",

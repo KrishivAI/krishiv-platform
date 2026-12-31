@@ -188,10 +188,11 @@ export function vizAs(form: Form, from: Viz, columns: readonly Column[]): Viz {
   if (form === "table") return { type: "table" };
   const numbers = columns.filter((c) => isNumeric(c.type));
   const number = (numbers.find((c) => !/(^|_)id$/i.test(c.name)) ?? numbers[0])?.name ?? "";
-  const other = columns.find((c) => !isNumeric(c.type))?.name ?? columns.find((c) => c.name !== number)?.name ?? "";
   const up = from.type === "number" ? [from.value] : from.type === "line" || from.type === "bar" ? from.y : [];
   const y = up.filter((name) => name !== "");
-  if (form === "number") return { type: "number", value: y[0] ?? number };
+  const shown = y[0] ?? number;
+  if (form === "number") return { type: "number", value: shown };
+  const other = columns.find((c) => !isNumeric(c.type))?.name ?? columns.find((c) => c.name !== shown)?.name ?? "";
   const x = from.type === "line" || from.type === "bar" ? from.x : "";
   return { type: form, x: x || other, y: y.length > 0 ? y : number ? [number] : [] };
 }

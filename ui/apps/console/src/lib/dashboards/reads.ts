@@ -9,7 +9,9 @@ const QUOTED = /'[^']*'|"[^"]*"|`[^`]*`|--[^\r\n]*|\/\*[^]*?\*\//g;
 
 /** One statement that begins as a query does and has no word that writes, also not after `WITH` or `FROM`. */
 export function onlyReads(sql: string): boolean {
-  const code = sql.includes("\\") ? sql : sql.replace(QUOTED, " ");
+  // The engine reads a comment inside a comment and this pattern does not: with one, nothing is taken away.
+  const nested = sql.match(QUOTED)?.some((part) => part.startsWith("/*") && part.indexOf("/*", 1) > 0) ?? false;
+  const code = nested || sql.includes("\\") ? sql : sql.replace(QUOTED, " ");
   return (
     /^[\s(]*(select|with|from|values|table)\b/i.test(code) &&
     !/;\s*\S/.test(code) &&

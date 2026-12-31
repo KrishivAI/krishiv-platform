@@ -113,6 +113,14 @@ describe("another form", () => {
     expect(vizAs("number", { type: "table" }, ids.slice(0, 1))).toEqual({ type: "number", value: "order_id" });
     expect(vizAs("number", { type: "line", x: "day", y: ["a", "b"] }, columns)).toEqual({ type: "number", value: "a" });
     expect(vizAs("bar", { type: "table" }, [])).toEqual({ type: "bar", x: "", y: [] });
+    // Two numbers and nothing else: the one that is not shown goes across.
+    const numbers = ["order_id", "amount"].map((name) => ({ name, type: "bigint", nullable: false }));
+    expect(vizAs("bar", { type: "number", value: "order_id" }, numbers)).toEqual({
+      type: "bar",
+      x: "amount",
+      y: ["order_id"],
+    });
+    expect(vizAs("bar", { type: "table" }, numbers)).toEqual({ type: "bar", x: "order_id", y: ["amount"] });
   });
 });
 

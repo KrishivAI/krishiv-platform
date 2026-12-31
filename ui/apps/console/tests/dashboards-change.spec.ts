@@ -4,7 +4,7 @@
 // query, a text, one saved version at Done, and a save that is refused, late or left out.
 import { expect, test, type Page } from "@playwright/test";
 import { ALL_RIGHTS, DOCUMENT, editPage, LATE, MEERA, SALES, SALES_PAGE, WS } from "./dashboards-stubs";
-import { NOW, stubApi, type Overrides } from "./stubs";
+import { COMPUTES, NOW, stubApi, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 const ONE = `${WS}/dashboards/${SALES}`;
@@ -272,6 +272,89 @@ test("somebody else saved first: both changes are kept, and Done saves against t
   await expect(page).toHaveURL(SALES_PAGE);
   expect(sent.at(-1)?.match).toMatch(/^"?5"?$/);
   expect(read(sent.at(-1)?.document)).not.toContain("about");
+});
+
+for (const [what, answer] of [
+  ["the right to change it", { json: { ...held(5, DOCUMENT), privileges: ["READ"] } }],
+  ["the dashboard", { status: 404, json: { error: { code: "not_found", message: "no" } } }],
+] as const) {
+  test(`a person who loses ${what} while changing keeps their changes on the page`, async ({ page }) => {
+    const overrides = editPage();
+    await open(page, overrides);
+    await button(page, "Remove: About").click();
+    overrides[`PATCH ${ONE}`] = { status: 412, json: { error: { code: "PRECONDITION_FAILED", message: "stale" } } };
+    overrides[`GET ${ONE}`] = answer;
+    const again = page.waitForResponse((r) => r.request().method() === "GET" && r.url().endsWith(ONE));
+    await button(page, "Done").click();
+    await again;
+    await expect(page.getByRole("alert").first()).toBeVisible();
+    await expect(button(page, "Done")).toBeVisible();
+    await expect(order(page)).toHaveCount(6);
+  });
+}
+
+test("a dashboard without a compute of its own runs on the one named default, and on no other", async ({ page }) => {
+  const { stubs } = await open(page, editPage({ compute: null }));
+  await button(page, "New chart from a query").click();
+  const dialog = page.getByRole("dialog", { name: "New chart" });
+  await dialog.getByLabel("Query").selectOption({ label: "Late orders by customer" });
+  await dialog.getByRole("button", { name: "Run" }).click();
+  await expect(dialog.getByRole("group", { name: /bar chart, 3 bars/ })).toBeVisible();
+  const ran = stubs.sent.find((s) => s.path === `${WS}/statements` && s.request.method() === "POST");
+  expect(ran?.request.postDataJSON()).toMatchObject({ compute: "default" });
+});
+
+test("without a compute named default a new chart says to choose one, and runs nothing", async ({ page }) => {
+  const { stubs } = await open(page, {
+    ...editPage({ compute: null }),
+    [`GET ${WS}/computes`]: { json: { ...COMPUTES, items: COMPUTES.items.filter((c) => c.name !== "default") } },
+  });
+  await button(page, "New chart from a query").click();
+  const dialog = page.getByRole("dialog", { name: "New chart" });
+  await dialog.getByLabel("Query").selectOption({ label: "Late orders by customer" });
+  await expect(dialog.getByRole("group", { name: "Preview" })).toContainText("Choose a compute to see rows here.");
+  await expect(dialog.getByRole("button", { name: "Run" })).toBeDisabled();
+  expect(stubs.sent.filter((s) => s.path === `${WS}/statements`)).toHaveLength(0);
+});
+
+test("a chart is not added before its query has been read", async ({ page }) => {
+  await open(page);
+  let answer = () => {};
+  const held = new Promise<void>((done) => (answer = done));
+  await page.route(`**${WS}/saved-queries/${LATE}`, async (route) => {
+    await held;
+    return route.fallback();
+  });
+  await button(page, "New chart from a query").click();
+  const dialog = page.getByRole("dialog", { name: "New chart" });
+  await dialog.getByLabel("Query").selectOption({ label: "Late orders by customer" });
+  await dialog.getByLabel("Show as").selectOption({ label: "Table" });
+  await dialog.getByRole("button", { name: "Run" }).click();
+  await dialog.getByRole("button", { name: "Add" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("The rows are still being read.");
+  answer();
+  await expect(dialog.getByRole("table")).toContainText("Lindqvist AB");
+  await dialog.getByRole("button", { name: "Add" }).click();
+  await expect(dialog).toHaveCount(0);
+});
+
+test("a full dashboard says why nothing more fits, and the window stays with what was typed", async ({ page }) => {
+  const about = DOCUMENT.panels.find((p) => p.id === "about");
+  const panels = Array.from({ length: 48 }, (_, i) => ({
+    ...about,
+    id: `p${i}`,
+    title: `Text ${i}`,
+    grid: { x: 0, y: i * 2, w: 12, h: 2 },
+  }));
+  await open(page, editPage({ panels }));
+  await button(page, "Add Text").click();
+  const dialog = page.getByRole("dialog", { name: "New text" });
+  await dialog.getByLabel("Name").fill("Read me");
+  await dialog.getByLabel("Text").fill("One more.");
+  await dialog.getByRole("button", { name: "Add" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("at most 48 charts");
+  await expect(dialog.getByLabel("Text")).toHaveValue("One more.");
+  await expect(order(page)).toHaveCount(48);
 });
 
 test("a save that is refused says so and keeps the changes", async ({ page }) => {

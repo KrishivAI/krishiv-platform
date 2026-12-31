@@ -11,9 +11,7 @@
   import { MediaQuery } from "svelte/reactivity";
   import { ApiError } from "#lib/api/client.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
-  import { storedChoice } from "#lib/computes/current.svelte.ts";
-  import { pickCompute } from "#lib/computes/picker.ts";
-  import { defaultComputeQuery, usableComputesQuery } from "#lib/computes/queries.ts";
+  import { usableComputesQuery } from "#lib/computes/queries.ts";
   import * as e from "#lib/i18n/gen/dashboards-edit.ts";
   import * as m from "#lib/i18n/gen/dashboards.ts";
   import * as panelText from "#lib/i18n/gen/dashboards-panel.ts";
@@ -25,6 +23,7 @@
   import { problems } from "./check.ts";
   import type { Choices } from "./choices.ts";
   import {
+    computeOf,
     GRID_COLUMNS,
     hasRows,
     readDashboard,
@@ -36,7 +35,7 @@
   } from "./document.ts";
   import { Drafts } from "./drafts.svelte.ts";
   import { savedQueryQuery, saveDashboard } from "./edit-queries.ts";
-  import { panelsOf, same, type Raw } from "./edit.ts";
+  import { MAX_PANELS, panelsOf, same, type Raw } from "./edit.ts";
   import * as flow from "./flow.ts";
   import { merge } from "./merge.ts";
   import NewChart from "./NewChart.svelte";
@@ -81,6 +80,8 @@
   let failed = $state.raw<unknown>(null);
   let clashes = $state.raw<readonly string[] | null>(null);
   let checked = $state(false);
+  /** Why a removed panel could not come back. */
+  let full = $state("");
 
   const d = $derived(readDashboard(doc));
   const dirty = $derived(!same(doc, saved.doc));
@@ -93,18 +94,13 @@
 
   // ---- The rows of a panel that is not saved yet ----
   const usable = createQuery(() => usableComputesQuery(ws));
-  const wsDefault = createQuery(() => defaultComputeQuery(ws));
-  const compute = $derived(d.compute ?? pickCompute(usable.data?.items ?? [], storedChoice(ws), wsDefault.data)?.name);
+  const compute = $derived(computeOf(d, usable.data?.items.map((c) => c.name) ?? []));
   /** The period a dashboard starts with, once a chart that reads one is added to it. */
   const FIRST_PERIOD = "last_7d";
-  /** The saved queries read here that ask for the period. */
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- read on a press only, never drawn
-  const timed = new Set<string>();
   const drafts = new Drafts(
     untrack(() => ws),
     async (name) => {
       const { document } = await client.fetchQuery(savedQueryQuery(ws, name));
-      if (readsPeriod(document, d)) timed.add(name);
       return withValues(document, { ...d, time_range: d.time_range ?? FIRST_PERIOD }, choices, Date.now());
     },
   );
@@ -135,7 +131,10 @@
   function change(next: Raw) {
     doc = next;
     checked = false;
+    full = "";
   }
+  /** Why no panel can be added, in words. */
+  const noRoom = () => problemText({ what: d.panels.length >= MAX_PANELS ? "panels" : "place" }, d);
   function move(p: Panel, by: -1 | 1) {
     const to = d.panels.indexOf(p) + by;
     change(flow.moveTo(doc, p.id, to));
@@ -154,26 +153,27 @@
     await tick();
     document.getElementById(`panel-${panel}`)?.closest(".db-panel")?.scrollIntoView({ block: "nearest" });
   }
-  function add(panel: { title: string; source: Source; viz: Viz }) {
+  /** Adds it and closes its window, or says why it cannot. `document`: the saved query the panel reads. */
+  function add(panel: { title: string; source: Source; viz: Viz }, document?: unknown): string {
     const made = flow.appendNew(
       doc,
       panel,
       panelsOf(saved.doc).map((p) => p.id),
     );
+    if (!made) return noRoom();
     adding = null;
-    if (!made) {
-      checked = true;
-      return;
-    }
-    const { source } = panel;
-    const first = d.time_range === null && source.type === "saved_query" && timed.has(source.name);
+    const first = d.time_range === null && readsPeriod(document, d);
     change(first ? { ...made.doc, time_range: FIRST_PERIOD } : made.doc);
     void shown(made.id);
+    return "";
   }
   function putBack(p: Panel) {
     const raw = panelsOf(saved.doc).find((one) => one.id === p.id);
     const next = raw && flow.append(doc, raw);
-    if (!next) return;
+    if (!next) {
+      full = noRoom();
+      return;
+    }
     change(next);
     void shown(p.id);
     void focus(`${uid}-new`);
@@ -339,6 +339,7 @@
     <span>{clashes.length ? e.clashBody({ names: clashes.join(", ") }) : e.clashNone()}</span>
   </div>
 {/if}
+{#if full}<div class="k-callout k-callout--warn stack" role="alert"><b>{full}</b></div>{/if}
 {#if wrong.length}
   <div class="k-callout k-callout--warn stack" role="alert">
     <b>{e.problemsTitle()}</b>

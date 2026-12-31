@@ -31,7 +31,8 @@ const item = (more: Partial<RecentItem> = {}): RecentItem => ({
   ...more,
 });
 const record = {
-  id: "k1",
+  id: "c/s/q1",
+  query_id: "q1",
   statement_id: "stmt_1",
   statement_text: "\n-- Late devices\nSELECT 1",
   state: "running",
@@ -48,7 +49,7 @@ describe("recentRow", () => {
       kind: "Query",
       icon: "code",
       at: AT,
-      target: { kind: "query", query: "k1" },
+      target: { kind: "query", query: "q1" },
     });
   });
   it("ends a long first line", () => {
@@ -101,15 +102,21 @@ describe("runningRows", () => {
   it("shows a query of a run that is shown once, as the run", () => {
     const other = { ...record, id: "k2", job_run_id: "run_1" };
     const elsewhere = { ...record, id: "k3", job_run_id: "run_2" };
-    expect(runningRows([record, other, elsewhere], [run], new Set()).map((r) => r.id)).toEqual(["run_1", "k1", "k3"]);
+    expect(runningRows([record, other, elsewhere], [run], new Set()).map((r) => r.id)).toEqual([
+      "run_1",
+      "c/s/q1",
+      "k3",
+    ]);
   });
   it("leaves out the statements of Home's own charts", () => {
     const chart = { ...record, id: "k4", statement_id: "s4" };
-    expect(runningRows([record, chart], [], new Set(["s4"])).map((r) => r.id)).toEqual(["k1"]);
+    expect(runningRows([record, chart], [], new Set(["s4"])).map((r) => r.id)).toEqual(["c/s/q1"]);
   });
   it("has the compute of a query and no start before it starts", () => {
     const [row] = runningRows([{ ...record, state: "queued", started_at: null } as QueryRecord], [], new Set());
     expect(row).toMatchObject({ title: "Late devices", word: "Queued", on: "default" });
+    // The query's page reads by the engine's id, not by the list's key.
+    expect(row?.target).toEqual({ kind: "query", query: "q1" });
     expect(row).not.toHaveProperty("since");
   });
 });
@@ -194,6 +201,12 @@ describe("continueRows", () => {
       none,
     );
     expect(rows.map((r) => r.id)).toEqual(["nb_1", "stmt_1", "stmt_3"]);
+  });
+  it("has an earlier query that was not sent as a statement, with its page", () => {
+    const direct = query(6, "SELECT 6", AT, { statement_id: undefined, id: "c/s/q6", query_id: "q6" });
+    expect(continueRows([], [direct], none)).toMatchObject([
+      { id: "q6", title: "SELECT 6", target: { kind: "query", query: "q6" } },
+    ]);
   });
   it("leaves out what a dashboard ran, by its statement or its text", () => {
     const rows = continueRows(

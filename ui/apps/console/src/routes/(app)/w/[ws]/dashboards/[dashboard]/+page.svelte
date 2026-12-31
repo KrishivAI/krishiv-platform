@@ -75,7 +75,7 @@
   /** The dashboard was restored, or somebody else saved it: the panels run again when its version is another. */
   async function saved() {
     await object.refetch();
-    void client.invalidateQueries({ queryKey: [...dashboardsKey(ws), "list"] });
+    for (const list of ["list", "home"]) void client.invalidateQueries({ queryKey: [...dashboardsKey(ws), list] });
   }
   function closeHistory() {
     open(choices, false);
@@ -103,7 +103,14 @@
   const uid = $props.id();
 
   const mayChange = $derived(object.data !== undefined && may(object.data, "WRITE"));
-  const changing = $derived(mayChange && page.url.searchParams.has("change"));
+  const asksChange = $derived(page.url.searchParams.has("change"));
+  /** The dashboard being changed. It stays open when a later read refuses or fails: what was changed is not saved. */
+  let begun = $state<string | null>(null);
+  $effect(() => {
+    if (!asksChange) begun = null;
+    else if (mayChange) begun = id;
+  });
+  const changing = $derived(asksChange && (mayChange || begun === id));
   const changePart = () => import("#lib/dashboards/Change.svelte");
   const home = $derived(resolve("/(app)/w/[ws]/dashboards/[dashboard]", { ws, dashboard: id }));
   const range = $derived(choices.range ?? d?.time_range ?? null);
@@ -121,16 +128,7 @@
 
 <svelte:head><title>{d ? title : m.title()} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 <div class="k-page db-page">
-  {#if object.isPending}
-    <Loading lines={5} />
-  {:else if offer}
-    <Refused {ws} {offer} />
-  {:else if missing}
-    <Empty title={m.notFoundTitle()} body={m.notFoundBody()} icon="dash" heading={1} actions={toList} />
-  {:else if !object.data || !d}
-    <h1 class="sr-only">{m.title()}</h1>
-    <ErrorState error={object.error} onRetry={() => object.refetch()} />
-  {:else if changing}
+  {#if changing && object.data}
     <Lazy load={changePart} loading={Loading}>
       {#snippet children(Change)}
         {#key id}
@@ -149,6 +147,15 @@
         {/key}
       {/snippet}
     </Lazy>
+  {:else if object.isPending}
+    <Loading lines={5} />
+  {:else if offer}
+    <Refused {ws} {offer} />
+  {:else if missing}
+    <Empty title={m.notFoundTitle()} body={m.notFoundBody()} icon="dash" heading={1} actions={toList} />
+  {:else if !object.data || !d}
+    <h1 class="sr-only">{m.title()}</h1>
+    <ErrorState error={object.error} onRetry={() => object.refetch()} />
   {:else}
     <PageHead {title} back={{ href: resolve("/(app)/w/[ws]/dashboards", { ws }), label: m.title() }}>
       {#snippet actions()}

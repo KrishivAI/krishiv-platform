@@ -1,10 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- One panel: its title, its rows in its form, when they were read, its query, and its own error. A panel never
+<!-- One panel: its title, its rows in its form, when they were read, and its own error. A panel never
      fails its neighbours. While a newer run is on its way the last rows stay, dimmed. -->
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import { resolve } from "$app/paths";
   import { createQuery } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
   import * as m from "#lib/i18n/gen/dashboards-panel.ts";
@@ -90,14 +89,8 @@
     <Icon name="warn" small />
     <div>
       <strong>{head}</strong>
-      {#if body}<p>{body}</p>{:else if cls}<code>{cls}</code>{/if}
-      {#if flow && id}
-        <p>
-          <a href={resolve("/(app)/w/[ws]/queries/[id]", { ws, id })} aria-label={m.openQueryOf({ title })}>
-            {m.openQuery()}
-          </a>
-        </p>
-      {/if}
+      {#if body}<p>{body}</p>{/if}
+      {#if cls}<code>{cls}</code>{/if}
     </div>
   </div>
 {/snippet}
@@ -118,23 +111,18 @@
     {#if tools}
       {@render tools()}
     {:else if flow}
-      {#if id && hasRows(panel) && !href}
+      {#if chart && rows.data && !failure && !href}
         <MoreMenu name={title}>
           {#snippet items(close)}
-            {#if chart && rows.data && !failure}
-              <button
-                role="menuitem"
-                onclick={() => {
-                  table = !table;
-                  close();
-                }}
-              >
-                <Icon name={table ? "usage" : "table"} small />{table ? m.showChart() : m.showTable()}
-              </button>
-            {/if}
-            <a role="menuitem" href={resolve("/(app)/w/[ws]/queries/[id]", { ws, id })} onclick={close}>
-              <Icon name="code" small />{m.openQuery()}
-            </a>
+            <button
+              role="menuitem"
+              onclick={() => {
+                table = !table;
+                close();
+              }}
+            >
+              <Icon name={table ? "usage" : "table"} small />{table ? m.showChart() : m.showTable()}
+            </button>
           {/snippet}
         </MoreMenu>
       {/if}
@@ -232,13 +220,8 @@
     {/if}
     {#if fixed && rows.data && !failure}<p class="db-note">{m.notByPeriod()}</p>{/if}
   </div>
-  {#if id && hasRows(panel) && !flow}
-    <footer class="db-foot">
-      {#if at}<span>{m.asOf({ time: clockText(Date.parse(at), now, locale()) })}</span>{/if}
-      <a href={resolve("/(app)/w/[ws]/queries/[id]", { ws, id })} aria-label={m.openQueryOf({ title })}>
-        {m.openQuery()}
-      </a>
-    </footer>
+  {#if at && hasRows(panel) && !flow}
+    <footer class="db-foot"><span>{m.asOf({ time: clockText(Date.parse(at), now, locale()) })}</span></footer>
   {/if}
   {@render corner?.()}
 </section>

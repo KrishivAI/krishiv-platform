@@ -10,18 +10,18 @@
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
-  import { storedChoice } from "#lib/computes/current.svelte.ts";
-  import { pickCompute } from "#lib/computes/picker.ts";
-  import { defaultComputeQuery, usableComputesQuery } from "#lib/computes/queries.ts";
+  import { usableComputesQuery } from "#lib/computes/queries.ts";
   import * as e from "#lib/i18n/gen/dashboards-edit.ts";
   import * as m from "#lib/i18n/gen/dashboards.ts";
   import * as panelText from "#lib/i18n/gen/dashboards-panel.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import { withValues } from "./bind.ts";
   import BoardSettings from "./BoardSettings.svelte";
   import { problems, type Problem } from "./check.ts";
   import { readChoices, runBody } from "./choices.ts";
   import {
+    computeOf,
     hasRows,
     readDashboard,
     type DashboardObject,
@@ -84,9 +84,8 @@
   // ---- The rows: the saved dashboard's own run, and a run of its own for each query that is not saved yet ----
   const queries = createQuery(() => savedQueriesQuery(ws));
   const usable = createQuery(() => usableComputesQuery(ws));
-  const wsDefault = createQuery(() => defaultComputeQuery(ws));
   const names = $derived(usable.data?.items.map((c) => c.name) ?? []);
-  const compute = $derived(d.compute ?? pickCompute(usable.data?.items ?? [], storedChoice(ws), wsDefault.data)?.name);
+  const compute = $derived(computeOf(d, names));
   const run = createQuery(() => ({
     ...runQuery(ws, id, {
       version: saved.version,
@@ -99,7 +98,11 @@
   const parts = $derived(new Map(run.data?.panels.map((p) => [p.panel, p])));
   const drafts = new Drafts(
     untrack(() => ws),
-    async (name) => sqlOf(await client.fetchQuery(savedQueryQuery(ws, name))),
+    async (name) => {
+      const query = await client.fetchQuery(savedQueryQuery(ws, name));
+      const complete = withValues(query.document, d, readChoices(new URLSearchParams(), d), Date.now()) !== null;
+      return complete ? sqlOf(query) : null;
+    },
   );
 
   /** Whether the saved dashboard runs this very query on this compute. */
@@ -380,7 +383,8 @@
           {panel}
           {raw}
           run={preview(panel).run}
-          running={compute !== undefined && drafts.of(panel.source, compute)?.state === "starting"}
+          running={(inSaved(panel) && run.isFetching) ||
+            (compute !== undefined && drafts.of(panel.source, compute)?.state === "starting")}
           queries={queries.data}
           queriesError={queries.error}
           patch={(p, key) => change(edit.patchPanel(doc, panel.id, p), key)}
@@ -389,7 +393,7 @@
             move(panel.id, grid);
             settle();
           }}
-          start={compute ? () => void drafts.start(panel.source, compute) : undefined}
+          start={compute ? () => again(panel) : undefined}
           remove={() => remove(panel.id)}
           {back}
         />

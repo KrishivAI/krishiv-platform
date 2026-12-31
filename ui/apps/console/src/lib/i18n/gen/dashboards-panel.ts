@@ -8,8 +8,6 @@ register("dashboards-panel", { "en-XA": () => import("./dashboards-panel.en-XA.j
 
 export const untitled = (): string => msg("dashboards-panel", "untitled", "Untitled");
 export const loadingPanel = (values: { title: string | number }): string => msg("dashboards-panel", "loadingPanel", "Loading {title}", values);
-export const openQuery = (): string => msg("dashboards-panel", "openQuery", "Open query");
-export const openQueryOf = (values: { title: string | number }): string => msg("dashboards-panel", "openQueryOf", "Open query: {title}", values);
 export const asOf = (values: { time: string | number }): string => msg("dashboards-panel", "asOf", "As of {time}", values);
 export const showTable = (): string => msg("dashboards-panel", "showTable", "Show as a table");
 export const showChart = (): string => msg("dashboards-panel", "showChart", "Show as a chart");
@@ -27,7 +25,7 @@ export const noRows = (): string => msg("dashboards-panel", "noRows", "No rows")
 export const noChange = (): string => msg("dashboards-panel", "noChange", "No change vs previous period");
 export const up = (values: { by: string | number }): string => msg("dashboards-panel", "up", "Up {by} vs previous period", values);
 export const down = (values: { by: string | number }): string => msg("dashboards-panel", "down", "Down {by} vs previous period", values);
-export const firstRows = (values: { shown: string | number }): string => msg("dashboards-panel", "firstRows", "First {shown} rows. Open the query for the rest.", values);
+export const firstRows = (values: { shown: string | number }): string => msg("dashboards-panel", "firstRows", "First {shown} rows", values);
 export const firstSeries = (values: { hidden: string | number }): string => msg("dashboards-panel", "firstSeries", "{hidden} more columns are in the table.", values);
 export const notByPeriod = (): string => msg("dashboards-panel", "notByPeriod", "The period does not change this chart.");
 export const lineLabel = (values: { title: string | number; points: string | number }): string => msg("dashboards-panel", "lineLabel", "{title}: line chart, {points} points. The arrow keys read the values.", values);

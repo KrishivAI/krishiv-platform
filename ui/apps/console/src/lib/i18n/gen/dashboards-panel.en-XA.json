@@ -1,8 +1,6 @@
 {
   "untitled": "[Üñtîtléd ··]",
   "loadingPanel": "[Löádîñg {title} ····]",
-  "openQuery": "[Öpéñ qüérý ··]",
-  "openQueryOf": "[Öpéñ qüérý: {title} ······]",
   "asOf": "[Åš öf {time} ···]",
   "showTable": "[Šhöw áš á táblé ····]",
   "showChart": "[Šhöw áš á çhárt ····]",
@@ -20,7 +18,7 @@
   "noChange": "[Ñö çháñgé vš prévîöüš pérîöd ··········]",
   "up": "[Üp {by} vš prévîöüš pérîöd ·········]",
   "down": "[Döwñ {by} vš prévîöüš pérîöd ··········]",
-  "firstRows": "[Fîršt {shown} röwš. Öpéñ thé qüérý för thé réšt. ··················]",
+  "firstRows": "[Fîršt {shown} röwš ······]",
   "firstSeries": "[{hidden} möré çölümñš áré îñ thé táblé. ··············]",
   "notByPeriod": "[Thé pérîöd döéš ñöt çháñgé thîš çhárt. ··············]",
   "lineLabel": "[{title}: lîñé çhárt, {points} pöîñtš. Thé árröw kéýš réád thé válüéš. ··························]",

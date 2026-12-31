@@ -119,12 +119,9 @@ test("every form of panel shows its rows, and a broken one fails alone", async (
   const margin = tile(page, "Margin");
   await expect(margin).toContainText("This chart failed");
   await expect(margin).toContainText(BROKEN.message);
-  // Its query's page has the code of the error.
-  await expect(margin).not.toContainText(BROKEN.class);
-  await expect(margin.getByRole("link", { name: "Open query: Margin" })).toHaveAttribute(
-    "href",
-    "/w/acme/queries/st-margin",
-  );
+  await expect(margin).toContainText(BROKEN.class);
+  // A run answers with statements, and a query's page reads by the engine's query: there is no way to it from here.
+  await expect(margin.getByRole("link")).toHaveCount(0);
   await expect(tile(page, "About").getByRole("link")).toHaveCount(0);
   expect(runs()).toEqual([{ variables: {} }]);
 });

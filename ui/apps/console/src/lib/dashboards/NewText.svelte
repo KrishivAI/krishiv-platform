@@ -6,13 +6,19 @@
   import FormDialog from "#lib/ui/FormDialog.svelte";
   import type { Source, Viz } from "./document.ts";
 
-  let { add, close }: { add: (panel: { title: string; source: Source; viz: Viz }) => void; close: () => void } =
-    $props();
+  let {
+    add,
+    close,
+  }: {
+    /** Says why it cannot be added. */ add: (panel: { title: string; source: Source; viz: Viz }) => string;
+    close: () => void;
+  } = $props();
 
   const uid = $props.id();
   let title = $state("");
   let text = $state("");
   let sent = $state(false);
+  let refused = $state("");
   const noTitle = $derived(sent && title.trim() === "");
   const noText = $derived(sent && text.trim() === "");
 </script>
@@ -25,9 +31,10 @@
   onsubmit={() => {
     sent = true;
     if (title.trim() && text.trim())
-      add({ title: title.trim(), source: { type: "none" }, viz: { type: "text", markdown: text } });
+      refused = add({ title: title.trim(), source: { type: "none" }, viz: { type: "text", markdown: text } });
   }}
 >
+  {#snippet notice()}{#if refused}<p class="k-field-msg db-wrong" role="alert">{refused}</p>{/if}{/snippet}
   <div class="k-field" class:k-field--error={noTitle}>
     <label class="k-label" for="{uid}-name">{e.nameLabel()}</label>
     <input

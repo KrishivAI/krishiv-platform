@@ -91,6 +91,10 @@ function readVariable(v: unknown): Variable[] {
 export const variablePlaces = (document: unknown): number[] =>
   list(fields(document).variables).flatMap((v, at) => (readVariable(v).length > 0 ? [at] : []));
 
+/** The compute a dashboard runs on: its own, else, as on the server, the one named `default` when the person has it. */
+export const computeOf = (d: Dashboard, usable: readonly string[]): string | undefined =>
+  d.compute ?? usable.find((name) => name === "default");
+
 /** The document, with its panels in reading order (top to bottom, left to right). */
 export function readDashboard(document: unknown): Dashboard {
   const d = fields(document);

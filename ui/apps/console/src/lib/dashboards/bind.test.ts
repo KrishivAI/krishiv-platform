@@ -73,20 +73,20 @@ describe("withValues", () => {
     );
   });
 
-  it("leaves text, comments and `::` alone, and what has no value of its type", () => {
+  it("leaves text, comments and `::` alone, and a name that is not declared", () => {
     const at = { name: "time_from", type: "timestamp" };
     const same = "SELECT ':time_from', a::time_from -- :time_from";
     expect(withValues(query(same, at), d, none, NOW)).toBe(same);
-    const open = withValues(
-      query("n > :least AND m > :most", { name: "least", type: "long", default: "x" }),
-      d,
-      none,
-      NOW,
-    );
-    expect(open).toBe("n > :least AND m > :most");
-    expect(readsParameters(open)).toBe(true);
-    expect(withValues(query("n > :least", { name: "least", type: "long", default: "5" }), d, none, NOW)).toBe(
-      "n > CAST('5' AS BIGINT)",
-    );
+    const least = { name: "least", type: "long", default: "5" };
+    const open = withValues(query("n > :least AND m > :most", least), d, none, NOW);
+    expect(open).toBe("n > CAST('5' AS BIGINT) AND m > :most");
+    expect(readsParameters(open ?? "")).toBe(true);
+  });
+
+  it("is null when a declared parameter has no value of its type, also one the text does not read", () => {
+    const least = { name: "least", type: "long" };
+    expect(withValues(query("n > :least", { ...least, default: "x" }), d, none, NOW)).toBeNull();
+    expect(withValues(query("n > :least", least), d, none, NOW)).toBeNull();
+    expect(withValues(query("SELECT 1", least), d, none, NOW)).toBeNull();
   });
 });

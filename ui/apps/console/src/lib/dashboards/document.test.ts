@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
-import { hasRows, phoneOrder, readDashboard, variablePlaces } from "./document.ts";
+import { computeOf, hasRows, phoneOrder, readDashboard, variablePlaces } from "./document.ts";
 
 const panel = (id: string, x: number, y: number, type: string) => ({
   id,
@@ -9,6 +9,15 @@ const panel = (id: string, x: number, y: number, type: string) => ({
   grid: { x, y, w: 4, h: 4 },
   source: { type: "sql", sql: "SELECT 1" },
   viz: { type },
+});
+
+describe("computeOf", () => {
+  it("is the dashboard's own, else the one named default, and no other", () => {
+    const d = readDashboard({ panels: [] });
+    expect(computeOf({ ...d, compute: "bi" }, ["default"])).toBe("bi");
+    expect(computeOf(d, ["bi", "default"])).toBe("default");
+    expect(computeOf(d, ["bi"])).toBeUndefined();
+  });
 });
 
 describe("readDashboard", () => {

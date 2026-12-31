@@ -10,7 +10,7 @@
   import Icon from "#lib/ui/Icon.svelte";
   import type { Panel, Source, Viz } from "./document.ts";
   import type { Draft } from "./drafts.svelte.ts";
-  import { savedQueriesQuery } from "./edit-queries.ts";
+  import { savedQueriesQuery, savedQueryQuery } from "./edit-queries.ts";
   import { SIZES, vizAs, type Form } from "./edit.ts";
   import { isNumeric } from "#lib/sql/cells.ts";
   import { panelRowsQuery, panelStatementQuery } from "./queries.ts";
@@ -36,7 +36,8 @@
     /** It runs as soon as the compute is known. */
     waiting: boolean;
     start: (source: Source) => void;
-    add: (panel: { title: string; source: Source; viz: Viz }) => void;
+    /** Takes the panel and the query it reads; says why it cannot be added. */
+    add: (panel: { title: string; source: Source; viz: Viz }, document: unknown) => string;
     close: () => void;
   } = $props();
 
@@ -49,9 +50,12 @@
   /** The column whose numbers are shown; null takes the first that is not an id. */
   let number = $state<string | null>(null);
   let sent = $state(false);
+  let refused = $state("");
 
   const query = $derived(queries.data?.find((q) => q.name === name));
   const title = $derived(typed ?? (query ? query.title || query.name : ""));
+  /** Whether it reads the period is in its text, which a run or the dashboard may not have read yet. */
+  const saved = createQuery(() => ({ ...savedQueryQuery(ws, name), enabled: name !== "" }));
   const source = $derived<Source>({ type: "saved_query", name });
   const draft = $derived(name === "" ? undefined : draftOf(source));
   const run = $derived(draft?.state === "ran" ? { panel: "new", ...draft.run } : undefined);
@@ -91,7 +95,9 @@
     if (title.trim() === "") return e.needName();
     if (draft?.state === "parameters") return e.needValue();
     if (draft?.state === "writes") return e.needReads();
-    if (!draft && !waiting && !noCompute) return e.needRun();
+    if (!saved.data) return saved.isError ? e.needRows() : e.needWait();
+    if (draft?.state === "starting" || (waiting && !noCompute)) return e.needWait();
+    if (!draft && !noCompute) return e.needRun();
     if (drawn) return "";
     if (columns) return e.needNumbers();
     return failed || noCompute ? e.needRows() : e.needWait();
@@ -102,6 +108,7 @@
     name = next;
     number = null;
     sent = false;
+    refused = "";
   }
 
   const FORMS: readonly [Form, () => string][] = [
@@ -119,10 +126,12 @@
   onclose={close}
   onsubmit={() => {
     sent = true;
-    if (wrong === "") add({ title: title.trim(), source, viz });
+    refused = wrong === "" ? add({ title: title.trim(), source, viz }, saved.data?.document) : "";
   }}
 >
-  {#snippet notice()}{#if sent && wrong}<p class="k-field-msg db-wrong" role="alert">{wrong}</p>{/if}{/snippet}
+  {#snippet notice()}
+    {#if refused || (sent && wrong)}<p class="k-field-msg db-wrong" role="alert">{refused || wrong}</p>{/if}
+  {/snippet}
   <div class="k-field">
     <label class="k-label" for="{uid}-query">{e.chartQuery()}</label>
     <span class="k-select-wrap">

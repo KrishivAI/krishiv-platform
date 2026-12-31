@@ -37,7 +37,7 @@ dashboard names none. This also holds for a saved query that names another compu
 - **Refresh** runs the queries again. A dashboard can also refresh by itself every 1, 5, 15 or 60 minutes while it is
   open.
 - **As of** on a panel is the time of its result.
-- **Show as a table** shows the rows behind a chart, and **Open query** opens the query itself.
+- **Show as a table** shows the rows behind a chart.
 
 If a panel has no result, it says why: the saved query is missing, the query failed or was cancelled, or its result is
 no longer kept. In the last case, choose **Refresh**.

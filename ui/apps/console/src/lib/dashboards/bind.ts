@@ -64,13 +64,15 @@ export function readsPeriod(document: unknown, d: Dashboard): boolean {
   );
 }
 
-/** The text of a saved query's document with its parameters' values in place; one without a value stays `:name`. */
-export function withValues(document: unknown, d: Dashboard, c: Choices, now: number): string {
+/**
+ * The text of a saved query's document with its parameters' values in place. Null when a declared parameter has no
+ * value of its type, read or not: the server's run refuses that. A name that is not declared stays `:name`.
+ */
+export function withValues(document: unknown, d: Dashboard, c: Choices, now: number): string | null {
   const { sql, parameters } = fields(document);
   if (typeof sql !== "string") return "";
   const known = (Array.isArray(parameters) ? parameters : []).map(fields);
-  return sql.replace(PARTS, (whole: string, name: string | undefined) => {
-    const p = name === undefined ? undefined : known.find((one) => one.name === name);
-    return (p && literal(p, d, c, now)) ?? whole;
-  });
+  const values = new Map(known.map((p) => [String(p.name), literal(p, d, c, now)]));
+  if ([...values.values()].includes(null)) return null;
+  return sql.replace(PARTS, (whole: string, name: string | undefined) => values.get(name ?? "") ?? whole);
 }

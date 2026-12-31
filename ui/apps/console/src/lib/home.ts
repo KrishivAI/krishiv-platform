@@ -211,8 +211,11 @@ function nameOf(text?: string | null): string {
   return `${(word > NAME_TEXT / 2 ? cut.slice(0, word) : cut).replace(/[\s,(]+$/, "")}…`;
 }
 
+/** What Home's own answer calls a query: its statement, or the engine's query when it was not sent as one. */
+export const recentId = (q: QueryRecord): string => q.statement_id ?? q.query_id;
+
 export function recentRow(item: RecentItem, queries: readonly QueryRecord[]): RecentRow {
-  const record = item.kind === "query" ? queries.find((q) => q.statement_id === item.id) : undefined;
+  const record = item.kind === "query" ? queries.find((q) => recentId(q) === item.id) : undefined;
   const kind = (KIND[item.kind] as (() => string) | undefined)?.() ?? item.kind;
   const name = nameOf(record?.statement_text);
   return {
@@ -221,7 +224,7 @@ export function recentRow(item: RecentItem, queries: readonly QueryRecord[]): Re
     kind,
     icon: (KIND_ICON[item.kind] as IconName | undefined) ?? "file",
     at: item.at,
-    ...(record && { target: { kind: "query" as const, query: record.id } }),
+    ...(record && { target: { kind: "query" as const, query: record.query_id } }),
   };
 }
 
@@ -238,10 +241,10 @@ export function continueRows(
   skipped: Skipped,
 ): RecentRow[] {
   const known = new Set(recent.map((r) => r.id));
-  const byId = new Map(queries.map((q) => [q.statement_id, q]));
+  const byId = new Map(queries.map((q) => [recentId(q), q]));
   const earlier = queries.flatMap((q): RecentItem[] => {
-    const id = q.statement_id;
-    if (!id || known.has(id) || q.phase === "live" || q.job_run_id) return [];
+    const id = recentId(q);
+    if (known.has(id) || q.phase === "live" || q.job_run_id) return [];
     const at = q.submitted_at ?? q.started_at;
     return at ? [{ kind: "query", id, state: q.state, at }] : [];
   });
@@ -301,7 +304,7 @@ export function runningRows(
           word: stateView(q.state).word,
           on: q.compute_name ?? "",
           ...(q.started_at && { since: q.started_at }),
-          target: { kind: "query", query: q.id },
+          target: { kind: "query", query: q.query_id },
         };
       }),
   ];
