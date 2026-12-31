@@ -31,7 +31,7 @@
     valuesOf,
     valueWord,
   } from "#lib/flags/model.ts";
-  import { organizationQuery } from "#lib/frame/admin.ts";
+  import { organizationQuery } from "#lib/frame/organization.ts";
   import { severalWorkspaces } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/flags.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";

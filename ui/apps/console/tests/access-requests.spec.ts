@@ -234,7 +234,7 @@ servedTest("another level than the one asked for is in the row's menu", async ({
 });
 
 servedTest("a request somebody else answered says so in its row, and the list is read again", async ({ page }) => {
-  await open(page, LIST, {
+  const { posts } = await open(page, LIST, {
     ...ACCESS_REQUESTS_PAGE,
     [`POST ${REQUESTS}/arq_1:approve`]: {
       status: 409,
@@ -242,7 +242,10 @@ servedTest("a request somebody else answered says so in its row, and the list is
     },
   });
   const rest = [asked("arq_2", "dashboard/dash_sales", "Sales overview", ["READ"])];
-  await page.route(`**${REQUESTS}`, (route) => route.fulfill({ json: { items: rest } }));
+  // Only once the answer went out: the page may still be at its first read here.
+  await page.route(`**${REQUESTS}`, (route) =>
+    posts().length > 0 ? route.fulfill({ json: { items: rest } }) : route.fallback(),
+  );
   await button(page, "Approve", "fleet-health").click();
   await expect(page.locator("[tabindex='-1']:focus")).toContainText("was not answered");
   const row = answers(page).filter({ hasText: "fleet-health" });
