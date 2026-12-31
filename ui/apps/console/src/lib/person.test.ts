@@ -54,6 +54,19 @@ it("asks who is signed in before more is sent: another tab may have changed that
   await expect(person.sameSession()(new Error("taken"))).rejects.toBe(unread);
 });
 
+it("goes on for the same person after a new sign-in, and stops for another one", async () => {
+  const early = person.samePerson();
+  person.personIs({ id: "asha" });
+  const same = person.samePerson();
+  let now = "asha";
+  person.readPersonBy(() => Promise.resolve(person.personIs({ id: now })));
+  person.sessionEnded();
+  await Promise.all([early(), same()]);
+  now = "ben";
+  await expect(same()).rejects.toThrow("Another person is signed in.");
+  await expect(early()).rejects.toThrow("Another person is signed in.");
+});
+
 it("does not call one that stopped", () => {
   let other = 0;
   person.onOtherPerson(() => other++)();

@@ -68,6 +68,7 @@
   /**
    * `unasked`: nobody pressed a button, so a compute that stopped since the list was read is not started. False when it
    * did stop: the list is new then, and the question shows.
+   * One that stops between that read and the statement is still started: a statement cannot ask not to.
    */
   async function sample(unasked = false): Promise<boolean> {
     if (!compute || starting) return true;

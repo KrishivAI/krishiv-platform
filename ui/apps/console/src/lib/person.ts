@@ -45,3 +45,17 @@ export function sameSession(): (because?: unknown) => Promise<void> {
     if (session !== mine) throw because ?? new Error("The session ended.");
   };
 }
+
+/**
+ * The same for work that goes on for as long as a page does: throws once it is another person. One who signs in again
+ * is still the same.
+ */
+export function samePerson(): () => Promise<void> {
+  let mine = current;
+  return async () => {
+    // Made before the first person was known: it is theirs, as what is typed for another one is dropped.
+    mine ??= current;
+    if (current === mine) await read();
+    if (current !== mine) throw new Error("Another person is signed in.");
+  };
+}

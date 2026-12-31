@@ -5,6 +5,7 @@
 // says "Changed since you opened it"; nothing is written over
 // another's change without the person's word. No browser framework here, so the controller is tested with plain
 // timers.
+import { samePerson } from "#lib/person.ts";
 
 /** Write this long after the last change. */
 export const AUTOSAVE_IDLE_MS = 2_000;
@@ -85,6 +86,8 @@ export class Autosave {
   /** The last write got no clear answer: the server may hold its text, not `#saved`. */
   #unsure = false;
   #epoch = 0;
+  /** Whose text this is: it is not written in the name of the next one. */
+  #same = samePerson();
   #disposed = false;
 
   constructor(options: {
@@ -218,8 +221,12 @@ export class Autosave {
 
   async #write(path: string, text: string, epoch: number): Promise<void> {
     this.#set("saving");
+    const token = this.#token;
+    let sent = false;
     try {
-      const w = await this.#io.write(path, text, this.#token);
+      await this.#same();
+      sent = true;
+      const w = await this.#io.write(path, text, token);
       if (epoch !== this.#epoch) return;
       this.#done(w, text);
     } catch (e) {
@@ -228,8 +235,8 @@ export class Autosave {
         this.#set("conflict", e);
         return;
       }
-      if (!refused(e)) this.#unsure = true;
-      // Refused, and undone since: what is stored is what shows.
+      if (sent && !refused(e)) this.#unsure = true;
+      // Refused or not sent, and undone since: what is stored is what shows.
       if (!this.#unsure && this.#text === this.#saved) this.#set("saved");
       else this.#set("failed", e);
     }

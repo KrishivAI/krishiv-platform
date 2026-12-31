@@ -4,6 +4,7 @@
 // itself needs neither, and Run again brings the SQL editor's drafts along (U5).
 import { api, body } from "#lib/api/client.ts";
 import * as m from "#lib/i18n/gen/queries.ts";
+import { sameSession } from "#lib/person.ts";
 import { addToDraft } from "#lib/sql/drafts.ts";
 import type { QuerySummary } from "./model.ts";
 
@@ -13,7 +14,9 @@ import type { QuerySummary } from "./model.ts";
  * the new query before stays above it.
  */
 export async function openAgain(ws: string, q: Pick<QuerySummary, "id">): Promise<void> {
+  const mine = sameSession();
   const record = body(await api.GET("/api/v1/w/{ws}/queries/{query_id}", { params: { path: { ws, query_id: q.id } } }));
+  await mine();
   openText(ws, record.statement_text);
 }
 

@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 // What a person does with a query of the list: cancel it, run it again.
 import { expect, test } from "@playwright/test";
-import { NOW, QUERIES, stubApi } from "./stubs";
+import { followLink, ME, NOW, QUERIES, stubApi } from "./stubs";
 import { open, listCalls } from "./queries-page";
 import { fitsEverywhere } from "./widths";
 
@@ -108,6 +108,35 @@ test("run again opens a cancelled query's text in the SQL editor, never runs the
     (s) => s.method === "GET" && s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_cx1",
   );
   expect(new URL(read?.request.url() ?? "http://x").search).toBe("");
+});
+
+test("a text asked for by one person is not put in the editor of the next one", async ({ page }) => {
+  const text = "DELETE FROM main.ops.readings WHERE day < ?";
+  const cx = QUERIES.find((r) => r.query_id === "q_cx1");
+  await page.clock.setFixedTime(new Date(NOW));
+  const answers: NonNullable<Parameters<typeof stubApi>[1]> = {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_cx1": { json: { ...cx, statement_text: text } },
+  };
+  const stubs = await stubApi(page, answers);
+  await page.route(
+    (url) => url.pathname.endsWith("/queries/q_cx1"),
+    (route) => {
+      // Somebody else signs in in another tab while the first request is on its way.
+      answers["GET /api/v1/me"] = { json: { ...ME, id: "usr_ben" } };
+      return route.fallback();
+    },
+  );
+  await page.goto("/w/acme/queries");
+  await stubs.settled();
+  const me = page.waitForResponse(
+    async (r) => new URL(r.url()).pathname === "/api/v1/me" && (await r.text()).includes("usr_ben"),
+  );
+  await page.getByRole("button", { name: /^Run again: open the query SELECT \* FROM samples\.orders_10gb/ }).click();
+  await me;
+  await page.evaluate(() => new Promise((r) => setTimeout(r, 500)));
+  await followLink(page, "/w/acme/sql");
+  await expect(page.getByRole("textbox", { name: /SQL/ })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: /SQL/ })).not.toContainText("DELETE");
 });
 
 test("a record with no text cannot run again, and says so in words", async ({ page }) => {

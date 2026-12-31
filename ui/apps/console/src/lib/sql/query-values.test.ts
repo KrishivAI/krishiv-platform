@@ -13,6 +13,15 @@ describe("QueryValues", () => {
     expect(names("SELECT x::a, v:b, :ab")).toEqual(["ab"]);
   });
 
+  it("does not take the field of a variant for a parameter, however the variant is written", () => {
+    const v = new QueryValues([p("amount", "long", "5")]);
+    for (const field of ["`v`:amount", "f(x):amount", "v[0]:amount", "f(x) :amount", '"v":amount'])
+      expect(v.used(`SELECT ${field}`), field).toEqual([]);
+    for (const read of ["SELECT `v`:amount, :amount", "SELECT v WHERE :amount > 1", "SELECT (:amount)"])
+      expect(v.used(read), read).toHaveLength(1);
+    expect(v.forJob("SELECT `v`:amount, :amount").sql).toBe("SELECT `v`:amount, CAST(:amount AS BIGINT)");
+  });
+
   it("asks for what has neither a value nor a default, and for one of another type", () => {
     const v = new QueryValues([p("region", "string", "EU"), p("days", "long"), p("unread", "long")]);
     const sql = "SELECT :region, :days";

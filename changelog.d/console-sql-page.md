@@ -40,3 +40,7 @@
   tab. A schedule answered late stays with the query it was asked for, also when another query has its name by then or
   the page was left and opened again, and a browser that stores nothing no longer forgets the schedule before. A text of
   History opens alone in a new query that nobody typed in, and History stays when a later check of who is signed in fails.
+- Fixed: a waiting edit, and a text opened from Queries or History, no longer reach the person who signed in in another
+  tab. A late answer of a save does not take the place of a later query with the same name. The field of a variant
+  (`` `v`:amount ``) is not asked for as a value, "Now" in a table's History stands at the version the table really has
+  now, and a value's name stays beside its field.

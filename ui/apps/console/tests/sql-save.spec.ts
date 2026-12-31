@@ -382,6 +382,11 @@ for (const width of [390, 1440])
     await expect(values.getByRole("textbox", { name: "region" })).toHaveValue("EU");
     if (width === 390) expect((await least.boundingBox())?.height).toBeGreaterThanOrEqual(44);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+    // A name stays beside its field.
+    const top = async (l: typeof least) => (await l.boundingBox())!;
+    const [name, field] = [await top(values.getByText("least", { exact: true })), await top(least)];
+    expect(name.y).toBeGreaterThanOrEqual(field.y);
+    expect(name.y + name.height).toBeLessThanOrEqual(field.y + field.height);
 
     // One has no value: the run waits for it.
     const run = actions(page).getByRole("button", { name: "Run", exact: true });
@@ -1205,6 +1210,61 @@ test("a save does not try another name for the person who signed in in another t
   await expect(page.getByRole("textbox", { name: "SQL statement" })).not.toContainText("market.trades");
   await settle(page);
   expect(writes).toHaveLength(1);
+});
+
+test("an edit that waits to be saved is not written for the person who signed in in another tab", async ({ page }) => {
+  const answers: NonNullable<Parameters<typeof stubApi>[1]> = {};
+  await stubApi(page, answers);
+  await statements(page, {});
+  const writes = await savedQueries(page, { [NAME]: saved(NAME, TITLE, SQL) });
+  await page.goto(`/w/acme/sql/query:${NAME}`);
+  await expect(heading(page)).toHaveText(TITLE);
+  const editor = page.getByRole("textbox", { name: "SQL statement" });
+  answers["GET /api/v1/me"] = { json: { ...ME, id: "usr_ben" } };
+  await typeSql(page, "SELECT 'private'");
+  await expect(editor).toContainText("private");
+  await expect(editor).not.toContainText("private");
+  await settle(page);
+  expect(writes).toEqual([]);
+});
+
+test("a late answer of a write does not take the place of a later query with that name", async ({ page }) => {
+  await stubApi(page, editPage());
+  await statements(page, {});
+  const queries: Record<string, Json> = { [NAME]: saved(NAME, TITLE, SQL) };
+  await savedQueries(page, queries);
+  const { held, open: answer } = gate();
+  let asked = false;
+  await page.route(
+    (url) => url.pathname.startsWith(`${WS}/saved-queries/`),
+    async (route) => {
+      if (route.request().method() !== "PATCH") return route.fallback();
+      asked = true;
+      await held;
+      return route.fulfill({ json: saved(NAME, TITLE, "SELECT 'gone'", 9) });
+    },
+  );
+  await page.goto(`/w/acme/sql/query:${NAME}`);
+  await expect(heading(page)).toHaveText(TITLE);
+  await typeSql(page, "SELECT 'gone'");
+  await expect.poll(() => asked).toBe(true);
+  queries[NAME] = { ...saved(NAME, "The later one", "SELECT 'later'"), id: "sqry_later" };
+  void followLink(page, "/w/acme/alerts").catch(() => {});
+  await page.getByRole("button", { name: "Leave without saving" }).click();
+  await expect(page).toHaveURL(/\/alerts/);
+  await followLink(page, `/w/acme/sql/query:${NAME}`);
+  await expect(heading(page)).toHaveText("The later one");
+  const answered = page.waitForResponse((r) => r.request().method() === "PATCH");
+  answer();
+  await answered;
+  await settle(page);
+
+  await followLink(page, `${SALES_PAGE}/edit`);
+  await page.getByRole("button", { name: "Add a panel" }).first().click();
+  const panel = page.getByRole("complementary", { name: "Panel settings" });
+  await panel.getByRole("combobox", { name: "Saved query" }).selectOption(NAME);
+  await panel.getByRole("button", { name: "SQL", exact: true }).click();
+  await expect(panel.getByRole("textbox", { name: "SQL" })).toHaveValue("SELECT 'later'");
 });
 
 test("no job is made for the person who signed in in another tab during the look-up of its table", async ({ page }) => {

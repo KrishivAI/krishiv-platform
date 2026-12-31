@@ -93,7 +93,7 @@
   import { Autosave, encodePath, type SaveIo, type SaveState } from "#lib/sql/saved.ts";
   import FileTabs from "#lib/sql/FileTabs.svelte";
   import { closeTab, DRAFT, openTab, parseTabs, pushClosed, renameTab, reopen, storeTabs } from "#lib/sql/tabs.ts";
-  import { onOtherPerson, personIs } from "#lib/person.ts";
+  import { onOtherPerson, personIs, sameSession } from "#lib/person.ts";
   import { capabilitiesQuery, meQuery, workspaceIdQuery } from "#lib/session.ts";
   import { rememberSqlTabs, sqlTabs } from "#lib/prefs.ts";
   import type { Bound, QueryValues } from "#lib/sql/query-values.svelte.ts";
@@ -474,12 +474,15 @@
     ]);
     const found = await client.fetchQuery({ ...savedQueryQuery(w, name), staleTime: 0 });
     target.io = savedQueryIo(w, found, (written, isNew) => {
-      ids[`${w}\n${savedQueryPath(written.name)}`] = written.id;
+      const at = `${w}\n${savedQueryPath(written.name)}`;
+      // Another query has the name by now: this answer is of the one that is gone.
+      if (!isNew && ids[at] !== written.id) return;
+      ids[at] = written.id;
       // The dashboard's editor reads the same entry; one that is not held is read when it is asked for.
       // A write of a page left long ago may answer after a newer one.
       client.setQueryData<typeof written>(
         savedQueryQuery(w, written.name).queryKey,
-        (held) => held && (held.version > written.version ? held : written),
+        (held) => held && (!isNew && (held.id !== written.id || held.version > written.version) ? held : written),
       );
       if (isNew) void client.invalidateQueries({ queryKey: ["w", w, "saved-query"] });
     });
@@ -904,7 +907,9 @@
 
   async function openText(record: QueryRecord) {
     const w = ws;
+    const mine = sameSession();
     const { openText } = await loadPart(() => import("#lib/queries/again.ts"));
+    await mine();
     openText(w, record.statement_text);
     if (!gone && w === ws) await go(w, DRAFT);
   }
