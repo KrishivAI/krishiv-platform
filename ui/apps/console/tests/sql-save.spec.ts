@@ -192,6 +192,22 @@ test("a query whose job was deleted can be scheduled again", async ({ page }) =>
   await expect(state(page).getByRole("link")).toHaveCount(0);
 });
 
+test("a new query that is not saved is scheduled: the page says when it runs", async ({ page }) => {
+  await stubApi(page, { ...SCHEDULING });
+  await statements(page, {});
+  await page.goto("/w/acme/sql");
+  await expect(heading(page)).toHaveText("New query");
+  await expect(state(page)).toHaveText("Not saved");
+  await actions(page).getByRole("button", { name: "Schedule" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox", { name: "Name" }).fill(NAME);
+  await dialog.getByRole("radio", { name: "Only check" }).check();
+  await dialog.getByRole("button", { name: "Schedule" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(heading(page)).toHaveText("New query");
+  await expect(state(page).getByRole("link", { name: "Monday to Friday, 06:30" })).toBeVisible();
+});
+
 const RESULT = {
   columns: [
     { name: "symbol", type: "string" },
@@ -252,6 +268,17 @@ for (const width of [390, 1440, 3440]) {
         // The buttons stay in sight; what does not fit scrolls above them.
         await expect(dialog.getByRole("button", { name: "Schedule" })).toBeInViewport({ ratio: 1 });
         await page.screenshot({ path: info.outputPath(`schedule-${width}-${colorScheme}.png`) });
+
+        // Then the page says when it runs, beside the whole name.
+        await dialog.getByRole("button", { name: "Schedule" }).click();
+        await expect(dialog).toHaveCount(0);
+        const link = state(page).getByRole("link", { name: "Monday to Friday, 06:30" });
+        await expect(link).toBeInViewport({ ratio: 1 });
+        for (const text of [heading(page), link])
+          expect(await text.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
+        if (width === 390) expect((await link.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+        await page.screenshot({ path: info.outputPath(`scheduled-${width}-${colorScheme}.png`) });
       });
     });
   }

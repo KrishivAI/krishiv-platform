@@ -183,4 +183,11 @@
     overflow: auto;
     max-height: 70vh;
   }
+  /* The first and the last column stand on the page's edges, as in a result on the SQL page. */
+  .s-scroll tr > :first-child {
+    padding-left: 0;
+  }
+  .s-scroll tr > :last-child {
+    padding-right: 0;
+  }
 </style>

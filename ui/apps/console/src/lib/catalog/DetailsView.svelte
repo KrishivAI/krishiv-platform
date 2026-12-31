@@ -45,8 +45,8 @@
   );
 </script>
 
-<section class="k-panel">
-  <dl class="k-panel-body">
+<section>
+  <dl>
     {#each rows as row (row.key)}<dt>{named(row.key)}</dt>
       <dd>{row.value}</dd>{/each}
     <dt>{m.factCreated()}</dt>
@@ -60,14 +60,20 @@
   dl {
     display: grid;
     grid-template-columns: max-content 1fr;
-    gap: var(--space-2) var(--space-4);
     margin: 0;
+    border-top: 1px solid var(--border);
+  }
+  dt,
+  dd {
+    margin: 0;
+    padding: var(--space-3) 0;
+    border-bottom: 1px solid var(--border);
   }
   dt {
+    padding-right: var(--space-8);
     color: var(--muted);
   }
   dd {
-    margin: 0;
     overflow-wrap: anywhere;
   }
 </style>

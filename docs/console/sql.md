@@ -44,7 +44,7 @@ If the last statement gives rows, the window also asks what each run does with t
 
 | Choice | What each run does |
 |---|---|
-| Replace a table | Replaces the rows of the table with the new ones |
+| Replace a table | Deletes the rows in the table and writes the new ones |
 | Add to a table | Adds the new rows to the table |
 | Only check | Keeps no rows. The run fails when the query gives any, so you hear about it |
 

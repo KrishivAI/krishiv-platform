@@ -39,7 +39,7 @@ export const historyFailed = (): string => msg("sql-save", "historyFailed", "The
 export const cancelledRun = (): string => msg("sql-save", "cancelledRun", "Cancelled");
 export const rowsTitle = (): string => msg("sql-save", "rowsTitle", "What happens with the rows");
 export const rowsReplace = (): string => msg("sql-save", "rowsReplace", "Replace a table");
-export const rowsReplaceHelp = (): string => msg("sql-save", "rowsReplaceHelp", "It holds only the rows of the last run.");
+export const rowsReplaceHelp = (): string => msg("sql-save", "rowsReplaceHelp", "Each run deletes the rows in the table and writes the new ones.");
 export const rowsAdd = (): string => msg("sql-save", "rowsAdd", "Add to a table");
 export const rowsAddHelp = (): string => msg("sql-save", "rowsAddHelp", "Earlier rows stay.");
 export const rowsCheck = (): string => msg("sql-save", "rowsCheck", "Only check");

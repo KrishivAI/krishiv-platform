@@ -32,7 +32,7 @@
   "cancelledRun": "Cancelled",
   "rowsTitle": "What happens with the rows",
   "rowsReplace": "Replace a table",
-  "rowsReplaceHelp": "It holds only the rows of the last run.",
+  "rowsReplaceHelp": "Each run deletes the rows in the table and writes the new ones.",
   "rowsAdd": "Add to a table",
   "rowsAddHelp": "Earlier rows stay.",
   "rowsCheck": "Only check",

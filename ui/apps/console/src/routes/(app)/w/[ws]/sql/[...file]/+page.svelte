@@ -1003,7 +1003,7 @@
           {:else if saveState === "failed"}
             <span class="bad">{m.saveFailed()}</span>
             <button class="k-btn k-btn--sm" onclick={() => void save?.flush()}>{m.saveAgain()}</button>
-          {:else if saveState === "dirty" || file === DRAFT}
+          {:else if file === DRAFT ? !made : saveState === "dirty"}
             {q.unsaved()}
           {:else if made}
             <Lazy load={() => import("#lib/sql/ScheduledJob.svelte")}>

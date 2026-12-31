@@ -417,6 +417,19 @@
   align-items: center;
   gap: 4px;
 }
+/* When it runs shares the row with the name: each gives way. */
+.sqlx-saved:has(> a) {
+  min-width: 0;
+}
+.sqlx-saved a {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 767px) {
+  .sqlx-saved a {
+    line-height: 44px;
+  }
+}
 .sqlx-saved .bad {
   color: var(--err);
 }
