@@ -77,4 +77,8 @@ describe("the menu a page of the settings is shown with", () => {
     expect(ids(at(undefined, undefined))).not.toContain("workspaces");
     expect(at(undefined, true).every((e) => e.root === "/org" && groupName(e.group))).toBe(true);
   });
+  it("is empty for a person without a workspace who does not administer the organization", () => {
+    for (const several of [true, false, undefined])
+      expect(adminEntries({ ws: undefined, ids: undefined, org: false, several })).toEqual([]);
+  });
 });
