@@ -11,7 +11,7 @@ use krishiv_platform_api::{ApiRouter, Audit, Listener, MountError, RouteEntry};
 use krishiv_platform_store::Store;
 use krishiv_platform_store::plugin::{PluginSchema, Purge, is_plugin_name};
 use krishiv_platform_store::queue::housekeeping::Work;
-use krishiv_platform_store::restore::TableRule;
+use krishiv_platform_store::restore::Linked;
 use krishiv_platform_types::events::{EventDef, REGISTRY};
 use krishiv_platform_types::{AUDIT_ACTIONS, AuditAction};
 
@@ -168,14 +168,19 @@ impl Extensions {
         self.plugins.iter().filter_map(|p| p.schema()).collect()
     }
 
-    /// What a restore does with the plug-ins' tables.
-    pub(crate) fn restore_rules(&self) -> Vec<TableRule> {
+    /// The plug-ins as a restore needs them: their names, and what it does with their tables.
+    #[must_use]
+    pub fn linked(&self) -> Linked {
         let tables = self.schemas().into_iter().flat_map(|schema| schema.tables);
-        tables.map(|table| table.rule).collect()
+        Linked {
+            names: self.plugins.iter().map(|plugin| plugin.name()).collect(),
+            rules: tables.map(|table| table.rule).collect(),
+        }
     }
 
     /// The plug-ins' tables that lose the rows of a removed workspace, in order.
-    pub(crate) fn purged_tables(&self) -> Vec<&'static str> {
+    #[must_use]
+    pub fn purged_tables(&self) -> Vec<&'static str> {
         let tables = self.schemas().into_iter().flat_map(|schema| schema.tables);
         tables
             .filter(|table| table.purge == Purge::Rows)

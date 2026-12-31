@@ -70,6 +70,10 @@ async fn a_table_that_does_not_keep_the_tenants_apart_is_refused_by_migrate_and_
          REFERENCES principals (org_id, id);"
     );
     let second = format!("{WORKSPACE} CREATE TABLE ext_abc_b (id uuid);");
+    // The role that removes a workspace's rows gets no `DELETE`, or reads only some columns.
+    let undeleted =
+        "SELECT tenancy_apply('ext_abc_a', 'workspace', xorg_writes => ARRAY[]::text[]);";
+    let columns = "SELECT tenancy_apply('ext_abc_a', 'workspace', xorg_select => ARRAY['org_id', 'workspace_id']);";
     for (then, tables, fault) in [
         (WORKSPACE, PURGED, ""),
         (WORKSPACE, KEPT, ""),
@@ -80,6 +84,10 @@ async fn a_table_that_does_not_keep_the_tenants_apart_is_refused_by_migrate_and_
         (unforced.as_str(), PURGED, "not under forced row security"),
         (session.as_str(), PURGED, "a foreign key to `principals`"),
         (second.as_str(), PURGED, "`ext_abc_b` is not declared"),
+        (undeleted, PURGED, "may not read and delete the rows"),
+        (undeleted, KEPT, ""),
+        (columns, PURGED, "may not read and delete the rows"),
+        (columns, KEPT, ""),
     ] {
         let db = TestDb::new().await?;
         let sql = format!("CREATE TABLE ext_abc_a ({COLUMNS}); {then}");
@@ -88,6 +96,68 @@ async fn a_table_that_does_not_keep_the_tenants_apart_is_refused_by_migrate_and_
             assert!(
                 found.contains(fault) && found.is_empty() == fault.is_empty(),
                 "{then}: {found}"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Postgres does what a key says past row security, so the key itself has to keep to the row's tenant.
+#[tokio::test]
+async fn a_key_that_reaches_another_tenant_or_stops_a_delete_is_refused() -> TestResult {
+    const TABLES: &[PluginTable] = &[
+        PluginTable {
+            rule: TableRule::new("ext_abc_b", Rule::Keep),
+            purge: Purge::Rows,
+        },
+        PURGED[0],
+    ];
+    const NOTE: &str = "(org_id, workspace_id, a) REFERENCES ext_abc_a";
+    for (key, fault) in [
+        (format!("{NOTE} ON DELETE CASCADE"), ""),
+        (format!("{NOTE} ON DELETE SET NULL (a)"), ""),
+        (
+            "(org_id, workspace_id) REFERENCES workspaces".to_owned(),
+            "",
+        ),
+        ("(org_id) REFERENCES organizations".to_owned(), ""),
+        (
+            "(org_id, other, a) REFERENCES ext_abc_a ON DELETE CASCADE".to_owned(),
+            "does not have the row's own `workspace_id`",
+        ),
+        (
+            "(other, workspace_id, a) REFERENCES ext_abc_a".to_owned(),
+            "does not have the row's own `org_id`",
+        ),
+        (
+            "(org_id, other) REFERENCES workspaces ON DELETE CASCADE".to_owned(),
+            "does not have the row's own `workspace_id`",
+        ),
+        (
+            "(other) REFERENCES organizations".to_owned(),
+            "does not have the row's own `org_id`",
+        ),
+        (
+            format!("{NOTE} ON DELETE SET NULL"),
+            "sets `org_id` to null",
+        ),
+        (
+            format!("{NOTE} ON DELETE SET NULL (a, workspace_id)"),
+            "sets `workspace_id` to null",
+        ),
+        (format!("{NOTE} ON DELETE SET DEFAULT (a)"), "SET DEFAULT"),
+    ] {
+        let db = TestDb::new().await?;
+        let sql = format!(
+            "CREATE TABLE ext_abc_a ({COLUMNS}); {WORKSPACE} \
+             CREATE TABLE ext_abc_b ({COLUMNS}, a uuid, other uuid, FOREIGN KEY {key}); \
+             SELECT tenancy_apply('ext_abc_b', 'workspace');"
+        );
+        let (said, start) = applied(&db, schema(&[&sql], TABLES)).await?;
+        for found in [said, start] {
+            assert!(
+                found.contains(fault) && found.is_empty() == fault.is_empty(),
+                "{key}: {found}"
             );
         }
     }
@@ -130,6 +200,14 @@ async fn the_start_wants_every_migration_and_accepts_the_next_releases() -> Test
     assert_eq!(applied(&db, one).await?, (String::new(), String::new()));
     let found = at_start(&db, two).await?;
     assert!(found.contains("the migration 2 is not applied"), "{found}");
+    // The same version with another text.
+    let changed = schema(&[&format!("{first} ")], PURGED);
+    let (said, start) = applied(&db, changed).await?;
+    assert!(!said.is_empty());
+    assert!(
+        start.contains("the migration 1 is not the one that was applied"),
+        "{start}"
+    );
     assert_eq!(applied(&db, three).await?, (String::new(), String::new()));
     // The copies of the release before go on during the upgrade.
     assert_eq!(at_start(&db, one).await?, "");

@@ -46,7 +46,8 @@ pub struct PluginSchema {
     /// Its migrations: `sqlx::migrate!()` in the plug-in's crate. The settings of the value are not used.
     pub migrator: &'static Migrator,
     /// Every table they make, a table before the ones its foreign keys name: the order their rows are deleted in. A
-    /// foreign key names one of these, `organizations` or `workspaces`.
+    /// foreign key names one of these, `organizations` or `workspaces`, and has the tenancy columns in it: a row never
+    /// refers to another workspace's.
     pub tables: &'static [PluginTable],
 }
 
@@ -162,26 +163,34 @@ impl PluginSchema {
             .fetch_one(&mut *conn)
             .await?;
         // The name is a checked plug-in name between fixed words.
-        let applied: Vec<i64> = if there && is_plugin_name(self.name) {
-            let sql = format!("SELECT version FROM public.{record} WHERE success");
-            sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+        let applied: Vec<(i64, Vec<u8>)> = if there && is_plugin_name(self.name) {
+            let sql = format!("SELECT version, checksum FROM public.{record} WHERE success");
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .fetch_all(&mut *conn)
                 .await?
         } else {
             Vec::new()
         };
         let known = |version: i64| self.migrator.iter().any(|m| m.version == version);
-        let pending: Vec<String> = self
+        let wrong = |m: &Migration| match applied.iter().find(|(version, _)| *version == m.version)
+        {
+            None => Some(format!("the migration {} is not applied", m.version)),
+            Some((_, checksum)) if *checksum != *m.checksum => Some(format!(
+                "the migration {} is not the one that was applied",
+                m.version
+            )),
+            Some(_) => None,
+        };
+        let up = self
             .migrator
             .iter()
-            .filter(|m| !m.migration_type.is_down_migration() && !applied.contains(&m.version))
-            .map(|m| format!("the migration {} is not applied", m.version))
-            .collect();
+            .filter(|m| !m.migration_type.is_down_migration());
+        let pending: Vec<String> = up.filter_map(wrong).collect();
         if !pending.is_empty() {
             return Ok(pending);
         }
         // The next release's migrations may have run already, and its tables are not in this declaration.
-        let newer = applied.iter().any(|version| !known(*version));
+        let newer = applied.iter().any(|(version, _)| !known(*version));
         let found: Vec<FoundTable> = sqlx::query_as(FOUND_TABLES)
             .bind(self.prefix())
             .fetch_all(&mut *conn)
@@ -191,7 +200,7 @@ impl PluginSchema {
             .fetch_all(&mut *conn)
             .await?;
         let mut faults = self.table_faults(&found, newer);
-        faults.extend(self.key_faults(&keys));
+        faults.extend(self.key_faults(&keys, &found));
         Ok(faults)
     }
 
@@ -220,6 +229,12 @@ impl PluginSchema {
                      them: its migration calls `tenancy_apply` with 'workspace'"
                 ));
             }
+            if declared.purge == Purge::Rows && !table.purgeable {
+                faults.push(format!(
+                    "the removal of a workspace may not read and delete the rows of `{name}`: its migration calls \
+                     `tenancy_apply` without a list of columns or commands"
+                ));
+            }
         }
         for declared in self.tables {
             let table = declared.rule.table;
@@ -231,22 +246,71 @@ impl PluginSchema {
     }
 
     /// A key to another table of the platform, or of another plug-in, would let this plug-in's rows stop the deletes of
-    /// a restore or a purge; so would one to a table of its own that is emptied first.
-    fn key_faults(&self, keys: &[FoundKey]) -> Vec<String> {
+    /// a restore or a purge; so would one to a table of its own that is emptied first. Row security does not hold for
+    /// what a key does, so the key itself has the tenancy columns.
+    fn key_faults(&self, keys: &[FoundKey], found: &[FoundTable]) -> Vec<String> {
+        let of_workspace = |name: &str| {
+            found
+                .iter()
+                .any(|table| table.name == name && table.of_workspace)
+        };
         let mut faults = Vec::new();
         for FoundKey {
             name,
             target,
             on_delete,
+            pairs,
+            cleared,
+            required,
         } in keys
         {
             let Some((at, child)) = self.declared(name) else {
                 continue;
             };
-            if ["organizations", "workspaces"].contains(&target.as_str()) {
+            let platform = ["organizations", "workspaces"].contains(&target.as_str());
+            let own = self.declared(target);
+            if platform || own.is_some() {
+                let (org, workspace) = match target.as_str() {
+                    "organizations" => ("org_id>id", None),
+                    "workspaces" => ("org_id>org_id", Some("workspace_id>id")),
+                    own => (
+                        "org_id>org_id",
+                        of_workspace(own).then_some("workspace_id>workspace_id"),
+                    ),
+                };
+                let workspace = workspace.filter(|_| of_workspace(name));
+                for pair in [Some(org), workspace].into_iter().flatten() {
+                    if !pairs.iter().any(|found| found == pair) {
+                        let column = pair.split('>').next().unwrap_or(pair);
+                        faults.push(format!(
+                            "a foreign key of the table `{name}` to `{target}` does not have the row's own `{column}` \
+                             in it: it could refer to a row of another tenant"
+                        ));
+                    }
+                }
+            }
+            if on_delete == "d" {
+                faults.push(format!(
+                    "the table `{name}` has a foreign key to `{target}` with `ON DELETE SET DEFAULT`, and the default \
+                     may not be there: use `SET NULL`"
+                ));
+            }
+            // `ON DELETE SET NULL (column)` leaves the tenancy columns of the key as they are.
+            for column in cleared {
+                if required.contains(column)
+                    || column == "org_id"
+                    || (column == "workspace_id" && of_workspace(name))
+                {
+                    faults.push(format!(
+                        "a foreign key of the table `{name}` to `{target}` sets `{column}` to null, which the row \
+                         needs: name the columns, `ON DELETE SET NULL (…)`"
+                    ));
+                }
+            }
+            if platform {
                 continue;
             }
-            let Some((target_at, parent)) = self.declared(target) else {
+            let Some((target_at, parent)) = own else {
                 faults.push(format!(
                     "the table `{name}` has a foreign key to `{target}`: only `organizations`, `workspaces` and the \
                      plug-in's own tables can have one"
@@ -286,6 +350,8 @@ struct FoundTable {
     of_workspace: bool,
     /// The same for an organization's.
     of_organization: bool,
+    /// Whether the role that removes a workspace's rows may read and delete them.
+    purgeable: bool,
 }
 
 /// A foreign key of such a table.
@@ -295,6 +361,12 @@ struct FoundKey {
     target: String,
     /// `pg_constraint.confdeltype`.
     on_delete: String,
+    /// Its columns, each as `column>column of the target`.
+    pairs: Vec<String>,
+    /// The columns that the delete of the target's row sets to null.
+    cleared: Vec<String>,
+    /// Those of `cleared` that are `NOT NULL`.
+    required: Vec<String>,
 }
 
 /// The policies are held against those of two platform tables that `tenancy_apply` made, as this server prints them.
@@ -309,18 +381,29 @@ const FOUND_TABLES: &str = "WITH policies AS ( \
            coalesce(p.list = (SELECT list FROM policies WHERE oid = 'public.workspace_members'::regclass), false) \
                AS of_workspace, \
            coalesce(p.list = (SELECT list FROM policies WHERE oid = 'public.principals'::regclass), false) \
-               AS of_organization \
+               AS of_organization, \
+           has_table_privilege('krishiv_platform_xorg', c.oid, 'SELECT') \
+               AND has_table_privilege('krishiv_platform_xorg', c.oid, 'DELETE') AS purgeable \
     FROM pg_class c LEFT JOIN policies p ON p.oid = c.oid \
     WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p') AND NOT c.relispartition \
       AND starts_with(c.relname::text, $1) ORDER BY 1";
 
-const FOUND_KEYS: &str = "SELECT c.relname::text AS name, r.relname::text AS target, k.confdeltype::text AS on_delete \
-    FROM pg_constraint k JOIN pg_class c ON c.oid = k.conrelid JOIN pg_class r ON r.oid = k.confrelid \
+/// A key of or to a partition counts as its table's.
+const FOUND_KEYS: &str = "SELECT c.relname::text AS name, r.relname::text AS target, k.confdeltype::text AS on_delete, \
+           ARRAY(SELECT a.attname || '>' || b.attname FROM unnest(k.conkey, k.confkey) AS u (own, other) \
+                 JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = u.own \
+                 JOIN pg_attribute b ON b.attrelid = k.confrelid AND b.attnum = u.other) AS pairs, \
+           ARRAY(SELECT a.attname::text FROM pg_attribute a WHERE k.confdeltype = 'n' AND a.attrelid = k.conrelid \
+                 AND a.attnum = ANY (coalesce(k.confdelsetcols, k.conkey))) AS cleared, \
+           ARRAY(SELECT a.attname::text FROM pg_attribute a WHERE k.confdeltype = 'n' AND a.attrelid = k.conrelid \
+                 AND a.attnum = ANY (coalesce(k.confdelsetcols, k.conkey)) AND a.attnotnull) AS required \
+    FROM pg_constraint k JOIN pg_class c ON c.oid = coalesce(pg_partition_root(k.conrelid), k.conrelid) \
+    JOIN pg_class r ON r.oid = coalesce(pg_partition_root(k.confrelid), k.confrelid) \
     WHERE k.contype = 'f' AND k.conparentid = 0 AND c.relnamespace = 'public'::regnamespace \
       AND starts_with(c.relname::text, $1) ORDER BY 1, 2, k.conname";
 
 const GRANT_RECORD: &str = "DO $$ BEGIN \
-    EXECUTE format('GRANT SELECT (version, success) ON public.%I TO krishiv_platform_xorg', \
+    EXECUTE format('GRANT SELECT (version, checksum, success) ON public.%I TO krishiv_platform_xorg', \
                    current_setting('krishiv.plugin_record')); END $$";
 
 /// Refuses the plug-in `name` when it has `faults`.
@@ -465,6 +548,14 @@ mod tests {
             migrator: &NONE,
             tables: TABLES,
         };
+        let found = ["ext_abc_tags", "ext_abc_notes", "ext_abc_kept"].map(|name| FoundTable {
+            name: name.to_owned(),
+            forced: true,
+            keyed: true,
+            of_workspace: true,
+            of_organization: false,
+            purgeable: true,
+        });
         for (name, target, on_delete, faults) in [
             ("ext_abc_tags", "workspaces", "a", 0),
             ("ext_abc_tags", "organizations", "a", 0),
@@ -482,13 +573,27 @@ mod tests {
             ("ext_abc_kept", "ext_abc_notes", "a", 1),
             ("ext_abc_kept", "ext_abc_notes", "c", 1),
             ("ext_abc_kept", "ext_abc_notes", "n", 0),
+            ("ext_abc_kept", "ext_abc_notes", "d", 1),
         ] {
+            let pairs: &[&str] = match target {
+                "organizations" => &["org_id>id"],
+                "workspaces" => &["org_id>org_id", "workspace_id>id"],
+                _ => &["org_id>org_id", "workspace_id>workspace_id", "note>id"],
+            };
+            let cleared = if on_delete == "n" {
+                vec!["note".to_owned()]
+            } else {
+                Vec::new()
+            };
             let key = FoundKey {
                 name: name.to_owned(),
                 target: target.to_owned(),
                 on_delete: on_delete.to_owned(),
+                pairs: pairs.iter().map(|pair| (*pair).to_owned()).collect(),
+                cleared,
+                required: Vec::new(),
             };
-            let found = schema.key_faults(&[key]);
+            let found = schema.key_faults(&[key], &found);
             assert_eq!(
                 found.len(),
                 faults,

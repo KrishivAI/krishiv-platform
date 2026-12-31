@@ -13,8 +13,8 @@ use std::sync::Arc;
 use axum::body::{Body, to_bytes};
 use axum::extract::ConnectInfo;
 use axum::http::{Method, Request, StatusCode, header};
-use krishiv_platform_api::AUDIT_ACTION_LIST;
 use krishiv_platform_api::denials::OBJECT_PARAMS;
+use krishiv_platform_api::{AUDIT_ACTION_LIST, RouteEntry};
 use krishiv_platform_http::{Audit, Credential};
 use krishiv_platform_identity::setup::{SetupRequest, redeem};
 use krishiv_platform_identity::token::{self, Expiry, NewRow};
@@ -28,7 +28,7 @@ use uuid::Uuid;
 
 use super::Extensions;
 use crate::init::{self, InitArgs, LinkOutput};
-use crate::serve::{ServeConfig, public_entries_with, start_with};
+use crate::serve::{ServeConfig, Started, public_entries_with, start_with};
 
 /// The largest answer the suite reads.
 const ANSWER_BYTES: usize = 1 << 20;
@@ -66,7 +66,7 @@ where
 /// 2. a member of one workspace gets `404` on every `/api/v1/w/{ws}` route of another;
 /// 3. after the mount and one pass of the work, the workspace `platformd init` made is `active` and serves its home
 ///    page;
-/// 4. the work items have unique names.
+/// 4. the work items have unique names, also beside the platform's own.
 ///
 /// # Errors
 /// [`SuiteError`] at the first check that fails.
@@ -98,7 +98,8 @@ pub async fn tenancy_suite(
         }
     }
     isolated(&router, &ext, other, &member).await?;
-    active(&store, installed.org, installed.workspace).await
+    active(&store, installed.org, installed.workspace).await?;
+    serves(started).await
 }
 
 /// The path parameters that name no object in a record: a code is a secret, and a path is the caller's text.
@@ -111,7 +112,8 @@ const UNNAMED_PARAMS: [&str; 2] = ["code", "path"];
 ///    route table assembles;
 /// 2. an action names the operation of each entry that records it, and each path parameter of such an entry has an
 ///    object's kind;
-/// 3. the process starts, which refuses a table without its tenancy policies, and one pass of all the extensions' work succeeds, with unique names;
+/// 3. the process starts, which refuses a table without its tenancy policies, and one pass of all the extensions'
+///    work succeeds, with unique names, also beside the platform's own;
 /// 4. a member of one workspace gets `404` on every `/api/v1/w/{ws}` route of another;
 /// 5. the list of audit actions has theirs.
 ///
@@ -147,16 +149,24 @@ pub async fn plugin_suite(
             )));
         }
     }
-    Ok(())
+    serves(started).await
+}
+
+/// The process registers its whole work, the platform's and the extensions', then serves and stops.
+async fn serves(started: Started) -> Result<(), SuiteError> {
+    let run = started.run(std::future::ready(()));
+    run.await.map_err(step("the run of the process"))
 }
 
 fn records_are_declared(ext: &Extensions) -> Result<(), SuiteError> {
     let actions = ext.plugin_actions();
     let own = ext.plugin_params();
-    let known = |param: &str| {
+    let known = |entry: &RouteEntry, param: &str| {
         let mut platform = OBJECT_PARAMS.iter().copied().flatten();
         platform.any(|(name, _)| *name == param)
-            || own.iter().any(|(_, name, _)| *name == param)
+            || own
+                .iter()
+                .any(|(of, name, _)| std::ptr::eq(*of, entry) && *name == param)
             || UNNAMED_PARAMS.contains(&param)
     };
     for entry in ext.plugin_entries() {
@@ -176,7 +186,7 @@ fn records_are_declared(ext: &Extensions) -> Result<(), SuiteError> {
         let params = entry.path.split('{').skip(1);
         if let Some(param) = params
             .filter_map(|rest| rest.split_once('}').map(|(name, _)| name))
-            .find(|name| !known(name))
+            .find(|name| !known(entry, name))
         {
             return Err(SuiteError::Failed(format!(
                 "the parameter `{param}` of {} {} has no object's kind",
@@ -452,5 +462,80 @@ async fn active(store: &Store, org: Uuid, workspace: Uuid) -> Result<(), SuiteEr
         Err(SuiteError::Failed(format!(
             "the workspace `init` made is {state}"
         )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ext::Plugin;
+    use krishiv_platform_api::Method as Verb;
+    use krishiv_platform_types::{AuditAction, AuditRecords};
+
+    const SET: AuditAction = AuditAction {
+        action: "page.set",
+        operations: &[],
+        audited_read: false,
+        changes: &[],
+        records: AuditRecords::One,
+    };
+
+    const fn entry(path: &'static str) -> RouteEntry {
+        let credential = Credential::Needs {
+            verb: "use",
+            resource_kind: "workspace",
+        };
+        RouteEntry::new(Verb::Put, path, credential, Audit::Action(SET.action))
+    }
+
+    static ONE: RouteEntry = entry("/api/v1/w/{ws}/test-ones/{page}");
+    static TWO: RouteEntry = entry("/api/v1/w/{ws}/test-twos/{page}");
+
+    struct Pages {
+        name: &'static str,
+        entry: &'static RouteEntry,
+        params: &'static [(&'static str, &'static str)],
+    }
+
+    impl Plugin for Pages {
+        fn name(&self) -> &'static str {
+            self.name
+        }
+        fn entries(&self) -> Vec<&'static RouteEntry> {
+            vec![self.entry]
+        }
+        fn audit_actions(&self) -> &'static [AuditAction] {
+            &[SET]
+        }
+        fn object_params(&self) -> &'static [(&'static str, &'static str)] {
+            self.params
+        }
+    }
+
+    #[test]
+    fn a_parameter_that_only_another_plugin_declares_is_found() {
+        const PAGE: &[(&str, &str)] = &[("page", "page")];
+        let check = |second| {
+            let one = Pages {
+                name: "one",
+                entry: &ONE,
+                params: PAGE,
+            };
+            let two = Pages {
+                name: "two",
+                entry: &TWO,
+                params: second,
+            };
+            records_are_declared(&Extensions {
+                plugins: vec![Arc::new(one), Arc::new(two)],
+                ..Extensions::open()
+            })
+        };
+        assert!(check(PAGE).is_ok());
+        let found = check(&[]).err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(
+            found.contains("`page`") && found.contains("test-twos"),
+            "{found}"
+        );
     }
 }

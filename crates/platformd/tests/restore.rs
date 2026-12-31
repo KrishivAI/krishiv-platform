@@ -339,7 +339,8 @@ async fn rows_of_a_plugin_that_is_not_linked_are_refused_or_emptied() -> TestRes
     const MADE: &[&str] = &[
         "CREATE TABLE ext_abc_keys (org_id uuid NOT NULL, id uuid NOT NULL, PRIMARY KEY (org_id, id)); \
          SELECT tenancy_apply('ext_abc_keys', 'organization'); \
-         CREATE TABLE ext_abc_none (LIKE ext_abc_keys INCLUDING ALL); \
+         CREATE TABLE ext_abc_none (LIKE ext_abc_keys INCLUDING ALL, \
+                                    FOREIGN KEY (org_id, id) REFERENCES ext_abc_keys); \
          SELECT tenancy_apply('ext_abc_none', 'organization');",
         "ALTER TABLE ext_abc_keys NO FORCE ROW LEVEL SECURITY; \
          INSERT INTO ext_abc_keys VALUES (gen_random_uuid(), gen_random_uuid()); \
@@ -354,6 +355,16 @@ async fn rows_of_a_plugin_that_is_not_linked_are_refused_or_emptied() -> TestRes
             "{refused}"
         );
     }
+    // A dry run finds out whether the tables can be emptied.
+    let (done, _new) = install.restore_as(install.kit()?, true, true).await?;
+    let report = done?;
+    assert_eq!(report.emptied, ["ext_abc_keys"]);
+    assert!(
+        report
+            .to_string()
+            .contains("without the rows of ext_abc_keys"),
+        "{report}"
+    );
     let (done, new) = install.restore_as(install.kit()?, false, true).await?;
     let report = done?;
     assert_eq!(report.emptied, ["ext_abc_keys"]);

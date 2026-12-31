@@ -94,6 +94,13 @@ impl fmt::Display for Report {
             self.backup, self.tables, self.rows, self.taken_at
         )?;
         if self.changed.is_none() {
+            if !self.emptied.is_empty() {
+                writeln!(
+                    f,
+                    "With --empty-plugins it is restored without the rows of {}.",
+                    self.emptied.join(", ")
+                )?;
+            }
             return writeln!(f, "This was a dry run: nothing was restored.");
         }
         writeln!(
@@ -250,14 +257,19 @@ impl Restorer {
         };
         // Also in a dry run: a migration that cannot follow this backup is what it is to find.
         crate::migrate::apply(&self.owner.clone().database(&wanted.database), ext).await?;
-        let rules = ext.restore_rules();
-        if !wanted.empty_plugins {
-            let unlinked = restore::unlinked(&mut conn, &rules).await?;
+        let linked = ext.linked();
+        if wanted.empty_plugins {
+            report.emptied = restore::empty_unlinked(&mut conn, &linked).await?;
+        } else {
+            let unlinked = restore::unlinked(&mut conn, &linked).await?;
             if !unlinked.is_empty() {
-                return Err(ServeError::Config(format!(
-                    "{}, or restore with --empty-plugins to go on without those rows",
-                    restore::unlinked_text(&unlinked)
-                )));
+                // The flag does not help with the rows of a plug-in this binary has.
+                let flag = if unlinked.newer.is_empty() {
+                    ", or restore with --empty-plugins to go on without those rows"
+                } else {
+                    ""
+                };
+                return Err(ServeError::Config(format!("{unlinked}{flag}")));
             }
         }
         if wanted.dry_run {
@@ -265,9 +277,6 @@ impl Restorer {
             return Ok(report);
         }
         report.other_keys = self.machine_has_other_keys(&kit).await;
-        if wanted.empty_plugins {
-            report.emptied = restore::empty_unlinked(&mut conn, &rules).await?;
-        }
         let changed = restore::begin_with(
             &mut conn,
             restore::Restored {
@@ -275,7 +284,7 @@ impl Restorer {
                 restored_at: Timestamp::now(),
                 keep_tokens: wanted.keep_tokens,
             },
-            &rules,
+            &linked,
         )
         .await?;
         report.changed = Some(changed);
@@ -421,7 +430,7 @@ pub async fn release_with(
         .connect()
         .await
         .map_err(database)?;
-    Ok(restore::release_with(&mut conn, Timestamp::now(), &ext.restore_rules()).await?)
+    Ok(restore::release_with(&mut conn, Timestamp::now(), &ext.linked()).await?)
 }
 
 /// Whether the running installation is held.

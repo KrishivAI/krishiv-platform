@@ -86,10 +86,20 @@ pub(crate) static SET_NOTE: RouteEntry = RouteEntry::new(
 });
 
 /// The plug-in.
-#[derive(Default)]
 pub(crate) struct Notes {
+    /// The name of its work.
+    pub(crate) work: &'static str,
     /// Whether the work of this one has run.
     pub(crate) counted: Arc<AtomicBool>,
+}
+
+impl Default for Notes {
+    fn default() -> Self {
+        Self {
+            work: "test.count",
+            counted: Arc::default(),
+        }
+    }
 }
 
 impl Plugin for Notes {
@@ -138,7 +148,10 @@ impl Plugin for Notes {
     }
 
     fn work(&self, _: &Store) -> Vec<Arc<dyn Work>> {
-        vec![Arc::new(Count(Arc::clone(&self.counted)))]
+        vec![Arc::new(Count {
+            name: self.work,
+            ran: Arc::clone(&self.counted),
+        })]
     }
 
     fn audit_actions(&self) -> &'static [AuditAction] {
@@ -243,11 +256,14 @@ async fn set(
 }
 
 /// Reads the notes of every organization.
-struct Count(Arc<AtomicBool>);
+struct Count {
+    name: &'static str,
+    ran: Arc<AtomicBool>,
+}
 
 impl Work for Count {
     fn name(&self) -> &'static str {
-        "test.count"
+        self.name
     }
 
     fn period(&self) -> SignedDuration {
@@ -263,7 +279,7 @@ impl Work for Count {
             sqlx::query("SELECT count(*) FROM ext_test_notes")
                 .execute(&mut **tx)
                 .await?;
-            self.0.store(true, Ordering::Relaxed);
+            self.ran.store(true, Ordering::Relaxed);
             Ok(Step::Done)
         })
     }

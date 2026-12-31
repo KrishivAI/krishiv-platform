@@ -31,6 +31,55 @@ pub struct Restored {
     pub keep_tokens: bool,
 }
 
+/// The plug-ins a binary has.
+#[derive(Debug, Clone, Default)]
+pub struct Linked {
+    /// Their names, also of one without tables.
+    pub names: Vec<&'static str>,
+    /// The rules of their tables.
+    pub rules: Vec<TableRule>,
+}
+
+/// The plug-in tables that hold rows and have no rule in the binary: it does not know what a restore does with them,
+/// and a binary that does would find them as they were at the backup.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Unlinked {
+    /// Tables of plug-ins the binary does not have.
+    pub absent: Vec<String>,
+    /// Tables that a newer release of a plug-in it has made. They are never emptied: the plug-in is in use.
+    pub newer: Vec<String>,
+}
+
+impl Unlinked {
+    /// Whether there is none.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.absent.is_empty() && self.newer.is_empty()
+    }
+}
+
+impl std::fmt::Display for Unlinked {
+    /// What to tell the admin.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if !self.newer.is_empty() {
+            write!(
+                f,
+                "tables that a newer release of this binary's plug-ins made hold rows ({}); use that release",
+                self.newer.join(", ")
+            )?;
+        }
+        if !self.absent.is_empty() {
+            write!(
+                f,
+                "{}tables of plug-ins that this binary does not have hold rows ({}); use the binary that made them",
+                if self.newer.is_empty() { "" } else { "; " },
+                self.absent.join(", ")
+            )?;
+        }
+        Ok(())
+    }
+}
+
 /// How many rows of a table a restore or a release changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Changed {
@@ -48,17 +97,17 @@ pub async fn begin(
     conn: &mut PgConnection,
     restored: Restored,
 ) -> Result<Vec<Changed>, StoreError> {
-    begin_with(conn, restored, &[]).await
+    begin_with(conn, restored, &Linked::default()).await
 }
 
 /// [`begin`], with the rules of the plug-ins' tables after the platform's.
 ///
 /// # Errors
-/// As [`begin`], and [`StoreError::Refused`] when a table of another plug-in holds rows ([`unlinked`]).
+/// As [`begin`], and [`StoreError::Refused`] when a table without a rule holds rows ([`unlinked`]).
 pub async fn begin_with(
     conn: &mut PgConnection,
     restored: Restored,
-    plugins: &[TableRule],
+    plugins: &Linked,
 ) -> Result<Vec<Changed>, StoreError> {
     let at = restored.restored_at.as_microsecond();
     let mut tx = conn.begin().await?;
@@ -79,7 +128,7 @@ pub async fn begin_with(
     .bind(restored.keep_tokens)
     .execute(&mut *tx)
     .await?;
-    let changed = apply(&mut tx, plugins, |rule| {
+    let changed = apply(&mut tx, &plugins.rules, |rule| {
         if rule.rule == Rule::Suspend && restored.keep_tokens {
             &[]
         } else {
@@ -101,17 +150,17 @@ pub async fn release(
     conn: &mut PgConnection,
     now: Timestamp,
 ) -> Result<Option<Vec<Changed>>, StoreError> {
-    release_with(conn, now, &[]).await
+    release_with(conn, now, &Linked::default()).await
 }
 
 /// [`release`], with the rules of the plug-ins' tables after the platform's.
 ///
 /// # Errors
-/// As [`release`], and [`StoreError::Refused`] when a table of another plug-in holds rows ([`unlinked`]).
+/// As [`release`], and [`StoreError::Refused`] when a table without a rule holds rows ([`unlinked`]).
 pub async fn release_with(
     conn: &mut PgConnection,
     now: Timestamp,
-    plugins: &[TableRule],
+    plugins: &Linked,
 ) -> Result<Option<Vec<Changed>>, StoreError> {
     let mut tx = conn.begin().await?;
     // The install serves while it is held: a release that waits long for a row must not keep others waiting behind it.
@@ -162,7 +211,7 @@ pub async fn release_with(
         .execute(&mut *tx)
         .await?;
     refuse_unlinked(&mut tx, plugins).await?;
-    let changed = apply(&mut tx, plugins, |rule| rule.on_release).await?;
+    let changed = apply(&mut tx, &plugins.rules, |rule| rule.on_release).await?;
     sqlx::query(
         "UPDATE restore_epoch SET released_at = to_timestamp($1::bigint / 1000000.0) WHERE released_at IS NULL",
     )
@@ -203,62 +252,57 @@ pub async fn last_release(conn: &mut PgConnection) -> Result<Option<Timestamp>, 
     .transpose()
 }
 
-/// The plug-in tables that hold rows and have no rule in `plugins`: this binary does not know what a restore does with
-/// them, and a binary that has the plug-in would find them as they were at the backup. `conn` is the owner's.
+/// The tables that hold rows and have no rule in `plugins`. `conn` is the owner's.
 ///
 /// # Errors
 /// The database refused a statement.
-pub async fn unlinked(
-    conn: &mut PgConnection,
-    plugins: &[TableRule],
-) -> Result<Vec<String>, StoreError> {
+pub async fn unlinked(conn: &mut PgConnection, plugins: &Linked) -> Result<Unlinked, StoreError> {
     let mut tx = conn.begin().await?;
-    let found = find_unlinked(&mut tx, plugins).await?;
+    let (found, _) = find_unlinked(&mut tx, plugins).await?;
     tx.rollback().await?;
     Ok(found)
 }
 
-/// Empties the tables that [`unlinked`] names, and returns them. `conn` is the owner's.
+/// Empties the tables of the plug-ins that the binary does not have, and returns those that held rows. `conn` is the
+/// owner's.
 ///
 /// # Errors
-/// The database refused a statement; nothing was changed.
+/// [`StoreError::Refused`] when a newer release of a plug-in it has made tables that hold rows, or the database refused
+/// a statement; nothing was changed.
 pub async fn empty_unlinked(
     conn: &mut PgConnection,
-    plugins: &[TableRule],
+    plugins: &Linked,
 ) -> Result<Vec<String>, StoreError> {
     let mut tx = conn.begin().await?;
-    let found = find_unlinked(&mut tx, plugins).await?;
-    if !found.is_empty() {
-        name_tables(&mut tx, &found.join(",")).await?;
+    let (Unlinked { absent, newer }, all) = find_unlinked(&mut tx, plugins).await?;
+    if !newer.is_empty() {
+        let absent = Vec::new();
+        return Err(StoreError::Refused(Unlinked { absent, newer }.to_string()));
+    }
+    if !absent.is_empty() {
+        // With the empty ones: Postgres does not truncate a table that one left out refers to.
+        name_tables(&mut tx, &all.join(",")).await?;
         sqlx::query(EMPTY).execute(&mut *tx).await?;
     }
     tx.commit().await?;
-    Ok(found)
+    Ok(absent)
 }
 
-async fn refuse_unlinked(tx: &mut PgConnection, plugins: &[TableRule]) -> Result<(), StoreError> {
-    let found = find_unlinked(tx, plugins).await?;
+async fn refuse_unlinked(tx: &mut PgConnection, plugins: &Linked) -> Result<(), StoreError> {
+    let (found, _) = find_unlinked(tx, plugins).await?;
     if found.is_empty() {
         return Ok(());
     }
-    Err(StoreError::Refused(unlinked_text(&found)))
+    Err(StoreError::Refused(found.to_string()))
 }
 
-/// What to tell the admin about the tables of [`unlinked`].
-#[must_use]
-pub fn unlinked_text(tables: &[String]) -> String {
-    format!(
-        "tables of plug-ins that this binary does not have hold rows ({}); use the binary that made them",
-        tables.join(", ")
-    )
-}
-
-/// In the caller's transaction: it locks the tables it looks into until that ends.
+/// Also returns every table of the plug-ins that the binary does not have, with rows or without. In the caller's
+/// transaction: it locks the tables it looks into until that ends.
 async fn find_unlinked(
     tx: &mut PgConnection,
-    plugins: &[TableRule],
-) -> Result<Vec<String>, StoreError> {
-    let known: Vec<String> = plugins.iter().map(|rule| rule.table.to_owned()).collect();
+    plugins: &Linked,
+) -> Result<(Unlinked, Vec<String>), StoreError> {
+    let known: Vec<&str> = plugins.rules.iter().map(|rule| rule.table).collect();
     let tables: Vec<String> = sqlx::query_scalar(
         "SELECT relname::text FROM pg_class WHERE relnamespace = 'public'::regnamespace \
          AND relkind IN ('r', 'p') AND NOT relispartition AND relname ~ '^ext_[a-z][a-z0-9]*_[a-z0-9_]+$' \
@@ -268,12 +312,12 @@ async fn find_unlinked(
     .fetch_all(&mut *tx)
     .await?;
     if tables.is_empty() {
-        return Ok(tables);
+        return Ok(Default::default());
     }
     let names = tables.join(",");
     lift(tx, &names).await?;
     // `query_to_xml` is how one fixed statement looks into tables whose names it is given.
-    let found = sqlx::query_scalar(
+    let found: Vec<String> = sqlx::query_scalar(
         "SELECT t.name FROM unnest($1::text[]) AS t (name) \
          WHERE query_to_xml(format('SELECT EXISTS (SELECT 1 FROM public.%I) AS held', t.name), false, true, '')::text \
                LIKE '%<held>true</held>%' ORDER BY 1",
@@ -282,7 +326,13 @@ async fn find_unlinked(
     .fetch_all(&mut *tx)
     .await?;
     force(tx, &names).await?;
-    Ok(found)
+    let linked = |table: &String| {
+        let plugin = table.split('_').nth(1);
+        plugin.is_some_and(|name| plugins.names.contains(&name))
+    };
+    let (newer, absent) = found.into_iter().partition(linked);
+    let all = tables.into_iter().filter(|table| !linked(table)).collect();
+    Ok((Unlinked { absent, newer }, all))
 }
 
 async fn apply(

@@ -20,7 +20,7 @@ use krishiv_platform_identity::token::{self, Expiry, NewRow};
 use krishiv_platform_identity::{TokenKind, TokenScope};
 use krishiv_platform_outbound::Egress;
 use krishiv_platform_store::queue::housekeeping::{Step, Work as _};
-use krishiv_platform_store::restore::{self, Restored};
+use krishiv_platform_store::restore::{self, Linked, Restored, Unlinked};
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_tenancy::purge::{Kinds, WorkspacePurge};
 use krishiv_platform_testkit::{TestDb, catalog};
@@ -238,6 +238,24 @@ async fn the_plugin_passes_the_suite() -> TestResult {
     Ok(())
 }
 
+/// The name is the platform's own work: only the whole process has both.
+#[tokio::test]
+async fn the_suite_finds_work_with_a_name_of_the_platform() -> TestResult {
+    let db = TestDb::new().await?;
+    let clashing = || Extensions {
+        plugins: vec![Arc::new(Notes {
+            work: "tenancy.workspace_purge",
+            ..Notes::default()
+        })],
+        ..Extensions::open()
+    };
+    platformd::migrate::run_with(&db.options(Role::Owner), &clashing()).await?;
+    let found = plugin_suite(&config(&db)?, clashing).await.err();
+    let found = found.map(|e| e.to_string()).unwrap_or_default();
+    assert!(found.contains("registered twice"), "{found}");
+    Ok(())
+}
+
 /// [`TestDb::new`] is the open platform's database; the tenants are in it before the plug-in is.
 #[tokio::test]
 async fn a_database_in_use_gains_the_table_and_the_routes_keep_workspaces_apart() -> TestResult {
@@ -342,14 +360,12 @@ async fn a_restore_and_a_purge_treat_the_table_as_declared() -> TestResult {
     .bind(one)
     .execute(&mut admin)
     .await?;
-    let schemas = ext.schemas();
-    let tables = || schemas.iter().flat_map(|schema| schema.tables);
     let kinds = Kinds {
         rows_only: &[],
         hard: &[],
     };
-    let purge = WorkspacePurge::new(kinds, 0, Arc::new(|_: &str| {}))
-        .with_tables(tables().map(|table| table.rule.table));
+    let purge =
+        WorkspacePurge::new(kinds, 0, Arc::new(|_: &str| {})).with_tables(ext.purged_tables());
     let mut done = false;
     for _ in 0..200 {
         let mut tx = db.store.cross_organization().await?;
@@ -369,26 +385,45 @@ async fn a_restore_and_a_purge_treat_the_table_as_declared() -> TestResult {
         restored_at,
         keep_tokens: false,
     };
-    let rules: Vec<_> = tables().map(|table| table.rule).collect();
+    let linked = ext.linked();
+    let open = Linked::default();
     let mut owner = db.connect(Role::Owner).await?;
     // The binary without the plug-in does not know which of the rows must go.
     assert_eq!(
-        restore::unlinked(&mut owner, &rules).await?,
-        Vec::<String>::new()
+        restore::unlinked(&mut owner, &linked).await?,
+        Unlinked::default()
     );
-    assert_eq!(restore::unlinked(&mut owner, &[]).await?, [TABLE]);
+    assert_eq!(
+        restore::unlinked(&mut owner, &open).await?,
+        Unlinked {
+            absent: vec![TABLE.to_owned()],
+            newer: Vec::new()
+        }
+    );
+    // A release of the plug-in from before the table: its rows are in use, and are never emptied.
+    let before = Linked {
+        rules: Vec::new(),
+        ..linked.clone()
+    };
+    let refused = restore::empty_unlinked(&mut owner, &before).await.err();
+    let refused = refused.map(|e| e.to_string()).unwrap_or_default();
+    assert!(
+        refused.contains("a newer release") && refused.contains(TABLE),
+        "{refused}"
+    );
+    assert_eq!(held(&db).await?, [*two]);
     let refused = restore::begin(&mut owner, restored).await.err();
     let refused = refused.map(|e| e.to_string()).unwrap_or_default();
     assert!(refused.contains(TABLE), "{refused}");
     assert!(!restore::held(&mut owner).await?, "a refused restore holds");
-    let changed = restore::begin_with(&mut owner, restored, &rules).await?;
+    let changed = restore::begin_with(&mut owner, restored, &linked).await?;
     let rows = changed.iter().find(|c| c.table == TABLE).map(|c| c.rows);
     assert_eq!(rows, Some(1));
     assert_eq!(held(&db).await?, Vec::<Uuid>::new());
 
     // Asked to, it goes on without them.
     tenants.fill(&db).await?;
-    assert_eq!(restore::empty_unlinked(&mut owner, &[]).await?, [TABLE]);
+    assert_eq!(restore::empty_unlinked(&mut owner, &open).await?, [TABLE]);
     assert_eq!(held(&db).await?, Vec::<Uuid>::new());
     let again = Restored {
         restored_at: restored_at.checked_add(1.second())?,

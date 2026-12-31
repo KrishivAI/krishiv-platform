@@ -1194,7 +1194,11 @@ async fn outside_public(
 const PLUGIN_RECORD: InstallWide = InstallWide {
     table: "_ext_<plug-in>_migrations",
     row_security: false,
-    grants: &[(XORG, "SELECT (success)"), (XORG, "SELECT (version)")],
+    grants: &[
+        (XORG, "SELECT (checksum)"),
+        (XORG, "SELECT (success)"),
+        (XORG, "SELECT (version)"),
+    ],
 };
 
 /// The entry of the install-wide table `name`, if it is one. The record of a plug-in's migrations, `_ext_<plug-in>_migrations`,

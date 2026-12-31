@@ -71,7 +71,8 @@ they stay, and a token that was revoked after the backup works again.
 
 A backup can hold rows of a plug-in that the program doing the restore does not have. The restore then stops and names the
 tables, because it does not know which of those rows must end. Restore with the program that has the plug-in, or add
-`--empty-plugins` to go on without those rows; they stay in the backup.
+`--empty-plugins` to go on without those rows; they stay in the backup. When the program has the plug-in but an older
+release of it, the flag does not help: restore with the newer release.
 
 **Repeat the access changes made since the backup.** A member, role or grant that was removed after it is back, and
 nothing can tell you which. The audit log of the old database has them. Look at these before you end the hold:
