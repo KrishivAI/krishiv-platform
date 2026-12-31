@@ -35,7 +35,8 @@ where
 }
 
 /// A JSON body that may be left out: a body of no bytes is `T`'s default, whatever its `Content-Type` says (many
-/// clients send the header always). Any other body is read as [`ApiJson`].
+/// clients send the header always). Any other body is read as [`ApiJson`], and an array is refused: serde would read
+/// `[]` as a struct whose fields are all left out.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct OptionalJson<T>(pub T);
 
@@ -59,6 +60,12 @@ where
             })?;
         if bytes.is_empty() {
             return Ok(Self(T::default()));
+        }
+        if bytes.trim_ascii_start().starts_with(b"[") {
+            return Err(HttpError(ApiError::new(
+                ErrorCode::InvalidRequest,
+                "The body must be a JSON object.",
+            )));
         }
         let request = Request::from_parts(parts, Body::from(bytes));
         let ApiJson(value) = ApiJson::from_request(request, state).await?;

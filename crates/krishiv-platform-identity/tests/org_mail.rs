@@ -32,6 +32,7 @@ use krishiv_platform_identity::token::{self, Expiry, NewRow};
 use krishiv_platform_identity::{TokenKind, TokenScope, org_mail_routes, people_routes, routes};
 use krishiv_platform_mail::{Sender, Trust};
 use krishiv_platform_outbound::{Dial, DialFuture, Resolve, ResolveFuture, Rules};
+use krishiv_platform_store::TenantTx;
 use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::clock::SystemClock;
@@ -425,14 +426,24 @@ impl World {
         Ok(opened.text.expose().to_owned())
     }
 
-    /// Holds the admin roles until `waiting` requests wait for them, runs `change` and lets them go: the requests
-    /// passed the access check before the change and look at the role and the session after it.
-    async fn between(&self, waiting: i64, change: Option<&'static str>) -> TestResult {
+    /// Locks the admin roles, before the requests that [`World::between`] waits for are sent.
+    async fn roles_held(&self) -> Result<TenantTx, Box<dyn Error>> {
         let mut held = self.db.store.organization(self.org).await?;
         sqlx::query("SELECT 1 FROM org_role_bindings WHERE org_id = $1 FOR UPDATE")
             .bind(self.org)
             .execute(&mut *held)
             .await?;
+        Ok(held)
+    }
+
+    /// Waits until `waiting` requests wait for the roles that `held` has, runs `change` and lets them go: the requests
+    /// passed the access check before the change and look at the role and the session after it.
+    async fn between(
+        &self,
+        mut held: TenantTx,
+        waiting: i64,
+        change: Option<&'static str>,
+    ) -> TestResult {
         self.until(async |w: &World| {
             let sql = "SELECT count(*) FROM pg_stat_activity WHERE $1::uuid IS NOT NULL \
                        AND datname = current_database() AND wait_event_type = 'Lock'";
@@ -644,6 +655,11 @@ async fn a_reset_is_emailed_only_to_the_address_the_admin_gives() -> TestResult 
             let refused = w.call("POST", &uri, None, Some(body)).await?;
             assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
             assert_eq!(fields(&refused), ["email_to"]);
+        }
+        // An array is no request without an address.
+        for body in [json!([]), json!(["bo@example.com"])] {
+            let refused = w.call("POST", &uri, None, Some(body)).await?;
+            assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
         }
         assert_eq!(w.number(codes).await?, before);
 
@@ -1025,9 +1041,10 @@ async fn an_admin_whose_session_ends_after_the_access_check_changes_nothing() ->
         let mut tx = w.db.store.organization(w.org).await?;
         let opened = session::open(&mut tx, w.org, w.asha, Stage::Full, &origin).await?;
         tx.commit().await?;
+        let held = w.roles_held().await?;
         let (refused, changed) = tokio::join!(
             w.call_as(opened.text.expose(), method, &uri, Some("\"1\""), body),
-            w.between(1, Some("DELETE FROM sessions WHERE org_id = $1")),
+            w.between(held, 1, Some("DELETE FROM sessions WHERE org_id = $1")),
         );
         changed?;
         let refused = refused?;
@@ -1044,12 +1061,13 @@ async fn of_two_admins_who_reset_each_other_at_once_one_does() -> TestResult {
     let bea = w.colleague().await?;
     let reset = |id: Uuid| format!("{PEOPLE}/{}:reset-credentials", PersonId::from_uuid(id));
     let (hers, mine) = (reset(w.asha), reset(w.other));
-    let (one, two, held) = tokio::join!(
+    let held = w.roles_held().await?;
+    let (one, two, released) = tokio::join!(
         w.call("POST", &mine, None, None),
         w.call_as(&bea, "POST", &hers, None, None),
-        w.between(2, None),
+        w.between(held, 2, None),
     );
-    held?;
+    released?;
     let mut answers = [one?.status.as_u16(), two?.status.as_u16()];
     answers.sort_unstable();
     // The first reset ended the other admin's session.

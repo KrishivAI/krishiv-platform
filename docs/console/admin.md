@@ -62,7 +62,7 @@ Any address other than the one stored for the person is refused and nothing is r
 
 **Resend** follows the same rule for a person who has used the account before, for example one whose sign-in was reset
 before they were deactivated and restored. You get the link and no email is sent. A person who never accepted their
-invitation gets the new link by email.
+invitation gets the new link by email, if your organization has a mail server.
 
 ### Suspend and restore
 
