@@ -24,10 +24,11 @@ test("the SQL editor reads the installed sample data on the default compute", as
   await page.getByRole("textbox", { name: "SQL statement" }).click();
   await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.insertText(SAMPLE);
-  await expect(
-    page.getByRole("toolbar", { name: "Query actions" }).getByRole("button", { name: /default/ }),
-  ).toBeVisible();
+  // The page names the compute that the query will use: a link while there is one, a picker while there are more.
+  await expect(page.getByRole("main").getByLabel(/^Compute: default, /)).toBeVisible();
+  const sent = page.waitForRequest((r) => r.method() === "POST" && new URL(r.url()).pathname.endsWith("/statements"));
   await page.getByRole("button", { name: "Run", exact: true }).click();
+  expect((await sent).postDataJSON()).toMatchObject({ compute: "default" });
 
   // The header row and ten customers, or the error the person would read.
   const rows = page.getByRole("region", { name: "Result rows" }).getByRole("row");
