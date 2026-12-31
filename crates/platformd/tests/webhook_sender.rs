@@ -9,6 +9,7 @@ use std::error::Error;
 use std::io;
 use std::net::SocketAddr;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -72,12 +73,28 @@ impl SigningSecrets for Fixed {
     }
 }
 
+/// Ends the sender while it opens the secrets of a delivery.
+#[derive(Debug)]
+struct StopsMeanwhile(tokio::sync::watch::Sender<bool>);
+
+impl SigningSecrets for StopsMeanwhile {
+    fn open<'a>(&'a self, _: &'a Endpoint) -> OpenFuture<'a> {
+        Box::pin(async move {
+            self.0.send_replace(true);
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            Ok(vec![Secret::new(SECRET)])
+        })
+    }
+}
+
 /// A receiver: answers the next of `statuses` (then `200`) with a body over the client's limit, and keeps each
 /// request.
 #[derive(Clone, Default)]
 struct Receiver {
     /// Run as the database's admin when the next request arrives, before it is answered.
     on_request: Arc<tokio::sync::Mutex<Option<(PgConnection, &'static str)>>>,
+    /// Set when a request has arrived, before `on_request` runs.
+    arrived: Arc<AtomicBool>,
     statuses: Arc<Mutex<VecDeque<u16>>>,
     requests: Arc<Mutex<Vec<String>>>,
 }
@@ -117,6 +134,7 @@ impl Receiver {
                 })
                 .unwrap_or(0);
             if body.len() >= length {
+                self.arrived.store(true, Ordering::Release);
                 if let Some((mut admin, sql)) = self.on_request.lock().await.take()
                     && sqlx::query(sql).execute(&mut admin).await.is_err()
                 {
@@ -553,22 +571,23 @@ async fn a_copy_that_loses_the_lock_during_a_pass_begins_no_delivery() -> TestRe
     let copy = tokio::spawn(sender.run(async move {
         let _ = stopped.wait_for(|s| *s).await;
     }));
-    // The first request is on its way once the copy has the lock; another copy takes it when it is free.
-    let mut other = None;
-    let mut seen_held = false;
+    // The copy has the lock when its first request arrives; until then nobody else asks for it.
     for _ in 0..400 {
-        match w
-            .db
-            .store
-            .session_lock("webhook-sender", Uuid::nil())
-            .await?
-        {
-            Some(lock) if seen_held => {
-                other = Some(lock);
-                break;
-            }
-            Some(lock) => lock.release().await,
-            None => seen_held = true,
+        if w.receiver.arrived.load(Ordering::Acquire) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(w.receiver.arrived.load(Ordering::Acquire), "no request");
+    // Another copy takes the lock as soon as it is free.
+    let mut other = None;
+    for _ in 0..100 {
+        other =
+            w.db.store
+                .session_lock("webhook-sender", Uuid::nil())
+                .await?;
+        if other.is_some() {
+            break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
@@ -583,6 +602,24 @@ async fn a_copy_that_loses_the_lock_during_a_pass_begins_no_delivery() -> TestRe
     stop.send(true)?;
     tokio::time::timeout(Duration::from_secs(20), copy).await??;
     assert_eq!(w.receiver.requests().len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_delivery_whose_pass_ended_before_its_post_is_not_sent_and_is_no_attempt() -> TestResult {
+    let mut w = World::new("admin", "active").await?;
+    w.publish(1).await?;
+    let (stop, mut stopped) = tokio::sync::watch::channel(false);
+    let sender = w.sender(Arc::new(StopsMeanwhile(stop)))?;
+    let run = sender.run(async move {
+        let _ = stopped.wait_for(|s| *s).await;
+    });
+    tokio::time::timeout(Duration::from_secs(20), run).await?;
+    assert!(w.receiver.requests().is_empty());
+    assert_eq!(w.attempts().await?, []);
+    // The next sender sends it, as the first attempt.
+    assert_eq!(w.pass(true).await?.delivered, 1);
+    assert_eq!(w.attempts().await?, [(1, Some(200))]);
     Ok(())
 }
 

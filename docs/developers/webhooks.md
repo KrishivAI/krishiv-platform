@@ -140,8 +140,8 @@ rejecting replayed requests; change it to suit your service.
 A webhook gets one event at a time, in the order the events were recorded. While one event is being retried, the later
 ones wait.
 
-The same event can arrive more than once, for example when you change the webhook while it is being sent. Use
-`Krishiv-Event-Id` to ignore repeats.
+The same event can arrive more than once, for example when you change the webhook while it is being sent, or when
+another copy of the server takes over the sending. Use `Krishiv-Event-Id` to ignore repeats.
 
 After a failure, the server waits 10 seconds, then 30 seconds, 1 minute, 5 minutes, 15 minutes, 30 minutes and 1 hour.
 Every wait after that is 1 hour. Retries go on for 24 hours from the first failure since the last success, with a last

@@ -226,7 +226,8 @@ pub async fn pending(
          FROM outbox \
          WHERE org_id = $1 AND workspace_id = $2 AND type = ANY ($3) AND position > $4 AND position <= $5 \
            AND subject_type <> 'notice' \
-           AND created_at >= (SELECT e.created_at FROM webhook_endpoints e WHERE e.id = $7) \
+           AND created_at >= (SELECT e.created_at FROM webhook_endpoints e \
+                              WHERE e.org_id = $1 AND e.workspace_id = $2 AND e.id = $7) \
          ORDER BY position LIMIT $6",
         endpoint.org_id,
         endpoint.workspace_id,

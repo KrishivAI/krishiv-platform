@@ -1092,19 +1092,55 @@ async fn the_organizations_newest_position_is_one_index_probe() -> TestResult {
 /// An `active` endpoint of workspace `a1` asking for `run.finished`, at the newest position.
 async fn endpoint(s: &Setup) -> Result<Uuid, Box<dyn Error>> {
     let id = Uuid::new_v4();
-    let mut tx = s.db.store.workspace(s.a, s.a1).await?;
+    endpoint_of(s, s.a, s.a1, id).await?;
+    Ok(id)
+}
+
+/// The same with this id, in this workspace.
+async fn endpoint_of(s: &Setup, org: Uuid, ws: Uuid, id: Uuid) -> TestResult {
+    let mut tx = s.db.store.workspace(org, ws).await?;
     sqlx::query(
         "INSERT INTO webhook_endpoints (org_id, workspace_id, id, name, name_key, url, event_types, secret_ref, \
              position, owner_id) \
          VALUES ($1, $2, $3, 'h', 'h', 'https://hooks.example.com/k', '{run.finished}', 'env:HOOK', 0, $3)",
     )
-    .bind(s.a)
-    .bind(s.a1)
+    .bind(org)
+    .bind(ws)
     .bind(id)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(id)
+    Ok(())
+}
+
+#[tokio::test]
+async fn endpoints_of_two_workspaces_with_one_id_are_each_sent_their_own() -> TestResult {
+    let s = setup().await?;
+    let id = endpoint(&s).await?;
+    endpoint_of(&s, s.a, s.a2, id).await?;
+    endpoint_of(&s, s.b, s.b1, id).await?;
+    let mut own = Vec::new();
+    for (org, ws) in [(s.a, s.a1), (s.a, s.a2), (s.b, s.b1)] {
+        let e = event(Some(ws), Uuid::new_v4(), 1);
+        append(&s, org, Some(ws), &e).await?;
+        own.push((ws, vec![e.id]));
+    }
+    relay_of(&s, 100).pass().await?;
+
+    let mut tx = s.db.store.cross_organization().await?;
+    let mut sent = Vec::new();
+    for endpoint in webhooks::active_endpoints(&mut tx).await? {
+        let pending = webhooks::pending(&mut tx, &endpoint, 10).await?;
+        let ids: Vec<Uuid> = pending.events.iter().map(|e| e.id).collect();
+        sent.push((endpoint.workspace_id, ids));
+        // `true`: one row moved, its own.
+        assert!(webhooks::advance(&mut tx, &endpoint, pending.through).await?);
+    }
+    tx.rollback().await?;
+    own.sort();
+    sent.sort();
+    assert_eq!(sent, own);
+    Ok(())
 }
 
 #[tokio::test]

@@ -13,7 +13,9 @@
 //!
 //! **One sender per install.** [`Sender::run`] passes while it holds a lock of a database session; the other copies
 //! of the process ask for the lock again every [`TICK`].
-//! A pass that loses the lock begins no delivery any more.
+//! A pass asks for its lock every 2 seconds and waits at most 2 seconds for the answer; once it knows that the lock
+//! is lost, it begins no `POST` any more. Until then, up to 4 seconds, another copy can send the same event, with the
+//! same id.
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -74,6 +76,14 @@ pub type OpenFuture<'a> =
 pub trait SigningSecrets: Send + Sync + fmt::Debug {
     /// The secrets to sign with now.
     fn open<'a>(&'a self, endpoint: &'a Endpoint) -> OpenFuture<'a>;
+}
+
+/// What [`Sender::send`] did.
+enum Sent {
+    /// Nothing: the pass ended before the `POST`. It is no attempt.
+    Nothing,
+    /// One attempt: the receiver's status, or `None` when it gave none.
+    Attempt(Option<u16>),
 }
 
 /// What one pass did.
@@ -343,7 +353,9 @@ impl Sender {
         };
         let number = attempts.saturating_add(1);
         let started = Instant::now();
-        let status = self.send(endpoint, event).await;
+        let Sent::Attempt(status) = self.send(endpoint, event).await else {
+            return Ok(false);
+        };
         let attempt = Attempt {
             event_id: event.id,
             number,
@@ -364,8 +376,22 @@ impl Sender {
         Ok(false)
     }
 
-    /// One `POST`: the receiver's status, or `None` when it gave none (secret, address, connection or deadline).
-    async fn send(&self, endpoint: &Endpoint, event: &Event) -> Option<u16> {
+    /// One `POST`, unless the pass has ended by then. No status: secret, address, connection or deadline.
+    async fn send(&self, endpoint: &Endpoint, event: &Event) -> Sent {
+        let Some(request) = self.request(endpoint, event).await else {
+            return Sent::Attempt(None);
+        };
+        // Asked last: the reads before it and the opening of the secrets take their time.
+        if self.ended() {
+            return Sent::Nothing;
+        }
+        // The error is not logged: it can hold the address, and a URL's path can hold a token.
+        let status = self.client.send_for_status(&request).await.ok();
+        Sent::Attempt(status.map(|s| s.as_u16()))
+    }
+
+    /// The signed request of `event`; `None` when it cannot be signed.
+    async fn request(&self, endpoint: &Endpoint, event: &Event) -> Option<Request> {
         let secrets = match self.secrets.open(endpoint).await {
             Ok(secrets) => secrets,
             Err(e) => {
@@ -379,15 +405,12 @@ impl Sender {
         let headers = webhook::headers(&keys, &event.id.to_string(), sent_at, body.as_bytes())
             .inspect_err(|e| log_error("webhook_not_signed", None, e))
             .ok()?;
-        let request = Request {
+        Some(Request {
             method: http::Method::POST,
             url: endpoint.url.clone(),
             headers,
             body: body.into(),
-        };
-        // The error is not logged: it can hold the address, and a URL's path can hold a token.
-        let status = self.client.send_for_status(&request).await.ok()?;
-        Some(status.as_u16())
+        })
     }
 
     /// `false` when the endpoint did not move: it is no longer `active`, it was changed, or another sender moved it.
