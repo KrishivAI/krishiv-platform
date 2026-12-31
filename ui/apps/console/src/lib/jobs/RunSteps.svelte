@@ -8,7 +8,6 @@
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { createQuery } from "@tanstack/svelte-query";
-  import { badgeClass } from "#lib/computes/badge.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
   import * as t from "#lib/i18n/gen/jobs-run.ts";
   import Lazy from "#lib/states/Lazy.svelte";
@@ -40,10 +39,8 @@
     now: number;
     /** A time as the page writes it. */
     time: (iso: string | null | undefined) => string;
-    /** How long an attempt took, or has taken. */
-    span: (from: string | null | undefined, to: string | null | undefined) => string;
   };
-  let { ws, run, attempts, over, now, time, span }: Props = $props();
+  let { ws, run, attempts, over, now, time }: Props = $props();
 
   const log = () => import("./RunLog.svelte");
   const output = () => import("./RunOutput.svelte");
@@ -52,14 +49,11 @@
   const view = $derived(parseRunView(page.url.searchParams));
   const task = $derived(tasks.find((one) => one.key === view.task));
   const shown = $derived(task && shownAttempt(task, view));
-  const failed = (a: Attempt) => attemptStateView(a.state).tone === "err";
 
   // The order of the tasks is in the version the run started with. Without it the tasks are a list.
   const version = createQuery(() => jobVersionQuery(ws, run.job_id, run.job_version ?? 0, run.job_version != null));
   const defined = $derived(version.data?.definition.tasks ?? []);
-  const graph = $derived(
-    runGraph(defined, tasks, over, (a) => (a.started_at ? span(a.started_at, a.ended_at) : undefined)),
-  );
+  const graph = $derived(runGraph(defined, tasks, over, (a) => attemptTook(a, locale())));
   const rows = $derived(timelineRows(tasks, (key) => address({ task: key })));
 
   const address = (next: RunView) =>
@@ -69,22 +63,31 @@
       run: run.id,
     }) + runViewSearch(next);
 
-  /** "31 seconds", "Failed after 11 seconds", "Did not run". A step kept back by a failed one did not go wrong itself. */
+  /** "31 seconds", "Failed after 11 seconds", "Did not run". */
   function wentText(key: string, word: string): string {
     const latest = tasks.find((one) => one.key === key)?.latest;
-    if (!latest || latest.state === "upstream_failed") return over ? t.taskDidNotRun() : word;
+    if (!latest) return word;
     const v = attemptStateView(latest.state);
     const took = attemptTook(latest, locale());
     if (took === undefined || v.busy) return v.word;
     return v.tone === "ok" ? took : m.endedAfter({ state: v.word, took });
   }
+  /** "Attempt 2, failed after 2 minutes", "Attempt 1, took 31 seconds", "Attempt 1: Running". */
+  function attemptText(a: Attempt): string {
+    const v = attemptStateView(a.state);
+    const took = attemptTook(a, locale());
+    if (!a.started_at && a.state === "upstream_failed") return v.word;
+    if (took === undefined || v.busy) return t.attemptWent({ n: a.attempt, went: v.word });
+    if (v.tone === "ok") return t.attemptWell({ n: a.attempt, took });
+    if (a.state === "failed") return t.attemptFailed({ n: a.attempt, took });
+    return t.attemptWent({ n: a.attempt, went: m.endedAfter({ state: v.word, took }) });
+  }
   const steps = $derived(
     graph.nodes.map((n) => {
       const latest = tasks.find((one) => one.key === n.id)?.latest;
-      const kept = !latest || latest.state === "upstream_failed";
       return {
         key: n.id,
-        ...stateIcon(kept ? undefined : n.state),
+        ...stateIcon(n.state),
         line: wentText(n.id, n.state?.word ?? ""),
         href: latest ? address({ task: n.id }) : undefined,
       };
@@ -130,23 +133,13 @@
       <h3 id="jb-detail-title" tabindex="-1" bind:this={title}>{m.taskTitle({ task: task.key })}</h3>
       <ol>
         {#each task.attempts as a (`${a.repair_pass}-${a.attempt}`)}
-          {@const v = attemptStateView(a.state)}
-          <li class:jb-detail-err={a === task.latest && failed(a)}>
-            <p>
-              <strong>{m.attemptTitle({ n: a.attempt })}</strong>
-              <span class={badgeClass(v.tone)}>{v.word}</span>
-              {#if a.repair_pass > 0}<span class="jb-quiet">{m.runRepairPass({ n: a.repair_pass })}</span>{/if}
-            </p>
-            {#if a.error_class}
-              <p><code class="qy-error">{a.error_class}</code></p>
-            {:else if failed(a)}
-              <p class="jb-quiet">{m.failureNoClass()}</p>
-            {/if}
-            {#if a.replayed}<p class="jb-quiet">{m.attemptReplayed()}</p>{/if}
-            {#if a.started_at}
+          <li>
+            <p><strong>{attemptText(a)}</strong></p>
+            {#if a.started_at || a.replayed || a.repair_pass > 0}
               <p class="jb-quiet">
-                <span>{m.runStarted({ time: time(a.started_at) })}</span>
-                <span>{m.runTookLine({ took: span(a.started_at, a.ended_at) })}</span>
+                {#if a.started_at}<span>{m.runStarted({ time: time(a.started_at) })}</span>{/if}
+                {#if a.repair_pass > 0}<span>{m.runRepairPass({ n: a.repair_pass })}</span>{/if}
+                {#if a.replayed}<span>{m.attemptReplayed()}</span>{/if}
               </p>
             {/if}
             {#if a.query_ids.length > 0}

@@ -137,6 +137,10 @@
               bind:values
               {ws}
               editing={true}
+              start={{
+                step: page.url.searchParams.get("step"),
+                statement: Number(page.url.searchParams.get("statement")),
+              }}
               busy={save.isPending}
               error={conflict !== undefined || askOpen ? null : save.error}
               onsubmit={async () => values && save.mutateAsync({ v: $state.snapshot(values), before })}

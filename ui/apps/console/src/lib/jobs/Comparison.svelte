@@ -8,7 +8,7 @@
   import * as cm from "#lib/i18n/gen/jobs-comparison.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
-  import { startedText } from "#lib/queries/live.ts";
+  import { nameText } from "#lib/jobs/when.ts";
   import { factsOf, taskChanged, taskDiffers, type ComparedAttempt, type Comparison, type Facts } from "./compare.ts";
   import DefinitionDiff from "./DefinitionDiff.svelte";
   import { attemptStateView, runStateView, runTook, type Run } from "./model.ts";
@@ -16,7 +16,7 @@
   const { c, now }: { c: Comparison; now: number } = $props();
   const loc = $derived(locale());
   const busy = (r: Run) => runStateView(r.state).busy;
-  const time = (iso: string) => startedText(iso, now, loc);
+  const time = (iso: string) => nameText(iso, now, loc);
   const tookText = (ms: number | null | undefined) => (ms == null ? m.noValue() : durationText(ms, loc));
 
   const FACTS = ["job", "outcome", "version", "definition", "parameters"] as const;

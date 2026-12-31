@@ -138,20 +138,6 @@ export function triggerKindText(kind: string): string {
   return kind === "manual" ? m.triggerManual() : kind;
 }
 
-/** A trigger in words: the cron expression and its zone, and what happens to an overlapping run. */
-export function triggerText(t: Trigger): string {
-  if (t.kind !== "cron") return t.kind;
-  const overlap =
-    t.overlap === "skip"
-      ? m.overlapSkip()
-      : t.overlap === "queue"
-        ? m.overlapQueue()
-        : t.overlap === "replace"
-          ? m.overlapReplace()
-          : "";
-  return [m.cronLine({ expression: t.expression, zone: t.time_zone }), overlap].filter(Boolean).join(" ");
-}
-
 /** A run's time from its start to its end (or to `now` while it moves); none before it starts. */
 export function runTook(run: Run, now: number): number | undefined {
   if (!run.started_at) return undefined;
@@ -187,7 +173,7 @@ export function attemptStateView(text: string): { word: string; tone: Tone; busy
     case "pending":
       return { word: m.attemptPending(), tone: "plain", busy: true };
     case "upstream_failed":
-      return { word: m.attemptUpstreamFailed(), tone: "warn", busy: false };
+      return { word: m.attemptUpstreamFailed(), tone: "plain", busy: false };
     case "excluded":
       return { word: m.attemptExcluded(), tone: "plain", busy: false };
     case "lost":

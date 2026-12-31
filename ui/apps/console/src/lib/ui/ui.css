@@ -742,12 +742,13 @@ code {
   .k-nav-i--more {
     display: none;
   }
-  .k-section--phone {
+  /* Also while the section is shut on a wide screen: a phone has no button to open it. */
+  .k-section.k-section--phone {
     position: static;
     height: auto;
     visibility: visible;
   }
-  .k-section--phone > .k-section-in {
+  .k-section.k-section--phone > .k-section-in {
     height: auto;
     padding: 0 var(--space-4) var(--space-4);
   }
@@ -1278,7 +1279,8 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   .k-filters-more {
     flex-basis: 100%;
   }
-  .k-filters-more:not(.open) {
+  .k-filters-more:not(.open),
+  .k-filters--set > :is(.k-filters-btn, .k-filters-more) {
     display: none;
   }
   .k-filter {

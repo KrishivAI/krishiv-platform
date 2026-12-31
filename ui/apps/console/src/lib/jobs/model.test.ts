@@ -21,7 +21,6 @@ import {
   runStateView,
   runTook,
   triggerKindText,
-  triggerText,
   type Job,
   type Run,
 } from "./model.ts";
@@ -154,14 +153,6 @@ describe("job detail", () => {
     expect(triggerKindText("table_updated")).toBe("table_updated");
   });
 
-  it("says a trigger in words with its overlap rule", () => {
-    expect(triggerText({ kind: "cron", expression: "0 2 * * *", time_zone: "Asia/Kolkata", overlap: "skip" })).toBe(
-      "Cron 0 2 * * * in Asia/Kolkata. A run still going at the next time skips that one.",
-    );
-    expect(triggerText({ kind: "cron", expression: "0 2 * * *", time_zone: "UTC" })).toBe("Cron 0 2 * * * in UTC.");
-    expect(triggerText({ kind: "file_arrived" as "cron", expression: "", time_zone: "UTC" })).toBe("file_arrived");
-  });
-
   it("shows the definition as two-space JSON", () => {
     expect(definitionText(job("a", []))).toBe(`${JSON.stringify(job("a", []).definition, null, 2)}\n`);
   });
@@ -180,7 +171,7 @@ const attempt = (task_key: string, attempt: number, state: string, extra: Partia
 
 describe("a run's attempts", () => {
   it("names the attempt-only states and reads the shared ones as a run's", () => {
-    expect(attemptStateView("upstream_failed")).toMatchObject({ word: "Upstream failed", tone: "warn" });
+    expect(attemptStateView("upstream_failed")).toMatchObject({ word: "Did not run", tone: "plain" });
     expect(attemptStateView("lost").tone).toBe("err");
     expect(attemptStateView("pending").busy).toBe(true);
     expect(attemptStateView("succeeded")).toMatchObject({ word: "Succeeded", tone: "ok" });

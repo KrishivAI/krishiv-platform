@@ -135,6 +135,7 @@
     bind:search
     searchLabel={m.searchLabel()}
     set={[filters.mine, filters.failing, filters.compute].filter(Boolean).length}
+    phone="set"
   >
     <label class="k-filter">
       <input

@@ -7,7 +7,6 @@
   import { createQuery } from "@tanstack/svelte-query";
   import { MediaQuery } from "svelte/reactivity";
   import * as m from "#lib/i18n/gen/jobs.ts";
-  import * as run from "#lib/i18n/gen/jobs-run.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { failureLineQuery } from "#lib/jobs/log.ts";
   import {
@@ -88,13 +87,7 @@
       nodes: nodes.map((n): GraphNode => {
         if (!read) return { id: n.id, title: n.title };
         const { under, ...rest } = n;
-        // A step kept back by a failed one did not go wrong itself: the page says so quietly.
-        const state =
-          n.state?.tone === "ok" && under
-            ? { ...n.state, word: under }
-            : n.state?.tone === "warn" && !n.state.busy
-              ? { word: run.taskDidNotRun(), tone: "plain" as const }
-              : n.state;
+        const state = n.state?.tone === "ok" && under ? { ...n.state, word: under } : n.state;
         return { ...rest, state, href: href(last.id) + runViewSearch({ task: n.id }) };
       }),
     };

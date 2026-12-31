@@ -20,8 +20,10 @@
     failure: Attempt;
     /** The page's buttons, where they stand here and not in its bar. */
     actions?: Snippet | undefined;
+    /** Set to the failed statement, from 1, when the log names it. */
+    statement?: number | undefined;
   };
-  let { ws, run, failure, actions }: Props = $props();
+  let { ws, run, failure, actions, statement = $bindable() }: Props = $props();
 
   // Without the line the class still says what happened, so a failed read shows nothing of its own.
   const line = createQuery(() =>
@@ -31,6 +33,9 @@
         : undefined,
     ),
   );
+  $effect(() => {
+    statement = line.data?.statement;
+  });
   const query = $derived(line.data?.queryId ?? failure.query_ids.at(-1));
   const took = $derived(attemptTook(failure, locale()));
 </script>

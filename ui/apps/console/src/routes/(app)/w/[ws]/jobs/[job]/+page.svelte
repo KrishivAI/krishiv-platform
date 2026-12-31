@@ -271,7 +271,12 @@
       </Lazy>
     {/if}
     <div role="status">
-      {#if queued}<p class="k-callout">{m.runQueued({ run: queued })}</p>{/if}
+      {#if queued}
+        <p class="k-callout jb-said">
+          {m.runAgainQueued()}
+          <a href={resolve("/(app)/w/[ws]/jobs/[job]/runs/[run]", { ws, job: name, run: queued })}>{m.openRun()}</a>
+        </p>
+      {/if}
       {#if backfilled !== undefined}<p class="k-callout">{m.backfillStarted({ count: backfilled })}</p>{/if}
     </div>
     {#if failed}

@@ -1,15 +1,15 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- A job page's tabs beside Runs: Tasks, and Settings: the triggers, the versions and the definition as code (closed;
+<!-- A job page's tabs beside Runs: the steps, and the versions and the definition as code (closed;
      Copy and Download work from the page's own data). Loaded when one is first opened. -->
 <script lang="ts">
   import { createInfiniteQuery } from "@tanstack/svelte-query";
   import { durationText } from "#lib/format.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
-  import { definitionText, principalText, triggerText, type Job } from "#lib/jobs/model.ts";
+  import { definitionText, principalText, type Job } from "#lib/jobs/model.ts";
   import { jobVersionsQuery } from "#lib/jobs/queries.ts";
-  import { startedText } from "#lib/queries/live.ts";
+  import { nameText } from "#lib/jobs/when.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
 
@@ -18,7 +18,7 @@
 
   const loc = $derived(locale());
   const versions = createInfiniteQuery(() => jobVersionsQuery(ws, name, tab === "settings"));
-  const time = (iso: string | null | undefined) => (iso ? startedText(iso, now, loc) : m.noValue());
+  const time = (iso: string | null | undefined) => (iso ? nameText(iso, now, loc) : m.noValue());
 
   let copied = $state(false);
   /** A for_each task's list, or the task value it is read from. */
@@ -103,53 +103,46 @@
     </table>
   </div>
 {:else}
-  <h2>{m.tabTriggers()}</h2>
-  {#if job.paused}<p class="k-callout k-callout--warn">{m.pausedNote()}</p>{/if}
-  {#if (job.definition.triggers ?? []).length === 0}
-    <p class="jb-quiet">{m.noTriggers()}</p>
-  {:else}
-    <ul class="jb-triggers">
-      {#each job.definition.triggers ?? [] as t, i (i)}<li>{triggerText(t)}</li>{/each}
-    </ul>
-  {/if}
-  <h2>{m.tabVersions()}</h2>
-  {#if versions.isPending}
-    <Loading lines={3} />
-  {:else if versions.isError}
-    <ErrorState read error={versions.error} onRetry={() => versions.refetch()} />
-  {:else if versions.data}
-    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-    <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.versionsLabel()}>
-      <table class="k-grid k-grid--rows">
-        <thead>
-          <tr><th>{m.colVersion()}</th><th>{m.colCreated()}</th><th>{m.colBy()}</th></tr>
-        </thead>
-        <tbody>
-          {#each versions.data.pages.flatMap((p) => p.items) as v (v.number)}
-            <tr>
-              <td class="lead">
-                {v.number}
-                {#if v.number === job.current_version}<span class="k-badge">{m.current()}</span>{/if}
-              </td>
-              <td data-label={m.colCreated()}>{time(v.created_at)}</td>
-              <td data-label={m.colBy()}>{principalText(v.created_by)}</td>
-            </tr>
-          {/each}
-        </tbody>
-      </table>
-      {#if versions.hasNextPage}
-        <div class="k-grid-foot">
-          <button
-            class="k-btn k-btn--sm"
-            disabled={versions.isFetchingNextPage}
-            onclick={() => versions.fetchNextPage()}
-          >
-            {m.showMore()}
-          </button>
-        </div>
-      {/if}
-    </div>
-  {/if}
+  <section class="jb-part" aria-labelledby="jb-versions">
+    <h2 id="jb-versions">{m.tabVersions()}</h2>
+    {#if versions.isPending}
+      <Loading lines={3} />
+    {:else if versions.isError}
+      <ErrorState read error={versions.error} onRetry={() => versions.refetch()} />
+    {:else if versions.data}
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+      <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.versionsLabel()}>
+        <table class="k-grid k-grid--rows">
+          <thead>
+            <tr><th>{m.colVersion()}</th><th>{m.colCreated()}</th><th>{m.colBy()}</th></tr>
+          </thead>
+          <tbody>
+            {#each versions.data.pages.flatMap((p) => p.items) as v (v.number)}
+              <tr>
+                <td class="lead">
+                  {v.number}
+                  {#if v.number === job.current_version}<span class="k-badge">{m.current()}</span>{/if}
+                </td>
+                <td data-label={m.colCreated()}>{time(v.created_at)}</td>
+                <td data-label={m.colBy()}>{principalText(v.created_by)}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+        {#if versions.hasNextPage}
+          <div class="k-grid-foot">
+            <button
+              class="k-btn k-btn--sm"
+              disabled={versions.isFetchingNextPage}
+              onclick={() => versions.fetchNextPage()}
+            >
+              {m.showMore()}
+            </button>
+          </div>
+        {/if}
+      </div>
+    {/if}
+  </section>
   <details class="jb-definition">
     <summary>{m.tabCode()}</summary>
     <div class="jb-code-actions">

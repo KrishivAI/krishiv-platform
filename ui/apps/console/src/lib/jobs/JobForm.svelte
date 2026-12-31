@@ -7,7 +7,7 @@
      checks and the server's land on the same field, and one under More options opens it. From
      1280 px a summary stands beside the form, and the buttons stay in view at every width. -->
 <script lang="ts">
-  import { tick, type Snippet } from "svelte";
+  import { onMount, tick, type Snippet } from "svelte";
   import { ApiError } from "#lib/api/client.ts";
   import {
     afterChoices,
@@ -38,6 +38,7 @@
     values = $bindable(),
     ws,
     editing,
+    start,
     busy,
     error,
     cancel,
@@ -46,6 +47,8 @@
     values: JobFormValues;
     ws: string;
     editing: boolean;
+    /** The step to open at, by its key, and its statement from 1: the one that broke a run. */
+    start?: { step: string | null; statement: number };
     busy: boolean;
     error: unknown;
     /** The Cancel link, the page's (it resolves its own route). */
@@ -71,6 +74,22 @@
     condition: ["expression", em.formExpression, em.formExpressionHelp],
     run_job: ["job", em.formRunJob, em.formRunJobHelp],
   } as const;
+  // The page's own scroll to the top and its focus come first. A step that is no longer there opens the form's top.
+  onMount(() => {
+    const i = start?.step ? values.tasks.findIndex((t) => t.key === start.step) : -1;
+    if (i < 0) return;
+    const timer = setTimeout(() => {
+      const task = document.getElementById(`${id}-t${i}-legend`)?.closest("fieldset");
+      const field =
+        document.getElementById(`${id}-t${i}-s${(start?.statement || 1) - 1}`) ??
+        task?.querySelector<HTMLElement>("textarea, input.mono:not([id$='-key'])") ??
+        task?.querySelector<HTMLElement>("input");
+      // A long step before the statement would leave the statement out of view.
+      (start && start.statement > 1 ? field?.parentElement : task)?.scrollIntoView();
+      field?.focus({ preventScroll: true });
+    });
+    return () => clearTimeout(timer);
+  });
   let tried = $state(false);
   const checked = $derived(check(values));
   const server = $derived<Problems>(

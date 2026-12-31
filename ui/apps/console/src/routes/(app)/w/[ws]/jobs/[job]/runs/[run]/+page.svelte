@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- Run, `/w/{ws}/jobs/{job}/runs/{run}`: named by its time. What broke comes first, with "Open in the editor" and
+<!-- Run, `/w/{ws}/jobs/{job}/runs/{run}`: named by its time. What broke comes first, with "Change this step" and
      "Repair" (on a phone they stay in reach above the menu); then its steps, with the chosen one's attempts, log and
      output. The job's runs stand in the section at the left, what it ran with in the one at the right. Cancel while it
      moves, "Run again" after one that went well. Both reads repeat while the run moves. -->
@@ -15,7 +15,6 @@
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, ApiError, body } from "#lib/api/client.ts";
   import { badgeClass } from "#lib/computes/badge.ts";
-  import { durationText } from "#lib/format.ts";
   import { showSection } from "#lib/frame/sections.svelte.ts";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
@@ -24,8 +23,8 @@
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { firstFailure, runStateView, runTook, waitReasonText, type Run } from "#lib/jobs/model.ts";
   import { runQuery, runTasksQuery } from "#lib/jobs/queries.ts";
-  import { LIVE_POLL_MS, startedText } from "#lib/queries/live.ts";
-  import { longText, nameText } from "#lib/jobs/when.ts";
+  import { LIVE_POLL_MS } from "#lib/queries/live.ts";
+  import { atText, longText, nameText } from "#lib/jobs/when.ts";
   import { jobKeys } from "#lib/jobs/keys.ts";
   import { pairSearch } from "#lib/jobs/pair.ts";
   import Empty from "#lib/states/Empty.svelte";
@@ -77,12 +76,7 @@
     const timer = setInterval(() => (now = Date.now()), busy(r) ? 1_000 : 60_000);
     return () => clearInterval(timer);
   });
-  const time = (iso: string | null | undefined) => (iso ? startedText(iso, now, loc) : m.noValue());
-  const span = (from: string | null | undefined, to: string | null | undefined) => {
-    if (!from) return m.noValue();
-    const ms = (to ? Date.parse(to) : now) - Date.parse(from);
-    return Number.isFinite(ms) ? durationText(Math.max(0, ms), loc) : m.noValue();
-  };
+  const time = (iso: string | null | undefined) => atText(iso, now, loc);
 
   const title = $derived(r ? nameText(r.queued_at, now, loc) || m.runPageTitle({ run: r.id }) : undefined);
   const lead = $derived.by(() => {
@@ -95,9 +89,16 @@
   showSection("left", () => (r ? { label: m.tabRuns(), body: list } : undefined));
   showSection("right", () => (r ? { label: m.detailsTitle(), body: details, phone: true } : undefined));
 
-  // On a phone the buttons of a failed run stay in reach at the bottom; else they stand with the error.
+  // On a phone the buttons of a run stay in reach at the bottom; else they stand with the error.
   const phone = new MediaQuery("(max-width: 767px)", false);
   const withError = $derived(failure !== undefined && !phone.current);
+  /** The statement that failed, from 1, once the log says it. */
+  let statement = $state<number>();
+  const editSearch = $derived(
+    failure
+      ? `?${new URLSearchParams({ step: failure.task_key, ...(statement ? { statement: String(statement) } : {}) })}`
+      : "",
+  );
   let repairable = $state(false);
   let repairAsked = $state(false);
 
@@ -183,9 +184,11 @@
 {/snippet}
 {#snippet editButton()}
   {#if r && r.job_version != null}
-    <a class="k-btn k-btn--primary" href={resolve("/(app)/w/[ws]/jobs/[job]/edit", { ws, job: r.job_id })}>
-      {runText.openEditor()}
+    <!-- eslint-disable svelte/no-navigation-without-resolve -- a resolved path with a query string -->
+    <a class="k-btn k-btn--primary" href={resolve("/(app)/w/[ws]/jobs/[job]/edit", { ws, job: r.job_id }) + editSearch}>
+      {runText.changeStep()}
     </a>
+    <!-- eslint-enable svelte/no-navigation-without-resolve -->
   {/if}
 {/snippet}
 {#snippet errorActions()}{@render editButton()}{@render repairButton()}{/snippet}
@@ -229,7 +232,7 @@
     {lead}
     badge={r && !failure && runStateView(r.state).tone !== "ok" ? badge : undefined}
     actions={r ? actions : undefined}
-    bar={failure !== undefined}
+    bar={r !== undefined && (busy(r) || r.job_version != null)}
   />
 
   {#if run.isPending}
@@ -273,7 +276,7 @@
       {@const broke = failure}
       <Lazy load={runFailure} loading={Loading}>
         {#snippet children(RunFailure)}
-          <RunFailure {ws} run={r.id} failure={broke} actions={withError ? errorActions : undefined} />
+          <RunFailure {ws} run={r.id} failure={broke} bind:statement actions={withError ? errorActions : undefined} />
         {/snippet}
       </Lazy>
     {/if}
@@ -307,7 +310,7 @@
             <p class="jb-quiet">{m.noAttempts()}</p>
           {:else}
             {#key r.id}
-              <RunSteps {ws} run={r} {attempts} over={!busy(r)} {now} {time} {span} />
+              <RunSteps {ws} run={r} {attempts} over={!busy(r)} {now} {time} />
             {/key}
           {/if}
         {/snippet}

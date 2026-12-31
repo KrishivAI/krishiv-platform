@@ -32,20 +32,20 @@ test("a two-task job with a daily schedule, its next run in its time zone", asyn
   await page.getByLabel("Name", { exact: true }).fill("nightly_stats");
   await page.getByLabel("Key").first().fill("extract");
   await page.getByLabel("Statement 1").fill("INSERT OVERWRITE stats SELECT * FROM raw");
-  await page.getByRole("button", { name: "Add a task" }).click();
+  await page.getByRole("button", { name: "Add a step" }).click();
   // The new task's key takes focus and it runs after the last one.
   await expect(page.getByLabel("Key").nth(1)).toBeFocused();
   await page.getByLabel("Key").nth(1).fill("aggregate");
   // The server does not run Python tasks yet, so a new task has no such type.
   await expect(page.getByLabel("Type").nth(1).getByRole("option")).toHaveText(["SQL"]);
-  const second = page.getByRole("group", { name: "Task 2: aggregate" });
+  const second = page.getByRole("group", { name: "Step 2: aggregate" });
   await expect(second.getByRole("checkbox", { name: "extract" })).toBeChecked();
 
   // A task without a statement is stopped here, at the statement.
   await page.getByRole("button", { name: "Create job" }).click();
   await expect(page.getByRole("alert")).toHaveText("1 field needs a change before saving.");
   await expect(second.getByLabel("Statement 1")).toBeFocused();
-  await expect(page.getByText("A SQL task has at least one statement.")).toBeVisible();
+  await expect(page.getByText("A SQL step has at least one statement.")).toBeVisible();
   await second.getByLabel("Statement 1").fill("SELECT count(*) FROM stats");
 
   await page.getByRole("button", { name: "Add a schedule" }).click();
@@ -221,7 +221,7 @@ test("a rename makes no version; a task's new key follows into the after lists",
   await page.goto("/w/acme/jobs/daily_device_stats/edit");
   await page.getByLabel("Key").first().fill("load");
   await page.getByLabel("Key").first().blur();
-  const second = page.getByRole("group", { name: "Task 2: aggregate" });
+  const second = page.getByRole("group", { name: "Step 2: aggregate" });
   await expect(second.getByRole("checkbox", { name: "load" })).toBeChecked();
   await expect(second.getByRole("checkbox", { name: "extract" })).toHaveCount(0);
 });
@@ -353,12 +353,12 @@ test("an ingest task is shown as kept, in the form and in the job's tasks, and f
     [`GET ${jobs}/job_load_shop/backfills`]: { json: { items: [] } },
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs": { json: { items: [] } },
   });
-  await expect(page.getByText("This task's source and tables are kept as saved.")).toBeVisible();
+  await expect(page.getByText("This step's source and tables are kept as saved.")).toBeVisible();
   // After a switch away, the saved type is still offered.
   const kind = page.locator('select[id$="-t0-kind"]');
   await kind.selectOption("sql");
   await kind.selectOption("ingest");
-  await expect(page.getByText("This task's source and tables are kept as saved.")).toBeVisible();
+  await expect(page.getByText("This step's source and tables are kept as saved.")).toBeVisible();
   await fitsEverywhere(page, page.getByRole("main"));
 
   await page.goto("/w/acme/jobs/job_load_shop");

@@ -4,7 +4,7 @@
     "one": "Start {count} run",
     "other": "Start {count} runs"
   },
-  "backfillAppends": "These tasks add rows with INSERT INTO: {tasks}. A day that already ran gets its rows twice.",
+  "backfillAppends": "These steps add rows with INSERT INTO: {tasks}. A day that already ran gets its rows twice.",
   "backfillAtOnce": "Runs at the same time",
   "backfillAtOnceRange": "Enter a whole number from 1 to {max}.",
   "backfillBar": "Runs that are over",
