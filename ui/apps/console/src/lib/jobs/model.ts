@@ -224,7 +224,7 @@ export function waitReasonText(reason: string): string {
  */
 export function firstFailure(
   attempts: readonly Attempt[],
-  pass = Math.max(...attempts.map((a) => a.repair_pass)),
+  pass = attempts.reduce((newest, a) => Math.max(newest, a.repair_pass), 0),
 ): Attempt | undefined {
   const last = new Map<string, Attempt>();
   for (const a of attempts) {
