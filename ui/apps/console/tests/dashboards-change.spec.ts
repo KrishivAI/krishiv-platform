@@ -253,6 +253,41 @@ test("a query somebody saved after it was run is run again before it is added", 
   await expect(order(page)).toHaveCount(DOCUMENT.panels.length + 1);
 });
 
+test("a query deleted and made again under its name is run again, also at the same version", async ({ page }) => {
+  const overrides = editPage();
+  const summaries = (overrides[`GET ${WS}/saved-queries`] as { json: { items: object[] } }).json.items;
+  const first = { ...held(1, { version: 1, title: "Late", sql: "SELECT * FROM late" }), id: LATE };
+  overrides[`GET ${WS}/saved-queries/${LATE}`] = { json: first };
+  await open(page, overrides);
+  await button(page, "New chart from a query").click();
+  const dialog = page.getByRole("dialog", { name: "New chart" });
+  await dialog.getByLabel("Query").selectOption({ label: "Late orders by customer" });
+  await dialog.getByRole("button", { name: "Run" }).click();
+  await expect(dialog.getByRole("group", { name: /bar chart, 3 bars/ })).toBeVisible();
+  const again = "sqry_01jf0aga1n0000000000000000";
+  overrides[`GET ${WS}/saved-queries`] = { json: { items: [{ ...summaries[0], id: again }] } };
+  overrides[`GET ${WS}/saved-queries/${again}`] = { json: { ...first, id: again } };
+  await dialog.getByRole("button", { name: "Add" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "Somebody changed this query meanwhile. Run it again to see its rows.",
+  );
+  await expect(order(page)).toHaveCount(DOCUMENT.panels.length);
+});
+
+test("a table waits for the end of its run: until then the query may be one that writes", async ({ page }) => {
+  const overrides = { ...editPage(), ...panelState("late", { state: "running" }) };
+  await open(page, overrides);
+  await button(page, "New chart from a query").click();
+  const dialog = page.getByRole("dialog", { name: "New chart" });
+  await dialog.getByLabel("Query").selectOption({ label: "Late orders by customer" });
+  await dialog.getByLabel("Show as").selectOption({ label: "Table" });
+  await dialog.getByRole("button", { name: "Run" }).click();
+  await expect(dialog.getByRole("button", { name: "Run" })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Add" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("The rows are still being read.");
+  await expect(order(page)).toHaveCount(DOCUMENT.panels.length);
+});
+
 test("a new chart runs again on the compute that somebody else gave the dashboard", async ({ page }) => {
   const overrides = editPage();
   const { stubs } = await open(page, overrides);
@@ -332,7 +367,7 @@ for (const gone of [false, true])
     const at = { name: "time_from", type: "timestamp" };
     const sql = "SELECT * FROM late WHERE at >= :time_from";
     const kept = { ...DOCUMENT.panels[0], id: "kept", title: "Orders since May" };
-    const { sent } = await open(page, {
+    const overrides: Overrides = {
       ...editPage({
         panels: [{ ...kept, source: { type: "saved_query", name: "own_times" } }],
         variables: [],
@@ -350,7 +385,8 @@ for (const gone of [false, true])
           id: own,
         },
       },
-    });
+    };
+    const { sent } = await open(page, overrides);
     await button(page, "New chart from a query").click();
     const dialog = page.getByRole("dialog", { name: "New chart" });
     await dialog.getByLabel("Query").selectOption({ label: "Late orders by customer" });
@@ -360,6 +396,14 @@ for (const gone of [false, true])
     await expect(dialog.getByRole("alert")).toContainText("these would then show other rows: Orders since May.");
     await expect(order(page)).toHaveCount(1);
     expect(sent).toHaveLength(0);
+    if (gone) return;
+    // Its times are read as they are now, not as they were a moment ago.
+    overrides[`GET ${WS}/saved-queries/${own}`] = {
+      json: { ...held(2, { version: 1, title: "Own", sql, parameters: [at] }), id: own },
+    };
+    await dialog.getByRole("button", { name: "Add" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(order(page)).toHaveCount(2);
   });
 
 test("a chart that reads the period gives a new dashboard its period", async ({ page }) => {
@@ -486,6 +530,37 @@ test("which number a new chart shows is asked when its query has several", async
   await button(page, "Done").click();
   await expect.poll(() => sent.length).toBe(1);
   expect(sent[0]?.document.panels.at(-1)).toMatchObject({ viz: { type: "bar", x: "customer", y: ["order_id"] } });
+});
+
+test("a number that the query no longer has is not kept for the new chart", async ({ page }) => {
+  const overrides = editPage();
+  const { sent } = await open(page, overrides);
+  await button(page, "New chart from a query").click();
+  const dialog = page.getByRole("dialog", { name: "New chart" });
+  await dialog.getByLabel("Query").selectOption({ label: "Late orders by customer" });
+  await dialog.getByRole("button", { name: "Run" }).click();
+  await dialog.getByLabel("Number", { exact: true }).selectOption("order_id");
+  // Somebody saves it without that column; its next run is another statement.
+  const sql = "SELECT customer, days_late FROM late";
+  const columns = [
+    { name: "customer", type: "string" },
+    { name: "days_late", type: "int" },
+  ];
+  overrides[`GET ${WS}/saved-queries/${LATE}`] = {
+    json: { ...held(9, { version: 1, title: "Late", sql }), id: LATE },
+  };
+  const next = { id: "st-less", compute: "bi", submitted_at: NOW, finished_at: NOW };
+  overrides[`POST ${WS}/statements`] = { json: { ...next, state: "queued" } };
+  overrides[`GET ${WS}/statements/st-less`] = { json: { ...next, state: "succeeded", row_count: 1 } };
+  overrides[`GET ${WS}/statements/st-less/result`] = { json: { columns, rows: [["Orchard", 2]] } };
+  await dialog.getByRole("button", { name: "Add" }).click();
+  await dialog.getByRole("button", { name: "Run" }).click();
+  await expect(dialog.getByRole("group", { name: /bar chart, 1 bar/ })).toBeVisible();
+  await dialog.getByRole("button", { name: "Add" }).click();
+  await expect(dialog).toHaveCount(0);
+  await button(page, "Done").click();
+  await expect.poll(() => sent.length).toBe(1);
+  expect(sent[0]?.document.panels.at(-1)).toMatchObject({ viz: { type: "bar", x: "customer", y: ["days_late"] } });
 });
 
 test("a text is added with its heading", async ({ page }) => {

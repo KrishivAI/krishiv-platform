@@ -10,15 +10,15 @@ import { namesIn, type Bound } from "./bind.ts";
 import type { Dashboard, PanelRun, Source } from "./document.ts";
 import { valuesOf } from "./ran.ts";
 
-/** `version`: the saved query's, as it was run; an SQL text has none, nor has a query that could not be read. */
+/** `saved`: the saved query as it was run, by `savedMark`; an SQL text has none, nor has a query that could not be read. */
 export type Draft =
   | { state: "starting" }
   /** It reads a name that nothing here gives a value. */
-  | { state: "parameters"; version?: number | undefined }
-  | { state: "ran"; run: Omit<PanelRun, "panel">; version?: number | undefined };
+  | { state: "parameters"; saved?: string | undefined }
+  | { state: "ran"; run: Omit<PanelRun, "panel">; saved?: string | undefined };
 
-/** A saved query as it is stored now: its version, and its text with its values; null when a parameter has none. */
-export type Read = { version: number; bound: Bound | null };
+/** A saved query as it is stored now: its mark, and its text with its values; null when a parameter has none. */
+export type Read = { saved: string; bound: Bound | null };
 
 export class Drafts {
   /** A plain record: svelte/reactivity would land in the file that every page loads. */
@@ -63,22 +63,22 @@ export class Drafts {
     if (this.#held[key]?.state === "starting") return;
     this.#asked[JSON.stringify(source)] = true;
     this.#keep(key, { state: "starting" });
-    let version: number | undefined;
+    let saved: string | undefined;
     try {
       let query: Bound | null = source.type === "sql" ? { text: source.sql, parameters: {} } : null;
-      if (source.type === "saved_query") ({ version, bound: query } = await this.#read(source.name, d));
+      if (source.type === "saved_query") ({ saved, bound: query } = await this.#read(source.name, d));
       if (!query || [...namesIn(query.text)].some((name) => !Object.hasOwn(query.parameters, name))) {
-        this.#keep(key, { state: "parameters", version });
+        this.#keep(key, { state: "parameters", saved });
         return;
       }
       const { text, parameters } = query;
       const statement = await runStatement(this.#ws, text, compute, { parameters, readOnly: true });
-      this.#keep(key, { state: "ran", version, run: { statement_id: statement.id } });
+      this.#keep(key, { state: "ran", saved, run: { statement_id: statement.id } });
     } catch (e) {
       const known = e instanceof ApiError;
       this.#keep(key, {
         state: "ran",
-        version,
+        saved,
         run: { error_class: known ? e.code : "ERROR", error_message: e instanceof Error ? e.message : String(e) },
       });
     }

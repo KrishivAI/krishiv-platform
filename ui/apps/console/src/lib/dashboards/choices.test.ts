@@ -32,6 +32,12 @@ describe("ranges", () => {
       expect(readRange(bad)).toBeNull();
   });
 
+  it("takes a last range as the server does: zeros in front, and at most 3660 days", () => {
+    expect(readRange("last_07d")).toEqual({ last: 7, unit: "d" });
+    expect(readRange("last_3660d")).not.toBeNull();
+    for (const bad of ["last_00h", "last_3661d", "last_523w", "last_00000007d"]) expect(readRange(bad)).toBeNull();
+  });
+
   it("tells two instants of one millisecond apart, as far as the server reads them", () => {
     const range = (from: string, to: string) => readRange(`2026-11-01T00:00:00.${from}Z/2026-11-01T00:00:00.${to}Z`);
     expect(range("000100", "000900")).not.toBeNull();

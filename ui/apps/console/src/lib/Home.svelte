@@ -22,7 +22,7 @@
     agoStart,
     agoText,
     attentionRows,
-    chartTexts,
+    chartShapes,
     continueRows,
     failedRunsQuery,
     forText,
@@ -201,7 +201,7 @@
           queries.data ?? [],
           {
             ids: chartIds,
-            texts: chartTexts(board?.charts ?? [], texts.data),
+            shapes: chartShapes(board?.charts ?? [], texts.data),
           },
         ),
   );

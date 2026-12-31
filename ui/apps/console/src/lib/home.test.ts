@@ -8,7 +8,7 @@ import {
   agoText,
   attentionRows,
   chartsOf,
-  chartTexts,
+  chartShapes,
   continueRows,
   forText,
   nextFires,
@@ -182,7 +182,7 @@ describe("requestRows", () => {
 });
 
 describe("continueRows", () => {
-  const none = { ids: new Set<string>(), texts: new Set<string>() };
+  const none = { ids: new Set<string>(), shapes: new Set<string>() };
   const query = (n: number, text: string, submitted_at: string, more: object = {}) =>
     ({
       id: `k${n}`,
@@ -222,11 +222,11 @@ describe("continueRows", () => {
       ["c/s2/q6", expect.objectContaining({ at: expect.objectContaining({ session: "s2" }) })],
     ]);
   });
-  it("leaves out what Home's own charts ran, by its statement or its text", () => {
+  it("leaves out what Home's own charts ran, by its statement or its shape", () => {
     const rows = continueRows(
       [item({ id: "stmt_1" }), item({ id: "stmt_8" }), item({ id: "stmt_9" })],
-      [query(1, "SELECT total\n", AT)],
-      { ids: new Set(["stmt_8"]), texts: new Set(["SELECT total"]) },
+      [query(1, "SELECT total > ?", AT)],
+      { ids: new Set(["stmt_8"]), shapes: new Set(["SELECTtotal>?"]) },
     );
     // Nor one without a record: it has no name and no page.
     expect(rows).toEqual([]);
@@ -265,13 +265,13 @@ describe("soonText", () => {
   });
 });
 
-describe("chartTexts", () => {
-  it("has the statements of the charts, also of the saved queries that could be read", () => {
+describe("chartShapes", () => {
+  it("has the shapes of the charts' statements, also of the saved queries that could be read", () => {
     const chart = (source: object) => ({ id: "a", viz: { type: "bar" }, source }) as unknown as Panel;
     const charts = [chart({ type: "sql", sql: " SELECT 1\n" }), chart({ type: "saved_query", name: "late" })];
-    expect([...chartTexts(charts)]).toEqual(["SELECT 1"]);
-    expect([...chartTexts(charts, new Map([["late", { sql: "SELECT 2 " }]]))]).toEqual(["SELECT 1", "SELECT 2"]);
-    expect([...chartTexts(charts, new Map<string, unknown>([["late", null]]))]).toEqual(["SELECT 1"]);
+    expect([...chartShapes(charts)]).toEqual(["SELECT?"]);
+    expect([...chartShapes(charts, new Map([["late", { sql: "SELECT b " }]]))]).toEqual(["SELECT?", "SELECTb"]);
+    expect([...chartShapes(charts, new Map<string, unknown>([["late", null]]))]).toEqual(["SELECT?"]);
   });
 });
 

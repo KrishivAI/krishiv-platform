@@ -45,7 +45,7 @@
   import { problemText } from "./problem-text.ts";
   import { ranFor, valuesOf, type Versions } from "./ran.ts";
   import { dashboardQuery } from "./queries.ts";
-  import { savedQueryQuery } from "./saved.ts";
+  import { savedMark, savedQueryQuery } from "./saved.ts";
   import { noCompute } from "./text.ts";
   import Tile from "./Tile.svelte";
 
@@ -116,9 +116,10 @@
   const drafts = new Drafts(
     untrack(() => ws),
     async (name, of) => {
-      const { document, version } = await client.fetchQuery({ ...savedQueryQuery(ws, name), staleTime: 0 });
+      const query = await client.fetchQuery({ ...savedQueryQuery(ws, name), staleTime: 0 });
+      const { document } = query;
       const bound = withValues(document, { ...of, time_range: periodWith(document, of) }, choices, Date.now());
-      return { version, bound };
+      return { saved: savedMark(query), bound };
     },
     // A chart keeps the rows of its preview when adding it gives the dashboard its first period.
     (of) => valuesOf({ ...of, time_range: of.time_range ?? FIRST_PERIOD }),
@@ -224,7 +225,9 @@
     const found = await Promise.all(
       reads.map(async ({ name, query }) => {
         try {
-          return ownPeriod((await client.fetchQuery(savedQueryQuery(ws, query))).document, of) ? [name] : [];
+          // As it is now: somebody may have given it times of its own since it was read here.
+          const { document } = await client.fetchQuery({ ...savedQueryQuery(ws, query), staleTime: 0 });
+          return ownPeriod(document, of) ? [name] : [];
         } catch {
           return [name];
         }

@@ -16,7 +16,7 @@
   import { isNumeric } from "#lib/sql/cells.ts";
   import { expired, NOT_A_READ, panelRowsQuery, panelStatementQuery } from "./queries.ts";
   import { MOST } from "./rows.ts";
-  import { savedQueryQuery } from "./saved.ts";
+  import { savedMark, savedQueryQuery } from "./saved.ts";
   import Tile from "./Tile.svelte";
 
   let {
@@ -53,8 +53,8 @@
   let form = $state<Form>("bar");
   /** As typed; null follows the query's title. */
   let typed = $state<string | null>(null);
-  /** The column whose numbers are shown; null takes the first that is not an id. */
-  let number = $state<string | null>(null);
+  /** The column whose numbers are shown; null takes the first that is not an id, as one that the rows no longer have does. */
+  let picked = $state<string | null>(null);
   let sent = $state(false);
   let refused = $state("");
   let adding = $state(false);
@@ -67,24 +67,25 @@
   const saved = createQuery(() => ({ ...savedQueryQuery(ws, name), staleTime: 0, enabled: name !== "" }));
   const source = $derived<Source>({ type: "saved_query", name });
   /** Somebody saved the query since it was run: its rows are not those of the chart that would be added. */
-  const outdated = (of: Draft, version: number | undefined) =>
-    of.state !== "starting" && of.version !== undefined && version !== undefined && of.version !== version;
+  const outdated = (of: Draft, stored: Parameters<typeof savedMark>[0] | undefined) =>
+    of.state !== "starting" && of.saved !== undefined && stored !== undefined && of.saved !== savedMark(stored);
   const draft = $derived.by(() => {
     const held = name === "" ? undefined : draftOf(source);
-    return held && outdated(held, saved.data?.version) ? undefined : held;
+    return held && outdated(held, saved.data) ? undefined : held;
   });
   const run = $derived(draft?.state === "ran" ? { panel: "new", ...draft.run } : undefined);
   const id = $derived(run?.statement_id ?? undefined);
   const statement = createQuery(() => panelStatementQuery(ws, id));
   const rows = createQuery(() => panelRowsQuery(ws, id, MOST[form], statement.data?.state === "succeeded"));
   const columns = $derived(rows.isPlaceholderData ? undefined : rows.data?.columns);
-  const viz = $derived(
-    vizAs(form, number === null ? { type: "table" } : { type: "number", value: number }, columns ?? []),
-  );
   const numbers = $derived(
     showable(columns ?? [])
       .filter((c) => isNumeric(c.type))
       .map((c) => c.name),
+  );
+  const number = $derived(picked !== null && numbers.includes(picked) ? picked : null);
+  const viz = $derived(
+    vizAs(form, number === null ? { type: "table" } : { type: "number", value: number }, columns ?? []),
   );
   const shown = $derived(viz.type === "number" ? viz.value : viz.type === "bar" || viz.type === "line" ? viz.y[0] : "");
   const drawn = $derived(
@@ -133,15 +134,15 @@
     if (draft?.state === "starting" || (waiting && !noCompute)) return e.needWait();
     // Its text is only checked by a run, so a table is not added without one either.
     if (!draft) return noCompute ? e.needCompute() : e.needRun();
-    if (drawn) return "";
-    if (columns) return e.needNumbers();
+    // Only its end says that it reads; a table is drawn without any columns.
+    if (columns) return drawn ? "" : e.needNumbers();
     return failed ? e.needRows() : e.needWait();
   });
   const panel = $derived<Panel>({ id: "new", title, grid: { x: 0, y: 0, ...SIZES[form], w: 12 }, source, viz });
 
   function pick(next: string) {
     name = next;
-    number = null;
+    picked = null;
     sent = false;
     refused = "";
   }
@@ -155,11 +156,11 @@
     const made = { title: title.trim(), source, viz };
     adding = true;
     try {
-      // What is added is what the server has: the rows shown must be of that version.
+      // What is added is what the server has: the rows shown must be of that query and version.
       const { data, isError } = await saved.refetch();
       if (!open) return;
       if (isError || !data) refused = e.needRows();
-      else if (outdated(seen, data.version)) refused = e.queryChanged();
+      else if (outdated(seen, data)) refused = e.queryChanged();
       else refused = await add(made, data.document, () => open);
     } finally {
       adding = false;
@@ -235,7 +236,7 @@
             class="k-select"
             id="{uid}-number"
             value={shown}
-            onchange={(event) => (number = event.currentTarget.value)}
+            onchange={(event) => (picked = event.currentTarget.value)}
           >
             {#each numbers as column (column)}<option value={column}>{column}</option>{/each}
           </select>

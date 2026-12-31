@@ -20,6 +20,7 @@ import type { AccessRequest } from "#lib/requests/queries.ts";
 import { askedLevel } from "#lib/share/levels.ts";
 import { levelWord } from "#lib/share/words.ts";
 import type { IconName } from "#lib/ui/icons.ts";
+import { isOneOf, shapeOf } from "./statement-shape.ts";
 
 export type HomeBody = components["schemas"]["HomeBody"];
 export type RecentItem = components["schemas"]["RecentItem"];
@@ -248,8 +249,8 @@ export function recentRow(item: RecentItem, queries: readonly QueryRecord[]): Re
   };
 }
 
-/** Statements that are no work of the person's: those of Home's own charts, by their id or their text. */
-export type Skipped = { ids: ReadonlySet<string>; texts: ReadonlySet<string> };
+/** Statements that are no work of the person's: those of Home's own charts, by their id or their shape. */
+export type Skipped = { ids: ReadonlySet<string>; shapes: ReadonlySet<string> };
 
 /**
  * What the person last worked on, newest first: Home's own answer, then their earlier queries. The same text run again
@@ -275,7 +276,7 @@ export function continueRows(
       if (skipped.ids.has(item.id)) return false;
       const text = item.kind === "query" ? byId.get(item.id)?.statement_text?.trim() : undefined;
       if (!text) return item.kind !== "query" || queries.length === 0;
-      if (skipped.texts.has(text) || texts.has(text)) return false;
+      if (texts.has(text) || isOneOf(text, skipped.shapes)) return false;
       texts.add(text);
       return true;
     })
@@ -454,18 +455,19 @@ export const chartsOf = (panels: readonly Panel[]): Panel[] =>
     .slice(0, CHARTS_SHOWN);
 
 /**
- * The statements of the charts Home shows, as their runs write them. A query's record does not say that a dashboard ran
- * it, so one of an earlier visit is known by its text, and one the person ran with the very same text is taken for it.
+ * The statements of the charts Home shows, by their shapes. A query's record does not say that a dashboard ran it and
+ * has its text without the values, so one of an earlier visit is known by what is left, and one the person ran that
+ * differs in its values at most is taken for it.
  * Other panels are not Home's: their queries stay in "Continue", or the person's own work with that text would go.
  * `saved`: the documents of the saved queries the charts name, those that could be read.
  */
-export const chartTexts = (charts: readonly Panel[], saved: ReadonlyMap<string, unknown> = new Map()): Set<string> =>
+export const chartShapes = (charts: readonly Panel[], saved: ReadonlyMap<string, unknown> = new Map()): Set<string> =>
   new Set(
     charts.flatMap(({ source }) => {
-      if (source.type === "sql") return [source.sql.trim()];
+      if (source.type === "sql") return [shapeOf(source.sql)];
       if (source.type !== "saved_query") return [];
       const { sql } = (saved.get(source.name) ?? {}) as { sql?: unknown };
-      return typeof sql === "string" ? [sql.trim()] : [];
+      return typeof sql === "string" ? [shapeOf(sql)] : [];
     }),
   );
 

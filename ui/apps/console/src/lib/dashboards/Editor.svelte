@@ -42,7 +42,7 @@
   import { problemText } from "./problem-text.ts";
   import { ranFor, valuesOf, type Versions } from "./ran.ts";
   import { dashboardQuery, dashboardsKey, runDashboard, runQuery, savedSince } from "./queries.ts";
-  import { savedQueryQuery } from "./saved.ts";
+  import { savedMark, savedQueryQuery } from "./saved.ts";
   import { noCompute } from "./text.ts";
 
   let { ws, object }: { ws: string; /** As it was when the editor opened. */ object: DashboardObject } = $props();
@@ -112,8 +112,11 @@
   const drafts = new Drafts(
     untrack(() => ws),
     async (name, of) => {
-      const { document, version } = await client.fetchQuery({ ...savedQueryQuery(ws, name), staleTime: 0 });
-      return { version, bound: withValues(document, of, readChoices(new URLSearchParams(), of), Date.now()) };
+      const query = await client.fetchQuery({ ...savedQueryQuery(ws, name), staleTime: 0 });
+      return {
+        saved: savedMark(query),
+        bound: withValues(query.document, of, readChoices(new URLSearchParams(), of), Date.now()),
+      };
     },
   );
 

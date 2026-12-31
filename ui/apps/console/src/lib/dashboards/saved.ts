@@ -25,6 +25,9 @@ export const savedQueryQuery = (ws: string, name: string) => ({
   staleTime: 60_000,
 });
 
+/** One saved state of a query. A query made again under a deleted one's name starts at version 1 too, so the id is in it. */
+export const savedMark = (q: Pick<Schemas["SavedQueryObject"], "id" | "version">): string => `${q.id}/${q.version}`;
+
 /** The text of a saved query. */
 export const sqlOf = (q: Schemas["SavedQueryObject"]): string => {
   const { sql } = q.document as { sql?: unknown };

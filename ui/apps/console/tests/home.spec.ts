@@ -14,6 +14,8 @@ import {
   HOME,
   job,
   NOW,
+  queryList,
+  queryRow,
   stubApi,
   WORKSPACE,
   type Overrides,
@@ -114,7 +116,12 @@ test("a normal day has what needs the person, two charts of a dashboard, and wha
 
 test("a chart's own statement is no work to continue, also when its query is a saved one", async ({ page }) => {
   const saved = { id: "sqry_01jf01ate00000000000000000", name: "late_devices", title: "Late devices" };
-  const sql = "-- Which devices reported late yesterday?\nSELECT d.device_id FROM samples.fleet.readings r";
+  // The history has the statement as the engine masks it: without comments, with `?` for each value.
+  const sql = "-- Yesterday's\nSELECT d.device_id FROM samples.fleet.readings d WHERE d.state='late' AND d.n>10";
+  const statement_text = "SELECT d . device_id FROM samples . fleet . readings d WHERE d . state = ? AND d . n > ?";
+  const ended = { state: "finished", submitted_at: "2026-11-28T17:20:00Z", ended_at: "2026-11-28T17:20:02Z" };
+  const chart = queryRow({ ...ended, query_id: "q_c1", statement_id: "stmt_c1", statement_text });
+  const own = queryRow({ ...ended, query_id: "q_c2", statement_id: "stmt_c2", statement_text: "SELECT mine" });
   const panels = DOCUMENT.panels.map((p) =>
     p.id === "by_day" ? { ...p, source: { type: "saved_query", name: saved.name } } : p,
   );
@@ -124,11 +131,12 @@ test("a chart's own statement is no work to continue, also when its query is a s
     [at(`dashboards/${SALES}`)]: { json: { ...board.json, document: { ...DOCUMENT, compute: null, panels } } },
     [at("saved-queries")]: { json: { items: [saved] } },
     [at(`saved-queries/${saved.id}`)]: { json: { ...saved, version: 1, document: { version: 1, title: "x", sql } } },
+    [at("queries")]: { json: (params: URLSearchParams) => queryList(params, [chart, own]) },
   });
   await page.goto("/w/acme");
   await expect(main(page).locator(".db-panel svg").first()).toBeVisible({ timeout: 15_000 });
-  await expect(rows(page, "Continue").first()).toBeVisible();
-  await expect(rows(page, "Continue").filter({ hasText: "Which devices reported late" })).toHaveCount(0);
+  await expect(rows(page, "Continue").filter({ hasText: "SELECT mine" })).toHaveCount(1);
+  await expect(rows(page, "Continue").filter({ hasText: "device_id" })).toHaveCount(0);
 });
 
 test("the run each of the person's own failing jobs failed with needs them, the last ended first", async ({ page }) => {

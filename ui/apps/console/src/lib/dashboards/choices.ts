@@ -9,7 +9,10 @@ export type Choices = { range: string | null; variables: Record<string, string> 
 /** The ranges offered first; the document's own joins them when it is another. */
 export const PRESETS = ["last_1h", "last_24h", "last_7d", "last_30d"] as const;
 
-const LAST = /^last_([1-9]\d{0,6})([mhdw])$/;
+const LAST = /^last_(\d{1,7})([mhdw])$/;
+const MINUTES = { m: 1, h: 60, d: 1_440, w: 10_080 } as const;
+/** The longest range the server takes: 3660 days. */
+const LONGEST = 3_660 * MINUTES.d;
 const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
 
 export type Unit = "m" | "h" | "d" | "w";
@@ -19,7 +22,11 @@ export type Range = { last: number; unit: Unit } | { from: string; to: string };
 export function readRange(text: string | null): Range | null {
   if (text === null) return null;
   const last = LAST.exec(text);
-  if (last) return { last: Number(last[1]), unit: last[2] as Unit };
+  if (last) {
+    const range = { last: Number(last[1]), unit: last[2] as Unit };
+    const minutes = range.last * MINUTES[range.unit];
+    return minutes >= 1 && minutes <= LONGEST ? range : null;
+  }
   const [from = "", to = "", ...rest] = text.split("/");
   const good = (t: string) => INSTANT.test(t) && Number.isFinite(Date.parse(t));
   const before = () => Date.parse(from) - Date.parse(to) || Number(micros(from)) - Number(micros(to));
