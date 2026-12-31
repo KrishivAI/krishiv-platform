@@ -19,8 +19,8 @@ The SQL itself is the engine's, which follows Spark SQL: see the
 
 - `Ctrl Enter` (`Cmd Enter` on a Mac) or **Run** runs the statement. With text selected, only the selection runs.
   While the list of computes is still loading, the statement waits and runs once it is there.
-- The text is saved to **My files** two seconds after your last keystroke. A new query becomes `Untitled.sql`, or
-  `Untitled 2.sql` and on while the name is taken.
+- A new query is not saved by itself yet: the server does not take files from the editor. Its text stays while you move
+  about in the console, and the browser asks before you close or refresh the page. Choose **Save** to keep it.
 - Each open file has a tab. `Alt Shift T` opens the tab you closed last.
 - If someone else saved the file after you opened it, your text is not saved over theirs. Open their version, or save
   yours as a copy.
@@ -33,7 +33,7 @@ The SQL itself is the engine's, which follows Spark SQL: see the
 
 **Save** keeps the query under a name in the workspace, where others find it in the left section. From then on your
 changes are saved as you type. If someone else changed the query after you opened it, your text is not saved over
-theirs. For now only an admin can save queries; everyone's text is still kept in **My files**.
+theirs. For now only an admin can save queries.
 
 ### Schedule a query
 

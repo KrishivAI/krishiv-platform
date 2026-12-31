@@ -69,12 +69,11 @@ test("on a phone the tables are a drawer: it opens from its button, and Insert c
   await expect(editor).toContainText("SELECT * FROM main");
   await expect(editor).toBeFocused();
 
-  // A window made wide again shows the side in its place, once its button opens it.
+  // A window made wide again shows the tables in their place at the side.
   await button.click();
   await expect(drawer).toBeVisible();
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(drawer).toHaveCount(0);
-  await page.getByRole("button", { name: "Left section" }).click();
   await expect(page.getByRole("complementary", { name: "Tables" })).toBeVisible();
 });
 

@@ -5,3 +5,5 @@
 - Added: a failed statement says what went wrong with its line marked, and a division by zero is corrected with one
   button, "Use try_divide".
 - Changed: with one compute to use, SQL and notebooks run on it and do not ask which. Its name and state stay visible.
+- Fixed: on a server that does not take files from the editor, the console asks before a refresh or close would lose a
+  query's text.

@@ -657,7 +657,7 @@ test("closing a conflicted tab holds it; Leave without saving closes it and writ
   expect(fs.puts.length).toBe(writes);
 });
 
-test("a server without files (the ticket route answers 404): no Couldn't save, and leaving is not held (rc.1 audit)", async ({
+test("a server without files (the ticket route answers 404): no Couldn't save, a refresh asks first, and a move within the console is not held", async ({
   page,
 }) => {
   const url = test.info().project.use.baseURL ?? "http://127.0.0.1:4173";
@@ -682,15 +682,22 @@ test("a server without files (the ticket route answers 404): no Couldn't save, a
   await page.waitForTimeout(3_000);
   await expect(saved(page)).not.toContainText("Couldn't save");
   expect(tickets).toBe(1);
-  // Nothing holds a move away: no "Not saved, so this tab stays", no leave prompt.
+  await expect(saved(page)).toHaveText("Not saved");
+  // The text is in this window only, so closing or refreshing it asks first (EX-P1).
   let dialogs = 0;
   page.on("dialog", (d) => {
     dialogs++;
     void d.dismiss();
   });
+  await page.close({ runBeforeUnload: true });
+  await expect.poll(() => dialogs).toBe(1);
+  // A move within the console keeps the text: no "Not saved, so this tab stays", no leave prompt.
+  dialogs = 0;
   await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Activity" }).click();
   await expect(page).toHaveURL(/\/w\/acme\/queries$/);
   expect(dialogs).toBe(0);
+  await page.goBack();
+  await expect(editor).toContainText(" + 1");
 });
 
 test("an address with a line opens the file there, and another line of the open file moves to it", async ({ page }) => {

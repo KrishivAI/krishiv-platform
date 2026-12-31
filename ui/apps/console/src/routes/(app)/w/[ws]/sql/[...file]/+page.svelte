@@ -495,7 +495,8 @@
       done = true;
       clearTimeout(slow);
       if (save !== a || left === a || gone) return;
-      if (a.state === "failed" || a.state === "conflict") stuck = { move, saving: false };
+      if (a.unsaved && (a.state === "failed" || a.state === "conflict" || a.state === "unserved"))
+        stuck = { move, saving: false };
       // Typed while the write was on its way: that is written too before the tab moves.
       else if (a.unsaved) whenWritten(a, move);
       else pass(move);
@@ -515,7 +516,8 @@
   beforeNavigate((nav) => {
     const { willUnload, cancel, to } = nav;
     if (willUnload) {
-      if (save?.unsaved) cancel();
+      // The new query too when a file shows: on a server without files its text is kept in this window only.
+      if (save?.unsaved || Object.values(draftSaves).some((a) => a.unsaved)) cancel();
       return;
     }
     const a = save;
@@ -1006,7 +1008,7 @@
           {:else if saveState === "failed"}
             <span class="bad">{m.saveFailed()}</span>
             <button class="k-btn k-btn--sm" onclick={() => void save?.flush()}>{m.saveAgain()}</button>
-          {:else if file === DRAFT ? !made : saveState === "dirty"}
+          {:else if file === DRAFT ? !made : saveState === "dirty" || saveState === "unserved"}
             {q.unsaved()}
           {:else if made}
             <Lazy load={() => import("#lib/sql/ScheduledJob.svelte")}>
@@ -1014,7 +1016,7 @@
                 <ScheduledJob {ws} {made} ongone={() => setJobs(withoutJob(jobs, file))} />
               {/snippet}
             </Lazy>
-          {:else if saveState !== "conflict" && saveState !== "unserved"}
+          {:else if saveState !== "conflict"}
             {isSaved ? m.savedOk() : q.inFiles()}
           {/if}
         </span>
