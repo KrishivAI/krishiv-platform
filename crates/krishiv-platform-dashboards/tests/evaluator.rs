@@ -34,7 +34,7 @@ use krishiv_platform_store::queue::housekeeping::{Step, Work};
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
-use krishiv_platform_types::{PlatformId, StatementId};
+use krishiv_platform_types::{AlertId, PlatformId, StatementId};
 use serde_json::json;
 use tokio::sync::Barrier;
 use tracing::field::{Field, Visit};
@@ -395,6 +395,28 @@ impl Ws {
             claimed,
             due_in,
         }
+    }
+
+    /// The alert's events, the oldest first: what each is about, and whether it is open.
+    async fn events(&self, id: Uuid) -> Vec<(String, bool)> {
+        let mut tx = self.tx().await;
+        sqlx::query_as(
+            "SELECT subject_kind, resolved_at IS NULL FROM alert_events \
+             WHERE kind = 'chart' AND rule_id = $1 AND subject_id = $1 AND rule_name <> '' AND figures = '{}' \
+             ORDER BY id",
+        )
+        .bind(AlertId::from_uuid(id).to_string())
+        .fetch_all(&mut *tx)
+        .await
+        .unwrap()
+    }
+
+    /// Deletes the alert at version 1.
+    async fn delete(&self, id: Uuid) {
+        let mut tx = self.tx().await;
+        let done = alert_store::delete(&mut tx, self.at, id, &etag(1)).await;
+        assert!(done.unwrap());
+        tx.commit().await.unwrap();
     }
 
     /// The evaluations' state, error class and number, the oldest first.
@@ -1057,6 +1079,168 @@ async fn evaluations_past_thirty_days_are_swept() -> TestResult {
     let kept = ws.evaluations(id).await;
     assert_eq!(kept.len(), 1);
     assert_eq!(kept[0].0, "triggered");
+    Ok(())
+}
+
+fn event(subject: &str, open: bool) -> (String, bool) {
+    (subject.to_owned(), open)
+}
+
+#[tokio::test]
+async fn an_event_is_open_from_the_trigger_to_the_end() -> TestResult {
+    let ws = Ws::new().await?;
+    let id = ws.due("few_orders", &alert()).await;
+    ws.evaluate(id, rows(Some(30))).await;
+    ws.evaluate(id, failed("DIVIDE_BY_ZERO")).await;
+    assert!(ws.events(id).await.is_empty());
+    // One event however often it is seen, and neither an error nor no data ends it.
+    for progress in [
+        rows(Some(3)),
+        rows(Some(3)),
+        failed("DIVIDE_BY_ZERO"),
+        rows(None),
+        rows(Some(3)),
+    ] {
+        ws.evaluate(id, progress).await;
+        assert_eq!(ws.events(id).await, [event("alert", true)]);
+    }
+    ws.evaluate(id, rows(Some(30))).await;
+    assert_eq!(ws.events(id).await, [event("alert", false)]);
+    ws.evaluate(id, rows(Some(3))).await;
+    assert_eq!(
+        ws.events(id).await,
+        [event("alert", false), event("alert", true)]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_condition_that_must_hold_longer_has_no_event_yet() -> TestResult {
+    let ws = Ws::new().await?;
+    let mut document = alert();
+    document.for_seconds = 3_600;
+    let id = ws.due("few_orders", &document).await;
+    assert!(ws.evaluate(id, rows(Some(3))).await.state != "triggered");
+    assert!(ws.events(id).await.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refused_run_as_has_an_event_of_its_own_until_it_may_run() -> TestResult {
+    let ws = Ws::new().await?;
+    let id = ws.due("few_orders", &alert()).await;
+    ws.evaluate(id, rows(Some(3))).await;
+    ws.answer(Answer::No);
+    for _ in 0..2 {
+        ws.again(id).await;
+        ws.pass().await;
+        assert_eq!(
+            ws.events(id).await,
+            [event("alert", true), event("alert_run_as", true)]
+        );
+    }
+    // It may run again: this ends, and what fires still does.
+    ws.answer(Answer::Yes);
+    ws.again(id).await;
+    ws.pass().await;
+    assert_eq!(
+        ws.events(id).await,
+        [event("alert", true), event("alert_run_as", false)]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn two_workers_that_were_both_told_no_open_one_event() -> TestResult {
+    let ws = Ws::new().await?;
+    let id = ws.due("few_orders", &alert()).await;
+    ws.answer(Answer::Together(Arc::new(Barrier::new(2))));
+    tokio::join!(ws.pass(), ws.pass());
+    assert_eq!(ws.events(id).await, [event("alert_run_as", true)]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_workspace_without_a_compute_opens_no_event() -> TestResult {
+    let ws = Ws::with(Statements {
+        no_compute: true,
+        ..Statements::default()
+    })
+    .await?;
+    let id = ws.due("few_orders", &alert()).await;
+    ws.pass().await;
+    assert!(ws.standing(id).await.is("error", false));
+    assert!(ws.events(id).await.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_change_of_the_alert_closes_its_events_and_a_delete_removes_them() -> TestResult {
+    let ws = Ws::new().await?;
+    let both = async |name: &str| {
+        let id = ws.due(name, &alert()).await;
+        ws.answer(Answer::Yes);
+        ws.evaluate(id, rows(Some(3))).await;
+        ws.answer(Answer::No);
+        ws.again(id).await;
+        ws.pass().await;
+        let open = [event("alert", true), event("alert_run_as", true)];
+        assert_eq!(ws.events(id).await, open, "{name}");
+        id
+    };
+    let closed = [event("alert", false), event("alert_run_as", false)];
+
+    let other = both("other").await;
+    let saved = both("saved").await;
+    ws.change(saved, save(&stricter())).await;
+    assert_eq!(ws.events(saved).await, closed);
+    let off = both("off").await;
+    ws.change(off, OFF).await;
+    assert_eq!(ws.events(off).await, closed);
+    // The same question under whoever saved it: it still fires.
+    let same = both("same").await;
+    ws.change(same, save(&alert())).await;
+    assert_eq!(
+        ws.events(same).await,
+        [event("alert", true), event("alert_run_as", false)]
+    );
+    let deleted = both("deleted").await;
+    ws.delete(deleted).await;
+    assert!(ws.events(deleted).await.is_empty());
+    // None of it touched another alert's.
+    assert_eq!(
+        ws.events(other).await,
+        [event("alert", true), event("alert_run_as", true)]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn events_that_closed_thirty_days_ago_are_swept() -> TestResult {
+    let ws = Ws::new().await?;
+    let id = ws.due("few_orders", &alert()).await;
+    for n in [3, 30, 3, 30, 3] {
+        ws.evaluate(id, rows(Some(n))).await;
+    }
+    let closed = event("alert", false);
+    assert_eq!(
+        ws.events(id).await,
+        [closed.clone(), closed.clone(), event("alert", true)]
+    );
+    // The oldest closed 31 days ago; the open one is older than that and stays.
+    ws.sql(
+        "UPDATE alert_events SET fired_at = now() - interval '40 days', \
+                resolved_at = CASE WHEN resolved_at IS NULL THEN NULL ELSE now() - interval '31 days' END \
+         WHERE $1::uuid IS NOT NULL \
+           AND id <> (SELECT max(id) FROM alert_events WHERE resolved_at IS NOT NULL)",
+        id,
+    )
+    .await;
+    let sweep = EvaluationSweep::new(ws.db.store.clone());
+    let mut tx = ws.db.store.cross_organization().await?;
+    assert_eq!(sweep.run(&mut tx, Timestamp::now()).await?, Step::Done);
+    tx.commit().await?;
+    assert_eq!(ws.events(id).await, [closed, event("alert", true)]);
     Ok(())
 }
 

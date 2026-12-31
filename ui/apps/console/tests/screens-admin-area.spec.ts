@@ -38,7 +38,8 @@ for (const { name, path, menu, last, overrides } of [
             await expect(page.getByRole("heading", { level: 1, name: "More" })).toBeVisible();
           } else {
             const area = page.getByRole("navigation", { name: menu, exact: true });
-            await expect(area.getByRole("link", { name: last, exact: true })).toBeVisible();
+            // The name goes on with the number of requests that wait, once it is read.
+            await expect(area.getByRole("link", { name: new RegExp(`^${last}`) })).toBeVisible();
           }
           await stubs.idle();
           await expect(page).toHaveScreenshot(`${name}-${theme}-${width}.png`, { maxDiffPixelRatio: 0.002 });
