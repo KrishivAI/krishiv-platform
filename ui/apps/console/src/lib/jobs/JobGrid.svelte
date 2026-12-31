@@ -80,7 +80,7 @@
         return state && { state, href: href(run.id) + runViewSearch({ task: task.id }) };
       }}
       label={t.gridLabel()}
-      taskHead={m.colTask()}
+      runHead={m.colRun()}
     />
   {/if}
 </section>

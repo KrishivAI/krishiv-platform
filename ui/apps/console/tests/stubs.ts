@@ -2169,11 +2169,11 @@ export const runningClock = (page: Page) => page.clock.install({ time: new Date(
 /** Passes the half minute after which an open page reads what it watches again (`WATCH_POLL_MS`). */
 export const nextPoll = (page: Page) => page.clock.fastForward(31_000);
 
-/** A job's run as a job's list holds it (`recent_runs`), `i` days before NOW. */
+/** A job's run as a job's list holds it (`recent_runs`), at 02:00 `i + 1` days before NOW. */
 const recentRun = (job: string, i: number, state: string) => ({
   id: `run_${job}_${i}`,
   state,
-  queued_at: new Date(Date.parse(NOW) - (i + 1) * 86_400_000).toISOString(),
+  queued_at: `${new Date(Date.parse(NOW) - (i + 1) * 86_400_000).toISOString().slice(0, 10)}T02:00:00Z`,
 });
 
 /** A principal as the server sends it; `name` is the console's proposal, not served yet. */

@@ -4,12 +4,11 @@
      Copy and Download work from the page's own data). Loaded when one is first opened. -->
 <script lang="ts">
   import { createInfiniteQuery } from "@tanstack/svelte-query";
-  import { durationText } from "#lib/format.ts";
-  import * as m from "#lib/i18n/gen/jobs.ts";
+    import * as m from "#lib/i18n/gen/jobs.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { definitionText, principalText, type Job } from "#lib/jobs/model.ts";
   import { jobVersionsQuery } from "#lib/jobs/queries.ts";
-  import { nameText } from "#lib/jobs/when.ts";
+  import { longText, nameText } from "#lib/jobs/when.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
 
@@ -47,7 +46,7 @@
 
 {#if tab === "tasks"}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-  <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.tasksLabel()}>
+  <div class="k-grid-wrap k-grid-wrap--bare" tabindex="0" role="region" aria-label={m.tasksLabel()}>
     <table class="k-grid k-grid--rows">
       <thead>
         <tr>
@@ -95,7 +94,7 @@
             </td>
             <td data-label={m.colRetries()}>{t.retries ?? 0}</td>
             <td data-label={m.colTimeout()}>
-              {t.timeout_seconds ? durationText(t.timeout_seconds * 1000, loc) : m.noValue()}
+              {t.timeout_seconds ? longText(t.timeout_seconds * 1000, loc) : m.noValue()}
             </td>
           </tr>
         {/each}
@@ -111,7 +110,7 @@
       <ErrorState read error={versions.error} onRetry={() => versions.refetch()} />
     {:else if versions.data}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-      <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.versionsLabel()}>
+      <div class="k-grid-wrap k-grid-wrap--bare" tabindex="0" role="region" aria-label={m.versionsLabel()}>
         <table class="k-grid k-grid--rows">
           <thead>
             <tr><th>{m.colVersion()}</th><th>{m.colCreated()}</th><th>{m.colBy()}</th></tr>

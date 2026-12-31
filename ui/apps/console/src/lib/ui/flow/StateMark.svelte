@@ -36,9 +36,6 @@
     height: 16px;
     color: var(--muted);
   }
-  .fl-mark--ok {
-    color: var(--ok);
-  }
   .fl-mark--err {
     color: var(--err);
   }
