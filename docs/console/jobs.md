@@ -32,7 +32,21 @@ which the clocks change is marked, and so is a paused job.
 
 ## Create a job
 
-Choose **New job**. A job has a name, which no other job of the workspace has, and 1 to 100 tasks.
+For one query, choose **New**, then **A query**. Type the query, or choose one of your saved queries under **Start
+from**. The job keeps the text as it is at that moment: later changes to the saved query do not change the job. A saved
+query with parameters cannot be chosen this way. When the query gives rows, **What happens with the rows** decides what
+a run does with them:
+
+| Choice | What happens |
+|---|---|
+| Replace a table | Each run deletes the rows of the table and writes the new ones. |
+| Add to a table | The rows are added, and the earlier ones stay. |
+| Only check | Nothing is written. The run fails when the query returns a row. |
+
+The table must exist. Its columns are matched by name.
+
+For more than one step, choose **New**, then **Several steps**. A job has a name, which no other job of the workspace
+has, and 1 to 100 tasks.
 
 | Field of a task | What to enter |
 |---|---|

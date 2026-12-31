@@ -2843,63 +2843,7 @@ progress.k-heat::-webkit-progress-value {
   line-height: 1.25;
 }
 
-/* An object page's head (icon, title, meta line, actions), two columns of panels, and a key-value list: the
-   compute and person pages. */
-.obj-head {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin-bottom: var(--space-4);
-}
-.obj-head .ic {
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
-  display: grid;
-  place-items: center;
-  background: var(--surface-2);
-  color: var(--text);
-  flex: none;
-}
-.obj-head h1 {
-  font: var(--t-page-title);
-  letter-spacing: var(--t-page-title-track);
-  overflow-wrap: anywhere;
-}
-.obj-head .meta {
-  display: flex;
-  gap: 6px 16px;
-  flex-wrap: wrap;
-  align-items: center;
-  color: var(--muted);
-  margin-top: 4px;
-  font-size: 13px;
-}
-.obj-head .actions {
-  margin-left: auto;
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-@media (max-width: 767px) {
-  .obj-head .actions {
-    margin-left: 0;
-    width: 100%;
-  }
-}
-
-.cols2 {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-4);
-  align-items: start;
-}
-@media (max-width: 1023px) {
-  .cols2 {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
+/* A key-value list: the compute and person pages. */
 .kv {
   display: grid;
   grid-template-columns: auto 1fr;

@@ -410,7 +410,7 @@ test("New asks what to run; a query is saved as a job of one step", async ({ pag
   await dialog.getByRole("button", { name: "A query" }).focus();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\?new=query$/);
-  await expect(dialog.getByLabel("Query")).toBeFocused();
+  await expect(dialog.getByLabel("Name", { exact: true })).toBeFocused();
   await dialog.getByRole("button", { name: "Back" }).click();
   await expect(page).toHaveURL(/\?new=job$/);
   await dialog.getByRole("button", { name: "A query" }).click();
@@ -459,11 +459,11 @@ test("a refused query job keeps what was typed and says why; closing leaves the 
     },
   });
   const dialog = page.getByRole("dialog", { name: "New job" });
-  await dialog.getByLabel("Query").fill("SELECT 1");
+  await dialog.getByLabel("Query").fill("INSERT INTO stats SELECT 1");
   await dialog.getByLabel("Name", { exact: true }).fill("daily_device_stats");
   await dialog.getByRole("button", { name: "Create" }).click();
   await expect(dialog.getByRole("alert")).toContainText("A job named daily_device_stats exists.");
-  await expect(dialog.getByLabel("Query")).toHaveValue("SELECT 1");
+  await expect(dialog.getByLabel("Query")).toHaveValue("INSERT INTO stats SELECT 1");
   await page.keyboard.press("Escape");
   await page.getByRole("dialog", { name: "Leave without saving?" }).getByRole("button", { name: "Leave" }).click();
   await expect(dialog).toHaveCount(0);
@@ -588,7 +588,7 @@ for (const [what, status, error, to] of [
   test(`a session that is ${what} leads out of the New job window without a question`, async ({ page }) => {
     await open(page, "/w/acme/jobs?new=query", refused);
     const dialog = page.getByRole("dialog", { name: "New job" });
-    await dialog.getByLabel("Query").fill("SELECT 1");
+    await dialog.getByLabel("Query").fill("INSERT INTO stats SELECT 1");
     await dialog.getByLabel("Name", { exact: true }).fill("nightly_stats");
     await dialog.getByRole("button", { name: "Create" }).click();
     await expect(page).toHaveURL(to);
@@ -681,7 +681,7 @@ for (const [how, at] of [
       await route.fulfill({ status: 201, json: CREATED });
     });
     const dialog = page.getByRole("dialog", { name: "New job" });
-    await dialog.getByLabel("Query").fill("SELECT 1");
+    await dialog.getByLabel("Query").fill("INSERT INTO stats SELECT 1");
     await dialog.getByLabel("Name", { exact: true }).fill("nightly_stats");
     await dialog.getByRole("button", { name: "Create" }).click();
     if (how === "Escape") {
@@ -710,7 +710,7 @@ test("the window for a query asks before what is typed is lost; Stay keeps it", 
   const ask = page.getByRole("dialog", { name: "Leave without saving?" });
   // Nothing typed: it closes at once.
   await dialog.getByRole("button", { name: "A query" }).click();
-  await expect(dialog.getByLabel("Query")).toBeFocused();
+  await expect(dialog.getByLabel("Name", { exact: true })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(page).toHaveURL(/\/w\/acme\/jobs$/);
   await expect(dialog).toHaveCount(0);

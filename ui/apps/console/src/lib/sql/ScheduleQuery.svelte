@@ -6,11 +6,8 @@
 <script lang="ts">
   import "#lib/computes/computes.css";
   import "#lib/jobs/jobs.css";
-  import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
+  import { createMutation, useQueryClient } from "@tanstack/svelte-query";
   import { api, ApiError, body } from "#lib/api/client.ts";
-  import { nameParts, lookupQuery } from "#lib/catalog/objects.ts";
-  import { qualified } from "#lib/catalog/names.ts";
-  import { REST_MS, searchQuery } from "#lib/catalog/namesearch.ts";
   import * as m from "#lib/i18n/gen/sql-save.ts";
   import ComputeSelect from "#lib/jobs/ComputeSelect.svelte";
   import { check, definitionOf, emptyJobForm, emptyTrigger, serverProblems, type Problems } from "#lib/jobs/form.ts";
@@ -20,7 +17,9 @@
   import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import { zoneChoices, zoneName } from "#lib/zones.ts";
-  import { givesRows, ROWS, scheduledStatements, statementsIn, type Rows } from "./schedule-rows.ts";
+  import { NoSuchTable, RowsTo as Rows, tableIsThere } from "./rows-to.svelte.ts";
+  import RowsTo from "./RowsTo.svelte";
+  import { statementsIn } from "./schedule-rows.ts";
 
   let {
     ws,
@@ -52,41 +51,16 @@
   const values = $state(form);
   let tried = $state(false);
 
-  // A text that writes by itself, or gives no rows, is not asked about.
-  const asksRows = $derived(givesRows(statementsIn(sql).at(-1) ?? ""));
-  let rows = $state<Rows>("replace");
-  let table = $state("");
-  const needsTable = $derived(asksRows && rows !== "check");
-  const ROW_LABELS: Record<Rows, [() => string, () => string]> = {
-    replace: [m.rowsReplace, m.rowsReplaceHelp],
-    add: [m.rowsAdd, m.rowsAddHelp],
-    check: [m.rowsCheck, m.rowsCheckHelp],
-  };
-  /** Three parts, none empty: a job has no catalog or schema of its own to find a shorter name in. */
-  const wholeName = (name: string) => {
-    const parts = nameParts(name.trim());
-    return parts.length === 3 && parts.every((p) => p.trim() !== "");
-  };
-  class NoSuchTable extends Error {}
-
-  // The names offered under the field: asked for once the typing rests.
-  let typed = $state("");
-  $effect(() => {
-    const now = table.trim();
-    const rest = setTimeout(() => (typed = now), REST_MS);
-    return () => clearTimeout(rest);
-  });
-  const names = createQuery(() => ({ ...searchQuery(ws, typed), enabled: needsTable && typed !== "" }));
-  const offered = $derived((names.data?.items ?? []).filter((i) => i.kind === "table").map((i) => i.full_name));
+  const to = new Rows(() => sql);
 
   /** The form as it was when it was sent: the table is looked up first, and the fields may change meanwhile. */
   function sentNow() {
     const now = $state.snapshot(values);
-    const name = table.trim();
-    const task = { ...now.tasks[0]!, statements: scheduledStatements(sql, rows, qualified(...nameParts(name))) };
+    const { statements, table } = to.sent();
+    const task = { ...now.tasks[0]!, statements };
     return {
       ws,
-      table: needsTable ? name : undefined,
+      table,
       job: { name: now.name.trim(), definition: definitionOf({ ...now, tasks: [task] }) },
       expression: now.triggers[0]?.expression ?? "",
       onscheduled,
@@ -95,10 +69,7 @@
   type Sent = ReturnType<typeof sentNow>;
   const create = createMutation(() => ({
     mutationFn: async (sent: Sent) => {
-      if (sent.table !== undefined)
-        await client.fetchQuery({ ...lookupQuery(sent.ws, sent.table, "table"), retry: false }).catch((e: unknown) => {
-          throw e instanceof ApiError && e.status === 404 ? new NoSuchTable() : e;
-        });
+      await tableIsThere(client, sent.ws, sent.table);
       return body(await api.POST("/api/v1/w/{ws}/jobs", { params: { path: { ws: sent.ws } }, body: sent.job }));
     },
     onSuccess: (job: { id: string; name: string }, sent: Sent) => {
@@ -116,15 +87,6 @@
         : {},
   );
   const problems = $derived<Problems>({ ...(tried ? check(values) : {}), ...server });
-  const tableProblem = $derived(
-    !needsTable
-      ? undefined
-      : tried && !wholeName(table)
-        ? m.tableNeeded()
-        : create.error instanceof NoSuchTable && create.variables?.table === table.trim()
-          ? m.tableMissing()
-          : undefined,
-  );
   const SHOWN = new Set(["/name", "/definition/compute", `${AT}/expression`, `${AT}/time_zone`]);
   /** What no field here can show. */
   const refused = $derived.by(() => {
@@ -137,7 +99,7 @@
 
   function submit() {
     tried = true;
-    if (Object.keys(check(values)).length === 0 && (!needsTable || wholeName(table))) create.mutate(sentNow());
+    if (Object.keys(check(values)).length === 0 && to.complete) create.mutate(sentNow());
   }
 </script>
 
@@ -170,43 +132,7 @@
       />
     </div>
   {/if}
-  {#if asksRows}
-    <fieldset class="sch-rows">
-      <legend class="k-label">{m.rowsTitle()}</legend>
-      {#each ROWS as value (value)}
-        <label>
-          <input
-            type="radio"
-            name="{id}-rows"
-            {value}
-            bind:group={rows}
-            aria-describedby="{id}-{value}-h"
-            aria-labelledby="{id}-{value}"
-          />
-          <span id="{id}-{value}">{ROW_LABELS[value][0]()}</span>
-          <span class="help" id="{id}-{value}-h">{ROW_LABELS[value][1]()}</span>
-        </label>
-      {/each}
-    </fieldset>
-    {#if needsTable}
-      <Field label={m.table()} help={m.tableHelp()} hint={m.tableHint()} error={tableProblem}>
-        {#snippet control(at)}
-          <input
-            class="k-input"
-            {...at}
-            bind:value={table}
-            list="{id}-tables"
-            autocomplete="off"
-            autocapitalize="off"
-            spellcheck="false"
-          />
-        {/snippet}
-      </Field>
-      <datalist id="{id}-tables">
-        {#each offered as name (name)}<option value={name}></option>{/each}
-      </datalist>
-    {/if}
-  {/if}
+  <RowsTo {ws} {to} {tried} missing={create.error instanceof NoSuchTable ? create.variables?.table : undefined} />
   <ComputeSelect
     {ws}
     id="{id}-compute"
