@@ -242,6 +242,19 @@ test("delete asks for the name first", async ({ page }) => {
   expect(del?.request.headers()["if-match"]).toBe('"4"');
 });
 
+test("deleting a registered server says that the server goes on", async ({ page }) => {
+  await open(page, "/w/acme/computes/bi", {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/bi": {
+      json: { ...COMPUTES.items.find((c) => c.name === "bi"), backend: "registered", wake: null },
+    },
+  });
+  await page.getByRole("button", { name: "More actions: bi" }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
+  const dialog = page.getByRole("dialog", { name: "Delete bi?" });
+  await expect(dialog).toContainText("The server itself and the queries on it go on.");
+  await expect(dialog).not.toContainText("Open results are lost.");
+});
+
 test("a compute that is not shared is not found", async ({ page }) => {
   await open(page, "/w/acme/computes/secret");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Compute not found");

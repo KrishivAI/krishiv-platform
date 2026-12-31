@@ -49,6 +49,7 @@
   },
   "deleteTitle": "Delete {name}?",
   "deleteBody": "Running queries get a short time to finish and are then ended. Open results are lost.",
+  "deleteBodyRegistered": "Only its entry here goes away. The server itself and the queries on it go on.",
   "deleteNameFree": "Its name is free again at once. Type the name to confirm.",
   "deleteNameDefault": "The name default cannot be used again. Type the name to confirm.",
   "deleteConfirmLabel": "Name of the compute",

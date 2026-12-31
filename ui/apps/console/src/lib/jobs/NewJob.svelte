@@ -77,7 +77,7 @@
 
   // Back and Escape work while the job is saved. Its page then opens only for someone who still waits for it here.
   let left = false;
-  let idIn = savingTo();
+  let idIn = $state.raw(savingTo());
   $effect(() => void idIn(ws).catch(() => undefined)); // The save asks again.
   onDestroy(() => (left = true));
   const create = createMutation(() => ({
@@ -197,6 +197,7 @@
         <div class="jb-grid">
           <ComputeSelect
             {ws}
+            {idIn}
             id="{id}-c"
             value={values.compute}
             problem={problems["/definition/compute"]}

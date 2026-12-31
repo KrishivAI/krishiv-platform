@@ -2,32 +2,41 @@
 <!-- Copyright 2026 Krishiv AI -->
 <!-- Where a job runs: automatic, a compute this person can use, or one of a size made for each run. The saved value
      stays chosen when the lists do not have it or cannot be read. With one compute there is no list: a saved
-     job shows what it has. One that waits for a person to start it, or that is a registered server, leaves a choice, so there the
-     list stays. An empty value is a new job where nobody chose: it shows where that job will run. -->
+     job shows what it has. One that waits for a person to start it, that is a registered server or whose engine is too old for SQL
+     tasks leaves a choice, so there the list stays. An empty value is a new job where nobody chose: it shows where that job will run. -->
 <script lang="ts">
   import { createQuery } from "@tanstack/svelte-query";
-  import { newJobCompute, onlyCompute, sameCompute, takesJobs } from "#lib/computes/only.ts";
+  import { forJobs, newJobCompute, onlyCompute, sameCompute, takesJobs } from "#lib/computes/only.ts";
   import OnlyCompute from "#lib/computes/OnlyCompute.svelte";
-  import { usableComputesQuery } from "#lib/computes/queries.ts";
+  import { usableComputesQuery, type IdIn } from "#lib/computes/queries.ts";
   import { computeSizesQuery } from "#lib/computes/sizes.ts";
   import { computeChoices, computeText } from "#lib/jobs/compute-choice.ts";
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
 
   let {
     ws,
+    idIn,
     id,
     value,
     problem,
     onchange,
-  }: { ws: string; id: string; value: string; problem: string | undefined; onchange: (value: string) => void } =
-    $props();
+  }: {
+    ws: string;
+    /** Of a new job: the workspace it is saved in, whose computes are offered. */
+    idIn?: IdIn | undefined;
+    id: string;
+    value: string;
+    problem: string | undefined;
+    onchange: (value: string) => void;
+  } = $props();
 
-  const computes = createQuery(() => usableComputesQuery(ws));
+  const computes = createQuery(() => usableComputesQuery(ws, idIn));
   const sizes = createQuery(() => computeSizesQuery(ws));
-  const own = $derived(newJobCompute(computes.data?.items));
+  const usable = $derived(forJobs(computes.data?.items));
+  const own = $derived(newJobCompute(usable));
   const now = $derived(value || own);
-  const choices = $derived(computeChoices(computes.data?.items ?? [], sizes.data?.items ?? [], now));
-  const only = $derived(onlyCompute(computes.data?.items));
+  const choices = $derived(computeChoices(usable, sizes.data?.items ?? [], now));
+  const only = $derived(onlyCompute(usable));
   const settled = $derived(only !== undefined && takesJobs(only));
   const unread = $derived(computes.isError || sizes.isError);
 </script>

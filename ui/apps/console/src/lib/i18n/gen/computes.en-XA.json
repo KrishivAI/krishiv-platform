@@ -49,6 +49,7 @@
   },
   "deleteTitle": "[Délété {name}? ····]",
   "deleteBody": "[Rüññîñg qüérîéš gét á šhört tîmé tö fîñîšh áñd áré théñ éñdéd. Öpéñ réšültš áré löšt. ································]",
+  "deleteBodyRegistered": "[Öñlý îtš éñtrý héré göéš áwáý. Thé šérvér îtšélf áñd thé qüérîéš öñ ît gö öñ. ·····························]",
   "deleteNameFree": "[Îtš ñámé îš fréé ágáîñ át öñçé. Týpé thé ñámé tö çöñfîrm. ·····················]",
   "deleteNameDefault": "[Thé ñámé défáült çáññöt bé üšéd ágáîñ. Týpé thé ñámé tö çöñfîrm. ························]",
   "deleteConfirmLabel": "[Ñámé öf thé çömpüté ······]",

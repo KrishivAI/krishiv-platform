@@ -54,10 +54,19 @@ export const computesQuery = (ws: string) => ({
   queryFn: () => allComputes(ws, false),
 });
 
-/** What a person can choose: the computes they may `USE`, without those made for a run or a pipeline. */
-export const usableComputesQuery = (ws: string) => ({
-  queryKey: keys.usableComputes(ws),
-  queryFn: async () => ({ items: (await allComputes(ws, true)).items.filter(toChoose) }),
+/** The workspace a draft is saved in, by the name it had when the draft was begun (`savingTo`). */
+export interface IdIn {
+  (name: string): Promise<string>;
+  readonly draft: number;
+}
+
+/**
+ * What a person can choose: the computes they may `USE`, without those made for a run or a pipeline. With `idIn` those
+ * of the workspace the draft is saved in, also when another one has the name by now.
+ */
+export const usableComputesQuery = (ws: string, idIn?: IdIn) => ({
+  queryKey: idIn ? [...keys.usableComputes(ws), idIn.draft] : keys.usableComputes(ws),
+  queryFn: async () => ({ items: (await allComputes(idIn ? await idIn(ws) : ws, true)).items.filter(toChoose) }),
 });
 
 /**

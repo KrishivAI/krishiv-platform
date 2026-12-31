@@ -4,6 +4,7 @@
      where it runs). Problems sit at the server's JSON pointers (`form.ts`), so the form's checks and the server's land
      on the same field. Render it keyed by `part`. -->
 <script lang="ts">
+  import type { IdIn } from "#lib/computes/queries.ts";
   import {
     afterChoices,
     emptyTrigger,
@@ -30,6 +31,7 @@
   let {
     values = $bindable(),
     ws,
+    idIn,
     part,
     problems,
     disabled,
@@ -39,6 +41,8 @@
   }: {
     values: JobFormValues;
     ws: string;
+    /** Of a new job: the workspace it is saved in. */
+    idIn: IdIn | undefined;
     /** A step by its place, or the job's settings. */
     part: Part;
     problems: Problems;
@@ -333,6 +337,7 @@
 
       <ComputeSelect
         {ws}
+        {idIn}
         id="{id}-compute"
         value={values.compute}
         problem={problems["/definition/compute"]}

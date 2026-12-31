@@ -68,7 +68,7 @@ command yet. The API does: `POST /api/v1/w/{ws}/computes/{compute}:resize`.
 | Start | `RUN` | The compute starts |
 | Stop | `MANAGE` | Running queries get a short time to finish and are then ended. Open results are lost. It stays stopped until someone chooses **Start** |
 | Edit | `MANAGE` | The new settings are saved. A new engine version or new limits wait for the next restart |
-| Delete | `MANAGE` | You type the name to confirm. Running queries get a short time to finish and are then ended. Open results are lost. The name is free at once, except `default`, which cannot be used again |
+| Delete | `MANAGE` | You type the name to confirm. Running queries get a short time to finish and are then ended. Open results are lost. A registered server itself goes on with its queries: only its entry in Krishiv goes away. The name is free at once, except `default`, which cannot be used again |
 
 > **Draft.** A running compute does not see a catalog that was made after it started. Choose **Stop**, then **Start**, to
 > use the new catalog in SQL.

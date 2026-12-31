@@ -7,7 +7,7 @@ import { ApiError, workspaceIds } from "#lib/api/client.ts";
 import { isWorkspaceId } from "#lib/api/workspace-ids.ts";
 import { nameGone } from "#lib/i18n/gen/saving.ts";
 import { toChoose } from "./only.ts";
-import { allComputes, usableComputesQuery } from "./queries.ts";
+import { allComputes, usableComputesQuery, type IdIn } from "./queries.ts";
 
 /**
  * The id of the workspace a save goes to. A name that no workspace has now fails the save: as a name it would be looked
@@ -22,13 +22,15 @@ export async function savingIn(name: string): Promise<string> {
   return ws;
 }
 
+let drafts = 0;
+
 /**
  * One for each draft: the id of the workspace it is saved in, looked up once and then kept. A form asks as it opens, so
  * that every try to save goes to the workspace the draft was written in, whichever one has the name by then.
  */
-export function savingTo(): (name: string) => Promise<string> {
+export function savingTo(): IdIn {
   const ids = new Map<string, string>();
-  return async (name) => {
+  const idIn = async (name: string) => {
     const held = ids.get(name);
     if (held !== undefined) return held;
     const found = await savingIn(name);
@@ -37,6 +39,7 @@ export function savingTo(): (name: string) => Promise<string> {
     ids.set(name, id);
     return id;
   };
+  return Object.assign(idIn, { draft: ++drafts });
 }
 
 /**
@@ -45,7 +48,7 @@ export function savingTo(): (name: string) => Promise<string> {
  */
 export async function usableComputesNow(client: QueryClient, name: string, ws: string) {
   const items = (await allComputes(ws, true)).items.filter(toChoose);
-  // What the page shows is older than this, also the answer of a read still on its way: dropped, and read again.
+  // What the page and its forms show is older than this, also the answer of a read still on its way: dropped, and read again.
   const { queryKey } = usableComputesQuery(name);
   await client.cancelQueries({ queryKey });
   void client.invalidateQueries({ queryKey });

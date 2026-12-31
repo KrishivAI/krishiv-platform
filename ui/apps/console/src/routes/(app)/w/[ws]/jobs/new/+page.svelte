@@ -44,8 +44,9 @@
   /** The form before the person typed in it: with what the file filled in. */
   let start = $state(first);
   followOwnZone(() => [...start.triggers, ...values.triggers]);
+  const idIn = savingTo();
   // Choosing what the job would run on anyway is no change.
-  const computes = createQuery(() => usableComputesQuery(ws));
+  const computes = createQuery(() => usableComputesQuery(ws, idIn));
   const own = $derived(newJobCompute(computes.data?.items));
   const withCompute = (v: JobFormValues) => JSON.stringify({ ...v, compute: v.compute || own });
   const changed = $derived(withCompute(values) !== withCompute(start));
@@ -59,7 +60,6 @@
 
   let saved = $state(false);
   let left = false;
-  const idIn = savingTo();
   $effect(() => void idIn(ws).catch(() => undefined)); // The save asks again.
   onDestroy(() => (left = true));
   const create = createMutation(() => ({
@@ -107,6 +107,7 @@
 <JobForm
   bind:values
   {ws}
+  {idIn}
   title={em.newTitle()}
   help={em.formRunAs()}
   back={beside.current ? undefined : { href: list, label: em.crumb() }}

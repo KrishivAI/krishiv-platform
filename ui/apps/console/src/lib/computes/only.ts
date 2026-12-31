@@ -3,13 +3,24 @@
 // With exactly one compute that a person may use there is nothing to choose: the forms use it and show no list.
 import type { Compute } from "./model.ts";
 
-type Usable = Pick<Compute, "name" | "kind" | "backend" | "privileges" | "start_refusal">;
+type Usable = Pick<
+  Compute,
+  "name" | "kind" | "backend" | "privileges" | "start_refusal" | "engine_version" | "engine_setting"
+>;
+
+/** The name the server gives a compute of kind `job` that it makes for one run: the run's id. A person's has another. */
+const OF_A_RUN = /^job-[0-9a-f]{32}$/;
 
 /** A compute to choose: not one that the server made for a run or a pipeline. */
-export const toChoose = (c: Pick<Compute, "kind">): boolean => c.kind !== "job" && c.kind !== "pipeline";
+export const toChoose = (c: Pick<Compute, "kind" | "name">): boolean =>
+  c.kind !== "pipeline" && !(c.kind === "job" && OF_A_RUN.test(c.name));
+
+/** What a job may name: the server finds no compute of kind `job` for it, also not one that a person made. */
+export const forJobs = <C extends Pick<Compute, "kind">>(usable: readonly C[] | undefined): C[] =>
+  usable?.filter((c) => c.kind !== "job") ?? [];
 
 /** The one compute, or undefined with none or several to choose. */
-export function onlyCompute<C extends Pick<Usable, "kind">>(usable: readonly C[] | undefined): C | undefined {
+export function onlyCompute<C extends Pick<Usable, "kind" | "name">>(usable: readonly C[] | undefined): C | undefined {
   const own = usable?.filter(toChoose) ?? [];
   return own.length === 1 ? own[0] : undefined;
 }
@@ -24,15 +35,21 @@ export const waitsForStart = (c: Pick<Compute, "start_refusal">): boolean =>
  */
 export const runsSql = (c: Pick<Compute, "backend">): boolean => c.backend !== "registered";
 
-/** Whether a job may be put on it without asking: not on one that waits for a person. */
-export const takesJobs = (c: Pick<Compute, "backend" | "start_refusal">): boolean => runsSql(c) && !waitsForStart(c);
+/** Whether its engine is before 0.4.0, on which every SQL task fails: the running one, else the one it starts with. */
+const tooOld = (c: Pick<Compute, "engine_version" | "engine_setting">): boolean =>
+  /^0\.[0-3](\.|$)/.test(c.engine_version ?? c.engine_setting);
+
+/** Whether a job may be put on it without asking: not on one that waits for a person, or whose engine is too old. */
+export const takesJobs = (
+  c: Pick<Compute, "backend" | "start_refusal" | "engine_version" | "engine_setting">,
+): boolean => runsSql(c) && !waitsForStart(c) && !tooOld(c);
 
 /**
  * Where a new job runs until the person chooses: on the only compute, else `auto`. The server's `auto` makes a compute
  * for each run and never takes a shared one. A run needs `RUN` on the compute it names, and one that takes jobs.
  */
 export function newJobCompute(usable: readonly Usable[] | undefined): string {
-  const only = onlyCompute(usable);
+  const only = onlyCompute(forJobs(usable));
   return only?.privileges.includes("RUN") && takesJobs(only) ? `shared:${only.name}` : "auto";
 }
 

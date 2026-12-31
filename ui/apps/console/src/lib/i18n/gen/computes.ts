@@ -53,6 +53,7 @@ export const stopBody = (): string => msg("computes", "stopBody", "Running queri
 export const stopRunning = (values: { count: number }): string => plural("computes", "stopRunning", {"one":"{count} query is running now.","other":"{count} queries are running now."} as { other: string }, values);
 export const deleteTitle = (values: { name: string | number }): string => msg("computes", "deleteTitle", "Delete {name}?", values);
 export const deleteBody = (): string => msg("computes", "deleteBody", "Running queries get a short time to finish and are then ended. Open results are lost.");
+export const deleteBodyRegistered = (): string => msg("computes", "deleteBodyRegistered", "Only its entry here goes away. The server itself and the queries on it go on.");
 export const deleteNameFree = (): string => msg("computes", "deleteNameFree", "Its name is free again at once. Type the name to confirm.");
 export const deleteNameDefault = (): string => msg("computes", "deleteNameDefault", "The name default cannot be used again. Type the name to confirm.");
 export const deleteConfirmLabel = (): string => msg("computes", "deleteConfirmLabel", "Name of the compute");

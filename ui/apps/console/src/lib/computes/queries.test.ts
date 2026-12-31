@@ -85,3 +85,16 @@ it("the address after a save is not taken from the names held before it", async 
   expect(await addressOf("acme", X)).toBe(X);
   expect(await addressOf("acme", Y)).toBe("acme");
 });
+
+it("a draft is offered the computes of its own workspace, also when another one has the name by now", async () => {
+  const idOf = vi.spyOn(workspaceIds, "idOf").mockResolvedValue(X);
+  const get = vi.spyOn(api, "GET").mockResolvedValue({ data: { items: [] }, response: new Response() } as never);
+  const client = new QueryClient();
+  const idIn = savingTo();
+  await client.fetchQuery(usableComputesQuery("acme", idIn));
+  idOf.mockResolvedValue(Y);
+  await client.fetchQuery(usableComputesQuery("acme", idIn));
+  await client.fetchQuery(usableComputesQuery("acme", savingTo()));
+  const calls = get.mock.calls as unknown as [string, { params: { path: { ws: string } } }][];
+  expect(calls.map(([, o]) => o.params.path.ws)).toEqual([X, X, Y]);
+});

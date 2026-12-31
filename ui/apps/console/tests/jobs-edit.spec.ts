@@ -724,7 +724,11 @@ const ONE_COMPUTE: Overrides = {
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes": {
     json: {
       items: COMPUTES.items.flatMap((c) =>
-        c.name === "etl-m" ? [c] : c.name === "bi" ? [{ ...c, name: "run-7", kind: "job" }] : [],
+        c.name === "etl-m"
+          ? [c]
+          : c.name === "bi"
+            ? [{ ...c, name: `job-${"0193a5b0c1d27e4f".repeat(2)}`, kind: "job" }]
+            : [],
       ),
     },
   },
@@ -849,6 +853,49 @@ test("a new job is not sent when the computes cannot be read at the save", async
   await dialog.getByRole("button", { name: "Create", exact: true }).click();
   await expect(dialog.getByRole("alert")).toBeVisible();
   expect(stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith("/jobs"))).toEqual([]);
+});
+
+test("a new job is offered the computes of its own workspace when the name goes to another one", async ({ page }) => {
+  const [acme, beta] = WORKSPACES.items;
+  const theirs = `/api/v1/w/${beta?.id}/computes`;
+  const overrides: Overrides = {
+    ...POST_JOB,
+    [`GET ${theirs}`]: { json: { items: only("etl-m").json.items.map((c) => ({ ...c, name: "theirs" })) } },
+  };
+  const stubs = await open(page, "/w/acme/jobs/new", overrides);
+  const runsOn = page.getByLabel("Runs on");
+  await expect(runsOn.getByRole("option", { name: "etl-m" })).toBeAttached();
+  // A read answered 404 makes the page look the names up anew: acme is the other workspace now.
+  overrides["GET /api/v1/org/workspaces"] = {
+    json: {
+      items: [
+        { ...acme, name: "acme-old" },
+        { ...beta, name: "acme" },
+      ],
+    },
+  };
+  overrides["GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs"] = { status: 404, json: ERROR("KRISHIV_NOT_FOUND") };
+  const names = () => stubs.sent.filter((s) => s.path === "/api/v1/org/workspaces").length;
+  const reads = () => stubs.sent.filter((s) => s.path === COMPUTES_PATH).length;
+  const [before, read] = [names(), reads()];
+  for (const later of [60_000, 120_000]) {
+    await page.clock.setFixedTime(new Date(Date.parse(NOW) + later));
+    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+    await expect.poll(names).toBeGreaterThan(before);
+  }
+  await expect.poll(reads).toBeGreaterThan(read);
+  await expect(runsOn.getByRole("option", { name: "etl-m" })).toBeAttached();
+  await expect(runsOn.getByRole("option", { name: "theirs" })).toHaveCount(0);
+});
+
+test("with one compute on an engine before 0.4.0 a new job stays automatic, and the list is there", async ({
+  page,
+}) => {
+  const old = { json: { items: only("etl-m").json.items.map((c) => ({ ...c, engine_version: "0.3.2" })) } };
+  await open(page, "/w/acme/jobs?new=query", { [`GET ${COMPUTES_PATH}`]: old });
+  const runsOn = page.getByRole("dialog", { name: "New job" }).getByRole("combobox", { name: "Runs on" });
+  await expect(runsOn).toHaveValue("auto");
+  await expect(runsOn.getByRole("option", { name: "etl-m" })).toBeAttached();
 });
 
 test("the button that moves a job to a compute with the longest name fits", async ({ page }) => {
