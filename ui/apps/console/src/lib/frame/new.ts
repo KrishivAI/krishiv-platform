@@ -50,7 +50,6 @@ export const NEW_MENU: readonly NewEntry[] = [
   { create: "job", path: "/jobs/new", takes: "from" },
   { create: "pipeline", path: "/pipelines?new=pipeline", takes: "from" },
   { create: "alert", path: "/alerts/new", takes: "from" },
-  { create: "compute", path: "/computes/new" },
 ];
 
 /** The "+ New" kinds whose page reads its `takes` parameter. Add a kind here with the page that reads it. */
@@ -81,7 +80,6 @@ const NEW: Record<string, () => string> = {
   job: m.newJob,
   pipeline: n.newPipeline,
   alert: m.newAlert,
-  compute: m.newCompute,
   table: n.newTable,
   ingest: n.newIngest,
   catalog: n.newCatalog,
