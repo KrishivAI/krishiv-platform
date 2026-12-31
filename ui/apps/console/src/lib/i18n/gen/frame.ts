@@ -21,7 +21,6 @@ export const areaMe = (): string => msg("frame", "areaMe", "Your account");
 export const commandsPlaceholder = (): string => msg("frame", "commandsPlaceholder", "Find or do anything");
 export const newQuery = (): string => msg("frame", "newQuery", "Query");
 export const newJob = (): string => msg("frame", "newJob", "Job");
-export const newCompute = (): string => msg("frame", "newCompute", "Compute");
 export const newDashboard = (): string => msg("frame", "newDashboard", "Dashboard");
 export const newAlert = (): string => msg("frame", "newAlert", "Alert");
 export const groupOperate = (): string => msg("frame", "groupOperate", "Running");

@@ -68,7 +68,7 @@ test("Activity opens its first page, and the entry stays marked on each of its t
   }
 });
 
-test("the palette has a command for each thing the person may make", async ({ page }) => {
+test("the palette has a command for each thing the person may make, but a compute", async ({ page }) => {
   await open(page);
   await page.keyboard.press("Control+k");
   const palette = page.getByRole("dialog", { name: "Search and commands" });
@@ -78,7 +78,6 @@ test("the palette has a command for each thing the person may make", async ({ pa
     "New dashboard",
     "New connection",
     "New alert",
-    "New compute",
   ]);
 });
 
