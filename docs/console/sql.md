@@ -24,6 +24,8 @@ The SQL itself is the engine's, which follows Spark SQL: see the
 - Each open file has a tab. `Alt Shift T` opens the tab you closed last.
 - If someone else saved the file after you opened it, your text is not saved over theirs. Open their version, or save
   yours as a copy.
+- A query that a project manages changes only with that project. Your changes to it are not saved: save them as a copy,
+  or drop them.
 - The left section lists the tables you may use and, below them, the queries and notebooks. Choosing a table's name puts
   it in the statement at the cursor. The buttons in the top bar show and hide the section, and its border can be
   dragged. If a part of the catalog cannot be read, the section says so, with **Retry** and, when there is one, a

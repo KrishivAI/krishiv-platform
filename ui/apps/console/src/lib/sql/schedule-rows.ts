@@ -28,8 +28,9 @@ function commentEnd(sql: string, at: number): number {
   return i;
 }
 
-/** The text with everything that is not code blanked out: each place stays where it is. */
-export function codeOf(sql: string): string {
+/** The text with everything that is not code blanked out: each place stays where it is. `hintEnd` stands where a hint
+ * ends. */
+export function codeOf(sql: string, hintEnd = " "): string {
   let code = "";
   let next: RegExpExecArray | null;
   NOT_CODE.lastIndex = 0;
@@ -37,7 +38,7 @@ export function codeOf(sql: string): string {
     const block = next[0] === "/*";
     const end = block ? commentEnd(sql, next.index) : NOT_CODE.lastIndex;
     code += sql.slice(code.length, next.index);
-    code += (/^(--|\/\*|\*\/)/.test(next[0]) ? " " : "x").padEnd(end - next.index);
+    code += (next[0] === "*/" ? hintEnd : /^(--|\/\*)/.test(next[0]) ? " " : "x").padEnd(end - next.index);
     NOT_CODE.lastIndex = end;
   }
   return code + sql.slice(code.length);

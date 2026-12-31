@@ -1357,3 +1357,69 @@ test("a schedule answered after the new query was left and opened again is shown
   await expect(state(page).getByRole("link", { name: "Monday to Friday, 06:30" })).toBeVisible();
   await expect(schedule).toHaveCount(0);
 });
+
+test("a schedule answered after its new query was left, opened again and saved belongs to the saved one", async ({
+  page,
+}) => {
+  await stubApi(page, { ...SCHEDULING });
+  await statements(page, {});
+  const writes = await savedQueries(page, {});
+  const { count, answer } = await hold(page, "POST", `${WS}/jobs`);
+  await page.goto("/w/acme/sql");
+  await expect(heading(page)).toHaveText("New query");
+  await typeSql(page, SQL);
+  await askSchedule(page, count);
+  await followLink(page, "/w/acme/alerts");
+  await followLink(page, "/w/acme/sql");
+  await expect(heading(page)).toHaveText("New query");
+  await sendSave(page, writes);
+  await expect(heading(page)).toHaveText(TITLE);
+  answer();
+  await expect(state(page).getByRole("link", { name: "Monday to Friday, 06:30" })).toBeVisible();
+  await expect(actions(page).getByRole("button", { name: "Schedule" })).toHaveCount(0);
+});
+
+test("a query does not run for the person who signed in in another tab", async ({ page }) => {
+  const answers: NonNullable<Parameters<typeof stubApi>[1]> = {};
+  const stubs = await stubApi(page, answers);
+  await statements(page, {});
+  await savedQueries(page, { [NAME]: withValues() });
+  const { count, answer } = await hold(page, "POST", `${WS}/statements`);
+  answer();
+  await page.goto(`/w/acme/sql/query:${NAME}`);
+  await page.getByRole("textbox", { name: "least" }).fill("5");
+  await stubs.settled();
+  answers["GET /api/v1/me"] = { json: { ...ME, id: "usr_ben" } };
+  await page.getByRole("button", { name: /^Run/ }).click();
+  await expect(page.getByRole("textbox", { name: "least" })).not.toHaveValue("5");
+  await settle(page);
+  expect(count.asked).toBe(0);
+});
+
+for (const width of [390, 1440])
+  test(`changes to a query that a project manages can be kept as a copy, at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await stubApi(page);
+    await statements(page, {});
+    const writes = await savedQueries(page, { [NAME]: saved(NAME, TITLE, SQL) });
+    await page.route(
+      (url) => url.pathname.startsWith(`${WS}/saved-queries/`),
+      (route) =>
+        route.request().method() === "PATCH"
+          ? route.fulfill({
+              status: 409,
+              json: { error: { code: "conflict", class: "KRISHIV_OBJECT_MANAGED_BY_PROJECT", message: "managed" } },
+            })
+          : route.fallback(),
+    );
+    await page.goto(`/w/acme/sql/query:${NAME}`);
+    await expect(heading(page)).toHaveText(TITLE);
+    await typeSql(page, "SELECT 9");
+    const problem = page.getByRole("alert", { name: "A project manages this query" });
+    await expect(problem).toBeVisible();
+    await expect(page.getByRole("button", { name: "Save again" })).toHaveCount(0);
+    await problem.getByRole("button", { name: "Save mine as a copy" }).click();
+    await expect(heading(page)).toHaveText(`${TITLE} (copy)`);
+    await expect(problem).toHaveCount(0);
+    expect(writes.map((w) => [w.method, (w.body.document as { sql: string }).sql])).toEqual([["POST", "SELECT 9"]]);
+  });

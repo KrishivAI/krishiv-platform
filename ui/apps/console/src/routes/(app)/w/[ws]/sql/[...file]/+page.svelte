@@ -30,6 +30,26 @@
   // The ids of the saved queries read or made here, by workspace and path: a name may be another query's later. Of every
   // page, so an answer that comes after its page is gone knows that too.
   const ids: Record<string, string> = {};
+
+  // "Save" and "Schedule": the window that shows, with the query and its text as they were when it opened. Its answer
+  // may come after the window was cancelled, or while another query or workspace shows.
+  type Asked = {
+    what: "save" | "schedule";
+    ws: string;
+    sql: string;
+    from: string;
+    /** The id of the saved query it is of: another one may get its name before the answer. */
+    query?: string;
+    autosave: Autosave | undefined;
+    /** Which new query it is of, when it is of one. */
+    turn: number;
+    /** What a saved query declares with the text, and what a job binds. */
+    like?: { parameters: ReturnType<QueryValues["declared"]> };
+    parameters?: { name: string; value: string }[];
+  };
+  // The ones without an answer, also when their window was cancelled or their page was left: a query that gets another
+  // path meanwhile goes on under that one.
+  let asks: Asked[] = [];
   // Typing of the person before is not written for the one who signed in after them.
   onOtherPerson(() => {
     for (const w in draftSaves) {
@@ -37,6 +57,7 @@
       delete draftSaves[w];
     }
     for (const path in ids) delete ids[path];
+    asks = [];
   });
 </script>
 
@@ -90,6 +111,7 @@
   } from "#lib/sql/model.ts";
   import {
     drafts,
+    draftAsked,
     draftTurn,
     changeJobsMade,
     draftValues,
@@ -104,10 +126,18 @@
   } from "#lib/sql/drafts.ts";
   import { readFile, writeFile } from "#lib/sql/files.ts";
   import { cancelStatement, resultQuery, runStatement, statementQuery } from "#lib/sql/queries.ts";
-  import { Autosave, encodePath, pathProblem, tabName, type SaveIo, type SaveState } from "#lib/sql/saved.ts";
+  import {
+    Autosave,
+    encodePath,
+    isManaged,
+    pathProblem,
+    tabName,
+    type SaveIo,
+    type SaveState,
+  } from "#lib/sql/saved.ts";
   import FileTabs from "#lib/sql/FileTabs.svelte";
   import { closeTab, DRAFT, openTab, parseTabs, pushClosed, renameTab, reopen, storeTabs } from "#lib/sql/tabs.ts";
-  import { onOtherPerson, personIs, sameSession } from "#lib/person.ts";
+  import { onOtherPerson, personIs, samePerson, sameSession } from "#lib/person.ts";
   import { capabilitiesQuery, meQuery, workspaceIdQuery } from "#lib/session.ts";
   import { rememberSqlTabs, sqlTabs } from "#lib/prefs.ts";
   import type { Bound, QueryValues } from "#lib/sql/query-values.svelte.ts";
@@ -197,6 +227,8 @@
   // The tab's file: `file` is the route's path in My files, "" for a new query.
   const file = $derived(page.params.file ?? "");
   let saveState = $state<SaveState>("idle");
+  // The last save was refused because a project manages the query.
+  let managed = $state(false);
   let opening = $state(false);
   let missing = $state(false);
   let openError = $state<unknown>();
@@ -227,7 +259,9 @@
   const unknown = $derived(me.isError && !me.data);
   // Another person signed in elsewhere while the page is open: nothing typed is written for them (`+layout.svelte`
   // then starts the page afresh).
-  onDestroy(onOtherPerson(() => save?.dispose()));
+  onDestroy(onOtherPerson(() => save?.drop()));
+  // Nor does anything run in their name.
+  const same = samePerson();
   // The editor holds no file text Run may send: opening, missing or failed to open.
   const fileBlocked = $derived(waits || unknown || opening || missing || openError !== undefined);
 
@@ -245,26 +279,7 @@
     path === DRAFT ? m.newQuery() : (titles[path] ?? savedQueryName(path) ?? tabName(path));
   const isSaved = $derived(savedQueryName(file) !== undefined);
 
-  // "Save" and "Schedule": the window that shows, with the query and its text as they were when it opened. Its answer
-  // may come after the window was cancelled, or while another query or workspace shows.
-  type Asked = {
-    what: "save" | "schedule";
-    ws: string;
-    sql: string;
-    from: string;
-    /** The id of the saved query it is of: another one may get its name before the answer. */
-    query?: string;
-    autosave: Autosave | undefined;
-    /** Which new query it is of, when it is of one. */
-    turn: number;
-    /** What a saved query declares with the text, and what a job binds. */
-    like?: { parameters: ReturnType<QueryValues["declared"]> };
-    parameters?: { name: string; value: string }[];
-  };
   let asking = $state.raw<Asked>();
-  // The ones without an answer, also when their window was cancelled: a query that gets another path meanwhile goes on
-  // under that one.
-  let asks: Asked[] = [];
   function ask(what: Asked["what"]): void {
     const sql = editor?.read().doc ?? "";
     if (what === "schedule" && lacksValue(sql)) return;
@@ -316,7 +331,7 @@
         other.query = query.id;
       }
     if (from === DRAFT) {
-      a?.dispose();
+      a?.drop();
       endDraft(w);
       if (a && draftSaves[w] === a) delete draftSaves[w];
     }
@@ -368,12 +383,13 @@
     if (id === undefined) return;
     untrack(() => {
       person = id;
+      const asked = f === DRAFT && draftAsked.delete(w);
       if (w !== tabsWs) {
         tabsWs = w;
         closed = [];
         const r = parseTabs(sqlTabs(person, w));
         tabs = r.tabs;
-        if (f === DRAFT && given === undefined && r.active !== undefined && r.active !== DRAFT) {
+        if (f === DRAFT && given === undefined && !asked && r.active !== undefined && r.active !== DRAFT) {
           void goto(resolve("/(app)/w/[ws]/sql/[...file]", { ws: w, file: encodePath(r.active) }), {
             replace: true,
           });
@@ -411,9 +427,10 @@
           target.io ? target.io.write(path, text, token) : writeFile(w, path, text, token),
       },
       starter: starterOf(w, starter()),
-      onState: (st) => {
+      onState: (st, error) => {
         if (save !== a) return;
         saveState = st;
+        managed = isManaged(error);
         if (st === "saved") stuck = undefined;
       },
       onPath: (path) => {
@@ -421,7 +438,8 @@
         // Only the new query's own save ends it: a file saved as a copy leaves the text of the new query alone.
         if (at === DRAFT) {
           if (draftSaves[w] === a) delete draftSaves[w];
-          for (const asked of asks) if (asked.autosave === a && asked.turn === draftTurn(w)) asked.from = path;
+          for (const asked of asks)
+            if (asked.ws === w && asked.from === DRAFT && asked.turn === draftTurn(w)) asked.from = path;
           // The job made of it follows. A copy takes none along: the job runs the text of the query it was made from.
           changeJobs(w, (held) => moveJob(held, DRAFT, path));
         } else if (savedQueryName(path) !== undefined) {
@@ -627,7 +645,9 @@
   // when it opened, so it takes the new text now, or its next edit would write the older text over it.
   $effect(() =>
     onDraftAdded((w) => {
-      if (!editor || w !== ws || file !== "" || save?.path || opening) return;
+      if (w !== ws || file !== DRAFT) return;
+      draftAsked.delete(w);
+      if (!editor || save?.path || opening) return;
       const text = drafts[w] ?? starter();
       if (editor.read().doc !== text) editor.replace(text);
       save?.change(text);
@@ -689,7 +709,7 @@
     const s = stuck;
     if (!s) return;
     left = save;
-    save?.dispose();
+    save?.drop();
     pass(s.move);
   }
 
@@ -1014,6 +1034,8 @@
     cancelling = false;
     cancelQueued = undefined;
     try {
+      await same();
+      if (token !== runToken) return;
       const st = await runStatement(ws, p.text, p.compute, undefined, p.tag, p.parameters);
       if (token !== runToken) return;
       client.setQueryData(keys.statement(ws, st.id), st);
@@ -1290,6 +1312,7 @@
               name={tabName(file)}
               {stuck}
               conflict={saveState === "conflict"}
+              {managed}
               onleave={leave}
               ontheirs={() => void open(ws, file, true).then(() => editor?.focus())}
               oncopy={() => void save?.saveCopy()}

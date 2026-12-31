@@ -5,7 +5,7 @@
 import { api, body } from "#lib/api/client.ts";
 import * as m from "#lib/i18n/gen/queries.ts";
 import { sameSession } from "#lib/person.ts";
-import { addToDraft } from "#lib/sql/drafts.ts";
+import { addToDraft, draftAsked } from "#lib/sql/drafts.ts";
 import { writeFile } from "#lib/sql/files.ts";
 import { createFree, FilesNotServed, untitledName } from "#lib/sql/saved.ts";
 import { DRAFT } from "#lib/sql/tabs.ts";
@@ -49,6 +49,7 @@ export async function openText(ws: string, text: string, mine = sameSession()): 
   } catch (e) {
     if (!(e instanceof FilesNotServed)) throw e;
     await mine(e);
+    draftAsked.add(ws);
     addToDraft(ws, text);
     return DRAFT;
   }
