@@ -8,7 +8,20 @@
   import type { Choices } from "./choices.ts";
   import type { Dashboard, Variable } from "./document.ts";
 
-  let { d, choices, choose }: { d: Dashboard; choices: Choices; choose: (c: Choices) => void } = $props();
+  let {
+    d,
+    choices,
+    choose,
+    id,
+    hidden,
+  }: {
+    d: Dashboard;
+    choices: Choices;
+    choose: (c: Choices) => void;
+    /** What the page's "Filters" button opens on a phone. */
+    id: string;
+    hidden: boolean;
+  } = $props();
 
   const valueOf = (v: Variable) => choices.variables[v.name] ?? v.default ?? "";
   function set(v: Variable, value: string) {
@@ -21,7 +34,7 @@
 </script>
 
 {#if d.variables.length > 0}
-  <div class="db-filters" role="group" aria-label={m.choicesLabel()}>
+  <div class="db-filters" {id} {hidden} role="group" aria-label={m.choicesLabel()}>
     {#each d.variables as v (v.name)}
       <label class="db-chip">
         <span>{v.label}</span>

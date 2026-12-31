@@ -325,7 +325,7 @@
       {:else if part.key === "continue"}
         <section class="part" aria-labelledby="home-continue" {@attach wide(partWidth(i))}>
           <h2 id="home-continue">{m.homeContinue()}</h2>
-          <ul class="k-list short" aria-labelledby="home-continue">
+          <ul class="k-list" aria-labelledby="home-continue">
             {#each recent as row (row.id)}
               <ListRow
                 icon={row.icon}
@@ -352,7 +352,7 @@
       {:else if part.key === "running"}
         <section class="part" aria-labelledby="home-running" {@attach wide(partWidth(i))}>
           <h2 id="home-running">{m.homeRunning()}</h2>
-          <ul class="k-list short" aria-labelledby="home-running">
+          <ul class="k-list" aria-labelledby="home-running">
             {#each now as row (row.id)}
               <ListRow
                 icon={row.icon}
@@ -408,12 +408,6 @@
   /* The words of these buttons end on the list's edge. */
   .needs :global(.end) {
     margin-right: -12px;
-  }
-  /* A query's text takes one line. */
-  .short :global(.name) {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
   .grid :global(.db-panel-head h2 a) {
     color: inherit;

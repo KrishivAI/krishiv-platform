@@ -9,7 +9,6 @@
   import { ApiError } from "#lib/api/client.ts";
   import * as m from "#lib/i18n/gen/dashboards-panel.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
-  import { startedText } from "#lib/queries/live.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -19,7 +18,7 @@
   import { placed } from "./placed.ts";
   import { panelRowsQuery, panelStatementQuery } from "./queries.ts";
   import { chartData, isTime, MAX_BARS, MOST, numberData } from "./rows.ts";
-  import { notAllowed } from "./text.ts";
+  import { clockText, notAllowed } from "./text.ts";
 
   let {
     ws,
@@ -232,7 +231,7 @@
   </div>
   {#if id && hasRows(panel) && !flow}
     <footer class="db-foot">
-      {#if at}<span>{m.asOf({ time: startedText(at, now, locale()) })}</span>{/if}
+      {#if at}<span>{m.asOf({ time: clockText(Date.parse(at), now, locale()) })}</span>{/if}
       <a href={resolve("/(app)/w/[ws]/queries/[id]", { ws, id })} aria-label={m.openQueryOf({ title })}>
         {m.openQuery()}
       </a>

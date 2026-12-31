@@ -71,6 +71,9 @@
   gap: 8px 12px;
   margin-bottom: var(--space-4);
 }
+.db-filters[hidden] {
+  display: none;
+}
 .db-chip {
   display: inline-flex;
   align-items: center;
@@ -438,7 +441,8 @@
 }
 .db-flow .db-plot--bars {
   height: auto;
-  max-height: 440px;
+  /* Ten rows and a half, so a chart with more rows is seen to go on. */
+  max-height: 462px;
   border-top: 1px solid var(--border);
   border-radius: 0;
 }
@@ -489,8 +493,28 @@
   color: var(--muted);
   font-size: 13px;
 }
+/* The dots end on the page's edge, not their button. */
+.db-menu,
+.db-flow .db-panel-head > .k-dd {
+  margin-right: -12px;
+}
 .db-period .k-select {
   width: auto;
+}
+@media (max-width: 767px) {
+  .db-page > .k-page-head .actions {
+    flex-wrap: nowrap;
+  }
+  .db-page .db-period {
+    min-width: 0;
+  }
+  .db-page .db-period .k-select {
+    max-width: 100%;
+    text-overflow: ellipsis;
+  }
+  .db-page .db-menu {
+    margin-left: auto;
+  }
 }
 /* ---------- The page while it is arranged ---------- */
 .db-arrange {
@@ -688,7 +712,7 @@
   display: flex;
   align-items: center;
   gap: 16px;
-  margin-bottom: 8px;
+  margin-bottom: 16px;
 }
 .db-find > .k-input-icon {
   flex: 1;

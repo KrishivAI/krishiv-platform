@@ -207,7 +207,7 @@ export function historyPage(change: object = {}): Overrides {
   };
 }
 
-const LATE = "sqry_01jf01ate00000000000000000";
+export const LATE = "sqry_01jf01ate00000000000000000";
 const QUERIES = [
   summary(LATE, "Late orders by customer", MEERA, AT),
   summary("sqry_01jf0sh0ps0000000000000000", "Shops", MEERA, AT),

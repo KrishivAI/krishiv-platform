@@ -507,9 +507,7 @@ pageTest("Hide holds on Home even when the re-read after it fails", async ({ pag
   // Opened directly, so Home's one redirect is still unused.
   await page.goto("/w/acme/onboarding");
   await hide(page);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Good (morning|afternoon|evening), Asha$/, {
-    timeout: 20_000,
-  });
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home", { timeout: 20_000 });
   await expect(page).toHaveURL(/\/w\/acme$/);
 });
 

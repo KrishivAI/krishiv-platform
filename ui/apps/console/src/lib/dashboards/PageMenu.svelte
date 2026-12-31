@@ -9,11 +9,14 @@
 
   let {
     title,
+    change,
     refresh,
     history,
     uncopied,
   }: {
     title: string;
+    /** The address that changes it, where the page has no room for a button of its own. */
+    change?: string;
     /** Left out where nothing is read; null while a read is on its way. */
     refresh?: (() => void) | null;
     history: () => void;
@@ -35,9 +38,13 @@
   }
 </script>
 
-<span bind:this={root}>
+<span class="db-menu" bind:this={root}>
   <MoreMenu name={title}>
     {#snippet items(close)}
+      {#if change}
+        <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- the page's own address, from the page -->
+        <a role="menuitem" href={change} onclick={close}><Icon name="sliders" small />{m.change()}</a>
+      {/if}
       {#if refresh !== undefined}
         <button
           role="menuitem"

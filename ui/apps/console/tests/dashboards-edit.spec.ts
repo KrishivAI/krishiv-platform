@@ -43,7 +43,7 @@ const held = (version: number, document: object) => ({
 const handle = (page: Page, title: string) => page.getByRole("button", { name: `Move or edit: ${title}`, exact: true });
 const save = (page: Page) => page.getByRole("button", { name: "Save", exact: true });
 const settings = (page: Page) => page.getByRole("complementary", { name: "Dashboard settings" });
-const panel = (page: Page) => page.getByRole("complementary", { name: "Panel settings" });
+const panel = (page: Page) => page.getByRole("complementary", { name: "Chart settings" });
 
 test("a new dashboard asks for its name only, takes the next free one, and opens ready to be arranged", async ({
   page,
@@ -110,7 +110,7 @@ test("a panel from a saved query shows its rows before the save, and the save se
 }) => {
   const overrides = editPage();
   const { stubs, saves } = await open(page, overrides);
-  await settings(page).getByRole("button", { name: "Add a panel" }).click();
+  await settings(page).getByRole("button", { name: "Add a chart" }).click();
   await expect(panel(page).getByLabel("Title")).toBeFocused();
   await panel(page).getByLabel("Title").fill("Who waits");
   await panel(page).getByRole("combobox", { name: "Saved query" }).selectOption("late_orders_by_customer");
@@ -193,7 +193,7 @@ test("the pointer drags a panel to a place, and the others make room", async ({ 
 
 test("what is missing is listed, and leads to its field", async ({ page }) => {
   const { saves } = await open(page);
-  await settings(page).getByRole("button", { name: "Add a panel" }).click();
+  await settings(page).getByRole("button", { name: "Add a chart" }).click();
   await panel(page).getByLabel("Title").fill("Empty one");
   await panel(page).getByRole("button", { name: "Dashboard settings" }).click();
   await settings(page).getByLabel("Title", { exact: true }).fill("");

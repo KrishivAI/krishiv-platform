@@ -3,7 +3,7 @@
 // A dashboard being arranged in place: order and width with the buttons, the keys and the pointer, a chart from a saved
 // query, a text, one saved version at Done, and a save that is refused, late or left out.
 import { expect, test, type Page } from "@playwright/test";
-import { ALL_RIGHTS, DOCUMENT, editPage, MEERA, SALES, SALES_PAGE, WS } from "./dashboards-stubs";
+import { ALL_RIGHTS, DOCUMENT, editPage, LATE, MEERA, SALES, SALES_PAGE, WS } from "./dashboards-stubs";
 import { NOW, stubApi, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
@@ -159,6 +159,46 @@ test("a chart from a saved query shows its rows first, and is on the dashboard a
     source: { type: "saved_query", name: "late_orders_by_customer" },
     viz: { type: "bar", x: "customer", y: ["days_late"] },
   });
+});
+
+test("a chart that reads the period gives a new dashboard its period", async ({ page }) => {
+  const late = `GET ${WS}/saved-queries/${LATE}`;
+  const sql = "SELECT * FROM late WHERE at >= :time_from AND at < :time_to";
+  const parameters = ["time_from", "time_to"].map((name) => ({ name, type: "timestamp" }));
+  const { stubs, sent } = await open(page, {
+    ...editPage({ panels: [], variables: [], time_range: null }),
+    [late]: { json: { ...held(1, { version: 1, title: "Late", sql, parameters }), id: LATE } },
+  });
+  await button(page, "New chart from a query").click();
+  const dialog = page.getByRole("dialog", { name: "New chart" });
+  await dialog.getByLabel("Query").selectOption({ label: "Late orders by customer" });
+  await expect(dialog.getByRole("group", { name: /bar chart, 3 bars/ })).toBeVisible();
+  const ran = stubs.sent.find((s) => s.path === `${WS}/statements` && s.request.method() === "POST");
+  const { text } = ran?.request.postDataJSON() as { text: string };
+  const [from = "", to = ""] = [...text.matchAll(/CAST\('([^']+)' AS TIMESTAMP\)/g)].map((m) => m[1]);
+  expect(Date.parse(to) - Date.parse(from)).toBe(7 * 86_400_000);
+  await dialog.getByRole("button", { name: "Add" }).click();
+  await button(page, "Done").click();
+  await expect(page.getByRole("combobox", { name: "Period" })).toHaveValue("last_7d");
+  expect(sent[0]?.document).toMatchObject({ time_range: "last_7d" });
+});
+
+test("which number a new chart shows is asked when its query has several", async ({ page }) => {
+  const { sent } = await open(page);
+  await button(page, "New chart from a query").click();
+  const dialog = page.getByRole("dialog", { name: "New chart" });
+  await dialog.getByLabel("Query").selectOption({ label: "Late orders by customer" });
+  const number = dialog.getByLabel("Number", { exact: true });
+  await expect(number).toHaveValue("days_late");
+  await number.selectOption("order_id");
+  await dialog.getByLabel("Show as").selectOption({ label: "Table" });
+  await expect(number).toHaveCount(0);
+  await dialog.getByLabel("Show as").selectOption({ label: "Bars" });
+  await expect(number).toHaveValue("order_id");
+  await dialog.getByRole("button", { name: "Add" }).click();
+  await button(page, "Done").click();
+  await expect.poll(() => sent.length).toBe(1);
+  expect(sent[0]?.document.panels.at(-1)).toMatchObject({ viz: { type: "bar", x: "customer", y: ["order_id"] } });
 });
 
 test("a text is added with its heading", async ({ page }) => {

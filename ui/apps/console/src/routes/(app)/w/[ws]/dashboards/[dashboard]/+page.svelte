@@ -18,14 +18,13 @@
   import PageMenu from "#lib/dashboards/PageMenu.svelte";
   import Period from "#lib/dashboards/Period.svelte";
   import { dashboardQuery, dashboardsKey, runQuery } from "#lib/dashboards/queries.ts";
-  import { isMe, noCompute, refreshText } from "#lib/dashboards/text.ts";
+  import { clockText, isMe, noCompute, refreshText } from "#lib/dashboards/text.ts";
   import Tile from "#lib/dashboards/Tile.svelte";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/dashboards.ts";
   import * as panelText from "#lib/i18n/gen/dashboards-panel.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
-  import { startedText } from "#lib/queries/live.ts";
   import { meQuery } from "#lib/session.ts";
   import { may } from "#lib/rights.ts";
   import Empty from "#lib/states/Empty.svelte";
@@ -34,6 +33,7 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
 
   const ws = $derived(page.params.ws ?? "");
@@ -105,6 +105,12 @@
   const range = $derived(choices.range ?? d?.time_range ?? null);
   /** What the address says besides `change`, so that Done comes back to the same period. */
   const search = $derived(d ? choiceSearch(choices, d) : "");
+  const changeAt = $derived(`${home}${search}${search ? "&" : "?"}change=1`);
+
+  /** On a phone the filters are behind one button, which says how many of them are set. */
+  const folded = $derived(phone.current && d !== undefined && d.variables.length > 0);
+  let filtersOpen = $state(false);
+  const set = $derived([...new URLSearchParams(search).keys()].filter((key) => key !== "range").length);
 </script>
 
 {#snippet toList()}<a class="k-btn" href={resolve("/(app)/w/[ws]/dashboards", { ws })}>{m.backToList()}</a>{/snippet}
@@ -145,13 +151,26 @@
         {#if d.time_range !== null && range !== null}
           <Period own={d.time_range} {range} choose={(r) => open({ ...choices, range: r }, history, opened)} />
         {/if}
-        {#if mayChange}
+        {#if folded}
+          <button
+            class="k-btn"
+            type="button"
+            aria-expanded={filtersOpen}
+            aria-controls="{uid}-filters"
+            onclick={() => (filtersOpen = !filtersOpen)}
+          >
+            {set > 0 ? frame.filtersSet({ n: set }) : frame.filters()}
+            <Icon name="cd" small />
+          </button>
+        {/if}
+        {#if mayChange && !folded}
           <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- the same page with its own query string -->
-          <a class="k-btn" href={`${home}${search}${search ? "&" : "?"}change=1`}>{m.change()}</a>
+          <a class="k-btn" href={changeAt}>{m.change()}</a>
         {/if}
         <PageMenu
           bind:this={menu}
           {title}
+          change={mayChange && folded ? changeAt : undefined}
           refresh={d.panels.some(hasRows) ? (run.isFetching ? null : () => void run.refetch()) : undefined}
           history={() => open(choices, !history)}
           uncopied={(address) => (uncopied = address)}
@@ -184,7 +203,13 @@
         </Lazy>
       {/key}
     {/if}
-    <Filters {d} {choices} choose={(c) => open(c, history, opened)} />
+    <Filters
+      {d}
+      {choices}
+      choose={(c) => open(c, history, opened)}
+      id="{uid}-filters"
+      hidden={folded && !filtersOpen}
+    />
     {#if d.panels.length === 0}
       <Empty title={m.noPanelsTitle()} body={m.noPanelsBody()} icon="dash" />
     {:else if refused}
@@ -221,7 +246,7 @@
       {d.compute ? m.runsOn({ compute: d.compute }) : m.runsOnDefault()}
       {isMe(object.data.created_by, me.data?.id) ? m.ownedByYou() : m.ownedBy({ owner: object.data.created_by.name })}
       {#if run.data && !run.isPlaceholderData}
-        {m.updatedAt({ time: startedText(new Date(run.dataUpdatedAt).toISOString(), now, locale()) })}
+        {m.updatedAt({ time: clockText(run.dataUpdatedAt, now, locale()) })}
       {/if}
       {#if every}{every}.{/if}
     </p>

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
-import { instantsOf, withValues } from "./bind.ts";
+import { instantsOf, readsPeriod, withValues } from "./bind.ts";
 import { readDashboard } from "./document.ts";
 import { readsParameters } from "./edit.ts";
 
@@ -27,6 +27,19 @@ describe("instantsOf", () => {
     });
     expect(instantsOf("soon", NOW)).toBeNull();
     expect(instantsOf(null, NOW)).toBeNull();
+  });
+});
+
+describe("readsPeriod", () => {
+  it("knows a query that reads either end, not one whose filter has that name or that only writes it", () => {
+    expect(readsPeriod(query("at >= :time_from"), d)).toBe(true);
+    expect(readsPeriod(query("day < :time_to"), d)).toBe(true);
+    expect(readsPeriod(query("region = :region -- :time_from"), d)).toBe(false);
+    const own = { name: "time_from", label: "From", kind: { type: "text" }, default: null };
+    expect(readsPeriod(query("at >= :time_from"), readDashboard({ title: "x", variables: [own], panels: [] }))).toBe(
+      false,
+    );
+    expect(readsPeriod(null, d)).toBe(false);
   });
 });
 

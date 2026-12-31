@@ -14,13 +14,13 @@ export const asOf = (values: { time: string | number }): string => msg("dashboar
 export const showTable = (): string => msg("dashboards-panel", "showTable", "Show as a table");
 export const showChart = (): string => msg("dashboards-panel", "showChart", "Show as a chart");
 export const noAccessTitle = (): string => msg("dashboards-panel", "noAccessTitle", "Not available to you");
-export const noAccessBody = (): string => msg("dashboards-panel", "noAccessBody", "You may not read the data behind this panel.");
+export const noAccessBody = (): string => msg("dashboards-panel", "noAccessBody", "You may not read the data behind this chart.");
 export const noQueryTitle = (): string => msg("dashboards-panel", "noQueryTitle", "The saved query is missing");
 export const noQueryBody = (): string => msg("dashboards-panel", "noQueryBody", "It does not exist, or you may not read it.");
-export const failedTitle = (): string => msg("dashboards-panel", "failedTitle", "This panel failed");
+export const failedTitle = (): string => msg("dashboards-panel", "failedTitle", "This chart failed");
 export const cancelledBody = (): string => msg("dashboards-panel", "cancelledBody", "Its query was cancelled.");
 export const expiredBody = (): string => msg("dashboards-panel", "expiredBody", "Its result is no longer kept. Refresh the dashboard to read it again.");
-export const unknownTitle = (): string => msg("dashboards-panel", "unknownTitle", "This panel needs a newer console");
+export const unknownTitle = (): string => msg("dashboards-panel", "unknownTitle", "This chart needs a newer console");
 export const unknownBody = (): string => msg("dashboards-panel", "unknownBody", "Reload the page. If it stays, the server is newer than this console.");
 export const noColumn = (values: { column: string | number }): string => msg("dashboards-panel", "noColumn", "The query has no column \"{column}\" any more.", values);
 export const noRows = (): string => msg("dashboards-panel", "noRows", "No rows");

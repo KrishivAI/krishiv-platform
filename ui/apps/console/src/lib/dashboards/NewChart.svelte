@@ -12,6 +12,7 @@
   import type { Draft } from "./drafts.svelte.ts";
   import { savedQueriesQuery } from "./edit-queries.ts";
   import { SIZES, vizAs, type Form } from "./edit.ts";
+  import { isNumeric } from "#lib/sql/cells.ts";
   import { panelRowsQuery, panelStatementQuery } from "./queries.ts";
   import { MOST } from "./rows.ts";
   import Tile from "./Tile.svelte";
@@ -42,6 +43,8 @@
   let form = $state<Form>("bar");
   /** As typed; null follows the query's title. */
   let typed = $state<string | null>(null);
+  /** The column whose numbers are shown; null takes the first that is not an id. */
+  let number = $state<string | null>(null);
   let sent = $state(false);
 
   const query = $derived(queries.data?.find((q) => q.name === name));
@@ -53,7 +56,11 @@
   const statement = createQuery(() => panelStatementQuery(ws, id));
   const rows = createQuery(() => panelRowsQuery(ws, id, MOST[form], statement.data?.state === "succeeded"));
   const columns = $derived(rows.isPlaceholderData ? undefined : rows.data?.columns);
-  const viz = $derived(vizAs(form, { type: "table" }, columns ?? []));
+  const viz = $derived(
+    vizAs(form, number === null ? { type: "table" } : { type: "number", value: number }, columns ?? []),
+  );
+  const numbers = $derived((columns ?? []).filter((c) => isNumeric(c.type)).map((c) => c.name));
+  const shown = $derived(viz.type === "number" ? viz.value : viz.type === "bar" || viz.type === "line" ? viz.y[0] : "");
   const drawn = $derived(
     viz.type === "table" ||
       (viz.type === "number" && viz.value !== "") ||
@@ -86,6 +93,7 @@
 
   function pick(next: string) {
     name = next;
+    number = null;
     sent = false;
     if (!draftOf({ type: "saved_query", name: next })) start({ type: "saved_query", name: next });
   }
@@ -150,6 +158,22 @@
         oninput={(event) => (typed = event.currentTarget.value)}
       />
     </div>
+    {#if form !== "table" && numbers.length > 1}
+      <div class="k-field">
+        <label class="k-label" for="{uid}-number">{e.valueLabel()}</label>
+        <span class="k-select-wrap">
+          <select
+            class="k-select"
+            id="{uid}-number"
+            value={shown}
+            onchange={(event) => (number = event.currentTarget.value)}
+          >
+            {#each numbers as column (column)}<option value={column}>{column}</option>{/each}
+          </select>
+          <Icon name="cd" small />
+        </span>
+      </div>
+    {/if}
   </div>
   <div class="db-preview" role="group" aria-labelledby="{uid}-preview">
     <span class="k-label" id="{uid}-preview">{e.previewLabel()}</span>

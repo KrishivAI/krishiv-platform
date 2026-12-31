@@ -190,10 +190,19 @@ const KIND_ICON: Record<RecentItem["kind"], IconName> = { query: "code", noteboo
 /** A row of "Continue". The kind stands in for a name the lists do not know. */
 export type RecentRow = { id: string; title: string; kind: string; icon: IconName; at: string; target?: Target };
 
+/** How much of a query's text these short lists show: one line on a phone. The query's page has the rest. */
+const NAME_TEXT = 40;
+
 /** A query in one line. A leading comment is often its name, so that alone, without the dashes. */
 function nameOf(text?: string | null): string {
   const first = listText(text ?? "");
-  return first.startsWith("--") ? first.replace(/^--+\s*/, "") : listText((text ?? "").replace(/\s+/g, " "));
+  const name = first.startsWith("--") ? first.replace(/^--+\s*/, "") : (text ?? "").replace(/\s+/g, " ").trim();
+  const letters = [...name];
+  if (letters.length <= NAME_TEXT) return name;
+  const cut = letters.slice(0, NAME_TEXT - 1).join("");
+  const word = cut.lastIndexOf(" ");
+  // At the end of a word, unless one long word takes most of the line.
+  return `${(word > NAME_TEXT / 2 ? cut.slice(0, word) : cut).replace(/[\s,(]+$/, "")}…`;
 }
 
 export function recentRow(item: RecentItem, queries: readonly QueryRecord[]): RecentRow {

@@ -52,7 +52,12 @@ describe("recentRow", () => {
   });
   it("ends a long first line", () => {
     const { title } = recentRow(item(), [{ ...record, statement_text: `SELECT ${"a".repeat(500)}` }]);
-    expect([title.length, title.at(-1)]).toEqual([120, "…"]);
+    expect([title.length, title.at(-1)]).toEqual([40, "…"]);
+  });
+  it("ends a long query at a word", () => {
+    const text = "SELECT o.orderpriority, count(*) FROM samples.orders_10gb.orders GROUP BY 1";
+    const { title } = recentRow(item(), [{ ...record, statement_text: text }]);
+    expect(title).toBe("SELECT o.orderpriority, count(*) FROM…");
   });
   it("has a query without a name in one line", () => {
     const { title } = recentRow(item(), [{ ...record, statement_text: "SELECT a,\n       b\nFROM t" }]);

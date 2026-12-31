@@ -21,7 +21,7 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
-  import { withValues } from "./bind.ts";
+  import { readsPeriod, withValues } from "./bind.ts";
   import { problems } from "./check.ts";
   import type { Choices } from "./choices.ts";
   import {
@@ -95,9 +95,18 @@
   const usable = createQuery(() => usableComputesQuery(ws));
   const wsDefault = createQuery(() => defaultComputeQuery(ws));
   const compute = $derived(d.compute ?? pickCompute(usable.data?.items ?? [], storedChoice(ws), wsDefault.data)?.name);
+  /** The period a dashboard starts with, once a chart that reads one is added to it. */
+  const FIRST_PERIOD = "last_7d";
+  /** The saved queries read here that ask for the period. */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- read on a press only, never drawn
+  const timed = new Set<string>();
   const drafts = new Drafts(
     untrack(() => ws),
-    async (name) => withValues((await client.fetchQuery(savedQueryQuery(ws, name))).document, d, choices, Date.now()),
+    async (name) => {
+      const { document } = await client.fetchQuery(savedQueryQuery(ws, name));
+      if (readsPeriod(document, d)) timed.add(name);
+      return withValues(document, { ...d, time_range: d.time_range ?? FIRST_PERIOD }, choices, Date.now());
+    },
   );
   const draftOf = (source: Source) => (compute ? drafts.of(source, compute) : undefined);
   const start = (source: Source) => {
@@ -156,7 +165,9 @@
       checked = true;
       return;
     }
-    change(made.doc);
+    const { source } = panel;
+    const first = d.time_range === null && source.type === "saved_query" && timed.has(source.name);
+    change(first ? { ...made.doc, time_range: FIRST_PERIOD } : made.doc);
     void shown(made.id);
   }
   function putBack(p: Panel) {

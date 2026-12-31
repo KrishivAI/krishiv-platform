@@ -16,7 +16,7 @@ export const notFoundTitle = (): string => msg("dashboards", "notFoundTitle", "N
 export const notFoundBody = (): string => msg("dashboards", "notFoundBody", "It was deleted, or you may not open it. Ask its owner for access.");
 export const backToList = (): string => msg("dashboards", "backToList", "All dashboards");
 export const runsOn = (values: { compute: string | number }): string => msg("dashboards", "runsOn", "Runs as you on {compute}.", values);
-export const runsOnDefault = (): string => msg("dashboards", "runsOnDefault", "Runs as you on the workspace's default compute.");
+export const runsOnDefault = (): string => msg("dashboards", "runsOnDefault", "Runs as you on the default compute.");
 export const ownedByYou = (): string => msg("dashboards", "ownedByYou", "Owned by you.");
 export const ownedBy = (values: { owner: string | number }): string => msg("dashboards", "ownedBy", "Owned by {owner}.", values);
 export const updatedAt = (values: { time: string | number }): string => msg("dashboards", "updatedAt", "Updated {time}.", values);
@@ -32,9 +32,9 @@ export const noPanelsBody = (): string => msg("dashboards", "noPanelsBody", "Who
 export const noComputeTitle = (): string => msg("dashboards", "noComputeTitle", "You cannot use this dashboard's compute");
 export const noComputeBody = (): string => msg("dashboards", "noComputeBody", "Ask the owner to share a compute with you, or to move the dashboard to one that you can run on.");
 export const history = (): string => msg("dashboards", "history", "History");
-export const changedPanels = (): string => msg("dashboards", "changedPanels", "Panels");
-export const changedPanel = (values: { name: string | number }): string => msg("dashboards", "changedPanel", "Panel “{name}”", values);
-export const changedPanelField = (values: { name: string | number; field: string | number }): string => msg("dashboards", "changedPanelField", "Panel “{name}”: {field}", values);
+export const changedPanels = (): string => msg("dashboards", "changedPanels", "Charts");
+export const changedPanel = (values: { name: string | number }): string => msg("dashboards", "changedPanel", "Chart “{name}”", values);
+export const changedPanelField = (values: { name: string | number; field: string | number }): string => msg("dashboards", "changedPanelField", "Chart “{name}”: {field}", values);
 export const changedFilters = (): string => msg("dashboards", "changedFilters", "Filters");
 export const changedFilter = (values: { name: string | number }): string => msg("dashboards", "changedFilter", "Filter “{name}”", values);
 export const changedFilterField = (values: { name: string | number; field: string | number }): string => msg("dashboards", "changedFilterField", "Filter “{name}”: {field}", values);

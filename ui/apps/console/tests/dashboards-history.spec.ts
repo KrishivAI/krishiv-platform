@@ -75,12 +75,12 @@ test("the newest version shows what the last save changed, in the dashboard's wo
   await expect(versions(page).nth(2)).toContainText("Before the new regions");
   await expect(panel(page).getByRole("heading", { level: 3 })).toHaveText([
     /^time_range\s*Changed$/,
-    /^Panel “Orders by day”: source\.sql\s*Changed$/,
-    /^Panel “Margin”\s*Added$/,
+    /^Chart “Orders by day”: source\.sql\s*Changed$/,
+    /^Chart “Margin”\s*Added$/,
     /^Filter “country”\s*Removed$/,
-    /^Panels\s*New order$/,
+    /^Charts\s*New order$/,
   ]);
-  const sql = panel(page).getByRole("region", { name: "Change of Panel “Orders by day”: source.sql" });
+  const sql = panel(page).getByRole("region", { name: "Change of Chart “Orders by day”: source.sql" });
   await expect(sql.locator(".gap")).toHaveCount(1);
   await expect(sql.locator(".del")).toHaveText("WHERE placed_at > current_date - 1");
   await expect(sql.locator(".add")).toHaveCount(2);

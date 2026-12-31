@@ -117,7 +117,7 @@ test("every form of panel shows its rows, and a broken one fails alone", async (
   await expect(tile(page, "Late orders").getByRole("cell", { name: "Lindqvist AB" })).toBeVisible();
 
   const margin = tile(page, "Margin");
-  await expect(margin).toContainText("This panel failed");
+  await expect(margin).toContainText("This chart failed");
   await expect(margin).toContainText(BROKEN.message);
   await expect(margin).toContainText(BROKEN.class);
   await expect(margin.getByRole("link", { name: "Open query: Margin" })).toHaveAttribute(
@@ -286,6 +286,30 @@ test("on a phone the numbers come first and the panels stack", async ({ page }) 
     "Margin",
   ]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+test("on a phone the filters are behind one button that counts them, in one row with the period", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { runs } = await open(page, SALES_PAGE);
+  await expect(filters(page)).toBeHidden();
+  const button = page.getByRole("button", { name: "Filters" });
+  const more = page.getByRole("button", { name: "More actions: Sales" });
+  const middle = async (l: typeof more) => {
+    const box = await l.boundingBox();
+    return box ? Math.round(box.y + box.height / 2) : NaN;
+  };
+  expect(await middle(button)).toBe(await middle(more));
+  expect(await middle(period(page))).toBe(await middle(more));
+  await button.click();
+  await filters(page).getByRole("combobox", { name: "Region" }).selectOption("EU");
+  await expect(button).toHaveText("Filters (1)");
+  await expect.poll(() => runs().at(-1)).toEqual({ variables: { region: "EU" } });
+  await button.click();
+  await expect(filters(page)).toBeHidden();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  // Changing it moved into the menu, and keeps what is chosen.
+  await choose(page, "Sales", "Change");
+  await expect(page).toHaveURL(/v\.region=EU&change=1$/);
 });
 
 test("a dashboard with nothing on it runs nothing", async ({ page }) => {

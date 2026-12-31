@@ -55,6 +55,15 @@ function literal(p: Fields, d: Dashboard, c: Choices, now: number): string | nul
 
 const PARTS = /'(?:[^'\\]|\\[^])*'|"(?:[^"\\]|\\[^])*"|`[^`]*`|--[^\n]*|\/\*[^]*?\*\/|(?<![:\w]):([A-Za-z_]\w*)/g;
 
+/** Whether a saved query reads the dashboard's period: `:time_from` or `:time_to`, which no filter of its own gives. */
+export function readsPeriod(document: unknown, d: Dashboard): boolean {
+  const { sql } = fields(document);
+  if (typeof sql !== "string") return false;
+  return [...sql.matchAll(PARTS)].some(
+    ([, name]) => (name === "time_from" || name === "time_to") && !d.variables.some((v) => v.name === name),
+  );
+}
+
 /** The text of a saved query's document with its parameters' values in place; one without a value stays `:name`. */
 export function withValues(document: unknown, d: Dashboard, c: Choices, now: number): string {
   const { sql, parameters } = fields(document);
