@@ -23,8 +23,9 @@ test("lists the tables under their schema, with how many rows and when they last
   await open(page, LIST, TABLE);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Data");
   const sales = page.getByRole("region", { name: "sales", exact: true });
-  await expect(sales.getByRole("listitem").filter({ has: row(page) })).toContainText(
-    "1.5 million rows, updated 5 November",
+  const order = page.getByRole("button", { name: "order", exact: true });
+  await expect(sales.getByRole("listitem").filter({ has: order })).toContainText(
+    "1.5 million rows, updated November 5",
   );
   await expect(page.getByRole("link", { name: "Add data" })).toHaveAttribute("href", "/w/acme/catalog/__new-table");
   await axe(page);

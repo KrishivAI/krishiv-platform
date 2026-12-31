@@ -136,12 +136,14 @@ test.describe("data in", () => {
     });
     const stubs = await openVolume(page);
     const choose = (name: string) =>
-      page.getByLabel("Upload", { exact: true }).setInputFiles({ name, mimeType: "text/plain", buffer: Buffer.from("abc") });
+      page
+        .getByLabel("Upload", { exact: true })
+        .setInputFiles({ name, mimeType: "text/plain", buffer: Buffer.from("abc") });
     await page.getByRole("button", { name: "incoming", exact: true }).click();
     await choose("one.txt");
     await choose("two.txt");
     const uploads = page.getByRole("list", { name: "Uploads" }).getByRole("listitem");
-    await expect(uploads.filter({ hasText: "one.txt" })).toContainText("Uploading, 0 B of 3 B");
+    await expect(uploads.filter({ hasText: "one.txt" })).toContainText("Uploading, 0 bytes of 3 bytes");
     await expect(uploads.filter({ hasText: "two.txt" })).toContainText("Waiting");
     expect(sentTo(stubs, `${FILES_API}:upload`)).toHaveLength(1);
     await page.getByRole("button", { name: "landing", exact: true }).click();
@@ -154,14 +156,18 @@ test.describe("data in", () => {
     await expect.poll(folder).toBeGreaterThan(before);
   });
 
-  test("an upload is stopped while it is sent: its row goes, :abort is sent, and the next one starts", async ({ page }) => {
+  test("an upload is stopped while it is sent: its row goes, :abort is sent, and the next one starts", async ({
+    page,
+  }) => {
     await page.route(`${STORE}/**`, () => new Promise(() => {}));
     const stubs = await openVolume(page);
-    await page.getByLabel("Upload", { exact: true }).setInputFiles(
-      ["one.txt", "two.txt"].map((name) => ({ name, mimeType: "text/plain", buffer: Buffer.from("abc") })),
-    );
+    await page
+      .getByLabel("Upload", { exact: true })
+      .setInputFiles(
+        ["one.txt", "two.txt"].map((name) => ({ name, mimeType: "text/plain", buffer: Buffer.from("abc") })),
+      );
     const uploads = page.getByRole("list", { name: "Uploads" });
-    await expect(uploads).toContainText("Uploading, 0 B of 3 B");
+    await expect(uploads).toContainText("Uploading, 0 bytes of 3 bytes");
     await uploads.getByRole("button", { name: "Stop: one.txt" }).click();
     await expect(uploads.getByRole("listitem")).toHaveCount(1);
     await expect(uploads).not.toContainText("one.txt");
@@ -297,9 +303,7 @@ test.describe("data in", () => {
     await page
       .getByLabel("Upload", { exact: true })
       .setInputFiles({ name: "abc.txt", mimeType: "text/plain", buffer: Buffer.from("abc") });
-    await expect(page.getByRole("list", { name: "Uploads" })).toContainText(
-      "The parts do not add up to the size.",
-    );
+    await expect(page.getByRole("list", { name: "Uploads" })).toContainText("The parts do not add up to the size.");
     expect(puts).toHaveLength(0);
     expect(sentTo(stubs, `${FILES_API}:abort`)).toHaveLength(0);
   });

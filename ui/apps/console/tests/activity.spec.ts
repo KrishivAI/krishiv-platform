@@ -157,7 +157,7 @@ test("every job's runs: a row opens the run, and a link's filters can be taken o
         .at(-1)
         ?.request.url() ?? "http://none",
     ).searchParams;
-  expect(last().get("state")).toBe("failed");
+  await expect.poll(() => last().get("state")).toBe("failed");
   expect(last().get("trigger")).toBe("manual");
   await page.getByRole("button", { name: "Remove the filter: Manual" }).click();
   await expect(page).toHaveURL("/w/acme/runs?state=failed");
@@ -202,11 +202,7 @@ test("the list fits every width, light and dark, and is clean for a screen reade
   const long = fullRun(213, "succeeded", {
     job_name: "recalculate_every_customer_balance_for_the_quarter".repeat(2),
   });
-  await open(page, "/w/acme/activity", {
-    ...alertPages(),
-    [RUNS]: { json: { items: [long, ...JOB_RUNS.items] } },
-    ...may("queries", "jobs", "alerts"),
-  });
+  await open(page, "/w/acme/runs", { [RUNS]: { json: { items: [long, ...JOB_RUNS.items] } }, ...may("jobs") });
   await expect(row(page, "recalculate_every_customer")).toBeVisible();
   await fitsEverywhere(page, page.locator(".k-page"));
 });

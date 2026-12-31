@@ -19,22 +19,32 @@
     ws,
     at,
     kind,
+    inFiles = false,
   }: {
     ws: string;
     /** The names of the page shown, from the catalog down. */
     at: readonly string[];
     kind?: string | undefined;
+    /** The page is one of the Files pages. */
+    inFiles?: boolean;
   } = $props();
 
   const phone = new MediaQuery("(max-width: 767px)");
   const caps = createQuery(() => ({ ...capabilitiesQuery(ws), retryOnMount: false }));
   const files = $derived(caps.data?.menu.includes("files") ?? false);
+  // Read only where the page itself reads it too. Elsewhere the link opens `me.files`, which the server resolves, and
+  // its page says so when there is none.
   const mine = createQuery(() => ({
     ...lookupQuery(ws, MY_FILES, "volume"),
-    enabled: files && !phone.current,
+    enabled: files && inFiles && !phone.current,
     retry: false,
   }));
-  const own = $derived(mine.data?.items[0]);
+  const own = $derived.by(() => {
+    if (!files) return undefined;
+    if (!inFiles) return nameParts(MY_FILES);
+    const found = mine.data?.items[0];
+    return found && nameParts(found.full_name);
+  });
   const shown = $derived(dataPage.opened ?? at);
 
   const search = () => import("#lib/catalog/NameSearch.svelte");
@@ -50,11 +60,12 @@
     {#snippet children(CatalogTree)}<CatalogTree {ws} at={shown} {kind} {files} />{/snippet}
   </Lazy>
   {#if own}
-    {@const parts = nameParts(own.full_name)}
     <a
       class="own"
-      href={resolve("/(app)/w/[ws]/files/[...volume]", { ws, volume: parts.map(encodeURIComponent).join("/") })}
-      aria-current={parts.join("\n") === shown.join("\n") ? "page" : undefined}
+      href={resolve("/(app)/w/[ws]/files/[...volume]", { ws, volume: own.map(encodeURIComponent).join("/") })}
+      aria-current={inFiles && [own.join("\n"), MY_FILES.replace(".", "\n")].includes(shown.join("\n"))
+        ? "page"
+        : undefined}
     >
       <Icon name="folder" />{m.myFiles()}
     </a>

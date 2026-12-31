@@ -8,8 +8,7 @@
      restoring are `FileChanges`. On the volume's own page (`headed`) the head has the name and the upload button.
      Loaded only when it is shown, so the object page's chunk stays inside its budget. -->
 <script lang="ts">
-  import { afterNavigate, goto } from "$app/navigation";
-  import { page } from "$app/state";
+  import { goto } from "$app/navigation";
   import { untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import { createInfiniteQuery, useQueryClient } from "@tanstack/svelte-query";
@@ -20,6 +19,7 @@
   import * as m from "#lib/i18n/gen/files.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { catalogKeys as keys } from "#lib/catalog/keys.ts";
+  import { shownUrl } from "#lib/shown-url.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -70,11 +70,11 @@
   const copies = $derived(volumePath(fullName, "") !== undefined);
   const tablePage = (path: string) =>
     `/w/${encodeURIComponent(ws)}/catalog/__new-table?${new URLSearchParams({ volume: fullName, path }).toString()}`;
-  let prefix = $state(cleanPrefix(page.url.searchParams.get("prefix")));
+  let prefix = $state(cleanPrefix(shownUrl().searchParams.get("prefix")));
   /** Fewer entries than this are read at a glance. */
   const LONG = 10;
   /** What is typed, and what the server was asked for: a folder may hold more than the pages read so far. */
-  let search = $state(page.url.searchParams.get("starts") ?? "");
+  let search = $state(shownUrl().searchParams.get("starts") ?? "");
   let starts = $state(untrack(() => search));
   const list = createInfiniteQuery(() => ({
     ...filesQuery(ws, vol, prefix + starts),
@@ -91,19 +91,20 @@
     if (next === untrack(() => starts)) return;
     const wait = setTimeout(() => {
       starts = next;
-      address();
+      address(true);
     }, 250);
     return () => clearTimeout(wait);
   });
 
   let changes = $state<FileChanges>();
 
-  // A link to the volume, as in the tree, leads to its root also from one of its folders.
-  afterNavigate(({ to }) => {
-    const next = cleanPrefix(to?.url.searchParams.get("prefix") ?? null);
-    if (next === prefix) return;
+  // Back and Forward lead through the folders, and a link to the volume, as in the tree, to its root.
+  $effect(() => {
+    const { searchParams } = shownUrl();
+    const next = cleanPrefix(searchParams.get("prefix"));
+    if (next === untrack(() => prefix)) return;
     prefix = next;
-    search = starts = to?.url.searchParams.get("starts") ?? "";
+    search = starts = searchParams.get("starts") ?? "";
   });
 
   /** The dialog that brings a deleted file back. */
@@ -117,9 +118,10 @@
     address();
   }
 
-  /** Puts the folder and the start of the names looked for in the address. */
-  function address() {
-    const url = new URL(page.url.href);
+  /** Puts the folder and the start of the names looked for in the address. A folder is a step to go back from; the
+   * letters of a search are not. */
+  function address(replace = false) {
+    const url = new URL(shownUrl().href);
     for (const [key, value] of [
       ["prefix", prefix],
       ["starts", starts],
@@ -128,7 +130,7 @@
       else url.searchParams.set(key, value);
     }
     // eslint-disable-next-line svelte/no-navigation-without-resolve -- the same page with its own query string
-    void goto(`${url.pathname}${url.search}`, { replace: true, shallow: true });
+    void goto(`${url.pathname}${url.search}`, { replace, shallow: true });
   }
 
   const when = $derived(

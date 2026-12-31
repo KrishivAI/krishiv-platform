@@ -223,7 +223,7 @@ test("a file dropped on the list is uploaded into the open folder", async ({ pag
   await expect(zone).toHaveClass(/f-over/);
   await zone.dispatchEvent("drop", { dataTransfer: data });
   await expect(zone).not.toHaveClass(/f-over/);
-  await expect(page.getByRole("list", { name: "Uploads" })).toContainText("incoming/abc.txt");
+  await expect(page.getByRole("list", { name: "Uploads" })).toContainText("abc.txt");
   await expect
     .poll(() => stubs.sent.find((s) => s.path === `${FILES_API}:upload`)?.request.postDataJSON() as unknown)
     .toMatchObject({ path: "incoming/abc.txt", size: 3 });

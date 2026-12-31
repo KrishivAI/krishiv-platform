@@ -7,7 +7,7 @@ import { SECRETS_SERVED } from "../src/lib/secrets/served";
 import { alertPages, LATE_PAGE } from "./alerts-stubs";
 import { LOOKUP, ORDER_PAGE } from "./catalog-page";
 import { SALES_PAGE, salesPage } from "./dashboards-stubs";
-import { CRM, EXTERNAL, FILES_PAGE, FOREIGN, GRANTS, NOW, SECRETS, stubApi, type Overrides } from "./stubs";
+import { CRM, EXTERNAL, FOREIGN, GRANTS, NOW, SECRETS, stubApi, type Overrides, VOLUME_PAGE } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 const W = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
@@ -45,7 +45,7 @@ const PAGES: { what: string; path: string; object: string | RegExp; overrides?: 
   { what: "a table", path: ORDER_PAGE, object: "table/tbl_order", overrides: LOOKUP },
   { what: "a compute", path: "/w/acme/computes/etl-m", object: "compute/cmp-1" },
   { what: "a job", path: "/w/acme/jobs/daily_device_stats", object: /^job\// },
-  { what: "a volume", path: "/w/acme/files/main/raw/landing", object: /^volume\//, overrides: FILES_PAGE },
+  { what: "a volume", path: "/w/acme/catalog/main/raw/landing", object: /^volume\//, overrides: VOLUME_PAGE },
   {
     what: "a connection",
     path: "/w/acme/catalog/__connections/con_crm",

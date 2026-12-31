@@ -188,7 +188,7 @@ test("a query whose text is hidden says so, and offers no way to open it", async
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries": { json: { items: [REPORTED] } },
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_reported": { json: REPORTED },
   });
-  expect(listCalls(stubs).some((p) => p.get("reported_by") === "compute")).toBe(true);
+  await expect.poll(() => listCalls(stubs).some((p) => p.get("reported_by") === "compute")).toBe(true);
   await expect(page.getByRole("button", { name: "Remove the filter: Reported by the compute" })).toBeVisible();
   await rows(page).getByRole("button").click();
   const side = page.getByRole("complementary", { name: "Query" });
