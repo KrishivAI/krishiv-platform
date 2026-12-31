@@ -53,6 +53,13 @@ describe("readsPeriod and needsPeriod", () => {
     expect(needsPeriod(query("SELECT 1", { ...from, default: "2026-12-01T00:00:00Z" }), d)).toBe(false);
     expect(needsPeriod(query("SELECT 1", { name: "least", type: "long" }), d)).toBe(false);
   });
+
+  it("leaves out an end that is a text with a value of its own: a period would be refused for it", () => {
+    const from = { name: "time_from", type: "string", default: "2026" };
+    expect(needsPeriod(query("year >= :time_from", from), d)).toBe(false);
+    expect(needsPeriod(query("year >= :time_from", { ...from, default: null }), d)).toBe(true);
+    expect(needsPeriod(query("year >= :time_from AND at < :time_to", from), d)).toBe(true);
+  });
 });
 
 describe("namesIn", () => {

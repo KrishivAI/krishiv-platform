@@ -93,6 +93,7 @@
   "previewLabel": "Preview",
   "problemAcross": "choose what runs across",
   "problemDefault": "the first value is not in the list",
+  "problemLacks": "it reads a value this dashboard does not have. Remove the chart, or add a filter with that name",
   "problemName": "a name is a small letter, then small letters, digits or _ (at most 64)",
   "problemOnly": "The dashboard: {problem}",
   "problemPanels": "a dashboard has at most 48 charts",

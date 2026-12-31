@@ -93,6 +93,11 @@ describe("adding and removing", () => {
     for (const one of [added, beside, under]) expect(problems(one?.doc ?? {})).toEqual([]);
   });
 
+  it("removes a panel where what stays has no room in rows", () => {
+    const tall = doc([panel("a", 0, 0, 6, 1000), ...["b", "c", "d"].map((id, i) => panel(id, 6, i * 300, 6, 300))]);
+    expect(cells(without(tall, "d"))).toEqual(["a 0,0 6x1000", "b 6,0 6x300", "c 6,300 6x300"]);
+  });
+
   it("stops at the server's number of panels", () => {
     const full = doc(Array.from({ length: MAX_PANELS }, (_, i) => panel(`p${i}`, 0, i, 12, 1)));
     expect(appendNew(full, { title: "x", source: { type: "none" }, viz: { type: "text", markdown: "x" } })).toBeNull();

@@ -90,15 +90,27 @@ export function readsPeriod(document: unknown, d: Dashboard): boolean {
 
 /**
  * Whether a saved query cannot do without the dashboard's period: it reads it, or declares an end of it without a value
- * of its own, which the server wants whether it is read or not.
+ * of its own, which the server wants whether it is read or not. An end that is no time (a text, a number) takes no
+ * period: with a value of its own the query runs only without one.
  */
-export const needsPeriod = (document: unknown, d: Dashboard): boolean =>
-  readsPeriod(document, d) ||
-  declared(document).some((p) => typeof p.default !== "string" && fromPeriod(String(p.name), d));
+export function needsPeriod(document: unknown, d: Dashboard): boolean {
+  const all = declared(document);
+  const other = (name: string) =>
+    all.some((p) => p.name === name && typeof p.default === "string" && p.type !== "timestamp" && p.type !== "date");
+  const { sql } = fields(document);
+  return [
+    ...(typeof sql === "string" ? namesIn(sql) : []),
+    ...all.flatMap((p) => (typeof p.default === "string" ? [] : [String(p.name)])),
+  ].some((name) => fromPeriod(name, d) && !other(name));
+}
 
 /** Whether an end of the period has a value of the query's own, which it reads as long as the dashboard has no period. */
 export const ownPeriod = (document: unknown, d: Dashboard): boolean =>
   declared(document).some((p) => typeof p.default === "string" && fromPeriod(String(p.name), d));
+
+/** Whether every name a text reads has a value. */
+export const complete = (query: Bound | null): query is Bound =>
+  query !== null && [...namesIn(query.text)].every((name) => Object.hasOwn(query.parameters, name));
 
 /**
  * The text of a saved query's document, as it is saved, with its parameters' values. Null when a declared parameter has

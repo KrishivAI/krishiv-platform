@@ -53,8 +53,8 @@ export function flows(panels: readonly Panel[]): boolean {
   });
 }
 
-/** The document with these panels, one after the other from the left; one that does not fit starts the next row. */
-function laidOut(doc: Raw, panels: readonly Raw[]): Raw {
+/** These panels one after the other from the left; one that does not fit starts the next row. `rows`: how many it takes. */
+function inRows(panels: readonly Raw[]): { panels: Raw[]; rows: number } {
   let x = 0;
   let y = 0;
   let tallest = 0;
@@ -70,8 +70,14 @@ function laidOut(doc: Raw, panels: readonly Raw[]): Raw {
     tallest = Math.max(tallest, h);
     return same(panel.grid, grid) ? panel : { ...panel, grid };
   });
+  return { panels: next, rows: y + tallest };
+}
+
+/** The document with these panels laid out in rows. */
+function laidOut(doc: Raw, panels: readonly Raw[]): Raw {
+  const next = inRows(panels);
   // One row for each panel would pass the last row only with heights another client wrote: then nothing moves.
-  return y + tallest > MAX_ROWS ? doc : { ...doc, panels: next };
+  return next.rows > MAX_ROWS ? doc : { ...doc, panels: next.panels };
 }
 
 const idsOf = (panels: readonly Raw[]) => panels.map((p) => p.id);
@@ -104,8 +110,9 @@ export function setWidth(doc: Raw, id: string, width: number): Raw {
 export function without(doc: Raw, id: string): Raw {
   const panels = inOrder(doc);
   const rest = panels.filter((p) => p.id !== id);
-  const flows = panelsOf(laidOut(doc, panels)).every((p, i) => p === panels[i]);
-  return flows ? laidOut(doc, rest) : { ...doc, panels: rest };
+  const closed = inRows(rest);
+  const flows = inRows(panels).panels.every((p, i) => p === panels[i]);
+  return { ...doc, panels: flows && closed.rows <= MAX_ROWS ? closed.panels : rest };
 }
 
 /**

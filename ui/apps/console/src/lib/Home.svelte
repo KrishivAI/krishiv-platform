@@ -214,7 +214,12 @@
 
   // One message for the page: a part that could not be read must not look as if it had nothing. The charts and
   // the next runs are extras: their own pages say what is wrong with them.
-  const unread = $derived([home, me, alerts, live, running, failed, holds, requests].filter((q) => q.isError));
+  // Past queries are work to continue; who does not see that list only misses their names.
+  const unread = $derived(
+    [home, me, alerts, live, running, failed, holds, requests, ...(opens("queries") ? [queries] : [])].filter(
+      (q) => q.isError,
+    ),
+  );
   // Nothing is said to be missing before every list that is read has answered; one that is not read stays idle.
   const reading = $derived(
     [home, caps, me, alerts, live, running, failed, holds, requests, fires, boards, texts, queries].some(
@@ -238,7 +243,9 @@
   type Part = { key: string; panel?: Panel };
   const parts = $derived.by((): Part[] => {
     const [first, second] = awake ? (board?.charts ?? []) : [];
-    const chart = (panel: Panel | undefined): Part[] => (panel ? [{ key: `chart-${panel.id}`, panel }] : []);
+    // A chart of another dashboard or query is another part: a tile keeps its last rows until the next are read.
+    const chart = (panel: Panel | undefined): Part[] =>
+      panel ? [{ key: JSON.stringify([board?.id, panel.id, panel.source]), panel }] : [];
     return [
       ...(recent.length ? [{ key: "continue" }] : []),
       ...chart(first),

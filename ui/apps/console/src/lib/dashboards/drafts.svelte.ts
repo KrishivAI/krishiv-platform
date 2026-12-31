@@ -6,7 +6,7 @@
 // the same query finds its rows again, and another period or default does not show the old ones.
 import { ApiError } from "#lib/api/client.ts";
 import { runStatement } from "#lib/sql/queries.ts";
-import { namesIn, type Bound } from "./bind.ts";
+import { complete, type Bound } from "./bind.ts";
 import type { Dashboard, PanelRun, Source } from "./document.ts";
 import { valuesOf } from "./ran.ts";
 
@@ -67,7 +67,7 @@ export class Drafts {
     try {
       let query: Bound | null = source.type === "sql" ? { text: source.sql, parameters: {} } : null;
       if (source.type === "saved_query") ({ saved, bound: query } = await this.#read(source.name, d));
-      if (!query || [...namesIn(query.text)].some((name) => !Object.hasOwn(query.parameters, name))) {
+      if (!complete(query)) {
         this.#keep(key, { state: "parameters", saved });
         return;
       }

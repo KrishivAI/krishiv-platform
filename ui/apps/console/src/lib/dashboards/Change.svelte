@@ -19,7 +19,7 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
-  import { needsPeriod, ownPeriod, withValues } from "./bind.ts";
+  import { complete, needsPeriod, ownPeriod, withValues } from "./bind.ts";
   import { problems } from "./check.ts";
   import type { Choices } from "./choices.ts";
   import {
@@ -91,6 +91,8 @@
   /** The charts and filters whose own times the period of the other side's changes replaces. */
   let retimed = $state.raw<readonly string[]>([]);
   let checked = $state(false);
+  /** The new charts, by name, whose query reads a value that the dashboard does not have any more. */
+  let lacking = $state.raw<readonly string[]>([]);
   /** Why a removed panel could not come back. */
   let full = $state("");
 
@@ -113,16 +115,19 @@
   /** The dashboard's period once it has a panel of this query: the preview runs with what is then saved. */
   const periodWith = (document: unknown, of: Dashboard) =>
     of.time_range ?? (needsPeriod(document, of) ? FIRST_PERIOD : null);
+  /** A saved query as it is now, with the values it gets here. */
+  async function readQuery(name: string, of: Dashboard) {
+    const query = await client.fetchQuery({ ...savedQueryQuery(ws, name), staleTime: 0 });
+    const { document } = query;
+    const bound = withValues(document, { ...of, time_range: periodWith(document, of) }, choices, Date.now());
+    return { saved: savedMark(query), bound };
+  }
   const drafts = new Drafts(
     untrack(() => ws),
-    async (name, of) => {
-      const query = await client.fetchQuery({ ...savedQueryQuery(ws, name), staleTime: 0 });
-      const { document } = query;
-      const bound = withValues(document, { ...of, time_range: periodWith(document, of) }, choices, Date.now());
-      return { saved: savedMark(query), bound };
-    },
-    // A chart keeps the rows of its preview when adding it gives the dashboard its first period.
-    (of) => valuesOf({ ...of, time_range: of.time_range ?? FIRST_PERIOD }),
+    readQuery,
+    // A chart keeps the rows of its preview when adding it gives the dashboard its first period. What is chosen counts:
+    // a choice that a newer version does not offer any more is gone.
+    (of) => JSON.stringify([valuesOf({ ...of, time_range: of.time_range ?? FIRST_PERIOD }), choices]),
   );
   const draftOf = (source: Source) => (compute ? drafts.of(source, compute, d) : undefined);
   const start = (source: Source) => {
@@ -136,12 +141,13 @@
     waiting = null;
     untrack(() => start(source));
   });
+  const stored = (p: Panel) => savedD.panels.some((one) => one.id === p.id && same(one.source, p.source));
   // What was run here and is not saved runs again when a newer version gives it another compute or other values.
   $effect(() => {
     if (!compute) return;
     for (const p of d.panels) {
       if (!drafts.asked(p.source) || draftOf(p.source)) continue;
-      if (savedD.panels.some((one) => one.id === p.id && same(one.source, p.source))) continue;
+      if (stored(p)) continue;
       untrack(() => start(p.source));
     }
   });
@@ -156,7 +162,9 @@
     if (!hasRows(p) || runOf(p)) return undefined;
     if (newer && savedD.panels.some((one) => one.id === p.id)) return e.hintNewer();
     if (!compute && !usable.isPending) return e.hintNoCompute();
-    if (!error || draftOf(p.source)) return undefined;
+    const draft = draftOf(p.source);
+    if (draft?.state === "parameters") return e.needValue();
+    if (!error || draft) return undefined;
     return noCompute(error) ? e.hintNoCompute() : e.hintFailed();
   }
 
@@ -178,6 +186,7 @@
   function change(next: Raw) {
     doc = next;
     checked = false;
+    lacking = [];
     full = "";
   }
   /** Why no panel can be added, in words. */
@@ -348,8 +357,24 @@
     versions = { ...versions, [next.version]: readDashboard(next.document) };
     client.setQueryData(dashboardQuery(ws, id).queryKey, next);
   }
+  /** Read again right before the save: a filter may have gone with somebody else's version after the chart was added. */
+  async function lackingNow(): Promise<string[]> {
+    const found = await Promise.all(
+      d.panels.map(async (p) => {
+        if (p.source.type !== "saved_query" || stored(p)) return [];
+        try {
+          return complete((await readQuery(p.source.name, d)).bound) ? [] : [nameOf(p)];
+        } catch {
+          // Its tile says why it has no rows; that is no reason to lose the other changes.
+          return [];
+        }
+      }),
+    );
+    return found.flat();
+  }
   async function done() {
     if (saving) return;
+    lacking = [];
     failed = null;
     clashes = null;
     retimed = [];
@@ -359,6 +384,12 @@
       if (checked) return;
       saving = true;
       try {
+        lacking = await lackingNow();
+        if (lacking.length > 0) {
+          // As a save that fails: the person stays with it.
+          target = null;
+          return;
+        }
         const next = await saveDashboard(ws, id, saved.version, doc);
         keep(next);
         doc = next.document as Raw;
@@ -474,11 +505,12 @@
   </div>
 {/if}
 {#if full}<div class="k-callout k-callout--warn stack" role="alert"><b>{full}</b></div>{/if}
-{#if wrong.length}
+{#if wrong.length || lacking.length}
   <div class="k-callout k-callout--warn stack" role="alert">
     <b>{e.problemsTitle()}</b>
     <ul>
       {#each wrong as p, i (i)}<li>{problemText(p, d)}</li>{/each}
+      {#each lacking as title, i (i)}<li>{e.goToPanel({ title, problem: e.problemLacks() })}</li>{/each}
     </ul>
   </div>
 {/if}
