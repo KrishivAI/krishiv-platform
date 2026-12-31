@@ -24,7 +24,8 @@
   import { compareRuns, sameVersion } from "#lib/jobs/compare.ts";
   import { defaultOther, pairSearch } from "#lib/jobs/pair.ts";
   import { runStateView, type Run } from "#lib/jobs/model.ts";
-  import { jobQuery, jobRunsQuery, runQuery, runTasksQuery } from "#lib/jobs/queries.ts";
+  import { jobQuery, runQuery } from "#lib/jobs/one.ts";
+  import { jobRunsQuery, runTasksQuery } from "#lib/jobs/queries.ts";
   import { jobVersionQuery } from "#lib/jobs/rerun.ts";
   import { nameText } from "#lib/jobs/when.ts";
   import { LIVE_POLL_MS } from "#lib/queries/live.ts";
