@@ -10,8 +10,8 @@ use std::time::Duration;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{Condition, Time};
 use k8s_openapi::jiff::Timestamp;
 use krishiv_platform_compute_backend::{
-    BackendError, BackendRef, ComputeBackend, EngineArtifact, InstallId, MemberId, MemberSize,
-    MemberSpec, MemberToken, ObservedState, TrustMaterial,
+    AnyBackend, BackendError, BackendRef, ComputeBackend, EngineArtifact, InstallId, MemberId,
+    MemberSize, MemberSpec, MemberToken, ObservedState, TrustMaterial,
 };
 use krishiv_platform_compute_conformance::{Crash, Inspect, Pause, lifecycle, survival};
 use krishiv_platform_compute_kubernetes::backend::{
@@ -19,6 +19,7 @@ use krishiv_platform_compute_kubernetes::backend::{
 };
 use krishiv_platform_compute_kubernetes::cluster::{ApiError, Cluster};
 use krishiv_platform_compute_kubernetes::engine_cluster::{Coordinator, KrishivCluster, ServerEnd};
+use krishiv_platform_compute_kubernetes::placement::{NamespacePrefix, Placement};
 use uuid::Uuid;
 
 type Data = BTreeMap<String, String>;
@@ -38,6 +39,10 @@ struct State {
     keep_secrets: bool,
     /// Objects created, for their uids.
     created: u32,
+    /// The namespaces and their labels.
+    namespaces: BTreeMap<String, Data>,
+    /// Where each ConfigMap and Secret was written.
+    written: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Default)]
@@ -110,21 +115,46 @@ fn label(object: &KrishivCluster, key: &str) -> Option<String> {
     object.metadata.labels.as_ref()?.get(key).cloned()
 }
 
+fn is_in(object: &KrishivCluster, namespace: &str) -> bool {
+    object.metadata.namespace.as_deref() == Some(namespace)
+}
+
 impl Cluster for Fake {
-    async fn compute(&self, name: &str) -> Result<Option<KrishivCluster>, ApiError> {
+    async fn namespace_labels(&self, namespace: &str) -> Result<Option<Data>, ApiError> {
+        Ok(self.state().namespaces.get(namespace).cloned())
+    }
+
+    async fn namespaces(&self, install: &str) -> Result<Vec<String>, ApiError> {
+        let state = self.state();
+        let ours = |l: &Data| l.get("krishiv.ai/install").is_some_and(|v| v == install);
+        let found = state.namespaces.iter().filter(|(_, labels)| ours(labels));
+        Ok(found.map(|(name, _)| name.clone()).collect())
+    }
+
+    async fn compute(
+        &self,
+        namespace: &str,
+        name: &str,
+    ) -> Result<Option<KrishivCluster>, ApiError> {
         let mut state = self.state();
-        let found = state.objects.get(name).cloned();
+        let found = state.objects.get(name).filter(|o| is_in(o, namespace));
+        let found = found.cloned();
         if std::mem::take(&mut state.vanish) {
             state.objects.remove(name);
         }
         Ok(found)
     }
 
-    async fn computes(&self, install: &str) -> Result<Vec<KrishivCluster>, ApiError> {
+    async fn computes(
+        &self,
+        namespace: &str,
+        install: &str,
+    ) -> Result<Vec<KrishivCluster>, ApiError> {
         Ok(self
             .state()
             .objects
             .values()
+            .filter(|o| is_in(o, namespace))
             .filter(|o| {
                 o.metadata
                     .labels
@@ -172,34 +202,59 @@ impl Cluster for Fake {
         Ok(())
     }
 
-    async fn delete_compute(&self, name: &str) -> Result<(), ApiError> {
-        self.state().objects.remove(name);
+    async fn delete_compute(&self, namespace: &str, name: &str) -> Result<(), ApiError> {
+        let mut state = self.state();
+        state
+            .objects
+            .retain(|n, o| n != name || !is_in(o, namespace));
         Ok(())
     }
 
-    async fn apply_config(&self, name: &str, _: &Data, data: Data) -> Result<(), ApiError> {
-        self.state().configs.insert(name.to_owned(), data);
+    async fn apply_config(
+        &self,
+        namespace: &str,
+        name: &str,
+        _: &Data,
+        data: Data,
+    ) -> Result<(), ApiError> {
+        let mut state = self.state();
+        state.written.insert(name.to_owned(), namespace.to_owned());
+        state.configs.insert(name.to_owned(), data);
         Ok(())
     }
 
-    async fn apply_secret(&self, name: &str, _: &Data, data: Data) -> Result<(), ApiError> {
-        self.state().secrets.insert(name.to_owned(), data);
+    async fn apply_secret(
+        &self,
+        namespace: &str,
+        name: &str,
+        _: &Data,
+        data: Data,
+    ) -> Result<(), ApiError> {
+        let mut state = self.state();
+        state.written.insert(name.to_owned(), namespace.to_owned());
+        state.secrets.insert(name.to_owned(), data);
         Ok(())
     }
 
-    async fn delete_config(&self, name: &str) -> Result<(), ApiError> {
-        self.state().configs.remove(name);
+    async fn delete_config(&self, namespace: &str, name: &str) -> Result<(), ApiError> {
+        let mut state = self.state();
+        if state.written.get(name).is_some_and(|n| n == namespace) {
+            state.configs.remove(name);
+        }
         Ok(())
     }
 
-    async fn delete_secret(&self, name: &str) -> Result<(), ApiError> {
+    async fn delete_secret(&self, namespace: &str, name: &str) -> Result<(), ApiError> {
         if self.state().keep_secrets {
             return Err(ApiError::Status {
                 code: 503,
                 message: "secret delete".to_owned(),
             });
         }
-        self.state().secrets.remove(name);
+        let mut state = self.state();
+        if state.written.get(name).is_some_and(|n| n == namespace) {
+            state.secrets.remove(name);
+        }
         Ok(())
     }
 }
@@ -278,7 +333,10 @@ const INSTALL: InstallId = InstallId(Uuid::from_u128(7));
 
 fn config() -> KubernetesConfig {
     KubernetesConfig {
-        namespace: "krishiv-computes".to_owned(),
+        placement: Placement::Shared {
+            namespace: "krishiv-computes".to_owned(),
+        },
+        runtime_class: None,
         ephemeral_storage_bytes: BTreeMap::from([("small".to_owned(), 20 << 30)]),
         default_ephemeral_storage_bytes: 10 << 30,
         drain_grace_seconds: 300,
@@ -699,6 +757,187 @@ async fn a_member_whose_server_runs_again_has_ended_and_is_still_stopped()
             .status
             .as_ref()
             .is_some_and(|s| s.coordinators.is_empty())
+    );
+    Ok(())
+}
+
+const ORG_A: Uuid = Uuid::from_u128(1);
+const ORG_B: Uuid = Uuid::from_u128(1 << 127 | 1);
+
+/// A placement by organization.
+fn apart() -> Result<Placement, String> {
+    let prefix = NamespacePrefix::parse("krishiv-org-").map_err(|e| e.to_string())?;
+    Ok(Placement::PerOrganization { prefix })
+}
+
+/// A backend by organization over `fake`, where each of `orgs` has its namespace.
+fn apart_backend(fake: &Fake, orgs: &[Uuid]) -> Result<KubernetesBackend<Fake, Probe>, String> {
+    let placement = apart()?;
+    for org in orgs {
+        let labels = [("install", INSTALL.0), ("org", *org)]
+            .map(|(k, id)| (format!("krishiv.ai/{k}"), id.to_string()));
+        let name = placement.namespace(*org);
+        fake.state().namespaces.insert(name, labels.into());
+    }
+    let config = KubernetesConfig {
+        placement,
+        runtime_class: Some("sandboxed".to_owned()),
+        ..config()
+    };
+    Ok(KubernetesBackend::new(
+        config,
+        INSTALL,
+        fake.clone(),
+        Probe(fake.clone()),
+    ))
+}
+
+fn of(org: Uuid, n: u128) -> MemberSpec {
+    MemberSpec {
+        org_id: org,
+        ..spec(n)
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_backend_passes_the_conformance_suites_with_a_namespace_per_organization()
+-> Result<(), String> {
+    let fake = Fake::default();
+    let done = lifecycle(
+        &AnyBackend::new(apart_backend(&fake, &[ORG_A, ORG_B])?),
+        &INSTALL,
+        &spec(10),
+        &trust(2),
+        Duration::from_secs(5),
+        &Yield,
+        10,
+        &Seen(fake.clone()),
+    )
+    .await;
+    assert_eq!(done.map(drop), Ok(()));
+    assert!(fake.state().objects.is_empty() && fake.state().secrets.is_empty());
+    let (first, second) = (apart_backend(&fake, &[])?, apart_backend(&fake, &[])?);
+    let done = survival(
+        first,
+        || second,
+        &INSTALL,
+        &spec(10),
+        &of(ORG_B, 11),
+        Duration::from_secs(5),
+        &Yield,
+        10,
+        &Kill(fake.clone()),
+    )
+    .await;
+    assert_eq!(done, Ok(()));
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn two_organizations_share_no_namespace_no_node_and_no_secret() -> Result<(), String> {
+    let fake = Fake::default();
+    let b = apart_backend(&fake, &[ORG_A, ORG_B])?;
+    let mut refs = Vec::new();
+    for n in 0..20 {
+        let org = if n % 3 == 0 { ORG_A } else { ORG_B };
+        let r = b.create(&of(org, 100 + n)).await;
+        refs.push((org, r.map_err(|e| e.to_string())?));
+    }
+    let placement = apart()?;
+    {
+        let state = fake.state();
+        assert_eq!(state.objects.len(), 20);
+        for (name, object) in &state.objects {
+            let org = label(object, "krishiv.ai/org").ok_or("no organization")?;
+            let home = placement.namespace(Uuid::parse_str(&org).map_err(|e| e.to_string())?);
+            assert_eq!(object.metadata.namespace.as_ref(), Some(&home));
+            for file in ["cfg", "trust", "tok"] {
+                assert_eq!(state.written.get(&format!("{name}-{file}")), Some(&home));
+            }
+            let pod = &object.spec.pod;
+            assert_eq!(
+                pod.node_selector,
+                Data::from([(
+                    "krishiv.node-restriction.kubernetes.io/org".to_owned(),
+                    org.clone()
+                )])
+            );
+            assert_eq!(pod.tolerations.len(), 1);
+            assert_eq!(pod.tolerations[0].value.as_ref(), Some(&org));
+            assert_eq!(pod.runtime_class_name.as_deref(), Some("sandboxed"));
+        }
+    }
+    // A reference alone finds the member again, at an address in its organization's namespace.
+    let restarted = apart_backend(&fake, &[])?;
+    for (org, r) in &refs {
+        let seen = restarted.observe(r).await.map_err(|e| e.to_string())?;
+        assert_eq!(seen.state, ObservedState::Running);
+        let service = format!(".{}.svc:15002", placement.namespace(*org));
+        assert!(seen.address.is_some_and(|a| a.ends_with(&service)));
+    }
+    let listed = restarted.list(&INSTALL).await.map_err(|e| e.to_string())?;
+    assert_eq!(listed.len(), 20);
+    assert!(listed.iter().all(|(_, r)| refs.iter().any(|(_, k)| k == r)));
+    // Without a reference too.
+    let member = of(ORG_B, 101).member_id;
+    let gone = restarted.delete_member(&member).await;
+    assert_eq!(gone, Ok(()));
+    assert_eq!(fake.state().objects.len(), 19);
+    assert_eq!(fake.state().secrets.len(), 38);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_namespace_that_is_not_the_organizations_own_gets_no_member() -> Result<(), String> {
+    let fake = Fake::default();
+    let b = apart_backend(&fake, &[ORG_A])?;
+    // Not made yet; made for another organization; made for another install.
+    let labels = |install: Uuid, org: Uuid| {
+        Data::from([
+            ("krishiv.ai/install".to_owned(), install.to_string()),
+            ("krishiv.ai/org".to_owned(), org.to_string()),
+        ])
+    };
+    let home = apart()?.namespace(ORG_B);
+    for wrong in [
+        None,
+        Some(Data::new()),
+        Some(labels(INSTALL.0, ORG_A)),
+        Some(labels(Uuid::from_u128(8), ORG_B)),
+    ] {
+        if let Some(labels) = wrong {
+            fake.state().namespaces.insert(home.clone(), labels);
+        }
+        let made = b.create(&of(ORG_B, 10)).await;
+        assert!(
+            matches!(&made, Err(BackendError::Unavailable { reason }) if reason.contains(&home)),
+            "{made:?}"
+        );
+        assert!(fake.state().objects.is_empty() && fake.state().secrets.is_empty());
+    }
+    fake.state()
+        .namespaces
+        .insert(home, labels(INSTALL.0, ORG_B));
+    assert!(b.create(&of(ORG_B, 10)).await.is_ok());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_reference_without_a_namespace_is_one_of_the_shared_namespace() -> Result<(), String> {
+    let fake = Fake::default();
+    let b = backend(&fake);
+    b.create(&spec(10)).await.map_err(|e| e.to_string())?;
+    let mut old = serde_json::Map::new();
+    old.insert("backend".into(), "kubernetes".into());
+    old.insert("member".into(), spec(10).member_id.0.to_string().into());
+    let old = BackendRef::from_object(old);
+    let seen = b.observe(&old).await.map_err(|e| e.to_string())?;
+    assert_eq!(seen.state, ObservedState::Running);
+    let apart = apart_backend(&fake, &[ORG_A])?;
+    let seen = apart.observe(&old).await;
+    assert!(
+        matches!(seen, Err(BackendError::ForeignRef { .. })),
+        "{seen:?}"
     );
     Ok(())
 }

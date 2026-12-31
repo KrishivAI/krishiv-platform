@@ -12,6 +12,9 @@
 //!   `stop` answers `Ok` only once no server runs and none will start. A Pod keeps the termination grace it was made
 //!   with, so a shorter grace does not end a running server sooner: `platformd` has no right on Pods, on purpose.
 //!   `stop` then answers `Unavailable` until the Pod's own grace is over, and the reconcile pass asks again.
+//! - **Place**: [`Placement`] gives an organization's namespace and nodes. The reference names the namespace, so a member
+//!   is found again without its organization. Where organizations have namespaces of their own, `create` first checks
+//!   that the namespace names the install and the organization.
 //! - **Files**: the operator mounts the ConfigMap and the Secrets as directories; the stand-ins for file paths in the
 //!   engine settings become paths in them.
 //! - **Not yet**: a Python environment, `run_as`, the compute-internal URL, a collector of the member's logs, and the
@@ -31,9 +34,10 @@ use uuid::Uuid;
 
 use crate::cluster::{ApiError, Cluster};
 use crate::engine_cluster::{
-    INSTALL_LABEL, KrishivCluster, KrishivClusterSpec, Life, MEMBER_TOKEN_DIR, Resources,
-    SETTINGS_DIR, TRUST_DIR, image_version, life, stopped,
+    INSTALL_LABEL, KrishivCluster, KrishivClusterSpec, Life, MEMBER_TOKEN_DIR, PodSettings,
+    Resources, SETTINGS_DIR, TRUST_DIR, image_version, life, stopped,
 };
+use crate::placement::Placement;
 use crate::{names, settings};
 
 /// The backend's kind (`computes.backend`).
@@ -82,8 +86,10 @@ const END_WAIT: Duration = Duration::from_secs(30);
 /// Where and how members run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KubernetesConfig {
-    /// The compute namespace.
-    pub namespace: String,
+    /// Whose members run where.
+    pub placement: Placement,
+    /// The `RuntimeClass` of the members' Pods; `None`: the cluster's default runtime.
+    pub runtime_class: Option<String>,
     /// `spec.resources.ephemeralStorage` by size name.
     pub ephemeral_storage_bytes: BTreeMap<String, u64>,
     /// The ephemeral storage of a size not in the map.
@@ -142,26 +148,20 @@ fn api_error(e: ApiError) -> BackendError {
     }
 }
 
-fn member_of(r: &BackendRef) -> Result<MemberId, BackendError> {
-    let foreign = |reason: &str| BackendError::ForeignRef {
-        reason: reason.to_owned(),
-    };
-    if r.get("backend").and_then(Value::as_str) != Some(KIND) {
-        return Err(foreign("not a kubernetes reference"));
-    }
-    r.get("member")
-        .and_then(Value::as_str)
-        .and_then(|s| Uuid::parse_str(s).ok())
-        .map(MemberId)
-        .ok_or_else(|| foreign("the reference names no member"))
+/// One member's place in the cluster.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct At {
+    namespace: String,
+    member: MemberId,
 }
 
-/// The reference of `m`'s member.
+/// The reference of `m`'s member in `namespace`.
 #[must_use]
-pub fn reference(m: MemberId) -> BackendRef {
+pub fn reference(m: MemberId, namespace: &str) -> BackendRef {
     let mut o = Map::new();
     o.insert("backend".into(), Value::from(KIND));
     o.insert("member".into(), Value::from(m.0.to_string()));
+    o.insert("namespace".into(), Value::from(namespace));
     BackendRef::from_object(o)
 }
 
@@ -247,6 +247,66 @@ impl<C: Cluster, P: ReadyProbe> KubernetesBackend<C, P> {
         }
     }
 
+    /// The member and the namespace `r` names. A reference written before it named one is in the shared namespace.
+    fn at(&self, r: &BackendRef) -> Result<At, BackendError> {
+        let foreign = |reason: &str| BackendError::ForeignRef {
+            reason: reason.to_owned(),
+        };
+        if r.get("backend").and_then(Value::as_str) != Some(KIND) {
+            return Err(foreign("not a kubernetes reference"));
+        }
+        let member = r
+            .get("member")
+            .and_then(Value::as_str)
+            .and_then(|s| Uuid::parse_str(s).ok())
+            .map(MemberId)
+            .ok_or_else(|| foreign("the reference names no member"))?;
+        let namespace = match (r.get("namespace"), &self.config.placement) {
+            (Some(Value::String(namespace)), _) if !namespace.is_empty() => namespace,
+            (None, Placement::Shared { namespace }) => namespace,
+            _ => return Err(foreign("the reference names no namespace")),
+        };
+        Ok(At {
+            namespace: namespace.clone(),
+            member,
+        })
+    }
+
+    /// The namespaces that can hold members of `install`.
+    async fn namespaces(&self, install: InstallId) -> Result<Vec<String>, BackendError> {
+        match &self.config.placement {
+            Placement::Shared { namespace } => Ok(vec![namespace.clone()]),
+            Placement::PerOrganization { .. } => self
+                .cluster
+                .namespaces(&install.0.to_string())
+                .await
+                .map_err(api_error),
+        }
+    }
+
+    /// Refuses a namespace that is not `org`'s own. The names cannot collide; this catches a namespace made for
+    /// something else, or not made yet, before a member's keys are written there. Retryable: it is mended in the
+    /// cluster.
+    async fn check_namespace(&self, namespace: &str, org: Uuid) -> Result<(), BackendError> {
+        if matches!(self.config.placement, Placement::Shared { .. }) {
+            return Ok(());
+        }
+        let found = self
+            .cluster
+            .namespace_labels(namespace)
+            .await
+            .map_err(api_error)?
+            .ok_or_else(|| unavailable(format!("namespace {namespace} does not exist")))?;
+        for (label, id) in [(INSTALL_LABEL, self.install.0), (ORG_LABEL, org)] {
+            if found.get(label) != Some(&id.to_string()) {
+                return Err(unavailable(format!(
+                    "namespace {namespace} does not have the label {label}={id}"
+                )));
+            }
+        }
+        Ok(())
+    }
+
     /// The object `spec` asks for.
     fn object(&self, spec: &MemberSpec) -> Result<KrishivCluster, BackendError> {
         if spec.run_as.is_some() {
@@ -291,9 +351,13 @@ impl<C: Cluster, P: ReadyProbe> KubernetesBackend<C, P> {
                 suspend_reason: None,
                 drain_grace_seconds: i64::from(self.config.drain_grace_seconds),
                 settings: BTreeMap::new(),
+                pod: PodSettings {
+                    runtime_class_name: self.config.runtime_class.clone(),
+                    ..self.config.placement.pod(spec.org_id)
+                },
             },
         );
-        object.metadata.namespace = Some(self.config.namespace.clone());
+        object.metadata.namespace = Some(self.config.placement.namespace(spec.org_id));
         let mut labels = labels(spec, self.install);
         if let Some(queue) = &self.config.queue_name {
             labels.insert(QUEUE_LABEL.to_owned(), queue.clone());
@@ -309,15 +373,15 @@ impl<C: Cluster, P: ReadyProbe> KubernetesBackend<C, P> {
     }
 
     /// The member's object; one of another install or member under its name is [`BackendError::ForeignRef`].
-    async fn get(&self, m: MemberId) -> Result<Option<KrishivCluster>, BackendError> {
+    async fn get(&self, at: &At) -> Result<Option<KrishivCluster>, BackendError> {
         let found = self
             .cluster
-            .compute(&names::object(&m))
+            .compute(&at.namespace, &names::object(&at.member))
             .await
             .map_err(api_error)?;
         match found {
-            Some(object) if !self.is_ours(&object, m) => Err(BackendError::ForeignRef {
-                reason: format!("{} is not this install's member", names::object(&m)),
+            Some(object) if !self.is_ours(&object, at.member) => Err(BackendError::ForeignRef {
+                reason: format!("{} is not this install's member", names::object(&at.member)),
             }),
             other => Ok(other),
         }
@@ -325,6 +389,7 @@ impl<C: Cluster, P: ReadyProbe> KubernetesBackend<C, P> {
 
     async fn write_all(
         &self,
+        at: &At,
         spec: &MemberSpec,
         object: &KrishivCluster,
     ) -> Result<(), BackendError> {
@@ -336,7 +401,7 @@ impl<C: Cluster, P: ReadyProbe> KubernetesBackend<C, P> {
             conf.insert(settings::GROUPS_KEY.to_owned(), groups.clone());
         }
         self.cluster
-            .apply_config(&names::config(&m), &labels, conf)
+            .apply_config(&at.namespace, &names::config(&m), &labels, conf)
             .await
             .map_err(api_error)?;
         for (name, data) in [
@@ -347,49 +412,54 @@ impl<C: Cluster, P: ReadyProbe> KubernetesBackend<C, P> {
             ),
         ] {
             self.cluster
-                .apply_secret(&name, &labels, data)
+                .apply_secret(&at.namespace, &name, &labels, data)
                 .await
                 .map_err(api_error)?;
         }
         self.cluster.apply_compute(object).await.map_err(api_error)
     }
 
-    async fn remove_settings(&self, m: MemberId) -> Result<(), BackendError> {
+    async fn remove_settings(&self, at: &At) -> Result<(), BackendError> {
+        let m = at.member;
         for name in [
             names::trust_material(&m),
             names::member_token(&m),
             // Members made for the platform's own operator had one.
             names::collector_token(&m),
         ] {
-            self.cluster.delete_secret(&name).await.map_err(api_error)?;
+            self.cluster
+                .delete_secret(&at.namespace, &name)
+                .await
+                .map_err(api_error)?;
         }
         self.cluster
-            .delete_config(&names::config(&m))
+            .delete_config(&at.namespace, &names::config(&m))
             .await
             .map_err(api_error)
     }
 
     /// Deletes the object, waits until it is gone (its Pod first, by the foreground delete), then removes its
     /// ConfigMap and Secrets.
-    async fn remove(&self, m: MemberId) -> Result<(), BackendError> {
-        if let Some(object) = self.get(m).await? {
+    async fn remove(&self, at: &At) -> Result<(), BackendError> {
+        if let Some(object) = self.get(at).await? {
             let grace = u64::try_from(object.spec.drain_grace_seconds).unwrap_or(0);
-            let name = names::object(&m);
+            let name = names::object(&at.member);
             self.cluster
-                .delete_compute(&name)
+                .delete_compute(&at.namespace, &name)
                 .await
                 .map_err(api_error)?;
             let until = tokio::time::Instant::now() + Duration::from_secs(grace) + END_WAIT;
-            while self.get(m).await?.is_some() {
+            while self.get(at).await?.is_some() {
                 if tokio::time::Instant::now() >= until {
                     return Err(unavailable(format!(
-                        "member {m}: its object is still there"
+                        "member {}: its object is still there",
+                        at.member
                     )));
                 }
                 tokio::time::sleep(POLL).await;
             }
         }
-        self.remove_settings(m).await
+        self.remove_settings(at).await
     }
 
     /// Writes `suspend`, and the drain grace when one is given.
@@ -422,8 +492,8 @@ impl<C: Cluster, P: ReadyProbe> KubernetesBackend<C, P> {
     }
 
     /// The member's object, checked to exist.
-    async fn existing(&self, m: MemberId) -> Result<KrishivCluster, BackendError> {
-        self.get(m).await?.ok_or(BackendError::NotFound(m))
+    async fn existing(&self, at: &At) -> Result<KrishivCluster, BackendError> {
+        self.get(at).await?.ok_or(BackendError::NotFound(at.member))
     }
 }
 
@@ -452,18 +522,23 @@ impl<C: Cluster, P: ReadyProbe> ComputeBackend for KubernetesBackend<C, P> {
     }
 
     async fn create(&self, spec: &MemberSpec) -> Result<BackendRef, BackendError> {
-        let m = spec.member_id;
-        if self.get(m).await?.is_some() {
-            return Ok(reference(m));
+        let at = At {
+            namespace: self.config.placement.namespace(spec.org_id),
+            member: spec.member_id,
+        };
+        let made = reference(at.member, &at.namespace);
+        if self.get(&at).await?.is_some() {
+            return Ok(made);
         }
         let object = self.object(spec)?;
-        match self.write_all(spec, &object).await {
-            Ok(()) => Ok(reference(m)),
+        self.check_namespace(&at.namespace, spec.org_id).await?;
+        match self.write_all(&at, spec, &object).await {
+            Ok(()) => Ok(made),
             Err(e) => {
                 // Refused for good: the private key does not stay behind. A retry keeps what it wrote.
                 if !e.is_retryable() {
                     // The refusal is the answer; `delete_member` removes what a failed cleanup left.
-                    self.remove_settings(m).await.ok();
+                    self.remove_settings(&at).await.ok();
                 }
                 Err(e)
             }
@@ -471,8 +546,8 @@ impl<C: Cluster, P: ReadyProbe> ComputeBackend for KubernetesBackend<C, P> {
     }
 
     async fn start(&self, r: &BackendRef) -> Result<(), BackendError> {
-        let m = member_of(r)?;
-        let object = self.existing(m).await?;
+        let at = self.at(r)?;
+        let object = self.existing(&at).await?;
         if object.spec.suspend || matches!(life(&object), Life::Ended { .. }) {
             return Err(invalid("member_ended"));
         }
@@ -480,8 +555,8 @@ impl<C: Cluster, P: ReadyProbe> ComputeBackend for KubernetesBackend<C, P> {
     }
 
     async fn signal_stop(&self, r: &BackendRef) -> Result<(), BackendError> {
-        let m = member_of(r)?;
-        let object = self.existing(m).await?;
+        let at = self.at(r)?;
+        let object = self.existing(&at).await?;
         // A refused member has no Pod, but the operator could still start it later: it is suspended too.
         if object.spec.suspend && stopped(&object) {
             return Ok(());
@@ -490,8 +565,8 @@ impl<C: Cluster, P: ReadyProbe> ComputeBackend for KubernetesBackend<C, P> {
     }
 
     async fn stop(&self, r: &BackendRef, grace: Duration) -> Result<(), BackendError> {
-        let m = member_of(r)?;
-        let object = self.existing(m).await?;
+        let at = self.at(r)?;
+        let object = self.existing(&at).await?;
         if object.spec.suspend && stopped(&object) {
             return Ok(());
         }
@@ -501,31 +576,41 @@ impl<C: Cluster, P: ReadyProbe> ComputeBackend for KubernetesBackend<C, P> {
             .await?;
         let until = tokio::time::Instant::now() + grace + END_WAIT;
         loop {
-            match self.get(m).await? {
+            match self.get(&at).await? {
                 Some(object) if !stopped(&object) => {}
                 _ => return Ok(()),
             }
             if tokio::time::Instant::now() >= until {
-                return Err(unavailable(format!("member {m}: it has not ended")));
+                return Err(unavailable(format!(
+                    "member {}: it has not ended",
+                    at.member
+                )));
             }
             tokio::time::sleep(POLL).await;
         }
     }
 
     async fn delete(&self, r: &BackendRef) -> Result<(), BackendError> {
-        self.remove(member_of(r)?).await
+        self.remove(&self.at(r)?).await
     }
 
     async fn delete_member(&self, m: &MemberId) -> Result<(), BackendError> {
-        match self.remove(*m).await {
-            // Another install's object of that name: nothing of ours is held, and its Secrets are not ours.
-            Err(BackendError::ForeignRef { .. }) => Ok(()),
-            other => other,
+        for namespace in self.namespaces(self.install).await? {
+            let at = At {
+                namespace,
+                member: *m,
+            };
+            match self.remove(&at).await {
+                // Another install's object of that name: nothing of ours is held, and its Secrets are not ours.
+                Ok(()) | Err(BackendError::ForeignRef { .. }) => {}
+                other => return other,
+            }
         }
+        Ok(())
     }
 
     async fn observe(&self, r: &BackendRef) -> Result<Observed, BackendError> {
-        let m = member_of(r)?;
+        let at = self.at(r)?;
         let mut seen = Observed {
             state: ObservedState::Absent,
             address: None,
@@ -536,7 +621,7 @@ impl<C: Cluster, P: ReadyProbe> ComputeBackend for KubernetesBackend<C, P> {
             writer_lost: None,
             last_output: None,
         };
-        let Some(object) = self.get(m).await? else {
+        let Some(object) = self.get(&at).await? else {
             return Ok(seen);
         };
         match life(&object) {
@@ -544,9 +629,13 @@ impl<C: Cluster, P: ReadyProbe> ComputeBackend for KubernetesBackend<C, P> {
             Life::Starting => seen.state = ObservedState::Starting,
             Life::Ready { since } => {
                 seen.ready_at = since.map(|t| t.0);
-                let host = format!("{}.{}.svc", names::object(&m), self.config.namespace);
+                let host = format!("{}.{}.svc", names::object(&at.member), at.namespace);
                 seen.address = Some(format!("{host}:{CONNECT_PORT}"));
-                match self.probe.probe(&format!("{host}:{ADMIN_PORT}"), m).await {
+                match self
+                    .probe
+                    .probe(&format!("{host}:{ADMIN_PORT}"), at.member)
+                    .await
+                {
                     Some(identity) => {
                         seen.state = ObservedState::Running;
                         seen.reported_member = identity.member;
@@ -568,31 +657,43 @@ impl<C: Cluster, P: ReadyProbe> ComputeBackend for KubernetesBackend<C, P> {
     }
 
     async fn list(&self, owner: &InstallId) -> Result<Vec<(MemberId, BackendRef)>, BackendError> {
-        let found = self
-            .cluster
-            .computes(&owner.0.to_string())
-            .await
-            .map_err(api_error)?;
-        Ok(found
-            .into_iter()
-            .filter_map(|object| {
+        let mut found = Vec::new();
+        for namespace in self.namespaces(*owner).await? {
+            let objects = self
+                .cluster
+                .computes(&namespace, &owner.0.to_string())
+                .await
+                .map_err(api_error)?;
+            found.extend(objects.into_iter().filter_map(|object| {
                 let label = object.metadata.labels.as_ref()?.get(MEMBER_LABEL)?;
                 let m = MemberId(Uuid::parse_str(label).ok()?);
-                Some((m, reference(m)))
-            })
-            .collect())
+                Some((m, reference(m, &namespace)))
+            }));
+        }
+        Ok(found)
     }
 
     async fn update_trust(&self, r: &BackendRef, t: &TrustMaterial) -> Result<(), BackendError> {
-        let m = member_of(r)?;
-        let labels = self.existing(m).await?.metadata.labels.unwrap_or_default();
+        let at = self.at(r)?;
+        let labels = self
+            .existing(&at)
+            .await?
+            .metadata
+            .labels
+            .unwrap_or_default();
         self.cluster
-            .apply_secret(&names::trust_material(&m), &labels, trust_data(t))
+            .apply_secret(
+                &at.namespace,
+                &names::trust_material(&at.member),
+                &labels,
+                trust_data(t),
+            )
             .await
             .map_err(api_error)?;
         self.cluster
             .apply_secret(
-                &names::member_token(&m),
+                &at.namespace,
+                &names::member_token(&at.member),
                 &labels,
                 token_data(t.member_token.expose()),
             )
@@ -601,11 +702,17 @@ impl<C: Cluster, P: ReadyProbe> ComputeBackend for KubernetesBackend<C, P> {
     }
 
     async fn renew_token(&self, r: &BackendRef, token: &MemberToken) -> Result<(), BackendError> {
-        let m = member_of(r)?;
-        let labels = self.existing(m).await?.metadata.labels.unwrap_or_default();
+        let at = self.at(r)?;
+        let labels = self
+            .existing(&at)
+            .await?
+            .metadata
+            .labels
+            .unwrap_or_default();
         self.cluster
             .apply_secret(
-                &names::member_token(&m),
+                &at.namespace,
+                &names::member_token(&at.member),
                 &labels,
                 token_data(token.expose()),
             )

@@ -234,7 +234,23 @@ impl fmt::Debug for ServeConfig {
     }
 }
 
+/// Refuses a compute backend without an install authority.
+fn check_authority(computes: Option<&Computes>, authority: bool) -> Result<(), ServeError> {
+    match computes {
+        Some(computes) if !authority => Err(ServeError::Config(format!(
+            "{} is set but {AUTHORITY_DIR} is not: members are given the install authority's trust",
+            computes.selector()
+        ))),
+        _ => Ok(()),
+    }
+}
+
 impl ServeConfig {
+    /// As [`Self::from_vars`] checks it, for a backend set afterwards.
+    pub(super) fn check_authority(&self) -> Result<(), ServeError> {
+        check_authority(self.computes.as_ref(), self.authority_dir.is_some())
+    }
+
     /// Reads the configuration through `var` (the process environment in `main`): each database URL from the
     /// file its `*_URL_FILE` variable names (a mounted secret), each address from its variable, and the object
     /// store's settings ([`ObjectStoreConfig::from_vars`]) and the console's origin ([`CONSOLE_URL`](crate::config::CONSOLE_URL)).
@@ -258,14 +274,7 @@ impl ServeConfig {
             .map(PathBuf::from);
         let computes = Computes::from_vars(&var)?;
         let sandboxes = SandboxSettings::from_vars(&var)?;
-        if let Some(computes) = &computes
-            && authority_dir.is_none()
-        {
-            return Err(ServeError::Config(format!(
-                "{} is set but {AUTHORITY_DIR} is not: members are given the install authority's trust",
-                computes.selector()
-            )));
-        }
+        check_authority(computes.as_ref(), authority_dir.is_some())?;
         let listening = var(LISTEN_COMPUTE_INTERNAL).is_some_and(|a| !a.is_empty());
         Computes::check_access_check(computes.as_ref(), listening)?;
         let published = published_on_loopback(&var)?;

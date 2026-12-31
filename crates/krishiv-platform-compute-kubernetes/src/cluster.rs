@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The Kubernetes API calls of the backend, in the one compute namespace: [`Cluster`], and [`KubeApi`] over kube-rs.
+//! The Kubernetes API calls of the backend, each in the namespace it is given: [`Cluster`], and [`KubeApi`] over kube-rs.
 //!
 //! `platformd` writes `KrishivCluster` specs, the member's ConfigMap and Secrets, and nothing else: never a Pod or a
 //! Service (TA2.9). Every write is a server-side apply under the field manager [`FIELD_MANAGER`].
@@ -10,8 +10,9 @@ use std::fmt;
 use std::future::Future;
 use std::time::Duration;
 
-use k8s_openapi::api::core::v1::{ConfigMap, Secret};
+use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Secret};
 use kube::api::{DeleteParams, ListParams, ObjectMeta, Patch, PatchParams};
+use kube::core::NamespaceResourceScope;
 use kube::{Api, Client};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -37,28 +38,45 @@ pub enum ApiError {
     Lost(String),
 }
 
-/// The calls on the one compute namespace. Every call is bounded in time by its implementation.
+/// The calls on the compute namespaces. Every call is bounded in time by its implementation.
 pub trait Cluster: Send + Sync {
+    /// The labels of a namespace; `None` for a 404.
+    fn namespace_labels(
+        &self,
+        namespace: &str,
+    ) -> impl Future<Output = Result<Option<BTreeMap<String, String>>, ApiError>> + Send;
+    /// The names of the namespaces with the install label `install`.
+    fn namespaces(
+        &self,
+        install: &str,
+    ) -> impl Future<Output = Result<Vec<String>, ApiError>> + Send;
     /// The object by name; `None` for a 404.
     fn compute(
         &self,
+        namespace: &str,
         name: &str,
     ) -> impl Future<Output = Result<Option<KrishivCluster>, ApiError>> + Send;
     /// The objects with the install label `install`.
     fn computes(
         &self,
+        namespace: &str,
         install: &str,
     ) -> impl Future<Output = Result<Vec<KrishivCluster>, ApiError>> + Send;
-    /// Server-side apply of the object's metadata and spec.
+    /// Server-side apply of the object's metadata and spec, in the namespace it names.
     fn apply_compute(
         &self,
         object: &KrishivCluster,
     ) -> impl Future<Output = Result<(), ApiError>> + Send;
     /// Delete the object with foreground propagation, so it is gone only once its Pod is. A 404 is success.
-    fn delete_compute(&self, name: &str) -> impl Future<Output = Result<(), ApiError>> + Send;
+    fn delete_compute(
+        &self,
+        namespace: &str,
+        name: &str,
+    ) -> impl Future<Output = Result<(), ApiError>> + Send;
     /// Server-side apply of a ConfigMap.
     fn apply_config(
         &self,
+        namespace: &str,
         name: &str,
         labels: &BTreeMap<String, String>,
         data: BTreeMap<String, String>,
@@ -66,22 +84,29 @@ pub trait Cluster: Send + Sync {
     /// Server-side apply of an `Opaque` Secret.
     fn apply_secret(
         &self,
+        namespace: &str,
         name: &str,
         labels: &BTreeMap<String, String>,
         data: BTreeMap<String, String>,
     ) -> impl Future<Output = Result<(), ApiError>> + Send;
     /// Delete the ConfigMap. A 404 is success.
-    fn delete_config(&self, name: &str) -> impl Future<Output = Result<(), ApiError>> + Send;
+    fn delete_config(
+        &self,
+        namespace: &str,
+        name: &str,
+    ) -> impl Future<Output = Result<(), ApiError>> + Send;
     /// Delete the Secret. A 404 is success.
-    fn delete_secret(&self, name: &str) -> impl Future<Output = Result<(), ApiError>> + Send;
+    fn delete_secret(
+        &self,
+        namespace: &str,
+        name: &str,
+    ) -> impl Future<Output = Result<(), ApiError>> + Send;
 }
 
 /// [`Cluster`] over kube-rs.
 #[derive(Clone)]
 pub struct KubeApi {
-    computes: Api<KrishivCluster>,
-    config_maps: Api<ConfigMap>,
-    secrets: Api<Secret>,
+    client: Client,
 }
 
 impl fmt::Debug for KubeApi {
@@ -91,23 +116,28 @@ impl fmt::Debug for KubeApi {
 }
 
 impl KubeApi {
-    /// The APIs of `namespace` through the client of the environment: the pod's service account, or the kubeconfig.
-    /// `platformd` takes `kube` through this crate only (TA3.8).
+    /// Through the client of the environment: the pod's service account, or the kubeconfig. `platformd` takes `kube`
+    /// through this crate only (TA3.8).
     ///
     /// # Errors
     /// No cluster configuration was found, or the client could not be made from it.
-    pub async fn from_environment(namespace: &str) -> Result<Self, kube::Error> {
-        Ok(Self::new(Client::try_default().await?, namespace))
+    pub async fn from_environment() -> Result<Self, kube::Error> {
+        Ok(Self::new(Client::try_default().await?))
     }
 
-    /// The APIs of `namespace` through `client`.
+    /// Through `client`.
     #[must_use]
-    pub fn new(client: Client, namespace: &str) -> Self {
-        Self {
-            computes: Api::namespaced(client.clone(), namespace),
-            config_maps: Api::namespaced(client.clone(), namespace),
-            secrets: Api::namespaced(client, namespace),
-        }
+    pub fn new(client: Client) -> Self {
+        Self { client }
+    }
+
+    /// The API of one kind in `namespace`.
+    fn of<K>(&self, namespace: &str) -> Api<K>
+    where
+        K: kube::Resource<Scope = NamespaceResourceScope>,
+        K::DynamicType: Default,
+    {
+        Api::namespaced(self.client.clone(), namespace)
     }
 }
 
@@ -157,31 +187,72 @@ fn meta(name: &str, labels: &BTreeMap<String, String>) -> ObjectMeta {
     }
 }
 
+/// The objects with the install label `install`.
+fn of_install(install: &str) -> ListParams {
+    ListParams::default().labels(&format!("{INSTALL_LABEL}={install}"))
+}
+
 impl Cluster for KubeApi {
-    async fn compute(&self, name: &str) -> Result<Option<KrishivCluster>, ApiError> {
-        match call(self.computes.get(name)).await {
+    async fn namespace_labels(
+        &self,
+        namespace: &str,
+    ) -> Result<Option<BTreeMap<String, String>>, ApiError> {
+        let namespaces: Api<Namespace> = Api::all(self.client.clone());
+        match call(namespaces.get_metadata(namespace)).await {
+            Ok(found) => Ok(Some(found.metadata.labels.unwrap_or_default())),
+            Err(ApiError::Status { code: 404, .. }) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    async fn namespaces(&self, install: &str) -> Result<Vec<String>, ApiError> {
+        let namespaces: Api<Namespace> = Api::all(self.client.clone());
+        let found = call(namespaces.list_metadata(&of_install(install))).await?;
+        Ok(found
+            .items
+            .into_iter()
+            .filter_map(|n| n.metadata.name)
+            .collect())
+    }
+
+    async fn compute(
+        &self,
+        namespace: &str,
+        name: &str,
+    ) -> Result<Option<KrishivCluster>, ApiError> {
+        match call(self.of::<KrishivCluster>(namespace).get(name)).await {
             Ok(object) => Ok(Some(object)),
             Err(ApiError::Status { code: 404, .. }) => Ok(None),
             Err(e) => Err(e),
         }
     }
 
-    async fn computes(&self, install: &str) -> Result<Vec<KrishivCluster>, ApiError> {
-        let params = ListParams::default().labels(&format!("{INSTALL_LABEL}={install}"));
-        call(self.computes.list(&params)).await.map(|l| l.items)
+    async fn computes(
+        &self,
+        namespace: &str,
+        install: &str,
+    ) -> Result<Vec<KrishivCluster>, ApiError> {
+        call(
+            self.of::<KrishivCluster>(namespace)
+                .list(&of_install(install)),
+        )
+        .await
+        .map(|l| l.items)
     }
 
     async fn apply_compute(&self, object: &KrishivCluster) -> Result<(), ApiError> {
         let name = object.metadata.name.as_deref().unwrap_or_default();
-        apply(&self.computes, name, object).await
+        let namespace = object.metadata.namespace.as_deref().unwrap_or_default();
+        apply(&self.of(namespace), name, object).await
     }
 
-    async fn delete_compute(&self, name: &str) -> Result<(), ApiError> {
-        delete(&self.computes, name, DeleteParams::foreground()).await
+    async fn delete_compute(&self, namespace: &str, name: &str) -> Result<(), ApiError> {
+        delete::<KrishivCluster>(&self.of(namespace), name, DeleteParams::foreground()).await
     }
 
     async fn apply_config(
         &self,
+        namespace: &str,
         name: &str,
         labels: &BTreeMap<String, String>,
         data: BTreeMap<String, String>,
@@ -191,11 +262,12 @@ impl Cluster for KubeApi {
             data: Some(data),
             ..ConfigMap::default()
         };
-        apply(&self.config_maps, name, &object).await
+        apply(&self.of(namespace), name, &object).await
     }
 
     async fn apply_secret(
         &self,
+        namespace: &str,
         name: &str,
         labels: &BTreeMap<String, String>,
         data: BTreeMap<String, String>,
@@ -206,14 +278,14 @@ impl Cluster for KubeApi {
             string_data: Some(data),
             ..Secret::default()
         };
-        apply(&self.secrets, name, &object).await
+        apply(&self.of(namespace), name, &object).await
     }
 
-    async fn delete_config(&self, name: &str) -> Result<(), ApiError> {
-        delete(&self.config_maps, name, DeleteParams::default()).await
+    async fn delete_config(&self, namespace: &str, name: &str) -> Result<(), ApiError> {
+        delete::<ConfigMap>(&self.of(namespace), name, DeleteParams::default()).await
     }
 
-    async fn delete_secret(&self, name: &str) -> Result<(), ApiError> {
-        delete(&self.secrets, name, DeleteParams::default()).await
+    async fn delete_secret(&self, namespace: &str, name: &str) -> Result<(), ApiError> {
+        delete::<Secret>(&self.of(namespace), name, DeleteParams::default()).await
     }
 }

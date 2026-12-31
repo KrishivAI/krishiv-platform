@@ -11,6 +11,7 @@ use std::fmt::Write as _;
 use std::time::Duration;
 
 use krishiv_platform_compute_kubernetes::doctor::Definition;
+use krishiv_platform_compute_kubernetes::placement::Placement;
 use krishiv_platform_computes::local::{SubtreeFault, inspect_subtree};
 use krishiv_platform_store::Store;
 use krishiv_platform_store::doctor::{DatabaseRoles, DatabaseSchema};
@@ -18,6 +19,7 @@ use krishiv_platform_types::doctor::{Check, CheckFuture, CheckStatus, Finding};
 use serde::Serialize;
 
 use crate::compute_loop::Computes;
+use crate::ext::Extensions;
 use crate::serve::{AUTHORITY_DIR, RELEASE, ServeError};
 use crate::status::TELEMETRY;
 
@@ -163,11 +165,11 @@ fn no_answer() -> Finding {
 
 /// [`Definition::from_environment`] on a thread of its own, under [`CHECK_TIMEOUT`]: a kubeconfig's credential
 /// plugin may block, and a thread left behind does not hold the process open. `None`: it did not answer.
-async fn definition_from_environment(namespace: String) -> Option<Definition> {
+async fn definition_from_environment(placement: Placement) -> Option<Definition> {
     let runtime = tokio::runtime::Handle::current();
     let (send, receive) = tokio::sync::oneshot::channel();
     std::thread::spawn(move || {
-        let definition = runtime.block_on(Definition::from_environment(&namespace));
+        let definition = runtime.block_on(Definition::from_environment(placement));
         // The receiver is gone once the time is up.
         let _ = send.send(definition);
     });
@@ -212,8 +214,11 @@ impl Check for NoDatabaseSettings {
 struct ComputeSettings(Finding);
 
 impl ComputeSettings {
-    async fn from_vars(var: &impl Fn(&str) -> Option<String>) -> Self {
-        Self(match Computes::from_vars(var) {
+    async fn new(
+        computes: Result<Option<Computes>, ServeError>,
+        var: &impl Fn(&str) -> Option<String>,
+    ) -> Self {
+        Self(match computes {
             Err(_) => Finding::failure(
                 "a compute setting is missing or malformed, or two backends are set",
                 "run it with the environment `platformd serve` has; `serve` names the variable",
@@ -226,6 +231,9 @@ impl ComputeSettings {
             ),
             Ok(Some(Computes::Kubernetes(_))) => {
                 Finding::ok("the kubernetes settings are complete")
+            }
+            Ok(Some(Computes::Plugged(_))) => {
+                Finding::ok("computes run on the backend this binary links")
             }
             Ok(Some(Computes::Local(computes))) => match computes.local.cgroup {
                 None => Finding::warning(
@@ -287,10 +295,22 @@ impl Check for Telemetry {
 /// This installation's checks, run. `store` is [`crate::status::store`]'s answer; `var` reads the environment
 /// `serve` would have.
 pub async fn run(store: Result<Store, ServeError>, var: impl Fn(&str) -> Option<String>) -> Report {
-    let computes = ComputeSettings::from_vars(&var).await;
-    let definition = match Computes::from_vars(&var) {
+    // Boxed: the checks' future is large.
+    Box::pin(run_with(store, &Extensions::open(), var)).await
+}
+
+/// [`run`] for a binary that links `ext`.
+pub async fn run_with(
+    store: Result<Store, ServeError>,
+    ext: &Extensions,
+    var: impl Fn(&str) -> Option<String>,
+) -> Report {
+    let read =
+        || Computes::from_vars(&var).and_then(|c| Computes::or_plugged(c, ext.computes.as_ref()));
+    let computes = ComputeSettings::new(read(), &var).await;
+    let definition = match read() {
         Ok(Some(Computes::Kubernetes(k))) => {
-            Some(definition_from_environment(k.kubernetes.namespace.clone()).await)
+            Some(definition_from_environment(k.kubernetes.placement).await)
         }
         _ => None,
     };

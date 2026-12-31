@@ -15,6 +15,7 @@
 
 use std::collections::BTreeMap;
 
+pub use k8s_openapi::api::core::v1::Toleration;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{Condition, Time};
 use kube::CustomResource;
 use schemars::JsonSchema;
@@ -26,7 +27,7 @@ pub const ADMIN_PORT: u16 = 8080;
 pub const GROUP: &str = "cluster.krishiv.ai";
 /// The `krishiv.ai/crd-revision` of the `KrishivCluster` definition this module writes for; the chart's preflight
 /// refuses a cluster with an older one.
-pub const CRD_REVISION: u32 = 4;
+pub const CRD_REVISION: u32 = 5;
 /// The annotation of the definition that holds its revision.
 pub const CRD_REVISION_ANNOTATION: &str = "krishiv.ai/crd-revision";
 /// The field manager of `platformd`'s server-side applies (TA2.4 rule 1).
@@ -59,7 +60,7 @@ const REFUSED: [&str; 4] = [
 ];
 
 /// What `platformd` asks for one member.
-#[derive(CustomResource, Serialize, Deserialize, Clone, Debug, PartialEq, Eq, JsonSchema)]
+#[derive(CustomResource, Serialize, Deserialize, Clone, Debug, PartialEq, JsonSchema)]
 #[kube(
     group = "cluster.krishiv.ai",
     version = "v1alpha1",
@@ -102,6 +103,32 @@ pub struct KrishivClusterSpec {
     /// Engine settings. No secret.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub settings: BTreeMap<String, String>,
+    /// Where the member's Pod runs, and under which runtime.
+    #[serde(default, skip_serializing_if = "PodSettings::is_empty")]
+    pub pod: PodSettings,
+}
+
+/// Settings of the member's Pod. A field that is not set is left out: any change of it makes a new Pod.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PodSettings {
+    /// The labels a node must have.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub node_selector: BTreeMap<String, String>,
+    /// The taints of a node that do not keep the Pod off it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tolerations: Vec<Toleration>,
+    /// The `RuntimeClass`; the cluster's default runtime when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_class_name: Option<String>,
+}
+
+impl PodSettings {
+    /// Whether nothing is set.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// A member's size, as Kubernetes quantities.
@@ -406,6 +433,28 @@ mod tests {
         assert_eq!(v["memberTokenSecret"], "m-x-member");
         assert_eq!(v["settingsConfigMap"], "m-x-settings");
         assert_eq!(v.get("authSecret"), None);
+    }
+
+    #[test]
+    fn the_pod_settings_are_written_only_when_there_are_any() {
+        let mut spec = object(false, &Value::Null).spec;
+        assert_eq!(serde_json::to_value(&spec).expect("json").get("pod"), None);
+        spec.pod = PodSettings {
+            node_selector: BTreeMap::from([("example.com/pool".to_owned(), "a".to_owned())]),
+            tolerations: vec![Toleration {
+                key: Some("example.com/pool".to_owned()),
+                ..Toleration::default()
+            }],
+            runtime_class_name: Some("sandboxed".to_owned()),
+        };
+        assert_eq!(
+            serde_json::to_value(&spec).expect("json")["pod"],
+            json!({
+                "nodeSelector": {"example.com/pool": "a"},
+                "tolerations": [{"key": "example.com/pool"}],
+                "runtimeClassName": "sandboxed",
+            })
+        );
     }
 
     #[test]

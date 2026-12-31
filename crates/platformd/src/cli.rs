@@ -65,7 +65,7 @@ pub async fn run(ext: Extensions) -> ExitCode {
         Some("setup") => setup(rest).await,
         Some("upgrade-check") => upgrade_check(rest).await,
         Some("purge") => purge(rest).await,
-        Some("doctor") => doctor(rest).await,
+        Some("doctor") => doctor(rest, &ext).await,
         Some(other) => {
             let _ = writeln!(
                 std::io::stderr().lock(),
@@ -273,7 +273,7 @@ async fn serve(ext: &Extensions) -> Result<(), crate::serve::ServeError> {
 }
 
 /// `doctor [--json]`: the report on standard output; the exit code is the worst check's, 2 on a usage error.
-async fn doctor(words: &[String]) -> ExitCode {
+async fn doctor(words: &[String], ext: &Extensions) -> ExitCode {
     let json = match words {
         [] => false,
         [flag] if flag == "--json" => true,
@@ -286,7 +286,7 @@ async fn doctor(words: &[String]) -> ExitCode {
         }
     };
     let store = crate::status::store(|name| std::env::var(name).ok());
-    let report = crate::doctor::run(store, |name| std::env::var(name).ok()).await;
+    let report = crate::doctor::run_with(store, ext, |name| std::env::var(name).ok()).await;
     let text = if json {
         match report.to_json() {
             Ok(line) => line + "\n",

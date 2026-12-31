@@ -113,8 +113,8 @@ pub fn wall_ports(
         Some(Computes::Local(computes)) if !computes.local.host.is_loopback() => {
             ports.extend(computes.local.ports.clone());
         }
-        // The members of the other backend run in a cluster, not on this machine.
-        Some(Computes::Local(_) | Computes::Kubernetes(_)) | None => {}
+        // The members of the other backends do not run on this machine.
+        Some(Computes::Local(_) | Computes::Kubernetes(_) | Computes::Plugged(_)) | None => {}
     }
     ports.sort_unstable();
     ports.dedup();

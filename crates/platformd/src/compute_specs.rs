@@ -858,7 +858,7 @@ mod tests {
 
     #[test]
     fn a_kubernetes_members_admin_address_is_its_service_on_the_admin_port() {
-        let reference = super::kubernetes::reference(super::MemberId(Uuid::from_u128(1)));
+        let reference = super::kubernetes::reference(super::MemberId(Uuid::from_u128(1)), "ns");
         assert_eq!(
             super::admin_address(Some("member.ns.svc:15002"), Some(&reference)).ok(),
             Some(format!("member.ns.svc:{}", super::ADMIN_PORT))

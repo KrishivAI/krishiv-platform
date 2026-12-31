@@ -10,14 +10,12 @@ use krishiv_platform_compute_backend::MemberId;
 
 const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
 
-/// The `KrishivCluster` object's name, also its Pod's and its Service's.
-#[must_use]
-pub fn object(member: &MemberId) -> String {
-    let mut out = String::with_capacity(28);
-    out.push_str("m-");
+/// The 26 characters of an id's 16 bytes: another text for every id.
+pub(crate) fn base32(id: &[u8; 16]) -> String {
+    let mut out = String::with_capacity(26);
     let mut acc: u32 = 0;
     let mut bits = 0_u32;
-    for b in member.0.as_bytes() {
+    for b in id {
         acc = (acc << 8) | u32::from(*b);
         bits += 8;
         while bits >= 5 {
@@ -30,6 +28,12 @@ pub fn object(member: &MemberId) -> String {
         out.push(char::from(ALPHABET[((acc << (5 - bits)) & 31) as usize]));
     }
     out
+}
+
+/// The `KrishivCluster` object's name, also its Pod's and its Service's.
+#[must_use]
+pub fn object(member: &MemberId) -> String {
+    format!("m-{}", base32(member.0.as_bytes()))
 }
 
 /// The engine configuration's ConfigMap.

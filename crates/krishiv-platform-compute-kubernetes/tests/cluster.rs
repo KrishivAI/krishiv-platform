@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use http::{Request, Response};
 use krishiv_platform_compute_kubernetes::cluster::{ApiError, Cluster, KubeApi};
 use krishiv_platform_compute_kubernetes::engine_cluster::{
-    KrishivCluster, KrishivClusterSpec, Resources,
+    KrishivCluster, KrishivClusterSpec, PodSettings, Resources,
 };
 use kube::Client;
 use kube::client::Body;
@@ -59,7 +59,7 @@ fn server(code: u16, answer: Value) -> (KubeApi, Log) {
             Ok::<_, Infallible>(response)
         }
     });
-    (KubeApi::new(Client::new(service, "other"), "ns"), log)
+    (KubeApi::new(Client::new(service, "other")), log)
 }
 
 fn core(kind: &str) -> Vec<u8> {
@@ -80,7 +80,7 @@ fn requests(log: &Log) -> Vec<Seen> {
 }
 
 fn object() -> KrishivCluster {
-    KrishivCluster::new(
+    let mut object = KrishivCluster::new(
         "kc-1",
         KrishivClusterSpec {
             version: "0.4.0".to_owned(),
@@ -94,8 +94,11 @@ fn object() -> KrishivCluster {
             suspend_reason: None,
             drain_grace_seconds: 1,
             settings: BTreeMap::new(),
+            pod: PodSettings::default(),
         },
-    )
+    );
+    object.metadata.namespace = Some("ns".to_owned());
+    object
 }
 
 const COMPUTES: &str = "/apis/cluster.krishiv.ai/v1alpha1/namespaces/ns/krishivclusters";
@@ -104,7 +107,7 @@ const COMPUTES: &str = "/apis/cluster.krishiv.ai/v1alpha1/namespaces/ns/krishivc
 async fn an_object_is_read_listed_by_its_install_and_a_missing_one_is_none() {
     let found = serde_json::to_value(object()).unwrap_or_default();
     let (api, log) = server(200, found.clone());
-    let read = api.compute("kc-1").await;
+    let read = api.compute("ns", "kc-1").await;
     assert_eq!(read.map(|o| o.map(|o| o.spec)), Ok(Some(object().spec)));
     assert_eq!(requests(&log)[0].path, format!("{COMPUTES}/kc-1"));
 
@@ -113,7 +116,7 @@ async fn an_object_is_read_listed_by_its_install_and_a_missing_one_is_none() {
         "metadata": {}, "items": [found],
     });
     let (api, log) = server(200, list);
-    assert_eq!(api.computes("i-1").await.map(|l| l.len()), Ok(1));
+    assert_eq!(api.computes("ns", "i-1").await.map(|l| l.len()), Ok(1));
     let asked = &requests(&log)[0];
     assert_eq!(asked.path, COMPUTES);
     assert!(
@@ -125,7 +128,10 @@ async fn an_object_is_read_listed_by_its_install_and_a_missing_one_is_none() {
     );
 
     let (api, _) = server(404, status(404));
-    assert_eq!(api.compute("kc-1").await.map(|o| o.is_none()), Ok(true));
+    assert_eq!(
+        api.compute("ns", "kc-1").await.map(|o| o.is_none()),
+        Ok(true)
+    );
 }
 
 #[tokio::test]
@@ -135,12 +141,18 @@ async fn an_answer_of_the_server_keeps_its_code_and_message() {
         code: 403,
         message: "said no".to_owned(),
     };
-    assert_eq!(api.compute("kc-1").await.map(drop), Err(refused.clone()));
-    assert_eq!(api.computes("i").await.map(drop), Err(refused.clone()));
+    assert_eq!(
+        api.compute("ns", "kc-1").await.map(drop),
+        Err(refused.clone())
+    );
+    assert_eq!(
+        api.computes("ns", "i").await.map(drop),
+        Err(refused.clone())
+    );
     assert_eq!(api.apply_compute(&object()).await, Err(refused.clone()));
-    assert_eq!(api.delete_compute("kc-1").await, Err(refused.clone()));
-    assert_eq!(api.delete_config("c").await, Err(refused.clone()));
-    assert_eq!(api.delete_secret("s").await, Err(refused));
+    assert_eq!(api.delete_compute("ns", "kc-1").await, Err(refused.clone()));
+    assert_eq!(api.delete_config("ns", "c").await, Err(refused.clone()));
+    assert_eq!(api.delete_secret("ns", "s").await, Err(refused));
 }
 
 #[tokio::test]
@@ -149,8 +161,11 @@ async fn an_apply_forces_the_platform_field_manager() {
     let data = BTreeMap::from([("k".to_owned(), "v".to_owned())]);
     let (api, log) = server(200, serde_json::to_value(object()).unwrap_or_default());
     assert_eq!(api.apply_compute(&object()).await, Ok(()));
-    assert_eq!(api.apply_config("c", &labels, data.clone()).await, Ok(()));
-    assert_eq!(api.apply_secret("s", &labels, data).await, Ok(()));
+    assert_eq!(
+        api.apply_config("ns", "c", &labels, data.clone()).await,
+        Ok(())
+    );
+    assert_eq!(api.apply_secret("ns", "s", &labels, data).await, Ok(()));
     let asked = requests(&log);
     let paths: Vec<&str> = asked.iter().map(|r| r.path.as_str()).collect();
     assert_eq!(
@@ -177,9 +192,9 @@ async fn an_apply_forces_the_platform_field_manager() {
 #[tokio::test]
 async fn a_delete_of_a_missing_object_succeeds_and_a_compute_goes_after_its_pod() {
     let (api, log) = server(404, status(404));
-    assert_eq!(api.delete_compute("kc-1").await, Ok(()));
-    assert_eq!(api.delete_config("c").await, Ok(()));
-    assert_eq!(api.delete_secret("s").await, Ok(()));
+    assert_eq!(api.delete_compute("ns", "kc-1").await, Ok(()));
+    assert_eq!(api.delete_config("ns", "c").await, Ok(()));
+    assert_eq!(api.delete_secret("ns", "s").await, Ok(()));
     let asked = requests(&log);
     assert!(asked.iter().all(|r| r.method == "DELETE"));
     assert!(asked[0].body.contains("Foreground"), "{}", asked[0].body);
@@ -189,19 +204,52 @@ async fn a_delete_of_a_missing_object_succeeds_and_a_compute_goes_after_its_pod(
 #[tokio::test(start_paused = true)]
 async fn no_answer_is_a_lost_call() {
     let silent = service_fn(|_: Request<Body>| pending::<Result<Response<Body>, Infallible>>());
-    let api = KubeApi::new(Client::new(silent, "ns"), "ns");
+    let api = KubeApi::new(Client::new(silent, "other"));
     assert_eq!(
-        api.compute("kc-1").await.map(drop),
+        api.compute("ns", "kc-1").await.map(drop),
         Err(ApiError::Lost("no answer in 30s".to_owned()))
     );
     let broken = service_fn(|_: Request<Body>| async {
         Err::<Response<Body>, _>(std::io::Error::other("connection reset"))
     });
-    let api = KubeApi::new(Client::new(broken, "ns"), "ns");
-    let lost = api.delete_secret("s").await;
+    let api = KubeApi::new(Client::new(broken, "other"));
+    let lost = api.delete_secret("ns", "s").await;
     assert!(
         matches!(&lost, Err(ApiError::Lost(why)) if why.contains("connection reset")),
         "{lost:?}"
     );
     assert!(format!("{api:?}").starts_with("KubeApi"));
+}
+
+#[tokio::test]
+async fn an_installs_namespaces_are_listed_and_ones_labels_read() {
+    let meta = json!({ "name": "org-a", "labels": { "krishiv.ai/org": "a" } });
+    let one = json!({
+        "apiVersion": "meta.k8s.io/v1", "kind": "PartialObjectMetadata", "metadata": meta,
+    });
+    let (api, log) = server(200, one.clone());
+    let labels = BTreeMap::from([("krishiv.ai/org".to_owned(), "a".to_owned())]);
+    assert_eq!(api.namespace_labels("org-a").await, Ok(Some(labels)));
+    assert_eq!(requests(&log)[0].path, "/api/v1/namespaces/org-a");
+    let (api, _) = server(404, status(404));
+    assert_eq!(api.namespace_labels("org-a").await, Ok(None));
+
+    let list = json!({
+        "apiVersion": "meta.k8s.io/v1", "kind": "PartialObjectMetadataList",
+        "metadata": {}, "items": [one],
+    });
+    let (api, log) = server(200, list);
+    assert_eq!(api.namespaces("i-1").await, Ok(vec!["org-a".to_owned()]));
+    let asked = &requests(&log)[0];
+    assert_eq!(asked.path, "/api/v1/namespaces");
+    assert!(
+        asked
+            .query
+            .contains("labelSelector=krishiv.ai%2Finstall%3Di-1"),
+        "{}",
+        asked.query
+    );
+    // An install that cannot be asked is not one without namespaces.
+    let (api, _) = server(403, status(403));
+    assert!(api.namespaces("i-1").await.is_err());
 }

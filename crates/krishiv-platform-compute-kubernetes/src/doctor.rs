@@ -3,24 +3,30 @@
 //! `platformd doctor`'s check of the cluster: `KrishivCluster` is served and its definition is not older than this
 //! release. It only reads.
 //!
-//! `platformd`'s Role is namespaced, so it may not read the definition object itself (a cluster-scoped one): there the
-//! check says so and leaves the revision to the chart's preflight. It gets no ClusterRole for this: installing the
-//! platform chart would then need cluster-admin rights.
+//! `platformd` may not read the definition object itself (a cluster-scoped one): there the check says so and leaves the
+//! revision to the chart's preflight. It gets no ClusterRole for this: installing the platform chart in its shared form
+//! would then need cluster-admin rights.
+//!
+//! With a namespace per organization it asks in the first of them: whether each has its rights shows when a compute
+//! starts there.
 
 use std::fmt;
 
+use k8s_openapi::api::core::v1::Namespace;
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
 use krishiv_platform_types::doctor::{Check, CheckFuture, Finding};
 use kube::api::ListParams;
 use kube::{Api, Client, CustomResourceExt};
 
+use crate::backend::ORG_LABEL;
 use crate::cluster::{ApiError, call};
-use crate::engine_cluster::{CRD_REVISION, CRD_REVISION_ANNOTATION, KrishivCluster};
+use crate::engine_cluster::{CRD_REVISION, CRD_REVISION_ANNOTATION, INSTALL_LABEL, KrishivCluster};
+use crate::placement::Placement;
 
-/// The `KrishivCluster` definition in the cluster, as `platformd` sees it from `namespace`.
+/// The `KrishivCluster` definition in the cluster, as `platformd` sees it from where members run.
 pub struct Definition {
     client: Option<Client>,
-    namespace: String,
+    placement: Placement,
 }
 
 impl fmt::Debug for Definition {
@@ -32,19 +38,52 @@ impl fmt::Debug for Definition {
 impl Definition {
     /// Through the client of the environment, as [`crate::cluster::KubeApi::from_environment`] makes it. With no
     /// cluster configuration the check is a failure.
-    pub async fn from_environment(namespace: &str) -> Self {
+    pub async fn from_environment(placement: Placement) -> Self {
         Self {
             client: Client::try_default().await.ok(),
-            namespace: namespace.to_owned(),
+            placement,
         }
     }
 
     /// Through `client`.
     #[must_use]
-    pub fn new(client: Client, namespace: &str) -> Self {
+    pub fn new(client: Client, placement: Placement) -> Self {
         Self {
             client: Some(client),
-            namespace: namespace.to_owned(),
+            placement,
+        }
+    }
+
+    /// The namespace to ask in, or the finding that there is none.
+    async fn namespace(&self, client: &Client) -> Result<String, Finding> {
+        let prefix = match &self.placement {
+            Placement::Shared { namespace } => return Ok(namespace.clone()),
+            Placement::PerOrganization { prefix } => prefix,
+        };
+        let namespaces: Api<Namespace> = Api::all(client.clone());
+        let labelled = ListParams::default().labels(&format!("{INSTALL_LABEL},{ORG_LABEL}"));
+        match call(namespaces.list_metadata(&labelled)).await {
+            Ok(found) => found
+                .items
+                .into_iter()
+                .filter_map(|n| n.metadata.name)
+                .find(|name| name.starts_with(prefix.as_str()))
+                .ok_or_else(|| {
+                    Finding::warning(
+                        "no organization has a namespace yet, so none of its computes can start",
+                        "make each organization's namespace, with its two labels, before it starts a compute",
+                    )
+                }),
+            Err(ApiError::Status {
+                code: 401 | 403, ..
+            }) => Err(Finding::failure(
+                "the API server refuses platformd the list of namespaces",
+                "let platformd's service account get and list namespaces, as the platform chart does",
+            )),
+            Err(_) => Err(Finding::failure(
+                "the Kubernetes API server did not answer the list of namespaces",
+                "look at the API server and at platformd's way to it",
+            )),
         }
     }
 
@@ -55,7 +94,11 @@ impl Definition {
                 "run it where `platformd serve` runs: in its pod, or with its kubeconfig",
             );
         };
-        let computes: Api<KrishivCluster> = Api::namespaced(client.clone(), &self.namespace);
+        let namespace = match self.namespace(client).await {
+            Ok(namespace) => namespace,
+            Err(finding) => return finding,
+        };
+        let computes: Api<KrishivCluster> = Api::namespaced(client.clone(), &namespace);
         match call(computes.list(&ListParams::default().limit(1))).await {
             Ok(_) => {}
             Err(ApiError::Status { code: 404, .. }) => {

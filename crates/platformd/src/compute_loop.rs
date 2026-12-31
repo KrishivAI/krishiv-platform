@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! `serve`'s compute manager loop (J6-A2, KB-1): with [`LOCAL_ENGINE`] or [`KUBERNETES_NAMESPACE`] set, `serve`
+//! (or [`KUBERNETES_NAMESPACE_PREFIX`]), or a backend the binary links ([`crate::ext::PluggedComputes`]), it
 //! runs one [`Executor`] beside its listeners, so a compute asked to start gets a member, given the spec of
 //! [`PlatformSpecs`]: a `krishiv server` child of `platformd` ([`LocalBackend`]), or a `KrishivCluster` object the
 //! engine's operator runs ([`KubernetesBackend`]), either checked ready by the admin probe ([`AdminProbe`]). Without either
@@ -41,8 +42,11 @@ use krishiv_platform_compute_kubernetes::backend::{
     self as kubernetes, KubernetesBackend, KubernetesConfig,
 };
 use krishiv_platform_compute_kubernetes::cluster::KubeApi;
+use krishiv_platform_compute_kubernetes::placement::{NamespacePrefix, Placement};
 use krishiv_platform_computes::admission::Admission;
-use krishiv_platform_computes::backend::{ComputeBackend, EngineArtifact, InstallId, MemberId};
+use krishiv_platform_computes::backend::{
+    AnyBackend, ComputeBackend, EngineArtifact, InstallId, MemberId,
+};
 use krishiv_platform_computes::engine::{EngineCatalog, Version};
 use krishiv_platform_computes::local::{AdminProbe, LocalBackend, LocalConfig, ReadyProbe};
 use krishiv_platform_computes::orphans::{SweepError, Sweeper, Swept};
@@ -63,6 +67,7 @@ use crate::admin_trust::{RecordedTrust, warn_old_members};
 use crate::compute_internal::ICEBERG_ROOT;
 use crate::compute_specs::{CatalogWiring, MemberCredentials, MemberEngine, PlatformSpecs};
 use crate::event_collectors::EventCollectors;
+use crate::ext::{OpenComputes, PluggedComputes};
 use crate::install_authority::{InstallAuthority, ProgramCertificates};
 use crate::log_text::{error_text, log_error};
 use crate::serve::{LISTEN_COMPUTE_INTERNAL, ServeError, log};
@@ -116,8 +121,14 @@ pub const LOCAL_CGROUP: &str = "KRISHIV_COMPUTES_LOCAL_CGROUP";
 /// The `krishiv-logwriter` binary; unset: members' output goes to files in their directory.
 pub const LOCAL_LOG_WRITER: &str = "KRISHIV_COMPUTES_LOCAL_LOG_WRITER";
 
-/// The namespace `kubernetes` members run in; set, `serve` runs the compute loop over the cluster it is in.
+/// The one namespace `kubernetes` members run in; set, `serve` runs the compute loop over the cluster it is in.
 pub const KUBERNETES_NAMESPACE: &str = "KRISHIV_COMPUTES_KUBERNETES_NAMESPACE";
+/// Instead of [`KUBERNETES_NAMESPACE`]: what the names of the organizations' namespaces start with. Each organization's
+/// members then run in a namespace and on nodes of their own ([`Placement::PerOrganization`]). Changing from one to the
+/// other needs every compute stopped first: a member of the other form is not found again.
+pub const KUBERNETES_NAMESPACE_PREFIX: &str = "KRISHIV_COMPUTES_KUBERNETES_NAMESPACE_PREFIX";
+/// The `RuntimeClass` of members' pods, for example a sandboxed one; unset: the cluster's default.
+pub const KUBERNETES_RUNTIME_CLASS: &str = "KRISHIV_COMPUTES_KUBERNETES_RUNTIME_CLASS";
 /// The engine image members run, pinned by digest (required with the namespace).
 pub const KUBERNETES_IMAGE: &str = "KRISHIV_COMPUTES_KUBERNETES_IMAGE";
 /// That image's exact engine version (required with the namespace).
@@ -267,20 +278,38 @@ pub struct KubernetesComputes {
 }
 
 impl KubernetesComputes {
-    /// The settings through `var`; `None` when [`KUBERNETES_NAMESPACE`] is unset or empty.
+    /// The settings through `var`; `None` when neither [`KUBERNETES_NAMESPACE`] nor [`KUBERNETES_NAMESPACE_PREFIX`]
+    /// is set.
     ///
     /// # Errors
     /// [`ServeError::Config`] naming the variable that is missing or malformed.
     pub fn from_vars(var: &impl Fn(&str) -> Option<String>) -> Result<Option<Self>, ServeError> {
         let set = |name: &str| var(name).filter(|v| !v.is_empty());
-        let Some(namespace) = set(KUBERNETES_NAMESPACE) else {
-            return Ok(None);
+        let (selector, placement) = match (
+            set(KUBERNETES_NAMESPACE),
+            set(KUBERNETES_NAMESPACE_PREFIX),
+        ) {
+            (None, None) => return Ok(None),
+            (Some(_), Some(_)) => {
+                return Err(ServeError::Config(format!(
+                    "{KUBERNETES_NAMESPACE} and {KUBERNETES_NAMESPACE_PREFIX} are both set: members run in one \
+                         namespace, or in one per organization"
+                )));
+            }
+            (Some(namespace), None) => (KUBERNETES_NAMESPACE, Placement::Shared { namespace }),
+            (None, Some(text)) => {
+                let prefix = NamespacePrefix::parse(&text).map_err(|e| {
+                    ServeError::Config(format!("{KUBERNETES_NAMESPACE_PREFIX}: `{text}`: {e}"))
+                })?;
+                (
+                    KUBERNETES_NAMESPACE_PREFIX,
+                    Placement::PerOrganization { prefix },
+                )
+            }
         };
         let required = |name: &str| {
             set(name).ok_or_else(|| {
-                ServeError::Config(format!(
-                    "{name} is not set (required with {KUBERNETES_NAMESPACE})"
-                ))
+                ServeError::Config(format!("{name} is not set (required with {selector})"))
             })
         };
         let image = required(KUBERNETES_IMAGE)?;
@@ -312,7 +341,8 @@ impl KubernetesComputes {
                 pipelines: false,
             },
             kubernetes: KubernetesConfig {
-                namespace,
+                placement,
+                runtime_class: set(KUBERNETES_RUNTIME_CLASS),
                 ephemeral_storage_bytes: BTreeMap::new(),
                 default_ephemeral_storage_bytes: ephemeral,
                 drain_grace_seconds: drain_grace_seconds(),
@@ -329,7 +359,46 @@ pub enum Computes {
     Local(LocalComputes),
     /// Members are `KrishivCluster` objects.
     Kubernetes(KubernetesComputes),
+    /// Members run where a backend that this binary links puts them.
+    Plugged(Plugged),
 }
+
+/// A linked backend and the engine its members run, asked of it once.
+#[derive(Clone)]
+pub struct Plugged {
+    engine: MemberEngine,
+    computes: Arc<dyn PluggedComputes>,
+}
+
+impl Plugged {
+    /// The settings of `computes`.
+    #[must_use]
+    pub fn new(computes: Arc<dyn PluggedComputes>) -> Self {
+        Self {
+            engine: computes.engine(),
+            computes,
+        }
+    }
+}
+
+impl std::fmt::Debug for Plugged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Plugged")
+            .field("engine", &self.engine)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PartialEq for Plugged {
+    fn eq(&self, other: &Self) -> bool {
+        self.engine == other.engine && Arc::ptr_eq(&self.computes, &other.computes)
+    }
+}
+
+impl Eq for Plugged {}
+
+/// What an error calls a linked backend, which no variable selected.
+const LINKED: &str = "the compute backend this binary links";
 
 impl Computes {
     /// The settings through `var`; `None` when neither backend is configured.
@@ -341,8 +410,9 @@ impl Computes {
             LocalComputes::from_vars(var)?,
             KubernetesComputes::from_vars(var)?,
         ) {
-            (Some(_), Some(_)) => Err(ServeError::Config(format!(
-                "{LOCAL_ENGINE} and {KUBERNETES_NAMESPACE} are both set: a platformd runs one backend"
+            (Some(_), Some(kubernetes)) => Err(ServeError::Config(format!(
+                "{LOCAL_ENGINE} and {} are both set: a platformd runs one backend",
+                Self::Kubernetes(kubernetes).selector()
             ))),
             (Some(local), None) => Ok(Some(Self::Local(local))),
             (None, Some(kubernetes)) => Ok(Some(Self::Kubernetes(kubernetes))),
@@ -356,12 +426,34 @@ impl Computes {
         self.engine().backend()
     }
 
-    /// The variable that selected it.
+    /// `configured`, or the backend `plugged` that the binary links.
+    ///
+    /// # Errors
+    /// [`ServeError::Config`] when there are both.
+    pub fn or_plugged(
+        configured: Option<Self>,
+        plugged: Option<&Arc<dyn PluggedComputes>>,
+    ) -> Result<Option<Self>, ServeError> {
+        match (configured, plugged) {
+            (Some(configured), Some(_)) => Err(ServeError::Config(format!(
+                "{} is set, but this binary links a compute backend of its own: unset it",
+                configured.selector()
+            ))),
+            (None, Some(plugged)) => Ok(Some(Self::Plugged(Plugged::new(Arc::clone(plugged))))),
+            (configured, None) => Ok(configured),
+        }
+    }
+
+    /// The variable that selected it, or what an error calls a linked one.
     #[must_use]
     pub fn selector(&self) -> &'static str {
         match self {
             Self::Local(_) => LOCAL_ENGINE,
-            Self::Kubernetes(_) => KUBERNETES_NAMESPACE,
+            Self::Kubernetes(c) => match c.kubernetes.placement {
+                Placement::Shared { .. } => KUBERNETES_NAMESPACE,
+                Placement::PerOrganization { .. } => KUBERNETES_NAMESPACE_PREFIX,
+            },
+            Self::Plugged(_) => LINKED,
         }
     }
 
@@ -373,6 +465,7 @@ impl Computes {
         let name = match self {
             Self::Local(_) => LOCAL_ENGINE_VERSION,
             Self::Kubernetes(_) => KUBERNETES_ENGINE_VERSION,
+            Self::Plugged(_) => LINKED,
         };
         Version::parse(&self.engine().version)
             .map(EngineCatalog::installed)
@@ -386,9 +479,15 @@ impl Computes {
     /// # Errors
     /// [`ServeError::Config`] naming both variables.
     pub fn check_access_check(computes: Option<&Self>, listening: bool) -> Result<(), ServeError> {
-        if computes.is_some_and(|c| c.engine().access_check) && !listening {
+        if let Some(computes) = computes.filter(|c| c.engine().access_check)
+            && !listening
+        {
+            let asks = match computes {
+                Self::Plugged(_) => LINKED,
+                _ => LOCAL_ENGINE_ACCESS_CHECK,
+            };
             return Err(ServeError::Config(format!(
-                "{LOCAL_ENGINE_ACCESS_CHECK} is true but {LISTEN_COMPUTE_INTERNAL} is not set: members ask at that \
+                "{asks} has members ask platformd first, but {LISTEN_COMPUTE_INTERNAL} is not set: members ask at that \
                  listener before they open a session"
             )));
         }
@@ -399,12 +498,20 @@ impl Computes {
         match self {
             Self::Local(c) => &c.engine,
             Self::Kubernetes(c) => &c.engine,
+            Self::Plugged(c) => &c.engine,
         }
     }
 }
 
-/// The `kubernetes` backend's probe: the admin probe at an address the member's Service name resolves to.
-struct ServiceProbe(AdminProbe);
+/// The admin probe at an address the member's Service name resolves to: what a [`KubernetesBackend`] checks a member
+/// ready with. Only `serve` makes one, with the install's trust.
+pub struct ServiceProbe(AdminProbe);
+
+impl std::fmt::Debug for ServiceProbe {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ServiceProbe").finish_non_exhaustive()
+    }
+}
 
 impl kubernetes::ReadyProbe for ServiceProbe {
     async fn probe(&self, admin: &str, member: MemberId) -> Option<kubernetes::Identity> {
@@ -622,10 +729,9 @@ pub(crate) async fn run(
                 () = collectors.watch() => {}
             }
         }
-        Backend::Kubernetes(backend) => {
+        Backend::Any(backend) => {
             execute(
-                &store, &authority, &readers, &*backend, install, &specs, &admission, &metrics,
-                stop,
+                &store, &authority, &readers, &backend, install, &specs, &admission, &metrics, stop,
             )
             .await
         }
@@ -745,7 +851,7 @@ fn signer_keys<'a>(
 /// The opened backend.
 enum Backend {
     Local(Box<LocalBackend<AdminProbe>>),
-    Kubernetes(Box<KubernetesBackend<KubeApi, ServiceProbe>>),
+    Any(AnyBackend),
 }
 
 /// What the executor needs: the program certificates, the install and the opened backend.
@@ -775,11 +881,7 @@ async fn start(
         let (certificates, trust) = (presented.clone(), Arc::clone(&trust));
         Box::pin(async move { trust.tls(&certificates, member).await })
     }));
-    let named = match computes {
-        Computes::Local(computes) => computes.engine.member_id,
-        Computes::Kubernetes(computes) => computes.engine.member_id,
-    };
-    if !named {
+    if !computes.engine().member_id {
         probe = probe.with_unnamed_members();
     }
     let backend = match computes {
@@ -797,15 +899,24 @@ async fn start(
         }
         Computes::Kubernetes(computes) => {
             let config = computes.kubernetes.clone();
-            let cluster = KubeApi::from_environment(&config.namespace)
+            let cluster = KubeApi::from_environment()
                 .await
                 .map_err(|e| format!("the kubernetes client: {e}"))?;
-            Backend::Kubernetes(Box::new(KubernetesBackend::new(
+            Backend::Any(AnyBackend::new(KubernetesBackend::new(
                 config,
                 install,
                 cluster,
                 ServiceProbe(probe),
             )))
+        }
+        Computes::Plugged(plugged) => {
+            let with = OpenComputes {
+                install,
+                probe: ServiceProbe(probe),
+                compute_internal: compute_internal.map(str::to_owned),
+            };
+            let opened = plugged.computes.open(with).await;
+            Backend::Any(opened.map_err(|e| format!("the linked compute backend: {e}"))?)
         }
     };
     Ok(Some((certificates, install, backend)))
@@ -906,6 +1017,41 @@ mod tests {
             "a graceful stop is not cut before the pass's kill"
         );
 
+        // A namespace of each organization's own, and the runtime of the members' pods.
+        let mut apart = kube.to_vec();
+        apart[0] = (KUBERNETES_NAMESPACE_PREFIX, "krishiv-org-");
+        apart.push((KUBERNETES_RUNTIME_CLASS, "gvisor"));
+        let got = Computes::from_vars(&vars(&apart)).map_err(|e| e.to_string())?;
+        let got = got.ok_or("no backend")?;
+        assert_eq!(got.selector(), KUBERNETES_NAMESPACE_PREFIX);
+        let Computes::Kubernetes(got) = got else {
+            return Err("not kubernetes".to_owned());
+        };
+        assert!(matches!(
+            &got.kubernetes.placement,
+            Placement::PerOrganization { prefix } if prefix.as_str() == "krishiv-org-"
+        ));
+        assert_eq!(got.kubernetes.runtime_class.as_deref(), Some("gvisor"));
+        apart.push((KUBERNETES_NAMESPACE, "krishiv-computes"));
+        let error = Computes::from_vars(&vars(&apart))
+            .err()
+            .ok_or("one namespace and one of each organization's own")?;
+        assert!(
+            error.to_string().contains(KUBERNETES_NAMESPACE_PREFIX),
+            "{error}"
+        );
+        for bad in ["Krishiv-", "krishiv", "-", &format!("{}-", "k".repeat(37))] {
+            let mut pairs = kube.to_vec();
+            pairs[0] = (KUBERNETES_NAMESPACE_PREFIX, bad);
+            let error = Computes::from_vars(&vars(&pairs))
+                .err()
+                .ok_or_else(|| format!("the prefix {bad} is accepted"))?;
+            assert!(
+                error.to_string().contains(KUBERNETES_NAMESPACE_PREFIX),
+                "{error}"
+            );
+        }
+
         for skip in 1..kube.len() {
             let mut pairs = kube.to_vec();
             let (name, _) = pairs.remove(skip);
@@ -938,6 +1084,57 @@ mod tests {
         ]);
         assert!(Computes::from_vars(&vars(&both)).is_err(), "two backends");
         assert_eq!(Computes::from_vars(&vars(&[])).ok(), Some(None));
+        Ok(())
+    }
+
+    /// A linked backend that is never opened.
+    struct Linked(MemberEngine);
+
+    impl PluggedComputes for Linked {
+        fn engine(&self) -> MemberEngine {
+            self.0.clone()
+        }
+
+        fn open(
+            &self,
+            _: OpenComputes,
+        ) -> std::pin::Pin<Box<dyn Future<Output = Result<AnyBackend, String>> + Send + '_>>
+        {
+            Box::pin(async { Err("not opened here".to_owned()) })
+        }
+    }
+
+    #[test]
+    fn a_linked_backend_is_used_and_never_beside_a_configured_one() -> Result<(), String> {
+        let local = Computes::from_vars(&vars(&[
+            (LOCAL_ENGINE, "/bin/krishiv"),
+            (LOCAL_ENGINE_VERSION, "0.3.1"),
+            (LOCAL_ENGINE_MEMBER_ID, "false"),
+            (LOCAL_ROOT, "/var/lib/platformd/computes"),
+            (LOCAL_PORTS, "20000-20099"),
+        ]))
+        .map_err(|e| e.to_string())?
+        .ok_or("no backend")?;
+        let mut engine = local.engine().clone();
+        engine.artifact = EngineArtifact::Image("registry.example/krishiv".to_owned());
+        engine.access_check = true;
+        let linked: Arc<dyn PluggedComputes> = Arc::new(Linked(engine));
+
+        let both = Computes::or_plugged(Some(local.clone()), Some(&linked));
+        assert!(both.is_err_and(|e| e.to_string().contains(LOCAL_ENGINE)));
+        assert_eq!(
+            Computes::or_plugged(Some(local.clone()), None).ok(),
+            Some(Some(local))
+        );
+        assert_eq!(Computes::or_plugged(None, None).ok(), Some(None));
+
+        let used = Computes::or_plugged(None, Some(&linked)).map_err(|e| e.to_string())?;
+        let got = used.as_ref().ok_or("the linked backend is not used")?;
+        assert_eq!(got.backend(), kubernetes::KIND);
+        assert!(got.engines().is_ok());
+        // Its engine's members ask first, so they need the listener too.
+        assert!(Computes::check_access_check(used.as_ref(), false).is_err());
+        assert!(Computes::check_access_check(used.as_ref(), true).is_ok());
         Ok(())
     }
 

@@ -8,7 +8,7 @@ The KrishivCluster definition revision `platformd` writes for. Kept equal to
 `krishiv_platform_compute_kubernetes::engine_cluster::CRD_REVISION` by that crate's tests/chart.rs.
 */}}
 {{- define "krishiv.clusterCrdRevision" -}}
-4
+5
 {{- end }}
 
 {{- define "krishiv.installId" -}}

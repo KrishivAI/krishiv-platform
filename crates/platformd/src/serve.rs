@@ -236,7 +236,13 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
 /// As [`start`].
 pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Started, ServeError> {
     // Boxed: the start's future is large enough to overflow a thread's default stack in a caller's future.
-    Box::pin(start_parts(config, ext)).await
+    if ext.computes.is_none() {
+        return Box::pin(start_parts(config, ext)).await;
+    }
+    let mut config = config.clone();
+    config.computes = Computes::or_plugged(config.computes.take(), ext.computes.as_ref())?;
+    config.check_authority()?;
+    Box::pin(start_parts(&config, ext)).await
 }
 
 /// What [`prepare`] builds before the routes are mounted.

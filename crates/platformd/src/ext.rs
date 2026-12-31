@@ -2,8 +2,10 @@
 // Copyright 2026 Krishiv AI
 //! What an edition of the binary links in beyond the open platform: [`Extensions`], handed to [`crate::run`].
 //!
-//! Today one seam, [`Tenancy`]: the workspace lifecycle (list, create, rename, delete, restore, retry). The open edition
-//! links [`Extensions::open`].
+//! The seams: [`Tenancy`], the workspace lifecycle (list, create, rename, delete, restore, retry), and
+//! [`PluggedComputes`], where computes run. The open edition links [`Extensions::open`].
+
+mod computes;
 
 #[cfg(feature = "ext-suite")]
 mod suite;
@@ -20,6 +22,7 @@ use krishiv_platform_tenancy::runner::{StepFailure, WorkspaceCreate};
 use crate::mounts::PublicState;
 use crate::serve::log;
 
+pub use computes::{OpenComputes, PluggedComputes};
 #[cfg(feature = "ext-suite")]
 pub use suite::{SuiteError, tenancy_suite};
 
@@ -30,6 +33,9 @@ pub struct Extensions {
     pub tenancy: Arc<dyn Tenancy>,
     /// Where product events go; `None`: the staging folder of a storage root, and no events without one.
     pub events: Option<Arc<dyn EventSink>>,
+    /// Where computes run; `None`: where the environment says (`crate::compute_loop`). With one, those settings are
+    /// refused.
+    pub computes: Option<Arc<dyn PluggedComputes>>,
 }
 
 impl Extensions {
@@ -39,6 +45,7 @@ impl Extensions {
         Self {
             tenancy: Arc::new(LegacyTenancy),
             events: None,
+            computes: None,
         }
     }
 }

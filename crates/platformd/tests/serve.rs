@@ -3012,6 +3012,166 @@ async fn the_compute_loop_publishes_its_signer_after_init_once_and_retires_a_rem
     Ok(())
 }
 
+/// A backend with no member in it. It counts the installs it is asked to list.
+struct Empty(mpsc::UnboundedSender<krishiv_platform_computes::backend::InstallId>);
+
+/// [`Empty`]'s answer to a call about a member.
+fn no_member<T>() -> Result<T, krishiv_platform_computes::backend::BackendError> {
+    Err(
+        krishiv_platform_computes::backend::BackendError::Unavailable {
+            reason: "no member here".to_owned(),
+        },
+    )
+}
+
+mod empty {
+    use krishiv_platform_computes::backend::{
+        BackendCaps, BackendError, BackendRef, ComputeBackend, InstallId, MemberId, MemberSpec,
+        MemberToken, Observed, TrustMaterial,
+    };
+
+    use super::{Duration, Empty, no_member};
+
+    impl ComputeBackend for Empty {
+        fn kind(&self) -> &'static str {
+            "kubernetes"
+        }
+
+        fn capabilities(&self) -> BackendCaps {
+            BackendCaps::default()
+        }
+
+        async fn validate(&self, _: &MemberSpec) -> Result<(), BackendError> {
+            no_member()
+        }
+
+        async fn create(&self, _: &MemberSpec) -> Result<BackendRef, BackendError> {
+            no_member()
+        }
+
+        async fn start(&self, _: &BackendRef) -> Result<(), BackendError> {
+            no_member()
+        }
+
+        async fn signal_stop(&self, _: &BackendRef) -> Result<(), BackendError> {
+            no_member()
+        }
+
+        async fn stop(&self, _: &BackendRef, _: Duration) -> Result<(), BackendError> {
+            no_member()
+        }
+
+        async fn delete(&self, _: &BackendRef) -> Result<(), BackendError> {
+            no_member()
+        }
+
+        async fn delete_member(&self, _: &MemberId) -> Result<(), BackendError> {
+            no_member()
+        }
+
+        async fn observe(&self, _: &BackendRef) -> Result<Observed, BackendError> {
+            no_member()
+        }
+
+        async fn list(
+            &self,
+            owner: &InstallId,
+        ) -> Result<Vec<(MemberId, BackendRef)>, BackendError> {
+            let _ = self.0.send(*owner);
+            Ok(Vec::new())
+        }
+
+        async fn update_trust(
+            &self,
+            _: &BackendRef,
+            _: &TrustMaterial,
+        ) -> Result<(), BackendError> {
+            no_member()
+        }
+
+        async fn renew_token(&self, _: &BackendRef, _: &MemberToken) -> Result<(), BackendError> {
+            no_member()
+        }
+    }
+}
+
+/// Opens [`Empty`], but not at the first try.
+struct Linked {
+    tries: std::sync::atomic::AtomicU32,
+    listed: mpsc::UnboundedSender<krishiv_platform_computes::backend::InstallId>,
+}
+
+impl platformd::ext::PluggedComputes for Linked {
+    fn engine(&self) -> platformd::compute_specs::MemberEngine {
+        platformd::compute_specs::MemberEngine {
+            artifact: krishiv_platform_computes::backend::EngineArtifact::Image(format!(
+                "registry.example/krishiv@sha256:{}",
+                "a".repeat(64)
+            )),
+            version: "0.4.0".to_owned(),
+            member_id: true,
+            catalogs: false,
+            access_check: false,
+            statements: false,
+            pipelines: false,
+        }
+    }
+
+    fn open(
+        &self,
+        _: platformd::ext::OpenComputes,
+    ) -> BoxFuture<'_, Result<krishiv_platform_computes::backend::AnyBackend, String>> {
+        let tries = self.tries.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let backend = Empty(self.listed.clone());
+        Box::pin(async move {
+            if tries == 0 {
+                return Err("not yet".to_owned());
+            }
+            Ok(krishiv_platform_computes::backend::AnyBackend::new(backend))
+        })
+    }
+}
+
+/// `serve` runs the compute loop over the backend its binary links, asks again when it cannot be opened, and refuses
+/// a start without the install authority its members' trust comes from.
+#[tokio::test]
+async fn the_compute_loop_runs_over_a_linked_backend() -> TestResult {
+    use platformd::Extensions;
+    use platformd::serve::start_with;
+
+    let db = TestDb::new().await?;
+    let (listed, mut asked) = mpsc::unbounded_channel();
+    let ext = Extensions {
+        computes: Some(Arc::new(Linked {
+            tries: std::sync::atomic::AtomicU32::new(0),
+            listed,
+        })),
+        ..Extensions::open()
+    };
+    let mut config = config(&db)?;
+    let refused = start_with(&config, &ext).await;
+    assert!(
+        matches!(&refused, Err(ServeError::Config(text)) if text.contains("AUTHORITY")),
+        "{:?}",
+        refused.err()
+    );
+
+    let base = authority_base()?;
+    config.authority_dir = Some(base.join("authority"));
+    let args = parse_args(["--print-link".to_owned()])?;
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    init::run(&db.store, &args, CONSOLE_URL, &mut stdout, &mut stderr).await?;
+    let running = run(start_with(&config, &ext).await?)?;
+    let install = tokio::time::timeout(Duration::from_secs(60), asked.recv())
+        .await?
+        .ok_or("the backend is gone")?;
+    let identity = db.store.install_identity().await?.ok_or("no install")?;
+    assert_eq!(install.0, identity.org_id);
+    running.stop().await?;
+    std::fs::remove_dir_all(&base)?;
+    Ok(())
+}
+
 /// A member row as the real-engine test reads it: id, state, address, the compute's owner, state reason.
 type MemberSeen = (Uuid, String, Option<String>, Uuid, Option<String>);
 
