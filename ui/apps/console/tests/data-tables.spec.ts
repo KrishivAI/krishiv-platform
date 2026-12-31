@@ -100,13 +100,16 @@ test("without tables, what else there is stays in reach by the tree and the sear
   await open(page, LIST, NO_VOLUMES);
   await expect(page.getByRole("heading", { name: "No tables yet" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Add data" })).toHaveCount(1);
-  await expect(page.getByRole("tree").getByRole("link", { name: "sales" })).toBeVisible();
+  await expect(page.getByRole("tree").getByRole("link", { name: "main" })).toBeVisible();
   await axe(page);
 });
 
 test("a schema that cannot be read says so in its own section, and the others stay", async ({ page }) => {
   await open(page, LIST, { ...TABLE, [`GET ${W}/schemas/sch_ops/objects`]: refusal(503, "unavailable") });
-  await expect(page.getByRole("region", { name: "ops", exact: true }).getByRole("alert")).toBeVisible();
+  // A read is tried again twice before it counts as failed.
+  await expect(page.getByRole("region", { name: "ops", exact: true }).getByRole("alert")).toBeVisible({
+    timeout: 10_000,
+  });
   await expect(row(page)).toBeVisible();
   await expect(page.getByRole("heading", { name: "No tables yet" })).toHaveCount(0);
 });

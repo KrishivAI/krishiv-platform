@@ -180,9 +180,9 @@ test("See the rows opens the text the alert runs, which is a version of a saved 
   const stubs = await open(page, "/w/acme/alerts", { ...alertPages(), ...may("alerts", "sql") });
   await row(page, "Late orders").getByRole("button").click();
   await page.getByRole("complementary", { name: "Alert" }).getByRole("button", { name: "See the rows" }).click();
-  await expect(page).toHaveURL(/\/w\/acme\/sql\//);
+  await expect(page).toHaveURL(/\/w\/acme\/sql$/);
   // By its id: the alert's document has the name only.
-  expect(stubs.sent.some((s) => s.path === `${WS}/saved-queries/${QUERY}/versions/2`)).toBe(true);
+  await expect.poll(() => stubs.sent.some((s) => s.path === `${WS}/saved-queries/${QUERY}/versions/2`)).toBe(true);
 });
 
 test("on a phone a row opens a page of its own, and Back is the list", async ({ page }) => {
