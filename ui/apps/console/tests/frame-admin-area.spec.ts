@@ -234,8 +234,9 @@ test("the compute for agents is changed in place, and the other settings for age
   overrides[`PUT ${path}`] = { status: 412, json: ERROR("precondition_failed") };
   overrides[`GET ${path}`] = { json: { ...AGENT_SETTINGS, default_mcp_compute: theirs?.id, version: 3 } };
   await dialog.getByRole("button", { name: "Save" }).click();
+  // The name is in the list of choices too, so wait for the request itself.
+  await expect.poll(() => stubs.sent.filter((s) => s.method === "PUT")).toHaveLength(1);
   await expect(dialog).toContainText(theirs?.name ?? "");
-  expect(stubs.sent.filter((s) => s.method === "PUT")).toHaveLength(1);
 
   delete overrides[`PUT ${path}`];
   await dialog.getByRole("button", { name: "Save" }).click();
