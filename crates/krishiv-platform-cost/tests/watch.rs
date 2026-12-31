@@ -201,6 +201,7 @@ impl Fixture {
         let sizes = Sizes {
             cores: [("S".to_owned(), 4)].into(),
             rates: [("S".to_owned(), 10)].into(),
+            steps: Vec::new(),
         };
         BudgetWatch::new(self.db.store.clone(), sizes)
     }

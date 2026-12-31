@@ -942,7 +942,7 @@
         "description": "`GET /alert-events` item: one finding of an alert rule or of a table's freshness and volume rules.",
         "properties": {
           "figures": {
-            "description": "The numbers the rule compared, by kind; `null` when the caller may not read them (a table's need `READ`,\nand no row filter or column mask that applies to the caller).",
+            "description": "The numbers the rule compared, by kind, none for an alert; `null` when the caller may not read them (a table's need `READ`,\nand no row filter or column mask that applies to the caller).",
             "type": [
               "object",
               "null"
@@ -958,7 +958,7 @@
             "type": "integer"
           },
           "kind": {
-            "description": "What was found, such as `table_late`, `table_volume_drop` or `table_small_load`.",
+            "description": "What was found, such as `table_late`, `table_volume_drop`, `table_small_load`, or `chart` for an alert.",
             "type": "string"
           },
           "resolved_at": {
@@ -969,14 +969,14 @@
             ]
           },
           "rule_id": {
-            "description": "The rule that fired; the table's own id for a table rule. `null` when it is a subject the caller may not see.",
+            "description": "The rule that fired; the table's own id for a table rule, the alert's for an alert. `null` when it is a subject the caller may not see.",
             "type": [
               "string",
               "null"
             ]
           },
           "rule_name": {
-            "description": "The rule's name (`Late`, `Volume drop` or `Small load` for a table rule), `null` as `rule_id` is.",
+            "description": "The rule's name (`Late`, `Volume drop` or `Small load` for a table rule, the alert's name for an alert), `null` as `rule_id` is.",
             "type": [
               "string",
               "null"
@@ -994,7 +994,7 @@
             ]
           },
           "subject_kind": {
-            "description": "What `subject_id` names, such as `table`.",
+            "description": "What `subject_id` names: `table`, or for an alert `alert` (its condition triggered) or `alert_run_as` (who it\nruns as may not run it).",
             "type": "string"
           }
         },
@@ -3023,6 +3023,13 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "currency": {
+            "description": "What the amounts of a `cost` budget are in, as three capital letters; null when the operator set no currency.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "failed": {
             "description": "The cancels that got no answer. They are tried again.",
@@ -5242,6 +5249,82 @@
           "local_disk_bytes",
           "machines",
           "available"
+        ],
+        "type": "object"
+      },
+      "ComputeSizeAdvice": {
+        "description": "The advice on one compute.",
+        "properties": {
+          "advised_size": {
+            "description": "The size to change to.",
+            "type": "string"
+          },
+          "compute_id": {
+            "description": "The compute.",
+            "type": "string"
+          },
+          "compute_name": {
+            "description": "Its name.",
+            "type": "string"
+          },
+          "concurrency_lowered_to": {
+            "description": "The number of queries at a time that Auto last lowered the compute to in the window, for want of memory; null\nwhen it did not. A larger size can run more at a time again.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "direction": {
+            "$ref": "#/components/schemas/SizeDirection",
+            "description": "Whether that is larger or smaller."
+          },
+          "extra_cost": {
+            "description": "What the larger size costs more in 30 days with the same running time, in the smallest unit of the currency.\nNull without a rate for both sizes, and for a smaller size.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "figures": {
+            "$ref": "#/components/schemas/SizeFigures",
+            "description": "The figures behind it."
+          },
+          "reason": {
+            "$ref": "#/components/schemas/SizeReason",
+            "description": "Why."
+          },
+          "running_seconds": {
+            "description": "How long the compute ran in the window, in seconds.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "saving": {
+            "description": "The most that the smaller size saves in 30 days like the window, in the smallest unit of the currency. A smaller\ncompute can run longer for the same work. Null without a rate for both sizes, and for a larger size.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "size": {
+            "description": "Its size.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "compute_id",
+          "compute_name",
+          "size",
+          "advised_size",
+          "direction",
+          "reason",
+          "figures",
+          "running_seconds"
         ],
         "type": "object"
       },
@@ -17607,6 +17690,13 @@
               "null"
             ]
           },
+          "currency": {
+            "description": "What `cost` is in, as three capital letters; null when the operator set no currency.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "ended_at": {
             "description": "When it ended.",
             "type": [
@@ -18920,6 +19010,128 @@
           }
         ],
         "description": "Where a sign-in stands after a call; an open value.",
+        "x-krishiv-open": true
+      },
+      "SizeAdvice": {
+        "description": "The computes of a workspace that have advice.",
+        "properties": {
+          "currency": {
+            "description": "What the amounts are in, as three capital letters; null when the operator set no currency.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "from": {
+            "description": "The first day looked at, in UTC.",
+            "type": "string"
+          },
+          "items": {
+            "description": "One item for each compute with advice, by name. A compute that is not here has no advice, which does not say\nthat its size is right.",
+            "items": {
+              "$ref": "#/components/schemas/ComputeSizeAdvice"
+            },
+            "type": "array"
+          },
+          "to": {
+            "description": "The last day looked at, in UTC.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "items"
+        ],
+        "type": "object"
+      },
+      "SizeDirection": {
+        "anyOf": [
+          {
+            "enum": [
+              "larger",
+              "smaller"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "Which way the advised size is.",
+        "x-krishiv-open": true
+      },
+      "SizeFigures": {
+        "description": "The figures behind an advice.",
+        "properties": {
+          "busiest_minute_cpu_ms": {
+            "description": "The CPU time of a member's busiest minute, in milliseconds of 60,000 for each core. Only with the advice to go\nsmaller.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "days_short_of_memory": {
+            "description": "The days on which a query spilled or was aborted out of memory.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "days_with_queries": {
+            "description": "The days of the window with queries.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "out_of_memory_aborts": {
+            "description": "The queries that were aborted out of memory.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "peak_memory_bytes": {
+            "description": "The most memory that queries running together on a member could have used: the sum of their peaks. Only with\nthe advice to go smaller.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "queries": {
+            "description": "The queries with figures that ended in the window.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "spilled_queries": {
+            "description": "The queries that spilled.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "queries",
+          "days_with_queries",
+          "days_short_of_memory",
+          "spilled_queries",
+          "out_of_memory_aborts"
+        ],
+        "type": "object"
+      },
+      "SizeReason": {
+        "anyOf": [
+          {
+            "enum": [
+              "out_of_memory",
+              "spill",
+              "low_use"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "Why a size is advised.",
         "x-krishiv-open": true
       },
       "SourceService": {
@@ -21073,6 +21285,13 @@
             },
             "type": "array"
           },
+          "currency": {
+            "description": "What `cost` is in, as three capital letters; null when the operator set no currency.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "from": {
             "description": "The range's start (RFC 3339), inclusive.",
             "format": "date-time",
@@ -21185,6 +21404,13 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "currency": {
+            "description": "What the amounts are in, as three capital letters; null when the operator set no currency.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "expected": {
             "description": "The cost at the month's end: `spent`, and the median daily cost of the last full days for each day after today.",
@@ -33550,7 +33776,7 @@
             }
           }
         },
-        "summary": "What the workspace's alert rules and the tables' freshness and volume rules found, newest first. An event whose subject the caller may not see is in the list without the subject and its figures, with `subject_hidden`; a table's figures need `READ` on it, and no row filter or column mask that applies to the caller.",
+        "summary": "What the workspace's alert rules and the tables' freshness and volume rules found, newest first. An event whose subject the caller may not see is in the list without the subject and its figures, with `subject_hidden`; a table's figures need `READ` on it, and no row filter or column mask that applies to the caller. An alert's event is named to who may read the alert.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -34159,7 +34385,7 @@
             }
           }
         },
-        "summary": "Creates an alert on a saved query the caller may read; it runs as the caller, in the version of the query the body names (another is current: `409`). Alerts are not evaluated on their schedule yet, only by `:evaluate`.",
+        "summary": "Creates an alert on a saved query the caller may read; it runs as the caller, in the version of the query the body names (another is current: `409`). The server evaluates an enabled alert every `every_minutes`.",
         "x-krishiv-needs": {
           "resource_kind": "alert",
           "verb": "create"
@@ -61317,6 +61543,67 @@
           }
         },
         "summary": "What a workspace's present month has cost and is expected to cost.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/usage/size-advice": {
+      "get": {
+        "operationId": "get_size_advice",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SizeAdvice"
+                }
+              }
+            },
+            "description": "The advice.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Which computes of a workspace look too small or too large for their queries.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "manage"

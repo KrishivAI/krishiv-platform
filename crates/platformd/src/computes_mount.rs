@@ -82,7 +82,7 @@ impl SetupCompute for SetupComputes {
     }
 }
 
-/// The install's rules for a create and an edit: the shipped size list, idle up to [`IDLE_MAX_SECONDS`]
+/// The install's rules for a create and an edit: the install's size list `sizes`, idle up to [`IDLE_MAX_SECONDS`]
 /// with the shipped per-profile defaults, the engine settings `engines` resolves (`None`, with no backend configured: any
 /// of the right grammar), the one `backend` this install runs, the bounds of `admission` (the settings file's compute limits), and [`SPARK_VERSION`].
 ///
@@ -93,9 +93,10 @@ pub(crate) fn install_rules(
     backend: &str,
     engines: Option<EngineCatalog>,
     admission: Admission,
+    sizes: SizeList,
 ) -> Result<ComputeRules, IdleMaxTooShort> {
     Ok(ComputeRules {
-        sizes: SizeList::open_default(),
+        sizes,
         idle: IdleRange::up_to(IDLE_MAX_SECONDS)?,
         idle_defaults: WorkspaceDefaults::default(),
         engines,
