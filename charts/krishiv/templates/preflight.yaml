@@ -16,6 +16,9 @@ this chart's `installId`.
 
 With a namespace for each organization it refuses too while the shared namespace, `computeNamespace`, still has a
 member of either kind: `platformd` no longer looks there.
+
+And it refuses to take `platformd`'s rights out of a namespace that still has a compute, because nothing could stop it
+then. This release's RoleBindings in the cluster say where those rights are now.
 */}}
 {{- if lookup "v1" "Namespace" "" "kube-system" }}
 {{- $name := "krishivclusters.cluster.krishiv.ai" }}
@@ -39,6 +42,23 @@ member of either kind: `platformd` no longer looks there.
 {{- end }}
 {{- if $left }}
 {{- fail (printf "computes.namespacePrefix is set, and namespace %s still has computes that platformd would no longer find: %s. Stop every compute first. If they are another install's, set computeNamespace to an empty string" .Values.computeNamespace (join ", " $left)) }}
+{{- end }}
+{{- end }}
+{{- $binding := printf "%s-platformd" .Release.Name }}
+{{- $home := .Release.Namespace }}
+{{- range (lookup "rbac.authorization.k8s.io/v1" "RoleBinding" "" "").items }}
+{{- $namespace := .metadata.namespace }}
+{{- $from := index (.metadata.annotations | default dict) "meta.helm.sh/release-namespace" | default "" }}
+{{- if and (eq .metadata.name $binding) (eq $from $home) (not (has $namespace $namespaces)) }}
+{{- $left := list }}
+{{- range (lookup "cluster.krishiv.ai/v1alpha1" "KrishivCluster" $namespace "").items }}
+{{- if hasKey (.metadata.labels | default dict) "krishiv.ai/compute" }}
+{{- $left = append $left .metadata.name }}
+{{- end }}
+{{- end }}
+{{- if $left }}
+{{- fail (printf "these values take platformd's rights out of namespace %s, which still has computes: %s. Stop every compute there first, or put the namespace back in the values" $namespace (join ", " $left)) }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- if lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" "krishivcomputes.compute.krishiv.ai" }}

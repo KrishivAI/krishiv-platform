@@ -15,7 +15,7 @@ checkout of the repository. For an install that you use, take the [Docker Compos
 | The engine's operator, which runs the `KrishivCluster` object that `platformd` makes for each compute | You install it from the engine's repository |
 | Computes made in the console | Run, once you set [`computes.*`](#computes). Tried by hand on a small `kind` cluster; no automatic test runs one |
 | Members of each organization in a namespace and on nodes of its own | Yes, with [`computes.namespacePrefix`](#a-namespace-and-nodes-for-each-organization). You make the namespaces and the nodes |
-| Managed tables and sample data | `storage.root` turns them on in `platformd`, but a compute on Kubernetes does not reach them yet |
+| Managed tables and sample data | `storage.root` turns them on in `platformd`, with the sample data of its image, but a compute on Kubernetes does not reach them yet |
 | Volumes | With an object store that you provide, in `storage.objectStore.*` |
 | A reverse proxy's settings | No: the chart has no value for `KRISHIV_PUBLIC_TRUSTED_*` |
 | More than one `platformd` | No: one replica, and an upgrade stops the old Pod before it starts the new one |
@@ -232,17 +232,28 @@ run somewhere else instead. For each organization:
 
 The next start of the compute finds the namespace. A start that ran out of time is tried again.
 
-Before each new key or token that `platformd` writes for a member, it checks these labels and the member's node
-selector again. If they no longer name the organization, the member gets no new keys, but can still be stopped.
+`platformd` goes on checking. It stops and removes a member that no longer has its organization's label or node selector.
+If only the labels of the namespace change, its members run on, but they get no new keys or tokens until the labels are
+back. They can still be stopped.
 
-**To remove an organization's namespace**, stop its computes, delete the namespace, and then take its name off
-`computes.organizationNamespaces`. If you only take the name off, `platformd`'s rights and the network policies stay in
-the namespace, also after `helm uninstall`, so members that still run there stay closed and can be stopped. Helm
-manages them again when the name comes back.
+**To remove an organization's namespace:**
+
+1. Stop its computes.
+2. Delete the namespace. To keep it, take its label off instead:
+   `kubectl label namespace NAMESPACE krishiv.ai/install-`.
+3. Take its name off `computes.organizationNamespaces` and run `helm upgrade`.
+
+Keep this order. Once the name is off the list, `platformd` has no rights in the namespace, and one that still has the
+label stops it from cleaning up members in all of them. The network policies stay in a namespace that you keep;
+[delete them](#upgrade-and-uninstall) if you use it for something else.
 
 Stop every compute before you turn this on or off, or change the prefix: `platformd` looks for members only where the
-current settings put them. The chart refuses to turn it on while `computeNamespace` still has a compute. If those are
-another install's, set `computeNamespace` to an empty string.
+current settings put them.
+
+`helm upgrade` refuses to take `platformd`'s rights out of a namespace that still has a compute, and to turn this on
+while `computeNamespace` has one. If the computes in `computeNamespace` are another install's, set it to an empty string.
+Tools that render the chart with `helm template` skip these checks. Whoever runs `helm upgrade` must be allowed to list
+the RoleBindings of the whole cluster, which the checks read.
 
 If your `platformd` has a compute backend of its own, set the prefix without `computes.image`. The chart then adds the
 rights and the network policies, and leaves the built-in backend off.
@@ -271,8 +282,8 @@ rights and the network policies, and leaves the built-in backend off.
 | `computes.ephemeralBytes` | 20 GiB | A member's temporary disk space, in bytes, in quotes |
 | `computes.queue` | none | A Kueue LocalQueue in the members' namespace |
 | `computes.namespacePrefix` | none | Turns on a namespace and nodes for each organization. At most 37 characters, the last one a `-` |
-| `computes.organizationNamespaces` | empty | Those namespaces, by name. What the chart puts in one stays when its name goes |
-| `storage.root` | none: no managed tables | Where managed tables are kept |
+| `computes.organizationNamespaces` | empty | Those namespaces, by name. When a name goes, `platformd`'s rights there go and the network policies stay |
+| `storage.root` | none: no managed tables | Where managed tables are kept. Also turns on the sample data, which an image of your own must have in `/usr/share/krishiv/samples` |
 | `storage.objectStore.url`, `.bucket`, `.credentialsSecret` | none, none, `krishiv-object-store` | An object store. The Secret holds the store's key under `object_store` |
 | `images.registry`, `images.tag` | `ghcr.io/krishivai`, the chart's `appVersion` | Where the `platformd` image comes from |
 | `platformd.databaseSecret` | `krishiv-database` | The Secret of step 3 |
@@ -329,5 +340,14 @@ With a namespace for each organization, look in the organization's namespace.
   Such an install has no engine's operator yet. Write `engine-operator.yaml` (step 5), and after the chart of
   definitions, before `krishiv`, install the operator with the command of step 6. Without the operator, or without
   those values, no compute starts after the upgrade.
-- **Uninstall:** the volume `krishiv-platformd-data` and the resource definition stay. The volume holds the keys that
+- **Uninstall:** stop every compute first. `helm uninstall` does not check that, and it takes `platformd`'s rights away,
+  so nothing would stop a member that still runs. The network policies `krishiv-members` and `krishiv-closed` stay in
+  the members' namespaces, so that such a member is not open to everyone. When the namespace has no members left, delete
+  them:
+
+  ```sh
+  kubectl -n NAMESPACE delete networkpolicy krishiv-members krishiv-closed --ignore-not-found
+  ```
+
+  The volume `krishiv-platformd-data` and the resource definition stay. The volume holds the keys that
   belong to this database. `platformd` does not start over the same database without them, so keep both or delete both.

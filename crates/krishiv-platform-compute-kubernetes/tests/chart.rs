@@ -12,7 +12,9 @@
 //!   `helm uninstall` keeps and whose modes the kubelet changes only at the first mount;
 //! - member Pods take connections from `platformd`'s Pod only, on the backend's Connect and admin ports, and no other
 //!   Pod in an organization's namespace takes any;
-//! - what is in an organization's namespace stays when its name leaves the values;
+//! - the policies stay when their namespace leaves the values and when the release goes; `platformd`'s rights do not,
+//!   and the preflight refuses to take them from a namespace that has a compute;
+//! - managed tables come with the sample data of the image;
 //! - the chart names its image in one place, `images`, and it is one the release workflow pushes.
 
 use std::path::PathBuf;
@@ -79,6 +81,11 @@ fn the_preflight_looks_for_computes_of_an_older_platformd() -> Result<(), String
         "lookup \"cluster.krishiv.ai/v1alpha1\" \"KrishivCluster\" .Values.computeNamespace \"\""
             .to_owned(),
         format!("hasKey (.metadata.labels | default dict) \"{COMPUTE_LABEL}\""),
+        // Those in a namespace that `platformd` loses its rights in.
+        "lookup \"rbac.authorization.k8s.io/v1\" \"RoleBinding\" \"\" \"\"".to_owned(),
+        "(eq .metadata.name $binding) (eq $from $home) (not (has $namespace $namespaces))"
+            .to_owned(),
+        "lookup \"cluster.krishiv.ai/v1alpha1\" \"KrishivCluster\" $namespace \"\"".to_owned(),
     ] {
         if !text.contains(&part) {
             return Err(format!("preflight.yaml does not have: {part}"));
@@ -95,8 +102,8 @@ fn the_preflight_looks_for_computes_of_an_older_platformd() -> Result<(), String
 const EACH_NAMESPACE: &str =
     r#"{{- range $namespace := include "krishiv.memberNamespaces" . | fromJsonArray }}"#;
 
-/// What keeps a document in an organization's namespace.
-const KEPT: &str = "\n  {{- include \"krishiv.memberNamespaceAnnotations\" $ }}\n";
+/// What keeps an object in its namespace, in the metadata, with no condition around it.
+const KEPT: &str = "\n  annotations:\n    helm.sh/resource-policy: keep\n";
 
 /// The only right outside those namespaces, and only with one of each organization's own: to read their names and labels.
 #[test]
@@ -141,10 +148,9 @@ fn platformds_role_is_in_the_compute_namespace() -> Result<(), String> {
             continue;
         }
         found += 1;
-        if !doc.contains(KEPT) {
-            return Err(format!(
-                "a {kind:?} goes when its namespace leaves the values"
-            ));
+        // Kept, they would give rights to a later service account of that name.
+        if doc.contains("resource-policy") || doc.contains("  annotations:") {
+            return Err(format!("a {kind:?} stays when the release goes"));
         }
         let (meta, rest) = doc
             .split_once("metadata:")
@@ -205,6 +211,27 @@ fn platformd_runs_as_the_image_user_and_never_regroups_its_volume_after_the_firs
         if !in_block.iter().any(|l| l.trim() == want) {
             return Err(format!("platformd's {name} securityContext lacks `{want}`"));
         }
+    }
+    Ok(())
+}
+
+/// Without the setting `platformd` starts, with managed tables but no samples.
+#[test]
+fn managed_tables_come_with_the_images_sample_data() -> Result<(), String> {
+    const SAMPLES: &str = "/usr/share/krishiv/samples";
+    let deployment = platformd_deployment()?;
+    let (_, root) = deployment
+        .split_once("{{- with $storage.root }}\n")
+        .ok_or("platformd's Deployment has no storage root")?;
+    let (settings, _) = root
+        .split_once("{{- end }}")
+        .ok_or("the storage root has no end")?;
+    let want = format!("- name: KRISHIV_SAMPLES_DIR\n              value: {SAMPLES}\n");
+    if !settings.contains("- name: KRISHIV_STORAGE_ROOT\n") || !settings.contains(&want) {
+        return Err(format!("with a storage root the chart sets:\n{settings}"));
+    }
+    if !read("deploy/images/platformd-image.sh")?.contains(SAMPLES) {
+        return Err(format!("platformd's image has no {SAMPLES}"));
     }
     Ok(())
 }

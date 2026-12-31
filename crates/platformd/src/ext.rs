@@ -22,6 +22,7 @@ use krishiv_platform_tenancy::runner::{StepFailure, WorkspaceCreate};
 use crate::mounts::PublicState;
 use crate::serve::log;
 
+pub(crate) use computes::Reachable;
 pub use computes::{OpenComputes, PluggedComputes};
 #[cfg(feature = "ext-suite")]
 pub use suite::{SuiteError, tenancy_suite};

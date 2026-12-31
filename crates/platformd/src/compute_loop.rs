@@ -67,7 +67,7 @@ use crate::admin_trust::{RecordedTrust, warn_old_members};
 use crate::compute_internal::ICEBERG_ROOT;
 use crate::compute_specs::{CatalogWiring, MemberCredentials, MemberEngine, PlatformSpecs};
 use crate::event_collectors::EventCollectors;
-use crate::ext::{OpenComputes, PluggedComputes};
+use crate::ext::{OpenComputes, PluggedComputes, Reachable};
 use crate::install_authority::{InstallAuthority, ProgramCertificates};
 use crate::log_text::{error_text, log_error};
 use crate::serve::{LISTEN_COMPUTE_INTERNAL, ServeError, log};
@@ -916,7 +916,8 @@ async fn start(
                 compute_internal: compute_internal.map(str::to_owned),
             };
             let opened = plugged.computes.open(with).await;
-            Backend::Any(opened.map_err(|e| format!("the linked compute backend: {e}"))?)
+            let opened = opened.map_err(|e| format!("the linked compute backend: {e}"))?;
+            Backend::Any(AnyBackend::new(Reachable::new(opened)))
         }
     };
     Ok(Some((certificates, install, backend)))

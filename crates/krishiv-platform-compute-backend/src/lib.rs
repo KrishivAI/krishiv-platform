@@ -269,8 +269,13 @@ pub struct MemberSpec {
     pub run_as: Option<u32>,
 }
 
+/// The field of a [`BackendRef`] with the address of the member's admin service, `host:port`; the host may be a name.
+/// The `local` and `kubernetes` references have none: their admin ports are known.
+pub const ADMIN_ADDRESS: &str = "admin_address";
+
 /// The backend's handle of a member's object (`compute_members.backend_ref`, a JSON object): pid, start time and
-/// port for `local`, a container id, an object name. Only the backend that made it reads its fields.
+/// port for `local`, a container id, an object name. Only the backend that made it reads its fields, but for the ones
+/// that say where the member's admin service is ([`ADMIN_ADDRESS`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackendRef(Map<String, Value>);
 

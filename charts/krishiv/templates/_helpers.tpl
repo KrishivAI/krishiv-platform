@@ -68,15 +68,3 @@ set. Called with a dict of `root` (the chart's top scope), `name` and `override`
 {{- define "krishiv.platformdImage" -}}
 {{- include "krishiv.image" (dict "root" . "name" "platformd" "override" .Values.platformd.image) -}}
 {{- end }}
-
-{{/*
-The annotations of what the chart puts in an organization's namespace: it stays when the name leaves the list, or the
-release goes. Without it the members that still run there would be open to everyone, and `platformd` could not stop
-them. Helm takes it back when the name returns.
-*/}}
-{{- define "krishiv.memberNamespaceAnnotations" -}}
-{{- if (.Values.computes | default dict).namespacePrefix }}
-  annotations:
-    helm.sh/resource-policy: keep
-{{- end }}
-{{- end }}

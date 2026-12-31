@@ -6,7 +6,8 @@ platformd on Kubernetes. It writes each member's KrishivCluster object by server
 (field manager `platformd`), which the engine's operator runs, and the Secrets and ConfigMap the object names
 (crate krishiv-platform-compute-kubernetes, names.rs); it reads no Pod (the member-id report is its own verified
 probe over `status.address`). Its Role is in each namespace members run in, where those objects live, bound to its
-service account in the release namespace.
+service account in the release namespace. It goes when the namespace leaves the values, and with the release: whoever
+can make a service account of that name later gets no rights from it. preflight.yaml refuses while computes are left.
 */}}
 apiVersion: v1
 kind: ServiceAccount
@@ -23,7 +24,6 @@ metadata:
   namespace: {{ $namespace }}
   labels:
     {{- include "krishiv.labels" $ | nindent 4 }}
-  {{- include "krishiv.memberNamespaceAnnotations" $ }}
 rules:
   - apiGroups: ["cluster.krishiv.ai"]
     resources: ["krishivclusters"]
@@ -39,7 +39,6 @@ metadata:
   namespace: {{ $namespace }}
   labels:
     {{- include "krishiv.labels" $ | nindent 4 }}
-  {{- include "krishiv.memberNamespaceAnnotations" $ }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -182,6 +181,9 @@ spec:
             {{- with $storage.root }}
             - name: KRISHIV_STORAGE_ROOT
               value: {{ . | quote }}
+            # In the release's image (deploy/images/platformd-image.sh).
+            - name: KRISHIV_SAMPLES_DIR
+              value: /usr/share/krishiv/samples
             {{- end }}
             {{- $store := $storage.objectStore | default dict }}
             {{- if $store.url }}

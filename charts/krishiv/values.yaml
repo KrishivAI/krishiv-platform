@@ -35,8 +35,8 @@ computes:
   # platformd with a compute backend of its own.
   namespacePrefix: ""
   # Those namespaces, by name: the chart gives platformd its rights in each, and closes each to everyone else.
-  # All of that stays in a namespace that leaves this list. One that was never here must get the same Role, RoleBinding
-  # and NetworkPolicies another way.
+  # The rights go when a name leaves this list, which is refused while the namespace has a compute; the policies stay. A
+  # namespace that was never here must get the same Role, RoleBinding and NetworkPolicies another way.
   organizationNamespaces: []
 
 # Where the release's image is: `<registry>/platformd`. The registry is the one the release workflow signs and
@@ -69,7 +69,8 @@ platformd:
 storage:
   # Where managed tables are kept (KRISHIV_STORAGE_ROOT): `s3://<bucket>/<prefix>/` in the object store below, or a
   # folder of the data volume, as `file:///var/lib/krishiv/lake/` (raise platformd.persistence.size). Empty: no managed
-  # tables. Members on Kubernetes do not reach managed tables yet.
+  # tables. Members on Kubernetes do not reach managed tables yet. platformd also adds the sample data, which it reads
+  # from its image: one of your own must have it in /usr/share/krishiv/samples.
   root: ""
   objectStore:
     # The store's address, `https://host[:port]`. Empty: no object store.

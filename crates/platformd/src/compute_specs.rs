@@ -32,8 +32,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use krishiv_platform_computes::backend::{
-    BackendError, BackendRef, COMPUTE_INTERNAL_URL, EngineArtifact, MEMBER_TOKEN_PATH, MemberId,
-    MemberSize, MemberSpec, MemberToken, TrustMaterial,
+    ADMIN_ADDRESS, BackendError, BackendRef, COMPUTE_INTERNAL_URL, EngineArtifact,
+    MEMBER_TOKEN_PATH, MemberId, MemberSize, MemberSpec, MemberToken, TrustMaterial,
 };
 use krishiv_platform_computes::catalog_settings::{CatalogAuth, CatalogInputs, catalog_settings};
 use krishiv_platform_computes::claims::{ComputeKey, ComputeRow, MemberRow};
@@ -616,12 +616,23 @@ pub fn program_tls(
     })
 }
 
-/// The member's admin address: its host (from `address`) and, for `kubernetes`, its Service's fixed
-/// [`ADMIN_PORT`]; for `local`, the reference's `admin_port`.
+/// The member's admin address: the reference's [`ADMIN_ADDRESS`], when it has one. Else its host (from `address`) and,
+/// for `kubernetes`, its Service's fixed [`ADMIN_PORT`]; for `local`, the reference's `admin_port`.
 pub(crate) fn admin_address(
     address: Option<&str>,
     reference: Option<&BackendRef>,
 ) -> Result<String, BackendError> {
+    if let Some(named) = reference.and_then(|r| r.get(ADMIN_ADDRESS)) {
+        return named
+            .as_str()
+            .filter(|named| {
+                named.rsplit_once(':').is_some_and(|(host, port)| {
+                    !host.is_empty() && port.parse::<u16>().is_ok_and(|port| port != 0)
+                })
+            })
+            .map(str::to_owned)
+            .ok_or_else(|| unavailable("the reference's admin_address is not host:port"));
+    }
     let no_address = || unavailable("the member has no address");
     let address = address.ok_or_else(no_address)?;
     if reference
@@ -863,6 +874,43 @@ mod tests {
             super::admin_address(Some("member.ns.svc:15002"), Some(&reference)).ok(),
             Some(format!("member.ns.svc:{}", super::ADMIN_PORT))
         );
+    }
+
+    #[test]
+    fn a_reference_can_name_its_admin_address() {
+        let of = |fields: serde_json::Value| {
+            let fields = fields.as_object().cloned().unwrap_or_default();
+            let reference = super::BackendRef::from_object(fields);
+            super::admin_address(Some("10.0.0.7:15002"), Some(&reference)).ok()
+        };
+        for named in ["member-7.computes.example:9443", "10.0.0.8:1", "[::1]:8080"] {
+            let field = serde_json::json!({"backend": "other", "admin_address": named});
+            assert_eq!(of(field).as_deref(), Some(named));
+        }
+        // It wins over the fields of the built-in backends, and a bad one is no reason to guess.
+        let both = serde_json::json!({"admin_address": "a.example:1", "admin_port": 2});
+        assert_eq!(of(both).as_deref(), Some("a.example:1"));
+        for bad in [
+            "",
+            "a.example",
+            ":80",
+            "a.example:",
+            "a.example:0",
+            "a.example:70000",
+        ] {
+            let field = serde_json::json!({"admin_address": bad, "admin_port": 2});
+            assert_eq!(of(field), None, "{bad:?}");
+        }
+        assert_eq!(
+            of(serde_json::json!({"admin_address": 8080, "admin_port": 2})),
+            None
+        );
+        // Without it: `local`'s field, or nothing.
+        assert_eq!(
+            of(serde_json::json!({"admin_port": 2})).as_deref(),
+            Some("10.0.0.7:2")
+        );
+        assert_eq!(of(serde_json::json!({"backend": "other"})), None);
     }
 
     #[test]

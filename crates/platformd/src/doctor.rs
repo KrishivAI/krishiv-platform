@@ -21,7 +21,7 @@ use serde::Serialize;
 
 use crate::compute_loop::Computes;
 use crate::ext::Extensions;
-use crate::serve::{AUTHORITY_DIR, RELEASE, ServeError};
+use crate::serve::{AUTHORITY_DIR, LISTEN_COMPUTE_INTERNAL, RELEASE, ServeError};
 use crate::status::TELEMETRY;
 
 mod sandboxes;
@@ -228,6 +228,7 @@ impl ComputeSettings {
         computes: Result<Option<Computes>, ServeError>,
         var: &impl Fn(&str) -> Option<String>,
     ) -> Self {
+        let listening = var(LISTEN_COMPUTE_INTERNAL).is_some_and(|address| !address.is_empty());
         Self(match computes {
             Err(_) => Finding::failure(
                 "a compute setting is missing or malformed, or two backends are set",
@@ -239,6 +240,13 @@ impl ComputeSettings {
                 "a compute backend is set but KRISHIV_AUTHORITY_DIR is not: serve would not start",
                 "set KRISHIV_AUTHORITY_DIR as for `platformd serve`",
             ),
+            Ok(Some(ref c)) if Computes::check_access_check(Some(c), listening).is_err() => {
+                Finding::failure(
+                    "computes ask platformd before they open a session, but KRISHIV_LISTEN_COMPUTE_INTERNAL is not \
+                     set: serve would not start",
+                    "set KRISHIV_LISTEN_COMPUTE_INTERNAL as for `platformd serve`",
+                )
+            }
             Ok(Some(Computes::Kubernetes(_))) => {
                 Finding::ok("the kubernetes settings are complete")
             }

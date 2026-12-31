@@ -8,7 +8,10 @@ to them is refused, one member to another included. It does nothing where the cl
 NetworkPolicy. The router, when the chart has one, is added here.
 
 A namespace of an organization's own is closed to every connection from elsewhere: its engine's operator too, and
-anything that is put there later. What a member connects to is not limited, here or by the backend.
+anything that is put there later.
+
+The policies stay when their namespace leaves the values, and after `helm uninstall`: neither stops a member, and one
+that still runs would be open to everyone. What a member connects to is not limited, here or by the backend.
 crates/krishiv-platform-compute-kubernetes/tests/chart.rs checks it.
 */}}
 {{- range $namespace := include "krishiv.memberNamespaces" . | fromJsonArray }}
@@ -20,7 +23,8 @@ metadata:
   namespace: {{ $namespace }}
   labels:
     {{- include "krishiv.labels" $ | nindent 4 }}
-  {{- include "krishiv.memberNamespaceAnnotations" $ }}
+  annotations:
+    helm.sh/resource-policy: keep
 spec:
   podSelector:
     matchExpressions:
@@ -48,7 +52,8 @@ metadata:
   namespace: {{ $namespace }}
   labels:
     {{- include "krishiv.labels" $ | nindent 4 }}
-  {{- include "krishiv.memberNamespaceAnnotations" $ }}
+  annotations:
+    helm.sh/resource-policy: keep
 spec:
   podSelector: {}
   policyTypes: ["Ingress"]

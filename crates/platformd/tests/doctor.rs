@@ -13,8 +13,8 @@ use krishiv_platform_store::migrate::Release;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::doctor::{Check, CheckFuture, CheckStatus, Finding};
 use platformd::compute_loop::{
-    LOCAL_CGROUP, LOCAL_ENGINE, LOCAL_ENGINE_MEMBER_ID, LOCAL_ENGINE_VERSION, LOCAL_PORTS,
-    LOCAL_ROOT,
+    LOCAL_CGROUP, LOCAL_ENGINE, LOCAL_ENGINE_ACCESS_CHECK, LOCAL_ENGINE_MEMBER_ID,
+    LOCAL_ENGINE_VERSION, LOCAL_PORTS, LOCAL_ROOT,
 };
 use platformd::doctor::{Found, Line, Report, collect, run};
 use platformd::sandbox_docker::{
@@ -22,8 +22,8 @@ use platformd::sandbox_docker::{
     DOCKER_PROXY_PROGRAM, DOCKER_SOCKET,
 };
 use platformd::serve::{
-    APP_URL_FILE, AUTHORITY_DIR, HOUSEKEEPING_URL_FILE, POSITION_URL_FILE, ServeError,
-    XORG_URL_FILE,
+    APP_URL_FILE, AUTHORITY_DIR, HOUSEKEEPING_URL_FILE, LISTEN_COMPUTE_INTERNAL, POSITION_URL_FILE,
+    ServeError, XORG_URL_FILE,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -171,6 +171,35 @@ async fn the_computes_check_reads_the_backend_and_its_cgroup() -> TestResult {
     let missing = dir.path().join("no-cgroup");
     let finding = computes(missing.to_str()).await?;
     assert_eq!(finding.status, CheckStatus::Failure);
+    Ok(())
+}
+
+/// `serve` refuses members that are to ask at a listener it does not have, so `doctor` does too.
+#[tokio::test]
+async fn the_computes_check_wants_the_listener_that_members_ask_at() -> TestResult {
+    for (listener, want) in [
+        (None, CheckStatus::Failure),
+        (Some(""), CheckStatus::Failure),
+        // No delegated cgroup: the next thing it says.
+        (Some("127.0.0.1:8472"), CheckStatus::Warning),
+    ] {
+        let report = run(Err(ServeError::Config(String::new())), |name| match name {
+            n if n == LOCAL_ENGINE => Some("/srv/someone/engine".to_owned()),
+            n if n == LOCAL_ENGINE_VERSION => Some("1".to_owned()),
+            n if n == LOCAL_ENGINE_MEMBER_ID => Some("true".to_owned()),
+            n if n == LOCAL_ENGINE_ACCESS_CHECK => Some("true".to_owned()),
+            n if n == LOCAL_PORTS => Some("20000-20001".to_owned()),
+            n if n == LOCAL_ROOT => Some("/srv/someone/computes".to_owned()),
+            n if n == AUTHORITY_DIR => Some("/srv/someone/authority".to_owned()),
+            n if n == LISTEN_COMPUTE_INTERNAL => listener.map(str::to_owned),
+            _ => None,
+        })
+        .await;
+        let found = statuses(&report)[1];
+        assert_eq!(found, ("computes", want), "{listener:?}");
+        let named = report.to_text().contains("KRISHIV_LISTEN_COMPUTE_INTERNAL");
+        assert_eq!(named, want == CheckStatus::Failure, "{listener:?}");
+    }
     Ok(())
 }
 
