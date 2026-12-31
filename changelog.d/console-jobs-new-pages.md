@@ -9,3 +9,10 @@
   at the left, what the run ran with at the right.
 - Changed: console, "Repair" shows every step of the job: which run again, which run after them and which stay as they
   are.
+- Added: console, "New" on Jobs asks what should run. A query is typed and scheduled in one window and saved as a job;
+  several steps have a page of their own, and a person who may make pipelines finds them there too.
+- Changed: console, a job is changed on one page: its steps as a picture, and beside them the fields of the chosen step
+  or the job's settings. "If it fails" and "Stop it after" are lists of the usual answers, with "Other…" for the rest.
+  On a phone a step is a page of its own. A problem leads to its field, in the step or the settings that have it.
+- Changed: console, a new job starts with a schedule (every day at 02:00, in the person's time zone); "Only run it by
+  hand" takes it away.

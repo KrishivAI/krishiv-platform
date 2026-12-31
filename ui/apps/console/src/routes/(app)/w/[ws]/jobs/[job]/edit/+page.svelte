@@ -13,14 +13,16 @@
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
+  import { MediaQuery } from "svelte/reactivity";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
-  import Confirm from "#lib/computes/Confirm.svelte";
+  import { showSection } from "#lib/frame/sections.svelte.ts";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
   import * as ep from "#lib/i18n/gen/jobs-edit-page.ts";
   import type { JobFormValues } from "#lib/jobs/form.ts";
+  import JobForm from "#lib/jobs/JobForm.svelte";
   import { isManaged } from "#lib/jobs/managed.ts";
   import type { Job } from "#lib/jobs/model.ts";
   import { jobQuery } from "#lib/jobs/queries.ts";
@@ -97,77 +99,90 @@
   const missing = $derived(job.error instanceof ApiError && job.error.status === 404);
   // The address holds the id: the name shows once the job is read.
   const shown = $derived(base?.name ?? name);
-  const title = $derived(ep.editTitle({ name: shown }));
+  const path = $derived(resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: name }));
+  const changed = $derived(
+    values !== undefined && base !== undefined && Object.keys(patchOf($state.snapshot(values), base)).length > 0,
+  );
+
+  const confirm = () => import("#lib/computes/Confirm.svelte");
+  const jobList = () => import("#lib/jobs/JobList.svelte");
+  /** Beside the steps and their settings the list has its place from 1200 px; a narrower page has the way back above
+   *  the title instead. */
+  const beside = new MediaQuery("(min-width: 1200px)", true);
+  showSection("left", () => (beside.current ? { label: em.crumb(), body: jobs } : undefined));
 </script>
 
-<svelte:head><title>{title} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
-<div class="k-page">
-  <PageHead
-    title={missing ? em.notFoundTitle() : title}
-    crumbs={[
-      { href: resolve("/(app)/w/[ws]/jobs", { ws }), label: em.crumb() },
-      { href: resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: name }), label: shown },
-    ]}
-    lead={base && !isManaged(base) ? ep.editSub({ next: base.current_version + 1 }) : undefined}
-    help={base && !isManaged(base) ? ep.editRunAs({ who: base.run_as.name ?? base.run_as.id }) : undefined}
-  />
-  {#if missing}
-    <Empty title={em.notFoundTitle()} body={em.notFoundBody()} icon="search" />
-  {:else if job.isError}
-    <ErrorState read error={job.error} onRetry={() => job.refetch()} />
-  {:else if !values || !base}
-    <Loading lines={6} />
-  {:else}
-    {@const before = base}
-    {#if conflict !== undefined}
-      <p class="k-callout k-callout--warn" role="alert">{ep.editConflict({ current: conflict })}</p>
-    {/if}
-    {#if isManaged(before)}
-      <p class="k-callout">
-        {em.managedNote()}
-        <a href={resolve("/(app)/w/[ws]/projects", { ws })}>{ep.managedLink()}</a>
-      </p>
-    {/if}
-    <Lazy load={() => import("#lib/jobs/JobForm.svelte")} loading={Loading}>
-      {#snippet children(Form)}
-        {#if values}
-          <!-- Inside Lazy: the Reload button of a form that did not load stays usable for a managed job. -->
-          <fieldset class="jb-readonly" disabled={isManaged(before)}>
-            <Form
-              bind:values
-              {ws}
-              editing={true}
-              start={{
-                step: page.url.searchParams.get("step"),
-                statement: Number(page.url.searchParams.get("statement")),
-              }}
-              busy={save.isPending}
-              error={conflict !== undefined || askOpen ? null : save.error}
-              onsubmit={async () => values && save.mutateAsync({ v: $state.snapshot(values), before })}
-            >
-              {#snippet cancel()}
-                <a class="k-btn" href={resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: name })}>{em.cancelEdit()}</a>
-              {/snippet}
-            </Form>
-          </fieldset>
-        {/if}
-      {/snippet}
-    </Lazy>
+<svelte:head><title>{ep.editTitle({ name: shown })} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
+{#snippet jobs()}
+  <Lazy load={jobList} loading={Loading}>
+    {#snippet children(JobList)}<JobList {ws} current={name} />{/snippet}
+  </Lazy>
+{/snippet}
+
+{#snippet notes()}
+  {#if conflict !== undefined}
+    <p class="k-callout k-callout--warn" role="alert">{ep.editConflict({ current: conflict })}</p>
   {/if}
-</div>
+  {#if base && isManaged(base)}
+    <p class="k-callout">
+      {em.managedNote()}
+      <a href={resolve("/(app)/w/[ws]/projects", { ws })}>{ep.managedLink()}</a>
+    </p>
+  {/if}
+{/snippet}
+
+{#if values && base && !missing && !job.isError}
+  {@const before = base}
+  <JobForm
+    bind:values
+    {ws}
+    title={before.name}
+    lead={isManaged(before) ? undefined : changed ? em.formUnsaved() : ep.editSub({ next: before.current_version + 1 })}
+    help={isManaged(before) ? undefined : ep.editRunAs({ who: before.run_as.name ?? before.run_as.id })}
+    back={beside.current ? undefined : { href: path, label: before.name }}
+    cancel={path}
+    start={{
+      step: page.url.searchParams.get("step"),
+      statement: Number(page.url.searchParams.get("statement")),
+    }}
+    busy={save.isPending}
+    readonly={isManaged(before)}
+    error={conflict !== undefined || askOpen ? null : save.error}
+    {notes}
+    onsubmit={async () => values && save.mutateAsync({ v: $state.snapshot(values), before })}
+  />
+{:else}
+  <div class="k-page">
+    <PageHead
+      title={missing ? em.notFoundTitle() : shown}
+      back={{ href: resolve("/(app)/w/[ws]/jobs", { ws }), label: em.crumb() }}
+    />
+    {#if missing}
+      <Empty title={em.notFoundTitle()} body={em.notFoundBody()} icon="search" />
+    {:else if job.isError}
+      <ErrorState read error={job.error} onRetry={() => job.refetch()} />
+    {:else}
+      <Loading lines={6} />
+    {/if}
+  </div>
+{/if}
 
 {#if asking}
   {@const ask = asking}
-  <Confirm
-    bind:open={askOpen}
-    title={em.runAsTitle()}
-    action={em.runAsAction()}
-    busy={save.isPending}
-    onconfirm={() => {
-      askOpen = false;
-      save.mutate({ ...ask, asMe: true });
-    }}
-  >
-    <p>{em.runAsBody({ who: ask.before.run_as.name ?? ask.before.run_as.id })}</p>
-  </Confirm>
+  <Lazy load={confirm} loading={Loading}>
+    {#snippet children(Confirm)}
+      <Confirm
+        bind:open={askOpen}
+        title={em.runAsTitle()}
+        action={em.runAsAction()}
+        busy={save.isPending}
+        onconfirm={() => {
+          askOpen = false;
+          save.mutate({ ...ask, asMe: true });
+        }}
+      >
+        <p>{em.runAsBody({ who: ask.before.run_as.name ?? ask.before.run_as.id })}</p>
+      </Confirm>
+    {/snippet}
+  </Lazy>
 {/if}

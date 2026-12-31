@@ -52,6 +52,19 @@
   // Only with the right, and only in a release whose engine runs a job.
   const caps = createQuery(() => capabilitiesQuery(ws));
   const canCreate = $derived(caps.data?.create.includes("job") ?? false);
+  // `?new=` opens a window over the list ("New" here and in the frame).
+  const newJobWindow = () => import("#lib/jobs/NewJob.svelte");
+  const asks = $derived(page.url.searchParams.get("new"));
+  const view = $derived(canCreate && (asks === "job" || asks === "query") ? asks : undefined);
+  function newAddress(next: "job" | "query" | undefined) {
+    const search = jobFilterSearch(filters);
+    const asked = next === undefined ? search : `${search}${search ? "&" : "?"}new=${next}`;
+    return resolve("/(app)/w/[ws]/jobs", { ws }) + asked;
+  }
+  function showNew(next: "job" | "query" | undefined) {
+    // eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved in newAddress
+    void goto(newAddress(next), { replace: true, reset: false });
+  }
   const loc = $derived(locale());
   let now = $state(Date.now());
   $effect(() => {
@@ -105,7 +118,11 @@
 
 {#snippet newJob(look: string)}
   {#if canCreate}
-    <a class={look} href={resolve("/(app)/w/[ws]/jobs/new", { ws })}><Icon name="plus" />{m.newJob()}</a>
+    <!-- eslint-disable svelte/no-navigation-without-resolve -- resolved in newAddress -->
+    <a class={look} href={newAddress("job")} data-sveltekit-replacestate data-sveltekit-noscroll>
+      <Icon name="plus" />{m.newJob()}
+    </a>
+    <!-- eslint-enable svelte/no-navigation-without-resolve -->
   {/if}
 {/snippet}
 
@@ -210,3 +227,11 @@
     {#if list.hasNextPage}<div class="jb-more">{@render more()}</div>{/if}
   {/if}
 </div>
+
+{#if view}
+  <Lazy load={newJobWindow}>
+    {#snippet children(NewJob)}
+      <NewJob {ws} {view} pipelines={caps.data?.create.includes("pipeline") ?? false} onview={showNew} />
+    {/snippet}
+  </Lazy>
+{/if}

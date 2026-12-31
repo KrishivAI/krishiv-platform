@@ -2241,6 +2241,14 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   text-decoration: none;
   overflow-wrap: anywhere;
 }
+.k-item button.name {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: start;
+  cursor: pointer;
+}
 /* The whole row leads to the thing; what stands at its right is over it. */
 .k-item--link .name::after {
   content: "";
@@ -2274,6 +2282,9 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
 /* A list in a dialog goes by the dialog's width, not by the page's. */
 dialog .k-list {
   container-type: inline-size;
+}
+dialog .sub + .k-list {
+  margin-top: var(--space-3);
 }
 /* In a wide window the line stands beside the name, so that the eye does not cross an empty middle. */
 @container (min-width: 1500px) {

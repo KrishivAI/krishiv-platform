@@ -365,7 +365,7 @@ test("Change this step opens the job at the statement that failed", async ({ pag
   const change = page.getByRole("link", { name: "Change this step" });
   await expect(change).toHaveAttribute("href", /&statement=2$/);
   await change.click();
-  const step = page.getByRole("group", { name: "Step 4: extract" });
+  const step = page.getByRole("complementary", { name: "extract", exact: true });
   await expect(step.getByLabel("Statement 2")).toBeFocused();
   await expect(step.getByLabel("Statement 2")).toBeInViewport({ ratio: 1 });
   // The same from the address alone.
@@ -375,7 +375,7 @@ test("Change this step opens the job at the statement that failed", async ({ pag
   // Without the statement the step's first one; a step the job no longer has opens the form as ever.
   await page.goto("/w/acme/jobs/job_daily_device_stats/edit?step=extract");
   await expect(step.getByLabel("Statement 1")).toBeFocused();
-  await expect(step.getByRole("heading", { name: "Step 4: extract" })).toBeInViewport({ ratio: 1 });
+  await expect(step.getByRole("heading", { name: "extract" })).toBeInViewport({ ratio: 1 });
   await page.goto("/w/acme/jobs/job_daily_device_stats/edit?step=gone");
   await expect(page.getByLabel("Name", { exact: true })).toBeInViewport({ ratio: 1 });
 });

@@ -34,7 +34,14 @@
 
   /** An instant in a zone; a zone this browser does not know (the server's database may be newer) reads in UTC. */
   function when(at: string, timeZone: string): string {
-    const options = { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" } as const;
+    const options = {
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    } as const;
     try {
       return new Intl.DateTimeFormat(locale(), { ...options, timeZone }).format(new Date(at));
     } catch {

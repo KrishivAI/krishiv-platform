@@ -26,13 +26,13 @@ function partProblems(part: Locator): Promise<string[]> {
     const wide = document.documentElement;
     if (wide.scrollWidth > wide.clientWidth) out.push(`scrolls sideways: ${wide.scrollWidth} > ${wide.clientWidth}`);
     const texts: { el: Element; r: DOMRect; row: Element | null | undefined; seen: DOMRect }[] = [];
-    // A long form's buttons stay at the bottom of the window and it scrolls under them (FormPage, the job form): no fault.
+    // A long form's buttons stay at the bottom of the window and it scrolls under them (FormPage): no fault.
     // At the end of the page the bar ends with its form, and lies over nothing.
     // On a phone a page's own buttons stand fixed above the menu, and the page ends below them (PageHead's `bar`).
     const pinned = (el: Element) => {
       const fixed = el.closest(".actions--bar");
       if (fixed && getComputedStyle(fixed).position === "fixed") return true;
-      const bar = el.closest(".k-formpage-actions, .jb-actions");
+      const bar = el.closest(".k-formpage-actions");
       const form = bar?.closest("form");
       return !!bar && !!form && form.getBoundingClientRect().bottom > bar.getBoundingClientRect().bottom + 1;
     };

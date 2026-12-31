@@ -97,22 +97,14 @@ describe("entries without a page in this build", () => {
 
   it("are hidden even when the capability report names them", () => {
     const all = flatPages(WORKSPACE_MENU).map((e) => e.id);
-    expect(shownMenu(all).map((e) => e.id)).toEqual([
-      "home",
-      "data",
-      "sql",
-      "jobs",
-      "dashboards",
-      "activity",
-      "admin",
-    ]);
+    expect(shownMenu(all).map((e) => e.id)).toEqual(["home", "data", "sql", "jobs", "dashboards", "activity", "admin"]);
     const created = newEntries(newKinds([...NEW_MENU.map((e) => e.create), "unknown"])).map((e) => e.path);
     expect(created.filter((p) => p !== "/catalog/__new-table")).toEqual([
       "/sql",
       "/dashboards?new=dashboard",
       "/catalog?new=catalog",
       "/catalog/__connect",
-      "/jobs/new",
+      "/jobs?new=job",
       "/alerts/new",
     ]);
     // Its page exists; the entry waits until the server loads a file into a table.

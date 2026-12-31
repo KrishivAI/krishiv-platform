@@ -6,6 +6,7 @@
   import { MediaQuery } from "svelte/reactivity";
   import { px } from "#lib/sql/cssom.ts";
   import * as m from "#lib/i18n/gen/flow.ts";
+  import Icon from "../Icon.svelte";
   import { CARD, layout, type GraphEdge, type GraphNode } from "./graph.ts";
   import { markOf } from "./state.ts";
   import StateMark from "./StateMark.svelte";
@@ -75,7 +76,8 @@
 {/snippet}
 
 {#snippet card(node: GraphNode)}
-  {#if quiet && node.state}<StateMark state={node.state} />{/if}
+  {#if quiet && node.state}<StateMark state={node.state} />
+  {:else if node.icon}<span class={["fl-icon", node.tone]}><Icon name={node.icon} /></span>{/if}
   <span class="fl-words">
     <span class="fl-top">
       {#if !quiet && node.state}<StateMark state={node.state} />{/if}
@@ -233,6 +235,18 @@
   }
   .fl-graph--quiet :is(a, button).fl-card:hover {
     background: var(--row-hover);
+  }
+  .fl-graph--quiet button.fl-card[aria-pressed="true"]:not(:focus-visible) {
+    outline: 0;
+    border-color: var(--gold);
+  }
+  .fl-icon {
+    display: grid;
+    flex: none;
+    color: var(--muted);
+  }
+  .fl-icon.err {
+    color: var(--err);
   }
   .fl-card--none,
   .fl-card--wait {

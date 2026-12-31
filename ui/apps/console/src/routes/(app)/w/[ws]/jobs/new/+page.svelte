@@ -10,22 +10,40 @@
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
+  import { untrack } from "svelte";
+  import { MediaQuery } from "svelte/reactivity";
   import { createMutation, useQueryClient } from "@tanstack/svelte-query";
   import { api, body } from "#lib/api/client.ts";
+  import { showSection } from "#lib/frame/sections.svelte.ts";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
-  import { definitionOf, emptyJobForm, type JobFormValues } from "#lib/jobs/form.ts";
+  import { definitionOf, emptyJobForm, emptyTrigger, type JobFormValues } from "#lib/jobs/form.ts";
   import JobForm from "#lib/jobs/JobForm.svelte";
   import { jobKeys } from "#lib/jobs/keys.ts";
-  import PageHead from "#lib/ui/PageHead.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
+  import Loading from "#lib/states/Loading.svelte";
+  import { zoneName } from "#lib/zones.ts";
 
   const ws = $derived(page.params.ws ?? "");
   const client = useQueryClient();
-  let values = $state<JobFormValues>(emptyJobForm());
-
+  const list = $derived(resolve("/(app)/w/[ws]/jobs", { ws }));
   const from = $derived(page.url.searchParams.get("file"));
+  // As a job mostly is: with a schedule, and its steps still to add. A file is the first step.
+  const zone = zoneName(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
+  const empty = emptyJobForm();
+  let values = $state<JobFormValues>({
+    ...empty,
+    tasks: untrack(() => from) ? empty.tasks : [],
+    triggers: [emptyTrigger(zone)],
+  });
   let note = $state("");
+
+  const jobList = () => import("#lib/jobs/JobList.svelte");
+  /** Beside the steps and their settings the list has its place from 1200 px; a narrower page has the way back above
+   *  the title instead. */
+  const beside = new MediaQuery("(min-width: 1200px)", true);
+  showSection("left", () => (beside.current ? { label: em.crumb(), body: jobs } : undefined));
 
   const create = createMutation(() => ({
     mutationFn: async (v: JobFormValues) =>
@@ -43,29 +61,33 @@
 </script>
 
 <svelte:head><title>{em.newTitle()} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
-<div class="k-page">
-  <PageHead
-    title={em.newTitle()}
-    back={{ href: resolve("/(app)/w/[ws]/jobs", { ws }), label: em.crumb() }}
-    help={em.formRunAs()}
-  />
+{#snippet jobs()}
+  <Lazy load={jobList} loading={Loading}>
+    {#snippet children(JobList)}<JobList {ws} current="" />{/snippet}
+  </Lazy>
+{/snippet}
+
+{#snippet file()}
+  <!-- Here from the start: a screen reader announces only what changes in a live region it already knows. -->
+  <p role="status" class="sub">{note}</p>
   {#if from}
-    <!-- Here from the start: a screen reader announces only what changes in a live region it already knows. -->
-    <p role="status" class="sub">{note}</p>
     {#await import("#lib/jobs/FromFile.svelte") then file}
       <file.default {ws} {from} bind:values bind:note />
     {:catch}
       <p role="alert" class="k-callout k-callout--warn">{frame.errorBody()}</p>
     {/await}
   {/if}
-  <JobForm
-    bind:values
-    {ws}
-    editing={false}
-    busy={create.isPending}
-    error={create.error}
-    onsubmit={() => create.mutateAsync($state.snapshot(values))}
-  >
-    {#snippet cancel()}<a class="k-btn" href={resolve("/(app)/w/[ws]/jobs", { ws })}>{em.cancelEdit()}</a>{/snippet}
-  </JobForm>
-</div>
+{/snippet}
+
+<JobForm
+  bind:values
+  {ws}
+  title={em.newTitle()}
+  help={em.formRunAs()}
+  back={beside.current ? undefined : { href: list, label: em.crumb() }}
+  cancel={list}
+  {...from ? { notes: file, start: { step: "main", statement: 1 } } : {}}
+  busy={create.isPending}
+  error={create.error}
+  onsubmit={() => create.mutateAsync($state.snapshot(values))}
+/>

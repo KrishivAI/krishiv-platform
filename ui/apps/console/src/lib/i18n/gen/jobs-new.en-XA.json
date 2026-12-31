@@ -1,0 +1,15 @@
+{
+  "title": "[Ñéw jöb ·]",
+  "ask": "[Whát šhöüld rüñ? ·····]",
+  "query": "[Å qüérý ·]",
+  "queryLine": "[Fîllš á táblé, ör çhéçkš öñé ··········]",
+  "steps": "[Šévérál štépš ····]",
+  "stepsLine": "[ŠQL štépš, öñé áftér thé öthér ··········]",
+  "pipeline": "[Å pîpélîñé ··]",
+  "pipelineLine": "[Kéépš tábléš üp tö dáté fröm fîléš ör öthér tábléš ··················]",
+  "queryField": "[Qüérý ·]",
+  "queryRows": "[Thé röwš á ŠÉLÉÇT gîvéš áré ñöt képt. Tö fîll á táblé, štárt wîth ÎÑŠÉRT ÎÑTÖ ör ÎÑŠÉRT ÖVÉRWRÎTÉ. ······································]",
+  "problemQuery": "[Týpé thé qüérý tö rüñ. ·······]",
+  "create": "[Çréáté ·]",
+  "creating": "[Çréátîñg… ··]"
+}

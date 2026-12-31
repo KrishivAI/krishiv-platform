@@ -731,9 +731,10 @@ test("Schedule starts a new job with the file's name and text", async ({ page })
   await page.getByRole("button", { name: "More actions: late devices.sql" }).click();
   await page.getByRole("menuitem", { name: "Schedule" }).click();
   await expect(page).toHaveURL(/\/w\/acme\/jobs\/new\?file=q%2Flate%20devices\.sql$/);
-  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("late devices");
   await expect(page.getByLabel("Statement 1")).toHaveValue("SELECT 1;\nSELECT 2");
   await expect(page.getByText("The statement is a copy of late devices.sql.")).toBeVisible();
+  await page.getByRole("main").getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("late devices");
 });
 
 test("Schedule takes the text as typed: the move waits for the save", async ({ page }) => {
@@ -820,8 +821,9 @@ test("a statement typed while the file is read stays, and is not called a copy o
   await page.goto("/w/acme/jobs/new?file=a.sql");
   await page.getByLabel("Statement 1").fill("SELECT 2");
   read();
-  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("a");
   await expect(page.getByLabel("Statement 1")).toHaveValue("SELECT 2");
+  await page.getByRole("main").getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("a");
   await expect(page.getByText("The statement is a copy of a.sql.")).toHaveCount(0);
 });
 
@@ -830,6 +832,7 @@ test("a new job whose file cannot be read says so and stays empty", async ({ pag
   fs.failRead.add("a.sql");
   await page.goto("/w/acme/jobs/new?file=a.sql");
   await expect(page.getByRole("alert")).toContainText("a.sql could not be read");
-  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
   await expect(page.getByLabel("Statement 1")).toHaveValue("");
+  await page.getByRole("main").getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
 });

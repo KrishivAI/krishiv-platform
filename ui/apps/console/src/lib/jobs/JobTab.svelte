@@ -4,7 +4,7 @@
      Copy and Download work from the page's own data). Loaded when one is first opened. -->
 <script lang="ts">
   import { createInfiniteQuery } from "@tanstack/svelte-query";
-    import * as m from "#lib/i18n/gen/jobs.ts";
+  import * as m from "#lib/i18n/gen/jobs.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { definitionText, principalText, type Job } from "#lib/jobs/model.ts";
   import { jobVersionsQuery } from "#lib/jobs/queries.ts";
