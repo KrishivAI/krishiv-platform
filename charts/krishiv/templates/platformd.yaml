@@ -5,8 +5,8 @@ Copyright 2026 Krishiv AI
 platformd on Kubernetes. It writes each member's KrishivCluster object by server-side apply
 (field manager `platformd`), which the engine's operator runs, and the Secrets and ConfigMap the object names
 (crate krishiv-platform-compute-kubernetes, names.rs); it reads no Pod (the member-id report is its own verified
-probe over `status.address`). Its Role is in the compute namespace, where those objects live, bound to its service
-account in the release namespace.
+probe over `status.address`). Its Role is in each namespace members run in, where those objects live, bound to its
+service account in the release namespace.
 */}}
 apiVersion: v1
 kind: ServiceAccount
@@ -14,14 +14,15 @@ metadata:
   name: {{ .Release.Name }}-platformd
   labels:
     {{- include "krishiv.labels" . | nindent 4 }}
+{{- range $namespace := include "krishiv.memberNamespaces" . | fromJsonArray }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: {{ .Release.Name }}-platformd
-  namespace: {{ include "krishiv.computeNamespace" . }}
+  name: {{ $.Release.Name }}-platformd
+  namespace: {{ $namespace }}
   labels:
-    {{- include "krishiv.labels" . | nindent 4 }}
+    {{- include "krishiv.labels" $ | nindent 4 }}
 rules:
   - apiGroups: ["cluster.krishiv.ai"]
     resources: ["krishivclusters"]
@@ -33,18 +34,49 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: {{ .Release.Name }}-platformd
-  namespace: {{ include "krishiv.computeNamespace" . }}
+  name: {{ $.Release.Name }}-platformd
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "krishiv.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $.Release.Name }}-platformd
+subjects:
+  - kind: ServiceAccount
+    name: {{ $.Release.Name }}-platformd
+    namespace: {{ $.Release.Namespace }}
+{{- end }}
+{{- if (.Values.computes | default dict).namespacePrefix }}
+---
+# With a namespace per organization platformd finds its own namespaces by their labels. It may read what every namespace
+# is called and labelled, and nothing in them.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ .Release.Namespace }}-{{ .Release.Name }}-platformd
+  labels:
+    {{- include "krishiv.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ .Release.Namespace }}-{{ .Release.Name }}-platformd
   labels:
     {{- include "krishiv.labels" . | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: {{ .Release.Name }}-platformd
+  kind: ClusterRole
+  name: {{ .Release.Namespace }}-{{ .Release.Name }}-platformd
 subjects:
   - kind: ServiceAccount
     name: {{ .Release.Name }}-platformd
     namespace: {{ .Release.Namespace }}
+{{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -115,6 +147,72 @@ spec:
             # apart from the database; without it no stored secret can be read again.
             - name: KRISHIV_ROOT_KEY_FILE
               value: /var/lib/krishiv/root.key
+            {{- $computes := .Values.computes | default dict }}
+            {{- if or $computes.image $computes.namespacePrefix }}
+            {{- if $computes.namespacePrefix }}
+            - name: KRISHIV_COMPUTES_KUBERNETES_NAMESPACE_PREFIX
+              value: {{ $computes.namespacePrefix | quote }}
+            {{- else }}
+            - name: KRISHIV_COMPUTES_KUBERNETES_NAMESPACE
+              value: {{ include "krishiv.computeNamespace" . | quote }}
+            {{- end }}
+            - name: KRISHIV_COMPUTES_KUBERNETES_IMAGE
+              value: {{ required "computes.image is required with computes.namespacePrefix" $computes.image | quote }}
+            - name: KRISHIV_COMPUTES_KUBERNETES_ENGINE_VERSION
+              value: {{ required "computes.engineVersion is required with computes.image" $computes.engineVersion | quote }}
+            - name: KRISHIV_COMPUTES_KUBERNETES_ENGINE_MEMBER_ID
+              value: {{ $computes.engineMemberId | quote }}
+            {{- with $computes.runtimeClass }}
+            - name: KRISHIV_COMPUTES_KUBERNETES_RUNTIME_CLASS
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $computes.ephemeralBytes }}
+            - name: KRISHIV_COMPUTES_KUBERNETES_EPHEMERAL_BYTES
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $computes.queue }}
+            - name: KRISHIV_COMPUTES_KUBERNETES_QUEUE
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
+            {{- $storage := .Values.storage | default dict }}
+            {{- with $storage.root }}
+            - name: KRISHIV_STORAGE_ROOT
+              value: {{ . | quote }}
+            {{- end }}
+            {{- $store := $storage.objectStore | default dict }}
+            {{- if $store.url }}
+            - name: KRISHIV_OBJECT_STORE_URL
+              value: {{ $store.url | quote }}
+            - name: KRISHIV_OBJECT_STORE_BUCKET
+              value: {{ required "storage.objectStore.bucket is required with storage.objectStore.url" $store.bucket | quote }}
+            - name: KRISHIV_OBJECT_STORE_CREDENTIALS_FILE
+              value: /run/secrets/krishiv-object-store/object_store
+            {{- with $store.publicUrl }}
+            - name: KRISHIV_OBJECT_STORE_PUBLIC_URL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $store.region }}
+            - name: KRISHIV_OBJECT_STORE_REGION
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $store.keyMode }}
+            - name: KRISHIV_OBJECT_STORE_KEY_MODE
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with ($store.sts | default dict).dialect }}
+            - name: KRISHIV_OBJECT_STORE_STS_DIALECT
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with ($store.sts | default dict).url }}
+            - name: KRISHIV_OBJECT_STORE_STS_URL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with ($store.sts | default dict).roleArn }}
+            - name: KRISHIV_OBJECT_STORE_STS_ROLE_ARN
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
           ports:
             - name: public
               containerPort: 8470
@@ -135,6 +233,11 @@ spec:
             - name: database
               mountPath: /run/secrets/krishiv
               readOnly: true
+            {{- if $store.url }}
+            - name: object-store
+              mountPath: /run/secrets/krishiv-object-store
+              readOnly: true
+            {{- end }}
             # The root filesystem is read-only: platformd writes only here (its state directory, as in compose).
             - name: data
               mountPath: /var/lib/krishiv
@@ -142,6 +245,11 @@ spec:
         - name: database
           secret:
             secretName: {{ .Values.platformd.databaseSecret | quote }}
+        {{- if $store.url }}
+        - name: object-store
+          secret:
+            secretName: {{ required "storage.objectStore.credentialsSecret is required with storage.objectStore.url" $store.credentialsSecret | quote }}
+        {{- end }}
         - name: data
           persistentVolumeClaim:
             claimName: {{ .Release.Name }}-platformd-data

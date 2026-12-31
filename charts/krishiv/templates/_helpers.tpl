@@ -23,6 +23,27 @@ Role lives there, bound to its service account in the release namespace.
 {{- required "computeNamespace is required: the namespace compute members run in" .Values.computeNamespace -}}
 {{- end }}
 
+{{/*
+The namespaces members run in, as a JSON list: the one of `computeNamespace`, or with `computes.namespacePrefix` those of
+`computes.organizationNamespaces`. `computes` may be missing: `helm upgrade --reuse-values` keeps an older chart's values.
+*/}}
+{{- define "krishiv.memberNamespaces" -}}
+{{- $computes := .Values.computes | default dict -}}
+{{- if $computes.namespacePrefix -}}
+{{- range $computes.organizationNamespaces -}}
+{{- if not (hasPrefix $computes.namespacePrefix .) -}}
+{{- fail (printf "computes.organizationNamespaces: %s does not begin with computes.namespacePrefix (%s)" . $computes.namespacePrefix) -}}
+{{- end -}}
+{{- end -}}
+{{- $computes.organizationNamespaces | default list | toJson -}}
+{{- else -}}
+{{- if $computes.organizationNamespaces -}}
+{{- fail "computes.organizationNamespaces needs computes.namespacePrefix" -}}
+{{- end -}}
+{{- list (include "krishiv.computeNamespace" .) | toJson -}}
+{{- end -}}
+{{- end }}
+
 {{- define "krishiv.labels" -}}
 app.kubernetes.io/part-of: krishiv
 app.kubernetes.io/managed-by: {{ .Release.Service }}

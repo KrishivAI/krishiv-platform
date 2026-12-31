@@ -13,6 +13,29 @@ installId: ""
 # The engine's operator, a chart of its own, must run in it.
 computeNamespace: krishiv-computes
 
+# Compute members. platformd refuses to start with only some of the first three.
+computes:
+  # The engine's image, with its version and its digest: `<registry>/<image>:<version>@sha256:<digest>`. Empty: no
+  # computes.
+  image: ""
+  # The engine's version, as the image's tag has it.
+  engineVersion: ""
+  # Whether that engine checks the member's own id (0.4.0 or later).
+  engineMemberId: true
+  # The RuntimeClass of the members' Pods, for example a sandboxed one. Empty: the cluster's default runtime.
+  runtimeClass: ""
+  # A member's temporary disk space, in bytes and quoted. Empty: 20 GiB.
+  ephemeralBytes: ""
+  # A Kueue LocalQueue in the members' namespace. Empty: none.
+  queue: ""
+  # Set: each organization's members run in a namespace of its own, `<prefix><id>`, and on nodes of its own, and
+  # computeNamespace is not used. Up to 37 characters, the last one a `-`. Whoever runs the cluster makes each namespace
+  # with the labels `krishiv.ai/install` and `krishiv.ai/org`, and runs an engine's operator in it (docs/operations/kubernetes.md).
+  namespacePrefix: ""
+  # Those namespaces, by name: the chart gives platformd its rights in each, and closes the members in each to everyone
+  # else. One that is not here must get the same Role, RoleBinding and NetworkPolicy another way.
+  organizationNamespaces: []
+
 # Where the release's image is: `<registry>/platformd`. The registry is the one the release workflow signs and
 # pushes to; a mirror of it goes here.
 images:
@@ -39,6 +62,30 @@ platformd:
   persistence:
     size: 1Gi
     storageClassName: ""
+
+storage:
+  # Where managed tables are kept (KRISHIV_STORAGE_ROOT): `s3://<bucket>/<prefix>/` in the object store below, or a
+  # folder of the data volume, as `file:///var/lib/krishiv/lake/` (raise platformd.persistence.size). Empty: no managed
+  # tables. Members on Kubernetes do not reach managed tables yet.
+  root: ""
+  objectStore:
+    # The store's address, `https://host[:port]`. Empty: no object store.
+    url: ""
+    # The same store as browsers reach it, when that is another address.
+    publicUrl: ""
+    bucket: ""
+    # Empty: us-east-1.
+    region: ""
+    # The Secret with the store's key, under the key `object_store`. Made by the operator of the cluster.
+    credentialsSecret: krishiv-object-store
+    # `static`, or `sts` for short-lived keys.
+    keyMode: static
+    # With `sts` only.
+    sts:
+      # `aws` or `minio`.
+      dialect: ""
+      url: ""
+      roleArn: ""
 
 # The router comes later: it reaches platformd over `platformd_socket`, a unix socket, so two
 # router copies apart from platformd's pod need a decision first (chart open points).

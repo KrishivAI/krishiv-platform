@@ -3,19 +3,21 @@ SPDX-License-Identifier: AGPL-3.0-only
 Copyright 2026 Krishiv AI
 
 Who may reach a compute member (TM7, TA2.11): `platformd`'s Pod, on the Connect and admin ports, and nothing else.
-The policy selects every member Pod of the compute namespace, which belongs to one install, so every other connection
+The policy selects every member Pod of a namespace members run in, which belongs to one install, so every other connection
 to them is refused, one member to another included. It does nothing where the cluster's network plugin does not enforce
 NetworkPolicy. A member's egress is not limited here: the backend writes that per compute. The router, when the chart
 has one, is added here.
 crates/krishiv-platform-compute-kubernetes/tests/chart.rs checks it.
 */}}
+{{- range $namespace := include "krishiv.memberNamespaces" . | fromJsonArray }}
+---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: {{ .Release.Name }}-members
-  namespace: {{ include "krishiv.computeNamespace" . }}
+  name: {{ $.Release.Name }}-members
+  namespace: {{ $namespace }}
   labels:
-    {{- include "krishiv.labels" . | nindent 4 }}
+    {{- include "krishiv.labels" $ | nindent 4 }}
 spec:
   podSelector:
     matchExpressions:
@@ -26,11 +28,12 @@ spec:
     - from:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: {{ .Release.Namespace }}
+              kubernetes.io/metadata.name: {{ $.Release.Namespace }}
           podSelector:
             matchLabels:
-              app.kubernetes.io/instance: {{ .Release.Name }}
+              app.kubernetes.io/instance: {{ $.Release.Name }}
               app.kubernetes.io/component: platformd
       ports:
         - {protocol: TCP, port: 15002}
         - {protocol: TCP, port: 8080}
+{{- end }}

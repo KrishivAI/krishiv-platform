@@ -6,8 +6,8 @@
 //! - the CRD revision the chart's preflight needs is this crate's [`engine_cluster::CRD_REVISION`], and `platformd`'s
 //!   Role has the rights on `KrishivCluster` it needs;
 //! - the preflight looks for `KrishivCompute` objects an older `platformd` made, by the label only it wrote;
-//! - `platformd`'s Role and RoleBinding are in the compute namespace, never the release's, and bind the service
-//!   account of the release namespace;
+//! - `platformd`'s Role and RoleBinding are in the namespaces members run in, never the release's, and bind the service
+//!   account of the release namespace; its ClusterRole only reads namespaces;
 //! - `platformd` runs as its image's user with a read-only root, and its install authority is on a data volume that
 //!   `helm uninstall` keeps and whose modes the kubelet changes only at the first mount;
 //! - member Pods take connections from `platformd`'s Pod only, on the backend's Connect and admin ports;
@@ -84,10 +84,43 @@ fn the_preflight_looks_for_computes_of_an_older_platformd() -> Result<(), String
     Ok(())
 }
 
+/// What repeats a document for each namespace members run in: the one of `computeNamespace`, or each organization's own.
+const EACH_NAMESPACE: &str =
+    r#"{{- range $namespace := include "krishiv.memberNamespaces" . | fromJsonArray }}"#;
+
+/// The only right outside those namespaces, and only with one of each organization's own: to read their names and labels.
+#[test]
+fn platformds_cluster_role_only_reads_namespaces() -> Result<(), String> {
+    let text = read("charts/krishiv/templates/platformd.yaml")?;
+    let (before, role) = text
+        .split_once("kind: ClusterRole\n")
+        .ok_or("platformd.yaml has no ClusterRole")?;
+    let condition = "{{- if (.Values.computes | default dict).namespacePrefix }}\n---\n";
+    if !before
+        .rsplit_once(condition)
+        .is_some_and(|(_, between)| !between.contains("{{- end }}"))
+    {
+        return Err("the ClusterRole is there without a namespace per organization".to_owned());
+    }
+    let (_, rules) = role
+        .split_once("\nrules:\n")
+        .ok_or("the ClusterRole has no rules")?;
+    let rules = rules.split("\n---\n").next().unwrap_or_default();
+    let want =
+        "  - apiGroups: [\"\"]\n    resources: [\"namespaces\"]\n    verbs: [\"get\", \"list\"]";
+    if rules != want {
+        return Err(format!("the ClusterRole's rules are:\n{rules}"));
+    }
+    Ok(())
+}
+
 #[test]
 fn platformds_role_is_in_the_compute_namespace() -> Result<(), String> {
-    let want = r#"namespace: {{ include "krishiv.computeNamespace" . }}"#;
+    let want = "namespace: {{ $namespace }}";
     let text = read("charts/krishiv/templates/platformd.yaml")?;
+    if !text.contains(EACH_NAMESPACE) {
+        return Err("the Role is not made for each namespace members run in".to_owned());
+    }
     let mut found = 0;
     for doc in text.split("\n---\n") {
         let kind = doc
@@ -105,7 +138,7 @@ fn platformds_role_is_in_the_compute_namespace() -> Result<(), String> {
         if !meta.contains(want) {
             return Err(format!("a {kind:?} is not in the compute namespace"));
         }
-        if kind == Some("RoleBinding") && !rest.contains("namespace: {{ .Release.Namespace }}") {
+        if kind == Some("RoleBinding") && !rest.contains("namespace: {{ $.Release.Namespace }}") {
             return Err(
                 "the RoleBinding's subject is not the release namespace's service account"
                     .to_owned(),
@@ -240,14 +273,15 @@ fn members_take_connections_from_platformd_only() -> Result<(), String> {
         "    - from:",
         "        - namespaceSelector:",
         "            matchLabels:",
-        "              kubernetes.io/metadata.name: {{ .Release.Namespace }}",
+        "              kubernetes.io/metadata.name: {{ $.Release.Namespace }}",
         "          podSelector:",
         "            matchLabels:",
-        "              app.kubernetes.io/instance: {{ .Release.Name }}",
+        "              app.kubernetes.io/instance: {{ $.Release.Name }}",
         "              app.kubernetes.io/component: platformd",
         "      ports:",
         &connect,
         &admin,
+        "{{- end }}",
     ];
     if spec != want {
         return Err(format!(
@@ -255,8 +289,8 @@ fn members_take_connections_from_platformd_only() -> Result<(), String> {
             spec.join("\n")
         ));
     }
-    if !text.contains(r#"namespace: {{ include "krishiv.computeNamespace" . }}"#) {
-        return Err("the members' NetworkPolicy is not in the compute namespace".to_owned());
+    if !text.contains(EACH_NAMESPACE) || !text.contains("\n  namespace: {{ $namespace }}\n") {
+        return Err("the members' NetworkPolicy is not in each of their namespaces".to_owned());
     }
     Ok(())
 }
