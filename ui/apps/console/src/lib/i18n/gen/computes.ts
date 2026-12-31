@@ -49,10 +49,12 @@ export const stopFailed = (values: { name: string | number; reason: string | num
 export const stoppedRunTitle = (values: { name: string | number }): string => msg("computes", "stoppedRunTitle", "The query did not run: {name} is stopped", values);
 export const startAndRun = (values: { name: string | number }): string => msg("computes", "startAndRun", "Start {name} and run again", values);
 export const stopTitle = (values: { name: string | number }): string => msg("computes", "stopTitle", "Stop {name}?", values);
-export const stopBody = (): string => msg("computes", "stopBody", "Running queries finish first. New queries start it again only if it stopped by itself; after Stop, it starts again only with Start.");
-export const stopRunning = (values: { count: number }): string => plural("computes", "stopRunning", {"one":"{count} running query finishes first.","other":"{count} running queries finish first."} as { other: string }, values);
+export const stopBody = (): string => msg("computes", "stopBody", "Running queries get a short time to finish and are then ended. Open results are lost. It stays stopped until someone presses Start.");
+export const stopRunning = (values: { count: number }): string => plural("computes", "stopRunning", {"one":"{count} query is running now.","other":"{count} queries are running now."} as { other: string }, values);
 export const deleteTitle = (values: { name: string | number }): string => msg("computes", "deleteTitle", "Delete {name}?", values);
-export const deleteBody = (): string => msg("computes", "deleteBody", "Running queries finish first, then it is gone. Its name is free again at once. Type the name to confirm.");
+export const deleteBody = (): string => msg("computes", "deleteBody", "Running queries get a short time to finish and are then ended. Open results are lost.");
+export const deleteNameFree = (): string => msg("computes", "deleteNameFree", "Its name is free again at once. Type the name to confirm.");
+export const deleteNameDefault = (): string => msg("computes", "deleteNameDefault", "The name default cannot be used again. Type the name to confirm.");
 export const deleteConfirmLabel = (): string => msg("computes", "deleteConfirmLabel", "Name of the compute");
 export const factPrice = (): string => msg("computes", "factPrice", "Price");
 export const factEngine = (): string => msg("computes", "factEngine", "Engine");

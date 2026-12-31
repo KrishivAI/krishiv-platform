@@ -370,9 +370,13 @@ test("a new dashboard names the only compute, unless the server takes it by itse
 
 test("a registered server is not offered to a dashboard, nor taken for a new one", async ({ page }) => {
   const items = COMPUTES.items.filter((c) => c.name === "bi").map((c) => ({ ...c, backend: "registered" }));
-  const { stubs } = await open(page, { ...editPage(), [`GET ${WS}/computes`]: { json: { items } } });
+  // Saved with another compute: the list always keeps the saved one.
+  const { stubs } = await open(page, {
+    ...editPage({ compute: "gone" }),
+    [`GET ${WS}/computes`]: { json: { items } },
+  });
   const list = settings(page).getByRole("combobox", { name: "Compute" });
-  await expect(list).toBeVisible();
+  await expect(list.getByRole("option", { name: "gone", exact: true })).toHaveCount(1);
   await expect(list.getByRole("option", { name: "bi", exact: true })).toHaveCount(0);
   await followLink(page, "/w/acme/dashboards");
   await page.getByRole("button", { name: "New dashboard" }).click();

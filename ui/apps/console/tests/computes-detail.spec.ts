@@ -230,6 +230,8 @@ test("delete asks for the name first", async ({ page }) => {
   await page.getByRole("menuitem", { name: "Delete" }).click();
   const dialog = page.getByRole("dialog", { name: "Delete bi?" });
   await fitsEverywhere(page, dialog, { modal: true });
+  await expect(dialog).toContainText("are then ended. Open results are lost.");
+  await expect(dialog).toContainText("Its name is free again at once.");
   await expect(dialog.getByRole("button", { name: "Delete" })).toBeDisabled();
   await dialog.getByLabel("Name of the compute").fill("bi");
   await dialog.getByRole("button", { name: "Delete" }).click();

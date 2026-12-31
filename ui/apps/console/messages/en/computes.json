@@ -42,13 +42,15 @@
   "stoppedRunTitle": "The query did not run: {name} is stopped",
   "startAndRun": "Start {name} and run again",
   "stopTitle": "Stop {name}?",
-  "stopBody": "Running queries finish first. New queries start it again only if it stopped by itself; after Stop, it starts again only with Start.",
+  "stopBody": "Running queries get a short time to finish and are then ended. Open results are lost. It stays stopped until someone presses Start.",
   "stopRunning": {
-    "one": "{count} running query finishes first.",
-    "other": "{count} running queries finish first."
+    "one": "{count} query is running now.",
+    "other": "{count} queries are running now."
   },
   "deleteTitle": "Delete {name}?",
-  "deleteBody": "Running queries finish first, then it is gone. Its name is free again at once. Type the name to confirm.",
+  "deleteBody": "Running queries get a short time to finish and are then ended. Open results are lost.",
+  "deleteNameFree": "Its name is free again at once. Type the name to confirm.",
+  "deleteNameDefault": "The name default cannot be used again. Type the name to confirm.",
   "deleteConfirmLabel": "Name of the compute",
   "factPrice": "Price",
   "factEngine": "Engine",

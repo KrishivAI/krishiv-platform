@@ -85,12 +85,14 @@ test("a viewer sees no Stop and no Start (hidden means absent)", async ({ page }
   await expect(page.getByRole("link", { name: "Edit settings" })).toHaveCount(0);
 });
 
-test("stop a running compute: the confirm says queries finish first, then :stop", async ({ page }) => {
+test("stop a running compute: the confirm says what happens to queries and results, then :stop", async ({ page }) => {
   const stubs = await open(page, "/w/acme/computes");
   await page.getByRole("button", { name: "Stop etl-m" }).click();
   const dialog = page.getByRole("dialog", { name: "Stop etl-m?" });
   await fitsEverywhere(page, dialog, { modal: true });
-  await expect(dialog).toContainText("1 running query finishes first.");
+  await expect(dialog).toContainText("1 query is running now.");
+  await expect(dialog).toContainText("a short time to finish and are then ended. Open results are lost.");
+  await expect(dialog).toContainText("It stays stopped until someone presses Start.");
   await dialog.getByRole("button", { name: "Stop" }).click();
   await expect(dialog).toBeHidden();
   await expect
