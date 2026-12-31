@@ -1,0 +1,2 @@
+- Added: A `[compute]` section in `platformd.toml` sets the currency and the cost of an hour of each compute size, so usage, job runs and budgets show what they cost. A new rate also changes what past hours cost.
+- Added: The usage, usage forecast, job run and budget status answers have a `currency` field.

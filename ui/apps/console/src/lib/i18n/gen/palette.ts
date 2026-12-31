@@ -20,7 +20,6 @@ export const paletteNewConnection = (): string => msg("palette", "paletteNewConn
 export const paletteNewJob = (): string => msg("palette", "paletteNewJob", "New job");
 export const paletteNewPipeline = (): string => msg("palette", "paletteNewPipeline", "New pipeline");
 export const paletteNewAlert = (): string => msg("palette", "paletteNewAlert", "New alert");
-export const paletteNewCompute = (): string => msg("palette", "paletteNewCompute", "New compute");
 export const paletteKeys = (): string => msg("palette", "paletteKeys", "Keyboard shortcuts");
 export const paletteTheme = (values: { theme: string | number }): string => msg("palette", "paletteTheme", "Theme: {theme}", values);
 export const paletteRecent = (): string => msg("palette", "paletteRecent", "Recent");

@@ -105,7 +105,6 @@ describe("entries without a page in this build", () => {
       "/catalog?new=catalog",
       "/catalog/__connect",
       "/alerts/new",
-      "/computes/new",
     ]);
     // Its page exists; the entry waits until the server loads a file into a table.
     expect(created.includes("/catalog/__new-table")).toBe(TABLE_LOADS_SERVED);
@@ -157,8 +156,8 @@ describe("+ New from an open object", () => {
   });
   it("leaves the address alone when nothing is open, or the page takes nothing", () => {
     expect(newPath(entry("table"), {})).toBe("/catalog/__new-table");
-    expect(newPath(entry("compute"), { into: "main.sales" })).toBe("/computes/new");
-    expect(takenBy(entry("compute"), { into: "main.sales" })).toBeUndefined();
+    expect(newPath(entry("catalog"), { into: "main.sales" })).toBe("/catalog?new=catalog");
+    expect(takenBy(entry("catalog"), { into: "main.sales" })).toBeUndefined();
   });
 });
 
