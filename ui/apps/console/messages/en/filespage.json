@@ -1,9 +1,7 @@
 {
   "filesMine": "My files",
   "filesMineLine": "Your own volume",
-  "filesMineLead": "Only you can see these files",
   "filesIn": "In {schema}",
-  "filesInOnlyYou": "In {schema}, only you can read it",
   "filesVolumes": "Volumes",
   "filesNoVolumes": "No volumes yet",
   "filesNoVolumesBody": "A volume holds files next to your tables. The volumes you may read show here.",

@@ -38,7 +38,7 @@
   /** The request as it was last seen. Once it is answered, the list of whoever answered does not have it any more. */
   let seen = $state.raw<AccessRequest>();
   /** Set by an answer: a read that is older must not open the request again. */
-  let answered = $state<"approved" | "declined">();
+  let answered = $state.raw<AccessRequest>();
   /** Somebody else gave the answer first. */
   let late = $state(false);
   $effect(() => {
@@ -46,7 +46,7 @@
   });
   const r = $derived.by(() => {
     const last = listed ?? seen;
-    return last && answered && last.state === "open" ? { ...last, state: answered } : last;
+    return last && answered && last.state === "open" ? answered : last;
   });
   $effect(() => {
     if (!r && requests.isSuccess && requests.hasNextPage && !requests.isFetching && !requests.isError)
@@ -73,32 +73,43 @@
 
   /** Set at once: `isPending` turns true a moment later, and a double click would answer twice. */
   let busy = false;
+  /** Whether the request is still open; not known when the list cannot be read. */
+  async function openNow(request: string): Promise<boolean | undefined> {
+    let read = await requests.refetch();
+    for (;;) {
+      if (read.isError || !read.data) return undefined;
+      const { pages } = read.data;
+      const now = pages.flatMap((p) => p.items).find((x) => x.id === request);
+      if (now) return now.state === "open";
+      if (!pages.at(-1)?.next_page_token) return false;
+      read = await requests.fetchNextPage();
+    }
+  }
   type Answer = { request: AccessRequest; level: Level | undefined; yes: boolean };
   type Pages = InfiniteData<{ items: AccessRequest[] }, string>;
   const answer = createMutation(() => ({
     mutationFn: ({ request: q, level: given, yes }: Answer) =>
       yes ? approve(ws, q.id, given ? [...verbsOf(kindOf(q.object), given)] : q.verbs) : decline(ws, q.id),
-    onSuccess: async (_: unknown, { request: q, yes }: Answer) => {
+    onSuccess: async (given: AccessRequest, { request: q, yes }: Answer) => {
       // A read that began before the answer would bring the request back as open.
       await client.cancelQueries({ queryKey: requestsKey(ws) });
-      const state = yes ? "approved" : "declined";
-      answered = state;
+      // With the rights that were given, which may be others than those asked for.
+      const now = { ...q, ...given };
+      answered = now;
       client.setQueryData<Pages>(
         requestsKey(ws),
         (old) =>
           old && {
             ...old,
-            pages: old.pages.map((p) => ({ ...p, items: p.items.map((x) => (x.id === q.id ? { ...x, state } : x)) })),
+            pages: old.pages.map((p) => ({ ...p, items: p.items.map((x) => (x.id === q.id ? now : x)) })),
           },
       );
       void client.invalidateQueries({ queryKey: requestsKey(ws) });
       if (yes) void client.invalidateQueries({ queryKey: ["w", ws, "grant"] });
     },
-    onError: (error: unknown) => {
-      // Somebody else may have answered the request.
-      if (!(error instanceof ApiError && error.status === 409)) return;
-      late = true;
-      void client.invalidateQueries({ queryKey: requestsKey(ws) });
+    onError: async (error: unknown, { request: q }: Answer) => {
+      // Somebody else has answered it, or the person who asked cannot be given anything now: the list knows which.
+      if (error instanceof ApiError && error.status === 409) late = (await openNow(q.id)) === false;
     },
     onSettled: () => {
       busy = false;

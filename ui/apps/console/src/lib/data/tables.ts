@@ -82,6 +82,18 @@ export function readers(of: Pick<components["schemas"]["ObjectGrants"], "items" 
 export const BUILT_IN: ReadonlySet<string> = new Set(["users", "admin", "system"]);
 /** The schema that a new workspace starts with. */
 export const SHARED = "shared";
+/** The volume that every person's own schema starts with. */
+const OWN_FILES = "files";
+/** How many volumes, functions and the like somebody made in a schema: nothing that is there from the start. */
+export function othersIn(
+  schema: { name: string; personal_of?: string | null },
+  items: readonly { kind: string; name: string }[],
+): number {
+  if (schema.name.startsWith("__")) return 0;
+  const given = (o: { kind: string; name: string }) =>
+    !!schema.personal_of && o.kind === "volume" && o.name.toLowerCase() === OWN_FILES;
+  return items.filter((o) => !READ_AS_TABLE.has(o.kind) && !given(o)).length;
+}
 /** Whether somebody made this schema: not a person's own, not the one a workspace starts with, not a hidden one. */
 export const madeBySomebody = (s: { name: string; personal_of?: string | null }): boolean =>
   !s.personal_of && s.name !== SHARED && !s.name.startsWith("__");

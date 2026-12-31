@@ -85,7 +85,7 @@ test("a new workspace says what to do, with one button and no tree", async ({ pa
     [`GET ${W}/schemas/sch_shared/objects`]: { json: { items: [] } },
     // The volume everybody has of their own is no reason to show the tree.
     [`GET ${W}/schemas/sch_asha/objects`]: {
-      json: { items: [{ ...volume, id: "vol_mine", full_name: "acme.asha.files" }] },
+      json: { items: [{ ...volume, id: "vol_mine", name: "files", full_name: "acme.asha.files" }] },
     },
   });
   await expect(page.getByRole("heading", { name: "No tables yet" })).toBeVisible();
@@ -95,18 +95,36 @@ test("a new workspace says what to do, with one button and no tree", async ({ pa
   await axe(page);
 });
 
+test("a volume somebody made in a schema of their own keeps the tree in reach", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const row = { owner: "usr_asha", created_at: "2026-11-02T09:00:00Z", version: 1, comment: null };
+  const [volume] = (FILES_PAGE[`GET ${W}/schemas/sch_ops/objects`] as { json: { items: object[] } }).json.items;
+  const mine = { id: "sch_asha", catalog_id: "cat_main", name: "asha", personal_of: "usr_asha", ...row };
+  const made = (name: string) => ({ ...volume, id: `vol_${name}`, name, full_name: `acme.asha.${name}` });
+  await open(page, LIST, {
+    [`GET ${W}/catalogs`]: { json: { items: [{ id: "cat_main", name: "acme", kind: "managed", ...row }] } },
+    [`GET ${W}/catalogs/cat_main/schemas`]: { json: { items: [mine] } },
+    [`GET ${W}/schemas/sch_asha/objects`]: { json: { items: [made("files"), made("photos")] } },
+  });
+  await expect(page.getByRole("heading", { name: "No tables yet" })).toBeVisible();
+  await expect(page.getByRole("tree").getByRole("link", { name: "acme" })).toBeVisible();
+});
+
 test("without tables, what else there is stays in reach by the tree and the search", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await open(page, LIST, NO_VOLUMES);
   await expect(page.getByRole("heading", { name: "No tables yet" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Add data" })).toHaveCount(1);
-  await expect(page.getByRole("tree").getByRole("link", { name: "sales" })).toBeVisible();
+  await expect(page.getByRole("tree").getByRole("link", { name: "main" })).toBeVisible();
   await axe(page);
 });
 
 test("a schema that cannot be read says so in its own section, and the others stay", async ({ page }) => {
   await open(page, LIST, { ...TABLE, [`GET ${W}/schemas/sch_ops/objects`]: refusal(503, "unavailable") });
-  await expect(page.getByRole("region", { name: "ops", exact: true }).getByRole("alert")).toBeVisible();
+  // A read is tried again twice before it counts as failed.
+  await expect(page.getByRole("region", { name: "ops", exact: true }).getByRole("alert")).toBeVisible({
+    timeout: 10_000,
+  });
   await expect(row(page)).toBeVisible();
   await expect(page.getByRole("heading", { name: "No tables yet" })).toHaveCount(0);
 });

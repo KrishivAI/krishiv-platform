@@ -118,7 +118,23 @@ export function detailOf(r: QueryRecord, computeName?: string, computePresent = 
   };
 }
 
-/** One query by the engine's id: the running or queued one, else the newest that ended (the server's rule). */
-export async function readRecord(ws: string, id: string): Promise<QueryRecord> {
-  return body(await api.GET("/api/v1/w/{ws}/queries/{query_id}", { params: { path: { ws, query_id: id } } }));
+/** What a query's id needs beside it to name one query: the id is the engine's, unique within a session only. */
+export type RanIn = { compute?: string | undefined; session?: string | undefined };
+
+/** One query. Without the compute and the session: the running or queued one of that id, else the newest that ended. */
+export async function readRecord(ws: string, id: string, { compute, session }: RanIn = {}): Promise<QueryRecord> {
+  return body(
+    await api.GET("/api/v1/w/{ws}/queries/{query_id}", {
+      params: { path: { ws, query_id: id }, query: { ...(compute && { compute }), ...(session && { session }) } },
+    }),
+  );
+}
+
+/** The same two in the address of the query's page. */
+export function ranInSearch({ compute, session }: RanIn): string {
+  const p = new URLSearchParams();
+  if (compute) p.set("compute", compute);
+  if (session) p.set("session", session);
+  const text = p.toString();
+  return text ? `?${text}` : "";
 }

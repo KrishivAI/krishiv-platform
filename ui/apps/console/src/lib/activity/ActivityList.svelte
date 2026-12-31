@@ -166,7 +166,6 @@
               icon={r.icon}
               tone={r.tone}
               name={r.name}
-              cut={r.kind === "query"}
               href={href(r)}
               onselect={to && (() => onopen(to))}
               current={to !== undefined && to.kind === open?.kind && to.id === open.id}

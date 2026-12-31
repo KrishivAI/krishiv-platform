@@ -321,8 +321,8 @@ moving an object to another schema also needs `CREATE` for its kind there.
 
 ## Files in a volume
 
-A volume holds files next to your tables. **Files** lists the volumes you may read, and last **My files**, which only you
-can see. The menu "…" on a volume's page shows who can open it, and its page in the catalog. Reading needs `READ` on the
+A volume holds files next to your tables. **Files** lists the volumes you may read, and last **My files**, your
+own volume. The menu "…" on a volume's page shows who can open it, and its page in the catalog. Reading needs `READ` on the
 volume, and changing files needs `WRITE`. An install without storage for volumes has no files to show.
 
 To create a volume, choose **New volume** on the **Files** tab, give it a name and choose its schema. You need

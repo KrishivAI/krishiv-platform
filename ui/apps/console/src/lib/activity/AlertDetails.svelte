@@ -6,7 +6,7 @@
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
-  import { readAlert } from "#lib/alerts/document.ts";
+  import { readAlert, type Condition } from "#lib/alerts/document.ts";
   import { liveAlertQuery, queryVersionQuery } from "#lib/alerts/queries.ts";
   import { readQuery } from "#lib/alerts/query.ts";
   import { alertView } from "#lib/alerts/state.ts";
@@ -30,22 +30,29 @@
     $props();
 
   const client = useQueryClient();
+  /** With a capital letter, but not where the first word is a column's name. */
+  function tellWhen(c: Condition | null): string {
+    const what = whatHolds(c, locale()) ?? "";
+    return c?.type === "threshold" && c.reduce === "first" ? what : capital(what, locale());
+  }
   const alert = createQuery(() => ({ ...liveAlertQuery(ws, id), retry: false }));
   const a = $derived(alert.data);
   const doc = $derived(a && readAlert(a.document));
+  /** The alert has the query's name only. After a change of the query, the name may be another query's. */
+  const asIs = $derived(a !== undefined && !a.query_changed);
   const facts = $derived(
     a && doc
       ? (
           [
             [m.now(), alertView(a).word],
             [m.since(), atText(a.state_since, Date.now(), locale())],
-            [m.tellWhen(), whatHolds(doc.condition, locale()) ?? ""],
+            [m.tellWhen(), tellWhen(doc.condition)],
             [m.checks(), everyText(doc.everyMinutes)],
             [m.tells(), m.tellsNobody()],
           ] as const
         )
           .filter((f) => f[1] !== "")
-          .map(([label, value]) => [label, capital(value, locale())] as const)
+          .map(([label, value]) => [label, label === m.tellWhen() ? value : capital(value, locale())] as const)
       : [],
   );
   const rows = createMutation(() => ({
@@ -64,7 +71,7 @@
   {#if a && may(a, "WRITE")}
     <a class="k-btn" href={resolve("/(app)/w/[ws]/alerts/[alert]/edit", { ws, alert: id })}>{m.change()}</a>
   {/if}
-  {#if a && doc?.query}
+  {#if a && asIs && doc?.query}
     {@const of = { query: doc.query, version: a.saved_query_version }}
     <button
       class={["k-btn", phone && "k-btn--primary"]}
@@ -84,7 +91,7 @@
   {phone}
   {list}
   {close}
-  actions={a && (doc?.query || may(a, "WRITE")) ? actions : undefined}
+  actions={a && ((asIs && doc?.query) || may(a, "WRITE")) ? actions : undefined}
 >
   {#if a}
     {#if !phone}<p><strong>{alertName(a)}</strong></p>{/if}

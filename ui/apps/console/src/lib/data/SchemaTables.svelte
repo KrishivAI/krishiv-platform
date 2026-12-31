@@ -11,7 +11,7 @@
   import More from "#lib/states/More.svelte";
   import type { Tally } from "./found.svelte.ts";
   import TableRow from "./TableRow.svelte";
-  import { madeBySomebody, READ_AS_TABLE, SHARED } from "./tables.ts";
+  import { othersIn, READ_AS_TABLE } from "./tables.ts";
 
   let {
     ws,
@@ -40,7 +40,7 @@
   tally.follow(schema.id, () => ({
     waiting: list.isPending,
     tables: tables.length,
-    others: madeBySomebody(schema) || schema.name === SHARED ? items.length - tables.length : 0,
+    others: othersIn(schema, items),
     failed,
     more: list.hasNextPage,
   }));

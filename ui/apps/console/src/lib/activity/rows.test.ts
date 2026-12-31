@@ -52,6 +52,15 @@ const query = (more: Partial<QuerySummary>): QuerySummary => ({
 });
 
 describe("queryRow", () => {
+  it("shows the start of a long query, up to a whole word", () => {
+    const text = "SELECT region, percentile(temp_c, 0.95) FROM main.ops.device_stats GROUP BY region";
+    expect(queryRow(query({ text }), "en").name).toBe("SELECT region, percentile(temp_c, 0.95) FROM…");
+    // Nothing to end at: the text is cut inside the word. What a person searches is still the whole text.
+    const word = `SELECT ${"x".repeat(80)}`;
+    expect(queryRow(query({ text: word }), "en").name).toBe(`SELECT ${"x".repeat(52)}…`);
+    expect(queryRow(query({ text: word }), "en").words).toContain(word);
+  });
+
   it("says who and how long, and never the rows it read as if they were its result", () => {
     expect(queryRow(query({ mine: true }), "en")).toMatchObject({ name: "SELECT 1", line: "You, took 0.8 seconds" });
     expect(queryRow(query({ wall_ms: null }), "en").line).toBe("Jonas Berg");

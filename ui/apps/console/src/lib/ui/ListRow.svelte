@@ -17,7 +17,6 @@
     href,
     onselect,
     current = false,
-    cut = false,
     line,
     end,
     children,
@@ -32,8 +31,6 @@
     onselect?: (() => void) | undefined;
     /** What this row opens is shown now. */
     current?: boolean;
-    /** A name that is a long text, such as a query, takes one line and ends in "…". */
-    cut?: boolean;
     line?: string | undefined;
     /** At the right: a few words, or buttons. */
     end?: string | Snippet | undefined;
@@ -42,7 +39,7 @@
   } = $props();
 </script>
 
-<li class={["k-item", (href || onselect) && "k-item--link", cut && "k-item--cut"]}>
+<li class={["k-item", (href || onselect) && "k-item--link"]}>
   {#if icon}<span class={["ic", tone]}><Icon name={icon} /></span>{/if}
   <div class="txt">
     {#if href}<a class="name" {href}>{name}</a>{:else if onselect}
