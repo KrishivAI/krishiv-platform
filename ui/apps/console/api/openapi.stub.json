@@ -34565,13 +34565,7 @@
       "DbtCommand": {
         "anyOf": [
           {
-            "enum": [
-              "build",
-              "run",
-              "test",
-              "seed",
-              "snapshot"
-            ],
+            "enum": ["build", "run", "test", "seed", "snapshot"],
             "type": "string"
           },
           {
@@ -34594,17 +34588,11 @@
             "description": "What dbt does; `build` when absent."
           },
           "select": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "description": "dbt's `--select`; everything when absent."
           },
           "exclude": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "description": "dbt's `--exclude`."
           },
           "full_refresh": {
@@ -34612,10 +34600,7 @@
             "description": "Builds incremental models and seeds anew; for `build`, `run` and `seed`."
           },
           "target_catalog": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "description": "The catalog of what the project does not place itself; the compute's default when absent."
           },
           "target_schema": {
@@ -34634,21 +34619,12 @@
             "maximum": 16
           }
         },
-        "required": [
-          "project",
-          "target_schema"
-        ]
+        "required": ["project", "target_schema"]
       },
       "DbtNodeState": {
         "anyOf": [
           {
-            "enum": [
-              "success",
-              "error",
-              "skipped",
-              "warn",
-              "fail"
-            ],
+            "enum": ["success", "error", "skipped", "warn", "fail"],
             "type": "string"
           },
           {
@@ -34680,36 +34656,22 @@
             "format": "double"
           },
           "rows": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "description": "The rows it wrote, when the engine said so.",
             "format": "int64",
             "minimum": 0
           },
           "message": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "description": "What dbt says about its end; the engine's error is in it."
           }
         },
-        "required": [
-          "name",
-          "kind",
-          "state",
-          "seconds"
-        ]
+        "required": ["name", "kind", "state", "seconds"]
       },
       "DbtResultsState": {
         "anyOf": [
           {
-            "enum": [
-              "available",
-              "unavailable"
-            ],
+            "enum": ["available", "unavailable"],
             "type": "string"
           },
           {
@@ -34728,10 +34690,7 @@
             "description": "Whether results are there."
           },
           "reason": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "description": "Why there are none, when `state` is `unavailable`."
           },
           "models_total": {
@@ -34747,10 +34706,7 @@
             "minimum": 0
           },
           "first_failed_model": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "description": "The first model that failed."
           },
           "nodes": {
@@ -34773,14 +34729,7 @@
             "minimum": 0
           }
         },
-        "required": [
-          "state",
-          "models_total",
-          "models_failed",
-          "nodes",
-          "repair_pass",
-          "attempt"
-        ]
+        "required": ["state", "models_total", "models_failed", "nodes", "repair_pass", "attempt"]
       },
       "TaskDefinition": {
         "type": "object",
