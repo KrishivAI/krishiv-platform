@@ -15,7 +15,7 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Graph from "#lib/ui/flow/Graph.svelte";
-  import { CARD, type GraphNode } from "#lib/ui/flow/graph.ts";
+  import { CARD, layout, type GraphNode } from "#lib/ui/flow/graph.ts";
   import ListRow from "#lib/ui/ListRow.svelte";
   import { datasetHref, pickedDataset } from "./address.ts";
   import { catalogPath, deployedMembers, graphOf } from "./graph.ts";
@@ -70,6 +70,9 @@
     }),
   );
 
+  /** As the data flows, for a list: the graph's own order from left to right. */
+  const inOrder = $derived(quiet && narrow ? layout(drawn.nodes, drawn.edges).cards.map((c) => c.node) : []);
+
   function pick(name: string) {
     // eslint-disable-next-line svelte/no-navigation-without-resolve -- this page's own address, with another query
     void goto(datasetHref(page.url, name), { reset: false });
@@ -90,7 +93,7 @@
       <Empty title={m.graphEmptyTitle()} body={m.graphEmptyBody()} heading={quiet ? 3 : 2} />
     {:else if quiet && narrow}
       <ul class="k-list" aria-label={m.graphLabel()}>
-        {#each drawn.nodes as n (n.id)}
+        {#each inOrder as n (n.id)}
           <ListRow
             {...n.state ? stateIcon(n.state) : { icon: n.icon ?? "table" }}
             name={n.title}

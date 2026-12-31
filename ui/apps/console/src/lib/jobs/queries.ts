@@ -118,6 +118,8 @@ export const taskOutputQuery = (of: LogOf, rows: boolean) => ({
       }),
     ),
   retry: false,
+  // Rows that are read are recorded: only when a person asks.
+  refetchOnReconnect: false,
   staleTime: Infinity,
 });
 

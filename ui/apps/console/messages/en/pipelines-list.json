@@ -18,6 +18,7 @@
   "colCreated": "Created",
   "colManaged": "Managed by",
   "you": "You",
+  "youInside": "you",
   "emptyTitle": "No pipelines yet.",
   "emptyBody": "A new pipeline starts with a small example that you can change.",
   "emptyDeletedTitle": "No deleted pipelines.",

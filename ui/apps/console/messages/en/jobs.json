@@ -165,6 +165,7 @@
   "atTomorrow": "tomorrow at {time}",
   "atYesterday": "yesterday at {time}",
   "atDay": "{day} at {time}",
+  "atZone": "{at} {zone}",
   "nameToday": "Today, {time}",
   "nameYesterday": "Yesterday, {time}",
   "nameDay": "{day}, {time}",

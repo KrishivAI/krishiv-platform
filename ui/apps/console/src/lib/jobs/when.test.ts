@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 import { afterEach, describe, expect, it } from "vitest";
 import { setTimeZone } from "#lib/i18n/runtime.svelte.ts";
-import { atText, daysFrom, nameText, shortText, dateText, longText } from "./when.ts";
+import { atText, daysFrom, nameText, nextText, shortText, dateText, longText } from "./when.ts";
 
 const now = new Date(2026, 11, 30, 9, 0).getTime(); // a Wednesday, by the reader's clock
 const at = (day: number, hour = 6) => new Date(2026, 11, day, hour, 0).toISOString();
@@ -31,6 +31,31 @@ describe("a day and a clock in words", () => {
     expect(atText(undefined, now, "en")).toBe("");
     expect(nameText("soon", now, "en")).toBe("");
     expect(shortText("soon", now, "en")).toBe("");
+  });
+});
+
+describe("the next run of a schedule", () => {
+  afterEach(() => setTimeZone(undefined));
+  const noon = Date.parse("2026-12-31T12:00:00Z");
+  const next = (iso: string, zone?: string) => nextText(iso, zone, noon, "en");
+  it("is by the schedule's clock, with its zone, where the reader's says something else", () => {
+    setTimeZone("UTC");
+    expect(next("2027-01-01T05:00:00Z", "Europe/Berlin")).toBe("tomorrow at 06:00 Europe/Berlin");
+    expect(next("2026-12-31T20:00:00Z", "Asia/Kolkata")).toBe("tomorrow at 01:30 Asia/Kolkata");
+  });
+  it("is by the reader's clock alone where both say the same", () => {
+    setTimeZone("Europe/Paris");
+    expect(next("2027-01-01T05:00:00Z", "Europe/Berlin")).toBe("tomorrow at 06:00");
+  });
+  it("names the zone where the clock is the same and the day is not", () => {
+    setTimeZone("Pacific/Pago_Pago"); // 24 hours behind Tongatapu
+    expect(next("2027-01-01T05:00:00Z", "Pacific/Tongatapu")).toBe("today at 18:00 Pacific/Tongatapu");
+  });
+  it("is by the reader's clock when the schedule has no zone, or one that is not known here", () => {
+    setTimeZone("UTC");
+    expect(next("2027-01-01T05:00:00Z")).toBe("tomorrow at 05:00");
+    expect(next("2027-01-01T05:00:00Z", "Mars/Olympus")).toBe("tomorrow at 05:00");
+    expect(next("soon", "Europe/Berlin")).toBe("");
   });
 });
 

@@ -433,6 +433,13 @@
     margin-top: var(--space-3);
     color: var(--text-2);
   }
+  /* The section is narrow: a long line goes on in the next row, set in from where it starts. */
+  .pc-file .k-diff span:not(.sr-only) {
+    padding-left: calc(10px + 4ch);
+    text-indent: -4ch;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
   .k-diff .sr-only {
     display: inline;
     padding: 0;

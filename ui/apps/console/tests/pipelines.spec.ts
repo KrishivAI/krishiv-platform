@@ -396,7 +396,7 @@ test.describe("the editor", () => {
     const row = datasets.getByRole("button", { name: /^main\.sales\.orders_by_day/ });
     await expect(row).toBeFocused();
     await expect(row).toHaveAttribute("aria-expanded", "true");
-    await expect(datasets).toContainText("The query changed.");
+    await expect(datasets).toContainText("The query changed");
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
     await datasets.getByRole("button", { name: "orders_raw", exact: true }).click();
     await expect(datasets.getByRole("button", { name: /^main\.sales\.orders_raw/ })).toBeFocused();

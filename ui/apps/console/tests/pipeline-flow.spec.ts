@@ -69,7 +69,7 @@ test.describe("the graph of a pipeline", () => {
     );
     const history = raw.getByRole("region", { name: "Runs that refreshed this dataset" });
     await expect(history.getByRole("row")).toHaveCount(3);
-    await expect(history).toContainText("Full refresh: The query changed.");
+    await expect(history).toContainText("Full refresh: The query changed");
     await expect(history.getByRole("link", { name: "run_3" })).toHaveAttribute("href", `${PAGE}/runs/run_3`);
     await page.goBack();
     await expect(panel(page)).toBeVisible();
@@ -176,7 +176,7 @@ test.describe("the graph and the events of a run", () => {
     const events = page.getByRole("region", { name: "Events of this run" });
     await expect(events.getByRole("row")).toHaveCount(1 + EVENTS.filter((e) => e.run === "run_3").length);
     await expect(events).toContainText("Computed in full");
-    await expect(events).toContainText("The query changed.");
+    await expect(events).toContainText("The query changed");
     await expect(events).toContainText("DIVIDE_BY_ZERO");
   });
 
@@ -194,4 +194,31 @@ test.describe("the graph and the events of a run", () => {
     await expect(box.getByRole("heading", { name: "This run" })).toBeVisible();
     await expect(box).toContainText("DIVIDE_BY_ZERO");
   });
+});
+
+test("a page the server could not send is there by itself once the server answers again", async ({ page }) => {
+  await page.clock.install({ time: new Date(NOW) });
+  let down = true;
+  let asked = 0;
+  const stubs = await stubApi(page);
+  await page.route(`**${ONE}`, (route) => {
+    asked += 1;
+    return down
+      ? route.fulfill({ status: 503, json: refusal(503, "UNAVAILABLE", "The server is starting.").json })
+      : route.fallback();
+  });
+  await page.goto(PAGE);
+  await stubs.settled();
+  // The tries the page makes at first.
+  await page.clock.runFor(10_000);
+  await expect(page.getByRole("main").getByRole("alert")).toBeVisible();
+
+  const before = asked;
+  await page.clock.runFor(15_000);
+  await expect.poll(() => asked).toBeGreaterThan(before);
+  await expect(page.getByRole("main").getByRole("alert")).toBeVisible();
+
+  down = false;
+  await page.clock.runFor(15_000);
+  await expect(page.getByRole("heading", { level: 1, name: "orders_daily" })).toBeVisible();
 });

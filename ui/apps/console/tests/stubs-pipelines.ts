@@ -106,7 +106,7 @@ export const PLAN: Schemas["PipelinePlan"] = {
     dataset("main.sales.orders_raw", "unchanged", { reads: ["main.sales.orders"] }),
     dataset("main.sales.orders_new", "added"),
     dataset("main.sales.orders_by_day", "definition_changed", {
-      reasons: ["The query changed."],
+      reasons: ["The query changed"],
       reads: ["main.sales.orders_raw"],
       decisions: ["keep", "full_refresh"],
       full_refresh_may_lose_data: true,
@@ -223,7 +223,7 @@ export const EVENTS: Schemas["PipelineEvent"][] = [
     "main.sales.orders_new",
   ),
   event("run_3", 4, "2026-11-28T06:13:10Z", "dataset_state", { state: "completed" }, "main.sales.orders_raw"),
-  event("run_3", 3, "2026-11-28T06:12:09Z", "full_refresh", { reason: "The query changed." }, "main.sales.orders_raw"),
+  event("run_3", 3, "2026-11-28T06:12:09Z", "full_refresh", { reason: "The query changed" }, "main.sales.orders_raw"),
   event("run_3", 2, "2026-11-28T06:12:04Z", "started"),
   event("run_3", 1, "2026-11-28T06:12:00Z", "queued"),
 ];

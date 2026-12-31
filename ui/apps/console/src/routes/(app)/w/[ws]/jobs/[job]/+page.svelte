@@ -25,7 +25,7 @@
   import { jobFiresQuery, jobQuery, jobRunsQuery } from "#lib/jobs/queries.ts";
   import { LIVE_POLL_MS } from "#lib/queries/live.ts";
   import { GRID_RUNS } from "#lib/jobs/run-view.ts";
-  import { atText } from "#lib/jobs/when.ts";
+  import { nextText } from "#lib/jobs/when.ts";
   import { jobKeys } from "#lib/jobs/keys.ts";
   import { BACKFILL_SERVED } from "#lib/jobs/served.ts";
   import { loadPart } from "#lib/nav.ts";
@@ -98,7 +98,7 @@
     if (next?.kind === "none") return unscheduledText(j.definition.triggers ?? []);
     if (next?.kind === "far") return m.headNextFar();
     if (next?.kind !== "at") return undefined;
-    const time = atText(next.at, now, loc);
+    const time = nextText(next.at, next.zone, now, loc);
     return runs.data && runList.length === 0 ? m.runsFirst({ time }) : m.runsAgain({ time });
   });
 

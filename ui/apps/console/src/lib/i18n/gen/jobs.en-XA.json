@@ -165,6 +165,7 @@
   "atTomorrow": "[tömörröw át {time} ······]",
   "atYesterday": "[ýéštérdáý át {time} ······]",
   "atDay": "[{day} át {time} ····]",
+  "atZone": "[{at} {zone} ···]",
   "nameToday": "[Tödáý, {time} ····]",
   "nameYesterday": "[Yéštérdáý, {time} ·····]",
   "nameDay": "[{day}, {time} ····]",

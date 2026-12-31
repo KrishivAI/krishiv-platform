@@ -15,7 +15,7 @@
   import Icon from "#lib/ui/Icon.svelte";
   import ListRow from "#lib/ui/ListRow.svelte";
   import Flow from "./Flow.svelte";
-  import { principalText } from "./people.ts";
+  import { principalInside } from "./people.ts";
   import { runQuery } from "./queries.ts";
   import { runStateText, runStateTone } from "./runs-text.ts";
   import { firstFailed, going, workedMs, type PipelineRun } from "./runs.ts";
@@ -75,7 +75,7 @@
     return [
       went,
       ...(r.all_datasets ? [] : [r.datasets.length > 0 ? m.chosen({ count: r.datasets.length }) : m.chosenHidden()]),
-      ...(r.trigger === "manual" ? [m.startedBy({ name: principalText(r.requested_by, me) })] : []),
+      ...(r.trigger === "manual" ? [m.startedBy({ name: principalInside(r.requested_by, me) })] : []),
     ].join(" · ");
   }
 </script>

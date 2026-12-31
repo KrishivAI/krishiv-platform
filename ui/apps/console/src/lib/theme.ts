@@ -16,8 +16,3 @@ export function applyTheme(theme: Theme): void {
   if (theme === "system") root.removeAttribute("data-theme");
   else root.setAttribute("data-theme", theme);
 }
-
-/** The next theme of the cycle, for the one-button pin on pages before sign-in. */
-export function nextTheme(theme: Theme): Theme {
-  return THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length] ?? "system";
-}

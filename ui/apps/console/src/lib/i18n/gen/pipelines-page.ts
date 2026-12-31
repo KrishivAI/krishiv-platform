@@ -7,6 +7,7 @@ import { msg, plural, register } from "../runtime.svelte";
 register("pipelines-page", { "en-XA": () => import("./pipelines-page.en-XA.json") });
 
 export const allPipelines = (): string => msg("pipelines-page", "allPipelines", "All pipelines");
+export const lastFailed = (): string => msg("pipelines-page", "lastFailed", "its last update failed");
 export const change = (): string => msg("pipelines-page", "change", "Change");
 export const seeFiles = (): string => msg("pipelines-page", "seeFiles", "See the files");
 export const updateNow = (): string => msg("pipelines-page", "updateNow", "Update now");

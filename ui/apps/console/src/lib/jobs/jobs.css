@@ -105,6 +105,10 @@
   padding: var(--space-3) 0;
   border-bottom: 1px solid var(--border);
 }
+/* The ways to the other views start where the settings above them do. */
+.jb-set + .k-links a {
+  padding: 0;
+}
 .jb-set dt {
   color: var(--text-2);
 }

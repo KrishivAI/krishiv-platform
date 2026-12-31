@@ -23,7 +23,7 @@
   import * as t from "#lib/i18n/gen/pipelines-page.ts";
   import * as m from "#lib/i18n/gen/pipelines.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
-  import { atText } from "#lib/jobs/when.ts";
+  import { atText, nextText } from "#lib/jobs/when.ts";
   import { loadPart } from "#lib/nav.ts";
   import { heldText } from "#lib/pipelines/flow-text.ts";
   import { managedBy, type Pipeline } from "#lib/pipelines/model.ts";
@@ -122,7 +122,7 @@
     // Only an update of every table says something about the pipeline as a whole.
     else if (last?.state === "completed" && last.all_datasets && last.ended_at)
       said.push(t.leadUpdated({ time: atText(last.ended_at, now, loc) }));
-    if (next) said.push(t.leadNext({ time: atText(next, now, loc) }));
+    if (next) said.push(t.leadNext({ time: nextText(next.at, next.zone, now, loc) }));
     return said.join(" ") || undefined;
   });
 
@@ -193,7 +193,7 @@
 
 {#snippet jobs()}
   <Lazy load={jobList} loading={Loading}>
-    {#snippet children(JobList)}<JobList {ws} current={id} pipelines />{/snippet}
+    {#snippet children(JobList)}<JobList {ws} current={id} pipelines failing={last?.state === "failed"} />{/snippet}
   </Lazy>
 {/snippet}
 

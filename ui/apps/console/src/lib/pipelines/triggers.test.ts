@@ -40,7 +40,13 @@ describe("the triggers of a pipeline", () => {
   });
   it("start next at the earliest time", () => {
     const at = (next_run_at?: string) => ({ trigger: { kind: "x" }, next_run_at }) as unknown as TriggerState;
-    expect(nextRun([at("2026-11-29T06:00:00Z"), at(), at("2026-11-28T20:00:00Z")])).toBe("2026-11-28T20:00:00Z");
+    expect(nextRun([at("2026-11-29T06:00:00Z"), at(), at("2026-11-28T20:00:00Z")])).toEqual({
+      at: "2026-11-28T20:00:00Z",
+      zone: undefined,
+    });
+    const cron = { kind: "cron", expression: "0 6 * * *", time_zone: "Europe/Berlin" };
+    const daily: TriggerState = { trigger: cron, next_run_at: "2026-11-28T05:00:00Z" };
+    expect(nextRun([at("2026-11-29T06:00:00Z"), daily])).toEqual({ at: "2026-11-28T05:00:00Z", zone: "Europe/Berlin" });
     expect(nextRun([at()])).toBeUndefined();
   });
   it("find the server's problem with one of them", () => {

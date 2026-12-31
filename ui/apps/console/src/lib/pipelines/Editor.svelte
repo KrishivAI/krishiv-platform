@@ -38,7 +38,7 @@
   import type { Pipeline, PipelineFile, PipelinePlan, Problem } from "./model.ts";
   import { checkPipeline, patchPipeline, pipelineQuery, pipelinesKey, versionQuery } from "./queries.ts";
   import Outline from "./Outline.svelte";
-  import { principalText } from "./people.ts";
+  import { principalInside } from "./people.ts";
   import { changeText, kindText, pathText } from "./text.ts";
 
   let {
@@ -683,7 +683,7 @@
       pipeline={base}
       {plan}
       {checking}
-      owner={principalText(base.run_as, me)}
+      owner={principalInside(base.run_as, me)}
       shown={changing}
       onback={backToFiles}
       onrecheck={() => void recheck()}

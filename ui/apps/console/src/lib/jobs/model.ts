@@ -115,11 +115,12 @@ export function firstFires(fires: readonly JobFire[]): Map<string, JobFire> {
  * it has a schedule but no fire in the 31 days the server lists (`complete` fires only); `unknown` while the fires are
  * not read, or when the list stopped at a page before this job's first fire.
  */
-export type NextRun = { kind: "none" } | { kind: "at"; at: string } | { kind: "far" } | { kind: "unknown" };
+export type NextRun =
+  { kind: "none" } | { kind: "at"; at: string; zone: string } | { kind: "far" } | { kind: "unknown" };
 
 export function nextRun(job: Job, fire: JobFire | undefined, complete: boolean): NextRun {
   if (job.paused || !(job.definition.triggers ?? []).some((t) => t.kind === "cron")) return { kind: "none" };
-  if (fire) return { kind: "at", at: fire.fire_time };
+  if (fire) return { kind: "at", at: fire.fire_time, zone: fire.time_zone };
   return complete ? { kind: "far" } : { kind: "unknown" };
 }
 

@@ -169,6 +169,7 @@ export const atToday = (values: { time: string | number }): string => msg("jobs"
 export const atTomorrow = (values: { time: string | number }): string => msg("jobs", "atTomorrow", "tomorrow at {time}", values);
 export const atYesterday = (values: { time: string | number }): string => msg("jobs", "atYesterday", "yesterday at {time}", values);
 export const atDay = (values: { day: string | number; time: string | number }): string => msg("jobs", "atDay", "{day} at {time}", values);
+export const atZone = (values: { at: string | number; zone: string | number }): string => msg("jobs", "atZone", "{at} {zone}", values);
 export const nameToday = (values: { time: string | number }): string => msg("jobs", "nameToday", "Today, {time}", values);
 export const nameYesterday = (values: { time: string | number }): string => msg("jobs", "nameYesterday", "Yesterday, {time}", values);
 export const nameDay = (values: { day: string | number; time: string | number }): string => msg("jobs", "nameDay", "{day}, {time}", values);

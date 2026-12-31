@@ -127,7 +127,7 @@ describe("the list", () => {
     expect(first.get("a")?.fire_time).toBe("2026-12-14T02:00:00Z");
     const cron = { triggers: [{ kind: "cron" as const, expression: "0 2 * * *", time_zone: "UTC" }] };
     const a = job("a", [], { definition: { tasks: [], ...cron } });
-    expect(nextRun(a, first.get("a"), false)).toEqual({ kind: "at", at: "2026-12-14T02:00:00Z" });
+    expect(nextRun(a, first.get("a"), false)).toEqual({ kind: "at", at: "2026-12-14T02:00:00Z", zone: "UTC" });
     expect(nextRun(a, undefined, true)).toEqual({ kind: "far" });
     expect(nextRun(a, undefined, false)).toEqual({ kind: "unknown" });
     expect(nextRun({ ...a, paused: true }, first.get("a"), true)).toEqual({ kind: "none" });

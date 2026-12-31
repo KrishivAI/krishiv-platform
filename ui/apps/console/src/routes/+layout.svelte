@@ -11,6 +11,7 @@
   import { enrolHref, loginHref, setOpening } from "#lib/nav.ts";
   import { chunkLoaded } from "#lib/prefs.ts";
   import { frameKeys, makeQueryClient } from "#lib/frame-query.ts";
+  import { readAgain } from "#lib/read-again.ts";
 
   let { children } = $props();
 
@@ -26,6 +27,7 @@
     void goto(href(page.url.pathname + page.url.search, wasIn), { replaceState: true });
   };
   const queryClient = makeQueryClient(leaveFor(loginHref), leaveFor(enrolHref));
+  $effect(() => readAgain(queryClient));
 
   beforeNavigate(({ to, willUnload, complete }) => {
     // Another site, or closing the tab: no page of this build is being opened.

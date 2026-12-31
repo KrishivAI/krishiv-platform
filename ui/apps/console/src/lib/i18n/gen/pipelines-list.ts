@@ -25,6 +25,7 @@ export const colVersion = (): string => msg("pipelines-list", "colVersion", "Sav
 export const colCreated = (): string => msg("pipelines-list", "colCreated", "Created");
 export const colManaged = (): string => msg("pipelines-list", "colManaged", "Managed by");
 export const you = (): string => msg("pipelines-list", "you", "You");
+export const youInside = (): string => msg("pipelines-list", "youInside", "you");
 export const emptyTitle = (): string => msg("pipelines-list", "emptyTitle", "No pipelines yet.");
 export const emptyBody = (): string => msg("pipelines-list", "emptyBody", "A new pipeline starts with a small example that you can change.");
 export const emptyDeletedTitle = (): string => msg("pipelines-list", "emptyDeletedTitle", "No deleted pipelines.");

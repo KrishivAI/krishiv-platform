@@ -59,11 +59,13 @@ export function triggerOf(draft: Draft): Trigger {
   return draft.trigger as Trigger;
 }
 
-/** The first start to come of all triggers. */
-export function nextRun(triggers: readonly TriggerState[]): string | undefined {
+/** The first start to come of all triggers, and the zone its schedule is written in. */
+export function nextRun(triggers: readonly TriggerState[]): { at: string; zone: string | undefined } | undefined {
   return triggers
-    .flatMap((t) => (t.next_run_at === undefined ? [] : [t.next_run_at]))
-    .sort((a, b) => Date.parse(a) - Date.parse(b))[0];
+    .flatMap(({ next_run_at: at, trigger }) =>
+      at === undefined ? [] : [{ at, zone: "time_zone" in trigger ? trigger.time_zone : undefined }],
+    )
+    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))[0];
 }
 
 /** The server's problem with trigger `i` or a field of it: it names `triggers[2].expression`. */

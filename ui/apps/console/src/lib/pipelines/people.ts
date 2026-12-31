@@ -6,5 +6,9 @@ import * as m from "#lib/i18n/gen/pipelines-list.ts";
 
 type Principal = components["schemas"]["PipelinePrincipal"];
 
-export const principalText = (p: Principal, me: string | undefined): string =>
-  p.kind === "person" && p.id === me ? m.you() : p.name || p.id;
+const isMe = (p: Principal, me: string | undefined) => p.kind === "person" && p.id === me;
+
+export const principalText = (p: Principal, me: string | undefined): string => (isMe(p, me) ? m.you() : p.name || p.id);
+/** Inside a sentence: "started by you". */
+export const principalInside = (p: Principal, me: string | undefined): string =>
+  isMe(p, me) ? m.youInside() : p.name || p.id;

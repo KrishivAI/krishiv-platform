@@ -18,12 +18,15 @@
     ws,
     current,
     pipelines = WORKSPACE_PAGES.has("pipelines"),
+    failing = false,
   }: {
     ws: string;
     /** The open job's id or name, or the open pipeline's id. */
     current: string;
     /** Also the pipelines: beside a pipeline, and everywhere once the menu has them. */
     pipelines?: boolean;
+    /** The open pipeline's last update failed. The list of pipelines does not say it of the others. */
+    failing?: boolean;
   } = $props();
 
   const list = createInfiniteQuery(() => ({ ...jobsQuery(ws), refetchInterval: whileMoving }));
@@ -57,6 +60,9 @@
         >
           <Icon name="pipe" />
           <span class="jb-side-name">{pipeline.name}</span>
+          {#if failing && pipeline.id === current}
+            <span class="jb-dot"></span><span class="sr-only">, {l.lastFailed()}</span>
+          {/if}
         </a>
       </li>
     {/each}
