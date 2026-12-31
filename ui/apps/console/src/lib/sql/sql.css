@@ -9,7 +9,7 @@
 .sqlx-side {
   flex: none;
   width: 260px;
-  max-height: calc(100dvh - var(--topbar-h));
+  max-height: calc(100dvh - var(--topbar-h) - var(--bar-b));
   overflow: auto;
   border-right: 1px solid var(--border);
   padding: 4px 4px 12px;
@@ -58,7 +58,7 @@
   flex: 1;
   flex-direction: column;
   min-width: 0;
-  min-height: calc(100dvh - var(--topbar-h));
+  min-height: calc(100dvh - var(--topbar-h) - var(--bar-b));
 }
 .sqlx-ftabs {
   display: flex;
@@ -227,7 +227,7 @@
   border-right: 0;
   flex: 1;
   min-height: 200px;
-  max-height: max(240px, calc(100dvh - var(--topbar-h) - 38dvh - 120px));
+  max-height: max(240px, calc(100dvh - var(--topbar-h) - var(--bar-b) - 38dvh - 120px));
 }
 .sqlx-grid {
   table-layout: fixed;

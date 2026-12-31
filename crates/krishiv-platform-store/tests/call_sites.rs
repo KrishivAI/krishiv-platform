@@ -149,6 +149,12 @@ const ALLOWED: &[(&str, &str)] = &[
     ),
     // Who may read a watched volume: the dynamic texts join a constant and a constant.
     ("crates/platformd/src/job_volumes.rs", "AssertSqlSafe"),
+    // The advice on compute sizes reads `query_history` in its caller's workspace transaction: the text holds the two
+    // constant conditions `USAGE` and `MEASURED`, and every value is bound.
+    (
+        "crates/krishiv-platform-cost/src/size_advice.rs",
+        "AssertSqlSafe",
+    ),
     // The jobs event triggers: the search for triggers with an event to read, over every organization. The
     // dynamic texts join constants only.
     (
