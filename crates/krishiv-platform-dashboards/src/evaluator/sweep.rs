@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! Removes the evaluations older than 30 days. An alert's newest 1,000 are kept to by each evaluation it records.
+//! Removes the evaluations older than 30 days and the alerts' events that closed 30 days ago. An alert's newest 1,000
+//! evaluations are kept to by each evaluation it records.
 
 use std::fmt;
 use std::sync::{Mutex, PoisonError};
@@ -13,7 +14,7 @@ use uuid::Uuid;
 /// The workspaces of one step.
 const PAGE: i64 = 100;
 
-/// The housekeeping work that removes old evaluations.
+/// The housekeeping work that removes old evaluations and events.
 pub struct EvaluationSweep {
     store: Store,
     /// The last workspace of the step before; a new process starts again from the first.
@@ -71,6 +72,14 @@ impl Work for EvaluationSweep {
                 sqlx::query(
                     "DELETE FROM alert_evaluations \
                      WHERE org_id = $1 AND workspace_id = $2 AND ended_at < now() - interval '30 days'",
+                )
+                .bind(org)
+                .bind(ws)
+                .execute(&mut *tx)
+                .await?;
+                sqlx::query(
+                    "DELETE FROM alert_events WHERE org_id = $1 AND workspace_id = $2 AND kind = 'chart' \
+                       AND resolved_at < now() - interval '30 days'",
                 )
                 .bind(org)
                 .bind(ws)

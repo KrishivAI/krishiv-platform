@@ -813,6 +813,10 @@ code {
     margin-left: auto;
     width: auto;
   }
+  /* Its icon, not its 44 px button, ends where the page's content ends. */
+  .k-page-head .actions:not(.actions--bar) > :last-child:has(> .k-btn--icon) {
+    margin-right: -13px;
+  }
   .k-page-head .actions--bar {
     position: fixed;
     inset: auto 0 var(--bar-b);
@@ -1438,6 +1442,10 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   cursor: pointer;
   white-space: nowrap;
   text-decoration: none;
+}
+/* A short first tab is wider than its text on a phone (44 px): the text still starts under the title. */
+.k-tab:first-child {
+  justify-content: flex-start;
 }
 .k-tab:hover {
   color: var(--text);

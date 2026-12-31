@@ -3,7 +3,7 @@
 // The parts every page is built from (src/lib/ui): the page head with its help, a field's help, and the filters above
 // a list, each on a page that uses it. Dialogs and row menus are in branches.spec.ts.
 import { expect, test, type Page } from "@playwright/test";
-import { CAPABILITIES_CREATE_COMPUTE, NOW, stubApi, type Overrides } from "./stubs";
+import { CAPABILITIES_CREATE_COMPUTE, NOW, stubApi, type Overrides, VOLUME_PAGE } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 const PHONE = { width: 360, height: 780 };
@@ -143,4 +143,38 @@ test("a form's buttons stay in the window, and the page fits every screen", asyn
   expect(covered.under).toEqual([]);
   await bar.evaluate((el) => el.removeAttribute("style"));
   await fitsEverywhere(page, page.locator("form.k-formpage"));
+});
+
+test("on a phone a page's first tab starts under its title, and its menu's icon ends with the content", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, "/w/acme/catalog/main/raw/landing", VOLUME_PAGE);
+  await expect(page.locator(".k-page-tabs .k-tab").first()).toBeVisible();
+  await expect(page.locator(".k-page-head .k-btn--icon")).toBeVisible();
+  const edges = await page.locator(".k-page").evaluate((el) => {
+    // A page with a menu only: it stands beside the title, not in a row of buttons under it.
+    for (const other of el.querySelectorAll(".k-page-head .actions > .k-btn")) other.remove();
+    const head = el.querySelector(".k-page-head")?.getBoundingClientRect();
+    const tab = el.querySelector<HTMLElement>(".k-page-tabs .k-tab");
+    // A word shorter than the 44 px a tab has at least.
+    tab?.replaceChildren("ab");
+    const text = document.createRange();
+    if (tab) text.selectNodeContents(tab);
+    const button = el.querySelector(".k-page-head .actions > :last-child > .k-btn--icon");
+    return {
+      left: el.querySelector("h1")?.getBoundingClientRect().left ?? 0,
+      right: head?.right ?? 0,
+      text: text.getBoundingClientRect().left,
+      tab: tab?.getBoundingClientRect().width,
+      icon: button?.querySelector("svg")?.getBoundingClientRect().right,
+      button: button?.getBoundingClientRect().width,
+      sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    };
+  });
+  expect(Math.abs(edges.text - edges.left)).toBeLessThanOrEqual(1);
+  expect(Math.abs((edges.icon ?? 0) - edges.right)).toBeLessThanOrEqual(1);
+  expect(edges.tab).toBeGreaterThanOrEqual(44);
+  expect(edges.button).toBeGreaterThanOrEqual(44);
+  expect(edges.sideways).toBe(0);
 });
