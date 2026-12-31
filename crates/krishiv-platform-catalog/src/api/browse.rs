@@ -29,6 +29,7 @@ use std::time::Duration;
 use axum::Extension;
 use axum::extract::{Path, RawQuery};
 use axum::response::{IntoResponse, Response};
+use krishiv_platform_api::access::HoldsCheck;
 use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
 use krishiv_platform_api::idempotency::IdempotentRequest;
 use krishiv_platform_api::operation_routes::{signed_in, workspace_of};
@@ -89,6 +90,8 @@ pub struct BrowseRoutes {
     files: Arc<dyn Commits>,
     clock: Arc<dyn Clock>,
     trash: Trash,
+    /// Who may read the workspace's alerts; without it only an alert's creator sees its events' subject.
+    holds: Option<Arc<dyn HoldsCheck>>,
 }
 
 /// A `commit_log` row: its number, snapshot and time, and the principal or the work that committed.
@@ -487,6 +490,16 @@ impl BrowseRoutes {
             files,
             clock: Arc::new(SystemClock),
             trash: Trash::default(),
+            holds: None,
+        }
+    }
+
+    /// The same routes, showing the alerts' events to whoever `holds` says may read alerts.
+    #[must_use]
+    pub fn with_holds(self, holds: Arc<dyn HoldsCheck>) -> Self {
+        Self {
+            holds: Some(holds),
+            ..self
         }
     }
 
