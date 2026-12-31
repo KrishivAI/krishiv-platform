@@ -819,7 +819,7 @@ const ONE_COMPUTE: Overrides = {
         c.name === "etl-m"
           ? [c]
           : c.name === "bi"
-            ? [{ ...c, name: `job-${"0193a5b0c1d27e4f".repeat(2)}`, kind: "job" }]
+            ? [{ ...c, name: "job-0193a5b0c1d27e4f8193a5b0c1d27e4f", kind: "job" }]
             : [],
       ),
     },
@@ -950,23 +950,26 @@ test("a new job is not sent when the computes cannot be read at the save", async
 test("a new job is offered the computes of its own workspace when the name goes to another one", async ({ page }) => {
   const [acme, beta] = WORKSPACES.items;
   const theirs = `/api/v1/w/${beta?.id}/computes`;
-  const overrides: Overrides = {
+  const listed: Overrides[string] = { json: WORKSPACES };
+  const jobs: Overrides[string] = { json: JOBS };
+  const stubs = await open(page, "/w/acme/jobs/new", {
     ...POST_JOB,
+    "GET /api/v1/org/workspaces": listed,
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs": jobs,
     [`GET ${theirs}`]: { json: { items: only("etl-m").json.items.map((c) => ({ ...c, name: "theirs" })) } },
-  };
-  const stubs = await open(page, "/w/acme/jobs/new", overrides);
+  });
   const runsOn = page.getByLabel("Runs on");
   await expect(runsOn.getByRole("option", { name: "etl-m" })).toBeAttached();
   // A read answered 404 makes the page look the names up anew: acme is the other workspace now.
-  overrides["GET /api/v1/org/workspaces"] = {
+  Object.assign(listed, {
     json: {
       items: [
         { ...acme, name: "acme-old" },
         { ...beta, name: "acme" },
       ],
     },
-  };
-  overrides["GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs"] = { status: 404, json: ERROR("KRISHIV_NOT_FOUND") };
+  });
+  Object.assign(jobs, { status: 404, json: ERROR("KRISHIV_NOT_FOUND") });
   const names = () => stubs.sent.filter((s) => s.path === "/api/v1/org/workspaces").length;
   const reads = () => stubs.sent.filter((s) => s.path === COMPUTES_PATH).length;
   const [before, read] = [names(), reads()];

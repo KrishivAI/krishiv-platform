@@ -6,4 +6,4 @@ import { msg, plural, register } from "../runtime.svelte";
 
 register("saving", { "en-XA": () => import("./saving.en-XA.json") });
 
-export const nameGone = (): string => msg("saving", "nameGone", "Nothing was saved: this address now leads nowhere. Its name may have been changed. Open it again from the start page.");
+export const nameGone = (): string => msg("saving", "nameGone", "Nothing was saved. The address of this page no longer works, perhaps because a name was changed. Open the page again from Home.");

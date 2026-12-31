@@ -8,8 +8,11 @@ type Usable = Pick<
   "name" | "kind" | "backend" | "privileges" | "start_refusal" | "engine_version" | "engine_setting"
 >;
 
-/** The name the server gives a compute of kind `job` that it makes for one run: the run's id. A person's has another. */
-const OF_A_RUN = /^job-[0-9a-f]{32}$/;
+/**
+ * The name the server gives a compute of kind `job` that it makes for one run: the run's id, a UUID of version 7. The
+ * API does not say which run a compute was made for, so a person's is told from it by its name alone.
+ */
+const OF_A_RUN = /^job-[0-9a-f]{12}7[0-9a-f]{3}[89ab][0-9a-f]{15}$/;
 
 /** A compute to choose: not one that the server made for a run or a pipeline. */
 export const toChoose = (c: Pick<Compute, "kind" | "name">): boolean =>
@@ -35,9 +38,13 @@ export const waitsForStart = (c: Pick<Compute, "start_refusal">): boolean =>
  */
 export const runsSql = (c: Pick<Compute, "backend">): boolean => c.backend !== "registered";
 
-/** Whether its engine is before 0.4.0, on which every SQL task fails: the running one, else the one it starts with. */
+/**
+ * Whether its engine is before 0.4.0, on which every SQL task fails: the running one, else the one it starts with. What
+ * `lts` starts is not known before it runs, and may be that old. `stable` is also what `auto` makes its computes with:
+ * a job on this compute does no worse than an automatic one.
+ */
 const tooOld = (c: Pick<Compute, "engine_version" | "engine_setting">): boolean =>
-  /^0\.[0-3](\.|$)/.test(c.engine_version ?? c.engine_setting);
+  /^(0\.[0-3](\.|$)|lts$)/.test(c.engine_version ?? c.engine_setting);
 
 /** Whether a job may be put on it without asking: not on one that waits for a person, or whose engine is too old. */
 export const takesJobs = (

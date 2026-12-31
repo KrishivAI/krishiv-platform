@@ -93,7 +93,7 @@
   <p role="status" class="sub">{note}</p>
   {#if from}
     {#await import("#lib/jobs/FromFile.svelte") then file}
-      <file.default {ws} {from} bind:values bind:start bind:note />
+      <file.default {ws} {idIn} {from} bind:values bind:start bind:note />
     {:catch}
       <p role="alert" class="k-callout k-callout--warn">{frame.errorBody()}</p>
     {/await}
