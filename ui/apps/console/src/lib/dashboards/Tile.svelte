@@ -7,21 +7,15 @@
   import { resolve } from "$app/paths";
   import { createQuery } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
-  import * as m from "#lib/i18n/gen/dashboards.ts";
+  import * as m from "#lib/i18n/gen/dashboards-panel.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
-  import { markdown } from "#lib/notebooks/markdown.ts";
-  import Markdown from "#lib/notebooks/Markdown.svelte";
   import { startedText } from "#lib/queries/live.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
-  import BarChart from "./BarChart.svelte";
-  import ColumnChart from "./ColumnChart.svelte";
   import { hasRows, type Panel, type PanelRun } from "./document.ts";
-  import LineChart from "./LineChart.svelte";
-  import NumberTile from "./NumberTile.svelte";
-  import PanelTable from "./PanelTable.svelte";
   import { placed } from "./placed.ts";
   import { panelRowsQuery, panelStatementQuery } from "./queries.ts";
   import { chartData, isTime, MAX_BARS, MOST, numberData } from "./rows.ts";
@@ -161,7 +155,10 @@
     aria-busy={hasRows(panel) && !rows.data && !failure && !hint}
   >
     {#if panel.viz.type === "text"}
-      <div class="db-text"><Markdown blocks={markdown(panel.viz.markdown)} /></div>
+      {@const text = panel.viz.markdown}
+      <Lazy load={() => import("./TextTile.svelte")} loading={Loading}>
+        {#snippet children(TextTile)}<TextTile {text} />{/snippet}
+      </Lazy>
     {:else if panel.viz.type === "unknown" || panel.source.type === "unknown"}
       {@render note(m.unknownTitle(), m.unknownBody())}
     {:else if hint}
@@ -190,10 +187,15 @@
       {:else if n === "empty"}
         {@render plain(m.noRows())}
       {:else}
-        <NumberTile data={n} />
+        <Lazy load={() => import("./NumberTile.svelte")} loading={Loading}>
+          {#snippet children(NumberTile)}<NumberTile data={n} />{/snippet}
+        </Lazy>
       {/if}
     {:else if panel.viz.type === "table" || table}
-      <PanelTable rows={rows.data} {title} />
+      {@const read = rows.data}
+      <Lazy load={() => import("./PanelTable.svelte")} loading={Loading}>
+        {#snippet children(PanelTable)}<PanelTable rows={read} {title} />{/snippet}
+      </Lazy>
     {:else}
       {@const d = chartData(
         rows.data,
@@ -204,17 +206,23 @@
       {#if "missing" in d}
         {@render note(m.failedTitle(), m.noColumn({ column: d.missing }))}
       {:else if panel.viz.type === "line"}
-        <LineChart data={d} {title} />
+        <Lazy load={() => import("./LineChart.svelte")} loading={Loading}>
+          {#snippet children(LineChart)}<LineChart data={d} {title} />{/snippet}
+        </Lazy>
         {#if rows.data.more}
           <p class="db-note">{m.firstRows({ shown: new Intl.NumberFormat(locale()).format(rows.data.rows.length) })}</p>
         {/if}
       {:else if d.axis === "time"}
-        <ColumnChart data={d} {title} />
+        <Lazy load={() => import("./ColumnChart.svelte")} loading={Loading}>
+          {#snippet children(ColumnChart)}<ColumnChart data={d} {title} />{/snippet}
+        </Lazy>
         {#if rows.data.more}
           <p class="db-note">{m.firstRows({ shown: new Intl.NumberFormat(locale()).format(rows.data.rows.length) })}</p>
         {/if}
       {:else}
-        <BarChart data={d} {title} lined={flow} />
+        <Lazy load={() => import("./BarChart.svelte")} loading={Loading}>
+          {#snippet children(BarChart)}<BarChart data={d} {title} lined={flow} />{/snippet}
+        </Lazy>
         {#if rows.data.more || rows.data.rows.length > MAX_BARS}<p class="db-note">
             {m.firstRows({ shown: MAX_BARS })}
           </p>{/if}

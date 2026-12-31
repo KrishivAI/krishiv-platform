@@ -22,6 +22,7 @@
   import Tile from "#lib/dashboards/Tile.svelte";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/dashboards.ts";
+  import * as panelText from "#lib/i18n/gen/dashboards-panel.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { startedText } from "#lib/queries/live.ts";
@@ -54,7 +55,7 @@
   const parts = $derived(new Map(run.data?.panels.map((p) => [p.panel, p])));
   const phone = new MediaQuery("(max-width: 767px)");
   const panels = $derived(d ? (phone.current ? phoneOrder(d.panels) : d.panels) : []);
-  const title = $derived(d?.title || object.data?.name || m.untitled());
+  const title = $derived(d?.title || object.data?.name || panelText.untitled());
   const refused = $derived(noCompute(run.error));
   const offer = $derived(object.data ? undefined : offerOf(object.error));
   const missing = $derived(object.error instanceof ApiError && object.error.status === 404);

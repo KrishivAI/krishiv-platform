@@ -433,7 +433,7 @@
 }
 .db-flow .db-plot {
   flex: none;
-  height: max(168px, 22vh);
+  height: 200px;
   min-height: 0;
 }
 .db-flow .db-plot--bars {
@@ -609,6 +609,16 @@
     position: absolute;
     overflow: hidden;
     clip-path: inset(50%);
+  }
+}
+@media (min-width: 1800px) {
+  .db-flow .db-plot:not(.db-plot--bars) {
+    height: 240px;
+  }
+}
+@media (min-width: 2400px) {
+  .db-flow .db-plot:not(.db-plot--bars) {
+    height: 320px;
   }
 }
 @container (min-width: 1900px) {

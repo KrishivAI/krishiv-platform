@@ -16,6 +16,7 @@
   import { defaultComputeQuery, usableComputesQuery } from "#lib/computes/queries.ts";
   import * as e from "#lib/i18n/gen/dashboards-edit.ts";
   import * as m from "#lib/i18n/gen/dashboards.ts";
+  import * as panelText from "#lib/i18n/gen/dashboards-panel.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Icon from "#lib/ui/Icon.svelte";
@@ -86,7 +87,7 @@
   const title = $derived(d.title || first.name);
   const wrong = $derived(checked ? problems(doc) : []);
   const denied = $derived(failed instanceof ApiError && failed.status === 403);
-  const nameOf = (p: Panel) => p.title || m.untitled();
+  const nameOf = (p: Panel) => p.title || panelText.untitled();
   /** Removed here and still stored: each can come back. */
   const removed = $derived(readDashboard(saved.doc).panels.filter((p) => !d.panels.some((one) => one.id === p.id)));
 
@@ -289,7 +290,7 @@
     bar: e.formBar,
     table: e.formTable,
     text: e.textRow,
-    unknown: m.unknownTitle,
+    unknown: panelText.unknownTitle,
   };
 </script>
 

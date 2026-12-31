@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 // What stops a save, in words: the problem after the name of the panel or filter it is in.
 import * as e from "#lib/i18n/gen/dashboards-edit.ts";
-import * as m from "#lib/i18n/gen/dashboards.ts";
+import * as m from "#lib/i18n/gen/dashboards-panel.ts";
 import type { Problem } from "./check.ts";
 import type { Dashboard } from "./document.ts";
 

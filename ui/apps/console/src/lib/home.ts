@@ -11,8 +11,8 @@ import { api, body } from "#lib/api/client.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 import { readDashboard, type Dashboard, type Panel } from "#lib/dashboards/document.ts";
 import { dashboardsKey } from "#lib/dashboards/queries.ts";
-import * as m from "#lib/i18n/gen/onboarding.ts";
-import { firstFires, runState, runStateView, type JobFire, type Run } from "#lib/jobs/model.ts";
+import * as m from "#lib/i18n/gen/home.ts";
+import type { JobFire, Run } from "#lib/jobs/model.ts";
 import { stateView, type QueryRecord } from "#lib/queries/model.ts";
 import { listText } from "#lib/queries/words.ts";
 import type { AccessRequest } from "#lib/requests/queries.ts";
@@ -116,7 +116,7 @@ export function attentionRows(
     ...firing,
     ...failed.map((item): AttentionRow => {
       const run = runs.find((r) => r.id === item.id);
-      const late = runState(item.state) === "timed_out";
+      const late = item.state === "timed_out";
       return {
         id: item.id,
         what: run ? (late ? m.homeRunTimedOut : m.homeRunFailed)({ job: run.job_name }) : m.homeRunFailedUnnamed(),
@@ -223,7 +223,7 @@ export type RunningRow = {
   target: Target;
 };
 
-/** The runs that run, then the caller's queries that do not belong to one of them. */
+/** The runs that run (only those are asked for), then the caller's queries that do not belong to one of them. */
 export function runningRows(queries: readonly QueryRecord[], runs: readonly Run[]): RunningRow[] {
   const shown = new Set(runs.map((r) => r.id));
   return [
@@ -232,7 +232,7 @@ export function runningRows(queries: readonly QueryRecord[], runs: readonly Run[
         id: run.id,
         title: run.job_name,
         icon: "jobs",
-        word: runStateView(run.state).word,
+        word: stateView("running").word,
         on: "",
         ...(run.started_at && { since: run.started_at }),
         target: runTarget(run),
@@ -256,7 +256,10 @@ export function runningRows(queries: readonly QueryRecord[], runs: readonly Run[
 
 /** The jobs that run next, soonest first; a paused one does not. */
 export const nextFires = (fires: readonly JobFire[], now: number): JobFire[] =>
-  [...firstFires(fires.filter((f) => !f.paused && Date.parse(f.fire_time) > now)).values()].slice(0, ROWS_SHOWN);
+  fires
+    .filter((f) => !f.paused && Date.parse(f.fire_time) > now)
+    .filter((f, i, all) => all.findIndex((other) => other.job_id === f.job_id) === i)
+    .slice(0, ROWS_SHOWN);
 
 /** `tomorrow, 05:40`; a later day by its date. The day is the one of the person's own time zone. */
 export function soonText(iso: string, now: number, locale?: string, timeZone?: string): string {

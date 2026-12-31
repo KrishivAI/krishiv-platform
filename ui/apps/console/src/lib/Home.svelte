@@ -34,7 +34,7 @@
     soonText,
     type Target,
   } from "#lib/home.ts";
-  import * as m from "#lib/i18n/gen/onboarding.ts";
+  import * as m from "#lib/i18n/gen/home.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { jobFiresQuery } from "#lib/jobs/queries.ts";
   import { consolePath } from "#lib/nav.ts";
@@ -44,7 +44,6 @@
   import { requestsQuery } from "#lib/requests/queries.ts";
   import { ACCESS_REQUESTS_SERVED } from "#lib/requests/served.ts";
   import { sampleRefused } from "#lib/sample.ts";
-  import SampleData from "#lib/SampleData.svelte";
   import { capabilitiesQuery, meQuery } from "#lib/session.ts";
   import { askedLevel } from "#lib/share/levels.ts";
   import Empty from "#lib/states/Empty.svelte";
@@ -251,7 +250,11 @@
         <Empty title={manages ? m.homeNoData() : m.homeNoDataMine()} {...adds ? { body: adds.body } : {}} heading={2}>
           {#snippet actions()}
             {#if adds}<a class="k-btn k-btn--primary" href={page(adds.path)}>{m.homeAddData()}</a>{/if}
-            <SampleData {ws} editor={page("/sql")} quiet={adds !== undefined} brief />
+            <Lazy load={() => import("#lib/SampleData.svelte")}>
+              {#snippet children(SampleData)}
+                <SampleData {ws} editor={page("/sql")} quiet={adds !== undefined} brief />
+              {/snippet}
+            </Lazy>
           {/snippet}
         </Empty>
         {#if opens("sql") || opens("jobs") || manages}

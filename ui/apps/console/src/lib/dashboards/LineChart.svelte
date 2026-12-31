@@ -3,7 +3,7 @@
 <!-- A line chart in SVG, sized by its panel: one value axis, round ticks, a gap where a value is missing, and one
      crosshair that reads every series, by pointer or with the arrow keys. -->
 <script lang="ts">
-  import * as m from "#lib/i18n/gen/dashboards.ts";
+  import * as m from "#lib/i18n/gen/dashboards-panel.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import Legend from "./Legend.svelte";
   import type { ChartData } from "./rows.ts";

@@ -3,7 +3,7 @@
 <!-- A bar chart over time: one upright bar for each day (or hour) and series from zero, the first and the last time
      under it, and between them what the pointer or the arrow keys read. -->
 <script lang="ts">
-  import * as m from "#lib/i18n/gen/dashboards.ts";
+  import * as m from "#lib/i18n/gen/dashboards-panel.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import Legend from "./Legend.svelte";
   import type { ChartData } from "./rows.ts";

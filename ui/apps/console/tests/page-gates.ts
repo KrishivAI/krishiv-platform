@@ -315,6 +315,8 @@ export function pageGates(pages: GatedPage[]): void {
         return (
           els
             .filter((e) => (e.shadowRoot || e.tabIndex >= 0) && !e.hasAttribute("disabled") && e.checkVisibility())
+            // What is inert takes no focus (a dashboard's panels while it is being changed).
+            .filter((e) => !e.closest("[inert]"))
             // A radio group is one stop: its checked radio (arrow keys move inside it).
             .filter(
               (e) =>

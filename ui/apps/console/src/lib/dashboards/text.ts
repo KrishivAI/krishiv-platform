@@ -3,7 +3,7 @@
 // The dashboards' words: ranges, owners, numbers and times in the person's language.
 import type { components } from "#lib/api/schema.gen.ts";
 import { ApiError } from "#lib/api/client.ts";
-import * as m from "#lib/i18n/gen/dashboards.ts";
+import * as m from "#lib/i18n/gen/dashboards-panel.ts";
 import { readRange, type Unit } from "./choices.ts";
 import type { Refresh } from "./document.ts";
 import { change, type ChartData } from "./rows.ts";

@@ -15,6 +15,7 @@
   import { defaultComputeQuery, usableComputesQuery } from "#lib/computes/queries.ts";
   import * as e from "#lib/i18n/gen/dashboards-edit.ts";
   import * as m from "#lib/i18n/gen/dashboards.ts";
+  import * as panelText from "#lib/i18n/gen/dashboards-panel.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import BoardSettings from "./BoardSettings.svelte";
@@ -186,7 +187,7 @@
     const p = d.panels.find((one) => one.id === which);
     if (p) {
       const { x, y, w, h } = p.grid;
-      said = e.placedAt({ title: p.title || m.untitled(), x: x + 1, y: y + 1, w, h });
+      said = e.placedAt({ title: p.title || panelText.untitled(), x: x + 1, y: y + 1, w, h });
     }
   }
   function settle() {
