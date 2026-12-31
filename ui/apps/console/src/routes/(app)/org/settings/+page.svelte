@@ -10,7 +10,7 @@
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
   import { getLive } from "#lib/api/live.svelte.ts";
   import PairHead from "#lib/frame/PairHead.svelte";
-  import { organizationQuery } from "#lib/frame/admin.ts";
+  import { organizationQuery } from "#lib/frame/organization.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/orgsettings.ts";
   import Analytics from "#lib/org/Analytics.svelte";

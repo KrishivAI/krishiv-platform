@@ -81,7 +81,7 @@ test("a viewer sees no Stop and no Start (hidden means absent)", async ({ page }
   await expect(page.getByRole("button", { name: /^(Stop|Start)$/ })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "More actions: etl-m" })).toHaveCount(0);
   await tabOf(page, "Settings").click();
-  await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+  await expect(page.getByRole("main").getByRole("heading", { name: "Settings" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Edit settings" })).toHaveCount(0);
 });
 
@@ -137,6 +137,7 @@ test("a list of two pages shows every compute: the list, the filter and the pick
   await expect(page.getByRole("region", { name: "Computes" }).getByRole("link")).toHaveCount(COMPUTES.items.length + 1);
   await page.getByRole("searchbox", { name: "Filter computes by name" }).fill("late");
   await expect(page.getByRole("region", { name: "Computes" }).getByRole("link")).toHaveText(["late-page"]);
+  await page.goto("/w/acme/sql");
   await page.getByRole("button", { name: /Change compute$/ }).click();
   await expect(page.getByRole("menuitemradio", { name: /^late-page/ })).toBeVisible();
 });
