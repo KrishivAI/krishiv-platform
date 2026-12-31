@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
-import { instantsOf, namesIn, needsPeriod, ownPeriod, readsPeriod, withValues } from "./bind.ts";
+import { instantsOf, namesIn, needsPeriod, ownPeriod, readsPeriod, refusesPeriod, withValues } from "./bind.ts";
 import { readDashboard } from "./document.ts";
 
 const NOW = Date.parse("2026-12-30T12:00:00Z");
@@ -160,6 +160,9 @@ describe("withValues", () => {
       "2026-02-30T00:00:00Z",
       "2026-12-01T24:00:00Z",
       "2026-12-01T09:60Z",
+      "2026-12-01T09:30:60Z",
+      "2026-12-01T09:30:00+24:00",
+      "2026-12-01T09:30:00-25:00",
       "2026-12-01T09:30:61Z",
       "2026-12-01T09:30:00+01:60",
       "9999-12-31T00:00:00Z",
@@ -181,6 +184,20 @@ describe("withValues", () => {
     expect(withValues(query("n > :least", { ...least, default: "x" }), d, none, NOW)).toBeNull();
     expect(withValues(query("n > :least", least), d, none, NOW)).toBeNull();
     expect(withValues(query("SELECT 1", least), d, none, NOW)).toBeNull();
+  });
+});
+
+describe("refusesPeriod", () => {
+  const document = (type: string, rest: object = { default: "2026-12-01" }, name = "time_from") => ({
+    sql: "at >= :time_from",
+    parameters: [{ name, type, ...rest }],
+  });
+  it("is an end of the period that is no time and has a value of its own", () => {
+    expect(refusesPeriod(document("string"), d)).toBe(true);
+    expect(refusesPeriod(document("timestamp"), d)).toBe(false);
+    expect(refusesPeriod(document("date"), d)).toBe(false);
+    expect(refusesPeriod(document("string", {}), d)).toBe(false);
+    expect(refusesPeriod(document("string", undefined, "region"), d)).toBe(false);
   });
 });
 

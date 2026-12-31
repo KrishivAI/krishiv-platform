@@ -305,12 +305,18 @@ test("many empty schemas are still a first day, and a table in the last of them 
     ...empty,
     [at(`catalogs/${CATALOGS.items[0]?.id}/schemas`)]: { json: { items: schemas } },
   };
+  // Every schema is read, which takes a while on a busy machine: the answer is awaited, not a time.
+  const last = () => page.waitForResponse((r) => r.url().includes("/schemas/sch_239/objects"));
   await stubApi(page, day);
+  let read = last();
   await page.goto("/w/acme");
+  await read;
   await expect(main(page).getByRole("heading", { name: "There is no data yet" })).toBeVisible();
   const table = { json: { items: [{ id: "obj_t", name: "t", kind: "table" }] } };
   await stubApi(page, { ...day, [at("schemas/sch_239/objects")]: table });
+  read = last();
   await page.reload();
+  await read;
   await expect(main(page).getByText("Nothing needs you, and nothing is running.")).toBeVisible();
   await expect(main(page).getByRole("heading", { name: "There is no data yet" })).toHaveCount(0);
 });
@@ -361,20 +367,26 @@ test("a run that runs is named by its job and says for how long", async ({ page 
   await expect(row).toContainText(/2\smin/);
 });
 
-test("a query that ends while Home is open goes from what runs to the work to continue", async ({ page }) => {
+test("a query that starts elsewhere and ends while Home is open becomes work to continue", async ({ page }) => {
   const one = { query_id: "q_1", statement_id: "stmt_1", statement_text: "SELECT 1 AS elsewhere", submitted_at: NOW };
   const list = (row: ReturnType<typeof queryRow>) => ({ json: (params: URLSearchParams) => queryList(params, [row]) });
-  const recent = (state: string) => ({ json: { ...QUIET, recent: [{ kind: "query", id: "stmt_1", state, at: NOW }] } });
+  // Neither the person's last work nor their history has it when Home opens.
   const overrides: Overrides = {
     [at("runs")]: EMPTY,
-    [at("home")]: recent("running"),
-    [at("queries")]: list(queryRow({ ...one, state: "running", started_at: NOW })),
+    [at("home")]: { json: QUIET },
+    [at("queries")]: EMPTY,
+    [at("jobs")]: EMPTY,
+    [at("jobs/fires")]: EMPTY,
   };
-  await stubApi(page, overrides);
+  const stubs = await stubApi(page, overrides);
   await page.goto("/w/acme");
-  await expect(rows(page, "Running now")).toContainText("SELECT 1 AS elsewhere");
+  await expect(main(page).getByText("Nothing needs you, and nothing is running.")).toBeVisible();
+  await stubs.idle();
+  overrides[at("queries")] = list(queryRow({ ...one, state: "running", started_at: NOW }));
+  await expect(rows(page, "Running now")).toContainText("SELECT 1 AS elsewhere", { timeout: 15_000 });
   await expect(main(page).getByRole("region", { name: "Continue" })).toHaveCount(0);
-  overrides[at("home")] = recent("succeeded");
+  const recent = [{ kind: "query", id: "stmt_1", state: "succeeded", at: NOW }];
+  overrides[at("home")] = { json: { ...QUIET, recent } };
   overrides[at("queries")] = list(queryRow({ ...one, state: "finished", started_at: NOW, ended_at: NOW }));
   await expect(rows(page, "Continue")).toContainText("SELECT 1 AS elsewhere", { timeout: 15_000 });
   await expect(main(page).getByText("SELECT 1 AS elsewhere")).toHaveCount(1);

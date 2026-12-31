@@ -21,7 +21,7 @@
   import PageHead from "#lib/ui/PageHead.svelte";
   import { isNumeric } from "#lib/sql/cells.ts";
   import { isTerminal } from "#lib/sql/statement.ts";
-  import { complete, needsPeriod, ownPeriod, withValues } from "./bind.ts";
+  import { complete, needsPeriod, ownPeriod, refusesPeriod, withValues } from "./bind.ts";
   import { problems } from "./check.ts";
   import type { Choices } from "./choices.ts";
   import {
@@ -227,16 +227,17 @@
     await tick();
     document.getElementById(`panel-${panel}`)?.closest(".db-panel")?.scrollIntoView({ block: "nearest" });
   }
+  type OwnTimes = { id: string; name: string; breaks: boolean };
   /**
    * The charts and filters, by name, whose query has times of its own: a first period would take their place and change
    * their rows. One whose query cannot be read may be such a one: others may read it, and the server answers this
-   * person as if it were gone.
+   * person as if it were gone. `breaks`: it would not run at all with a period.
    */
   async function ownTimes(
     panels: readonly Panel[],
     variables: Dashboard["variables"] = [],
     of: Dashboard = d,
-  ): Promise<{ id: string; name: string }[]> {
+  ): Promise<OwnTimes[]> {
     const reads = [
       ...panels.flatMap((p) =>
         p.source.type === "saved_query" ? [{ id: p.id, name: nameOf(p), query: p.source.name }] : [],
@@ -250,14 +251,16 @@
         try {
           // As it is now: somebody may have given it times of its own since it was read here.
           const { document } = await client.fetchQuery({ ...savedQueryQuery(ws, query), staleTime: 0 });
-          return ownPeriod(document, of) ? [{ id, name }] : [];
+          return ownPeriod(document, of) ? [{ id, name, breaks: refusesPeriod(document, of) }] : [];
         } catch {
-          return [{ id, name }];
+          return [{ id, name, breaks: false }];
         }
       }),
     );
     return found.flat();
   }
+  const broken = (found: readonly OwnTimes[]) =>
+    found.filter((one) => one.breaks).map(({ name }) => ({ title: name, problem: e.problemNoPeriod() }));
   const namesOf = (found: readonly { name: string }[]) => found.map((one) => one.name).join(", ");
   /**
    * Adds it and closes its window, or says why it cannot. `document`: the saved query the panel reads. `still`: whether
@@ -448,7 +451,13 @@
   async function retimedNow(): Promise<{ title: string; problem: string }[]> {
     if (savedD.time_range !== null || d.time_range === null) return [];
     const own = await ownTimes(d.panels.filter(stored), d.variables);
-    return own.filter((one) => !told.includes(one.id)).map(({ name }) => ({ title: name, problem: e.problemTimes() }));
+    // Who was told of other rows was not told of none: a query can have changed since.
+    return [
+      ...broken(own),
+      ...own
+        .filter((one) => !one.breaks && !told.includes(one.id))
+        .map(({ name }) => ({ title: name, problem: e.problemTimes() })),
+    ];
   }
   async function done() {
     if (saving) return;
@@ -492,7 +501,7 @@
    * What only one side added while the other gave the dashboard its first period: nobody has compared the two, so those
    * with times of their own are named.
    */
-  async function retimedBy(theirs: Dashboard, both: Dashboard): Promise<{ id: string; name: string }[]> {
+  async function retimedBy(theirs: Dashboard, both: Dashboard): Promise<OwnTimes[]> {
     const without = [d, theirs].find((side) => side.time_range === null);
     if (savedD.time_range !== null || both.time_range === null || !without) return [];
     const panels = without.panels.filter(
@@ -509,8 +518,10 @@
       const theirs = await client.fetchQuery({ ...dashboardQuery(ws, id), staleTime: 0 });
       const both = merge(saved.doc, doc, theirs.document as Raw);
       const own = await retimedBy(readDashboard(theirs.document), readDashboard(both.doc));
-      retimed = own.map((one) => one.name);
-      told = [...told, ...own.map((one) => one.id)];
+      const others = own.filter((one) => !one.breaks);
+      retimed = others.map((one) => one.name);
+      told = [...told, ...others.map((one) => one.id)];
+      lacking = broken(own);
       doc = both.doc;
       clashes = both.clashes.map((c) => c.name);
       keep(theirs);

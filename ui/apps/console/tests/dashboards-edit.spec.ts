@@ -345,7 +345,7 @@ test("Run after another default period runs the panel with that period", async (
   });
   const statements = () => stubs.sent.filter((s) => s.path === `${WS}/statements` && s.request.method() === "POST");
   await expect(page.getByRole("region", { name: "Who waits", exact: true }).getByText("Lindqvist AB")).toBeVisible();
-  await settings(page).getByRole("combobox", { name: "Time range" }).selectOption("last_24h");
+  await settings(page).getByRole("combobox", { name: "Period" }).selectOption("last_24h");
   await handle(page, "Who waits").click();
   await panel(page).getByRole("button", { name: "Run", exact: true }).click();
   await expect.poll(() => statements().length).toBe(1);

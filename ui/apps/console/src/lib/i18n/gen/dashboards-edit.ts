@@ -56,7 +56,7 @@ export const hintFailed = (): string => msg("dashboards-edit", "hintFailed", "Th
 export const hintNewer = (): string => msg("dashboards-edit", "hintNewer", "Somebody else saved this dashboard meanwhile. The rows are here again after you save.");
 export const hintNoCompute = (): string => msg("dashboards-edit", "hintNoCompute", "Choose a compute to see rows here.");
 export const hintRun = (): string => msg("dashboards-edit", "hintRun", "Run the query to see its rows here.");
-export const hintSave = (): string => msg("dashboards-edit", "hintSave", "This query reads a filter or the time range. Save the dashboard to see its rows.");
+export const hintSave = (): string => msg("dashboards-edit", "hintSave", "This query reads a filter or the period. Save the dashboard to see its rows.");
 export const keys = (): string => msg("dashboards-edit", "keys", "Arrow keys move the chart. Shift and an arrow key resize it. Escape puts it back.");
 export const kindLabel = (): string => msg("dashboards-edit", "kindLabel", "Values");
 export const kindList = (): string => msg("dashboards-edit", "kindList", "A list");
@@ -108,12 +108,13 @@ export const problemName = (): string => msg("dashboards-edit", "problemName", "
 export const problemNoCompute = (): string => msg("dashboards-edit", "problemNoCompute", "it has to run again, and no compute can run it. Remove the chart, or choose a compute under “Filters, SQL and compute”");
 export const problemNoNumber = (values: { column: string | number }): string => msg("dashboards-edit", "problemNoNumber", "somebody changed its query, and its column “{column}” holds no numbers any more. Remove the chart and add it again", values);
 export const problemNotRead = (): string => msg("dashboards-edit", "problemNotRead", "its new rows could not be read. It runs again: press Done when they are there, or remove the chart");
+export const problemNoPeriod = (): string => msg("dashboards-edit", "problemNoPeriod", "a new chart brings a period, and this one cannot run with it: a start or an end that its query reads is no time. Remove the new chart, or change that query");
 export const problemOnly = (values: { problem: string | number }): string => msg("dashboards-edit", "problemOnly", "The dashboard: {problem}", values);
 export const problemPanels = (): string => msg("dashboards-edit", "problemPanels", "a dashboard has at most 48 charts");
 export const problemPlace = (): string => msg("dashboards-edit", "problemPlace", "it does not fit on the dashboard");
 export const problemQuery = (): string => msg("dashboards-edit", "problemQuery", "choose a saved query");
-export const problemRange = (): string => msg("dashboards-edit", "problemRange", "the time range cannot be read");
-export const problemReserved = (): string => msg("dashboards-edit", "problemReserved", "time_from and time_to are the time range's own names");
+export const problemRange = (): string => msg("dashboards-edit", "problemRange", "the period cannot be read");
+export const problemReserved = (): string => msg("dashboards-edit", "problemReserved", "time_from and time_to are the period's own names");
 export const problemSeries = (): string => msg("dashboards-edit", "problemSeries", "choose at least one column to show");
 export const problemSql = (): string => msg("dashboards-edit", "problemSql", "write the SQL (at most 1 MiB)");
 export const problemTaken = (): string => msg("dashboards-edit", "problemTaken", "another filter has this name");
@@ -127,7 +128,7 @@ export const problemVariables = (): string => msg("dashboards-edit", "problemVar
 export const problemsTitle = (): string => msg("dashboards-edit", "problemsTitle", "Not saved yet. First:");
 export const queriesNone = (): string => msg("dashboards-edit", "queriesNone", "There are no saved queries you can read. Write SQL here.");
 export const queryLabel = (): string => msg("dashboards-edit", "queryLabel", "Saved query");
-export const rangeLabel = (): string => msg("dashboards-edit", "rangeLabel", "Time range");
+export const rangeLabel = (): string => msg("dashboards-edit", "rangeLabel", "Period");
 export const rangeNone = (): string => msg("dashboards-edit", "rangeNone", "None");
 export const read = (): string => msg("dashboards-edit", "read", "Open the dashboard");
 export const readerBody = (): string => msg("dashboards-edit", "readerBody", "You can read it. To change it, ask its owner or an admin for the right to edit.");

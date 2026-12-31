@@ -13,7 +13,7 @@ const LAST = /^last_(\d{1,7})([mhdw])$/;
 const MINUTES = { m: 1, h: 60, d: 1_440, w: 10_080 } as const;
 /** The longest range the server takes: 3660 days. */
 const LONGEST = 3_660 * MINUTES.d;
-const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
+const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/;
 
 /** The last instant that the server's calendar has. */
 const LAST_INSTANT = Date.parse("9999-12-30T22:00:00.999Z");
@@ -32,15 +32,15 @@ export function isTime(text: string): boolean {
   if (!parts) return false;
   const [hour = 0, minute = 0, second = 0] = parts.slice(2, 5).map((n) => Number(n ?? 0));
   const [far = 0, further = 0] = parts.slice(6, 8).map((n) => Number(n ?? 0));
-  // A leap second is read as the one before it.
-  if (hour > 23 || minute > 59 || second > 60 || far > 25 || further > 59) return false;
+  // The server takes no leap second, and no zone a day or more from UTC.
+  if (hour > 23 || minute > 59 || second > 59 || far > 23 || further > 59) return false;
   const day = parts[1] ?? "";
   if (!isDay(day) && day !== "9999-12-31") return false;
   const [year = 0, month = 0, date = 0] = day.split("-").map(Number);
   const at = new Date(0);
   at.setUTCFullYear(year, month - 1, date);
   const minutes = hour * 60 + minute - (parts[5] === "-" ? -1 : 1) * (far * 60 + further);
-  return at.getTime() + minutes * 60_000 + Math.min(second, 59) * 1_000 <= LAST_INSTANT;
+  return at.getTime() + minutes * 60_000 + second * 1_000 <= LAST_INSTANT;
 }
 
 export type Unit = "m" | "h" | "d" | "w";

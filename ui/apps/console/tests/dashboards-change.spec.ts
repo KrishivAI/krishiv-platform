@@ -941,6 +941,21 @@ test("a chart somebody else added meanwhile is named when a new period replaces 
   );
   await expect(order(page)).toHaveCount(2);
   delete overrides[`PATCH ${ONE}`];
+  // It was named for other rows; now its query cannot take a period at all.
+  const timed = overrides[`GET ${WS}/saved-queries/${own}`];
+  overrides[`GET ${WS}/saved-queries/${own}`] = {
+    json: {
+      ...held(2, { version: 1, title: "Own", sql, parameters: [{ ...at, type: "string", default: "2026-05-01" }] }),
+      id: own,
+    },
+  };
+  const before = sent.length;
+  await button(page, "Done").click();
+  await expect(notYet(page)).toContainText(
+    "Orders since May: a new chart brings a period, and this one cannot run with it",
+  );
+  expect(sent).toHaveLength(before);
+  overrides[`GET ${WS}/saved-queries/${own}`] = timed ?? {};
   await button(page, "Done").click();
   await expect(page).toHaveURL(SALES_PAGE);
   expect(sent.at(-1)?.document).toMatchObject({ time_range: "last_7d" });
