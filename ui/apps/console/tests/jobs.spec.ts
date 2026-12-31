@@ -686,8 +686,14 @@ test("a run that just ended: Repair waits for its last attempts", async ({ page 
   // From the job's page, so its definition is there when Repair opens: only the attempts can hold the dialog back.
   await page.goto("/w/acme/jobs/job_daily_device_stats");
   await page.getByRole("main").locator('a[href$="/runs/run_212"]').first().click();
-  // The attempts read while it ran are there: these must not be taken for the last ones.
-  await expect(page.getByRole("region", { name: "Steps", exact: true })).toContainText("extract");
+  // The attempts read while it ran are there: these must not be taken for the last ones. The job's page has a region
+  // Steps too, so the run's own page comes first; only it can cancel the run.
+  await expect(page).toHaveURL(/\/runs\/run_212$/);
+  await expect(page.getByRole("button", { name: "Cancel run" })).toBeVisible();
+  // A step is a link once its attempts are read.
+  await expect(
+    page.getByRole("region", { name: "Steps", exact: true }).locator('a[href*="task=extract"]'),
+  ).toBeVisible();
   ends = true;
   await page.clock.setFixedTime(new Date(Date.parse(NOW) + 600_000));
   await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));

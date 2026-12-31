@@ -245,6 +245,45 @@ test("a job that may no longer be read leaves nothing in the form, and what was 
   await expect(name).toHaveValue("typed_name");
 });
 
+for (const [by, job] of [
+  ["name", "daily_device_stats"],
+  ["id", DAILY.id],
+] as const) {
+  test(`a save answered after the job may no longer be read shows nothing of it, opened by ${by}`, async ({ page }) => {
+    await open(page, `/w/acme/jobs/${job}/edit`, {
+      ...EDIT,
+      [`GET ${JOB_PATH}/${job}`]: [
+        { json: DAILY },
+        { status: 404, json: { error: { code: "not_found", message: "Not found." } } },
+      ],
+    });
+    let answer = () => {};
+    const held = new Promise<void>((done) => (answer = done));
+    await page.route(`**${JOB_PATH}/${DAILY.id}`, async (route) => {
+      if (route.request().method() !== "PATCH") return route.fallback();
+      await held;
+      await route.fulfill({ json: { ...DAILY, name: "newer_name", version: 8 } });
+    });
+    await fields(page, "Settings").getByLabel("Name", { exact: true }).fill("newer_name");
+    await save(page).click();
+    await page.clock.setFixedTime(new Date(Date.parse(NOW) + 600_000));
+    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+    const gone = page.getByRole("heading", { level: 1, name: "No such job" });
+    await expect(gone).toBeVisible();
+    const answered = page.waitForResponse((r) => r.request().method() === "PATCH");
+    // The save's last step before it would move on is the list, read again.
+    const list = page.waitForResponse((r) => new URL(r.url()).pathname === JOB_PATH);
+    answer();
+    await (await answered).finished();
+    await (await list).finished();
+    // Moving on takes a moment: none comes.
+    const moved = page.waitForURL((url) => !url.pathname.endsWith("/edit"), { timeout: 2_000 });
+    expect(await moved.then(() => true).catch(() => false)).toBe(false);
+    await expect(gone).toBeVisible();
+    await expect(page.getByText("newer_name")).toHaveCount(0);
+  });
+}
+
 test("another job that has the name by now is changed from its own definition, not from the one that is gone", async ({
   page,
 }) => {
