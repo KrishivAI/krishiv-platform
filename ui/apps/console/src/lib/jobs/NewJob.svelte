@@ -12,7 +12,7 @@
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
   import * as m from "#lib/i18n/gen/jobs-new.ts";
   import { newJobCompute } from "#lib/computes/only.ts";
-  import { addressOf, savingIn, usableComputesNow } from "#lib/computes/saving.ts";
+  import { addressOf, savingTo, usableComputesNow } from "#lib/computes/saving.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import FormDialog from "#lib/ui/FormDialog.svelte";
   import ListRow from "#lib/ui/ListRow.svelte";
@@ -51,17 +51,15 @@
 
   // Back and Escape work while the job is saved. Its page then opens only for someone who still waits for it here.
   let left = false;
+  let idIn = savingTo();
+  $effect(() => void idIn(ws).catch(() => undefined)); // The save asks again.
   onDestroy(() => (left = true));
   const create = createMutation(() => ({
     // `to` is the workspace of the click: another one may be open once the computes are read.
     mutationFn: async (to: string) => {
       const sent = $state.snapshot(values);
-      let id: string;
-      if (sent.compute === "") {
-        const now = await usableComputesNow(client, to);
-        id = now.ws;
-        sent.compute = newJobCompute(now.items);
-      } else id = await savingIn(to);
+      const id = await idIn(to);
+      if (sent.compute === "") sent.compute = newJobCompute(await usableComputesNow(client, to, id));
       const job = body(
         await api.POST("/api/v1/w/{ws}/jobs", {
           params: { path: { ws: id } },
@@ -77,6 +75,7 @@
         // Saved: the window starts empty the next time, so that the same job is not made twice.
         values = empty();
         tried = false;
+        idIn = savingTo();
         return;
       }
       if (to === page.params.ws) await goto(resolve("/(app)/w/[ws]/jobs/[job]", { ws: at, job: job.id }));

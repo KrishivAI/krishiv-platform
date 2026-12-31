@@ -16,7 +16,7 @@
   import { api, body } from "#lib/api/client.ts";
   import { newJobCompute } from "#lib/computes/only.ts";
   import { usableComputesQuery } from "#lib/computes/queries.ts";
-  import { addressOf, savingIn, usableComputesNow } from "#lib/computes/saving.ts";
+  import { addressOf, savingTo, usableComputesNow } from "#lib/computes/saving.ts";
   import { showSection } from "#lib/frame/sections.svelte.ts";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
@@ -59,13 +59,14 @@
 
   let saved = $state(false);
   let left = false;
+  const idIn = savingTo();
+  $effect(() => void idIn(ws).catch(() => undefined)); // The save asks again.
   onDestroy(() => (left = true));
   const create = createMutation(() => ({
     // `to` is the workspace of the click: another one may be open once the computes are read.
     mutationFn: async ({ to, v }: { to: string; v: JobFormValues }) => {
-      const now = v.compute ? undefined : await usableComputesNow(client, to);
-      const compute = now ? newJobCompute(now.items) : v.compute;
-      const id = now?.ws ?? (await savingIn(to));
+      const id = await idIn(to);
+      const compute = v.compute || newJobCompute(await usableComputesNow(client, to, id));
       const job = body(
         await api.POST("/api/v1/w/{ws}/jobs", {
           params: { path: { ws: id } },

@@ -4,9 +4,10 @@ import { QueryClient, QueryObserver } from "@tanstack/svelte-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { api, workspaceIds } from "#lib/api/client.ts";
 import { usableComputesQuery } from "./queries";
-import { addressOf, savingIn, usableComputesNow } from "./saving";
+import { addressOf, savingIn, savingTo, usableComputesNow } from "./saving";
 
 const X = "ws_01jde6x3rgf8xsrbaebxn7q37a";
+const Y = "ws_01jde6x3rgf8xsrbaebxn7q37b";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -32,10 +33,10 @@ it("a save reads the computes by the workspace's id, and an older read does not 
   const shown = () => client.getQueryData<{ items: { name: string }[] }>(query.queryKey)?.items.map((c) => c.name);
   await vi.waitFor(() => expect(asked).toHaveLength(1));
 
-  const now = usableComputesNow(client, "acme");
+  const now = usableComputesNow(client, "acme", X);
   await vi.waitFor(() => expect(asked).toHaveLength(2));
   asked[1]?.answer("bi");
-  expect(await now).toMatchObject({ ws: X, items: [{ name: "bi" }] });
+  expect(await now).toMatchObject([{ name: "bi" }]);
   expect(asked[1]?.ws).toBe(X);
 
   // The page's own list is read again, and the answer of its first read is not taken.
@@ -57,12 +58,30 @@ it("the address after a save has the name only while it is this workspace's", as
   expect(await addressOf("acme", X)).toBe(X);
 });
 
-it("a save to a name that no workspace has fails, and sends nothing", async () => {
+it("a save to a name that no workspace has fails", async () => {
   const idOf = vi.spyOn(workspaceIds, "idOf").mockResolvedValue("acme");
-  const get = vi.spyOn(api, "GET");
   await expect(savingIn("acme")).rejects.toMatchObject({ status: 404 });
-  await expect(usableComputesNow(new QueryClient(), "acme")).rejects.toMatchObject({ status: 404 });
-  expect(get).not.toHaveBeenCalled();
   idOf.mockResolvedValue(X);
   expect(await savingIn("acme")).toBe(X);
+});
+
+it("a draft keeps the workspace it was begun in, and looks it up again only after a failure", async () => {
+  const idOf = vi.spyOn(workspaceIds, "idOf").mockRejectedValueOnce(new Error("offline")).mockResolvedValue(X);
+  const idIn = savingTo();
+  await expect(idIn("acme")).rejects.toThrow("offline");
+  expect(await idIn("acme")).toBe(X);
+  idOf.mockResolvedValue(Y);
+  expect(await idIn("acme")).toBe(X);
+  expect(await idIn("beta")).toBe(Y);
+  expect(await savingTo()("acme")).toBe(Y);
+});
+
+it("the address after a save is not taken from the names held before it", async () => {
+  let id = X;
+  vi.spyOn(api, "GET").mockImplementation((() =>
+    Promise.resolve({ data: { items: [{ id, name: "acme" }] }, response: new Response() })) as never);
+  expect(await savingIn("acme")).toBe(X);
+  id = Y;
+  expect(await addressOf("acme", X)).toBe(X);
+  expect(await addressOf("acme", Y)).toBe("acme");
 });

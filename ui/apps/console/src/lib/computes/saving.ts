@@ -23,22 +23,41 @@ export async function savingIn(name: string): Promise<string> {
 }
 
 /**
- * The same list for a save, always read anew: a compute deleted a moment ago is not saved. A failed read fails the save.
- * `ws` is the workspace's id, for the request that saves: by then its name may be another workspace's.
+ * One for each draft: the id of the workspace it is saved in, looked up once and then kept. A form asks as it opens, so
+ * that every try to save goes to the workspace the draft was written in, whichever one has the name by then.
  */
-export async function usableComputesNow(client: QueryClient, name: string) {
-  const ws = await savingIn(name);
+export function savingTo(): (name: string) => Promise<string> {
+  const ids = new Map<string, string>();
+  return async (name) => {
+    const held = ids.get(name);
+    if (held !== undefined) return held;
+    const found = await savingIn(name);
+    // Of two lookups at once the first answer stays.
+    const id = ids.get(name) ?? found;
+    ids.set(name, id);
+    return id;
+  };
+}
+
+/**
+ * The computes to use for a save, always read anew: one deleted a moment ago is not saved. A failed read fails the
+ * save. `ws` is the id of the workspace called `name` when the draft was begun.
+ */
+export async function usableComputesNow(client: QueryClient, name: string, ws: string) {
   const items = (await allComputes(ws, true)).items.filter(toChoose);
   // What the page shows is older than this, also the answer of a read still on its way: dropped, and read again.
   const { queryKey } = usableComputesQuery(name);
   await client.cancelQueries({ queryKey });
   void client.invalidateQueries({ queryKey });
-  return { ws, items };
+  return items;
 }
 
 /**
  * The workspace's part of the address after a save: its name, or its id when the name is another workspace's by now or
- * the names cannot be read. The console opens both.
+ * the names cannot be read. The console opens both. The names are read anew: those held may be from before the save.
  */
-export const addressOf = async (name: string, id: string): Promise<string> =>
-  (await workspaceIds.idOf(name).catch(() => undefined)) === id ? name : id;
+export async function addressOf(name: string, id: string): Promise<string> {
+  if (name === id) return id;
+  workspaceIds.forget();
+  return (await workspaceIds.idOf(name).catch(() => undefined)) === id ? name : id;
+}

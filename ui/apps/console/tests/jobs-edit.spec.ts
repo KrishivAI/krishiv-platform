@@ -892,7 +892,7 @@ for (const from of ["/w/acme/jobs?new=query", "/w/acme/jobs/new"])
     const free = await holdComputes(page, list);
     await (from.endsWith("new") ? save(page) : page.getByRole("button", { name: "Create", exact: true })).click();
     await expect.poll(() => free.length).toBe(1);
-    // Coming back to the page reads the names of the workspaces again: acme is the other one now.
+    // Acme is the other one now, and nothing has told the page.
     const [acme, beta] = WORKSPACES.items;
     const items = [
       { ...acme, name: "acme-old" },
@@ -903,30 +903,42 @@ for (const from of ["/w/acme/jobs?new=query", "/w/acme/jobs/new"])
       (url) => url.pathname === names,
       (route) => route.fulfill({ json: { items } }),
     );
-    const read = page.waitForResponse((r) => new URL(r.url()).pathname === names);
-    await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
-    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
-    await (await read).finished();
     for (const answer of free) answer();
     await expect(page).toHaveURL(new RegExp(`/w/${id}/jobs/job_nightly_stats$`));
   });
 
-test("a job is not saved when no workspace has the name any more", async ({ page }) => {
-  const stubs = await open(page, "/w/acme/jobs?new=query", { ...POST_JOB, [`GET ${COMPUTES_PATH}`]: only("etl-m") });
-  await fill(page, "?new=query");
-  const names = "/api/v1/org/workspaces";
-  await page.route(
-    (url) => url.pathname === names,
-    (route) => route.fulfill({ json: { items: [{ ...WORKSPACES.items[0], name: "acme-old" }] } }),
-  );
-  const read = page.waitForResponse((r) => new URL(r.url()).pathname === names);
-  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
-  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
-  await (await read).finished();
-  await page.getByRole("button", { name: "Create", exact: true }).click();
-  await expect(page.getByRole("alert").filter({ hasText: "Nothing was saved" })).toBeVisible();
-  expect(stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith("/jobs"))).toHaveLength(0);
-});
+for (const from of ["/w/acme/jobs?new=query", "/w/acme/jobs/new"])
+  test(`a job written at ${from} is saved in its workspace on a second try, when the name has moved`, async ({
+    page,
+  }) => {
+    const id = "ws_01jde6x3rgf8xsrbaebxn7q37a";
+    const stubs = await open(page, from, { ...POST_JOB, [`GET ${COMPUTES_PATH}`]: only("etl-m") });
+    await fill(page, from);
+    const [acme, beta] = WORKSPACES.items;
+    const items = [
+      { ...acme, name: "acme-old" },
+      { ...beta, name: "acme" },
+    ];
+    await page.route(
+      (url) => url.pathname === "/api/v1/org/workspaces",
+      (route) => route.fulfill({ json: { items } }),
+    );
+    // The first try fails, and its 404 makes the page forget the names it holds.
+    await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
+    const computes = (url: URL) => url.pathname === COMPUTES_PATH;
+    await page.route(computes, (route) => route.fulfill({ status: 404, json: ERROR("KRISHIV_NOT_FOUND") }));
+    const create = () =>
+      from.endsWith("new") ? save(page) : page.getByRole("button", { name: "Create", exact: true });
+    const refused = page.waitForResponse((r) => computes(new URL(r.url())) && r.status() === 404);
+    await create().click();
+    await refused;
+    await expect(create()).toBeEnabled();
+    await page.unroute(computes);
+    await create().click();
+    await expect(page).toHaveURL(new RegExp(`/w/${id}/jobs/job_nightly_stats$`));
+    const posts = stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith("/jobs"));
+    expect(posts.map((s) => s.path)).toEqual([`/api/v1/w/${id}/jobs`]);
+  });
 
 const CHOICES = [
   ["waits for a person to start it", { start_refusal: "stopped_by_user" }],

@@ -368,6 +368,21 @@ test("a new dashboard names the only compute, unless the server takes it by itse
   }
 });
 
+test("a registered server is not offered to a dashboard, nor taken for a new one", async ({ page }) => {
+  const items = COMPUTES.items.filter((c) => c.name === "bi").map((c) => ({ ...c, backend: "registered" }));
+  const { stubs } = await open(page, { ...editPage(), [`GET ${WS}/computes`]: { json: { items } } });
+  const list = settings(page).getByRole("combobox", { name: "Compute" });
+  await expect(list).toBeVisible();
+  await expect(list.getByRole("option", { name: "bi", exact: true })).toHaveCount(0);
+  await followLink(page, "/w/acme/dashboards");
+  await page.getByRole("button", { name: "New dashboard" }).click();
+  await page.getByRole("dialog").getByLabel("Title").fill("Weekly sales");
+  await page.getByRole("dialog").getByRole("button", { name: "Create dashboard" }).click();
+  const sent = () => stubs.sent.find((s) => s.path === `${WS}/dashboards` && s.request.method() === "POST");
+  await expect.poll(sent).toBeDefined();
+  expect((sent()?.request.postDataJSON() as { document: object }).document).not.toHaveProperty("compute");
+});
+
 test("a dashboard saved with the name default runs on it already: nothing to move", async ({ page }) => {
   await open(page, { ...editPage({ compute: "default" }), ...only("default") });
   const compute = settings(page).getByRole("group", { name: "Compute" });

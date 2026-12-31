@@ -7,8 +7,8 @@
   import { page } from "$app/state";
   import { createMutation, useQueryClient } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
-  import { boardCompute, onlyCompute } from "#lib/computes/only.ts";
-  import { addressOf, usableComputesNow } from "#lib/computes/saving.ts";
+  import { boardCompute, onlyCompute, runsSql } from "#lib/computes/only.ts";
+  import { addressOf, savingTo, usableComputesNow } from "#lib/computes/saving.ts";
   import * as e from "#lib/i18n/gen/dashboards-edit.ts";
   import * as m from "#lib/i18n/gen/dashboards.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -30,12 +30,13 @@
 
   /** Counts the times the dialog opened: a creation sent before it was closed and opened again does not close it. */
   let opened = 0;
+  let idIn = savingTo();
   const create = createMutation(() => ({
     // `to` is the workspace of the click: another one may be open once the computes are read.
-    mutationFn: async (o: { to: string; name: string; title: string; opened: number }) => {
+    mutationFn: async (o: { to: string; name: string; title: string; opened: number; idIn: typeof idIn }) => {
       // Without a compute the server runs a dashboard on the one named `default`, which may not be the one there is.
-      const { ws: id, items } = await usableComputesNow(client, o.to);
-      const only = onlyCompute(items);
+      const id = await o.idIn(o.to);
+      const only = onlyCompute((await usableComputesNow(client, o.to, id)).filter(runsSql));
       const compute = only ? boardCompute(only.name) : null;
       const made = await createDashboard(id, o.name, { ...blankDocument(o.title), ...(compute ? { compute } : {}) });
       return { made, at: await addressOf(o.to, id) };
@@ -59,6 +60,8 @@
       title = "";
       typed = null;
       create.reset();
+      idIn = savingTo();
+      void idIn(ws).catch(() => undefined); // The save asks again.
       dialog?.showModal();
     } else if (!open && dialog?.open) dialog.close();
   });
@@ -78,7 +81,7 @@
     onsubmit={(event) => {
       event.preventDefault();
       if (title.trim() && NAME.test(name) && !create.isPending)
-        create.mutate({ to: ws, name, title: title.trim(), opened });
+        create.mutate({ to: ws, name, title: title.trim(), opened, idIn });
     }}
   >
     <header><h2 id="{uid}-h">{m.newDashboard()}</h2></header>

@@ -19,11 +19,13 @@ export const waitsForStart = (c: Pick<Compute, "start_refusal">): boolean =>
   c.start_refusal === "stopped_by_user" || c.start_refusal === "crash_loop";
 
 /**
- * Whether a job may be put on it without asking. Not on one that waits for a person, and not on a registered server: the
- * platform runs no member there, which is where a job's SQL opens its session.
+ * Whether the platform can run SQL on it, a panel's or a job's. Not on a registered server: the platform runs no member
+ * there, which is where a statement opens its session.
  */
-export const takesJobs = (c: Pick<Compute, "backend" | "start_refusal">): boolean =>
-  c.backend !== "registered" && !waitsForStart(c);
+export const runsSql = (c: Pick<Compute, "backend">): boolean => c.backend !== "registered";
+
+/** Whether a job may be put on it without asking: not on one that waits for a person. */
+export const takesJobs = (c: Pick<Compute, "backend" | "start_refusal">): boolean => runsSql(c) && !waitsForStart(c);
 
 /**
  * Where a new job runs until the person chooses: on the only compute, else `auto`. The server's `auto` makes a compute
