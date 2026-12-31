@@ -202,6 +202,7 @@
   "seeWho": "See who",
   "seeSteps": "Steps in detail",
   "seeVersions": "Versions and definition",
+  "lastEndedFailed": "The last finished run failed",
   "lastFailed": "its last run failed",
   "runTitleFailed": "The last run failed",
   "factPlanned": "Planned for",

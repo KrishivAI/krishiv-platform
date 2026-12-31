@@ -75,10 +75,8 @@ jobs:
       - name: Build
         run: cargo nextest run --workspace --all-features --locked --run-ignored only --no-run
       - name: The tests of a real engine
-        # `NEEDS_NEWER` holds the tests of what the pinned engine cannot do yet: writes need 0.4.0. The pull request
-        # that raises the pin sets it to `none()`: an empty one is no filter. One test at a time: a test picks its
-        # engine's ports before the engine binds them. The counts keep both complete: a new or renamed test that they
-        # do not name fails the job.
+        # One test at a time: a test picks its engine's ports before the engine binds them. The count keeps the list
+        # complete: a new or renamed test that it does not name fails the job.
         env:
           REAL: >-
             binary_id(krishiv-platform-computes::real_engine)
@@ -86,11 +84,6 @@ jobs:
             | test(/real_engine_tests::/)
             | test(=a_setup_default_compute_starts_a_real_member_that_runs_a_statement)
             | test(=a_signed_in_client_runs_a_select_on_a_real_engine)
-          NEEDS_NEWER: >-
-            test(/_in_a_session_that_writes$/)
-            | test(/real_engine_tests::(history|job_loops|loads|pipeline_checks|task_sessions|writes)::/)
-            | test(/::only_the_writes_group_writes_and_only_through_the_workspace_s_catalog$/)
-            | test(/::a_statement_that_may_write_writes_what_its_owner_s_grants_allow$/)
         run: |
           # A list that fails ends the step: behind a pipe it would count as no tests.
           list() {
@@ -106,15 +99,8 @@ jobs:
             echo "::error::$marked tests are marked as needing a krishiv binary, REAL in nightly.yml names $named"
             exit 1
           fi
-          marked=$(marks 'needs a krishiv binary of 0\.4\.0')
-          named=$(list "($REAL) and ($NEEDS_NEWER)")
-          if [ "$marked" != "$named" ]; then
-            echo "::error::$marked tests are marked as needing 0.4.0, NEEDS_NEWER in nightly.yml names $named"
-            exit 1
-          fi
-          echo "::notice::left out until the engine pin is 0.4.0 or later: $NEEDS_NEWER"
           cargo nextest run --workspace --all-features --locked --profile ci --run-ignored only --test-threads 1 \
-            --no-fail-fast --no-tests=fail -E "($REAL) and not ($NEEDS_NEWER)"
+            --no-fail-fast --no-tests=fail -E "$REAL"
       - name: A default platformd connects to its database only (docs/privacy.md)
         if: ${{ !cancelled() }}
         run: |

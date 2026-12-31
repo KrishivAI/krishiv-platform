@@ -477,6 +477,7 @@ test("a refused query job keeps what was typed and says why; closing leaves the 
   await expect(dialog.getByRole("alert")).toContainText("A job named daily_device_stats exists.");
   await expect(dialog.getByLabel("Query")).toHaveValue("SELECT 1");
   await page.keyboard.press("Escape");
+  await page.getByRole("dialog", { name: "Leave without saving?" }).getByRole("button", { name: "Leave" }).click();
   await expect(dialog).toHaveCount(0);
   await expect(page).toHaveURL(/\/w\/acme\/jobs$/);
 });
@@ -603,8 +604,10 @@ for (const [how, at] of [
     await dialog.getByLabel("Query").fill("SELECT 1");
     await dialog.getByLabel("Name", { exact: true }).fill("nightly_stats");
     await dialog.getByRole("button", { name: "Create" }).click();
-    if (how === "Escape") await page.keyboard.press("Escape");
-    else await dialog.getByRole("button", { name: "Back" }).click();
+    if (how === "Escape") {
+      await page.keyboard.press("Escape");
+      await page.getByRole("dialog", { name: "Leave without saving?" }).getByRole("button", { name: "Leave" }).click();
+    } else await dialog.getByRole("button", { name: "Back" }).click();
     await expect(page).toHaveURL(at);
     // The list is read again once the job is saved.
     const reread = page.waitForResponse((r) => r.request().method() === "GET" && /\/jobs(\?|$)/.test(r.url()));
@@ -617,6 +620,71 @@ for (const [how, at] of [
     await expect(dialog.getByLabel("Query")).toHaveValue("");
   });
 }
+
+test("the window for a query asks before what is typed is lost; Stay keeps it", async ({ page }) => {
+  // From another page of the console: "New" takes the place of the list in the history, so Back leads there.
+  await open(page, "/w/acme/jobs/daily_device_stats");
+  await page.getByRole("navigation").getByRole("link", { name: "Jobs", exact: true }).first().click();
+  await page.getByRole("link", { name: "New", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "New job" });
+  const ask = page.getByRole("dialog", { name: "Leave without saving?" });
+  // Nothing typed: it closes at once.
+  await dialog.getByRole("button", { name: "A query" }).click();
+  await expect(dialog.getByLabel("Query")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/\/w\/acme\/jobs$/);
+  await expect(dialog).toHaveCount(0);
+
+  await page.getByRole("link", { name: "New", exact: true }).click();
+  await dialog.getByRole("button", { name: "A query" }).click();
+  await dialog.getByLabel("Query").fill("SELECT 1");
+  // Escape, the first window's Cancel, and the browser's Back.
+  await page.keyboard.press("Escape");
+  await expect(ask).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(ask).toBeHidden();
+  await expect(dialog.getByLabel("Query")).toHaveValue("SELECT 1");
+  await dialog.getByRole("button", { name: "Back" }).click();
+  await expect(page).toHaveURL(/\?new=job$/);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await ask.getByRole("button", { name: "Stay" }).click();
+  await dialog.getByRole("button", { name: "A query" }).click();
+  await expect(dialog.getByLabel("Query")).toHaveValue("SELECT 1");
+  await page.goBack();
+  await ask.getByRole("button", { name: "Stay" }).click();
+  await expect(page).toHaveURL(/\?new=query$/);
+  await expect(dialog.getByLabel("Query")).toHaveValue("SELECT 1");
+  await page.keyboard.press("Escape");
+  await ask.getByRole("button", { name: "Leave" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page).toHaveURL(/\/w\/acme\/jobs$/);
+});
+
+test("the browser's Back, asked and confirmed, leaves the form behind in the history", async ({ page }) => {
+  await open(page, "/w/acme/jobs/daily_device_stats");
+  await page.getByRole("navigation").getByRole("link", { name: "Jobs", exact: true }).first().click();
+  await page.getByRole("link", { name: "New", exact: true }).click();
+  await page.getByRole("dialog", { name: "New job" }).getByRole("link", { name: "Several steps" }).click();
+  await expect(page).toHaveURL(/\/jobs\/new$/);
+  await page.getByLabel("Name", { exact: true }).fill("nightly_stats");
+  await page.goBack();
+  await page.getByRole("dialog", { name: "Leave without saving?" }).getByRole("button", { name: "Leave" }).click();
+  await expect(page).toHaveURL(/\/w\/acme\/jobs(\?new=job)?$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/jobs\/daily_device_stats$/);
+});
+
+test("on a phone the only step taken out leaves no step in the history", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, "/w/acme/jobs");
+  await page.getByRole("link", { name: "New", exact: true }).click();
+  await page.getByRole("dialog", { name: "New job" }).getByRole("link", { name: "Several steps" }).click();
+  await page.getByRole("button", { name: "Add a step" }).click();
+  await page.getByRole("button", { name: "Remove this step" }).click();
+  await expect(page.getByRole("button", { name: "Add a step" })).toBeFocused();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/w\/acme\/jobs(\?new=job)?$/);
+});
 
 test("a parameter's value typed before its name is a change: leaving asks", async ({ page }) => {
   await open(page, "/w/acme/jobs/daily_device_stats/edit", EDIT);
@@ -868,9 +936,9 @@ for (const from of ["/w/acme/jobs?new=query", "/w/acme/jobs/new"])
     const free = await holdComputes(page, list);
     await (from.endsWith("new") ? save(page) : page.getByRole("button", { name: "Create", exact: true })).click();
     await expect.poll(() => free.length).toBe(1);
-    // The browser's Back, or a second click. The page asks first, as its job is not saved yet; the window does not.
+    // The browser's Back, or a second click. The form asks first, as its job is not saved yet.
     const gone = followLink(page, "/w/beta");
-    if (from.endsWith("new")) await page.getByRole("button", { name: "Leave", exact: true }).click();
+    await page.getByRole("button", { name: "Leave", exact: true }).click();
     await gone;
     const answer = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/jobs"));
     free[0]!();

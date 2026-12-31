@@ -5,7 +5,7 @@
      page of its own. Problems are held by JSON pointer (`form.ts`): the form's checks and the server's take the person
      to the same field, in the part that has it. -->
 <script lang="ts">
-  import { beforeNavigate, goto } from "$app/navigation";
+  import { beforeNavigate, goto, type BeforeNavigate } from "$app/navigation";
   import { page } from "$app/state";
   import { onMount, tick, type Snippet } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
@@ -111,13 +111,13 @@
   // still runs can fail, so leaving asks until it is done.
   const leave = () => import("./Leave.svelte");
   let asking = $state(false);
-  let target = $state.raw<URL>();
+  let target = $state.raw<BeforeNavigate>();
   let passing = false;
-  beforeNavigate(({ willUnload, cancel, to }) => {
-    if (passing || saved || !changed || to?.url.pathname === page.url.pathname) return;
-    cancel();
-    if (willUnload || !to) return;
-    target = to.url;
+  beforeNavigate((move) => {
+    if (passing || saved || !changed || move.to?.url.pathname === page.url.pathname) return;
+    move.cancel();
+    if (move.willUnload || !move.to) return;
+    target = move;
     asking = true;
   });
 
@@ -204,9 +204,9 @@
   }
   function remove() {
     if (typeof chosen !== "number") return;
-    removeTask(values, chosen);
-    // On a phone this also leaves the step's page.
+    // On a phone this also leaves the step's page. Asked before the step is gone: without it, it has no page.
     if (alone) history.back();
+    removeTask(values, chosen);
     chosen = "settings";
     void tick().then(() => addButton()?.focus());
   }
@@ -373,18 +373,10 @@
 </div>
 
 {#if target}
-  {@const to = target}
+  {@const leaving = target}
   <Lazy load={leave} loading={Loading}>
     {#snippet children(Leave)}
-      <Leave
-        bind:open={asking}
-        onleave={() => {
-          asking = false;
-          passing = true;
-          // eslint-disable-next-line svelte/no-navigation-without-resolve -- the move the person started, let through
-          void goto(to);
-        }}
-      />
+      <Leave bind:open={asking} {leaving} onleave={() => (passing = true)} />
     {/snippet}
   </Lazy>
 {/if}

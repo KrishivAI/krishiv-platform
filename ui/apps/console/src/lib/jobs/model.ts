@@ -89,6 +89,12 @@ export function lastRun(job: Job): RunBrief | undefined {
   return job.recent_runs?.[0];
 }
 
+/** The newest of a job's runs that ended, without the skipped ones: its state is the job's last result, as the server's
+ *  `failing=` counts it. (The list has no end times: of two runs at once, the one queued later counts.) */
+export function lastEnded(job: Job): RunBrief | undefined {
+  return job.recent_runs?.find((r) => !runStateView(r.state).busy && r.state !== "skipped");
+}
+
 /** Who a principal is in words: its display name, else its id (the server sends no name yet). */
 export function principalText(p: JobPrincipal): string {
   return p.name ?? p.id;

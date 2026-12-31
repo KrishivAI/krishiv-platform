@@ -206,6 +206,7 @@ export const setWho = (): string => msg("jobs", "setWho", "Who can use it");
 export const seeWho = (): string => msg("jobs", "seeWho", "See who");
 export const seeSteps = (): string => msg("jobs", "seeSteps", "Steps in detail");
 export const seeVersions = (): string => msg("jobs", "seeVersions", "Versions and definition");
+export const lastEndedFailed = (): string => msg("jobs", "lastEndedFailed", "The last finished run failed");
 export const lastFailed = (): string => msg("jobs", "lastFailed", "its last run failed");
 export const runTitleFailed = (): string => msg("jobs", "runTitleFailed", "The last run failed");
 export const factPlanned = (): string => msg("jobs", "factPlanned", "Planned for");
