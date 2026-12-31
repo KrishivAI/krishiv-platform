@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// The pages before sign-in, open at another address than the console's own (`console_url`): no passkey is offered, the
+// The pages before sign-in and the profile, open at another address than the console's own (`console_url`): no passkey is offered, the
 // page says why and links to itself at the right address; every other way stays.
 import { expect, test, type Page } from "@playwright/test";
 import { AUTHENTICATOR_APP_SERVED } from "../src/lib/auth/served";
@@ -84,4 +84,11 @@ test("a passkey-only invitation says so before anything is accepted", async ({ p
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("You were added to Acme");
   await link(page, "/invite/c0de");
   await expect(page.getByRole("button", { name: /passkey/ })).toHaveCount(0);
+});
+
+test("the profile says so and adds no passkey, and still lists them", async ({ page }) => {
+  await open(page, "/me");
+  await link(page, "/me");
+  await expect(page.getByRole("region", { name: "Your passkeys" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Add a passkey" })).toHaveCount(0);
 });

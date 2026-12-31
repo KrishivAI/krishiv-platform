@@ -51,7 +51,7 @@
   "removeTitle": "Remove {name} from this workspace?",
   "removeBody": "{name} loses the membership here. Grants held through a team stay.",
   "removeSelfTitle": "Remove yourself from this workspace?",
-  "removeSelfBody": "You lose the membership here, and with it this workspace's pages and data. Someone else has to add you again. Grants held through a team stay.",
+  "removeSelfBody": "You lose the membership here, and with it access to this workspace's pages and data. Someone else has to add you again. Grants held through a team stay.",
   "removeLastAdmin": "No one else here has the role admin. Give it to someone first; otherwise an organization admin has to add the next one.",
   "removed": "{name} is no longer a member.",
   "removeFailed": "{name} was not removed. {reason}",

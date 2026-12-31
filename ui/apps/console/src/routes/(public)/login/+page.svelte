@@ -41,6 +41,8 @@
   // Every session ends here (sign out, revoke all, a `401`): the next person in this tab gets their own first run.
   forgetSetupRedirects();
   const restarted = takeSignInOpen();
+  // Left by a link, not reloaded: the next visit has nothing to explain.
+  $effect(() => () => rememberSignInOpen(false));
 
   const queryClient = useQueryClient();
   const methods = createQuery(() => ({

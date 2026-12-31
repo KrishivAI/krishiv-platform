@@ -58,7 +58,7 @@ export const remove = (): string => msg("access", "remove", "Remove");
 export const removeTitle = (values: { name: string | number }): string => msg("access", "removeTitle", "Remove {name} from this workspace?", values);
 export const removeBody = (values: { name: string | number }): string => msg("access", "removeBody", "{name} loses the membership here. Grants held through a team stay.", values);
 export const removeSelfTitle = (): string => msg("access", "removeSelfTitle", "Remove yourself from this workspace?");
-export const removeSelfBody = (): string => msg("access", "removeSelfBody", "You lose the membership here, and with it this workspace's pages and data. Someone else has to add you again. Grants held through a team stay.");
+export const removeSelfBody = (): string => msg("access", "removeSelfBody", "You lose the membership here, and with it access to this workspace's pages and data. Someone else has to add you again. Grants held through a team stay.");
 export const removeLastAdmin = (): string => msg("access", "removeLastAdmin", "No one else here has the role admin. Give it to someone first; otherwise an organization admin has to add the next one.");
 export const removed = (values: { name: string | number }): string => msg("access", "removed", "{name} is no longer a member.", values);
 export const removeFailed = (values: { name: string | number; reason: string | number }): string => msg("access", "removeFailed", "{name} was not removed. {reason}", values);

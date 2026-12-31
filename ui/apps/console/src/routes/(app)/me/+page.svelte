@@ -13,9 +13,11 @@
   import { getLive } from "#lib/api/live.svelte.ts";
   import { SECRET } from "#lib/api/secret.ts";
   import type { components } from "#lib/api/schema.gen.ts";
+  import { atOwnAddress } from "#lib/auth/address.ts";
   import { enrolPasskey } from "#lib/auth/ceremony.ts";
   import { signInError } from "#lib/auth/errors.ts";
   import { AUTHENTICATOR_APP_SERVED, RECOVERY_CODES_SERVED } from "#lib/auth/served.ts";
+  import WrongAddress from "#lib/auth/WrongAddress.svelte";
   import Confirm from "#lib/computes/Confirm.svelte";
   import { backTo } from "#lib/frame/back-to.ts";
   import * as auth from "#lib/i18n/gen/auth.ts";
@@ -111,6 +113,13 @@
   $effect(() => {
     if (!codesOpen) codes = [];
   });
+
+  // At another address than the console's own no passkey can be added: the page says where instead.
+  const methods = createQuery(() => ({
+    queryKey: keys.authMethods(),
+    queryFn: async () => body(await api.GET("/api/v1/auth/methods")),
+  }));
+  const elsewhere = $derived(atOwnAddress(methods.data?.console_url, consolePath("/me")));
 
   // A passkey: the browser's prompt between `:begin` and `:finish`.
   const addPasskey = createMutation(() => ({
@@ -447,14 +456,17 @@
           {/snippet}
           <HelpTip topic={m.passkeys()} {help} />
         </div>
-        <button
-          class="k-btn"
-          disabled={addPasskey.isPending || !credentials.isSuccess}
-          onclick={() => addPasskey.mutate()}
-        >
-          <Icon name="lock" />{addPasskey.isPending ? m.adding() : m.addPasskey()}
-        </button>
+        {#if !elsewhere}
+          <button
+            class="k-btn"
+            disabled={addPasskey.isPending || !credentials.isSuccess}
+            onclick={() => addPasskey.mutate()}
+          >
+            <Icon name="lock" />{addPasskey.isPending ? m.adding() : m.addPasskey()}
+          </button>
+        {/if}
       </div>
+      {#if elsewhere}<WrongAddress href={elsewhere} />{/if}
       {#if credentials.isSuccess}
         {#if sorted.passkeys.length === 0}
           <p>{m.passkeysEmpty()}</p>

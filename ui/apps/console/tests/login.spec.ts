@@ -494,3 +494,26 @@ test("a reload at the second step starts over and says so once", async ({ page }
   await expect(page.getByLabel("Email")).toBeVisible();
   await expect(said).toHaveCount(0);
 });
+
+test("a second step left by a link explains nothing at the next visit", async ({ page }) => {
+  await standInPasskey(page);
+  await stubApi(page);
+  await answerWith(page, "POST", "/api/v1/auth/password", {
+    json: { state: "second_step", second_steps: ["passkey"] },
+  });
+  const follow = (href: string) =>
+    page.locator("main").evaluate((main, to) => {
+      const a = Object.assign(document.createElement("a"), { href: to });
+      main.append(a);
+      a.click();
+    }, href);
+  await page.goto("/login");
+  await signIn(page);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Two-step sign-in");
+  await follow("/setup/c0de");
+  await expect(page).toHaveURL(/\/setup\/c0de$/);
+  await expect(page.getByRole("heading", { level: 1 })).not.toHaveText("Two-step sign-in");
+  await follow("/login");
+  await expect(page.getByLabel("Email")).toBeVisible();
+  await expect(page.getByText("You had not finished signing in")).toHaveCount(0);
+});
