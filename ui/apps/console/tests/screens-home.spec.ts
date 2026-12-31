@@ -7,12 +7,13 @@ import { NOW } from "./stubs";
 import { pagePictures } from "./page-pictures";
 
 pagePictures([
-  { name: "workspace-home", path: "/w/acme", ready: "Continue", at: NOW, overrides: BUSY_HOME },
-  { name: "workspace-home-first", path: "/w/acme", ready: "After that", at: NOW, overrides: FIRST_DAY },
+  { name: "workspace-home", path: "/w/acme", ready: "Home", part: "#home-continue", at: NOW, overrides: BUSY_HOME },
+  { name: "workspace-home-first", path: "/w/acme", ready: "Home", part: "#home-after", at: NOW, overrides: FIRST_DAY },
   {
     name: "workspace-home-invited",
     path: "/w/acme",
-    ready: "You cannot open any data yet",
+    ready: "Home",
+    part: "main h2 >> text=You cannot open any data yet",
     at: NOW,
     overrides: INVITED,
   },
