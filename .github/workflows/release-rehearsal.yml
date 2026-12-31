@@ -20,6 +20,7 @@ on:
       - .github/workflows/release.yml
       - .github/workflows/release-rehearsal.yml
       - .github/scripts/release-binaries.sh
+      - .github/scripts/glibc-floor.sh
       - .github/scripts/postgres-push.sh
       - .github/scripts/sample-bundle.sh
       - .github/scripts/third-party-scan.sh
@@ -37,9 +38,11 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      packages: read # the engine's image, should its package be private
     timeout-minutes: 30
     outputs:
       binaries: ${{ steps.changed.outputs.binaries }}
+      engine: ${{ steps.engine.outputs.image }}
     steps:
       - name: Harden the runner (audit egress)
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
@@ -51,13 +54,15 @@ jobs:
           fetch-depth: 2
       - id: changed
         name: does this run build the binaries
-        # On a pull request HEAD is its merge commit, so its first parent is the base.
+        # On a pull request HEAD is its merge commit, so its first parent is the base. Of deploy/images only what the
+        # `images` job covers by itself is left out, so a new input of the binaries' images counts without a change here.
         run: |
           binaries=true
           if [ "$GITHUB_EVENT_NAME" = pull_request ] && git diff --quiet HEAD^1 HEAD -- \
             .github/workflows/release.yml .github/workflows/release-rehearsal.yml \
-            .github/scripts/release-binaries.sh .github/scripts/sample-bundle.sh deploy/samples \
-            deploy/images/platformd-image.sh deploy/images/program-image.sh deploy/images/engine-files.sh; then
+            .github/scripts/release-binaries.sh .github/scripts/glibc-floor.sh .github/scripts/sample-bundle.sh \
+            deploy/samples engine-version.toml deploy/images ':!deploy/images/postgres-*' ':!deploy/images/compute-*' \
+            ':!deploy/images/*-test.sh' ':!deploy/images/third-party.toml'; then
             binaries=false
           fi
           echo "binaries=$binaries" >> "$GITHUB_OUTPUT"
@@ -73,19 +78,28 @@ jobs:
             echo "TRIVY_CACHE_DIR=$RUNNER_TEMP/trivy"
             echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)"
           } >> "$GITHUB_ENV"
-      - name: Trivy on the third-party images
-        run: .github/scripts/third-party-scan.sh "$RUNNER_TEMP/known-issues.md"
-      - name: the engine image and its provenance, then the compute image
+      - id: engine
+        name: the engine image and its provenance
+        # Before the scans: `binaries` takes this verified digest, also when a later step fails.
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          echo "DOCKER_CONFIG=$RUNNER_TEMP/docker" >> "$GITHUB_ENV"
+          export DOCKER_CONFIG="$RUNNER_TEMP/docker"
+          "$CRANE" auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' engine-version.toml)
           digest=$("$CRANE" digest "ghcr.io/krishivai/krishiv:$version")
           engine="ghcr.io/krishivai/krishiv@$digest"
           gh attestation verify "oci://$engine" -R KrishivAI/krishiv-engine --bundle-from-oci \
             --signer-workflow KrishivAI/krishiv-engine/.github/workflows/publish-docker.yml \
             --source-ref "refs/tags/v$version" > /dev/null
-          deploy/images/compute-image.sh 127.0.0.1:5000/compute "$VERSION" "$GITHUB_SHA" "$engine" >> "$RUNNER_TEMP/images"
+          echo "image=$engine" >> "$GITHUB_OUTPUT"
+      - name: Trivy on the third-party images
+        run: .github/scripts/third-party-scan.sh "$RUNNER_TEMP/known-issues.md"
+      - name: the compute image
+        env:
+          ENGINE: ${{ steps.engine.outputs.image }}
+        run: deploy/images/compute-image.sh 127.0.0.1:5000/compute "$VERSION" "$GITHUB_SHA" "$ENGINE" >> "$RUNNER_TEMP/images"
       - name: the postgres image
         run: |
           .github/scripts/postgres-push.sh "$RUNNER_TEMP/postgres" 127.0.0.1:5000/postgres "$VERSION" "$GITHUB_SHA" \
@@ -144,6 +158,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      packages: read # as in `images`
     # release.yml gives the build 150 minutes and the images 45.
     timeout-minutes: 195
     steps:
@@ -174,18 +189,21 @@ jobs:
       - name: the sample bundle
         run: .github/scripts/sample-bundle.sh "$RUNNER_TEMP/samples"
       - name: every image made from the binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ENGINE: ${{ needs.images.outputs.engine }} # verified there; empty when that failed, which engine-files.sh refuses
         run: |
           CRANE="$(.github/scripts/ci-tool.sh crane)"
           SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
-          export CRANE SOURCE_DATE_EPOCH
+          DOCKER_CONFIG="$RUNNER_TEMP/docker"
+          export CRANE SOURCE_DATE_EPOCH DOCKER_CONFIG
+          "$CRANE" auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
           mkdir "$RUNNER_TEMP/registry"
           "$CRANE" registry serve --address 127.0.0.1:5000 --disk "$RUNNER_TEMP/registry" > "$RUNNER_TEMP/registry.log" 2>&1 &
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' engine-version.toml)
-          digest=$("$CRANE" digest "ghcr.io/krishivai/krishiv:$version")
-          engine="ghcr.io/krishivai/krishiv@$digest"
-          deploy/images/engine-files.sh "$engine" "$RUNNER_TEMP/engine"
+          deploy/images/engine-files.sh "$ENGINE" "$RUNNER_TEMP/engine"
           deploy/images/platformd-image.sh 127.0.0.1:5000/platformd "$VERSION" "$GITHUB_SHA" "$RUNNER_TEMP/bin" \
-            "$RUNNER_TEMP/samples" "$RUNNER_TEMP/engine" "$version" "$engine" >> "$RUNNER_TEMP/images"
+            "$RUNNER_TEMP/samples" "$RUNNER_TEMP/engine" "$version" "$ENGINE" >> "$RUNNER_TEMP/images"
           for program in egress-proxy sandbox-probe dataplane collector router; do
             deploy/images/program-image.sh "$program" "127.0.0.1:5000/$program" "$VERSION" "$GITHUB_SHA" "$RUNNER_TEMP/bin" \
               >> "$RUNNER_TEMP/images"
