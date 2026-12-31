@@ -31,6 +31,8 @@ An alert is different: it runs as one person, and everyone who may open it sees 
 The queries of all panels run together on the dashboard's compute, or on the workspace's default compute if the
 dashboard names none. This also holds for a saved query that names another compute. You need `RUN` on the compute.
 If there is only one compute that you may use, the dashboard's settings name it and have no list to choose from.
+With several, you choose one while you change the dashboard: the list says the size and state of each and, where
+computes are billed, its price. Opening the dashboard starts a compute that stopped because it was idle.
 A registered server is not offered: a dashboard's queries cannot run on it.
 
 - **Time range**: the last minutes, hours, days or weeks, or **Custom** with a start and an end. Every panel gets the

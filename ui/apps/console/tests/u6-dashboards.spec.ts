@@ -30,7 +30,7 @@ pageGates([
     path: `${SALES_PAGE}?change=1`,
     ready: "Sales",
     longReady: "Sales",
-    controls: 42,
+    controls: 43,
     overrides: editPage(),
   },
   {

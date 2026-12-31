@@ -2,6 +2,7 @@
 // Copyright 2026 Krishiv AI
 // With exactly one compute that a person may use there is nothing to choose: the forms use it and show no list.
 import type { Compute } from "./model.ts";
+import { waitsForStart } from "./starts.ts";
 
 type Usable = Pick<
   Compute,
@@ -27,10 +28,6 @@ export function onlyCompute<C extends Pick<Usable, "kind" | "name">>(usable: rea
   const own = usable?.filter(toChoose) ?? [];
   return own.length === 1 ? own[0] : undefined;
 }
-
-/** Whether only a person's Start brings it back: a run on a schedule waits in the queue until then. */
-export const waitsForStart = (c: Pick<Compute, "start_refusal">): boolean =>
-  c.start_refusal === "stopped_by_user" || c.start_refusal === "crash_loop";
 
 /**
  * Whether the platform can run SQL on it, a panel's or a job's. Not on a registered server: the platform runs no member

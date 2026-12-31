@@ -936,11 +936,6 @@ code {
   opacity: 0.55;
   cursor: not-allowed;
 }
-.k-btn .kb {
-  font-family: var(--font-mono);
-  font-weight: 500;
-  font-size: 12px;
-}
 .k-spin {
   width: 16px;
   height: 16px;
@@ -1615,9 +1610,6 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   font: 400 11px/14px var(--font-mono);
   color: var(--muted);
 }
-.k-grid thead th.has-ty {
-  height: 46px;
-}
 .k-grid tbody tr:hover td {
   background: var(--row-hover);
 }
@@ -1736,9 +1728,6 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
     max-width: none;
     white-space: normal;
     overflow-wrap: anywhere;
-  }
-  .k-grid--cards td.rn {
-    display: none;
   }
 }
 /* A list as a table: the row's "…" menu is its last cell, `td.acts`. On a phone each row is two lines: the name

@@ -1,17 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 /* Copyright 2026 Krishiv AI */
 /* The computes pages' layout (wireframes computes.html, compute.html, compute-edit.html; their pages.css names). */
-.q-filters {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  flex-wrap: wrap;
-  margin-bottom: var(--space-4);
-}
-.q-filters .k-input-icon {
-  flex: 1 1 280px;
-  max-width: 420px;
-}
 .c-filter {
   display: inline-flex;
   align-items: center;
@@ -108,12 +97,6 @@ dialog.k-confirm::backdrop {
   .c-seg button {
     height: auto;
     min-height: 44px;
-  }
-}
-/* Four tabs fit a phone in English; longer words wrap to a second row instead of scrolling out of sight. */
-@media (max-width: 767px) {
-  .c-tabs {
-    flex-wrap: wrap;
   }
 }
 

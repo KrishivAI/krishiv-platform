@@ -468,9 +468,10 @@
       {/key}
     {:else}
       <BoardSettings
+        {ws}
         {doc}
         {d}
-        computes={computes.map((c) => c.name)}
+        {computes}
         queries={queries.data}
         {change}
         addPanel={() => add({ type: "table" }, { type: "saved_query", name: "" })}
