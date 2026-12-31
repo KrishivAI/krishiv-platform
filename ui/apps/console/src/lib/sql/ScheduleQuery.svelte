@@ -13,7 +13,15 @@
   import { REST_MS, searchQuery } from "#lib/catalog/namesearch.ts";
   import * as m from "#lib/i18n/gen/sql-save.ts";
   import ComputeSelect from "#lib/jobs/ComputeSelect.svelte";
-  import { check, definitionOf, emptyJobForm, emptyTrigger, serverProblems, type Problems } from "#lib/jobs/form.ts";
+  import {
+    check,
+    definitionOf,
+    emptyJobForm,
+    emptyTrigger,
+    serverProblems,
+    type ParameterValues,
+    type Problems,
+  } from "#lib/jobs/form.ts";
   import { jobKeys } from "#lib/jobs/keys.ts";
   import ScheduleFields from "#lib/jobs/ScheduleFields.svelte";
   import Field from "#lib/ui/Field.svelte";
@@ -26,6 +34,7 @@
     ws,
     sql,
     name,
+    parameters = [],
     onclose,
     onscheduled,
   }: {
@@ -33,6 +42,8 @@
     sql: string;
     /** What the job's name starts with. */
     name: string;
+    /** The values each run binds, as they were when the window opened. */
+    parameters?: ParameterValues[];
     onclose: () => void;
     onscheduled: (job: { id: string; name: string; expression: string }) => void;
   } = $props();
@@ -47,6 +58,8 @@
   form.triggers = [{ ...emptyTrigger(here), expression: "30 6 * * 1-5" }];
   // svelte-ignore state_referenced_locally
   form.name = name;
+  // svelte-ignore state_referenced_locally
+  form.parameters = parameters;
   // svelte-ignore state_referenced_locally
   if (form.tasks[0]) form.tasks[0].statements = statementsIn(sql);
   const values = $state(form);
@@ -214,6 +227,11 @@
     problem={problems["/definition/compute"]}
     onchange={(compute) => (values.compute = compute)}
   />
+  {#if parameters.length > 0}
+    <p class="sch-fixed">
+      {m.scheduleValues({ values: parameters.map((p) => `${p.name} = ${p.value}`).join(", ") })}
+    </p>
+  {/if}
   <p class="sch-fixed">{m.scheduleFixed()}</p>
 </FormDialog>
 

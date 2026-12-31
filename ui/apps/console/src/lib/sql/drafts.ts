@@ -2,12 +2,16 @@
 // Copyright 2026 Krishiv AI
 import { nameParts } from "#lib/catalog/objects.ts";
 import { qualified } from "#lib/catalog/names.ts";
+import type { QueryValues } from "./query-values.svelte.ts";
 
 /**
  * A new query's text until its first save makes it a file, per workspace, kept across navigation within the
  * console. Not in browser storage: SQL may hold what storage must not.
  */
 export const drafts: Record<string, string> = {};
+
+/** The values of the parameters a text brought into the new query from a saved query. */
+export const draftValues: Record<string, QueryValues> = {};
 
 const added = new Set<(ws: string) => void>();
 

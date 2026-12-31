@@ -298,6 +298,53 @@ describe("autosave", () => {
     expect(h.save.state).toBe("saved");
   });
 
+  it("a text undone while its write is on the way counts as unsaved, and is written after it", async () => {
+    let release: (() => void) | undefined;
+    const h = harness((c, n) => {
+      const w = { path: c.path, version_token: `t${n}` };
+      return n === 1 ? new Promise<Written>((ok) => (release = () => ok(w))) : w;
+    });
+    h.save.opened("a.sql", "SELECT 1", "t0");
+    h.save.change("SELECT 2");
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
+    h.save.change("SELECT 1");
+    expect(h.save.unsaved).toBe(true);
+    release?.();
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
+    expect(h.calls.map((c) => c.text)).toEqual(["SELECT 2", "SELECT 1"]);
+    expect(h.save.unsaved).toBe(false);
+  });
+
+  it("a write without a clear answer may have happened: the text undone since is written again", async () => {
+    const h = harness((c, n) => {
+      if (n === 1) throw { status: 503 };
+      return { path: c.path, version_token: "t1" };
+    });
+    h.save.opened("a.sql", "SELECT 1", "t0");
+    h.save.change("SELECT 2");
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
+    h.save.change("SELECT 1");
+    expect(h.save.unsaved).toBe(true);
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
+    expect(h.calls.map((c) => c.text)).toEqual(["SELECT 2", "SELECT 1"]);
+    expect(h.save.unsaved).toBe(false);
+  });
+
+  it("a refused write stored nothing: the text undone since is saved as it is", async () => {
+    const h = harness(() => {
+      throw { status: 403 };
+    });
+    h.save.opened("a.sql", "SELECT 1", "t0");
+    h.save.change("SELECT 2");
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
+    expect(h.save.state).toBe("failed");
+    h.save.change("SELECT 1");
+    expect(h.save.state).toBe("saved");
+    expect(h.save.unsaved).toBe(false);
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS * 2);
+    expect(h.calls).toHaveLength(1);
+  });
+
   it("flush writes at once; dispose forgets a write in flight", async () => {
     const h = harness();
     h.save.opened("a.sql", "SELECT 1", "t0");
