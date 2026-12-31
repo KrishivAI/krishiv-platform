@@ -21,8 +21,10 @@ use crate::names;
 pub const NODE_ORG_LABEL: &str = "krishiv.node-restriction.kubernetes.io/org";
 /// The key of the `NoSchedule` taint of an organization's nodes; its value is the organization's id.
 pub const NODE_ORG_TAINT: &str = "krishiv.ai/org";
-/// The longest prefix of a namespace name: a name has at most 63 characters, and the organization takes 26.
-pub const MAX_PREFIX: usize = 37;
+/// The characters an organization takes in a namespace name.
+const ORG_CHARS: usize = 26;
+/// The longest prefix of a namespace name: a name has at most 63 characters.
+pub const MAX_PREFIX: usize = 63 - ORG_CHARS;
 
 /// Where members run.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,6 +95,23 @@ impl Placement {
             .get(ORG_LABEL)
             .and_then(|org| Uuid::parse_str(org).ok())
             .is_some_and(|org| self.namespace(org) == namespace)
+    }
+
+    /// Whether `namespace` is called as an organization's is, whatever its labels say. The name of another prefix never
+    /// is: the organization's part has no `-`, and a prefix ends with one.
+    #[must_use]
+    pub fn names(&self, namespace: &str) -> bool {
+        match self {
+            Self::Shared { namespace: shared } => shared == namespace,
+            Self::PerOrganization { prefix } => {
+                namespace.strip_prefix(&prefix.0).is_some_and(|org| {
+                    org.len() == ORG_CHARS
+                        && org
+                            .bytes()
+                            .all(|b| b.is_ascii_lowercase() || (b'2'..=b'7').contains(&b))
+                })
+            }
+        }
     }
 
     /// Whether a Pod with the settings `pod` can only run on `org`'s nodes, where it has nodes of its own.
@@ -166,6 +185,22 @@ mod tests {
                 assert_eq!(tolerates, a == b, "{a} tolerates the taint of {b}");
             }
         }
+    }
+
+    #[test]
+    fn an_organizations_namespace_is_known_by_its_name() {
+        let placement = per_organization("o-");
+        for org in organizations() {
+            let name = placement.namespace(org);
+            assert!(placement.names(&name), "{name}");
+            for prefix in ["o-o-", "p-", "oo-"] {
+                let other = per_organization(prefix).namespace(org);
+                assert!(!placement.names(&other), "{other}");
+            }
+            assert!(!placement.names(&format!("{name}a")), "{name}");
+            assert!(!placement.names(&name[..name.len() - 1]), "{name}");
+        }
+        assert!(!placement.names("o-abcdefghijklmnopqrstuvwxy1"));
     }
 
     #[test]

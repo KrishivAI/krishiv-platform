@@ -241,14 +241,15 @@ async fn a_member_that_is_not_in_its_organizations_place_gets_no_new_keys() -> R
             o.spec.pod.node_selector.clear();
         }
     };
-    let changes: [Change<'_>; 5] = [
-        &nowhere,
-        &given_away,
-        &of_another_install,
-        &relabelled,
-        &anywhere,
+    // Whether the member itself is out of place, or its namespace alone lost its labels.
+    let changes: [(Change<'_>, bool); 5] = [
+        (&nowhere, false),
+        (&given_away, false),
+        (&of_another_install, false),
+        (&relabelled, true),
+        (&anywhere, true),
     ];
-    for (n, change) in changes.into_iter().enumerate() {
+    for (n, (change, misplaced)) in changes.into_iter().enumerate() {
         let fake = Fake::default();
         let b = apart_backend(&fake, &[ORG_A])?;
         let r = b.create(&of(ORG_A, 10)).await.map_err(|e| e.to_string())?;
@@ -264,8 +265,22 @@ async fn a_member_that_is_not_in_its_organizations_place_gets_no_new_keys() -> R
         assert!(b.renew_token(&r, &token).await.is_err(), "{n}");
         let after = kept(&fake);
         assert!(before == after, "{n}: a key was written");
+        // A member that can run on another organization's nodes gets no queries either.
+        let seen = b.observe(&r).await;
+        if misplaced {
+            let foreign = matches!(seen, Err(BackendError::ForeignRef { .. }));
+            assert!(foreign, "{n}: {seen:?}");
+        } else {
+            let state = seen.map(|o| o.state);
+            assert_eq!(state, Ok(ObservedState::Running), "{n}");
+        }
         // It can still be stopped, and leaves nothing.
         assert_eq!(b.signal_stop(&r).await, Ok(()), "{n}");
+        let ended = b.observe(&r).await.map(|o| o.state);
+        assert!(
+            matches!(ended, Ok(ObservedState::Exited { .. })),
+            "{n}: {ended:?}"
+        );
         assert_eq!(b.delete(&r).await, Ok(()), "{n}");
         let state = fake.state();
         assert!(state.objects.is_empty() && state.secrets.is_empty(), "{n}");
@@ -343,9 +358,46 @@ async fn a_namespace_of_another_prefix_does_not_stop_the_sweep() -> Result<(), S
     assert_eq!(listed, Ok(1));
     // An organization's own namespace that cannot be read is an error: a part of the list looks like the whole.
     // The member in the other one is removed all the same.
-    fake.state().closed.insert(apart()?.namespace(ORG_A));
+    let closed = apart()?.namespace(ORG_A);
+    fake.state().closed.insert(closed.clone());
     assert!(b.list(&INSTALL).await.is_err());
     assert!(b.delete_member(&asked.member_id).await.is_err());
     assert!(fake.state().objects.is_empty() && fake.state().secrets.is_empty());
+    // Without the install's label it is another's, or not set up yet.
+    let theirs = owned_by(Uuid::from_u128(8), ORG_A);
+    for labels in [Data::new(), theirs] {
+        fake.state().namespaces.insert(closed.clone(), labels);
+        assert_eq!(b.list(&INSTALL).await, Ok(Vec::new()));
+        assert_eq!(b.delete_member(&asked.member_id).await, Ok(()));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_member_is_found_and_removed_in_a_namespace_that_lost_its_labels() -> Result<(), String> {
+    for (n, labels) in [
+        Data::new(),
+        owned_by(INSTALL.0, ORG_B),
+        owned_by(Uuid::from_u128(8), ORG_A),
+        [("krishiv.ai/install".to_owned(), INSTALL.0.to_string())].into(),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let fake = Fake::default();
+        let b = apart_backend(&fake, &[ORG_A])?;
+        let asked = of(ORG_A, 10);
+        let r = b.create(&asked).await.map_err(|e| e.to_string())?;
+        let home = apart()?.namespace(ORG_A);
+        fake.state().namespaces.insert(home, labels);
+        let listed = b.list(&INSTALL).await;
+        assert_eq!(listed, Ok(vec![(asked.member_id, r)]), "{n}");
+        assert_eq!(b.delete_member(&asked.member_id).await, Ok(()), "{n}");
+        let state = fake.state();
+        assert!(
+            state.objects.is_empty() && state.secrets.is_empty() && state.configs.is_empty(),
+            "{n}"
+        );
+    }
     Ok(())
 }

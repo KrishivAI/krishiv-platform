@@ -149,10 +149,9 @@ impl Cluster for Fake {
         Ok(self.state().namespaces.get(namespace).cloned())
     }
 
-    async fn namespaces(&self, install: &str) -> Result<Vec<(String, Data)>, ApiError> {
+    async fn namespaces(&self) -> Result<Vec<(String, Data)>, ApiError> {
         let state = self.state();
-        let ours = |l: &Data| l.get("krishiv.ai/install").is_some_and(|v| v == install);
-        let found = state.namespaces.iter().filter(|(_, labels)| ours(labels));
+        let found = state.namespaces.iter();
         Ok(found.map(|(n, l)| (n.clone(), l.clone())).collect())
     }
 

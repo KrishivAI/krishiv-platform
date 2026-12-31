@@ -48,11 +48,8 @@ pub trait Cluster: Send + Sync {
         &self,
         namespace: &str,
     ) -> impl Future<Output = Result<Option<Labels>, ApiError>> + Send;
-    /// The namespaces with the install label `install`: each name with its labels.
-    fn namespaces(
-        &self,
-        install: &str,
-    ) -> impl Future<Output = Result<Vec<(String, Labels)>, ApiError>> + Send;
+    /// Every namespace of the cluster: each name with its labels.
+    fn namespaces(&self) -> impl Future<Output = Result<Vec<(String, Labels)>, ApiError>> + Send;
     /// The object by name; `None` for a 404.
     fn compute(
         &self,
@@ -229,9 +226,9 @@ impl Cluster for KubeApi {
         }
     }
 
-    async fn namespaces(&self, install: &str) -> Result<Vec<(String, Labels)>, ApiError> {
+    async fn namespaces(&self) -> Result<Vec<(String, Labels)>, ApiError> {
         let namespaces: Api<Namespace> = Api::all(self.client.clone());
-        let found = call(namespaces.list_metadata(&of_install(install))).await?;
+        let found = call(namespaces.list_metadata(&ListParams::default())).await?;
         Ok(found
             .items
             .into_iter()

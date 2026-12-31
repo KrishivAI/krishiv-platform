@@ -15,8 +15,8 @@
 //! - **Place**: [`Placement`] gives an organization's namespace and nodes. The reference names the namespace, so a member
 //!   is found again without its organization. Where organizations have namespaces of their own, every write of a
 //!   member's keys or tokens first checks that the namespace names the install and the organization, and that the
-//!   object stays on the organization's nodes. One that does not gets no new keys; it can still be observed, stopped
-//!   and deleted.
+//!   object stays on the organization's nodes. One whose object does not is refused by `observe` too, so it gets no
+//!   queries; it can still be stopped and deleted.
 //! - **Files**: the operator mounts the ConfigMap and the Secrets as directories; the stand-ins for file paths in the
 //!   engine settings become paths in them.
 //! - **Not yet**: a Python environment, `run_as`, the compute-internal URL, a collector of the member's logs, and the
@@ -157,6 +157,14 @@ struct At {
     member: MemberId,
 }
 
+/// A namespace that can hold members.
+struct Home {
+    namespace: String,
+    /// It has the install's label. One without it can be another install's, or not set up yet: `platformd` may have no
+    /// rights there.
+    labelled: bool,
+}
+
 /// The reference of `m`'s member in `namespace`.
 #[must_use]
 pub fn reference(m: MemberId, namespace: &str) -> BackendRef {
@@ -274,24 +282,26 @@ impl<C: Cluster, P: ReadyProbe> KubernetesBackend<C, P> {
         })
     }
 
-    /// The namespaces that can hold members of `install`.
-    async fn namespaces(&self, install: InstallId) -> Result<Vec<String>, BackendError> {
-        match &self.config.placement {
-            Placement::Shared { namespace } => Ok(vec![namespace.clone()]),
-            Placement::PerOrganization { .. } => self
-                .cluster
-                .namespaces(&install.0.to_string())
-                .await
-                .map(|found| {
-                    // One left from another prefix has no members `platformd` looks after, and perhaps no rights for it.
-                    found
-                        .into_iter()
-                        .filter(|(name, labels)| self.config.placement.is_home(name, labels))
-                        .map(|(name, _)| name)
-                        .collect()
-                })
-                .map_err(api_error),
+    /// The namespaces that can hold members of `install`, by their names: one whose labels were changed still holds its
+    /// members. One left from another prefix has no members `platformd` looks after, and perhaps no rights for it.
+    async fn namespaces(&self, install: InstallId) -> Result<Vec<Home>, BackendError> {
+        let placement = &self.config.placement;
+        if let Placement::Shared { namespace } = placement {
+            return Ok(vec![Home {
+                namespace: namespace.clone(),
+                labelled: true,
+            }]);
         }
+        let install = install.0.to_string();
+        let found = self.cluster.namespaces().await.map_err(api_error)?;
+        Ok(found
+            .into_iter()
+            .filter(|(name, _)| placement.names(name))
+            .map(|(namespace, labels)| Home {
+                namespace,
+                labelled: labels.get(INSTALL_LABEL) == Some(&install),
+            })
+            .collect())
     }
 
     /// Refuses a namespace that is not `org`'s own. The names cannot collide; this catches a namespace made for
@@ -658,11 +668,18 @@ impl<C: Cluster, P: ReadyProbe> ComputeBackend for KubernetesBackend<C, P> {
 
     async fn delete_member(&self, m: &MemberId) -> Result<(), BackendError> {
         let mut failed = None;
-        for namespace in self.namespaces(self.install).await? {
+        for home in self.namespaces(self.install).await? {
             let at = At {
-                namespace,
+                namespace: home.namespace,
                 member: *m,
             };
+            if !home.labelled {
+                let name = names::object(m);
+                let asked = self.cluster.compute(&at.namespace, &name).await;
+                if matches!(asked, Err(ApiError::Status { code: 403, .. })) {
+                    continue;
+                }
+            }
             match self.remove(&at).await {
                 // Another install's object of that name: nothing of ours is held, and its Secrets are not ours.
                 Ok(()) | Err(BackendError::ForeignRef { .. }) => {}
@@ -688,7 +705,15 @@ impl<C: Cluster, P: ReadyProbe> ComputeBackend for KubernetesBackend<C, P> {
         let Some(object) = self.get(&at).await? else {
             return Ok(seen);
         };
-        match life(&object) {
+        let life = life(&object);
+        // A live member outside its organization's place gets no more queries: the pass stops it and deletes it. An ended
+        // one says how it ended.
+        if matches!(self.config.placement, Placement::PerOrganization { .. })
+            && !matches!(life, Life::Ended { .. })
+        {
+            self.placed(&at, &object)?;
+        }
+        match life {
             Life::Created => seen.state = ObservedState::Created,
             Life::Starting => seen.state = ObservedState::Starting,
             Life::Ready { since } => {
@@ -722,12 +747,17 @@ impl<C: Cluster, P: ReadyProbe> ComputeBackend for KubernetesBackend<C, P> {
 
     async fn list(&self, owner: &InstallId) -> Result<Vec<(MemberId, BackendRef)>, BackendError> {
         let mut found = Vec::new();
-        for namespace in self.namespaces(*owner).await? {
-            let objects = self
-                .cluster
-                .computes(&namespace, &owner.0.to_string())
-                .await
-                .map_err(api_error)?;
+        let install = owner.0.to_string();
+        for Home {
+            namespace,
+            labelled,
+        } in self.namespaces(*owner).await?
+        {
+            let asked = self.cluster.computes(&namespace, &install);
+            let objects = match asked.await {
+                Err(ApiError::Status { code: 403, .. }) if !labelled => continue,
+                answer => answer.map_err(api_error)?,
+            };
             found.extend(objects.into_iter().filter_map(|object| {
                 let label = object.metadata.labels.as_ref()?.get(MEMBER_LABEL)?;
                 let m = MemberId(Uuid::parse_str(label).ok()?);
