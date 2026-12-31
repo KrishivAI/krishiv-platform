@@ -10,8 +10,9 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import type { Grid, Panel, PanelRun, Source, Viz } from "./document.ts";
-  import { savedQueryQuery, sqlOf, type SavedQuerySummary } from "./edit-queries.ts";
-  import { filledIn, vizAs, type Form, type PanelPatch, type Raw } from "./edit.ts";
+  import type { SavedQuerySummary } from "./edit-queries.ts";
+  import { savedQueryQuery, sqlOf } from "./saved.ts";
+  import { filledIn, showable, vizAs, type Form, type PanelPatch, type Raw } from "./edit.ts";
   import { panelRowsQuery, panelStatementQuery } from "./queries.ts";
   import { MAX_SERIES, MOST } from "./rows.ts";
 
@@ -44,7 +45,7 @@
     /** Fields guessed from the columns: not a step to undo. */
     fill: (viz: Viz) => void;
     place: (grid: Grid) => void;
-    /** Runs the panel's SQL; undefined when no compute can. */
+    /** Runs the panel's query; undefined when no compute can. */
     start: (() => void) | undefined;
     remove: () => void;
     back: () => void;
@@ -58,7 +59,7 @@
   const most = $derived(MOST[panel.viz.type]);
   const rows = createQuery(() => panelRowsQuery(ws, id, most, done && most > 0));
   /** While the SQL is edited the columns of its last run stay to choose from. */
-  const columns = $derived(rows.data?.columns);
+  const columns = $derived(rows.data && showable(rows.data.columns));
   const numbers = $derived(columns?.filter((c) => isNumeric(c.type)).map((c) => c.name) ?? []);
 
   $effect(() => {
@@ -156,6 +157,14 @@
   </div>
 {/snippet}
 
+{#snippet runs(ready: boolean)}
+  <div>
+    <button type="button" class="k-btn k-btn--sm" disabled={running || !start || !ready} onclick={() => start?.()}>
+      <Icon name="play" small />{running ? e.running() : e.run()}
+    </button>
+  </div>
+{/snippet}
+
 <header class="de-head">
   <h2>{e.panelSettings()}</h2>
   <button class="k-btn k-btn--ghost k-btn--sm" onclick={back}>{e.back()}</button>
@@ -208,16 +217,7 @@
           value={sql}
           oninput={(event) => patch({ source: { type: "sql", sql: event.currentTarget.value } }, `sql ${panel.id}`)}
         ></textarea>
-        <div>
-          <button
-            type="button"
-            class="k-btn k-btn--sm"
-            disabled={running || !start || sql.trim() === ""}
-            onclick={() => start?.()}
-          >
-            <Icon name="play" small />{running ? e.running() : e.run()}
-          </button>
-        </div>
+        {@render runs(sql.trim() !== "")}
       </div>
     {:else}
       {@const name = panel.source.type === "saved_query" ? panel.source.name : ""}
@@ -239,6 +239,7 @@
           </select>
           <Icon name="cd" small />
         </span>
+        {@render runs(name !== "")}
         {#if queries?.length === 0}<span class="help">{e.queriesNone()}</span>{/if}
       </div>
       {#if queriesError}<ErrorState error={queriesError} />{/if}

@@ -1,44 +1,70 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- Home's content: what needs attention, then what to continue and what runs now, then the first steps that are not
-     done. A part without rows is not there. Home loads this on demand: the frame around it stays within its script
-     budget. Get started stays when the rest cannot be read. -->
+<!-- Home's content: what needs the person, what to continue, two charts of the dashboard changed last, what runs next and
+     what runs now. A part without rows is not there, and the parts that are fill every row of the page. Before there is
+     a table it says how to get one; to a person who sees no data and may bring none, whom to ask. Home loads this on
+     demand: the frame around it stays within its script budget. The start stays when the rest cannot be read. -->
 <script lang="ts">
   import { resolve } from "$app/paths";
-  import { createInfiniteQuery, createQuery } from "@tanstack/svelte-query";
+  import { createInfiniteQuery, createQuery, useQueryClient } from "@tanstack/svelte-query";
+  import type { Attachment } from "svelte/attachments";
   import { alertsQuery } from "#lib/alerts/queries.ts";
-  import { badgeClass } from "#lib/computes/model.ts";
-  import { durationText } from "#lib/format.ts";
+  import { ApiError } from "#lib/api/client.ts";
+  import { TABLE_LOADS_SERVED } from "#lib/catalog/served.ts";
+  import { COMPUTE_STOPPED } from "#lib/computes/model.ts";
+  import { usableComputesQuery } from "#lib/computes/queries.ts";
+  import { readChoices, runBody } from "#lib/dashboards/choices.ts";
+  import "#lib/dashboards/dashboards.css";
+  import type { Panel } from "#lib/dashboards/document.ts";
+  import { dashboardQuery, dashboardsKey, runQuery } from "#lib/dashboards/queries.ts";
+  import { savedTextsQuery } from "#lib/dashboards/saved.ts";
   import {
+    agoStart,
     agoText,
     attentionRows,
+    chartShapes,
+    continueRows,
+    failedRunsQuery,
+    forText,
+    holdsQuery,
+    homeBoardsQuery,
     homeQuery,
     homeRunsQuery,
+    nextFires,
     ownQueriesQuery,
-    recentRow,
+    partWidths,
+    recentId,
+    requestRows,
     ROWS_SHOWN,
     runningRows,
-    stepDone,
+    soonText,
     type Target,
   } from "#lib/home.ts";
-  import * as m from "#lib/i18n/gen/onboarding.ts";
+  import * as m from "#lib/i18n/gen/home.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
+  import { jobFiresQuery } from "#lib/jobs/queries.ts";
   import { consolePath } from "#lib/nav.ts";
-  import { whenText } from "#lib/org/backups.ts";
   import { DEFAULT_FILTERS } from "#lib/queries/model.ts";
   import { liveQuery } from "#lib/queries/queries.ts";
-  import { sampleLoadedQuery } from "#lib/sample.ts";
-  import SampleData from "#lib/SampleData.svelte";
+  import { waiting } from "#lib/requests/list.ts";
+  import { requestsQuery } from "#lib/requests/queries.ts";
+  import { ACCESS_REQUESTS_SERVED } from "#lib/requests/served.ts";
+  import { sampleRefused } from "#lib/sample.ts";
   import { capabilitiesQuery, meQuery } from "#lib/session.ts";
+  import { askedLevel } from "#lib/share/levels.ts";
+  import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
-  import Icon from "#lib/ui/Icon.svelte";
+  import ListRow from "#lib/ui/ListRow.svelte";
 
   const { ws }: { ws: string } = $props();
+  const client = useQueryClient();
 
   const caps = createQuery(() => capabilitiesQuery(ws));
   const me = createQuery(() => meQuery());
   const opens = (entry: string) => caps.data?.menu.includes(entry) ?? false;
+  const mayCreate = (kind: string) => caps.data?.create.includes(kind) ?? false;
 
   const home = createQuery(() => homeQuery(ws));
   const alerts = createInfiniteQuery(() => ({
@@ -58,80 +84,206 @@
       opens("queries") && me.data?.id !== undefined,
     ),
   );
-  const running = createQuery(() => homeRunsQuery(ws, "running", opens("jobs")));
+  const running = createQuery(() => homeRunsQuery(ws, opens("jobs")));
+  const failed = createQuery(() => failedRunsQuery(ws, opens("jobs")));
+  const requests = createInfiniteQuery(() => ({ ...requestsQuery(ws), enabled: ACCESS_REQUESTS_SERVED }));
+  // As the alerts: one this person decides may be on a later page.
+  $effect(() => {
+    if (requests.hasNextPage && !requests.isFetching && !requests.isError) void requests.fetchNextPage();
+  });
+  const fires = createQuery(() => ({ ...jobFiresQuery(ws), enabled: opens("jobs") }));
+  const holds = createQuery(() => ({ ...holdsQuery(ws), enabled: opens("catalog") }));
 
   // The names only: a list that cannot be read leaves the rows without them.
-  const failedItems = $derived(home.data?.failed_runs ?? []);
-  const failedRuns = createQuery(() => homeRunsQuery(ws, "failed", opens("jobs") && failedItems.length > 0));
   const hasQuery = $derived(home.data?.recent.some((r) => r.kind === "query") ?? false);
-  const queries = createQuery(() => ownQueriesQuery(ws, me.data?.id, hasQuery));
+  const queries = createQuery(() => ownQueriesQuery(ws, me.data?.id, hasQuery || opens("queries")));
 
-  const attention = $derived(
-    attentionRows(alerts.data?.pages.flatMap((p) => p.items) ?? [], failedItems, failedRuns.data ?? [], locale()),
+  // Two charts of the dashboard changed last. They run on its compute, so only while that runs: opening Home starts none.
+  const boards = createQuery(() => homeBoardsQuery(ws, opens("dashboards")));
+  const board = $derived(boards.data?.find((b) => b.charts.length > 0));
+  const texts = createQuery(() => savedTextsQuery(ws, board?.charts ?? [], client));
+  const compute = $derived(board?.board.compute ?? home.data?.compute?.name);
+  const elsewhere = $derived(compute !== undefined && compute !== home.data?.compute?.name);
+  const computes = createQuery(() => ({ ...usableComputesQuery(ws), enabled: elsewhere && home.data !== undefined }));
+  /** What a panel's run says when the compute did not run any more. */
+  const ASLEEP = ["KRISHIV_STATEMENT_NOT_RUN", COMPUTE_STOPPED];
+  /** The compute was about to stop when the charts were to run: they stay away for this visit. */
+  let stopping = $state(false);
+  const awake = $derived(
+    !stopping &&
+      (elsewhere ? computes.data?.items.find((c) => c.name === compute)?.state : home.data?.compute?.state) ===
+        "running",
   );
-  const now = $derived(runningRows(live.data ?? [], running.data ?? []).slice(0, ROWS_SHOWN));
-  // What still runs is in the panel beside it.
+  /**
+   * What is known here may be minutes old, and a run starts a compute that sleeps: both are read again right before
+   * it, and one that is to stop within a minute is left to stop. The run itself asks for a compute that runs, so one that
+   * stops in between is not started either. The run names the version, so that a dashboard which changed in between,
+   * and may have another compute, starts nothing. A read that differs lands in the cache, which takes the charts away or
+   * runs those of the newer version.
+   */
+  async function stillRuns(of: NonNullable<typeof board>): Promise<void> {
+    const [stored, mine, { items }] = await Promise.all([
+      client.fetchQuery({ ...dashboardQuery(ws, of.id), staleTime: 0 }),
+      client.fetchQuery({ ...homeQuery(ws), staleTime: 0 }),
+      client.fetchQuery({ ...usableComputesQuery(ws), staleTime: 0 }),
+    ]);
+    if (stored.version !== of.version) {
+      void client.invalidateQueries({ queryKey: [...dashboardsKey(ws), "home"] });
+      throw new Error("the dashboard has a newer version");
+    }
+    const on = of.board.compute ?? mine.compute?.name;
+    const listed = items.find((c) => c.name === on);
+    const state = on === mine.compute?.name ? mine.compute?.state : listed?.state;
+    stopping = Boolean(listed?.idle_stop_at) && Date.parse(listed?.idle_stop_at ?? "") - Date.now() < 60_000;
+    if (state !== "running" || stopping) throw new Error("the compute does not run, or not for long");
+  }
+  const charts = createQuery(() => {
+    const of = board;
+    const run = runQuery(ws, of?.id ?? "", {
+      version: of?.version,
+      refresh: "off",
+      enabled: of !== undefined && awake,
+      request: of
+        ? {
+            ...runBody(readChoices(new URLSearchParams(), of.board)),
+            panels: of.charts.map((p) => p.id),
+            version: of.version,
+            only_running: true,
+          }
+        : {},
+    });
+    return {
+      ...run,
+      queryFn: async () => {
+        if (of) await stillRuns(of);
+        try {
+          const ran = await run.queryFn();
+          if (ran.panels.some((p) => ASLEEP.includes(p.error_class ?? ""))) {
+            void client.invalidateQueries({ queryKey: homeQuery(ws).queryKey });
+            void client.invalidateQueries({ queryKey: usableComputesQuery(ws).queryKey });
+            stopping = true;
+            throw new Error("the compute stopped before the charts ran");
+          }
+          return ran;
+        } catch (error) {
+          if (error instanceof ApiError && error.status === 412)
+            void client.invalidateQueries({ queryKey: [...dashboardsKey(ws), "home"] });
+          throw error;
+        }
+      },
+      staleTime: 10 * 60_000,
+    };
+  });
+  const chartRuns = $derived(new Map(charts.data?.panels.map((p) => [p.panel, p])));
+
+  const asked = $derived(requests.data?.pages.flatMap((p) => p.items) ?? []);
+  const toDecide = $derived(me.data ? requestRows(waiting(asked, me.data.id)) : []);
+  const own = $derived(asked.filter((r) => r.state === "open" && r.requester.id === me.data?.id));
+  const attention = $derived([
+    ...attentionRows(
+      alerts.data?.pages.flatMap((p) => p.items) ?? [],
+      (failed.data ?? []).slice(0, ROWS_SHOWN),
+      locale(),
+    ),
+    ...toDecide.slice(0, ROWS_SHOWN),
+  ]);
+  const chartIds = $derived(new Set(charts.data?.panels.flatMap((p) => (p.statement_id ? [p.statement_id] : []))));
+  const now = $derived(runningRows(live.data ?? [], running.data ?? [], chartIds).slice(0, ROWS_SHOWN));
+  // The rows wait for the dashboards, whose own statements are no work of the person's.
   const recent = $derived(
-    (home.data?.recent ?? [])
-      .filter((r) => !live.data?.some((q) => q.statement_id === r.id) && !running.data?.some((run) => run.id === r.id))
-      .slice(0, ROWS_SHOWN)
-      .map((r) => recentRow(r, queries.data ?? [])),
+    boards.isLoading || texts.isLoading
+      ? []
+      : continueRows(
+          // What still runs has a part of its own.
+          (home.data?.recent ?? []).filter(
+            (r) => !live.data?.some((q) => recentId(q) === r.id) && !running.data?.some((run) => run.id === r.id),
+          ),
+          queries.data ?? [],
+          {
+            ids: chartIds,
+            shapes: chartShapes(board?.charts ?? [], texts.data),
+          },
+        ),
   );
-  // One message for the page: a part that could not be read must not look as if it had nothing.
-  const unread = $derived([home, me, alerts, live, running].filter((q) => q.isError));
-
   let clock = $state(Date.now());
   $effect(() => {
     const timer = setInterval(() => (clock = Date.now()), 10_000);
     return () => clearInterval(timer);
   });
+  const next = $derived(nextFires(fires.data?.fires ?? [], clock));
 
-  // As the page opened: a sample loaded on this visit keeps its row, with the query to try.
-  const loaded = createQuery(() => sampleLoadedQuery(ws));
-  let sample = $state<{ ws: string; done: boolean }>();
-  $effect(() => {
-    if (sample?.ws !== ws && !loaded.isPending) sample = { ws, done: loaded.data === true };
-  });
-  const sampleDone = $derived(sample?.ws === ws && sample.done);
-  const mayConnect = $derived(caps.data?.create.includes("connection") ?? false);
-  const dataDone = $derived(stepDone(home.data, "data_connected"));
-  const agentDone = $derived(stepDone(home.data, "mcp_connected"));
-  const settled = $derived(!home.isPending && !caps.isPending && sample?.ws === ws);
+  // One message for the page: a part that could not be read must not look as if it had nothing. The charts and
+  // the next runs are extras: their own pages say what is wrong with them.
+  // Past queries are work to continue; who does not see that list only misses their names.
+  const unread = $derived(
+    [home, me, alerts, live, running, failed, holds, requests, ...(opens("queries") ? [queries] : [])].filter(
+      (q) => q.isError,
+    ),
+  );
   // Nothing is said to be missing before every list that is read has answered; one that is not read stays idle.
   const reading = $derived(
-    [me, alerts, live, running].some((q) => q.isPending && q.fetchStatus !== "idle") ||
-      (alerts.hasNextPage && !alerts.isError),
+    [home, caps, me, alerts, live, running, failed, holds, requests, fires, boards, texts, queries].some(
+      (q) => q.isLoading,
+    ) || [alerts, requests].some((q) => q.hasNextPage && !q.isError),
   );
-  const starting = $derived(settled && !(sampleDone && agentDone && (dataDone || !mayConnect)));
+
+  const mayBring = $derived(mayCreate("connection") || !sampleRefused(caps.data));
+  const invited = $derived(holds.data === "none" && !mayBring);
+  const firstDay = $derived(holds.data !== undefined && holds.data !== "some" && !invited);
+  const manages = $derived(opens("access") || opens("settings"));
+  const adds = $derived(
+    TABLE_LOADS_SERVED && mayCreate("table")
+      ? { path: "/catalog/__new-table", body: m.homeNoDataBody() }
+      : mayCreate("connection")
+        ? { path: "/catalog/__connect", body: m.homeConnectBody() }
+        : undefined,
+  );
+  const page = (path: string) => consolePath(`/w/${encodeURIComponent(ws)}${path}`);
+
+  type Part = { key: string; panel?: Panel };
+  const parts = $derived.by((): Part[] => {
+    const [first, second] = awake ? (board?.charts ?? []) : [];
+    // A chart of another dashboard or query is another part: a tile keeps its last rows until the next are read.
+    const chart = (panel: Panel | undefined): Part[] =>
+      panel ? [{ key: JSON.stringify([board?.id, panel.id, panel.source]), panel }] : [];
+    return [
+      ...(recent.length ? [{ key: "continue" }] : []),
+      ...chart(first),
+      ...(next.length ? [{ key: "next" }] : []),
+      ...chart(second),
+      ...(now.length ? [{ key: "running" }] : []),
+    ];
+  });
+  const starting = $derived(firstDay || invited);
+  // The start is a row of its own, between what needs the person and the rest.
+  const widths = $derived(partWidths(attention.length > 0 && !starting, parts.length));
+  const FULL = { of12: 12, of18: 18 };
+  const needsWidth = $derived(starting ? FULL : (widths[0] ?? FULL));
+  const partWidth = (i: number) => widths[attention.length > 0 && !starting ? i + 1 : i] ?? FULL;
+
+  /** Written through the CSSOM: `style-src 'self'` refuses a `style` attribute. */
+  const wide =
+    (w: { of12: number; of18: number }): Attachment<HTMLElement> =>
+    (element) => {
+      element.style.setProperty("--of12", String(w.of12));
+      element.style.setProperty("--of18", String(w.of18));
+    };
 
   function address(t: Target): string {
     if (t.kind === "alert") return resolve("/(app)/w/[ws]/alerts/[alert]", { ws, alert: t.alert });
     if (t.kind === "run") return resolve("/(app)/w/[ws]/jobs/[job]/runs/[run]", { ws, job: t.job, run: t.run });
-    return resolve("/(app)/w/[ws]/queries/[id]", { ws, id: t.query });
+    if (t.kind === "requests") return page("/access?tab=requests");
+    return `${resolve("/(app)/w/[ws]/queries/[id]", { ws, id: t.query })}?${new URLSearchParams(t.at).toString()}`;
   }
   const opensTarget = (t: Target | undefined): t is Target =>
     t !== undefined && (t.kind !== "query" || opens("queries"));
+  const hrefOf = (t: Target | undefined) => (opensTarget(t) ? address(t) : undefined);
+  const ago = (at: string) => agoText(at, clock, locale());
+  const began = (at: string) => agoStart(at, clock, locale());
 </script>
 
-{#snippet name(title: string, target: Target | undefined)}
-  {#if opensTarget(target)}
-    <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- address() resolves it -->
-    <a class="name" href={address(target)}>{title}</a>
-  {:else}<span class="name">{title}</span>{/if}
-{/snippet}
-
-{#snippet ago(at: string)}
-  <time datetime={at} title={whenText(at, locale(), timeZone())}>{agoText(at, clock, locale())}</time>
-{/snippet}
-
-{#snippet stepHead(title: string, done: boolean)}
-  <h3>
-    {title}
-    {#if done}<span class="k-badge k-badge--ok k-badge--nodot"><Icon name="check" small /> {m.homeDone()}</span>{/if}
-  </h3>
-{/snippet}
-
-<div class="home">
+<!-- eslint-disable svelte/no-navigation-without-resolve -- address() and consolePath() resolve them -->
+<div class="db-wide home">
   {#if home.isPending}
     <Loading lines={4} />
   {/if}
@@ -145,207 +297,219 @@
     />
   {/if}
 
-  {#if attention.length > 0}
-    <section class="k-panel k-panel--flush" aria-labelledby="home-attention">
-      <div class="k-panel-head"><h2 id="home-attention">{m.homeAttention()}</h2></div>
-      <div class="k-panel-body">
-        <table class="k-grid k-grid--cards" aria-labelledby="home-attention">
-          <thead>
-            <tr>
-              <th scope="col">{m.homeWhat()}</th>
-              <th scope="col">{m.homeState()}</th>
-              <th scope="col">{m.homeWhy()}</th>
-              <th scope="col">{m.homeWhen()}</th>
-              <th scope="col"><span class="sr-only">{m.homeAction()}</span></th>
-            </tr>
-          </thead>
-          <tbody>
-            {#each attention as row (row.id)}
-              <tr>
-                <td class="lead">{@render name(row.what, row.target)}</td>
-                <td data-label={m.homeState()}><span class={badgeClass(row.tone)}>{row.word}</span></td>
-                <td data-label={m.homeWhy()} class="wrap">{row.why}</td>
-                <td data-label={m.homeWhen()}>{@render ago(row.at)}</td>
-                <td class="act">
-                  {#if opensTarget(row.target)}
-                    {@const action = row.target.kind === "alert" ? m.homeOpenAlert() : m.homeOpen()}
-                    <!-- eslint-disable svelte/no-navigation-without-resolve -- address() resolves it -->
-                    <a
-                      class="k-btn k-btn--sm"
-                      href={address(row.target)}
-                      aria-label={m.homeOpenNamed({ action, name: row.what })}
-                    >
-                      {action}
-                    </a>
-                    <!-- eslint-enable svelte/no-navigation-without-resolve -->
-                  {/if}
-                </td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-      </div>
-    </section>
-  {/if}
-
-  {#if recent.length > 0 || now.length > 0}
-    <div class="pair">
-      {#if recent.length > 0}
-        <section class="k-panel k-panel--flush" aria-labelledby="home-continue">
-          <div class="k-panel-head"><h2 id="home-continue">{m.homeContinue()}</h2></div>
-          <div class="k-panel-body">
-            <table class="k-grid k-grid--cards" aria-labelledby="home-continue">
-              <thead>
-                <tr>
-                  <th scope="col">{m.homeName()}</th>
-                  <th scope="col">{m.homeKind()}</th>
-                  <th scope="col">{m.homeLastUsed()}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {#each recent as row (row.id)}
-                  <tr>
-                    <td class="lead">{@render name(row.title, row.target)}</td>
-                    <td data-label={m.homeKind()}>{row.kind}</td>
-                    <td data-label={m.homeLastUsed()}>{@render ago(row.at)}</td>
-                  </tr>
-                {/each}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      {/if}
-      {#if now.length > 0}
-        <section class="k-panel k-panel--flush" aria-labelledby="home-running">
-          <div class="k-panel-head"><h2 id="home-running">{m.homeRunning()}</h2></div>
-          <div class="k-panel-body">
-            <table class="k-grid k-grid--cards" aria-labelledby="home-running">
-              <thead>
-                <tr>
-                  <th scope="col">{m.homeName()}</th>
-                  <th scope="col">{m.homeState()}</th>
-                  <th scope="col">{m.homeOn()}</th>
-                  <th scope="col">{m.homeFor()}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {#each now as row (row.id)}
-                  <tr>
-                    <td class="lead">{@render name(row.title, row.target)}</td>
-                    <td data-label={m.homeState()}><span class={badgeClass(row.tone)}>{row.word}</span></td>
-                    <td data-label={m.homeOn()}>{row.on}</td>
-                    <td data-label={m.homeFor()}>
-                      {row.since ? durationText(Math.max(0, clock - Date.parse(row.since)), locale()) : ""}
-                    </td>
-                  </tr>
-                {/each}
-              </tbody>
-            </table>
-            {#if opens("queries")}
-              <div class="k-grid-foot">
-                <a href={resolve("/(app)/w/[ws]/queries", { ws })}>{m.homeAllQueries()}</a>
-              </div>
-            {/if}
-          </div>
-        </section>
-      {/if}
-    </div>
-  {/if}
-
-  {#if starting}
-    <section class="k-panel" aria-labelledby="home-start">
-      <div class="k-panel-head"><h2 id="home-start">{m.homeStart()}</h2></div>
-      <div class="k-panel-body steps">
-        <div class="step">
-          {@render stepHead(m.homeSample(), sampleDone)}
-          {#if !sampleDone}
-            <SampleData {ws} editor={consolePath(`/w/${encodeURIComponent(ws)}/sql`)} quiet />
-          {/if}
-        </div>
-        {#if mayConnect}
-          <div class="step">
-            {@render stepHead(m.homeData(), dataDone)}
-            {#if !dataDone}
-              <p><a href={resolve("/(app)/w/[ws]/catalog/__connect", { ws })}>{m.homeDataLink()}</a></p>
-            {/if}
-          </div>
+  <div class="db-flow grid">
+    {#if attention.length > 0}
+      <section class="part" aria-labelledby="home-attention" {@attach wide(needsWidth)}>
+        <h2 id="home-attention">{m.homeAttention()}</h2>
+        <ul class="k-list needs" aria-labelledby="home-attention">
+          {#each attention as row (row.id)}
+            <ListRow
+              name={row.what}
+              line={row.why ? m.homeSince({ time: began(row.at), why: row.why }) : began(row.at)}
+            >
+              {#snippet end()}
+                {#if opensTarget(row.target)}
+                  {@const action = row.target.kind === "requests" ? m.homeDecide() : m.homeOpen()}
+                  <a
+                    class="k-btn k-btn--ghost"
+                    href={address(row.target)}
+                    aria-label={m.homeOpenNamed({ action, name: row.what })}
+                  >
+                    {action}
+                  </a>
+                {/if}
+              {/snippet}
+            </ListRow>
+          {/each}
+        </ul>
+        {#if failed.data && failed.data.length > ROWS_SHOWN}
+          <p class="more"><a href={page("/jobs?failing=1")}>{m.homeAllFailed()}</a></p>
         {/if}
-        <div class="step">
-          {@render stepHead(m.homeAgent(), agentDone)}
-          {#if !agentDone}
-            <p>{m.homeAgentBody()}</p>
-            <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-            <pre class="k-code" tabindex="0" role="region" aria-label={m.homeAgent()}>{new URL(
-                consolePath(`/w/${encodeURIComponent(ws)}/mcp`),
-                location.origin,
-              ).href}</pre>
-          {/if}
-        </div>
+        {#if toDecide.length > ROWS_SHOWN}
+          <p class="more"><a href={page("/access?tab=requests")}>{m.homeAllRequests()}</a></p>
+        {/if}
+      </section>
+    {/if}
+
+    {#if firstDay}
+      <div class="part" {@attach wide(FULL)}>
+        <Empty title={manages ? m.homeNoData() : m.homeNoDataMine()} {...adds ? { body: adds.body } : {}} heading={2}>
+          {#snippet actions()}
+            {#if adds}<a class="k-btn k-btn--primary" href={page(adds.path)}>{m.homeAddData()}</a>{/if}
+            <Lazy load={() => import("#lib/SampleData.svelte")}>
+              {#snippet children(SampleData)}
+                <SampleData {ws} editor={page("/sql")} quiet={adds !== undefined} brief />
+              {/snippet}
+            </Lazy>
+          {/snippet}
+        </Empty>
+        {#if opens("sql") || opens("jobs") || manages}
+          <section class="after" aria-labelledby="home-after">
+            <h2 id="home-after">{m.homeAfter()}</h2>
+            <ul class="k-list" aria-labelledby="home-after">
+              {#if opens("sql")}
+                <ListRow icon="code" name={m.homeAfterQuery()} href={page("/sql")} line={m.homeAfterQueryLine()} />
+              {/if}
+              {#if opens("jobs")}
+                <ListRow icon="jobs" name={m.homeAfterJob()} href={page("/jobs")} line={m.homeAfterJobLine()} />
+              {/if}
+              {#if opens("access")}
+                <ListRow icon="user" name={m.homeAfterShare()} href={page("/access")} line={m.homeAfterShareLine()} />
+              {/if}
+            </ul>
+          </section>
+        {/if}
       </div>
-    </section>
-  {:else if settled && !reading && !unread.length && !attention.length && !recent.length && !now.length}
+    {:else if invited}
+      <div class="part" {@attach wide(FULL)}>
+        <Empty title={m.homeInvited()} body={m.homeInvitedBody()} heading={2} />
+        {#if own.length > 0}
+          <section class="after" aria-labelledby="home-asked">
+            <h2 id="home-asked">{m.homeAsked()}</h2>
+            <ul class="k-list" aria-labelledby="home-asked">
+              {#each own.slice(0, ROWS_SHOWN) as r (r.id)}
+                <ListRow
+                  name={(askedLevel(r.object, r.verbs) === "view" ? m.homeAskedRow : m.homeAskedOther)({
+                    name: r.name,
+                  })}
+                  line={m.homeAskedLine({ time: began(r.created_at) })}
+                />
+              {/each}
+            </ul>
+          </section>
+        {/if}
+      </div>
+    {/if}
+
+    {#each parts as part, i (part.key)}
+      {#if part.panel && board}
+        {@const panel = part.panel}
+        <div class="part" {@attach wide(partWidth(i))}>
+          <Lazy load={() => import("#lib/dashboards/Tile.svelte")}>
+            {#snippet children(Tile)}
+              <Tile
+                {ws}
+                {panel}
+                run={chartRuns.get(panel.id)}
+                renewing={charts.isFetching && charts.data !== undefined}
+                now={clock}
+                retry={() => void charts.refetch()}
+                hint={charts.isError ? m.homeChartFailed() : undefined}
+                href={resolve("/(app)/w/[ws]/dashboards/[dashboard]", { ws, dashboard: board.id })}
+                flow
+              />
+            {/snippet}
+          </Lazy>
+        </div>
+      {:else if part.key === "continue"}
+        <section class="part" aria-labelledby="home-continue" {@attach wide(partWidth(i))}>
+          <h2 id="home-continue">{m.homeContinue()}</h2>
+          <ul class="k-list" aria-labelledby="home-continue">
+            {#each recent as row (row.id)}
+              <ListRow
+                icon={row.icon}
+                name={row.title}
+                href={hrefOf(row.target)}
+                line={row.title === row.kind ? began(row.at) : m.homeKindAgo({ kind: row.kind, time: ago(row.at) })}
+              />
+            {/each}
+          </ul>
+        </section>
+      {:else if part.key === "next"}
+        <section class="part" aria-labelledby="home-next" {@attach wide(partWidth(i))}>
+          <h2 id="home-next">{m.homeNext()}</h2>
+          <ul class="k-list" aria-labelledby="home-next">
+            {#each next as f (f.job_id)}
+              <ListRow
+                name={f.job_name}
+                href={resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: f.job_id })}
+                end={soonText(f.fire_time, clock, locale(), timeZone())}
+              />
+            {/each}
+          </ul>
+        </section>
+      {:else if part.key === "running"}
+        <section class="part" aria-labelledby="home-running" {@attach wide(partWidth(i))}>
+          <h2 id="home-running">{m.homeRunning()}</h2>
+          <ul class="k-list" aria-labelledby="home-running">
+            {#each now as row (row.id)}
+              <ListRow
+                icon={row.icon}
+                name={row.title}
+                href={hrefOf(row.target)}
+                line={row.on ? m.homeStateOn({ state: row.word, compute: row.on }) : row.word}
+                end={row.since ? forText(clock - Date.parse(row.since), locale()) : undefined}
+              />
+            {/each}
+          </ul>
+          {#if opens("queries")}
+            <p class="more"><a href={resolve("/(app)/w/[ws]/queries", { ws })}>{m.homeAllQueries()}</a></p>
+          {/if}
+        </section>
+      {/if}
+    {/each}
+  </div>
+
+  {#if !reading && !unread.length && !starting && !attention.length && !parts.length}
     <p class="help">{m.homeNothing()}</p>
   {/if}
 </div>
 
 <style>
-  .home {
+  .grid:empty {
+    display: none;
+  }
+  .part {
+    grid-column: span var(--of12);
+    min-width: 0;
+    /* A row's line stands beside its name where its own part is wide. */
+    container-type: inline-size;
+  }
+  h2 {
     display: flex;
-    flex-direction: column;
-    gap: var(--space-4);
+    align-items: center;
+    min-height: 36px;
+    margin: 0;
+    font: var(--t-section);
   }
-  /* One panel alone takes the whole width; two share it, and stand below each other where a table would not fit. */
-  .pair {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
-    gap: var(--space-4);
-    align-items: start;
+  /* The start stands as close under the title as any first part. */
+  .part > :global(.k-empty) {
+    padding-top: 0;
   }
-  /* Long names and reasons wrap: nothing is cut off. */
-  td.lead,
-  .wrap {
+  .after {
+    margin-top: 32px;
+  }
+  .more {
+    margin: 12px 0 0;
+  }
+  /* Why something needs the person, and what comes after the first table, is read whole. */
+  .needs :global(.line),
+  .after :global(.line) {
     white-space: normal;
     overflow-wrap: anywhere;
   }
-  @media (min-width: 768px) {
-    td.lead,
-    .wrap {
-      padding-block: var(--space-2);
+  /* The words of these buttons end on the list's edge. */
+  .needs :global(.end) {
+    margin-right: -12px;
+  }
+  .grid :global(.db-panel-head h2 a) {
+    color: inherit;
+    text-decoration: none;
+  }
+  .grid :global(.db-panel-head h2 a:hover) {
+    text-decoration: underline;
+  }
+  @media (max-width: 1099px) {
+    .part {
+      grid-column: span 12;
     }
-    .pair td.lead {
-      width: 60%;
+  }
+  @container (min-width: 1900px) {
+    .grid {
+      grid-template-columns: repeat(18, minmax(0, 1fr));
     }
-  }
-  /* On a phone's card the label stays whole and the reason wraps beside it. */
-  .wrap::before {
-    flex: none;
-    overflow-wrap: normal;
-  }
-  .act {
-    text-align: end;
-  }
-  h3 {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-  }
-  .name {
-    font-weight: 600;
-  }
-  /* The steps that are left, beside each other where they fit. */
-  .steps {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
-    gap: var(--space-4);
-    align-items: start;
-  }
-  .step {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-    min-width: 0;
-  }
-  .step > :global(*) {
-    margin: 0;
+    .part {
+      grid-column: span var(--of18);
+    }
   }
 </style>

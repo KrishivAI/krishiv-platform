@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 // The dashboard pages' calls: the list a page at a time, one dashboard, a run of its panels as the viewer, and each
 // panel's statement and rows by the statement's id.
-import { api, body } from "#lib/api/client.ts";
+import { api, ApiError, body } from "#lib/api/client.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 import type { Cell } from "#lib/sql/cells.ts";
 import { isTerminal } from "#lib/sql/statement.ts";
@@ -43,6 +43,15 @@ export const dashboardQuery = (ws: string, dashboard: string) => ({
     body(await api.GET("/api/v1/w/{ws}/dashboards/{dashboard}", { params: { path: { ws, dashboard } } })),
 });
 
+/** Runs a dashboard's panels as the viewer, those the request names or all of them. */
+export const runDashboard = async (ws: string, dashboard: string, request: RunDashboard) =>
+  body(
+    await api.POST("/api/v1/w/{ws}/dashboards/{dashboard}:run", {
+      params: { path: { ws, dashboard } },
+      body: request,
+    }),
+  );
+
 /**
  * A run of the panels for the choices made. It starts statements on the viewer's compute, so it runs on open, on a
  * changed choice, on Refresh and at the document's own interval while the page is in sight, never on a refocus.
@@ -53,13 +62,7 @@ export const runQuery = (
   o: { version: number | undefined; refresh: Refresh; enabled: boolean; request: RunDashboard },
 ) => ({
   queryKey: [...dashboardsKey(ws), dashboard, "run", o.version, o.request] as const,
-  queryFn: async () =>
-    body(
-      await api.POST("/api/v1/w/{ws}/dashboards/{dashboard}:run", {
-        params: { path: { ws, dashboard } },
-        body: o.request,
-      }),
-    ),
+  queryFn: () => runDashboard(ws, dashboard, o.request),
   enabled: o.enabled,
   // Stale at once, so that a cached run of the same choices is shown but not kept: open and a changed choice run again.
   staleTime: 0,
@@ -70,6 +73,12 @@ export const runQuery = (
   refetchOnReconnect: false,
   retry: false,
 });
+
+/** The class of a statement that did something else than read tables, where only that is allowed. */
+export const NOT_A_READ = "KRISHIV_STATEMENT_READ_ONLY";
+
+/** Whether a run was refused because the dashboard has a newer version than the one it names. */
+export const savedSince = (error: unknown): boolean => error instanceof ApiError && error.status === 412;
 
 /** A panel's statement, read often at first, as most panels answer from the cache, then every 2 s. */
 export const panelStatementQuery = (ws: string, id: string | undefined) => ({
@@ -83,6 +92,10 @@ export const panelStatementQuery = (ws: string, id: string | undefined) => ({
     isTerminal(q.state.data?.state) ? false : q.state.dataUpdateCount < 8 ? 250 : 2_000,
   retry: false,
 });
+
+/** Whether a statement's rows are no longer kept. */
+export const expired = (error: unknown): boolean =>
+  error instanceof ApiError && (error.status === 404 || error.status === 410);
 
 /** A panel's rows, up to `most`, then no further page. The rows before them stay until these are there. */
 export const panelRowsQuery = (ws: string, id: string | undefined, most: number, enabled: boolean) => ({

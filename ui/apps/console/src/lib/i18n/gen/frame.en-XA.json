@@ -67,10 +67,5 @@
   "viewPeople": "[Péöplé ·]",
   "viewGroups": "[Gröüpš ·]",
   "viewRequests": "[Åççéšš réqüéštš ····]",
-  "viewReach": "[Whö çáñ réáçh whát ······]",
-  "homeMorning": "[Gööd mörñîñg, {name} ······]",
-  "homeAfternoon": "[Gööd áftérñööñ, {name} ·······]",
-  "homeEvening": "[Gööd évéñîñg, {name} ······]",
-  "homeNewQuery": "[Ñéw qüérý ··]",
-  "homeLoadData": "[Löád dátá ··]"
+  "viewReach": "[Whö çáñ réáçh whát ······]"
 }

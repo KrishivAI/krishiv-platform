@@ -7,6 +7,7 @@ import type { components } from "#lib/api/schema.gen.ts";
 export type DashboardSummary = components["schemas"]["ObjectSummary"];
 export type DashboardObject = components["schemas"]["DashboardObject"];
 export type PanelRun = components["schemas"]["PanelRun"];
+export type DashboardRun = components["schemas"]["DashboardRun"];
 
 export const GRID_COLUMNS = 12;
 
@@ -91,6 +92,10 @@ function readVariable(v: unknown): Variable[] {
 export const variablePlaces = (document: unknown): number[] =>
   list(fields(document).variables).flatMap((v, at) => (readVariable(v).length > 0 ? [at] : []));
 
+/** The compute a dashboard runs on: its own, else, as on the server, the one named `default` when the person has it. */
+export const computeOf = (d: Dashboard, usable: readonly string[]): string | undefined =>
+  d.compute ?? usable.find((name) => name === "default");
+
 /** The document, with its panels in reading order (top to bottom, left to right). */
 export function readDashboard(document: unknown): Dashboard {
   const d = fields(document);
@@ -115,12 +120,6 @@ export function readDashboard(document: unknown): Dashboard {
       .filter((p, i, all) => p.id !== "" && all.findIndex((q) => q.id === p.id) === i)
       .sort((a, b) => a.grid.y - b.grid.y || a.grid.x - b.grid.x),
   };
-}
-
-/** The order on a phone, where the panels stack: the numbers first, then the rest as they were. */
-export function phoneOrder(panels: readonly Panel[]): Panel[] {
-  const number = (p: Panel) => p.viz.type === "number";
-  return [...panels.filter(number), ...panels.filter((p) => !number(p))];
 }
 
 /** Whether a panel has rows to read (a text panel has none, and the run leaves it out). */
