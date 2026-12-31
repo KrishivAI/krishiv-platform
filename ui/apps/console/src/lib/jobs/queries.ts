@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 // The Jobs pages' reads: the job list a page at a time.
 import { api, body, ifMatch } from "#lib/api/client.ts";
-import { jobKeys } from "#lib/jobs/keys.ts";
+import { jobKeys, moves } from "#lib/jobs/keys.ts";
 import type { LogOf } from "./log.ts";
 import type { Attempt, Job, JobFilters, JobFire, JobVersion, Run } from "./model.ts";
 
@@ -87,9 +87,13 @@ export const runQuery = (ws: string, run: string) => ({
   retry: false,
 });
 
-/** All of a run's attempts: the newest repair pass comes last, so a cut list would miss what failed now. */
-export const runTasksQuery = (ws: string, run: string) => ({
-  queryKey: jobKeys.runTasks(ws, run),
+/** All of a run's attempts: the newest repair pass comes last, so a cut list would miss what failed now. The run and its
+ *  attempts are read apart, so they are read anew when the run, as `of` says, has ended or is repaired: under a key of
+ *  its own, as a read that began before that may still be on its way. Until then those read before it stay. */
+export const runTasksQuery = (ws: string, run: string, of: Pick<Run, "state" | "repair_pass"> | undefined) => ({
+  queryKey: [...jobKeys.runTasks(ws, run), of && `${of.repair_pass} ${moves(of.state) ? "busy" : "ended"}`],
+  placeholderData: (before: Attempt[] | undefined, query: { queryKey: readonly unknown[] } | undefined) =>
+    query?.queryKey[4] === run ? before : undefined,
   queryFn: async (): Promise<Attempt[]> => {
     const all: Attempt[] = [];
     let token: string | null | undefined;

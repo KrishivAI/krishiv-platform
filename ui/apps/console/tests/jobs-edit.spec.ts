@@ -551,6 +551,19 @@ test("leaving asks only when something was changed, and Stay keeps what was type
   await expect(page).toHaveURL(/\/w\/acme\/catalog/);
 });
 
+test("a time limit of its own keeps its field while it is emptied and typed again", async ({ page }) => {
+  await open(page, "/w/acme/jobs/new");
+  await page.getByRole("button", { name: "Add a step" }).click();
+  await page.getByLabel("Stop it after").selectOption("Other…");
+  const limit = page.getByLabel("Time limit (min)");
+  await limit.fill("7");
+  await limit.fill("");
+  await expect(limit).toBeFocused();
+  await limit.pressSequentially("60");
+  await expect(limit).toHaveValue("60");
+  await expect(page.getByLabel("Stop it after")).toHaveValue("own");
+});
+
 for (const [what, status, error, to] of [
   ["over", 401, { code: "KRISHIV_UNAUTHENTICATED" }, /\/login\?next=/],
   [
@@ -580,6 +593,32 @@ for (const [what, status, error, to] of [
     await dialog.getByRole("button", { name: "Create" }).click();
     await expect(page).toHaveURL(to);
     await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+}
+
+for (const [what, path, type] of [
+  ["job editor", "/w/acme/jobs/new", (page: Page) => page.getByLabel("Name", { exact: true }).fill("nightly_stats")],
+  [
+    "New job window",
+    "/w/acme/jobs?new=query",
+    (page: Page) => page.getByRole("dialog", { name: "New job" }).getByLabel("Query").fill("SELECT 1"),
+  ],
+] as const) {
+  test(`signing out leads out of the ${what} without the browser's question`, async ({ page }) => {
+    let asked = false;
+    page.on("dialog", (dialog) => {
+      asked = true;
+      void dialog.dismiss();
+    });
+    await open(page, path);
+    await type(page);
+    // The window covers the menu: the palette's command, opened by its keys, works in both.
+    await page.keyboard.press("Control+k");
+    const palette = page.getByRole("dialog", { name: "Search and commands" });
+    await palette.getByRole("combobox").fill("sign out");
+    await palette.getByRole("option", { name: "Sign out", exact: true }).click();
+    await expect(page).toHaveURL(/\/login$/);
+    expect(asked).toBe(false);
   });
 }
 

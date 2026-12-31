@@ -27,7 +27,8 @@
   import { KIND_ICON, KIND_LABEL } from "#lib/jobs/kinds.ts";
   import { partOf, partToFix, type Ask, type Part } from "#lib/jobs/part.ts";
   import { repeatText } from "#lib/jobs/schedule-text.ts";
-  import { leavesSession, loadPart } from "#lib/nav.ts";
+  import { loadPart } from "#lib/nav.ts";
+  import { leavesSession } from "#lib/session-over.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";

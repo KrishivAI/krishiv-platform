@@ -8,7 +8,7 @@
   import "#lib/computes/computes.css";
   import "#lib/queries/queries.css";
   import "#lib/jobs/jobs.css";
-  import { tick, untrack } from "svelte";
+  import { tick } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
@@ -58,15 +58,9 @@
   const missing = $derived(run.error instanceof ApiError && run.error.status === 404);
   const r = $derived(missing ? undefined : run.data);
   const tasks = createQuery(() => ({
-    ...runTasksQuery(ws, runId),
+    ...runTasksQuery(ws, runId, r),
     refetchInterval: () => (busy(run.data) ? LIVE_POLL_MS : false),
   }));
-  // The run and its attempts are read apart: once the run is read as ended, the attempts are read once more, since
-  // the last read may be from before that.
-  const ended = $derived(r !== undefined && !busy(r) ? `${r.id} ${r.repair_pass}` : undefined);
-  $effect(() => {
-    if (ended) untrack(() => void tasks.refetch());
-  });
   const attempts = $derived(tasks.data ?? []);
   // While a repair runs, what broke before it is not the news; nor is it until the attempts of that repair are read.
   const failure = $derived(
