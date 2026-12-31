@@ -2388,7 +2388,9 @@ async fn every_loop_on_leaves_free_connections_in_the_cross_organization_pool() 
     let db = TestDb::new().await?;
     let base = authority_base()?;
     let volumes = base.join("volumes");
-    std::fs::create_dir(&volumes)?;
+    // The storage root is refused when other users can reach it.
+    std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
+        .create(&volumes)?;
     let mut config = config(&db)?;
     config.authority_dir = Some(base.join("authority"));
     config.storage_root = Some(StorageRoot::parse(&format!(
