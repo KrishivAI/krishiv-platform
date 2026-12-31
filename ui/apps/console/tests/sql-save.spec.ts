@@ -54,7 +54,7 @@ async function savedQueries(page: Page, held: Record<string, Json>, until?: Prom
             json: { error: { code: "conflict", class: "KRISHIV_OBJECT_NAME_TAKEN", message: "taken" } },
           });
       }
-      const next = saved(key, document.title, document.sql, Number(held[key]?.version ?? 0) + 1);
+      const next = { ...saved(key, document.title, document.sql, Number(held[key]?.version ?? 0) + 1), document };
       held[key] = next;
       return route.fulfill({ status: req.method() === "POST" ? 201 : 200, json: next });
     },
@@ -414,6 +414,100 @@ for (const width of [390, 1440])
     await dialog.getByRole("button", { name: "Save", exact: true }).click();
     await expect(heading(page)).toHaveText("Mine");
     expect((writes[0]?.body.document as Json).parameters).toEqual((withValues().document as Json).parameters);
+  });
+
+test("a copy to edit takes its own defaults, not the values given for the copy before it", async ({ page }) => {
+  await stubApi(page);
+  const calls = await statements(page, {});
+  const other = withValues();
+  const document = other.document as Json;
+  const [region, least] = document.parameters as Json[];
+  await savedQueries(page, {
+    [NAME]: { ...withValues(), privileges: ["READ"] },
+    other: {
+      ...other,
+      id: "sqry_other",
+      name: "other",
+      document: { ...document, title: "Other", parameters: [{ ...region, default: "APAC" }, least] },
+      privileges: ["READ"],
+    },
+  });
+  const copy = state(page).getByRole("button", { name: "Copy to edit" });
+  const field = (name: string) => page.getByRole("textbox", { name, exact: true });
+  await page.goto(`/w/acme/sql/query:${NAME}`);
+  await copy.click();
+  await expect(heading(page)).toHaveText("New query");
+  await field("region").fill("US");
+  await field("least").fill("5");
+  await followLink(page, "/w/acme/sql/query:other");
+  await copy.click();
+  await expect(heading(page)).toHaveText("New query");
+  await expect(field("region")).toHaveValue("APAC");
+  await expect(field("least")).toHaveValue("");
+  await field("least").fill("7");
+  await actions(page).getByRole("button", { name: "Run", exact: true }).click();
+  await expect
+    .poll(() => calls[0]?.body?.parameters)
+    .toMatchObject({ region: { value: "APAC" }, least: { value: "7" } });
+});
+
+test("a copy made after a conflict keeps the values given to it, and the query the ones it had", async ({ page }) => {
+  await stubApi(page);
+  await statements(page, {});
+  await savedQueries(page, { [NAME]: withValues() });
+  await page.route(
+    (url) => url.pathname.startsWith(`${WS}/saved-queries/`),
+    (route) =>
+      route.request().method() === "PATCH"
+        ? route.fulfill({ status: 412, json: { error: { code: "conflict", message: "changed" } } })
+        : route.fallback(),
+  );
+  await page.goto(`/w/acme/sql/query:${NAME}`);
+  const least = page.getByRole("textbox", { name: "least" });
+  await least.fill("5");
+  await typeSql(page, `${WITH_VALUES} LIMIT 9`);
+  await page.getByRole("button", { name: "Save mine as a copy" }).click();
+  await expect(heading(page)).toHaveText(`${TITLE} (copy)`);
+  await expect(least).toHaveValue("5");
+  await least.fill("6");
+  const copied = new URL(page.url()).pathname;
+  await followLink(page, `/w/acme/sql/query:${NAME}`);
+  await expect(heading(page)).toHaveText(TITLE);
+  await expect(least).toHaveValue("5");
+  await followLink(page, copied);
+  await expect(heading(page)).toHaveText(`${TITLE} (copy)`);
+  await expect(least).toHaveValue("6");
+});
+
+for (const width of [390, 1440])
+  test(`a query that may only be read links to its job until that is gone, at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    const answers = { ...SCHEDULING };
+    await stubApi(page, answers);
+    await statements(page, {});
+    await savedQueries(page, { [NAME]: { ...saved(NAME, TITLE, SQL), privileges: ["READ"] } });
+    await page.goto(`/w/acme/sql/query:${NAME}`);
+    const open = page.getByRole("button", { name: "Schedule", exact: true });
+    await open.click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("combobox", { name: "Table" }).fill(TABLE);
+    await dialog.getByRole("button", { name: "Schedule" }).click();
+    const link = state(page).getByRole("link", { name: "Monday to Friday, 06:30" });
+    await expect(link).toHaveAttribute("href", "/w/acme/jobs/job_1");
+    await expect(state(page).getByRole("button", { name: "Copy to edit" })).toBeVisible();
+    for (const text of [heading(page), link])
+      expect(await text.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+
+    // Deleted meanwhile: the query can be scheduled again.
+    answers[`GET ${WS}/jobs/job_1`] = {
+      status: 404,
+      json: { error: { code: "KRISHIV_NOT_FOUND", message: "gone" } },
+    };
+    await page.reload();
+    await expect(heading(page)).toHaveText(TITLE);
+    await expect(link).toHaveCount(0);
+    await expect(open).toBeVisible();
   });
 
 test("a copy made after a conflict does not take the job of the query along", async ({ page }) => {

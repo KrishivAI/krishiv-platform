@@ -23,3 +23,6 @@
   History no longer replaces the result of a newer run; a query's copy no longer shows the job of the first one.
 - Fixed: a script (`BEGIN … END`) after another statement is scheduled whole. "Edit comment" chosen twice keeps the text.
   Rows of a table's Data tab that are no longer kept are read again by a new run.
+- Fixed: a time without seconds or with a space for the `T` is taken as a parameter's value, "Copy to edit" starts with
+  that query's own defaults, and a copy made after a conflict keeps the values given to it. A query that you may only
+  read links to its job.

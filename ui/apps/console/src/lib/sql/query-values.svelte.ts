@@ -15,7 +15,8 @@ const TYPES: Record<string, { sql: string; is: (text: string) => boolean; ask: (
   date: { sql: "DATE", is: (t) => /^\d{4}-\d\d-\d\d$/.test(t), ask: m.neededDate },
   timestamp: {
     sql: "TIMESTAMP",
-    is: (t) => /^\d{4}-\d\d-\d\d[Tt]\d\d:\d\d:\d\d(\.\d+)?([Zz]|[+-]\d\d:\d\d)$/.test(t),
+    // What the server takes as a saved default: a space for the `T`, and no seconds, too.
+    is: (t) => /^\d{4}-\d\d-\d\d[Tt ]\d\d:\d\d(:\d\d(\.\d{1,9})?)?([Zz]|[+-]\d\d:\d\d)$/.test(t),
     ask: m.neededTime,
   },
 };
@@ -29,20 +30,26 @@ export type Bound = Record<string, { value: string | number | boolean | null; ty
 
 export class QueryValues {
   readonly parameters: readonly QueryParameter[];
-  typed = $state<Record<string, string>>({});
+  /** By `:name`: `constructor` is a name too, and every object has one. */
+  typed = $state<Record<`:${string}`, string>>({});
   /** A run was asked for while a value was missing: the fields say which. */
   asked = $state(false);
 
-  constructor(parameters: readonly QueryParameter[], typed: Record<string, string> = {}) {
+  constructor(parameters: readonly QueryParameter[], typed: QueryValues["typed"] = {}) {
     this.parameters = parameters;
     this.typed = { ...typed };
   }
 
   /** The value as text; undefined when there is none. */
   text(p: QueryParameter): string | undefined {
-    const typed = this.typed[p.name];
-    const t = typed ?? p.default ?? undefined;
+    const t = this.typed[`:${p.name}`] ?? p.default ?? undefined;
     return t !== undefined && p.type !== "string" ? t.trim() : t;
+  }
+
+  /** The value as it is sent: a time to the microsecond, all that a statement takes, with the letters a cast reads. */
+  #sent(p: QueryParameter): string {
+    const t = this.text(p) ?? "";
+    return p.type === "timestamp" ? t.toUpperCase().replace(/(\.\d{6})\d+/, "$1") : t;
   }
 
   /** What is wrong with a value, or undefined. */
@@ -68,7 +75,7 @@ export class QueryValues {
   bound(sql: string): Bound {
     return Object.fromEntries(
       this.used(sql).map((p) => {
-        const t = this.text(p) ?? "";
+        const t = this.#sent(p);
         const value = p.type === "boolean" ? t === "true" : p.type === "double" ? Number(t) : t;
         return [p.name, { value, type: typeOf(p).sql }];
       }),
@@ -88,7 +95,7 @@ export class QueryValues {
       const end = at + p.name.length + 1;
       text = `${text.slice(0, at)}CAST(:${p.name} AS ${typeOf(p).sql})${text.slice(end)}`;
     }
-    return { sql: text, parameters: used.map((p) => ({ name: p.name, value: this.text(p) ?? "" })) };
+    return { sql: text, parameters: used.map((p) => ({ name: p.name, value: this.#sent(p) })) };
   }
 
   /** The parameters `sql` reads, as a saved query's document declares them. */
@@ -96,9 +103,12 @@ export class QueryValues {
     return this.used(sql).map(({ name, type, default: d }) => ({ name, type, ...(d === null ? {} : { default: d }) }));
   }
 
-  /** These with their values, and those of `others` that have another name: for a text that goes under another one. */
+  /** These with their values, and those of `others` for a text that goes under another one. Of two with one name this
+   * one's value counts, its default included; without one, the other's. */
   with(others?: QueryValues): QueryValues {
     const rest = others?.parameters.filter((p) => !this.parameters.some((own) => own.name === p.name)) ?? [];
-    return new QueryValues([...rest, ...this.parameters], { ...others?.typed, ...this.typed });
+    const typed = { ...others?.typed };
+    for (const own of this.parameters) if (this.text(own) !== undefined) delete typed[`:${own.name}`];
+    return new QueryValues([...rest, ...this.parameters], { ...typed, ...this.typed });
   }
 }

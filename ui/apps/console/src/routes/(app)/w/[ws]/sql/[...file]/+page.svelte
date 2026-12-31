@@ -90,7 +90,7 @@
   import CatalogTree from "#lib/catalog/CatalogTree.svelte";
   import type { QueryRecord } from "#lib/queries/model.ts";
   import { nameOfTitle, savedQueryIo, savedQueryName, savedQueryPath, titleOf } from "#lib/sql/saved-query.ts";
-  import { moveJob, parseJobs, storeJobs, withJob, withoutJob, type Jobs } from "#lib/sql/scheduled.ts";
+  import { moveJob, parseJobs, storeJobs, withJob, withoutJob, type Jobs, type Made } from "#lib/sql/scheduled.ts";
   import ResultViews from "#lib/sql/ResultViews.svelte";
   import SqlEditor from "#lib/sql/SqlEditor.svelte";
   import SqlError from "#lib/sql/SqlError.svelte";
@@ -380,7 +380,9 @@
           titles[path] = `${nameOf(at)} (copy)`;
         }
         const known = at === DRAFT ? draftValues[w] : givenValues[`${w}\n${at}`];
-        if (known) givenValues[`${w}\n${path}`] = at === DRAFT ? known : known.with();
+        // A copy has values of its own. The fields that show go on with the text, so the query it left takes the new ones.
+        if (known) givenValues[`${w}\n${path}`] = at === DRAFT || save === a ? known : known.with();
+        if (known && at !== DRAFT && save === a) givenValues[`${w}\n${at}`] = known.with();
         if (at === DRAFT) delete draftValues[w];
         // Another workspace shows (or none): only its remembered tabs learn the name.
         if (gone || w !== ws) {
@@ -1037,6 +1039,14 @@
   {/if}
 {/snippet}
 
+{#snippet job(made: Made)}
+  <Lazy load={() => import("#lib/sql/ScheduledJob.svelte")}>
+    {#snippet children(ScheduledJob)}
+      <ScheduledJob {ws} {made} ongone={() => setJobs(withoutJob(jobs, file))} />
+    {/snippet}
+  </Lazy>
+{/snippet}
+
 {#snippet runButton()}
   {#if noCompute}
     <span class="sqlx-ro">{m.readOnlyNote()}</span>
@@ -1137,12 +1147,13 @@
       />
       <header class="sqlx-h">
         <h1>{nameOf(file)}</h1>
-        <span class="sqlx-saved" role="status" aria-live="polite">
+        <span class={["sqlx-saved", locked && made && "sqlx-saved--row"]} role="status" aria-live="polite">
           {#if fileBlocked}
             <!-- Said below, where the result would be. -->
           {:else if locked}
             {q.readOnly()}
             <button class="k-btn k-btn--sm" onclick={() => void copyToEdit()}>{q.copyToEdit()}</button>
+            {#if made}{@render job(made)}{/if}
           {:else if saveState === "saving"}
             {m.saving()}
           {:else if saveState === "failed"}
@@ -1151,11 +1162,7 @@
           {:else if file === DRAFT ? !made : saveState === "dirty" || saveState === "unserved"}
             {q.unsaved()}
           {:else if made}
-            <Lazy load={() => import("#lib/sql/ScheduledJob.svelte")}>
-              {#snippet children(ScheduledJob)}
-                <ScheduledJob {ws} {made} ongone={() => setJobs(withoutJob(jobs, file))} />
-              {/snippet}
-            </Lazy>
+            {@render job(made)}
           {:else if saveState !== "conflict"}
             {isSaved ? m.savedOk() : q.inFiles()}
           {/if}

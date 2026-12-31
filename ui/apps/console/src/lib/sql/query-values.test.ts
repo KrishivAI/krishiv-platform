@@ -18,12 +18,12 @@ describe("QueryValues", () => {
     const sql = "SELECT :region, :days";
     expect(v.missing(sql)).toBe("days");
     expect(v.asked).toBe(true);
-    v.typed.days = "seven";
+    v.typed[":days"] = "seven";
     expect(v.missing(sql)).toBe("days");
-    v.typed.days = " 7 ";
+    v.typed[":days"] = " 7 ";
     expect(v.missing(sql)).toBeUndefined();
     expect(v.asked).toBe(false);
-    v.typed.region = "";
+    v.typed[":region"] = "";
     expect(v.missing(sql)).toBeUndefined();
     expect(v.bound(sql).region).toEqual({ value: "", type: "STRING" });
   });
@@ -69,9 +69,44 @@ describe("QueryValues", () => {
   });
 
   it("keeps the values of another text; its own come first for the same name", () => {
-    const old = new QueryValues([p("region", "string"), p("days", "long")], { region: "US", days: "3" });
-    const both = new QueryValues([p("region", "string")], { region: "EU" }).with(old);
+    const old = new QueryValues([p("region", "string"), p("days", "long")], { ":region": "US", ":days": "3" });
+    const both = new QueryValues([p("region", "string")], { ":region": "EU" }).with(old);
     expect(both.parameters.map((q) => q.name)).toEqual(["days", "region"]);
-    expect(both.typed).toEqual({ region: "EU", days: "3" });
+    expect(both.typed).toEqual({ ":region": "EU", ":days": "3" });
+  });
+
+  it("takes its own default over a value given to another text, which counts only where it has none", () => {
+    const old = new QueryValues([p("region", "string"), p("days", "long")], { ":region": "US", ":days": "3" });
+    const both = new QueryValues([p("region", "string", "EU"), p("days", "long")]).with(old);
+    expect(both.parameters.map((q) => both.text(q))).toEqual(["EU", "3"]);
+  });
+
+  it.each([
+    ["2026-12-31 10:00:00+01:00", "2026-12-31 10:00:00+01:00"],
+    ["2026-01-01T10:00Z", "2026-01-01T10:00Z"],
+    ["2026-01-01t10:00:00.123456789z", "2026-01-01T10:00:00.123456Z"],
+  ])("takes the time %s, as the server does for a default", (text, sent) => {
+    const v = new QueryValues([p("at", "timestamp", text)]);
+    expect(v.missing("SELECT :at")).toBeUndefined();
+    expect(v.bound("SELECT :at").at?.value).toBe(sent);
+    expect(v.forJob("SELECT :at").parameters).toEqual([{ name: "at", value: sent }]);
+  });
+
+  it.each(["2026-01-01T10:00", "2026-01-01", "2026-01-01T10Z", "2026-01-01T10:00:00.Z"])(
+    "does not take %s for a time",
+    (text) => expect(new QueryValues([p("at", "timestamp", text)]).missing("SELECT :at")).toBe("at"),
+  );
+
+  it("reads a name that every object has", () => {
+    const names = ["constructor", "__proto__", "toString"];
+    const v = new QueryValues(names.map((name) => p(name, "long", "7")));
+    const sql = "SELECT :constructor, :__proto__, :toString";
+    expect(v.missing(sql)).toBeUndefined();
+    v.typed[":__proto__"] = "8";
+    expect(Object.entries(v.bound(sql)).map(([name, b]) => [name, b.value])).toEqual([
+      ["constructor", "7"],
+      ["__proto__", "8"],
+      ["toString", "7"],
+    ]);
   });
 });
