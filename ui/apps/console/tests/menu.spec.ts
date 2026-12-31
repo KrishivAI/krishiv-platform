@@ -73,12 +73,7 @@ test("the palette has a command for each thing the person may make, but a comput
   await page.keyboard.press("Control+k");
   const palette = page.getByRole("dialog", { name: "Search and commands" });
   await palette.getByRole("combobox").fill("new ");
-  await expect(palette.getByRole("option")).toHaveText([
-    "New query",
-    "New dashboard",
-    "New connection",
-    "New alert",
-  ]);
+  await expect(palette.getByRole("option")).toHaveText(["New query", "New dashboard", "New connection", "New alert"]);
 });
 
 test("New query on a table names it and starts from it", async ({ page }) => {
