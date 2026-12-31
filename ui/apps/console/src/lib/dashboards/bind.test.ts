@@ -74,6 +74,7 @@ describe("namesIn", () => {
       "SELECT $$:x$$ AS a, $q$ $$ :y $q$",
       "SELECT /* a /* b */ :x */ 1",
       "SELECT /* a /*+ b :x */ 1",
+      `SELECT ${"/* ".repeat(9)}${"*/ ".repeat(8)}:x */ 1`,
       "SELECT 1 /* no end /* :x */",
       "SELECT ':x",
     ])
@@ -85,6 +86,7 @@ describe("namesIn", () => {
       "SELECT $ :a",
       "SELECT /* /* :x */ */ :a",
       "SELECT /* /*+ :x */ :a",
+      `SELECT ${"/* ".repeat(9)}:x ${"*/ ".repeat(9)}:a`,
       String.raw`SELECT r'\', :a, ':x'`,
       String.raw`SELECT r'\' || 'b', :a`,
       "SELECT 'it''s :x', :a",

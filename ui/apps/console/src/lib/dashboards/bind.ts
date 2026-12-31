@@ -3,7 +3,6 @@
 // The dashboard's values for a saved query, to look at its rows before the panel is saved. A dashboard's run gives them
 // to its queries on the server (`values.rs`); the preview is a statement of its own, which takes the same values beside
 // its text, never in it. The rules follow the server's; a query it would refuse is not run here.
-import { BLOCK_COMMENT } from "#lib/sql-comment.ts";
 import { readRange, utcOf, type Choices } from "./choices.ts";
 import type { Dashboard } from "./document.ts";
 
@@ -70,7 +69,7 @@ function valueOf(p: Fields, d: Dashboard, c: Choices, now: number): Value | null
 const isPeriod = (name: string) => name === "time_from" || name === "time_to";
 
 /** What a name can stand in without being read: texts, names in backticks and comments, as the engine's lexer splits
- * them. One that does not end goes to the end of the text. */
+ * them. One that does not end goes to the end of the text. Of a block comment (a hint, `/*+`, is none) only the start. */
 const PARTS = new RegExp(
   [
     // `r'…'` has no escapes.
@@ -79,15 +78,35 @@ const PARTS = new RegExp(
     String.raw`\$(?<tag>[A-Za-z]*)\$[^]*?(?:\$\k<tag>\$|$)`,
     "`[^`]*(?:`|$)",
     String.raw`--[^\n]*`,
-    BLOCK_COMMENT,
+    String.raw`(?<comment>/\*(?!\+))`,
     String.raw`(?<![:\w]):(?<name>[A-Za-z_]\w*)`,
   ].join("|"),
   "g",
 );
 
+/** Where the block comment that starts at `from` ends, with those in it, however deep. */
+function commentEnd(sql: string, from: number): number {
+  const marks = /\/\*(?!\+)|\*\//g;
+  marks.lastIndex = from;
+  let open = 0;
+  for (let mark = marks.exec(sql); mark; mark = marks.exec(sql)) {
+    open += mark[0] === "*/" ? -1 : 1;
+    if (open === 0) return marks.lastIndex;
+  }
+  return sql.length;
+}
+
 /** The names a text reads values by (`:region`), those in its texts and comments left out. */
-export const namesIn = (sql: string): Set<string> =>
-  new Set([...sql.matchAll(PARTS)].flatMap(({ groups }) => (groups?.name === undefined ? [] : [groups.name])));
+export function namesIn(sql: string): Set<string> {
+  const names = new Set<string>();
+  const parts = new RegExp(PARTS);
+  for (let part = parts.exec(sql); part; part = parts.exec(sql)) {
+    const { name, comment } = part.groups ?? {};
+    if (name !== undefined) names.add(name);
+    if (comment !== undefined) parts.lastIndex = commentEnd(sql, part.index);
+  }
+  return names;
+}
 
 const declared = (document: unknown): Fields[] => {
   const { parameters } = fields(document);

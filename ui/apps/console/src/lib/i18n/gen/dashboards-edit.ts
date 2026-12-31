@@ -101,8 +101,11 @@ export const previewLabel = (): string => msg("dashboards-edit", "previewLabel",
 export const problemAcross = (): string => msg("dashboards-edit", "problemAcross", "choose what runs across");
 export const problemDefault = (): string => msg("dashboards-edit", "problemDefault", "the first value is not in the list");
 export const problemChanged = (): string => msg("dashboards-edit", "problemChanged", "somebody changed its query. It runs again: look at its rows, then press Done");
+export const problemColumn = (values: { column: string | number }): string => msg("dashboards-edit", "problemColumn", "somebody changed its query, and it has no column “{column}” any more. Remove the chart and add it again", values);
 export const problemLacks = (): string => msg("dashboards-edit", "problemLacks", "it reads a value this dashboard does not have. Remove the chart, or add a filter with that name");
 export const problemName = (): string => msg("dashboards-edit", "problemName", "a name is a small letter, then small letters, digits or _ (at most 64)");
+export const problemNoCompute = (): string => msg("dashboards-edit", "problemNoCompute", "somebody changed its query, and no compute can run it. Remove the chart, or choose a compute under “Filters, SQL and compute”");
+export const problemNotRead = (): string => msg("dashboards-edit", "problemNotRead", "somebody changed its query, and its new rows could not be read. It runs again: press Done when they are there, or remove the chart");
 export const problemOnly = (values: { problem: string | number }): string => msg("dashboards-edit", "problemOnly", "The dashboard: {problem}", values);
 export const problemPanels = (): string => msg("dashboards-edit", "problemPanels", "a dashboard has at most 48 charts");
 export const problemPlace = (): string => msg("dashboards-edit", "problemPlace", "it does not fit on the dashboard");
@@ -114,6 +117,7 @@ export const problemSql = (): string => msg("dashboards-edit", "problemSql", "wr
 export const problemTaken = (): string => msg("dashboards-edit", "problemTaken", "another filter has this name");
 export const problemTitle = (): string => msg("dashboards-edit", "problemTitle", "give the dashboard a title");
 export const problemValue = (): string => msg("dashboards-edit", "problemValue", "choose the column with the number");
+export const problemWait = (): string => msg("dashboards-edit", "problemWait", "somebody changed its query, and its new rows are still being read. Press Done when they are there");
 export const problemValues = (): string => msg("dashboards-edit", "problemValues", "give the list at least one value");
 export const problemVariables = (): string => msg("dashboards-edit", "problemVariables", "a dashboard has at most 16 filters");
 export const problemsTitle = (): string => msg("dashboards-edit", "problemsTitle", "Not saved yet. First:");
