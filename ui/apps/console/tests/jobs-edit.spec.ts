@@ -506,6 +506,21 @@ test("on a phone a step is a page of its own, and the phone's Back leads to the 
   expect(stubs.sent.filter((s) => s.method === "PATCH")).toHaveLength(1);
 });
 
+for (const width of [1000, 1440]) {
+  test(`a step's name is typed letter by letter at ${width} px, and names its section meanwhile`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await open(page, "/w/acme/jobs/daily_device_stats/edit", EDIT);
+    await page.getByRole("button", { name: "Add a step" }).click();
+    const name = page.getByLabel("Name", { exact: true });
+    await expect(name).toBeFocused();
+    await name.press("ControlOrMeta+a");
+    // To the page and not to the field: a letter goes to what has the focus.
+    await page.keyboard.type("publish", { delay: 30 });
+    await expect(fields(page, "publish").getByLabel("Name", { exact: true })).toHaveValue("publish");
+    await expect(name).toBeFocused();
+  });
+}
+
 test("a step is taken out, and the ones after it no longer wait for it", async ({ page }) => {
   await open(page, "/w/acme/jobs/daily_device_stats/edit", EDIT);
   await card(page, "extract").click();

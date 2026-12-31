@@ -96,8 +96,10 @@
   const areaName = $derived(area.kind === "me" ? m.areaMe() : current === "admin" ? m.menuSettings() : undefined);
   showSection("left", () => (areaName === undefined ? undefined : { label: areaName, body: areaMenu }));
   const loadSections = () => import("./section-parts.ts");
-  /** Read once for both sections and their buttons, and only for a page that has one. */
-  const sectionParts = $derived(sections.left || sections.right ? loadPart(loadSections) : undefined);
+  const hasSection = $derived(!!(sections.left || sections.right));
+  /** Read once for both sections and their buttons, and only for a page that has one. It hangs on the yes or no alone: a
+   *  new promise builds the sections again, and a field in one loses the focus when its page changes the heading. */
+  const sectionParts = $derived(hasSection ? loadPart(loadSections) : undefined);
   const sayFailure = () => loadSections().then((all) => ({ default: all }));
 
   /**
