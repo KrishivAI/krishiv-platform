@@ -304,7 +304,7 @@ test("a failed run: the error and what to do first, then its steps, then what th
   await expect(steps.getByRole("listitem")).toHaveCount(2);
   await expect(steps.getByRole("listitem").first()).toContainText("Failed after 2 minutes");
   await expect(steps.getByRole("listitem").last()).toContainText("Did not run");
-  const task = page.getByRole("region", { name: "Step extract" });
+  const task = page.getByRole("region", { name: "Step extract", exact: true });
   await expect(task).toHaveCount(0);
   await steps.getByRole("link", { name: "extract" }).click();
   await expect(page).toHaveURL(/\?task=extract$/);
@@ -335,7 +335,7 @@ test("a failed run: the error and what to do first, then its steps, then what th
   await expect(page.getByRole("list", { name: "When each step ran" })).toHaveCount(0);
   await graph.getByRole("button", { name: /aggregate/ }).click();
   await expect(page).toHaveURL(/\?task=aggregate$/);
-  await expect(page.getByRole("region", { name: "Step aggregate" })).toContainText("Did not run");
+  await expect(page.getByRole("region", { name: "Step aggregate", exact: true })).toContainText("Did not run");
   await expect(page.getByText("This step has not started, so it has no log.")).toBeVisible();
   await expect(task).toHaveCount(0);
   // An ended run has no Cancel, and one that failed is repaired, not run again.
@@ -571,7 +571,7 @@ test("a run whose log cannot be read says so and tries again; the rest of the pa
   await open(page, "/w/acme/jobs/daily_device_stats/runs/run_212?task=extract", overrides);
   const again = page.getByRole("button", { name: /Retry|Try again/ });
   await expect(again).toBeVisible();
-  await expect(page.getByRole("region", { name: "Step extract" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Step extract", exact: true })).toBeVisible();
   delete overrides[key];
   await again.click();
   await expect(page.getByRole("region", { name: "Log of extract" }).getByRole("listitem")).toHaveCount(3);
@@ -620,7 +620,7 @@ test("a job's tasks in its last runs: a cell opens that run on that task", async
   await expect(extract.getByRole("link")).toHaveCount(2);
   await extract.getByRole("link", { name: /Failed/ }).click();
   await expect(page).toHaveURL(/\/runs\/run_212\?task=extract$/);
-  await expect(page.getByRole("region", { name: "Step extract" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Step extract", exact: true })).toBeVisible();
 });
 
 test("one run whose tasks cannot be read: the others stay in the grid, and a retry brings it back", async ({
@@ -1007,7 +1007,9 @@ test("Replay from a task: what runs and what keeps its result, then a link to th
   // The new run names the one it replays, marks the kept result, and has nothing to repair.
   await expect(page.getByRole("link", { name: "run_212" })).toHaveAttribute("href", RUN_PAGE);
   await page.getByRole("list", { name: "Steps" }).getByRole("link", { name: "extract" }).click();
-  await expect(page.getByRole("region", { name: "Step extract" })).toContainText("Result kept from the replayed run");
+  await expect(page.getByRole("region", { name: "Step extract", exact: true })).toContainText(
+    "Result kept from the replayed run",
+  );
   await expect(page.getByRole("button", { name: "Repair", exact: true })).toHaveCount(0);
   await expect(page.getByText("Replay queued")).toHaveCount(0);
 });
@@ -1525,6 +1527,8 @@ test("when a run ends, its attempts are read once more, every page of them", asy
   pages = true;
   overrides[`GET ${at}`] = { json: fullRun(213, "failed") };
   await page.clock.runFor(10_000);
-  await expect(page.getByRole("region", { name: "Step extract" })).toContainText("Attempt 2, failed after 2 minutes");
-  await expect(page.getByRole("region", { name: "Step extract" }).getByRole("listitem")).toHaveCount(2);
+  await expect(page.getByRole("region", { name: "Step extract", exact: true })).toContainText(
+    "Attempt 2, failed after 2 minutes",
+  );
+  await expect(page.getByRole("region", { name: "Step extract", exact: true }).getByRole("listitem")).toHaveCount(2);
 });
