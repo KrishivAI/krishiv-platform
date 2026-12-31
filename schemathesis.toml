@@ -411,6 +411,7 @@ checks.positive_data_acceptance.expected-statuses = [
 # The operations that take both headers: `412` and `422`, and no `400`.
 [[operations]]
 include-name = [
+  "POST /api/v1/w/{ws}/connections/{con}:rotate",
   "POST /api/v1/w/{ws}/dashboards/{dashboard}:restore",
   "POST /api/v1/w/{ws}/saved-queries/{saved_query}:restore",
 ]
