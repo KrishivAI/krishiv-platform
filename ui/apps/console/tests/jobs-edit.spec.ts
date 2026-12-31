@@ -586,6 +586,51 @@ test("leaving while a save runs asks, and its answer does not lead away from the
   await expect(page).toHaveURL(/\/w\/acme\/catalog/);
 });
 
+for (const [how, at] of [
+  ["Escape", /\/w\/acme\/jobs$/],
+  ["Back", /\?new=job$/],
+] as const) {
+  test(`a query job saved after ${how} does not lead to its page`, async ({ page }) => {
+    await open(page, "/w/acme/jobs?new=query");
+    let answer = () => {};
+    const held = new Promise<void>((done) => (answer = done));
+    await page.route("**/api/v1/w/*/jobs", async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      await held;
+      await route.fulfill({ status: 201, json: CREATED });
+    });
+    const dialog = page.getByRole("dialog", { name: "New job" });
+    await dialog.getByLabel("Query").fill("SELECT 1");
+    await dialog.getByLabel("Name", { exact: true }).fill("nightly_stats");
+    await dialog.getByRole("button", { name: "Create" }).click();
+    if (how === "Escape") await page.keyboard.press("Escape");
+    else await dialog.getByRole("button", { name: "Back" }).click();
+    await expect(page).toHaveURL(at);
+    // The list is read again once the job is saved.
+    const reread = page.waitForResponse((r) => r.request().method() === "GET" && /\/jobs(\?|$)/.test(r.url()));
+    answer();
+    await reread;
+    if (how === "Escape") await page.getByRole("link", { name: "New", exact: true }).click();
+    await dialog.getByRole("button", { name: "A query" }).click();
+    await expect(page).toHaveURL(/\?new=query$/);
+    // Empty, so that the same job is not made twice.
+    await expect(dialog.getByLabel("Query")).toHaveValue("");
+  });
+}
+
+test("a parameter's value typed before its name is a change: leaving asks", async ({ page }) => {
+  await open(page, "/w/acme/jobs/daily_device_stats/edit", EDIT);
+  await page.getByRole("main").getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByText("More options").click();
+  await page.getByRole("button", { name: "Add a parameter" }).click();
+  await page
+    .getByLabel(/^Value of parameter/)
+    .last()
+    .fill("2026-11-27");
+  await page.getByRole("link", { name: "Cancel", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Leave without saving?" })).toBeVisible();
+});
+
 test("what happens while the last run is going is under More options, and is sent", async ({ page }) => {
   const stubs = await open(page, "/w/acme/jobs/daily_device_stats/edit", {
     ...EDIT,

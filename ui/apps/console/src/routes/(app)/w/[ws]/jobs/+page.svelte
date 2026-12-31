@@ -56,9 +56,9 @@
   const newJobWindow = () => import("#lib/jobs/NewJob.svelte");
   const asks = $derived(page.url.searchParams.get("new"));
   const view = $derived(canCreate && (asks === "job" || asks === "query") ? asks : undefined);
-  function newAddress(next: "job" | "query" | undefined) {
-    const search = jobFilterSearch(filters);
-    const asked = next === undefined ? search : `${search}${search ? "&" : "?"}new=${next}`;
+  function newAddress(next: string | null | undefined, of: JobFilters = filters) {
+    const search = jobFilterSearch(of);
+    const asked = !next ? search : `${search}${search ? "&" : "?"}new=${next}`;
     return resolve("/(app)/w/[ws]/jobs", { ws }) + asked;
   }
   function showNew(next: "job" | "query" | undefined) {
@@ -72,9 +72,14 @@
     return () => clearInterval(timer);
   });
 
+  /** A window opened a moment ago stays: a search typed just before it is asked for while it is open. */
   function show(next: JobFilters) {
-    // eslint-disable-next-line svelte/no-navigation-without-resolve -- the same page with its own query string
-    void goto(resolve("/(app)/w/[ws]/jobs", { ws }) + jobFilterSearch(next), { replace: true, reset: false });
+    const address = newAddress(
+      untrack(() => asks),
+      next,
+    );
+    // eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved in newAddress
+    void goto(address, { replace: true, reset: false });
   }
 
   // The field runs ahead of the address while someone types; any other change of the address sets the field.

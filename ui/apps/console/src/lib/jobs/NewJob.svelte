@@ -3,15 +3,16 @@
 <!-- "New" on the Jobs page, `?new=job`: what should run. A query is asked for in a second window (`?new=query`) and
      saved with `POST …/jobs` as a job of one step; several steps and a pipeline have pages of their own. -->
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { createMutation, useQueryClient } from "@tanstack/svelte-query";
-  import { api, ApiError, body, workspaceIds } from "#lib/api/client.ts";
+  import { api, ApiError, body } from "#lib/api/client.ts";
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
   import * as m from "#lib/i18n/gen/jobs-new.ts";
   import { newJobCompute } from "#lib/computes/only.ts";
-  import { addressOf, usableComputesNow } from "#lib/computes/queries.ts";
+  import { addressOf, savingIn, usableComputesNow } from "#lib/computes/saving.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import FormDialog from "#lib/ui/FormDialog.svelte";
   import ListRow from "#lib/ui/ListRow.svelte";
@@ -42,14 +43,17 @@
   const client = useQueryClient();
   const STEP = "/definition/tasks/0";
   const zones = $derived(zoneChoices(Intl.supportedValuesOf("timeZone"), [ownZone()]));
-  let values = $state({ ...emptyJobForm(), triggers: [emptyTrigger(ownZone())] });
+  const empty = () => ({ ...emptyJobForm(), triggers: [emptyTrigger(ownZone())] });
+  let values = $state(empty());
   followOwnZone(() => values.triggers);
   const task = $derived(values.tasks[0]);
   const trigger = $derived(values.triggers[0]);
 
+  // Back and Escape work while the job is saved. Its page then opens only for someone who still waits for it here.
+  let left = false;
+  onDestroy(() => (left = true));
   const create = createMutation(() => ({
-    // `to` is the workspace of the click: another one may be open once the computes are read. This window is gone then,
-    // and its own `ws` stays the old one: the address tells.
+    // `to` is the workspace of the click: another one may be open once the computes are read.
     mutationFn: async (to: string) => {
       const sent = $state.snapshot(values);
       let id: string;
@@ -57,7 +61,7 @@
         const now = await usableComputesNow(client, to);
         id = now.ws;
         sent.compute = newJobCompute(now.items);
-      } else id = await workspaceIds.idOf(to);
+      } else id = await savingIn(to);
       const job = body(
         await api.POST("/api/v1/w/{ws}/jobs", {
           params: { path: { ws: id } },
@@ -68,6 +72,13 @@
     },
     onSuccess: async ({ job, at }, to) => {
       await client.invalidateQueries({ queryKey: jobKeys.jobs(to) });
+      if (left) return;
+      if (view !== "query") {
+        // Saved: the window starts empty the next time, so that the same job is not made twice.
+        values = empty();
+        tried = false;
+        return;
+      }
       if (to === page.params.ws) await goto(resolve("/(app)/w/[ws]/jobs/[job]", { ws: at, job: job.id }));
     },
   }));

@@ -79,10 +79,13 @@
 
   const took = (a: Attempt) => attemptTook(a, loc);
   /** The steps, with how each went once the last run's are read. One that went well says how long it took. A run of an
-   *  older version had other steps: the job's own are then shown without it. */
+   *  older version had other steps: the job's own are then shown without it. A run repaired with this version keeps the
+   *  attempts from before, also of steps the job has no more: those are on the run's page. */
   const steps = $derived.by(() => {
     const read = last?.job_version === job.current_version ? attempts.data : undefined;
-    const { nodes, edges } = runGraph(job.definition.tasks, read ? runTasks(read) : [], !lastView?.busy, took);
+    const defined = job.definition.tasks;
+    const ran = runTasks(read ?? []).filter((t) => defined.some((d) => d.key === t.key));
+    const { nodes, edges } = runGraph(defined, ran, !lastView?.busy, took);
     return {
       edges,
       nodes: nodes.map((n): GraphNode => {

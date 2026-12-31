@@ -41,11 +41,12 @@
   const name = $derived(page.params.job ?? "");
   const client = useQueryClient();
   const job = createQuery(() => jobQuery(ws, name));
-  const j = $derived(job.data);
+  // Nothing read before stays once the server says there is no such job (any more), nor beside the page.
+  const missing = $derived(job.error instanceof ApiError && job.error.status === 404);
+  const j = $derived(missing ? undefined : job.data);
   // `job=` takes the job's id, so the fires wait for the job.
   const fires = createQuery(() => ({ ...jobFiresQuery(ws, j?.id ?? ""), enabled: j !== undefined }));
   const next = $derived(j && fires.data ? nextRun(j, fires.data.fires[0], fires.data.complete) : undefined);
-  const missing = $derived(job.error instanceof ApiError && job.error.status === 404);
 
   const runs = createInfiniteQuery(() => ({
     ...jobRunsQuery(ws, j?.id ?? ""),

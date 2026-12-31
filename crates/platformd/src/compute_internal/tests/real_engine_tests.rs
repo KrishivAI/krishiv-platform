@@ -60,13 +60,17 @@ use tonic::transport::{Certificate, ClientTlsConfig, Endpoint, Identity};
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
-use krishiv_platform_records::serve::IngestService;
+use krishiv_platform_collector::buffer::{Buffer, DEFAULT_CAPACITY};
+use krishiv_platform_collector::run::{Collector, DEFAULT_BATCH_LINES, Step};
+use krishiv_platform_records::serve::{InProcess, IngestService};
+use krishiv_platform_records::write::Member;
 
 use crate::access_check::SessionAccess;
 use crate::compute_internal::{ICEBERG_ROOT, router_over};
 use crate::managed::{ManagedCommits, StorageRoot};
 use crate::mounts::iceberg_state;
 
+mod history;
 mod job_loops;
 mod load_route;
 mod loads;
@@ -806,6 +810,48 @@ impl Lab {
             trace: None,
         };
         submit(&self.authority, &self.server, &submission).await
+    }
+
+    /// The lab's one compute.
+    async fn compute(&self) -> Result<Uuid, Box<dyn Error>> {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        let id =
+            sqlx::query_scalar("SELECT id FROM computes WHERE org_id = $1 AND workspace_id = $2")
+                .bind(self.org)
+                .bind(self.ws)
+                .fetch_one(&mut *tx)
+                .await?;
+        tx.rollback().await?;
+        Ok(id)
+    }
+
+    /// The member's event file, read to its end by its collector into records ingest.
+    async fn ingest_events(&self, compute: Uuid) -> TestResult {
+        let member = Member {
+            org_id: self.org,
+            workspace_id: self.ws,
+            compute_id: compute.to_string(),
+            member_id: self.member.to_string(),
+        };
+        let service = IngestService::new(self.db.store.clone(), Arc::default());
+        let post = InProcess::new(service, member, tokio::runtime::Handle::current());
+        let buffer = self.base.0.join("records.buffer");
+        let prefix = self.base.0.join("engine/events/ev");
+        tokio::task::spawn_blocking(move || {
+            let buffer = Buffer::open(buffer, DEFAULT_CAPACITY).map_err(|e| e.to_string())?;
+            let mut collector = Collector::new(prefix, buffer, post, DEFAULT_BATCH_LINES);
+            for _ in 0..100 {
+                let now = jiff::Timestamp::now().as_microsecond();
+                match collector.finish(now).map_err(|e| e.to_string())? {
+                    Step::Finished => return Ok(()),
+                    Step::Retry { .. } => std::thread::sleep(Duration::from_millis(100)),
+                    _ => {}
+                }
+            }
+            Err("the event file was not read to its end".to_owned())
+        })
+        .await??;
+        Ok(())
     }
 
     fn log(&self) -> String {
