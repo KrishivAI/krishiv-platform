@@ -692,6 +692,38 @@ async fn alerts_leave_a_fifth_of_the_day_to_invitations() -> TestResult {
     Ok(())
 }
 
+#[tokio::test]
+async fn an_alerts_email_that_the_server_did_not_take_is_not_counted() -> TestResult {
+    let w = World::new(Mailer::Limit(5)).await?;
+    w.within_one_day().await?;
+    let mail = Mail {
+        to: "asha@example.com".to_owned(),
+        subject: "Alert few_orders triggered".to_owned(),
+        text: "The condition holds.\n".to_owned(),
+        html: "<p>The condition holds.</p>\n".to_owned(),
+    };
+    let mailer = OrgMailer::new(w.sender.clone(), Some(Arc::new(Seals)), 5);
+    // The server offers no TLS, so nothing is given to it.
+    w.put(
+        0,
+        with(
+            with(signed(), "username", Value::Null),
+            "password",
+            Value::Null,
+        ),
+    )
+    .await?;
+    for _ in 0..8 {
+        let failed = mailer.for_alerts().send(&w.db.store, w.org, &mail).await;
+        assert_eq!(failed, EmailResult::failed(EmailReason::Tls));
+    }
+    assert_eq!((w.taken(), w.count_of().await?), (0, 0));
+    // What a person asks for is counted all the same: it bounds how often an admin may try a server.
+    mailer.send(&w.db.store, w.org, &mail).await;
+    assert_eq!(w.count_of().await?, 1);
+    Ok(())
+}
+
 #[test]
 fn a_reason_is_the_same_word_in_the_api_and_in_a_row() -> TestResult {
     for reason in [

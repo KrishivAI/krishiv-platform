@@ -188,11 +188,14 @@ may read it.
 
 Emails need the organization's mail server, which an administrator sets with `PUT /api/v1/org/mail`. Without one, no
 email is sent, and none is sent later for what happened before. When the server cannot be reached, an email is tried
-five times in about 80 minutes. In rare cases, such as a restart of `platformd` while it sends, an email arrives twice.
+five times in about 80 minutes. In rare cases an email arrives more than once, such as after a restart of `platformd`
+while it sends, or when the server takes an email but answers too late.
+
+When an alert triggers again while an email about the time before still waits, that older email is not sent.
 
 Alerts can use four fifths of the organization's emails a day. The rest is kept for invitations and sign-in resets.
-Beyond that, an alert's email is not sent. The limit is `daily_limit` in the
-[install reference](../reference/install.md).
+Beyond that, an alert's email is not sent. An attempt that the server did not take is not counted. The limit is
+`daily_limit` in the [install reference](../reference/install.md).
 
 Someone who leaves the workspace or is deactivated gets no more emails. When they come back they get them again, unless
 they were taken off the alert. Deleting an alert also drops its emails that are not sent yet.

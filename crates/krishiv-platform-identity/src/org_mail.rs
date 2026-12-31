@@ -75,6 +75,8 @@ pub struct OrgMailer {
     sender: Sender,
     sealer: Option<Arc<dyn PasswordSealer>>,
     limit: u32,
+    /// See [`OrgMailer::for_alerts`].
+    for_alerts: bool,
 }
 
 /// The stored server, with its password still sealed.
@@ -163,6 +165,19 @@ async fn count(
     }))
 }
 
+/// Takes back one email of today that [`count`] counted.
+async fn uncount(store: &Store, org_id: Uuid) -> Result<(), StoreError> {
+    let mut tx = store.organization(org_id).await?;
+    sqlx::query(
+        "UPDATE org_mail SET day_count = day_count - 1 \
+         WHERE org_id = $1 AND day_count > 0 AND count_day = (clock_timestamp() AT TIME ZONE 'UTC')::date",
+    )
+    .bind(org_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await
+}
+
 impl OrgMailer {
     /// A mailer over `sender` that sends at most `limit` emails a day for each organization. Without a `sealer` (an
     /// install with no root key) a server that needs a password cannot be set.
@@ -172,15 +187,18 @@ impl OrgMailer {
             sender,
             sealer,
             limit,
+            for_alerts: false,
         }
     }
 
     /// This mailer for emails that no person asked for: it stops at four fifths of the day's limit, so alerts never use
-    /// up the emails that invitations need.
+    /// up the emails that invitations need. They are tried again without anybody asking, so an attempt that the server
+    /// did not take is not counted: a server that is away for minutes would use up the day.
     #[must_use]
     pub fn for_alerts(&self) -> Self {
         Self {
-            limit: self.limit - self.limit / 5,
+            limit: self.limit - self.limit.div_ceil(5),
+            for_alerts: true,
             ..self.clone()
         }
     }
@@ -238,10 +256,19 @@ impl OrgMailer {
         }
         Ok(match self.sender.send(&server, mail).await {
             Ok(()) => EmailResult::sent(),
-            Err(failure) => EmailResult {
-                smtp_code: failure.code,
-                ..EmailResult::failed(failure.reason.into())
-            },
+            Err(failure) => {
+                if self.for_alerts
+                    && !failure.maybe_taken
+                    && let Err(error) = uncount(store, org_id).await
+                {
+                    // One email less today.
+                    tracing::warn!(cause = %krishiv_platform_api::store_cause(&error), "an email that was not sent stays counted");
+                }
+                EmailResult {
+                    smtp_code: failure.code,
+                    ..EmailResult::failed(failure.reason.into())
+                }
+            }
         })
     }
 

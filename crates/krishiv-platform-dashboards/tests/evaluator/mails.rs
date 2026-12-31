@@ -207,7 +207,7 @@ async fn an_email_says_that_an_alert_triggers_and_one_that_it_is_over() -> TestR
     m.send().await;
     assert!(m.out.taken().is_empty());
 
-    m.ws.evaluate(id, rows(Some(3))).await;
+    m.ws.evaluate(id, rows(Some(-98_765))).await;
     m.send().await;
     let (org, mail) = m.out.handed.lock().unwrap()[0].clone();
     assert_eq!(org, m.ws.at.0);
@@ -217,6 +217,8 @@ async fn an_email_says_that_an_alert_triggers_and_one_that_it_is_over() -> TestR
         AlertId::from_uuid(id)
     );
     assert!(mail.text.contains(&page), "{}", mail.text);
+    // What the alert observed is not in it.
+    assert!(!format!("{mail:?}{}{}", mail.text, mail.html).contains("98765"));
     assert_eq!(m.out.taken(), [to("ana", "Alert few_orders triggered")]);
 
     // What changes nothing sends nothing: it still fires, fails, or has no data.
@@ -348,6 +350,63 @@ async fn a_failed_email_is_tried_again_and_its_end_waits_for_it() -> TestResult 
 }
 
 #[tokio::test]
+async fn what_waits_about_an_older_event_is_skipped_when_the_alert_triggers_again() -> TestResult {
+    let m = Mails::new().await?;
+    let id = m.ws.due("few_orders", &alert()).await;
+    m.ws.evaluate(id, rows(Some(3))).await;
+    m.send().await;
+    // The email that it is over is not taken, and the alert triggers again before it is tried again.
+    m.ws.evaluate(id, rows(Some(30))).await;
+    m.out.answer([UNREACHED]);
+    m.send().await;
+    m.out.taken();
+    m.ws.evaluate(id, rows(Some(3))).await;
+    m.send().await;
+    assert_eq!(m.out.taken(), [to("ana", "Alert few_orders triggered")]);
+    m.later().await;
+    m.send().await;
+    assert!(m.out.taken().is_empty());
+    assert_eq!(
+        m.rows(id).await,
+        [
+            row("opened", "sent", None, 1),
+            row("resolved", "skipped", Some("overtaken"), 1),
+            row("opened", "sent", None, 1)
+        ]
+    );
+    // The end of the newer event is told.
+    m.ws.evaluate(id, rows(Some(30))).await;
+    m.send().await;
+    assert_eq!(m.out.taken(), [to("ana", "Alert few_orders is over")]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_email_waits_while_one_of_an_older_event_is_sent() -> TestResult {
+    let m = Mails::new().await?;
+    let id = m.ws.due("few_orders", &alert()).await;
+    m.ws.evaluate(id, rows(Some(3))).await;
+    m.send().await;
+    m.ws.evaluate(id, rows(Some(30))).await;
+    // Another copy has claimed the closing and waits for the server.
+    m.ws.sql(
+        "UPDATE alert_mails SET attempts = 1, lease = gen_random_uuid(), next_at = now() + interval '1 minute' \
+         WHERE alert_id = $1 AND state = 'pending'",
+        id,
+    )
+    .await;
+    m.ws.evaluate(id, rows(Some(3))).await;
+    m.out.taken();
+    m.send().await;
+    assert!(m.out.taken().is_empty());
+    // That copy is gone.
+    m.later().await;
+    m.send().await;
+    assert_eq!(m.out.taken(), [to("ana", "Alert few_orders triggered")]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_email_that_never_goes_out_ends_and_its_end_is_skipped() -> TestResult {
     let m = Mails::new().await?;
     let id = m.ws.due("few_orders", &alert()).await;
@@ -463,7 +522,7 @@ async fn a_stop_waits_for_the_email_under_way_and_begins_no_other() -> TestResul
         m.rows(id).await,
         [
             row("opened", "sent", None, 1),
-            row("opened", "pending", None, 1)
+            row("opened", "pending", None, 0)
         ]
     );
     Ok(())

@@ -8,6 +8,9 @@
 //! an email belongs to the copy that claimed it until the claim ends. An email is sent **at least once**: a copy that
 //! stops between the mail server's answer and the row's write sends it again.
 //!
+//! The last email that a person gets of an alert is never of an older event than one before it: when an alert triggers
+//! again, what is still waiting about the time before is skipped.
+//!
 //! Who may get it is asked again before each email. It has the alert's name, what happened and a link, and never what
 //! the alert observed, its query or its data: those come from what its run-as principal may read.
 
@@ -34,6 +37,8 @@ pub(crate) use rows::{closed, opened};
 const POLL: Duration = Duration::from_secs(10);
 /// The workspaces that a pass sends for at a time.
 const WORKSPACES: i64 = 8;
+/// Those of one organization among them.
+const OF_AN_ORGANIZATION: i64 = 2;
 /// The emails that a pass takes of a workspace, sent one after the other.
 const OF_A_WORKSPACE: i64 = 4;
 /// How long a claim lasts. The emails of one claim have to end well before it does.
@@ -168,7 +173,7 @@ impl AlertMails {
 
     async fn due(&self) -> Result<Vec<(Uuid, Uuid)>, StoreError> {
         let mut tx = self.store.cross_organization().await?;
-        let due = rows::due_workspaces(&mut tx, WORKSPACES).await?;
+        let due = rows::due_workspaces(&mut tx, WORKSPACES, OF_AN_ORGANIZATION).await?;
         tx.commit().await?;
         Ok(due)
     }
@@ -187,8 +192,10 @@ impl AlertMails {
         self.metrics.alert_mails("skipped", skipped);
         self.metrics.alert_mails("failed", failed);
         for mail in &taken {
-            // What is left is due again when the claim ends.
             if stopping.load(Ordering::Relaxed) {
+                let mut tx = self.store.workspace(at.0, at.1).await?;
+                rows::release(&mut tx, at, lease).await?;
+                tx.commit().await?;
                 break;
             }
             let outcome = self.deliver(at, mail).await?;

@@ -41,3 +41,5 @@ CREATE TABLE alert_mails (
 -- The loop's find step: which workspaces have an email that is due.
 SELECT tenancy_apply('alert_mails', 'workspace', xorg_select => ARRAY['org_id', 'workspace_id', 'state', 'next_at']);
 CREATE INDEX alert_mails_due ON alert_mails (next_at) WHERE state = 'pending';
+-- Whether a person has an email about a newer or an older event of the alert.
+CREATE INDEX alert_mails_alert ON alert_mails (org_id, workspace_id, alert_id, principal_id, event_id);

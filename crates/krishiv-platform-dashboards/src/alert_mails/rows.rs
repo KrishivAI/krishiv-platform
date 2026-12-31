@@ -86,7 +86,7 @@ pub(crate) async fn opened(
 }
 
 /// Writes the emails of `events`, which have just closed: one to each person who was or will be told that it opened,
-/// due no sooner than that email is.
+/// due no sooner than that email is. The openings are locked, so that what comes of one now is not missed.
 pub(crate) async fn closed(
     conn: &mut PgConnection,
     at: (Uuid, Uuid),
@@ -103,7 +103,8 @@ pub(crate) async fn closed(
                 CASE WHEN state = 'pending' THEN greatest(next_at, now()) ELSE now() END \
          FROM alert_mails \
          WHERE org_id = $1 AND workspace_id = $2 AND event_id = ANY($3) AND change = 'opened' \
-           AND state IN ('pending', 'sent')",
+           AND state IN ('pending', 'sent') \
+         ORDER BY event_id, principal_id FOR UPDATE",
     )
     .bind(at.0)
     .bind(at.1)
@@ -114,22 +115,49 @@ pub(crate) async fn closed(
     Ok(())
 }
 
-/// At most `limit` workspaces with an email that is due, the longest due first.
+/// At most `limit` workspaces with an email that is due, the longest due first, and at most `of_an_org` of one
+/// organization: its mail server may be slow.
 pub(super) async fn due_workspaces(
     tx: &mut CrossOrgTx,
     limit: i64,
+    of_an_org: i64,
 ) -> Result<Vec<(Uuid, Uuid)>, StoreError> {
     Ok(sqlx::query_as(
-        "SELECT org_id, workspace_id FROM alert_mails WHERE state = 'pending' AND next_at <= now() \
-         GROUP BY org_id, workspace_id ORDER BY min(next_at) LIMIT $1",
+        "SELECT org_id, workspace_id FROM ( \
+             SELECT org_id, workspace_id, min(next_at) AS due, \
+                    row_number() OVER (PARTITION BY org_id ORDER BY min(next_at)) AS place \
+             FROM alert_mails WHERE state = 'pending' AND next_at <= now() GROUP BY org_id, workspace_id) w \
+         WHERE place <= $2 ORDER BY due LIMIT $1",
     )
     .bind(limit)
+    .bind(of_an_org)
     .fetch_all(&mut **tx)
     .await?)
 }
 
-/// Ends the due emails that are not to be sent, and answers how many it skipped and failed: a closing whose opening the
-/// person did not get, and one whose last of `attempts` attempts ended with the copy that made it.
+/// Whether the person of the email `m` has an email `n` with `$condition` about another event of the same alert and the
+/// same subject, one that is `$event` (newer `>`, older `<`) than `m`'s.
+macro_rules! other_event {
+    ($event:literal, $condition:literal) => {
+        concat!(
+            "EXISTS (SELECT 1 FROM alert_mails n \
+                 JOIN alert_events ne ON ne.org_id = n.org_id AND ne.workspace_id = n.workspace_id \
+                                     AND ne.id = n.event_id \
+                 JOIN alert_events me ON me.org_id = m.org_id AND me.workspace_id = m.workspace_id \
+                                     AND me.id = m.event_id AND me.subject_kind = ne.subject_kind \
+                 WHERE n.org_id = m.org_id AND n.workspace_id = m.workspace_id AND n.principal_id = m.principal_id \
+                   AND n.alert_id = m.alert_id AND n.event_id ",
+            $event,
+            " m.event_id AND ",
+            $condition,
+            ")"
+        )
+    };
+}
+
+/// Ends the due emails that are not to be sent, and answers how many it skipped and failed: one that a newer event of
+/// the alert has overtaken, since what it says is not so any more; a closing whose opening the person did not get; and
+/// one whose last of `attempts` attempts ended with the copy that made it.
 pub(super) async fn settle(
     tx: &mut TenantTx,
     at: (Uuid, Uuid),
@@ -142,6 +170,15 @@ pub(super) async fn settle(
     .bind(at.0)
     .bind(at.1)
     .bind(attempts)
+    .execute(&mut **tx)
+    .await?;
+    let overtaken = sqlx::query(concat!(
+        "UPDATE alert_mails m SET state = 'skipped', reason = 'overtaken', lease = NULL \
+         WHERE m.org_id = $1 AND m.workspace_id = $2 AND m.state = 'pending' AND m.next_at <= now() AND ",
+        other_event!(">", "n.change = 'opened'")
+    ))
+    .bind(at.0)
+    .bind(at.1)
     .execute(&mut **tx)
     .await?;
     let skipped = sqlx::query(
@@ -157,10 +194,14 @@ pub(super) async fn settle(
     .bind(at.1)
     .execute(&mut **tx)
     .await?;
-    Ok((skipped.rows_affected(), failed.rows_affected()))
+    Ok((
+        overtaken.rows_affected() + skipped.rows_affected(),
+        failed.rows_affected(),
+    ))
 }
 
-/// Claims at most `limit` due emails for the time `lasts`, the longest due first. A closing waits for its opening.
+/// Claims at most `limit` due emails for the time `lasts`, the longest due first. A closing waits for its opening, and
+/// an email waits while one of an older event is being sent, so the last one that arrives is the newest.
 pub(super) async fn claim(
     tx: &mut TenantTx,
     at: (Uuid, Uuid),
@@ -168,7 +209,7 @@ pub(super) async fn claim(
     lasts: Duration,
     limit: i64,
 ) -> Result<Vec<Taken>, StoreError> {
-    let mut taken: Vec<Taken> = sqlx::query_as(
+    let mut taken: Vec<Taken> = sqlx::query_as(concat!(
         "WITH due AS ( \
              SELECT m.event_id, m.principal_id, m.change FROM alert_mails m \
              WHERE m.org_id = $1 AND m.workspace_id = $2 AND m.state = 'pending' AND m.next_at <= now() \
@@ -176,13 +217,15 @@ pub(super) async fn claim(
                    SELECT 1 FROM alert_mails o \
                    WHERE o.org_id = m.org_id AND o.workspace_id = m.workspace_id AND o.event_id = m.event_id \
                      AND o.principal_id = m.principal_id AND o.change = 'opened' AND o.state = 'pending')) \
-             ORDER BY m.next_at, m.event_id, m.principal_id LIMIT $3 FOR UPDATE SKIP LOCKED) \
+               AND NOT ",
+        other_event!("<", "n.state = 'pending' AND n.lease IS NOT NULL AND n.next_at > now()"),
+        " ORDER BY m.next_at, m.event_id, m.principal_id LIMIT $3 FOR UPDATE SKIP LOCKED) \
          UPDATE alert_mails m \
          SET attempts = attempts + 1, lease = $4, next_at = now() + make_interval(secs => $5) FROM due \
          WHERE m.org_id = $1 AND m.workspace_id = $2 AND m.event_id = due.event_id \
            AND m.principal_id = due.principal_id AND m.change = due.change \
-         RETURNING m.event_id AS event, m.principal_id AS person, m.change, m.alert_id AS alert, m.attempts",
-    )
+         RETURNING m.event_id AS event, m.principal_id AS person, m.change, m.alert_id AS alert, m.attempts"
+    ))
     .bind(at.0)
     .bind(at.1)
     .bind(limit)
@@ -192,6 +235,24 @@ pub(super) async fn claim(
     .await?;
     taken.sort_by_key(|mail| (mail.event, mail.person));
     Ok(taken)
+}
+
+/// Gives back what `lease` holds and was not begun: due at once, and not a used attempt.
+pub(super) async fn release(
+    tx: &mut TenantTx,
+    at: (Uuid, Uuid),
+    lease: Uuid,
+) -> Result<(), StoreError> {
+    sqlx::query(
+        "UPDATE alert_mails SET attempts = attempts - 1, lease = NULL, next_at = now() \
+         WHERE org_id = $1 AND workspace_id = $2 AND lease = $3 AND state = 'pending'",
+    )
+    .bind(at.0)
+    .bind(at.1)
+    .bind(lease)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 /// What the letter needs, when the person may still get it: the alert names them, and they are an active person of the
