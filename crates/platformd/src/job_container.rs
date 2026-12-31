@@ -72,7 +72,7 @@ impl NoSandboxes {
     fn refusal() -> ApiError {
         ApiError::new(
             ErrorCode::InvalidRequest,
-            "This install has no sandboxes, which python and container tasks run in.",
+            "This install has no sandboxes, which python, container and dbt tasks run in.",
         )
         .with_hint("Ask the person who runs the install to configure sandboxes.")
     }

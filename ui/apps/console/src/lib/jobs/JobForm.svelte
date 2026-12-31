@@ -15,6 +15,7 @@
     DEFAULT_BACKOFF,
     emptyTask,
     emptyTrigger,
+    MAX_DBT_MINUTES,
     problemsUnder,
     removeTask,
     settleKeys,
@@ -57,6 +58,7 @@
   const id = $props.id();
   // A job starts with no schedule: a schedule's fields load when there is one to show.
   const scheduleFields = () => import("./ScheduleFields.svelte");
+  const dbtFields = () => import("./DbtFields.svelte");
   const KIND_LABEL = {
     sql: em.kindSql,
     python: em.kindPython,
@@ -64,6 +66,7 @@
     run_job: em.kindRunJob,
     for_each: em.kindForEach,
     ingest: em.kindIngest,
+    dbt: em.kindDbt,
   };
   /** The one text field of each task type that is not SQL: its name, label and help. */
   const ONE_FIELD = {
@@ -245,7 +248,7 @@
                     aria-invalid={invalid(`${at}/kind`)}
                     aria-describedby={described(`t${i}-kind`, `${at}/kind`)}
                   >
-                    {#each TASK_KINDS.filter((k) => k === "sql" || task.kind === k || (k === "python" && task.file !== "") || (k === "condition" && task.expression !== "") || (k === "run_job" && task.job !== "") || (k === "for_each" && task.saved?.items !== undefined) || (k === "ingest" && task.saved?.ingest)) as k (k)}
+                    {#each TASK_KINDS.filter((k) => k === "sql" || k === "dbt" || task.kind === k || (k === "python" && task.file !== "") || (k === "condition" && task.expression !== "") || (k === "run_job" && task.job !== "") || (k === "for_each" && task.saved?.items !== undefined) || (k === "ingest" && task.saved?.ingest)) as k (k)}
                       <option value={k}>
                         {KIND_LABEL[k]()}
                       </option>
@@ -290,6 +293,18 @@
                 </div>
               {:else if task.kind === "ingest"}
                 <p class="help">{em.formIngestKept()}</p>
+              {:else if task.kind === "dbt"}
+                <!-- Loaded with the first dbt task: most jobs have none (U6's page budget). -->
+                <Lazy load={dbtFields} loading={Loading}>
+                  {#snippet children(DbtFields)}
+                    <DbtFields
+                      id="{id}-t{i}-dbt"
+                      dbt={task.dbt}
+                      problem={(field) => problems[`${at}/dbt/${field}`]}
+                      onchange={(change) => Object.assign(task.dbt, change)}
+                    />
+                  {/snippet}
+                </Lazy>
               {:else if task.kind === "for_each"}
                 <p class="help">{em.formForEachHelp()}</p>
               {:else}
@@ -339,7 +354,7 @@
                 problem={["retries", "retry_backoff_seconds", "timeout_seconds"].some((f) => invalid(`${at}/${f}`))}
               >
                 <div class="jb-grid jb-grid--3">
-                  {#each [["retries", "retries", em.formRetries(), ""], ["backoff", "retry_backoff_seconds", em.formBackoff(), em.formBackoffHelp()], ["timeoutMin", "timeout_seconds", em.formTimeLimit(), em.formTimeLimitHelp()]] as const as [field, name, label, help] (field)}
+                  {#each [["retries", "retries", em.formRetries(), ""], ["backoff", "retry_backoff_seconds", em.formBackoff(), em.formBackoffHelp()], ["timeoutMin", "timeout_seconds", em.formTimeLimit(), task.kind === "dbt" ? em.formDbtTimeLimitHelp( { max: MAX_DBT_MINUTES } ) : em.formTimeLimitHelp()]] as const as [field, name, label, help] (field)}
                     {@const p = `${at}/${name}`}
                     <div class="k-field" class:k-field--error={invalid(p)}>
                       <label for="{id}-t{i}-{field}">{label}</label>

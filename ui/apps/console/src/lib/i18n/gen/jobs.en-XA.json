@@ -88,6 +88,7 @@
   "kindPython": "[Pýthöñ ·]",
   "kindCondition": "[Çöñdîtîöñ ··]",
   "kindIngest": "[Îñgéšt ·]",
+  "kindDbt": "[dbt ·]",
   "kindRunJob": "[Rüñ á jöb ··]",
   "kindForEach": "[För éáçh ··]",
   "statementsLine": "[Štátéméñtš: {count} ······]",

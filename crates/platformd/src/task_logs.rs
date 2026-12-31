@@ -268,6 +268,27 @@ impl LogStore for VolumeLogs {
             }
         })
     }
+
+    fn read_result<'a>(
+        &'a self,
+        key: &'a LogKey,
+        name: &'a FileName,
+        most: u64,
+    ) -> LogFuture<'a, Option<Vec<u8>>> {
+        Box::pin(async move {
+            let Some(folder) = self.folder(key).await? else {
+                return Ok(None);
+            };
+            let at = format!("{folder}{RESULT}{}", name.as_str());
+            match self.get(&at, most).await {
+                Ok(body) => Ok(Some(body)),
+                Err(StorageError::NotFound { .. } | StorageError::TooLargeToRead { .. }) => {
+                    Ok(None)
+                }
+                Err(e) => Err(failed("task_result_read", key, &e)),
+            }
+        })
+    }
 }
 
 /// The files a task leaves and what it prints: written once, by the sandbox manager.

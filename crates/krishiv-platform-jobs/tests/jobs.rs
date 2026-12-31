@@ -1585,6 +1585,8 @@ fn the_documents_name_every_query_parameter() -> Result<(), Box<dyn Error>> {
             "get /runs/{run}/logs follow string",
             "get /runs/{run}/logs repair_pass string",
             "get /runs/{run}/logs task string",
+            "get /runs/{run}/tasks/{task_key}/dbt-results attempt string",
+            "get /runs/{run}/tasks/{task_key}/dbt-results pass string",
             "get /runs/{run}/tasks/{task_key}/output attempt string",
             "get /runs/{run}/tasks/{task_key}/output pass string",
             "get /runs/{run}/tasks/{task_key}/output rows string",

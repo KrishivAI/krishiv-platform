@@ -5,8 +5,8 @@ description: "Sandboxes in the Krishiv Data Platform: what they are, the profile
 # Sandboxes and backends
 
 > **Draft.** `platformd` can run the sandbox manager and serves the routes below. Jobs run their
-> [Python](../jobs/python-tasks.md) and [container](../jobs/own-connector-image.md) tasks in sandboxes. The notebook
-> kernels that will use them are not on `main`.
+> [Python](../jobs/python-tasks.md), [dbt](../jobs/dbt-tasks.md) and [container](../jobs/own-connector-image.md) tasks in
+> sandboxes. The notebook kernels that will use them are not on `main`.
 
 A sandbox is where the platform runs code that a person or a service principal wrote. A workspace never makes one
 directly: the feature that needs one does, and the platform ends it.
@@ -20,8 +20,8 @@ directly: the feature that needs one does, and the platform ends it.
 
 ## Files of a task
 
-What asks for a `task` sandbox can hand it files and name files to keep. A job's Python task hands over its file. No
-job task names a file to keep yet.
+What asks for a `task` sandbox can hand it files and name files to keep. A job's Python task hands over its file.
+Its dbt task hands over the project and keeps dbt's results.
 
 | | Most | |
 |---|---|---|

@@ -13,6 +13,9 @@ use krishiv_platform_api::sandboxes::{
     CreateSandbox, RequestedBy, SandboxFuture, SandboxKey, SandboxOwner, SandboxProblem,
     SandboxService, SandboxState, SandboxView, StopReason,
 };
+use krishiv_platform_jobs::dbt::{
+    ARGUMENT_REFUSED, MAX_TIMEOUT, MODEL_FAILED, PACKAGES_FAILED, PROJECT_INVALID, RESULTS_NAME,
+};
 use krishiv_platform_jobs::dispatch::Claim;
 use krishiv_platform_jobs::loops::TaskRunner as _;
 use krishiv_platform_jobs::model::TaskKind;
@@ -27,7 +30,7 @@ use krishiv_platform_sandbox_backend::{Image, Profile, SandboxSize};
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, PlatformId as _, SandboxId};
-use krishiv_sandbox_protocol::End;
+use krishiv_sandbox_protocol::{End, FileName};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -78,6 +81,8 @@ struct Manager {
     gone: bool,
     /// What was written into the log, and whether the sandbox was gone by then.
     logged: Vec<(String, bool)>,
+    /// What dbt left as its results.
+    results: Option<Vec<u8>>,
 }
 
 struct Fake(Mutex<Manager>);
@@ -117,6 +122,7 @@ impl Fake {
             stuck: false,
             gone: false,
             logged: Vec::new(),
+            results: None,
         }))
     }
 
@@ -250,6 +256,20 @@ impl LogStore for Fake {
     fn read_output<'a>(&'a self, _: &'a LogKey) -> LogFuture<'a, Option<Vec<u8>>> {
         Box::pin(async { Ok(None) })
     }
+
+    /// Files are kept only once the sandbox is gone.
+    fn read_result<'a>(
+        &'a self,
+        _: &'a LogKey,
+        name: &'a FileName,
+        _: u64,
+    ) -> LogFuture<'a, Option<Vec<u8>>> {
+        Box::pin(async move {
+            let manager = self.lock();
+            let kept = manager.gone && name.as_str() == RESULTS_NAME;
+            Ok(manager.results.clone().filter(|_| kept))
+        })
+    }
 }
 
 impl TaskLaunch for Fake {
@@ -262,7 +282,7 @@ impl TaskLaunch for Fake {
                     disk_bytes: 1 << 30,
                 },
                 image: match &request.work {
-                    TaskWork::Python { .. } => None,
+                    TaskWork::Python { .. } | TaskWork::Dbt(_) => None,
                     TaskWork::Container { .. } => Some(Image::Pinned {
                         reference: "launch.example/other".to_owned(),
                         digest: format!("sha256:{}", "b".repeat(64)),
@@ -271,6 +291,12 @@ impl TaskLaunch for Fake {
                 command: match &request.work {
                     TaskWork::Python { file } => Some(vec!["python".to_owned(), file.clone()]),
                     TaskWork::Container { .. } => Some(vec!["launch-command".to_owned()]),
+                    TaskWork::Dbt(dbt) => {
+                        Some(dbt.arguments(&request.parameters).map_err(|m| {
+                            ApiError::new(ErrorCode::InvalidRequest, m)
+                                .with_class(ARGUMENT_REFUSED, None)
+                        })?)
+                    }
                 },
                 env: std::collections::BTreeMap::new(),
                 mounts: Vec::new(),
@@ -382,6 +408,93 @@ async fn the_log_ends_once_the_sandbox_is_gone_or_the_wait_for_it_is_over() -> T
         let manager = fake.lock();
         assert_eq!(manager.logged, [(message.to_owned(), gone)]);
     }
+    Ok(())
+}
+
+async fn dbt_ended(
+    exit: i32,
+    results: Option<Value>,
+    vars: Value,
+) -> Result<(String, Fake), Box<dyn Error>> {
+    let (db, w) = run(json!([{
+        "key": "a",
+        "kind": "dbt",
+        "dbt": {"project": "/Volumes/c/s/v/shop", "target_schema": "shop", "vars": vars},
+    }]))
+    .await?;
+    let fake = Fake::new(Fate::Ending(End::Exited(exit), 2));
+    fake.lock().results = results.map(|r| r.to_string().into_bytes());
+    let claim = claim_one(&db).await?;
+    let task = SandboxTask {
+        executor: executor(&db),
+        sandboxes: &fake,
+        launch: &fake,
+        timing: timing(),
+        keep_every: Duration::from_millis(1),
+        logs: Some(&fake),
+    };
+    assert_eq!(task.run(&claim).await, Left::Ended);
+    let state = first(&db, w).await?;
+    Ok((state, fake))
+}
+
+#[tokio::test]
+async fn a_dbt_task_fails_with_the_model_that_failed() -> TestResult {
+    let failed = json!({"results": [
+        {"unique_id": "model.shop.ok", "status": "success"},
+        {"unique_id": "model.shop.daily", "status": "error", "message": "[X] no"},
+    ]});
+    for (exit, results, class, says) in [
+        (
+            1,
+            Some(failed),
+            MODEL_FAILED,
+            "model daily failed (1 of 2 failed): [X] no",
+        ),
+        (1, None, "KRISHIV_JOB_TASK_FAILED", "the task exited with 1"),
+        (65, None, PROJECT_INVALID, "could not read the project"),
+        (66, None, PACKAGES_FAILED, "packages could not be installed"),
+    ] {
+        let (state, fake) = dbt_ended(exit, results, json!({})).await?;
+        assert!(
+            state.starts_with("a 1 failed") && state.contains(class),
+            "{state}"
+        );
+        let manager = fake.lock();
+        let [(line, true)] = manager.logged.as_slice() else {
+            return Err("not one line after the sandbox".into());
+        };
+        assert!(line.contains(says), "{line}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_dbt_tasks_sandbox_reaches_the_compute_by_its_router_and_has_a_short_life() -> TestResult
+{
+    let (state, fake) = dbt_ended(0, None, json!({})).await?;
+    assert_eq!(state, "a 1 succeeded");
+    let manager = fake.lock();
+    let created = manager.created.first().ok_or("no sandbox")?;
+    let RequestedBy::Route {
+        attempt,
+        routes,
+        packages,
+    } = &created.requested_by
+    else {
+        return Err("not a routed sandbox".into());
+    };
+    assert_eq!((attempt.task.as_str(), attempt.attempt), ("a", 1));
+    assert_eq!((routes.len(), packages), (2, &true));
+    assert!(created.deadline.is_some_and(|d| d <= MAX_TIMEOUT));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_dbt_variable_without_its_parameter_starts_no_sandbox() -> TestResult {
+    let (state, fake) = dbt_ended(0, None, json!({"day": "{{ run.date }}"})).await?;
+    assert!(state.contains(ARGUMENT_REFUSED), "{state}");
+    assert!(fake.lock().created.is_empty());
     Ok(())
 }
 

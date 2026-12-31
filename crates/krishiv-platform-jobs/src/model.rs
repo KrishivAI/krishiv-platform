@@ -208,6 +208,8 @@ text_enum! {
         /// A pipeline's run, carried out by the pipelines module ([`crate::outside_task`]). Only a job that a pipeline
         /// manages has one.
         PipelineRefresh => "pipeline_refresh",
+        /// A dbt project of a volume, run by dbt in a sandbox of profile `task` ([`crate::dbt`]).
+        Dbt => "dbt",
     }
 }
 

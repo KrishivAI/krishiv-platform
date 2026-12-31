@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::condition::{Expression, Reference};
 use crate::cron::{CronError, Schedule};
+use crate::dbt::{DbtDefinition, MAX_TIMEOUT};
 use crate::model::{OverlapPolicy, RunIf, RunState, TaskKind};
 use krishiv_platform_loads::definition::IngestDefinition;
 
@@ -105,6 +106,9 @@ pub struct TaskDefinition {
     /// An `ingest` task's connection, target and streams.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ingest: Option<IngestDefinition>,
+    /// A `dbt` task's project, what dbt does with it and where it writes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dbt: Option<DbtDefinition>,
     /// A `run_job` task's job, its id or its name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub job: Option<String>,
@@ -206,6 +210,7 @@ impl NestedTask {
             command: Vec::new(),
             expression: None,
             ingest: None,
+            dbt: None,
             job: self.job,
             parameters: self.parameters,
             items: None,
@@ -295,7 +300,7 @@ pub struct Problem {
 }
 
 impl Problem {
-    fn at(pointer: String, message: impl Into<String>) -> Self {
+    pub(crate) fn at(pointer: String, message: impl Into<String>) -> Self {
         Self {
             pointer,
             message: message.into(),
@@ -366,7 +371,8 @@ fn check_for_each(i: usize, task: &TaskDefinition, problems: &mut Vec<Problem>) 
         | TaskKind::ForEach
         | TaskKind::Container
         | TaskKind::PipelineRefresh
-        | TaskKind::Ingest => {
+        | TaskKind::Ingest
+        | TaskKind::Dbt => {
             at(
                 "task/kind",
                 String::from("the nested task is `sql` or `run_job`"),
@@ -474,7 +480,7 @@ fn image_name(name: &str) -> bool {
 /// The problems of a `container` task's `image` and `command`, and of `command` on any other kind. A missing
 /// `image`, and an `image` on another kind, are found with the other kinds' fields.
 /// Whether `path` is written as a path in a volume. Whether it is there is known only when it is read.
-fn in_volume(path: &str) -> bool {
+pub(crate) fn in_volume(path: &str) -> bool {
     path.starts_with("/Volumes/") || path.starts_with("vol://")
 }
 
@@ -631,6 +637,19 @@ impl JobDefinition {
                     "a timeout is at least 1 second",
                 ));
             }
+            if task.kind == TaskKind::Dbt
+                && task
+                    .timeout_seconds
+                    .is_some_and(|s| u64::from(s) > MAX_TIMEOUT.as_secs())
+            {
+                problems.push(Problem::at(
+                    format!("/tasks/{i}/timeout_seconds"),
+                    format!(
+                        "at most {} seconds for a `dbt` task: dbt's sign-in to the compute lasts that long",
+                        MAX_TIMEOUT.as_secs()
+                    ),
+                ));
+            }
             if task.kind == TaskKind::Python
                 && task.file.as_deref().is_some_and(|file| !in_volume(file))
             {
@@ -651,6 +670,13 @@ impl JobDefinition {
                         .check()
                         .into_iter()
                         .map(|p| Problem::at(format!("/tasks/{i}/ingest{}", p.pointer), p.message)),
+                );
+            }
+            if let Some(dbt) = &task.dbt {
+                problems.extend(
+                    dbt.check()
+                        .into_iter()
+                        .map(|p| Problem::at(format!("/tasks/{i}/dbt{}", p.pointer), p.message)),
                 );
             }
             if task.after.is_empty() && task.run_if != RunIf::default() {
@@ -674,6 +700,7 @@ impl JobDefinition {
                 TaskKind::RunJob => "job",
                 TaskKind::ForEach => "items",
                 TaskKind::Container => "image",
+                TaskKind::Dbt => "dbt",
             };
             for (field, given) in [
                 ("statements", !task.statements.is_empty()),
@@ -681,6 +708,7 @@ impl JobDefinition {
                 ("image", task.image.is_some()),
                 ("expression", task.expression.is_some()),
                 ("ingest", task.ingest.is_some()),
+                ("dbt", task.dbt.is_some()),
                 ("job", task.job.is_some()),
                 ("items", task.items.is_some()),
             ] {
@@ -971,6 +999,7 @@ mod tests {
             command: Vec::new(),
             expression: None,
             ingest: None,
+            dbt: None,
             job: None,
             parameters: BTreeMap::new(),
             items: None,
@@ -1016,6 +1045,36 @@ mod tests {
             problem_pointers(job(vec![task])),
             ["/tasks/0/kind", "/tasks/0/ingest"]
         );
+    }
+
+    #[test]
+    fn only_a_dbt_task_has_dbt_and_it_is_checked() {
+        let mut task = sql("models", &[]);
+        task.dbt = serde_json::from_value(serde_json::json!({
+            "project": "/Volumes/main/analytics/shop",
+            "target_schema": "shop",
+            "threads": 99,
+        }))
+        .ok();
+        assert_eq!(
+            problem_pointers(job(vec![task.clone()])),
+            ["/tasks/0/dbt/threads", "/tasks/0/dbt"]
+        );
+        task.kind = TaskKind::Dbt;
+        task.statements.clear();
+        if let Some(dbt) = &mut task.dbt {
+            dbt.threads = 4;
+        }
+        assert!(problem_pointers(job(vec![task.clone()])).is_empty());
+        task.timeout_seconds = Some(901);
+        assert_eq!(
+            problem_pointers(job(vec![task.clone()])),
+            ["/tasks/0/timeout_seconds"]
+        );
+        task.timeout_seconds = Some(900);
+        assert!(problem_pointers(job(vec![task.clone()])).is_empty());
+        task.dbt = None;
+        assert_eq!(problem_pointers(job(vec![task])), ["/tasks/0/dbt"]);
     }
 
     fn job(tasks: Vec<TaskDefinition>) -> JobDefinition {

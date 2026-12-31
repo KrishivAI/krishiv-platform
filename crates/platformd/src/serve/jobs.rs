@@ -15,6 +15,7 @@ use super::config::ServeConfig;
 use super::log;
 use crate::install_authority::InstallAuthority;
 use crate::job_container::{ContainerLaunch, SandboxSlot};
+use crate::job_dbt::DbtLaunch;
 use crate::job_loops::{JobLoops, TaskSandboxes};
 use crate::job_python::PythonLaunch;
 use crate::volume_files::VolumeStore;
@@ -24,7 +25,7 @@ pub(super) struct TaskOutlets<'a> {
     pub config: &'a ServeConfig,
     pub logs: Option<Arc<dyn LogStore>>,
     pub sandboxes: &'a SandboxSlot,
-    /// The store of the volumes, where a `python` task's file lies.
+    /// The store of the volumes, where a `python` task's file and a `dbt` task's project lie.
     pub volumes: Option<&'a VolumeStore>,
 }
 
@@ -51,6 +52,7 @@ pub(super) fn job_loops(
                 manager: outlets.sandboxes.clone(),
                 container: ContainerLaunch::new(&outlets.config.jobs.container_images),
                 python: PythonLaunch::new(store, outlets.volumes),
+                dbt: DbtLaunch::new(store, outlets.volumes),
             }),
             pipelines: pipelines.clone(),
         }),

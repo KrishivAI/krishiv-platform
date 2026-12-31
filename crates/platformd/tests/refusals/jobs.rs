@@ -27,6 +27,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_run", [404, 404, 404, 200]),
     ("list_backfills", [404, 404, 404, 200]),
     ("get_run_logs", [404, 404, 404, 503]),
+    ("get_task_dbt_results", [404, 404, 404, 503]),
     ("get_task_output", [404, 404, 404, 200]),
     ("list_job_fires", [200, 200, 404, 200]),
     ("list_job_versions", [404, 404, 404, 200]),

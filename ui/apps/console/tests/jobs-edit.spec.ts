@@ -36,8 +36,8 @@ test("a two-task job with a daily schedule, its next run in its time zone", asyn
   // The new task's key takes focus and it runs after the last one.
   await expect(page.getByLabel("Key").nth(1)).toBeFocused();
   await page.getByLabel("Key").nth(1).fill("aggregate");
-  // The server does not run Python tasks yet, so a new task has no such type.
-  await expect(page.getByLabel("Type").nth(1).getByRole("option")).toHaveText(["SQL"]);
+  // The form writes SQL and dbt tasks, so a new task has no other type.
+  await expect(page.getByLabel("Type").nth(1).getByRole("option")).toHaveText(["SQL", "dbt"]);
   const second = page.getByRole("group", { name: "Task 2: aggregate" });
   await expect(second.getByRole("checkbox", { name: "extract" })).toBeChecked();
 

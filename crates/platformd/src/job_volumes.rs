@@ -176,6 +176,10 @@ impl VolumeReader for JobVolumes {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::path::Path;
+
+    use krishiv_platform_catalog::volumes::FilePath;
+    use krishiv_platform_catalog::volumes::handles::{self, Cut, MAX_LIFETIME, Staged};
     use krishiv_platform_testkit::TestDb;
 
     use super::*;
@@ -188,6 +192,54 @@ pub(crate) mod tests {
         pub(crate) volume: Uuid,
         pub(crate) owner: Uuid,
         pub(crate) outsider: Uuid,
+    }
+
+    /// Writes files into the volume, once per volume, as uploads whose copies have not run yet. `root` is the store's
+    /// folder.
+    pub(crate) async fn put(
+        v: &Owned,
+        root: &Path,
+        files: &[(&str, &[u8])],
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let mut tx = v.db.store.workspace(v.org, v.ws).await?;
+        sqlx::query(
+            "INSERT INTO volumes (org_id, workspace_id, object_id, kind, location, versions, created_by) \
+             VALUES ($1, $2, $3, 'managed', 'w/v/1/', true, $4)",
+        )
+        .bind(v.org)
+        .bind(v.ws)
+        .bind(v.volume)
+        .bind(v.owner)
+        .execute(&mut *tx)
+        .await?;
+        for (path, body) in files {
+            let path = FilePath::new(path)?;
+            let cut = Cut {
+                volume_id: v.volume,
+                path: &path,
+                principal_id: v.owner,
+                if_version: None,
+                replace_head: false,
+                lifetime: MAX_LIFETIME,
+            };
+            let handle = handles::cut(&mut tx, &cut).await?;
+            let staged = Staged {
+                etag: "e1",
+                size: i64::try_from(body.len())?,
+                checksum: Some("sha"),
+            };
+            handles::commit(&mut tx, handle.file_id, handle.id, &staged).await?;
+            let head: String =
+                sqlx::query_scalar("SELECT head_object FROM volume_files WHERE id = $1")
+                    .bind(handle.file_id)
+                    .fetch_one(&mut *tx)
+                    .await?;
+            let at = root.join(head);
+            std::fs::create_dir_all(at.parent().ok_or("no folder")?)?;
+            std::fs::write(at, body)?;
+        }
+        tx.commit().await?;
+        Ok(())
     }
 
     pub(crate) async fn volume() -> Result<Owned, Box<dyn std::error::Error>> {

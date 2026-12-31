@@ -36,6 +36,7 @@
 
   const log = () => import("./RunLog.svelte");
   const output = () => import("./RunOutput.svelte");
+  const dbtResults = () => import("./DbtResults.svelte");
 
   const tasks = $derived(runTasks(attempts));
   const view = $derived(parseRunView(page.url.searchParams));
@@ -184,6 +185,15 @@
             {#snippet children(RunOutput)}
               {#key `${of.task} ${of.pass}.${of.attempt}`}
                 <RunOutput {of} />
+              {/key}
+            {/snippet}
+          </Lazy>
+        {/if}
+        {#if shown.ended_at && defined.find((d) => d.key === task.key)?.kind === "dbt"}
+          <Lazy load={dbtResults} loading={Loading}>
+            {#snippet children(DbtResults)}
+              {#key `${of.task} ${of.pass}.${of.attempt}`}
+                <DbtResults {of} />
               {/key}
             {/snippet}
           </Lazy>

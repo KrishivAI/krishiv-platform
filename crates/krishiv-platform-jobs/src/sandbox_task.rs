@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The Python and container tasks: one attempt, run by one sandbox of profile `task`.
+//! The Python, container and dbt tasks: one attempt, run by one sandbox of profile `task`.
 //!
 //! [`SandboxTask::run`] takes a claim of Dispatch or a take-over of the Reaper and goes on until the attempt ended or
 //! this copy must let go of it:
@@ -18,18 +18,21 @@
 //!   then this copy writes how the attempt ended as the log's last line.
 //!
 //! What runs in the sandbox is given by a [`TaskLaunch`] of the composition: its size, environment, mounts and the
-//! run-as token, and for a `python` task its image and command. A `container` task's image and command are its
+//! run-as token, and for a `python` or `dbt` task its image and command. A `container` task's image and command are its
 //! definition's.
+//!
+//! A `dbt` task's failure names the first model that failed, from the results dbt left ([`crate::dbt`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
 use krishiv_platform_api::sandboxes::{
-    CreateSandbox, HomePath, InputFile, KEEP_EVERY, RequestedBy, ResultFile, SandboxFuture,
-    SandboxKey, SandboxOwner, SandboxService, SandboxState, SandboxView, StopReason,
+    ComputeRoute, CreateSandbox, HomePath, InputFile, KEEP_EVERY, RequestedBy, ResultFile,
+    SandboxFuture, SandboxKey, SandboxOwner, SandboxService, SandboxState, SandboxView, StopReason,
+    TaskAttempt,
 };
 use krishiv_platform_sandbox_backend::{Image, Mount, Profile, SandboxSize};
 use krishiv_platform_store::Store;
@@ -42,6 +45,8 @@ use krishiv_sandbox_protocol::{End as ProcessEnd, FileName};
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
+use crate::dbt::{self, DbtDefinition};
+use crate::dbt_results;
 use crate::definition::pinned_image;
 use crate::dispatch::Claim;
 use crate::executor::{Ended, Executor, Started};
@@ -97,6 +102,8 @@ pub enum TaskWork {
         /// The program and its arguments.
         command: Vec<String>,
     },
+    /// A `dbt` task.
+    Dbt(DbtDefinition),
 }
 
 impl TaskWork {
@@ -113,6 +120,7 @@ impl TaskWork {
                 })
             }
             TaskKind::Python => started.file.clone().map(|file| Self::Python { file }),
+            TaskKind::Dbt => started.dbt.clone().map(Self::Dbt),
             _ => None,
         }
     }
@@ -182,6 +190,7 @@ impl SandboxTask<'_> {
             claim,
             held: Held::new(self.executor, claim, self.timing),
             sandbox: None,
+            exit: None,
         };
         let end = match attempt.drive().await {
             Ok(never) => match never {},
@@ -195,7 +204,7 @@ impl SandboxTask<'_> {
 /// Runs the attempts of one sandbox task kind that the loops hand to one copy.
 #[derive(Clone)]
 pub struct SandboxRunner {
-    /// The kind it runs: `python` or `container`.
+    /// The kind it runs: `python`, `container` or `dbt`.
     pub kind: TaskKind,
     /// The store.
     pub store: Store,
@@ -323,6 +332,8 @@ struct Attempt<'a> {
     held: Held<'a>,
     /// The sandbox stored on the attempt.
     sandbox: Option<SandboxId>,
+    /// What its command exited with, once it has.
+    exit: Option<i32>,
 }
 
 impl Attempt<'_> {
@@ -342,7 +353,11 @@ impl Attempt<'_> {
         }
         let time_left = started
             .timeout
-            .unwrap_or(DEFAULT_TIMEOUT)
+            .unwrap_or(if claim.kind == TaskKind::Dbt {
+                dbt::MAX_TIMEOUT
+            } else {
+                DEFAULT_TIMEOUT
+            })
             .saturating_sub(started.running_for);
         self.held.deadline = Some(started.asked + time_left);
         let id = match stored {
@@ -376,6 +391,9 @@ impl Attempt<'_> {
         // A sandbox taken over may be near the end of its own lease: it is kept at once.
         let mut kept = stored.map_or_else(now, |_| Duration::ZERO);
         loop {
+            if let Some(ProcessEnd::Exited(code)) = view.end {
+                self.exit = Some(code);
+            }
             if let Some(end) = outcome(&view) {
                 return Err(end.into());
             }
@@ -410,7 +428,8 @@ impl Attempt<'_> {
             error.code(),
             ErrorCode::Unavailable | ErrorCode::Internal | ErrorCode::RateLimited
         ) {
-            return Err(failed(SANDBOX_REFUSED, error.message()).into());
+            let class = dbt::refusal(error).unwrap_or(SANDBOX_REFUSED);
+            return Err(failed(class, error.message()).into());
         }
         let retry = self.task.timing.retry;
         self.held.renewing(sleep(retry)).await
@@ -452,7 +471,7 @@ impl Attempt<'_> {
                 TaskWork::Container { image, command } => {
                     (Some(image.clone()), Some(command.clone()))
                 }
-                TaskWork::Python { .. } => (launch.image, launch.command),
+                TaskWork::Python { .. } | TaskWork::Dbt(_) => (launch.image, launch.command),
             };
             let create = CreateSandbox {
                 id: key.id,
@@ -464,13 +483,7 @@ impl Attempt<'_> {
                     SandboxOwner::Person(PersonId::from_uuid(started.run_as))
                 },
                 compute: Some(ComputeId::from_uuid(claim.compute_id)),
-                requested_by: RequestedBy::Run {
-                    job: JobId::from_uuid(started.job_id),
-                    run: RunId::from_uuid(claim.attempt.run_id),
-                    task: claim.attempt.task_key.clone(),
-                    repair_pass: claim.attempt.repair_pass,
-                    attempt: claim.attempt.attempt,
-                },
+                requested_by: requested_by(claim, started),
                 profile: Profile::Task,
                 size: launch.size,
                 image,
@@ -536,6 +549,28 @@ impl Attempt<'_> {
         Ok(())
     }
 
+    /// `end` with the model that failed, for a `dbt` task whose results say it. Results that cannot be read in
+    /// [`Timing::close`] leave it as it is.
+    async fn named(&mut self, end: &End, log: &LogKey) -> Result<End, Left> {
+        let (End::Failed(failure), Some(code), TaskKind::Dbt) = (end, self.exit, self.claim.kind)
+        else {
+            return Ok(end.clone());
+        };
+        if failure.class != TASK_FAILED {
+            return Ok(end.clone());
+        }
+        let results = match self.task.logs {
+            Some(logs) => {
+                let read = timeout(self.task.timing.close, dbt_results::kept(logs, log));
+                let read = self.held.renewing_through_cancel(read).await?;
+                read.ok().and_then(Result::ok).flatten()
+            }
+            None => None,
+        };
+        Ok(dbt::failure(code, results.as_ref())
+            .map_or_else(|| end.clone(), |(class, message)| failed(class, &message)))
+    }
+
     /// Stops what still runs, ends the log and writes the attempt's end.
     async fn end(&mut self, end: &End) -> Left {
         let (executor, claim) = (self.task.executor, self.claim);
@@ -554,13 +589,50 @@ impl Attempt<'_> {
             holder: claim.holder,
             attempt: claim.attempt.clone(),
         };
+        let end = match self.named(end, &log).await {
+            Ok(end) => end,
+            Err(left) => return left,
+        };
         let log = TaskLog::new(self.task.logs, log);
-        log.close(end, self.task.timing.lease / 4).await;
-        match self.held.stored(|| executor.finish(claim, end, None)).await {
+        log.close(&end, self.task.timing.lease / 4).await;
+        match self
+            .held
+            .stored(|| executor.finish(claim, &end, None))
+            .await
+        {
             Ok(Ended::Written) => Left::Ended,
             Ok(Ended::TakenOver) => Left::TakenOver,
             Err(_) => Left::NotRenewed,
         }
+    }
+}
+
+/// Who asks for the attempt's sandbox. dbt reaches the compute through the router, and the package hosts an admin listed;
+/// any other task has the sandbox's own endpoint.
+fn requested_by(claim: &Claim, started: &Started) -> RequestedBy {
+    let job = JobId::from_uuid(started.job_id);
+    let run = RunId::from_uuid(claim.attempt.run_id);
+    let task = claim.attempt.task_key.clone();
+    let (repair_pass, attempt) = (claim.attempt.repair_pass, claim.attempt.attempt);
+    if claim.kind == TaskKind::Dbt {
+        return RequestedBy::Route {
+            attempt: TaskAttempt {
+                job,
+                run,
+                task,
+                repair_pass,
+                attempt,
+            },
+            routes: BTreeSet::from([ComputeRoute::FlightSql, ComputeRoute::SparkConnect]),
+            packages: true,
+        };
+    }
+    RequestedBy::Run {
+        job,
+        run,
+        task,
+        repair_pass,
+        attempt,
     }
 }
 

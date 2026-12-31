@@ -10,6 +10,7 @@ import * as em from "#lib/i18n/gen/jobs-edit.ts";
 
 export type JobDefinition = components["schemas"]["JobDefinition"];
 type TaskDefinition = components["schemas"]["TaskDefinition"];
+type DbtDefinition = components["schemas"]["DbtDefinition"];
 
 /** Most tasks and triggers of one job and most retries of one task (the server's `definition.rs`). */
 export const MAX_TASKS = 100;
@@ -17,11 +18,30 @@ export const MAX_TRIGGERS = 10;
 export const MAX_RETRIES = 10;
 /** A retry's first wait when none is given (the server's `default_backoff`). */
 export const DEFAULT_BACKOFF = 30;
+/** Most threads and the longest time limit, in minutes, of a dbt task (the server's `dbt.rs`). */
+export const MAX_DBT_THREADS = 16;
+export const MAX_DBT_MINUTES = 15;
+export const DBT_COMMANDS = ["build", "run", "test", "seed", "snapshot"] as const;
 const MAX_NAME_CHARS = 128;
-export const TASK_KINDS = ["sql", "python", "condition", "run_job", "for_each", "ingest"] as const;
+export const TASK_KINDS = ["sql", "python", "condition", "run_job", "for_each", "ingest", "dbt"] as const;
 export type TaskKind = (typeof TASK_KINDS)[number];
 export const OVERLAPS = ["skip", "queue", "replace"] as const;
 export type Overlap = (typeof OVERLAPS)[number];
+
+/** A dbt task's fields by the server's names; one left empty is not sent. */
+export type DbtValues = {
+  project: string;
+  /** One of `DBT_COMMANDS`, or a saved one this page does not know. */
+  command: string;
+  select: string;
+  exclude: string;
+  full_refresh: boolean;
+  target_catalog: string;
+  target_schema: string;
+  /** dbt's variables, as the text of a JSON object. */
+  vars: string;
+  threads: number;
+};
 
 export type TaskValues = {
   key: string;
@@ -36,6 +56,8 @@ export type TaskValues = {
   expression: string;
   /** A run_job task's job, by id or name. */
   job: string;
+  /** What a dbt task runs. */
+  dbt: DbtValues;
   /** The branch the task is on, which the form does not show: it follows the keys of `after`. */
   when?: Record<string, boolean>;
   after: string[];
@@ -61,6 +83,20 @@ export type JobFormValues = {
 /** Problems by JSON pointer. */
 export type Problems = Record<string, string>;
 
+export function emptyDbt(): DbtValues {
+  return {
+    project: "",
+    command: "build",
+    select: "",
+    exclude: "",
+    full_refresh: false,
+    target_catalog: "",
+    target_schema: "",
+    vars: "",
+    threads: 4,
+  };
+}
+
 export function emptyTask(key = ""): TaskValues {
   return {
     key,
@@ -70,6 +106,7 @@ export function emptyTask(key = ""): TaskValues {
     file: "",
     expression: "",
     job: "",
+    dbt: emptyDbt(),
     after: [],
     retries: "0",
     backoff: "",
@@ -101,16 +138,41 @@ function seconds(text: string): number | undefined {
   return s >= 1 ? s : undefined;
 }
 
+/** Whether a dbt command can rebuild in full. */
+export const takesFullRefresh = (command: string): boolean => ["build", "run", "seed"].includes(command);
+
+/** The variables a text says: undefined when it is empty, null when it is not a JSON object. */
+function dbtVars(text: string): Record<string, unknown> | null | undefined {
+  if (text.trim() === "") return undefined;
+  try {
+    const v: unknown = JSON.parse(text);
+    return typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown> | null) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A dbt task's own object: what is left empty or off is not sent. */
+function dbtOf(d: DbtValues): DbtDefinition {
+  const all = { ...d, full_refresh: d.full_refresh && takesFullRefresh(d.command), vars: dbtVars(d.vars) };
+  return Object.fromEntries(
+    Object.entries(all)
+      .map(([k, v]) => [k, typeof v === "string" ? v.trim() : v] as const)
+      .filter(([, v]) => v),
+  ) as DbtDefinition;
+}
+
 /** The fields only the task's own type has. */
 function ownFields(
   t: TaskValues,
 ): Pick<
   TaskDefinition,
-  "statements" | "file" | "expression" | "job" | "parameters" | "items" | "concurrency" | "task" | "ingest"
+  "statements" | "file" | "expression" | "job" | "parameters" | "items" | "concurrency" | "task" | "ingest" | "dbt"
 > {
   if (t.kind === "sql") return { statements: t.statements.map((s) => s.trim()).filter((s) => s !== "") };
   if (t.kind === "python") return { file: t.file.trim() };
   if (t.kind === "condition") return { expression: t.expression.trim() };
+  if (t.kind === "dbt") return { dbt: dbtOf(t.dbt) };
   if (t.kind === "ingest") return { ingest: t.saved?.ingest };
   if (t.kind === "run_job")
     return { job: t.job.trim(), ...(t.saved?.parameters ? { parameters: t.saved.parameters } : {}) };
@@ -157,6 +219,9 @@ export function definitionOf(v: JobFormValues): JobDefinition {
 
 const KEY = /^[a-z][a-z0-9_]{0,63}$/;
 
+/** A folder of a volume; the server says what else is wrong with it. */
+const DBT_PROJECT = /^\/Volumes(\/[^/]+){3}/;
+
 /** `auto`, `shared:<name>` or `job:<size>`, as the server's `compute_ok` reads it. */
 const COMPUTE = /^(auto|(shared|job):.+)$/s;
 
@@ -196,6 +261,13 @@ export function check(v: JobFormValues): Problems {
       p[`${at}/retry_backoff_seconds`] = em.problemWhole();
     if (t.timeoutMin.trim() !== "" && seconds(t.timeoutMin) === undefined)
       p[`${at}/timeout_seconds`] = em.problemMinutes();
+    else if (t.kind === "dbt" && (seconds(t.timeoutMin) ?? 0) > MAX_DBT_MINUTES * 60)
+      p[`${at}/timeout_seconds`] = em.formDbtTimeLimitHelp({ max: MAX_DBT_MINUTES });
+    if (t.kind === "dbt") {
+      if (!DBT_PROJECT.test(t.dbt.project.trim())) p[`${at}/dbt/project`] = em.problemDbtProject();
+      if (t.dbt.target_schema.trim() === "") p[`${at}/dbt/target_schema`] = em.problemDbtSchema();
+      if (dbtVars(t.dbt.vars) === null) p[`${at}/dbt/vars`] = em.problemDbtVars();
+    }
     if (t.kind === "sql" && t.statements.every((s) => s.trim() === "")) p[`${at}/statements`] = em.problemStatements();
     if (t.kind === "python" && t.file.trim() === "") p[`${at}/file`] = em.problemFile();
     if (t.kind === "condition" && t.expression.trim() === "") p[`${at}/expression`] = em.problemExpression();
@@ -260,6 +332,7 @@ export function unclaimed(p: Problems, v: JobFormValues): [pointer: string, prob
     for (const f of ["key", "kind", "retries", "retry_backoff_seconds", "timeout_seconds"]) own.add(`${at}/${f}`);
     lists.push(`${at}/after`);
     if (t.kind === "sql") lists.push(`${at}/statements`);
+    else if (t.kind === "dbt") for (const f of Object.keys(t.dbt)) own.add(`${at}/dbt/${f}`);
     else if (t.kind !== "for_each" && t.kind !== "ingest")
       own.add(`${at}/${t.kind === "python" ? "file" : t.kind === "condition" ? "expression" : "job"}`);
   });

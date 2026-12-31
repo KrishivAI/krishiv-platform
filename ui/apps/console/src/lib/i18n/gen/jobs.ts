@@ -95,6 +95,7 @@ export const kindSql = (): string => msg("jobs", "kindSql", "SQL");
 export const kindPython = (): string => msg("jobs", "kindPython", "Python");
 export const kindCondition = (): string => msg("jobs", "kindCondition", "Condition");
 export const kindIngest = (): string => msg("jobs", "kindIngest", "Ingest");
+export const kindDbt = (): string => msg("jobs", "kindDbt", "dbt");
 export const kindRunJob = (): string => msg("jobs", "kindRunJob", "Run a job");
 export const kindForEach = (): string => msg("jobs", "kindForEach", "For each");
 export const statementsLine = (values: { count: number }): string => msg("jobs", "statementsLine", "Statements: {count}", values);

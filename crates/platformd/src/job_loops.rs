@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! The job scheduler's loops ([`Loops`]) in `platformd`, with the runners of SQL tasks ([`SqlRunner`]), child runs and
-//! `python` and `container` tasks ([`SandboxRunner`]; without sandbox settings each such attempt fails with the reason).
+//! `python`, `container` and `dbt` tasks ([`SandboxRunner`]; without sandbox settings each such attempt fails with the reason).
 //!
 //! They run only where a run can get a compute and a session: with the compute loop's settings and an install
 //! authority (the same two the compute loop needs). Without them nothing claims a run and it stays queued. The
@@ -35,6 +35,7 @@ use uuid::Uuid;
 
 use crate::install_authority::InstallAuthority;
 use crate::job_container::{ContainerLaunch, NoSandboxes, SandboxSlot};
+use crate::job_dbt::DbtLaunch;
 use crate::job_grants::HeldOnJobs;
 use crate::job_placement::JobPlacement;
 use crate::job_python::PythonLaunch;
@@ -58,13 +59,13 @@ pub(crate) struct JobLoops {
     pub metrics: Arc<Metrics>,
     /// Where the tasks' logs go; `None` without a store for the volumes.
     pub logs: Option<Arc<dyn LogStore>>,
-    /// Where `python` and `container` tasks run; `None` without sandbox settings.
+    /// Where `python`, `container` and `dbt` tasks run; `None` without sandbox settings.
     pub sandboxes: Option<TaskSandboxes>,
     /// The pipelines, whose runs are tasks of jobs.
     pub pipelines: Pipelines,
 }
 
-/// What the runners of `python` and `container` tasks are made of.
+/// What the runners of `python`, `container` and `dbt` tasks are made of.
 #[derive(Debug, Clone)]
 pub(crate) struct TaskSandboxes {
     /// The sandbox manager, once it has started.
@@ -73,13 +74,15 @@ pub(crate) struct TaskSandboxes {
     pub container: ContainerLaunch,
     /// What runs in a `python` attempt's sandbox.
     pub python: PythonLaunch,
+    /// What runs in a `dbt` attempt's sandbox.
+    pub dbt: DbtLaunch,
 }
 
 /// What the task runners are made of, beside the store and the compute.
 pub(crate) struct Runners {
     /// Where the tasks' logs go.
     pub logs: Option<Arc<dyn LogStore>>,
-    /// Where `python` and `container` tasks run.
+    /// Where `python`, `container` and `dbt` tasks run.
     pub sandboxes: Option<TaskSandboxes>,
     /// The pipelines, whose runs are tasks of jobs.
     pub pipelines: Pipelines,
@@ -161,7 +164,7 @@ pub(crate) fn loops(
     // Without sandboxes the kinds keep a runner: an attempt that nothing claims would wait for ever.
     type Sandboxed = (
         Arc<dyn SandboxService>,
-        [(TaskKind, Arc<dyn TaskLaunch>); 2],
+        [(TaskKind, Arc<dyn TaskLaunch>); 3],
     );
     let (manager, launches): Sandboxed = match runners.sandboxes {
         Some(sandboxes) => (
@@ -169,6 +172,7 @@ pub(crate) fn loops(
             [
                 (TaskKind::Container, Arc::new(sandboxes.container)),
                 (TaskKind::Python, Arc::new(sandboxes.python)),
+                (TaskKind::Dbt, Arc::new(sandboxes.dbt)),
             ],
         ),
         None => (
@@ -176,6 +180,7 @@ pub(crate) fn loops(
             [
                 (TaskKind::Container, Arc::new(NoSandboxes)),
                 (TaskKind::Python, Arc::new(NoSandboxes)),
+                (TaskKind::Dbt, Arc::new(NoSandboxes)),
             ],
         ),
     };

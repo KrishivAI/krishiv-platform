@@ -18,6 +18,7 @@ use std::pin::{Pin, pin};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use krishiv_sandbox_protocol::FileName;
 use serde::Serialize;
 use tokio::sync::Notify;
 use tokio::time::{sleep, timeout};
@@ -91,6 +92,16 @@ pub trait LogStore: fmt::Debug + Send + Sync + 'static {
 
     /// The attempt's stored output; `None` when none is.
     fn read_output<'a>(&'a self, key: &'a LogKey) -> LogFuture<'a, Option<Vec<u8>>>;
+
+    /// The file the attempt's sandbox left under `name`; `None` when none is kept or it has more than `most` bytes.
+    fn read_result<'a>(
+        &'a self,
+        _key: &'a LogKey,
+        _name: &'a FileName,
+        _most: u64,
+    ) -> LogFuture<'a, Option<Vec<u8>>> {
+        Box::pin(async { Ok(None) })
+    }
 }
 
 /// The length of a log of these chunks.

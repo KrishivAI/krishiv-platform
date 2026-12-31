@@ -12,6 +12,8 @@ export const kindPython = (): string => msg("jobs-edit", "kindPython", "Python")
 export const kindCondition = (): string => msg("jobs-edit", "kindCondition", "Condition");
 export const kindIngest = (): string => msg("jobs-edit", "kindIngest", "Ingest");
 export const formIngestKept = (): string => msg("jobs-edit", "formIngestKept", "This task's source and tables are kept as saved.");
+export const kindDbt = (): string => msg("jobs-edit", "kindDbt", "dbt");
+export const formDbtTimeLimitHelp = (values: { max: string | number }): string => msg("jobs-edit", "formDbtTimeLimitHelp", "A dbt task has {max} minutes at most, and when empty.", values);
 export const kindRunJob = (): string => msg("jobs-edit", "kindRunJob", "Run a job");
 export const kindForEach = (): string => msg("jobs-edit", "kindForEach", "For each");
 export const formForEachHelp = (): string => msg("jobs-edit", "formForEachHelp", "The items, the number at once and the task run for each are set through the API. Saving here keeps them.");
@@ -33,6 +35,9 @@ export const problemWhole = (): string => msg("jobs-edit", "problemWhole", "A wh
 export const problemMinutes = (): string => msg("jobs-edit", "problemMinutes", "Minutes above 0, with up to 3 decimals.");
 export const problemStatements = (): string => msg("jobs-edit", "problemStatements", "A SQL task has at least one statement.");
 export const problemFile = (): string => msg("jobs-edit", "problemFile", "A Python task names its file.");
+export const problemDbtProject = (): string => msg("jobs-edit", "problemDbtProject", "A folder of a volume, as /Volumes/main/etl/shop.");
+export const problemDbtSchema = (): string => msg("jobs-edit", "problemDbtSchema", "A dbt task names a schema.");
+export const problemDbtVars = (): string => msg("jobs-edit", "problemDbtVars", "A JSON object, or nothing.");
 export const problemExpression = (): string => msg("jobs-edit", "problemExpression", "A condition task has an expression.");
 export const problemJob = (): string => msg("jobs-edit", "problemJob", "A run-a-job task names its job.");
 export const problemAfterUnknown = (): string => msg("jobs-edit", "problemAfterUnknown", "No task has this key.");

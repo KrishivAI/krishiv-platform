@@ -36,13 +36,13 @@ const PARAMETERS: &str = "KRISHIV_JOB_PARAMETERS";
 
 /// The volumes' files on the install's store.
 #[derive(Debug, Clone)]
-enum TaskFiles {
+pub(crate) enum TaskFiles {
     Bucket(Files<StaticBackend<StoreTransport>>),
     Folder(Files<FolderBackend>),
 }
 
 impl TaskFiles {
-    fn of(store: &Store, volumes: &VolumeStore) -> Self {
+    pub(crate) fn of(store: &Store, volumes: &VolumeStore) -> Self {
         let holds = Arc::new(RoleCheck::new(store.clone()));
         match volumes {
             VolumeStore::Bucket { store: bucket, .. } => {
@@ -55,7 +55,7 @@ impl TaskFiles {
         }
     }
 
-    async fn content(
+    pub(crate) async fn content(
         &self,
         caller: Caller,
         workspace_id: Uuid,
@@ -87,7 +87,7 @@ pub(crate) struct PythonLaunch {
     files: Option<TaskFiles>,
 }
 
-fn refused(message: impl Into<String>) -> ApiError {
+pub(crate) fn refused(message: impl Into<String>) -> ApiError {
     ApiError::new(ErrorCode::InvalidRequest, message)
 }
 
@@ -178,58 +178,16 @@ mod tests {
     use std::path::Path;
     use std::time::Duration;
 
-    use krishiv_platform_catalog::volumes::FilePath;
-    use krishiv_platform_catalog::volumes::handles::{self, Cut, MAX_LIFETIME, Staged};
     use krishiv_platform_jobs::scheduler::AttemptKey;
 
     use super::*;
     use crate::job_container::NoSandboxes;
-    use crate::job_volumes::tests::{Owned, volume};
+    use crate::job_volumes::tests::{Owned, put, volume};
 
     const CODE: &[u8] = b"print('hello')\n";
 
-    /// Writes `CODE` to `path` of the volume, as an upload whose copy has not run yet.
     async fn write(v: &Owned, root: &Path, path: &str) {
-        let mut tx = v.db.store.workspace(v.org, v.ws).await.unwrap();
-        sqlx::query(
-            "INSERT INTO volumes (org_id, workspace_id, object_id, kind, location, versions, created_by) \
-             VALUES ($1, $2, $3, 'managed', 'w/v/1/', true, $4)",
-        )
-        .bind(v.org)
-        .bind(v.ws)
-        .bind(v.volume)
-        .bind(v.owner)
-        .execute(&mut *tx)
-        .await
-        .unwrap();
-        let path = FilePath::new(path).unwrap();
-        let cut = Cut {
-            volume_id: v.volume,
-            path: &path,
-            principal_id: v.owner,
-            if_version: None,
-            replace_head: false,
-            lifetime: MAX_LIFETIME,
-        };
-        let handle = handles::cut(&mut tx, &cut).await.unwrap();
-        let staged = Staged {
-            etag: "e1",
-            size: 15,
-            checksum: Some("sha"),
-        };
-        handles::commit(&mut tx, handle.file_id, handle.id, &staged)
-            .await
-            .unwrap();
-        let head: String =
-            sqlx::query_scalar("SELECT head_object FROM volume_files WHERE volume_id = $1")
-                .bind(v.volume)
-                .fetch_one(&mut *tx)
-                .await
-                .unwrap();
-        tx.commit().await.unwrap();
-        let at = root.join(head);
-        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
-        std::fs::write(at, CODE).unwrap();
+        put(v, root, &[(path, CODE)]).await.unwrap();
     }
 
     fn request(v: &Owned, run_as: Uuid, work: TaskWork) -> LaunchRequest {
