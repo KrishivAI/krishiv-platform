@@ -3827,6 +3827,12 @@ class ReportsSeen(TypedDict):
     taken_today: Required[int]
 
 
+class ResetSignIn(TypedDict):
+    """`POST /api/v1/org/people/{person}:reset-credentials` and `:reset-second-step`; the body is optional."""
+
+    email_to: NotRequired[str]
+
+
 class ResolveGitConflict(TypedDict):
     """The settling of one conflict."""
 
@@ -5091,7 +5097,7 @@ Decision: TypeAlias = Union[Literal["keep", "full_refresh"], str]
 
 Edition: TypeAlias = Union[Literal["open", "enterprise", "cloud"], str]
 
-EmailOutcome: TypeAlias = Union[Literal["sent", "failed", "not_configured"], str]
+EmailOutcome: TypeAlias = Union[Literal["sent", "failed", "not_configured", "not_requested"], str]
 
 EmailReason: TypeAlias = Union[Literal["unresolved", "address_refused", "connect", "tls", "sign_in", "sender_refused", "recipient_refused", "message_refused", "timeout", "daily_limit", "settings_refused", "settings_unreadable", "protocol"], str]
 
@@ -5818,6 +5824,7 @@ __all__ = [
     "ReportTokens",
     "ReportedByCompute",
     "ReportsSeen",
+    "ResetSignIn",
     "ResolveGitConflict",
     "ResourceBody",
     "ResourceGroup",

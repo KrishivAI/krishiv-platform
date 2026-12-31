@@ -7855,7 +7855,8 @@
             "enum": [
               "sent",
               "failed",
-              "not_configured"
+              "not_configured",
+              "not_requested"
             ],
             "type": "string"
           },
@@ -17229,6 +17230,17 @@
           "gaps",
           "lost_bytes"
         ],
+        "type": "object"
+      },
+      "ResetSignIn": {
+        "additionalProperties": false,
+        "description": "`POST /api/v1/org/people/{person}:reset-credentials` and `:reset-second-step`; the body is optional.",
+        "properties": {
+          "email_to": {
+            "description": "Emails the link to this address, which must be the person's own. Whoever reads that mailbox can take over the\naccount, and the platform does not check whose it is: give it only when you know it is theirs. Absent: no\nemail, only the link of the answer.",
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "ResolveGitConflict": {
@@ -28114,7 +28126,7 @@
             }
           }
         },
-        "summary": "Sends a test email to the caller's own address; a console session only.",
+        "summary": "Sends a test email to the caller's own address; a console session only. A retry with the same `Idempotency-Key` sends no second one: while the first is under way, or when its end was lost, it is answered `failed` with `timeout`.",
         "x-krishiv-needs": {
           "resource_kind": "organization",
           "verb": "manage"
@@ -29607,6 +29619,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetSignIn"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
@@ -29647,7 +29669,7 @@
             }
           }
         },
-        "summary": "Deletes a person's credentials, ends their sessions and tokens, and makes a reset code, shown once. A console session only: a token is `403 session_required`.",
+        "summary": "Deletes a person's credentials, ends their sessions and tokens, and makes a reset code, shown once. The body is optional: with `email_to` the link is emailed too. A console session only: a token is `403 session_required`.",
         "x-krishiv-needs": {
           "resource_kind": "organization",
           "verb": "manage"
@@ -29689,6 +29711,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetSignIn"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
@@ -29729,7 +29761,7 @@
             }
           }
         },
-        "summary": "Deletes a person's passkeys, authenticator app and recovery codes, keeps their password, API tokens and MCP token ids, ends their sessions, and makes a reset code, shown once, that is redeemed together with the password. To cut off the tokens too, use `:reset-credentials`. A console session only: a token is `403 session_required`.",
+        "summary": "Deletes a person's passkeys, authenticator app and recovery codes, keeps their password, API tokens and MCP token ids, ends their sessions, and makes a reset code, shown once, that is redeemed together with the password. To cut off the tokens too, use `:reset-credentials`. The body is optional: with `email_to` the link is emailed too. A console session only: a token is `403 session_required`.",
         "x-krishiv-needs": {
           "resource_kind": "organization",
           "verb": "manage"

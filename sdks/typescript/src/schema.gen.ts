@@ -1051,7 +1051,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Sends a test email to the caller's own address; a console session only. */
+        /** Sends a test email to the caller's own address; a console session only. A retry with the same `Idempotency-Key` sends no second one: while the first is under way, or when its end was lost, it is answered `failed` with `timeout`. */
         post: operations["test_org_mail"];
         delete?: never;
         options?: never;
@@ -1294,7 +1294,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Deletes a person's credentials, ends their sessions and tokens, and makes a reset code, shown once. A console session only: a token is `403 session_required`. */
+        /** Deletes a person's credentials, ends their sessions and tokens, and makes a reset code, shown once. The body is optional: with `email_to` the link is emailed too. A console session only: a token is `403 session_required`. */
         post: operations["reset_person_credentials"];
         delete?: never;
         options?: never;
@@ -1311,7 +1311,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Deletes a person's passkeys, authenticator app and recovery codes, keeps their password, API tokens and MCP token ids, ends their sessions, and makes a reset code, shown once, that is redeemed together with the password. To cut off the tokens too, use `:reset-credentials`. A console session only: a token is `403 session_required`. */
+        /** Deletes a person's passkeys, authenticator app and recovery codes, keeps their password, API tokens and MCP token ids, ends their sessions, and makes a reset code, shown once, that is redeemed together with the password. To cut off the tokens too, use `:reset-credentials`. The body is optional: with `email_to` the link is emailed too. A console session only: a token is `403 session_required`. */
         post: operations["reset_person_second_step"];
         delete?: never;
         options?: never;
@@ -9111,7 +9111,7 @@ export interface components {
             idle_timeout?: number | null;
         };
         /** @description What happened to an email. */
-        EmailOutcome: ("sent" | "failed" | "not_configured") | string;
+        EmailOutcome: ("sent" | "failed" | "not_configured" | "not_requested") | string;
         /** @description Why an email was not sent. */
         EmailReason: ("unresolved" | "address_refused" | "connect" | "tls" | "sign_in" | "sender_refused" | "recipient_refused" | "message_refused" | "timeout" | "daily_limit" | "settings_refused" | "settings_unreadable" | "protocol") | string;
         /** @description The result of an email; it holds nothing the mail server said but its number. */
@@ -12665,6 +12665,15 @@ export interface components {
              * @description The records taken in this UTC day.
              */
             taken_today: number;
+        };
+        /** @description `POST /api/v1/org/people/{person}:reset-credentials` and `:reset-second-step`; the body is optional. */
+        ResetSignIn: {
+            /**
+             * @description Emails the link to this address, which must be the person's own. Whoever reads that mailbox can take over the
+             *     account, and the platform does not check whose it is: give it only when you know it is theirs. Absent: no
+             *     email, only the link of the answer.
+             */
+            email_to?: string;
         };
         /** @description The settling of one conflict. */
         ResolveGitConflict: {
@@ -18668,7 +18677,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ResetSignIn"];
+            };
+        };
         responses: {
             /** @description The reset code. */
             200: {
@@ -18709,7 +18722,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ResetSignIn"];
+            };
+        };
         responses: {
             /** @description The reset code. */
             200: {

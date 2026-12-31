@@ -945,7 +945,7 @@ async fn an_email_goes_through_the_server_that_is_set_when_it_is_counted() -> Te
 }
 
 #[tokio::test]
-async fn one_organization_has_nothing_of_anothers_server() -> TestResult {
+async fn an_organization_has_nothing_of_the_other_ones_server() -> TestResult {
     let w = World::new(Mailer::Limit(50)).await?;
     let set = w.put(0, relay()).await?;
     let bea = w.second().await?;
