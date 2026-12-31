@@ -1159,7 +1159,7 @@
             <ErrorState read error={openError} onRetry={() => void open(ws, file, true)} />
           {:else if opening}
             <p class="sqlx-ok" role="status" aria-live="polite">{m.opening({ name: tabName(file) })}</p>
-          {:else if noCompute}
+          {:else if noCompute && !reopened}
             <Empty icon="cpu" title={m.noComputeTitle()} body={m.noComputeBody()} />
           {:else if stopped && runError}
             {@const compute = stopped}

@@ -99,6 +99,7 @@
   let certifyFor = $state.raw({ object: "", time: 0 });
   let certifySaid = $state("");
   let copied = $state("");
+  let nameFailed = $state(false);
   /** The page's address, shown to copy by hand when it could not be copied. */
   let linkFailed = $state("");
   // The page stays mounted from object to object: neither the open form nor what was said belongs to the next one.
@@ -107,23 +108,26 @@
     certifying = false;
     certifySaid = "";
     copied = "";
+    nameFailed = false;
     linkFailed = "";
     lead = undefined;
     more = [];
     ask = undefined;
   });
   async function copyName(text: string) {
-    copied = "";
+    copied = linkFailed = "";
+    nameFailed = false;
     // On a server opened without https the browser has no clipboard at all, which throws here too.
     try {
       await navigator.clipboard.writeText(text);
       copied = m.nameCopied();
     } catch {
-      // The name stands on the page to be selected.
+      nameFailed = true;
     }
   }
   async function copyLink() {
     copied = linkFailed = "";
+    nameFailed = false;
     const at = new URL(page.url.href);
     at.searchParams.delete("share");
     const address = at.origin + at.pathname + at.search;
@@ -269,6 +273,7 @@
       {/snippet}
     </PageHead>
     <span class="sr-only" role="status">{copied || certifySaid}</span>
+    {#if nameFailed}<p role="alert">{b.nameCopyFailed()}</p>{/if}
     {#if linkFailed}
       <div class="k-field o-link" role="alert">
         <label for="o-link">{b.copyFailed()}</label>

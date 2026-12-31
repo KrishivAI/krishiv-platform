@@ -68,7 +68,8 @@ describe("saving", () => {
     const save = (sql: string) => createSavedQuery("w", "Late", sql, keys);
     post.mockRejectedValueOnce(taken()).mockRejectedValueOnce(new TypeError("Failed to fetch"));
     await expect(save("SELECT 1")).rejects.toThrow("Failed to fetch");
-    post.mockRejectedValueOnce(taken()).mockResolvedValueOnce(made);
+    // "late" was deleted meanwhile: the retry still asks for the query that was perhaps made.
+    post.mockResolvedValueOnce(made);
     await save("SELECT 1");
     // That Save is done: the same text saved once more is a new query.
     post.mockResolvedValueOnce(made);
@@ -77,9 +78,8 @@ describe("saving", () => {
       const init = c[1] as unknown as { headers: Record<string, string>; body: { name: string } };
       return [init.body.name, init.headers["Idempotency-Key"]];
     });
-    expect(sent.map(([name]) => name)).toEqual(["late", "late_2", "late", "late_2", "late"]);
-    expect(sent[2]).toEqual(sent[0]);
-    expect(sent[3]).toEqual(sent[1]);
+    expect(sent.map(([name]) => name)).toEqual(["late", "late_2", "late_2", "late"]);
+    expect(sent[2]).toEqual(sent[1]);
     expect(new Set(sent.map(([, key]) => key)).size).toBe(3);
   });
 

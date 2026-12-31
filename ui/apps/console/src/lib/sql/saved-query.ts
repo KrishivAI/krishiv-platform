@@ -42,8 +42,9 @@ export function nameOfTitle(title: string, n = 1): string {
 }
 
 /**
- * The keys of one Save's creates. A name that is taken makes a second create, so each has its own; a create whose
- * answer was lost is sent again with the key it had, and the server gives the query it made instead of making another.
+ * The key of one Save's create whose answer did not come. The next try begins with that name, not with the first one:
+ * a name that was taken may be free by then, and the query that was perhaps made would be made once more under it. Sent
+ * again with the key it had, the server gives the query it made instead of making another.
  */
 export type CreateKeys = Map<string, string>;
 
@@ -60,9 +61,14 @@ export async function createSavedQuery(
 ): Promise<SavedQueryObject> {
   const document = { version: DOCUMENT_VERSION, ...like, title: title.trim(), sql } as unknown as Sent;
   let taken: unknown;
-  for (let n = 1; n <= NAME_TRIES; n++) {
+  const numbered = (n: number) => {
     const write = { name: nameOfTitle(title, n), document };
-    const of = JSON.stringify([ws, write]);
+    return { write, of: JSON.stringify([ws, write]) };
+  };
+  let first = 1;
+  for (let n = 1; n <= NAME_TRIES; n++) if (keys.has(numbered(n).of)) first = n;
+  for (let n = first; n <= NAME_TRIES; n++) {
+    const { write, of } = numbered(n);
     const key = keys.get(of) ?? crypto.randomUUID();
     keys.set(of, key);
     try {
@@ -77,6 +83,7 @@ export async function createSavedQuery(
       return made;
     } catch (e) {
       if (!(e instanceof ApiError) || e.errorClass !== "KRISHIV_OBJECT_NAME_TAKEN") throw e;
+      keys.delete(of);
       taken = e;
     }
   }

@@ -56,6 +56,60 @@ test("History asks the server only for what was typed in an editor", async ({ pa
   expect(new URL((await asked).url()).searchParams.get("source")).toBe("sql_editor");
 });
 
+test("History goes on past its first page, with the same week", async ({ page }) => {
+  await open(page, {}, lastList());
+  const asked: (string | null)[][] = [];
+  let fails = true;
+  await page.route(
+    (url) => url.pathname === `${WS}/queries`,
+    (route) => {
+      const q = new URL(route.request().url()).searchParams;
+      const token = q.get("page_token");
+      asked.push([token, q.get("from")]);
+      // The first page has no text yet; the last one fails once.
+      if (token === "p3" && fails) {
+        fails = false;
+        return route.fulfill({ status: 503, json: { error: { code: "KRISHIV_UNAVAILABLE", message: "no" } } });
+      }
+      const row = (n: string, text: string | null) =>
+        lastRow({ id: `cmp-2/s-1/${n}`, query_id: n, statement_text: text, ended_at: "2026-11-28T17:21:00Z" });
+      const [items, next] =
+        token === null
+          ? [[row("q_1", null)], "p2"]
+          : token === "p2"
+            ? [[row("q_2", "SELECT 2")], "p3"]
+            : [[row("q_3", "SELECT 3")], null];
+      return route.fulfill({ json: { items, next_page_token: next } });
+    },
+  );
+  const past = await history(page);
+  await expect(past.getByRole("button", { name: "SELECT 2" })).toBeVisible();
+  await expect(past).not.toContainText("You ran no query");
+  await past.getByRole("button", { name: "Show more" }).click();
+  await expect(past.getByRole("alert")).toHaveText("The history did not load.");
+  await past.getByRole("button", { name: "Show more" }).click();
+  await expect(past.getByRole("button", { name: "SELECT 3" })).toBeVisible();
+  await expect(past.getByRole("button", { name: "SELECT 2" })).toBeVisible();
+  await expect(past.getByRole("button", { name: "Show more" })).toHaveCount(0);
+  await expect(past.locator(".sqlx-hist")).toBeFocused();
+  expect(asked.map(([token]) => token)).toEqual([null, "p2", "p3", "p3"]);
+  expect(new Set(asked.map(([, from]) => from)).size).toBe(1);
+});
+
+test("a kept query of History offers its text also to somebody who may use no compute any more", async ({ page }) => {
+  const error = { class: "UNRESOLVED_COLUMN", sqlstate: "42703", message: "There is no column model." };
+  await open(
+    page,
+    { state: () => statement("failed", { error }) },
+    { ...lastList(lastRow({ state: "failed" })), [`GET ${WS}/computes`]: { json: { items: [] } } },
+  );
+  await expect(page.getByRole("heading", { name: "No compute to run on" })).toBeVisible();
+  const past = await history(page);
+  await past.getByRole("button", { name: LAST_TEXT }).click();
+  await page.getByRole("main").getByRole("button", { name: "Open its text" }).click();
+  await expect(page.getByRole("textbox", { name: /SQL/ })).toContainText(LAST_TEXT);
+});
+
 test("on a phone History opens over the page and fits it", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page, {}, lastList(lastRow()));

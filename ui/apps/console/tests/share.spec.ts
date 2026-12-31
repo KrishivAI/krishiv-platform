@@ -336,6 +336,16 @@ test("Copy link in the page's menu shows the address where the browser has no cl
   await expect(page.getByRole("main").getByLabel("The link could not be copied.")).toHaveValue(/\/order\?kind=table$/);
 });
 
+test("Copy name says it when the browser has no clipboard", async ({ page }) => {
+  await open(page, {}, { query: "?kind=table" });
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true }));
+  await page.getByRole("button", { name: /^More actions/ }).click();
+  await page.getByRole("menuitem", { name: "Copy name" }).click();
+  await expect(page.getByRole("main").getByRole("alert")).toHaveText(
+    "Copying did not work. Select the name and copy it.",
+  );
+});
+
 for (const [several, words] of [
   [false, "from the workspace"],
   [true, "from acme"],
