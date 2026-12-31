@@ -22,7 +22,8 @@
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { isManaged } from "#lib/jobs/managed.ts";
   import { nextRun, runStateView, unscheduledText, type Job, type Run } from "#lib/jobs/model.ts";
-  import { jobFiresQuery, jobQuery, jobRunsQuery } from "#lib/jobs/queries.ts";
+  import { forgetOthers, jobQuery, keepAnswer } from "#lib/jobs/one.ts";
+  import { jobFiresQuery, jobRunsQuery } from "#lib/jobs/queries.ts";
   import { LIVE_POLL_MS } from "#lib/queries/live.ts";
   import { GRID_RUNS } from "#lib/jobs/run-view.ts";
   import { atText } from "#lib/jobs/when.ts";
@@ -41,9 +42,9 @@
   const name = $derived(page.params.job ?? "");
   const client = useQueryClient();
   const job = createQuery(() => jobQuery(ws, name));
-  // Nothing read before stays once the server says there is no such job (any more), nor beside the page.
+  // Nothing read before stays once the server says there is no such job (any more), nor beside the page (`jobQuery`).
   const missing = $derived(job.error instanceof ApiError && job.error.status === 404);
-  const j = $derived(missing ? undefined : job.data);
+  const j = $derived(job.data ?? undefined);
   // `job=` takes the job's id, so the fires wait for the job.
   const fires = createQuery(() => ({ ...jobFiresQuery(ws, j?.id ?? ""), enabled: j !== undefined }));
   const next = $derived(j && fires.data ? nextRun(j, fires.data.fires[0], fires.data.complete) : undefined);
@@ -110,15 +111,17 @@
   let queued = $state<string | undefined>();
   // The parameters' values for one run, while Run now asks for them.
   let given = $state<Record<string, string> | undefined>();
-  // The page stays when another job is chosen beside it: what was asked and said is about the job before.
+  // The page stays when another job is chosen beside it, or when its name now belongs to another job: what was asked,
+  // typed and said is about the job before.
+  const readId = $derived(j?.id);
   $effect.pre(() => {
-    void [ws, name];
+    void [ws, name, readId];
     untrack(() => {
       failed = queued = given = backfilled = undefined;
       backfillOpen = false;
     });
   });
-  const isShown = (sent: Sent) => sent.ws === ws && sent.name === name;
+  const isShown = (sent: Sent) => sent.ws === ws && sent.name === name && sent.id === readId;
   function send(verb: Verb, of: Job) {
     // Every value the person saw, also those that are the job's own: these can change before a next try, and the run is
     // the one shown.
@@ -132,7 +135,7 @@
   const runKey = retryKey();
   const act = createMutation(() => ({
     mutationFn: async ({ verb, parameters, ...of }: Sent): Promise<{ run?: Run; job?: Job }> => {
-      const params = { params: { path: { ws: of.ws, job: of.name } } };
+      const params = { params: { path: { ws: of.ws, job: of.id } } };
       if (verb === "run") {
         return {
           run: body(
@@ -155,7 +158,10 @@
       queued = undefined;
     },
     onSuccess: (done: { run?: Run; job?: Job }, sent: Sent) => {
-      if (done.job) client.setQueryData(jobKeys.job(sent.ws, sent.name), done.job);
+      if (done.job) {
+        void keepAnswer(client, jobKeys.job(sent.ws, sent.name), done.job);
+        void forgetOthers(client, sent.ws, sent.id, sent.name);
+      }
       if (!done.run) return;
       runKey.done();
       if (!isShown(sent)) return;
@@ -272,9 +278,11 @@
         <a class="k-btn" href={resolve("/(app)/w/[ws]/jobs", { ws })}>{m.backToList()}</a>
       {/snippet}
     </Empty>
-  {:else if job.isError}
+  {:else if job.isError && !j}
     <ErrorState read error={job.error} onRetry={() => job.refetch()} />
   {:else if j}
+    <!-- A refresh that failed says so and keeps the page: values for a run may be typed in it. -->
+    {#if job.isError}<ErrorState read error={job.error} onRetry={() => job.refetch()} />{/if}
     {#if given}
       {@const defaults = given}
       <Lazy load={runValues}>
@@ -343,7 +351,7 @@
       {@const other = tab === "tasks" ? "tasks" : "settings"}
       <Lazy load={jobTab} loading={Loading}>
         {#snippet children(JobTab)}
-          <JobTab {ws} {name} job={j} tab={other} {now} />
+          {#key j.id}<JobTab {ws} job={j} tab={other} {now} />{/key}
         {/snippet}
       </Lazy>
       <!-- Which step failed in which run; with one step the list of runs says the same. -->

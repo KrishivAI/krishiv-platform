@@ -18,7 +18,7 @@
   import Icon from "#lib/ui/Icon.svelte";
   import ListRow from "#lib/ui/ListRow.svelte";
   import { firstFailure, runStateView, type Attempt, type Run, type TaskDef } from "./model.ts";
-  import { jobQuery } from "./queries.ts";
+  import { jobQuery, keepAnswer } from "./one.ts";
   import { jobVersionQuery, repairTasks, replaySplit, type RepairTask } from "./rerun.ts";
   import { REPLAY_SERVED } from "./served.ts";
 
@@ -51,7 +51,7 @@
     ...jobQuery(ws, run.job_id),
     enabled: open !== undefined || ended === "succeeded",
   }));
-  const current = $derived(job.data);
+  const current = $derived(job.data ?? undefined);
   // A repair with another version changes the run's version; `original` still runs the one it started with.
   const first = $derived(run.first_job_version ?? run.job_version);
   const choice = $derived(current !== undefined && current.current_version !== first);
@@ -128,7 +128,7 @@
       ),
     onSuccess: (done: Run, s: SentRepair) => {
       repairKey.done();
-      client.setQueryData(jobKeys.run(s.ws, s.run), done);
+      void keepAnswer(client, jobKeys.run(s.ws, s.run), done);
       stale(done, s);
       if (!here(s)) return;
       open = undefined;
@@ -239,7 +239,7 @@
   bind:open={() => open === "replay", (on) => (open = on ? "replay" : undefined)}
   title={m.replayTitle({ run: run.id })}
   action={m.replayAction()}
-  busy={replay.isPending || job.isError || !current || split.runs.length === 0}
+  busy={replay.isPending || job.isError || !current || !attempts || split.runs.length === 0}
   onconfirm={() => replay.mutate(sent({ from_task: from }))}
 >
   {#if open === "replay"}

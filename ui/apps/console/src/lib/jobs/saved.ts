@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 // A saved job as the editor's form, and the edit as a `PATCH`. Apart from `form.ts`, so that the new-job route, which
 // needs neither, does not load them.
-import { definitionOf, OVERLAPS, TASK_KINDS, type JobDefinition, type JobFormValues, type Overlap } from "./form.ts";
+import { definitionOf, OVERLAPS, TASK_KINDS, type JobDefinition, type JobFormValues } from "./form.ts";
 import type { Job } from "./model";
 
 /** Seconds as the minutes a field shows (up to 3 decimals), or "" for none. */
@@ -28,24 +28,22 @@ export function jobForm(job: Job): JobFormValues {
       retries: String(t.retries ?? 0),
       backoff: t.retry_backoff_seconds == null ? "" : String(t.retry_backoff_seconds),
       timeoutMin: minutes(t.timeout_seconds),
-      ...(t.run_if || t.capture_result || t.parameters || t.items || t.concurrency || t.task || t.ingest
-        ? {
-            saved: {
-              run_if: t.run_if,
-              capture_result: t.capture_result,
-              ingest: t.ingest,
-              ...(t.parameters ? { parameters: { ...t.parameters } } : {}),
-              ...(t.items ? { items: t.items } : {}),
-              ...(t.concurrency ? { concurrency: t.concurrency } : {}),
-              ...(t.task ? { task: t.task } : {}),
-            },
-          }
-        : {}),
+      saved: {
+        run_if: t.run_if,
+        capture_result: t.capture_result,
+        ingest: t.ingest,
+        parameters: t.parameters,
+        items: t.items,
+        concurrency: t.concurrency,
+        task: t.task,
+      },
     })),
     triggers: (d.triggers ?? []).map((t) => ({
-      expression: t.expression,
-      timeZone: t.time_zone,
-      overlap: (OVERLAPS as readonly string[]).includes(t.overlap ?? "") ? (t.overlap as Overlap) : "skip",
+      // The API's schema names only `cron`: a trigger of another kind has none of these.
+      expression: t.expression ?? "",
+      timeZone: t.time_zone ?? "",
+      overlap: OVERLAPS.find((o) => o === t.overlap) ?? "skip",
+      ...((t.kind as string) === "cron" ? {} : { saved: t }),
     })),
     parameters: Object.entries(d.parameters ?? {}).map(([name, value]) => ({ name, value })),
     timeoutMin: minutes(d.timeout_seconds),
