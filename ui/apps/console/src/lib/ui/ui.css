@@ -501,15 +501,6 @@ code {
   color: var(--text);
   font-weight: 600;
 }
-.k-links .grp {
-  margin-top: var(--space-4);
-  padding: var(--space-1) var(--space-2);
-  color: var(--muted);
-  font-size: 13px;
-}
-.k-links .grp:first-child {
-  margin-top: 0;
-}
 .k-main {
   grid-area: main;
   min-width: 0;
@@ -2270,6 +2261,10 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
 }
 .k-item div.end {
   position: relative;
+}
+/* The words of a button without a border end where the row ends. */
+.k-item div.end > .k-btn--ghost:last-child {
+  margin-right: -13px;
 }
 /* In a wide window the line stands beside the name, so that the eye does not cross an empty middle. */
 @container (min-width: 1500px) {

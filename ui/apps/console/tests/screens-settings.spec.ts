@@ -8,10 +8,11 @@ import { NOW } from "./stubs";
 import { pagePictures } from "./page-pictures";
 
 pagePictures([
+  { name: "settings-overview", path: "/w/acme/settings", ready: "Settings", at: NOW },
   {
     name: "settings",
-    path: "/w/acme/settings",
-    ready: "Settings",
+    path: "/w/acme/settings/general",
+    ready: "General settings",
     at: NOW,
     reads: [WORKSPACE_MAINTENANCE_PATH],
   },

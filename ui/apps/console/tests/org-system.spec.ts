@@ -52,7 +52,7 @@ test("each part has its state, its reason, its figures in their units and what t
   await expect(version).toContainText("0.2.0");
   await page.getByRole("button", { name: "Help: System health" }).click();
   await expect(page.getByText("This page does not look for updates.")).toBeVisible();
-  await expect(page.getByRole("navigation").getByRole("link", { name: "System health" })).toHaveAttribute(
+  await expect(page.getByRole("navigation").getByRole("link", { name: "Settings" })).toHaveAttribute(
     "aria-current",
     "page",
   );

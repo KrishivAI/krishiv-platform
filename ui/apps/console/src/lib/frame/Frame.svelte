@@ -5,8 +5,8 @@
      "More" for the entries it has no room for); and the sections a page puts beside itself (`sections.svelte.ts`).
      The menu comes from the workspace's capability report (an entry is absent without the right). Under `/org` and `/me`
      it is that of the workspace used last. Where there are several workspaces the top bar has the choice of one
-     (`several.svelte.ts`): one alone is named nowhere. The pages of the settings have their own menu in the left
-     section (`AreaMenu.svelte`). The search goes to pages and runs commands; an organization's area that is apart from its
+     (`several.svelte.ts`): one alone is named nowhere. The person's own pages have their menu in the left section
+     (`AreaMenu.svelte`); those of the settings are listed on their overview. The search goes to pages and runs commands; an organization's area that is apart from its
      workspaces has none.
      The trial line comes with the cloud edition. -->
 <script lang="ts">
@@ -78,8 +78,7 @@
 
   const organizationAdmin = $derived(me.data?.organization_admin ?? false);
   const ids = $derived(capsUnknown ? undefined : (caps.data?.menu ?? []));
-  // With one workspace, its Settings also hold the pages of the installation.
-  const pages = $derived(shownMenu(ids, undefined, organizationAdmin && several === false));
+  const pages = $derived(shownMenu(ids, undefined, organizationAdmin));
   const base = $derived(consolePath(workspaceBase(menuWs ?? "")));
   const current = $derived(
     area.kind === "org" ? "admin" : ws && currentEntry(page.url.pathname, base, pages, page.url.search),
@@ -87,14 +86,7 @@
   const hasPalette = $derived(area.kind !== "org" || paletteWs !== undefined);
   const kinds = $derived(ws === undefined ? [] : newKinds(caps.data?.create));
 
-  const settings = $derived({
-    ws: area.kind === "org" && several !== false ? undefined : menuWs,
-    ids,
-    org: organizationAdmin,
-    several,
-  });
-  const areaName = $derived(area.kind === "me" ? m.areaMe() : current === "admin" ? m.menuSettings() : undefined);
-  showSection("left", () => (areaName === undefined ? undefined : { label: areaName, body: areaMenu }));
+  showSection("left", () => (area.kind === "me" ? { label: m.areaMe(), body: areaMenu } : undefined));
   const loadSections = () => import("./section-parts.ts");
   /** Read once for both sections and their buttons, and only for a page that has one. */
   const sectionParts = $derived(sections.left || sections.right ? loadPart(loadSections) : undefined);
@@ -201,9 +193,7 @@
 
 {#snippet areaMenu()}
   <Lazy load={() => import("./AreaMenu.svelte")}>
-    {#snippet children(AreaMenu)}
-      <AreaMenu settings={area.kind === "me" ? undefined : settings} />
-    {/snippet}
+    {#snippet children(AreaMenu)}<AreaMenu />{/snippet}
   </Lazy>
 {/snippet}
 
@@ -273,7 +263,7 @@
       >
         {#snippet button()}<span class="k-avatar" aria-hidden="true" data-initials={initials}></span>{/snippet}
         {#snippet items(close)}
-          {@render entries(user, { ws, base, close, signOutFailed })}
+          {@render entries(user, { ws: menuWs, base, close, signOutFailed })}
         {/snippet}
       </Dropdown>
     </div>
@@ -284,7 +274,7 @@
         {@const said = e.id === "activity" ? waitsText : ""}
         <li class={["k-nav-i", !ON_PHONE.has(e.id) && "k-nav-i--more"]}>
           <a
-            href={(e.root === undefined ? base : consolePath(e.root)) + e.path}
+            href={base + e.path}
             aria-current={current === e.id ? "page" : undefined}
             aria-label={said ? `${menuLabel(e.id)}, ${said}` : undefined}
           >
@@ -310,7 +300,12 @@
     <div class="k-more">
       <Lazy load={() => import("./More.svelte")}>
         {#snippet children(More)}
-          <More entries={pages.filter((e) => !ON_PHONE.has(e.id))} {base} {settings} waits={waitsText} />
+          <More
+            entries={pages.filter((e) => !ON_PHONE.has(e.id))}
+            {base}
+            settings={{ ws: menuWs, ids, org: organizationAdmin, several }}
+            waits={waitsText}
+          />
         {/snippet}
       </Lazy>
     </div>

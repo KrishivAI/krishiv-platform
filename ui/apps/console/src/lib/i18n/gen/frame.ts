@@ -61,6 +61,7 @@ export const menuApprovals = (): string => msg("frame", "menuApprovals", "Reques
 export const menuAudit = (): string => msg("frame", "menuAudit", "Audit");
 export const menuUsage = (): string => msg("frame", "menuUsage", "Usage");
 export const menuSettings = (): string => msg("frame", "menuSettings", "Settings");
+export const menuGeneral = (): string => msg("frame", "menuGeneral", "General settings");
 export const menuMore = (): string => msg("frame", "menuMore", "More");
 export const helpAbout = (values: { topic: string | number }): string => msg("frame", "helpAbout", "Help: {topic}", values);
 export const learnMore = (): string => msg("frame", "learnMore", "Learn more");
