@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 // The Data page reads many lists side by side, one for each schema. Each of them says here how far it is, so that the
 // page can wait for all of them and knows when there is no table at all.
-import { SvelteMap } from "svelte/reactivity";
+import { untrack } from "svelte";
 
 export interface Found {
   readonly waiting: boolean;
@@ -14,18 +14,22 @@ export interface Found {
 }
 
 export class Tally {
-  #parts = new SvelteMap<string, Found>();
+  // A record, not a SvelteMap: that one would be loaded with every page of the console, as its module is shared.
+  #parts = $state.raw<Readonly<Record<string, Found>>>({});
 
-  readonly waiting = $derived.by(() => [...this.#parts.values()].some((p) => p.waiting));
-  readonly tables = $derived.by(() => [...this.#parts.values()].reduce((n, p) => n + p.tables, 0));
-  readonly failed = $derived.by(() => [...this.#parts.values()].some((p) => p.failed));
-  readonly more = $derived.by(() => [...this.#parts.values()].some((p) => p.more));
+  readonly waiting = $derived.by(() => Object.values(this.#parts).some((p) => p.waiting));
+  readonly tables = $derived.by(() => Object.values(this.#parts).reduce((n, p) => n + p.tables, 0));
+  readonly failed = $derived.by(() => Object.values(this.#parts).some((p) => p.failed));
+  readonly more = $derived.by(() => Object.values(this.#parts).some((p) => p.more));
 
   /** Called by a list while it is on the page. */
   follow(id: string, now: () => Found): void {
     $effect(() => {
-      this.#parts.set(id, now());
+      const part = now();
+      untrack(() => (this.#parts = { ...this.#parts, [id]: part }));
     });
-    $effect(() => () => void this.#parts.delete(id));
+    $effect(() => () => {
+      this.#parts = Object.fromEntries(Object.entries(this.#parts).filter(([other]) => other !== id));
+    });
   }
 }
