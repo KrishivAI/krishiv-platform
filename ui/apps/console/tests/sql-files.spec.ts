@@ -814,9 +814,35 @@ test("a statement typed while the file is read stays, and is not called a copy o
   await page.goto("/w/acme/jobs/new?file=a.sql");
   await page.getByLabel("Statement 1").fill("SELECT 2");
   read();
-  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("a");
   await expect(page.getByLabel("Statement 1")).toHaveValue("SELECT 2");
+  await page.getByRole("main").getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("a");
   await expect(page.getByText("The statement is a copy of a.sql.")).toHaveCount(0);
+});
+
+test("on a phone the file is read into the step on show, also when it comes late, and stays away once cleared", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openEditor(page, "/w/acme/sql/a.sql", { "a.sql": { text: "SELECT 1", token: "t1" } });
+  let read = () => {};
+  const held = new Promise<void>((done) => (read = done));
+  await page.route("**/data/v1/acme/me.files/**", async (route) => {
+    if (route.request().method() === "GET") await held;
+    await route.fallback();
+  });
+  await page.goto("/w/acme/jobs/new?file=a.sql");
+  const statement = page.getByLabel("Statement 1");
+  await expect(statement).toHaveValue("");
+  // Back at the form while the file is still read, then into the step again.
+  await page.goBack();
+  await page.goForward();
+  read();
+  await expect(statement).toHaveValue("SELECT 1");
+  await statement.fill("");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(statement).toHaveValue("");
 });
 
 test("a new job whose file cannot be read says so and stays empty", async ({ page }) => {
@@ -824,6 +850,7 @@ test("a new job whose file cannot be read says so and stays empty", async ({ pag
   fs.failRead.add("a.sql");
   await page.goto("/w/acme/jobs/new?file=a.sql");
   await expect(page.getByRole("alert")).toContainText("a.sql could not be read");
-  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
   await expect(page.getByLabel("Statement 1")).toHaveValue("");
+  await page.getByRole("main").getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
 });

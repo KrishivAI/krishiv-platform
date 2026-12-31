@@ -1288,7 +1288,8 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   .k-filters-more {
     flex-basis: 100%;
   }
-  .k-filters-more:not(.open) {
+  .k-filters-more:not(.open),
+  .k-filters--set > :is(.k-filters-btn, .k-filters-more) {
     display: none;
   }
   .k-filter {
@@ -2248,11 +2249,27 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   text-decoration: none;
   overflow-wrap: anywhere;
 }
+.k-item button.name {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: start;
+  cursor: pointer;
+}
 /* The whole row leads to the thing; what stands at its right is over it. */
 .k-item--link .name::after {
   content: "";
   position: absolute;
   inset: 0;
+}
+.k-item--link .name:focus-visible {
+  outline: none;
+}
+.k-item--link .name:focus-visible::after {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+  border-radius: 4px;
 }
 .k-item--link:hover .name {
   text-decoration: underline;
@@ -2270,6 +2287,20 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
 }
 .k-item div.end {
   position: relative;
+}
+/* On a phone the line takes the lines it needs: there is no window to make wider. */
+@media (max-width: 767px) {
+  .k-item .line {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+}
+/* A list in a dialog goes by the dialog's width, not by the page's. */
+dialog .k-list {
+  container-type: inline-size;
+}
+dialog .sub + .k-list {
+  margin-top: var(--space-3);
 }
 /* In a wide window the line stands beside the name, so that the eye does not cross an empty middle. */
 @container (min-width: 1500px) {

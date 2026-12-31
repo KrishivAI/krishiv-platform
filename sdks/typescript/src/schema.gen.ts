@@ -12962,8 +12962,8 @@ export interface components {
         /** @description `POST /statements`'s body. Its `Debug` leaves the text out. */
         RunRequest: {
             /**
-             * @description The session's current catalog. Engine 0.3.2 refuses a statement with it: name tables in full
-             *     (`catalog.schema.table`).
+             * @description The session's current catalog, where `schema.table` is looked up. A compute on an engine before 0.4.0 refuses a
+             *     statement with it.
              */
             catalog?: string | null;
             /** @description The compute's name. */
@@ -12990,7 +12990,10 @@ export interface components {
              *     nothing.
              */
             read_only?: boolean;
-            /** @description The session's current schema. Engine 0.3.2 refuses a statement with it, as with `catalog`. */
+            /**
+             * @description The session's current schema, where a table's name alone is looked up: a schema of `catalog`. A compute on an
+             *     engine before 0.4.0 refuses a statement with it.
+             */
             schema?: string | null;
             /** @description The statement. */
             text: string;

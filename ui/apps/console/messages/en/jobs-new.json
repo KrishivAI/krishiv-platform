@@ -1,0 +1,15 @@
+{
+  "title": "New job",
+  "ask": "What should run?",
+  "query": "A query",
+  "queryLine": "Runs one query on a schedule",
+  "steps": "Several steps",
+  "stepsLine": "SQL steps, one after the other",
+  "pipeline": "A pipeline",
+  "pipelineLine": "Keeps tables up to date from files or other tables",
+  "queryField": "Query",
+  "queryRows": "The rows a SELECT gives are not kept. To fill a table, start with INSERT INTO or INSERT OVERWRITE.",
+  "problemQuery": "Type the query to run.",
+  "create": "Create",
+  "creating": "Creating…"
+}

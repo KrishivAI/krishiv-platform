@@ -451,7 +451,7 @@
 
   /** Reads a saved query afresh: the text shown is the one its next save goes over. */
   async function readQuery(w: string, path: string, name: string, target: { io?: SaveIo }) {
-    const { savedQueryQuery, sqlOf } = await loadPart(() => import("#lib/dashboards/edit-queries.ts"));
+    const { savedQueryQuery, sqlOf } = await loadPart(() => import("#lib/dashboards/saved.ts"));
     const found = await client.fetchQuery({ ...savedQueryQuery(w, name), staleTime: 0 });
     target.io = savedQueryIo(w, found);
     titles[path] = titleOf(found);

@@ -26,7 +26,8 @@
   import { runStateView, type Run } from "#lib/jobs/model.ts";
   import { jobQuery, jobRunsQuery, runQuery, runTasksQuery } from "#lib/jobs/queries.ts";
   import { jobVersionQuery } from "#lib/jobs/rerun.ts";
-  import { LIVE_POLL_MS, startedText } from "#lib/queries/live.ts";
+  import { nameText } from "#lib/jobs/when.ts";
+  import { LIVE_POLL_MS } from "#lib/queries/live.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -56,7 +57,7 @@
     createQuery(() => {
       const r = run();
       return {
-        ...runTasksQuery(ws, id() ?? ""),
+        ...runTasksQuery(ws, id() ?? "", r),
         enabled: chosen && r !== undefined,
         refetchInterval: r && busy(r) ? LIVE_POLL_MS : (false as const),
       };
@@ -69,17 +70,6 @@
     () => b,
     () => runB.data,
   );
-  // A run and its tasks are read apart: once the run is read as ended its tasks are read once more, since the last read
-  // may be from before that.
-  const endOf = (r: Run | undefined) => (r && !busy(r) ? `${r.id} ${r.repair_pass}` : undefined);
-  const endedA = $derived(endOf(runA.data));
-  const endedB = $derived(endOf(runB.data));
-  $effect(() => {
-    if (endedA) untrack(() => void tasksA.refetch());
-  });
-  $effect(() => {
-    if (endedB) untrack(() => void tasksB.refetch());
-  });
   // The definitions are read only when they can differ; the job of a run may since be deleted, its versions with it.
   const apart = $derived(chosen && runA.data && runB.data ? !sameVersion(runA.data, runB.data) : false);
   const definitionOf = (run: () => Run | undefined) =>
@@ -131,7 +121,7 @@
     const timer = setInterval(() => (now = Date.now()), 60_000);
     return () => clearInterval(timer);
   });
-  const time = (iso: string) => startedText(iso, now, loc);
+  const time = (iso: string) => nameText(iso, now, loc);
   // A chosen run that the list has not reached is still an option of its select.
   const known = (id: string) => listed.find((r) => r.id === id) ?? [runA.data, runB.data].find((r) => r?.id === id);
   const options = $derived.by(() => {

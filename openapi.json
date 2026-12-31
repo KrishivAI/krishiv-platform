@@ -17990,7 +17990,7 @@
         "description": "`POST /statements`'s body. Its `Debug` leaves the text out.",
         "properties": {
           "catalog": {
-            "description": "The session's current catalog. Engine 0.3.2 refuses a statement with it: name tables in full\n(`catalog.schema.table`).",
+            "description": "The session's current catalog, where `schema.table` is looked up. A compute on an engine before 0.4.0 refuses a\nstatement with it.",
             "type": [
               "string",
               "null"
@@ -18033,7 +18033,7 @@
             "type": "boolean"
           },
           "schema": {
-            "description": "The session's current schema. Engine 0.3.2 refuses a statement with it, as with `catalog`.",
+            "description": "The session's current schema, where a table's name alone is looked up: a schema of `catalog`. A compute on an\nengine before 0.4.0 refuses a statement with it.",
             "type": [
               "string",
               "null"

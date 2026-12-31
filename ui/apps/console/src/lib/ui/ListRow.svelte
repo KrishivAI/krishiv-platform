@@ -15,6 +15,8 @@
     tone,
     name,
     href,
+    onselect,
+    current = false,
     line,
     end,
     children,
@@ -25,6 +27,10 @@
     name: string;
     /** Where the row leads; without it the name is text. */
     href?: string | undefined;
+    /** Makes the row a button, for a row that opens something on this page. */
+    onselect?: (() => void) | undefined;
+    /** What this row opens is shown now. */
+    current?: boolean;
     line?: string | undefined;
     /** At the right: a few words, or buttons. */
     end?: string | Snippet | undefined;
@@ -33,10 +39,12 @@
   } = $props();
 </script>
 
-<li class={["k-item", href && "k-item--link"]}>
+<li class={["k-item", (href || onselect) && "k-item--link"]}>
   {#if icon}<span class={["ic", tone]}><Icon name={icon} /></span>{/if}
   <div class="txt">
-    {#if href}<a class="name" {href}>{name}</a>{:else}<span class="name">{name}</span>{/if}
+    {#if href}<a class="name" {href}>{name}</a>{:else if onselect}
+      <button type="button" class="name" aria-current={current ? "true" : undefined} onclick={onselect}>{name}</button>
+    {:else}<span class="name">{name}</span>{/if}
     {#if line}<span class="line">{line}</span>{/if}
   </div>
   {@render children?.()}

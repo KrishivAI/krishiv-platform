@@ -15,7 +15,7 @@
   import CatalogRow from "#lib/catalog/CatalogRow.svelte";
   import { isOwner } from "#lib/catalog/owner.ts";
   import { catalogsQuery } from "#lib/catalog/queries.ts";
-  import { connectionsQuery } from "#lib/catalog/external.ts";
+  import { connectionsQuery } from "#lib/catalog/connections.ts";
   import { FOREIGN_CATALOGS_SERVED, TABLE_LOADS_SERVED } from "#lib/catalog/served.ts";
   import DataHead from "#lib/frame/DataHead.svelte";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
@@ -202,11 +202,9 @@
   {/if}
 
   {#if linked.length > 0}
-    <h2>{x.connections()}</h2>
     <Lazy load={connectionList}>
-      {#snippet children(ConnectionList)}<ConnectionList {ws} items={linked} />{/snippet}
+      {#snippet children(ConnectionList)}<ConnectionList {ws} items={linked} list={connections} />{/snippet}
     </Lazy>
-    <More list={connections} label={m.folderMore()} />
   {:else if connectionsFailed}
     <h2>{x.connections()}</h2>
     <ErrorState error={connections.error} onRetry={() => connections.refetch()} />

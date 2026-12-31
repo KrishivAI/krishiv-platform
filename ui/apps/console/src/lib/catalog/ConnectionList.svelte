@@ -3,19 +3,31 @@
 <!-- The connections on the catalog's first page. Loaded once there is one to list: the names of the connectors' kinds
      and fields come with it, which a workspace without connections does not need. -->
 <script lang="ts">
+  import type { ComponentProps } from "svelte";
   import { resolve } from "$app/paths";
   import * as m from "#lib/i18n/gen/catalog.ts";
   import * as n from "#lib/i18n/gen/connectors.ts";
   import * as x from "#lib/i18n/gen/external.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
+  import More from "#lib/states/More.svelte";
   import { addressOf, kindName } from "./connectors.ts";
   import type { Connection } from "./external.ts";
 
-  let { ws, items }: { ws: string; items: Connection[] } = $props();
+  let {
+    ws,
+    items,
+    list,
+  }: {
+    ws: string;
+    items: Connection[];
+    /** The query the items come from, for its next page. */
+    list: ComponentProps<typeof More>["list"];
+  } = $props();
 
   const when = $derived(new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium" }));
 </script>
 
+<h2>{x.connections()}</h2>
 <div class="k-grid-wrap">
   <table class="k-grid k-grid--rows" aria-label={x.connections()}>
     <thead>
@@ -44,3 +56,4 @@
     </tbody>
   </table>
 </div>
+<More {list} label={m.folderMore()} />

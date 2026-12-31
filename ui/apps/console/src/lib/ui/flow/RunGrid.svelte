@@ -22,10 +22,10 @@
     /** Undefined when the task was not in that run. */
     cell: (run: GridRun, task: GridTask) => GridCell | undefined;
     label: string;
-    /** The name of the first column, such as "Task". */
-    taskHead: string;
+    /** The name of the runs' own row, such as "Run". */
+    runHead: string;
   };
-  let { runs, tasks, cell, label, taskHead }: Props = $props();
+  let { runs, tasks, cell, label, runHead }: Props = $props();
 
   let grid: HTMLElement;
   // The one cell in the tab order: its row (0 is the runs' own row) and its column.
@@ -87,7 +87,7 @@
 <div class="fl-over">
   <div bind:this={grid} class="fl-grid" role="grid" tabindex="-1" aria-label={label} {onkeydown} {onfocusin}>
     <div class="fl-row fl-row--runs" role="row">
-      <span class="fl-task" role="columnheader">{taskHead}</span>
+      <span class="fl-task" role="columnheader">{runHead}</span>
       {#each runs as run, c (run.id)}
         <span class="fl-cell" role="columnheader">
           <span class="fl-run">{run.title}</span>

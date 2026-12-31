@@ -200,12 +200,14 @@ test("the Queries tab lists this compute's queries and leads to all of them", as
   await expect(tabOf(page, "Queries")).toHaveAttribute("aria-current", "page");
   const all = page.getByRole("link", { name: "All queries, with filters" });
   await expect(all).toHaveAttribute("href", /\/w\/acme\/queries\?compute=/);
-  const reads = stubs.sent
-    .filter((s) => s.method === "GET" && s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries")
-    .map((s) => new URL(s.request.url()).searchParams.get("compute"));
-  expect(reads.length).toBeGreaterThan(0);
-  expect(new Set(reads).size).toBe(1);
-  expect(reads[0]).toBeTruthy();
+  const reads = () =>
+    stubs.sent
+      .filter((s) => s.method === "GET" && s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries")
+      .map((s) => new URL(s.request.url()).searchParams.get("compute"));
+  // The link shows before the list is asked for.
+  await expect.poll(() => reads().length).toBeGreaterThan(0);
+  expect(new Set(reads()).size).toBe(1);
+  expect(reads()[0]).toBeTruthy();
 });
 
 test("a part the server does not answer yet has no tab, and its address opens Overview without a read", async ({

@@ -6,18 +6,18 @@ import { DRIFT_SERVED } from "../src/lib/projects/served";
 import { pageGates } from "./page-gates";
 
 pageGates([
-  { path: "/w/acme/projects", ready: "Projects", controls: ACCESS_REQUESTS_SERVED ? 14 : 13 },
+  { path: "/w/acme/projects", ready: "Projects", controls: ACCESS_REQUESTS_SERVED ? 15 : 14 },
   {
     path: "/w/acme/projects/sales/targets/prod",
     ready: "sales, target prod",
     longReady: /sales/,
-    controls: (DRIFT_SERVED ? 16 : 15) + (ACCESS_REQUESTS_SERVED ? 0 : -1),
+    controls: (DRIFT_SERVED ? 17 : 16) + (ACCESS_REQUESTS_SERVED ? 0 : -1),
   },
   {
     path: "/w/acme/projects/sales/targets/prod/deployments/pdep_3",
     ready: "Deployment c3c3c3c3c3c3",
     longReady: /c3c3c3c3c3c3/,
-    controls: ACCESS_REQUESTS_SERVED ? 15 : 14,
+    controls: ACCESS_REQUESTS_SERVED ? 16 : 15,
   },
   ...(DRIFT_SERVED
     ? [

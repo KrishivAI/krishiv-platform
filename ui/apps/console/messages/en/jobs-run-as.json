@@ -1,0 +1,5 @@
+{
+  "title": "Run this job as you?",
+  "action": "Save and run as me",
+  "body": "This job runs as {who}. A change to it saves only if it runs as you from now on: later runs use your permissions. Runs already made keep theirs."
+}

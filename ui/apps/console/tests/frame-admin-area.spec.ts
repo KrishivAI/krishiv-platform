@@ -105,7 +105,7 @@ for (const [edition, workspaces] of [
     await stubs.settled();
     const menu = workspaceMenu(page);
     // What waits for an answer stays in reach.
-    await expect(menu.getByRole("link")).toHaveText(["Home", "Data", "SQL", "Activity", "Settings"]);
+    await expect(menu.getByRole("link")).toHaveText(["Home", "Data", "SQL", "Jobs", "Activity", "Settings"]);
     await menu.getByRole("link", { name: "Settings" }).click();
     await expect(page).toHaveURL(/\/w\/acme\/computes$/);
     await expect(area(page).getByRole("link")).toHaveText(["Computes"]);

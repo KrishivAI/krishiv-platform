@@ -113,7 +113,7 @@ it("grid: one cell in the tab order, and the arrow keys move it", async () => {
     ],
     cell: (run, task) => (task.id === "y" && run.id === "r2" ? undefined : { state: ok }),
     label: "Runs",
-    taskHead: "Task",
+    runHead: "Run",
   });
   const grid = screen.getByRole("grid");
   const inOrder = () => [...grid.querySelectorAll('[tabindex="0"]')].map((c) => c.getAttribute("aria-label"));
@@ -137,7 +137,7 @@ it("grid: a screen that turns narrow keeps its one cell among those a phone show
     tasks: [{ id: "x", title: "extract" }],
     cell: () => ({ state: ok }),
     label: "Runs",
-    taskHead: "Task",
+    runHead: "Run",
   };
   const inOrder = () =>
     [...screen.getByRole("grid").querySelectorAll('[tabindex="0"]')].map((c) => c.getAttribute("data-at"));

@@ -169,13 +169,20 @@ export async function* followLog(
 /** The most pages read to find why an attempt failed. */
 export const FAILURE_PAGES = 20;
 
-/** The last error line of a log, or `null` when it has none or goes on past `FAILURE_PAGES`. */
+/** The last error line of a log, or `null` when it has none or goes on past `FAILURE_PAGES`. The server's error line
+ * names no statement: it is about the one that started before it and has not finished. A line that gives a statement
+ * with its SQL starts it, one without ends it. */
 export async function failureLine(of: LogOf, read: typeof readPage = readPage): Promise<LogEntry | null> {
   let found: LogEntry | null = null;
+  let open: Pick<LogEntry, "statement" | "sql" | "queryId"> = {};
   let after = 0;
   for (let n = 0; n < FAILURE_PAGES; n += 1) {
     const page = await read(of, after);
-    found = page.items.map(logEntry).findLast((l) => l.level === "error") ?? found;
+    for (const l of page.items.map(logEntry)) {
+      if (l.level === "error") found = l.statement === undefined ? { ...l, ...open } : l;
+      else if (l.statement !== undefined)
+        open = l.sql === undefined ? {} : { statement: l.statement, sql: l.sql, queryId: l.queryId };
+    }
     if (page.ended || page.next_after <= after) return found;
     after = page.next_after;
   }

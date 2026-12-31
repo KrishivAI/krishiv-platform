@@ -1,0 +1,9 @@
+{
+  "none": "Type a schedule to see when it runs.",
+  "loading": "Reading the next runs…",
+  "later": "The next runs show on the job's page once it is saved.",
+  "never": "This schedule never runs.",
+  "utc": "({time} UTC)",
+  "gap": "({time} does not exist that day: it runs at the first minute after the clock change)",
+  "next": "Next run: {time}"
+}
