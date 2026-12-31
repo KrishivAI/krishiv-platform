@@ -40923,6 +40923,13 @@
             }
           },
           "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
             "description": "This kind of connection has no test yet, the value is empty, or `If-Match` is missing or `*`.",
             "headers": {
               "X-Request-Id": {
@@ -40935,6 +40942,13 @@
             }
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
             "description": "The connection has no secret to sign in with, its secret is gone or not a generic one, the connection has the same secret for replication too, or a rotation of the secret has not ended.",
             "headers": {
               "X-Request-Id": {
@@ -40947,6 +40961,13 @@
             }
           },
           "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
             "description": "The connection was changed since the version in `If-Match`.",
             "headers": {
               "X-Request-Id": {
@@ -40959,6 +40980,13 @@
             }
           },
           "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
             "description": "`KRISHIV_SECRET_TOO_LARGE`: the value is past 64 KiB.",
             "headers": {
               "X-Request-Id": {
@@ -40971,6 +40999,13 @@
             }
           },
           "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
             "description": "Too many tests; `Retry-After` says when the next one may begin.",
             "headers": {
               "X-Request-Id": {
@@ -40983,6 +41018,13 @@
             }
           },
           "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
             "description": "`KRISHIV_CONNECTION_SECRET_UNAVAILABLE`: no value can be stored now.",
             "headers": {
               "X-Request-Id": {
@@ -41014,7 +41056,7 @@
             }
           }
         },
-        "summary": "Replaces the password of the connection's secret, when a test of the connection passes with the new one. Until then, and when the test does not pass, the old password stays in use. It needs `MANAGE` on the connection and on its secret. Every connection with the same secret gets the new password; the answer names the others, which are not tested. The password for replication is not rotated here. `Idempotency-Key` is ignored, so that nothing of the password is kept: a repeat while the rotation has not ended is `409`. The operation's `progress` is the one of a test, and a rotation counts as one of the 10 tests that a workspace may begin a minute.",
+        "summary": "Replaces the password of the connection's secret, when a test of the connection passes with the new one. Until then, and when the test does not pass, the old password stays in use. It needs `MANAGE` on the connection and on its secret, and `USE` on the workspace. Every connection with the same secret gets the new password; the answer names the others, which are not tested. The password for replication is not rotated here. `Idempotency-Key` is ignored, so that nothing of the password is kept: a repeat while the rotation has not ended is `409`. The operation's `progress` is the one of a test, and a rotation counts as one of the 10 tests that a workspace may begin a minute.",
         "x-krishiv-needs": {
           "resource_kind": "connection",
           "verb": "manage"

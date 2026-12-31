@@ -2747,7 +2747,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Replaces the password of the connection's secret, when a test of the connection passes with the new one. Until then, and when the test does not pass, the old password stays in use. It needs `MANAGE` on the connection and on its secret. Every connection with the same secret gets the new password; the answer names the others, which are not tested. The password for replication is not rotated here. `Idempotency-Key` is ignored, so that nothing of the password is kept: a repeat while the rotation has not ended is `409`. The operation's `progress` is the one of a test, and a rotation counts as one of the 10 tests that a workspace may begin a minute. */
+        /** Replaces the password of the connection's secret, when a test of the connection passes with the new one. Until then, and when the test does not pass, the old password stays in use. It needs `MANAGE` on the connection and on its secret, and `USE` on the workspace. Every connection with the same secret gets the new password; the answer names the others, which are not tested. The password for replication is not rotated here. `Idempotency-Key` is ignored, so that nothing of the password is kept: a repeat while the rotation has not ended is `409`. The operation's `progress` is the one of a test, and a rotation counts as one of the 10 tests that a workspace may begin a minute. */
         post: operations["rotate_connection"];
         delete?: never;
         options?: never;
@@ -24388,7 +24388,9 @@ export interface operations {
                     "X-Request-Id"?: string;
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
             };
             /** @description The connection has no secret to sign in with, its secret is gone or not a generic one, the connection has the same secret for replication too, or a rotation of the secret has not ended. */
             409: {
@@ -24397,7 +24399,9 @@ export interface operations {
                     "X-Request-Id"?: string;
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
             };
             /** @description The connection was changed since the version in `If-Match`. */
             412: {
@@ -24406,7 +24410,9 @@ export interface operations {
                     "X-Request-Id"?: string;
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
             };
             /** @description `KRISHIV_SECRET_TOO_LARGE`: the value is past 64 KiB. */
             413: {
@@ -24415,7 +24421,9 @@ export interface operations {
                     "X-Request-Id"?: string;
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
             };
             /** @description Too many tests; `Retry-After` says when the next one may begin. */
             429: {
@@ -24424,7 +24432,9 @@ export interface operations {
                     "X-Request-Id"?: string;
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
             };
             /** @description `KRISHIV_CONNECTION_SECRET_UNAVAILABLE`: no value can be stored now. */
             503: {
@@ -24433,7 +24443,9 @@ export interface operations {
                     "X-Request-Id"?: string;
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
             };
             /** @description An error: `code` is what a program branches on. */
             default: {
