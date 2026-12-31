@@ -100,10 +100,8 @@ async fn one_read_of_the_database_answers_everyone_with_what_they_may_see() -> T
     assert_eq!(hidden.status, 404, "{}", hidden.body);
     for (object, verbs) in [
         (format!("foreign_catalog/{id}"), &["USE"][..]),
-        (format!("schema/{id}/a_b"), &["USE"]),
-        (format!("schema/{id}/public"), &["USE"]),
+        (format!("schema/{id}/a_b"), &["READ"]),
         (format!("table/{id}/public/orders"), &["READ"]),
-        (format!("table/{id}/axb/t"), &["READ"]),
     ] {
         let given = w.give(w.maker, &object, verbs).await?;
         assert!(given.status < 300, "{object}: {}", given.body);
@@ -119,7 +117,8 @@ async fn one_read_of_the_database_answers_everyone_with_what_they_may_see() -> T
     assert_eq!(mine.status, 200, "{}", mine.body);
     assert_eq!(names(&mine), ["a_b", "axb", "public", "x/y%2Fz"]);
     assert_eq!(mine.body["items"][0]["id"], "a_b");
-    assert_eq!(names(&theirs), ["a_b", "public"], "{}", theirs.body);
+    // `USE` on the catalog flows to its schemas; what is in them takes a right of its own.
+    assert_eq!(names(&theirs), names(&mine), "{}", theirs.body);
 
     // By pages, and a table for whoever has a verb on it. Nothing of this reads the database again.
     let first = w.get(w.maker, &format!("{schemas}?page_size=3")).await?;
@@ -135,6 +134,14 @@ async fn one_read_of_the_database_answers_everyone_with_what_they_may_see() -> T
     assert_eq!(all.body["items"][1]["estimated_rows"], Value::Null);
     let some = w.get(w.other, &tables).await?;
     assert_eq!(names(&some), ["orders"]);
+    assert_eq!(some.body["items"][0]["id"], "orders");
+    for (schema, seen) in [("a_b", &["t"][..]), ("axb", &[]), ("x%2Fy%252Fz", &[])] {
+        let some = w
+            .get(w.other, &format!("{schemas}/{schema}/tables"))
+            .await?;
+        assert_eq!(some.status, 200, "{schema}: {}", some.body);
+        assert_eq!(names(&some), seen, "{schema}");
+    }
 
     let orders = w.get(w.other, &format!("{tables}/orders")).await?;
     assert_eq!(orders.status, 200, "{}", orders.body);
@@ -152,7 +159,6 @@ async fn one_read_of_the_database_answers_everyone_with_what_they_may_see() -> T
     assert_eq!(missing.status, 404);
     for path in [
         format!("{tables}/Orders"),
-        format!("{schemas}/axb/tables"),
         format!("{schemas}/axb/tables/t"),
         format!("{schemas}/nothing/tables"),
     ] {
@@ -170,7 +176,7 @@ async fn one_read_of_the_database_answers_everyone_with_what_they_may_see() -> T
     let changed = w.patch(w.maker, &path, options).await?;
     assert_eq!(changed.status, 200, "{}", changed.body);
     assert_eq!(names(&w.get(w.maker, &schemas).await?), ["axb"]);
-    assert_eq!(names(&w.get(w.other, &schemas).await?), Vec::<&str>::new());
+    assert_eq!(names(&w.get(w.other, &schemas).await?), ["axb"]);
     assert_eq!(w.get(w.maker, &tables).await?.status, 404);
     assert_eq!(b.listings().await?, 1);
 

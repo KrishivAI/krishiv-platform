@@ -536,6 +536,7 @@ test.describe("register an external Postgres and browse it", () => {
       ...CRM,
       [`GET ${W}/catalogs/cat_crm/schemas/sales/tables/orders`]: {
         json: {
+          id: "orders",
           name: "orders",
           kind: "table",
           estimated_rows: 120000,
@@ -566,7 +567,7 @@ test.describe("register an external Postgres and browse it", () => {
     await open(page, "/w/acme/catalog/__database/crm/sales/orders", {
       ...CRM,
       [`GET ${W}/catalogs/cat_crm/schemas/sales/tables/orders`]: {
-        json: { name: "orders", kind: "table", has_primary_key: true },
+        json: { id: "orders", name: "orders", kind: "table", has_primary_key: true },
       },
     });
     await expect(page.getByText("but not its columns")).toBeVisible();
@@ -577,7 +578,7 @@ test.describe("register an external Postgres and browse it", () => {
     await open(page, "/w/acme/catalog/__database/crm/sales", {
       ...CRM,
       [`GET ${W}/catalogs/cat_crm/schemas/sales/tables`]: {
-        json: { items: [{ name: "orders", kind: "table", has_primary_key: true }], truncated: true },
+        json: { items: [{ id: "orders", name: "orders", kind: "table", has_primary_key: true }], truncated: true },
       },
     });
     await expect(page.getByText("more tables than one list can hold")).toBeVisible();

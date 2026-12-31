@@ -197,6 +197,7 @@ pub(super) async fn schemas(
 
 fn table_item(table: &ListedTable) -> ForeignTable {
     ForeignTable {
+        id: table.name.clone(),
         name: table.name.clone(),
         kind: table.kind,
         comment: table.comment.clone(),
@@ -274,6 +275,7 @@ where
                     .ok_or_else(|| HttpError(ApiError::not_found()))?;
                 let reads = database.may(Need::Read, schema, found);
                 let ForeignTable {
+                    id,
                     name,
                     kind,
                     comment,
@@ -281,6 +283,7 @@ where
                     has_primary_key,
                 } = table_item(found);
                 Ok::<_, HttpError>(axum::Json(ForeignTableDetail {
+                    id,
                     name,
                     kind,
                     comment,

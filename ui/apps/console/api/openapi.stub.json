@@ -29356,8 +29356,12 @@
       "ForeignTable": {
         "type": "object",
         "description": "A table of a registered database, as the database lists it now.",
-        "required": ["name", "kind"],
+        "required": ["id", "name", "kind"],
         "properties": {
+          "id": {
+            "type": "string",
+            "description": "Its name: an external table has no other id."
+          },
           "name": {
             "type": "string"
           },
@@ -29399,8 +29403,12 @@
       "ForeignTableDetail": {
         "type": "object",
         "description": "One table with its columns. No column value and no value statistic is in it.",
-        "required": ["name", "kind"],
+        "required": ["id", "name", "kind"],
         "properties": {
+          "id": {
+            "type": "string",
+            "description": "Its name: an external table has no other id."
+          },
           "name": {
             "type": "string"
           },

@@ -309,7 +309,7 @@ pub static FOREIGN_TABLES: RouteEntry = RouteEntry::new(
 )
 .phase(2)
 .deadline(LISTING_WITHIN)
-.lists(&["name"])
+.lists(&["name", "id"])
 .doc(Doc {
     operation_id: "list_foreign_tables",
     summary: "The tables and views of a foreign catalog's schema that the caller may see, by name. `{sch}` is the \

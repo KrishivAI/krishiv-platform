@@ -321,6 +321,8 @@ pub struct ForeignTableList {
 /// One table or view of a foreign catalog, as its database has it now.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct ForeignTable {
+    /// It has no id: this is its name in the database, as a foreign catalog's schema has it.
+    pub id: String,
     /// Its name in the database, which is also its `{tbl}` in a path, percent-encoded.
     pub name: String,
     /// What it is in the database.
@@ -336,6 +338,8 @@ pub struct ForeignTable {
 /// `GET /catalogs/{cat}/schemas/{sch}/tables/{tbl}` answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct ForeignTableDetail {
+    /// It has no id: this is its name in the database, as a foreign catalog's schema has it.
+    pub id: String,
     /// Its name in the database.
     pub name: String,
     /// What it is in the database.

@@ -417,7 +417,8 @@ Open the catalog to see its schemas, then a schema for its tables. A table shows
 about how many rows it has. The number is the database's own estimate, and it is empty for a table that the database
 never analyzed.
 
-With the API, a schema and a table are named in the path, percent-encoded, because they have no id:
+With the API, a schema and a table are named in the path, percent-encoded, because they have no id. The
+`id` in an answer is that name too:
 
 - `GET /api/v1/w/{ws}/catalogs/{cat}/schemas`
 - `GET /api/v1/w/{ws}/catalogs/{cat}/schemas/{schema}/tables`
@@ -434,8 +435,8 @@ A list holds only what the connection's user may read in the database and what y
 | To see | You need |
 |---|---|
 | The catalog | `USE` on it. The workspace role `viewer` does not give it |
-| A schema | `USE` on the catalog and on the schema |
-| That a table exists | A right on the table, and `USE` on the catalog and the schema |
+| The names of its schemas | `USE` on the catalog |
+| That a table exists | `USE` on the catalog, and a right on the table, such as `READ` |
 | A table's columns | `READ` on the table |
 
 A right on the catalog also counts for all that is in it. A grant on one schema or table goes by its exact name. If

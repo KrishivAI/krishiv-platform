@@ -468,43 +468,42 @@ mod tests {
 
     #[test]
     fn a_foreign_table_is_seen_by_grants_on_exact_names_with_use_above() {
-        let see = |uses: &[&str], table: Option<(&str, &str)>, asked: (&str, Option<&str>)| {
-            let (mut rights, path) =
-                rights(|catalog, _| vec![(NodeKind::ForeignCatalog, catalog, Verb::Use)]);
-            let mut hold = |schema: &str, table: Option<&str>, kind, verb| {
-                rights.read.rows.push(HeldGrant {
-                    kind,
-                    id: ForeignObject {
-                        catalog: path[0].id,
-                        schema: schema.to_owned(),
-                        table: table.map(str::to_owned),
-                    }
-                    .object_id(),
-                    verb,
-                    grantee: Uuid::from_u128(1),
-                    expires_at: None,
-                    tag: None,
-                });
-            };
-            for schema in uses {
-                hold(schema, None, NodeKind::Schema, Verb::Use);
-            }
-            if let Some((schema, table)) = table {
-                hold(schema, Some(table), NodeKind::Table, Verb::Read);
-            }
+        // `READ` on the object, and `USE` on its catalog unless `closed`.
+        let see = |closed: bool, held: (&str, Option<&str>), asked: (&str, Option<&str>)| {
+            let (mut rights, path) = rights(|catalog, _| {
+                let open = (NodeKind::ForeignCatalog, catalog, Verb::Use);
+                if closed { vec![] } else { vec![open] }
+            });
+            let (schema, table) = held;
+            rights.read.rows.push(HeldGrant {
+                kind: table.map_or(NodeKind::Schema, |_| NodeKind::Table),
+                id: ForeignObject {
+                    catalog: path[0].id,
+                    schema: schema.to_owned(),
+                    table: table.map(str::to_owned),
+                }
+                .object_id(),
+                verb: Verb::Read,
+                grantee: Uuid::from_u128(1),
+                expires_at: None,
+                tag: None,
+            });
             rights.may_foreign(Need::See, &path[0], asked.0, asked.1)
         };
-        assert!(see(&["a_b"], None, ("a_b", None)));
+        // `READ` on a schema counts for its tables, and for no other schema's.
+        assert!(see(false, ("a_b", None), ("a_b", Some("t"))));
         for other in ["axb", "A_b", "a_b/", "a"] {
-            assert!(!see(&["a_b"], None, (other, None)), "{other}");
+            assert!(!see(false, ("a_b", None), (other, Some("t"))), "{other}");
         }
-        assert!(!see(&["a/b"], None, ("a%2Fb", None)));
-        let table = Some(("s", "t"));
-        assert!(see(&["s"], table, ("s", Some("t"))));
-        assert!(!see(&["s"], table, ("s", Some("t2"))));
-        // Without `USE` on the schema, neither the table nor the schema is there.
-        assert!(!see(&[], table, ("s", Some("t"))));
-        assert!(!see(&[], table, ("s", None)));
+        assert!(!see(false, ("a/b", None), ("a%2Fb", Some("t"))));
+        let table = ("s", Some("t"));
+        assert!(see(false, table, table));
+        assert!(!see(false, table, ("s", Some("t2"))));
+        assert!(!see(false, table, ("s2", Some("t"))));
+        // `USE` on the catalog flows to its schemas, as in every catalog. Without it nothing in it is there.
+        assert!(see(false, table, ("s2", None)));
+        assert!(!see(true, table, table));
+        assert!(!see(true, ("s", None), ("s", None)));
     }
 
     #[test]
