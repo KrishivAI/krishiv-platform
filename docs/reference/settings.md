@@ -100,17 +100,20 @@ The Compose form sets ports 8480 to 8499, which is room for ten members.
 
 ## Computes on Kubernetes
 
-`KRISHIV_COMPUTES_KUBERNETES_NAMESPACE` turns these on, for a `platformd` that runs in the cluster. They are not
-ready for use: [Kubernetes](../operations/kubernetes.md) says what is missing.
+`KRISHIV_COMPUTES_KUBERNETES_NAMESPACE` or `KRISHIV_COMPUTES_KUBERNETES_NAMESPACE_PREFIX` turns these on, for a
+`platformd` that runs in the cluster. Set one of the two, not both. The form is a preview:
+[Kubernetes](../operations/kubernetes.md) says what works.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `KRISHIV_COMPUTES_KUBERNETES_NAMESPACE` | not set: off | Where members run |
+| `KRISHIV_COMPUTES_KUBERNETES_NAMESPACE` | not set | The one namespace where all members run |
+| `KRISHIV_COMPUTES_KUBERNETES_NAMESPACE_PREFIX` | not set | Each organization's members run in [a namespace and on nodes of its own](../operations/kubernetes.md#a-namespace-and-nodes-for-each-organization); the namespace's name begins with this. At most 37 characters, the last one a `-` |
 | `KRISHIV_COMPUTES_KUBERNETES_IMAGE` | required | The engine's image, pinned by digest |
 | `KRISHIV_COMPUTES_KUBERNETES_ENGINE_VERSION` | required | The engine's version |
 | `KRISHIV_COMPUTES_KUBERNETES_ENGINE_MEMBER_ID` | required | `true` or `false`, as above |
 | `KRISHIV_COMPUTES_KUBERNETES_EPHEMERAL_BYTES` | 20 GiB | A member's temporary disk space, in bytes |
 | `KRISHIV_COMPUTES_KUBERNETES_QUEUE` | not set | A Kueue local queue |
+| `KRISHIV_COMPUTES_KUBERNETES_RUNTIME_CLASS` | not set | The RuntimeClass of the members' Pods |
 
 ## Single sign-on
 

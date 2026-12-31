@@ -30,7 +30,8 @@ computes:
   queue: ""
   # Set: each organization's members run in a namespace of its own, `<prefix><id>`, and on nodes of its own, and
   # computeNamespace is not used. Up to 37 characters, the last one a `-`. Whoever runs the cluster makes each namespace
-  # with the labels `krishiv.ai/install` and `krishiv.ai/org`, and runs an engine's operator in it (docs/operations/kubernetes.md).
+  # with the labels `krishiv.ai/install` and `krishiv.ai/org`, and runs an engine's operator in it
+  # (docs/operations/kubernetes.md).
   namespacePrefix: ""
   # Those namespaces, by name: the chart gives platformd its rights in each, and closes the members in each to everyone
   # else. One that is not here must get the same Role, RoleBinding and NetworkPolicy another way.

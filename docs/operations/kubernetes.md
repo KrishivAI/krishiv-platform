@@ -12,14 +12,15 @@ checkout of the repository. For an install that you use, take the [Docker Compos
 | Part | Today |
 |---|---|
 | `platformd`: console, API, health and metrics | Runs, as one Pod, with a PostgreSQL that you provide |
-| The engine's operator, which runs the `KrishivCluster` object that `platformd` makes for each compute | You install it from the engine's repository. No compute member has run on a real cluster yet |
-| Computes made in the console | No: the chart sets none of the `KRISHIV_COMPUTES_KUBERNETES_*` settings |
-| Managed tables and sample data | No: the chart does not set `KRISHIV_STORAGE_ROOT` |
-| Volumes | No: the chart sets no object store |
+| The engine's operator, which runs the `KrishivCluster` object that `platformd` makes for each compute | You install it from the engine's repository |
+| Computes made in the console | Run, once you set [`computes.*`](#computes). Tried by hand on a small `kind` cluster; no automatic test runs one |
+| Members of each organization in a namespace and on nodes of its own | Yes, with [`computes.namespacePrefix`](#a-namespace-and-nodes-for-each-organization). You make the namespaces and the nodes |
+| Managed tables and sample data | `storage.root` turns them on in `platformd`, but a compute on Kubernetes does not reach them yet |
+| Volumes | With an object store that you provide, in `storage.objectStore.*` |
 | A reverse proxy's settings | No: the chart has no value for `KRISHIV_PUBLIC_TRUSTED_*` |
 | More than one `platformd` | No: one replica, and an upgrade stops the old Pod before it starts the new one |
 
-The chart has no value for further environment variables, so these limits cannot be lifted from a values file.
+The chart has no value for further environment variables, so the limits marked "No" cannot be lifted from a values file.
 
 ## Before you start
 
@@ -28,7 +29,8 @@ The chart has no value for further environment variables, so these limits cannot
 - An image of `platformd` that the cluster can pull. The chart asks for `<images.registry>/platformd`, with the chart's
   `appVersion` as the tag unless `images.tag` is set.
 - A checkout of the engine's repository, for two of its charts, and an image of `krishiv-cluster-operator` that the
-  cluster can pull.
+  cluster can pull. It must define revision 5 of `KrishivCluster` or later (`krishiv.ai/crd-revision` in
+  `charts/krishiv-crds`); the `krishiv` chart refuses an older one.
 - A network plugin that enforces NetworkPolicy. Without one, the chart's policy has no effect.
 
 The commands below run in the root of the checkout, on the cluster of your current `kubectl` context.
@@ -142,6 +144,96 @@ The commands below run in the root of the checkout, on the cluster of your curre
 `--wait` ends when `platformd` answers `/readyz`. The repository's CI runs these steps on a `kind` cluster; it does not
 go through the first sign-in, it uses a stand-in for the engine's definition, and it leaves out the engine's operator.
 
+## Computes
+
+Computes are off until the chart knows which engine to run. Save this as `computes.yaml` and add `-f computes.yaml` to
+the `helm install` or `helm upgrade` of `krishiv`:
+
+```yaml
+computes:
+  image: REGISTRY/krishiv:VERSION@sha256:DIGEST
+  engineVersion: VERSION
+```
+
+The image needs both its version and its digest. For an engine older than 0.4.0, add `engineMemberId: false`. Then ask
+`platformd` whether it can run computes:
+
+```sh
+kubectl -n krishiv exec deployment/krishiv-platformd -- /usr/local/bin/platformd doctor
+```
+
+`computes.runtimeClass` names a RuntimeClass for the members' Pods, for example a sandboxed one. The cluster must have
+it; the chart does not make it.
+
+### A namespace and nodes for each organization
+
+Without more settings, the members of all organizations share `computeNamespace` and the cluster's nodes. With
+`computes.namespacePrefix`, each organization's members run in a namespace of its own and on nodes of its own, and
+`computeNamespace` is not used:
+
+```yaml
+computes:
+  namespacePrefix: krishiv-org-
+  organizationNamespaces: []
+```
+
+`platformd` makes neither namespaces nor nodes. Until an organization has both, its computes do not start; they never
+run somewhere else instead. For each organization:
+
+1. **Find the name of its namespace.** Start a compute of the organization. `platformd` says in its log what is missing:
+   `namespace krishiv-org-... does not exist`. The part after the prefix is the organization's id in base32, 26
+   characters.
+
+   ```sh
+   kubectl -n krishiv logs deployment/krishiv-platformd | grep 'namespace krishiv-org-'
+   ```
+
+   The next steps need that id as a UUID, `ORG_ID`. This prints it, with the 26 characters in place of `ID`:
+
+   ```sh
+   python3 -c "import base64, uuid; print(uuid.UUID(bytes=base64.b32decode('ID'.upper() + '======')))"
+   ```
+
+2. **Give it a node that runs nothing yet**, with the organization's id in a label and a taint. The taint keeps
+   new Pods away but does not remove those already there, so take a new node, or drain it first:
+
+   ```sh
+   kubectl taint node NODE krishiv.ai/org=ORG_ID:NoSchedule
+   kubectl label node NODE krishiv.node-restriction.kubernetes.io/org=ORG_ID
+   ```
+
+   With the API server's `NodeRestriction` admission plugin, a node cannot change this label on itself.
+
+3. **Make the namespace, and an engine's operator in it.** The operator runs on the cluster's other nodes:
+
+   ```sh
+   kubectl create namespace NAMESPACE
+   kubectl label namespace NAMESPACE pod-security.kubernetes.io/enforce=restricted \
+     pod-security.kubernetes.io/enforce-version=latest
+   helm install krishiv-cluster-operator ENGINE/charts/krishiv-cluster-operator -n NAMESPACE --wait \
+     -f engine-operator.yaml --set image.tag=ENGINE_TAG
+   ```
+
+4. **Add the namespace to `computes.organizationNamespaces`** and run `helm upgrade` for `krishiv`. The chart gives
+   `platformd` its rights there and adds the network policy that closes the members to everyone else.
+
+5. **Label the namespace last.** The labels tell `platformd` that the namespace is ready:
+
+   ```sh
+   kubectl label namespace NAMESPACE krishiv.ai/org=ORG_ID krishiv.ai/install=INSTALL_ID
+   ```
+
+   `INSTALL_ID` is not the chart's `installId`. While that label is missing, `platformd` logs it with its
+   value: `namespace krishiv-org-... does not have the label krishiv.ai/install=...`.
+
+   Do not label a namespace before step 4. `platformd` looks through every namespace with the install's label, and one
+   where it has no rights stops it from cleaning up members in all of them.
+
+The next start of the compute finds the namespace. A start that ran out of time is tried again.
+
+Stop every compute before you turn this on or off, or change the prefix: `platformd` looks for members only where the
+current settings put them.
+
 ## What you must close yourself
 
 - **`platformd` speaks plain HTTP inside the cluster**, on 8470 (console and API) and 8471 (health and metrics).
@@ -157,7 +249,16 @@ go through the first sign-in, it uses a stand-in for the engine's definition, an
 | Value | Default | Meaning |
 |---|---|---|
 | `installId` | none, required | The name of this install |
-| `computeNamespace` | `krishiv-computes` | Where members run |
+| `computeNamespace` | `krishiv-computes` | Where members run, unless `computes.namespacePrefix` is set |
+| `computes.image`, `.engineVersion` | none: no computes | The engine's image, `<image>:<version>@sha256:<digest>`, and its version |
+| `computes.engineMemberId` | `true` | Whether that engine checks the member's own id (0.4.0 or later) |
+| `computes.runtimeClass` | none | The RuntimeClass of the members' Pods |
+| `computes.ephemeralBytes` | 20 GiB | A member's temporary disk space, in bytes, in quotes |
+| `computes.queue` | none | A Kueue LocalQueue in the members' namespace |
+| `computes.namespacePrefix` | none | Turns on a namespace and nodes for each organization. At most 37 characters, the last one a `-` |
+| `computes.organizationNamespaces` | empty | Those namespaces, by name |
+| `storage.root` | none: no managed tables | Where managed tables are kept |
+| `storage.objectStore.url`, `.bucket`, `.credentialsSecret` | none, none, `krishiv-object-store` | An object store. The Secret holds the store's key under `object_store` |
 | `images.registry`, `images.tag` | `ghcr.io/krishivai`, the chart's `appVersion` | Where the `platformd` image comes from |
 | `platformd.databaseSecret` | `krishiv-database` | The Secret of step 3 |
 | `platformd.consoleUrl` | none, required | The address people open in the browser |
@@ -187,6 +288,8 @@ is on the object's `Ready` condition:
 ```sh
 kubectl -n krishiv-computes get krishivclusters -o yaml
 ```
+
+With a namespace for each organization, look in the organization's namespace.
 
 ## Upgrade and uninstall
 
