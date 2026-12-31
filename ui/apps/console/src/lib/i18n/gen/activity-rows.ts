@@ -57,7 +57,8 @@ export const declined = (): string => msg("activity-rows", "declined", "Declined
 export const declinedBy = (values: { who: string | number }): string => msg("activity-rows", "declinedBy", "Declined by {who}", values);
 export const withdrawn = (): string => msg("activity-rows", "withdrawn", "Withdrawn");
 export const agentAsks = (values: { who: string | number }): string => msg("activity-rows", "agentAsks", "{who} asks to make a change", values);
-export const proposal = (values: { state: string | number; target: string | number }): string => msg("activity-rows", "proposal", "{state}, {target}", values);
+export const agentAsksTo = (values: { who: string | number; summary: string | number }): string => msg("activity-rows", "agentAsksTo", "{who} asks: “{summary}”", values);
+export const proposal = (values: { state: string | number; what: string | number }): string => msg("activity-rows", "proposal", "{state}, {what}", values);
 export const alertLimit = (): string => msg("activity-rows", "alertLimit", "Alert, its limit is passed");
 export const whatRows = (): string => msg("activity-rows", "whatRows", "the query found rows");
 export const whatFirst = (values: { column: string | number; test: string | number }): string => msg("activity-rows", "whatFirst", "{column} {test}", values);
@@ -65,3 +66,4 @@ export const whatMin = (values: { column: string | number; test: string | number
 export const whatMax = (values: { column: string | number; test: string | number }): string => msg("activity-rows", "whatMax", "the highest {column} {test}", values);
 export const whatSum = (values: { column: string | number; test: string | number }): string => msg("activity-rows", "whatSum", "the sum of {column} {test}", values);
 export const whatAvg = (values: { column: string | number; test: string | number }): string => msg("activity-rows", "whatAvg", "the average {column} {test}", values);
+export const reported = (values: { line: string | number }): string => msg("activity-rows", "reported", "{line}, reported by the compute", values);
