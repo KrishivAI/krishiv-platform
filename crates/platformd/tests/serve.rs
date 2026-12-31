@@ -2936,6 +2936,7 @@ async fn the_compute_loop_publishes_its_signer_after_init_once_and_retires_a_rem
             access_check: false,
             statements: false,
             pipelines: false,
+            metric_views: false,
         },
         local: LocalConfig {
             root: base.join("computes"),
@@ -3076,6 +3077,7 @@ async fn a_setup_default_compute_starts_a_real_member_that_runs_a_statement() ->
             access_check: false,
             statements: false,
             pipelines: false,
+            metric_views: false,
         },
         local: LocalConfig {
             root: base.join("computes"),

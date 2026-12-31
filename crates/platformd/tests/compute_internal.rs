@@ -897,6 +897,47 @@ async fn a_metric_view_write_is_checked_before_it_answers() -> TestResult {
     Ok(())
 }
 
+/// `READ` on another person's metric view loads it and no more; `MANAGE` replaces and drops it.
+#[tokio::test]
+async fn a_metric_view_is_read_with_read_and_changed_with_manage() -> TestResult {
+    let m = metric_world().await?;
+    let MetricWorld { w, app, bob, .. } = &m;
+    let bob = *bob;
+    let create = definition(Uuid::new_v4());
+    let (status, made) = metric(app, w, w.asha, "PUT", "revenue", Some(create)).await?;
+    assert_eq!(status, StatusCode::OK, "{made}");
+    let id: Uuid = made["id"].as_str().ok_or("an id")?.parse()?;
+    // The statement is now bob's.
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query("UPDATE console_statements SET owner_principal = $1 WHERE org_id = $2 AND workspace_id = $3")
+        .bind(bob)
+        .bind(w.org)
+        .bind(w.ws)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    grant(&m, "catalog", m.catalog, "USE", "").await?;
+    grant(&m, "schema", m.schema, "USE", "").await?;
+    let mut replace = definition(Uuid::new_v4());
+    replace["or_replace"] = json!(true);
+
+    grant(&m, "metric_view", id, "READ", "").await?;
+    let (status, read) = metric(app, w, bob, "GET", "revenue", None).await?;
+    assert_eq!(status, StatusCode::OK, "{read}");
+    for (method, body) in [("PUT", Some(replace.clone())), ("DELETE", None)] {
+        let (status, refused) = metric(app, w, bob, method, "revenue", body).await?;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method} {refused}");
+    }
+
+    grant(&m, "metric_view", id, "MANAGE", "").await?;
+    let (status, replaced) = metric(app, w, bob, "PUT", "revenue", Some(replace)).await?;
+    assert_eq!(status, StatusCode::OK, "{replaced}");
+    assert_eq!(replaced["version"], 2);
+    let (status, gone) = metric(app, w, bob, "DELETE", "revenue", None).await?;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{gone}");
+    Ok(())
+}
+
 /// A metric view is written only where the organization may write now, in a managed catalog.
 #[tokio::test]
 async fn a_metric_view_write_needs_a_managed_catalog_that_takes_writes() -> TestResult {
