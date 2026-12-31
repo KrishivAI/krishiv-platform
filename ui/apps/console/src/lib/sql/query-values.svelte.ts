@@ -6,10 +6,17 @@ import type { QueryParameter } from "#lib/alerts/query.ts";
 import * as m from "#lib/i18n/gen/query_values.ts";
 import { codeOf } from "./schedule-rows.ts";
 
+/** A whole number that a BIGINT holds. */
+const isLong = (text: string): boolean => {
+  if (!/^[+-]?\d+$/.test(text)) return false;
+  const n = BigInt(text.replace("+", ""));
+  return BigInt.asIntN(64, n) === n;
+};
+
 /** For each type a saved query may declare: the SQL type, whether a text is one, and what is asked for when it is not. */
 const TYPES: Record<string, { sql: string; is: (text: string) => boolean; ask: () => string }> = {
   string: { sql: "STRING", is: () => true, ask: m.needed },
-  long: { sql: "BIGINT", is: (t) => /^[+-]?\d+$/.test(t), ask: m.neededWhole },
+  long: { sql: "BIGINT", is: isLong, ask: m.neededWhole },
   double: { sql: "DOUBLE", is: (t) => t !== "" && Number.isFinite(Number(t)), ask: m.neededNumber },
   boolean: { sql: "BOOLEAN", is: (t) => t === "true" || t === "false", ask: m.needed },
   date: { sql: "DATE", is: (t) => /^\d{4}-\d\d-\d\d$/.test(t), ask: m.neededDate },

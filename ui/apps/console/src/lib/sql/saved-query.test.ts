@@ -2,6 +2,7 @@
 // Copyright 2026 Krishiv AI
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError } from "#lib/api/client.ts";
+import { personIs, sessionEnded } from "#lib/person.ts";
 import { createSavedQuery, nameOfTitle, savedQueryIo, savedQueryName, savedQueryPath, titleOf } from "./saved-query.ts";
 
 vi.mock("#lib/api/client.ts", async (original) => ({
@@ -53,6 +54,18 @@ describe("saving", () => {
       { name: "late", document },
       { name: "late_2", document },
     ]);
+  });
+
+  it.each([
+    ["another person signed in", () => (personIs({ id: "asha" }), personIs({ id: "ben" }))],
+    ["the session ended", sessionEnded],
+  ])("asks for no other name once %s", async (_, end) => {
+    vi.mocked(api.POST).mockImplementationOnce(() => {
+      end();
+      return Promise.reject(taken());
+    });
+    await expect(createSavedQuery("w", "Late", "SELECT 1", new Map())).rejects.toMatchObject({ status: 409 });
+    expect(api.POST).toHaveBeenCalledTimes(1);
   });
 
   it("does not try again after another refusal", async () => {

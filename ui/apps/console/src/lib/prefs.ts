@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The only module that touches browser storage (ESLint refuses it elsewhere). It holds layout state and nothing
-// secret: the last workspace, the compute chosen in each workspace's picker, the SQL editor's open tabs in each
-// workspace (file paths, never a query's text), the jobs made from the queries there (ids and times), the level last
-// given in the Share dialog for each kind of object, the columns chosen in each table, the widths of the page's sections,
-// the one-reload flag of a missing chunk, the workspaces whose setup page Home already opened since the last sign-in, and
-// the ids of the statements dashboards ran here.
+// secret: the last workspace, the compute chosen in each workspace's picker, each person's open tabs of the SQL editor in
+// each workspace (paths, never a query's text) and the jobs they made from the queries there (ids and times), the level
+// last given in the Share dialog for each kind of object, the columns chosen in each table, the widths of the page's
+// sections, the one-reload flag of a missing chunk, the workspaces whose setup page Home already opened since the last
+// sign-in, and the ids of the statements dashboards ran here.
 // Storage may be off (a private window, a policy), so every call survives an exception.
 
 const LAST_WORKSPACE = "krishiv.lastWorkspace";
@@ -66,22 +66,23 @@ export function rememberCompute(ws: string, name: string): void {
   write(local, COMPUTE + ws, name);
 }
 
-/** The SQL editor's open tabs in workspace `ws` as stored (`sql/tabs.ts` writes and parses it); null when none are. */
-export function sqlTabs(ws: string): string | null {
-  return read(local, SQL_TABS + ws);
+// Of each person their own, by id: a browser may be shared, and a query's name says what it is about.
+/** The SQL editor's open tabs of `person` in workspace `ws` as stored (`sql/tabs.ts` writes and parses it); null when none are. */
+export function sqlTabs(person: string, ws: string): string | null {
+  return read(local, `${SQL_TABS}${person}.${ws}`);
 }
 
-export function rememberSqlTabs(ws: string, stored: string): void {
-  write(local, SQL_TABS + ws, stored);
+export function rememberSqlTabs(person: string, ws: string, stored: string): void {
+  write(local, `${SQL_TABS}${person}.${ws}`, stored);
 }
 
-/** The jobs made here from the queries of workspace `ws` as stored (`sql/scheduled.ts` writes and parses it). */
-export function sqlJobs(ws: string): string | null {
-  return read(local, SQL_JOBS + ws);
+/** The jobs `person` made here from the queries of workspace `ws` as stored (`sql/scheduled.ts` writes and parses it). */
+export function sqlJobs(person: string, ws: string): string | null {
+  return read(local, `${SQL_JOBS}${person}.${ws}`);
 }
 
-export function rememberSqlJobs(ws: string, stored: string): void {
-  write(local, SQL_JOBS + ws, stored);
+export function rememberSqlJobs(person: string, ws: string, stored: string): void {
+  write(local, `${SQL_JOBS}${person}.${ws}`, stored);
 }
 
 /** The level the person last gave in the Share dialog on an object of `kind`. */

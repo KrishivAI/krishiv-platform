@@ -28,6 +28,18 @@ describe("QueryValues", () => {
     expect(v.bound(sql).region).toEqual({ value: "", type: "STRING" });
   });
 
+  it("asks again for a whole number that does not fit in 64 bits", () => {
+    const v = new QueryValues([p("l", "long")]);
+    const missing = (typed: string) => {
+      v.typed[":l"] = typed;
+      return v.missing("SELECT :l");
+    };
+    for (const fits of ["9223372036854775807", "-9223372036854775808", "+5", "0"])
+      expect(missing(fits)).toBeUndefined();
+    for (const not of ["9223372036854775808", "-9223372036854775809", "1e3", "1.0", "-"])
+      expect(missing(not)).toBe("l");
+  });
+
   it("binds each value with its type; a large whole number keeps its digits", () => {
     const v = new QueryValues([
       p("s", "string", "x"),

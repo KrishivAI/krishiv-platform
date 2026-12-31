@@ -17,6 +17,7 @@
   import { addressOf, usableComputesNow } from "#lib/computes/at-save.ts";
   import { savingTo } from "#lib/computes/saving.ts";
   import { leavesSession } from "#lib/session-over.ts";
+  import { sameSession } from "#lib/person.ts";
   import { NoSuchTable, RowsTo as Rows, tableIsThere } from "#lib/sql/rows-to.svelte.ts";
   import RowsTo from "#lib/sql/RowsTo.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -114,9 +115,11 @@
       const { statements, table } = to.sent();
       const sent = { ...now, tasks: now.tasks.map((t) => ({ ...t, statements })) };
       looked = table;
+      const mine = sameSession();
       const id = await idIn(into);
       await tableIsThere(client, id, table);
       if (sent.compute === "") sent.compute = newJobCompute(await usableComputesNow(client, into, id));
+      mine();
       const job = body(
         await api.POST("/api/v1/w/{ws}/jobs", {
           params: { path: { ws: id } },

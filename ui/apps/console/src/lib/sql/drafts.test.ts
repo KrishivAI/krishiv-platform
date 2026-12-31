@@ -4,14 +4,18 @@ import { expect, it } from "vitest";
 import { personIs } from "#lib/person.ts";
 import {
   addToDraft,
+  draftJobs,
   drafts,
+  draftTurn,
   draftValues,
+  endDraft,
   givenValues,
   onDraftAdded,
   startDraft,
   starterOf,
   startText,
 } from "./drafts.ts";
+import { QueryValues } from "./query-values.svelte.ts";
 
 it("a text given to the new query never replaces what the person typed", () => {
   addToDraft("acme", "SELECT 1\n");
@@ -67,21 +71,52 @@ it("says whether another text took the place of the console's own", () => {
   expect(startDraft("eps", "SELECT b", "starter")).toBe(true);
 });
 
+it("starts another new query once this one is saved", () => {
+  const before = draftTurn("theta");
+  addToDraft("theta", "SELECT 1");
+  draftJobs["theta"] = { job: "job_1", expression: "0 6 * * *" };
+  endDraft("theta");
+  expect([drafts["theta"], draftJobs["theta"]]).toEqual([undefined, undefined]);
+  expect(draftTurn("theta")).not.toBe(before);
+});
+
 it("keeps what was typed for the same person, and drops it when another one is known or nobody is", () => {
   const values = {} as (typeof givenValues)[string];
   const type = () => {
     drafts["zeta"] = "SELECT mine";
     draftValues["zeta"] = values;
-    givenValues["zeta\nquery:a"] = values;
+    givenValues["sqry_a"] = values;
+    draftJobs["zeta"] = job;
   };
-  const held = () => [drafts["zeta"], draftValues["zeta"], givenValues["zeta\nquery:a"]];
+  const job = { job: "job_1", expression: "0 6 * * *" };
+  const held = () => [drafts["zeta"], draftValues["zeta"], givenValues["sqry_a"], draftJobs["zeta"]];
   type();
   personIs({ id: "asha" });
   personIs({ id: "asha" });
-  expect(held()).toEqual(["SELECT mine", values, values]);
+  expect(held()).toEqual(["SELECT mine", values, values, job]);
   personIs({ id: "ben" });
-  expect(held()).toEqual([undefined, undefined, undefined]);
+  expect(held()).toEqual([undefined, undefined, undefined, undefined]);
   type();
   personIs(null);
-  expect(held()).toEqual([undefined, undefined, undefined]);
+  expect(held()).toEqual([undefined, undefined, undefined, undefined]);
+});
+
+it("counts the same text with other values as another query", () => {
+  const least = (value: string) => new QueryValues([{ name: "least", type: "long", default: value }]);
+  const text = "SELECT :least";
+  expect(startDraft("eta", text, "starter", least("1"))).toBe(true);
+  draftValues["eta"] = least("1");
+  const turn = draftTurn("eta");
+  expect(startDraft("eta", text, "starter", least("1"))).toBe(false);
+  expect(draftTurn("eta")).toBe(turn);
+  draftValues["eta"] = least("1");
+  expect(startDraft("eta", text, "starter", least("2"))).toBe(true);
+  expect(draftTurn("eta")).not.toBe(turn);
+});
+
+it("gives the new query of another person another number", () => {
+  personIs({ id: "asha" });
+  const turn = draftTurn("theta");
+  personIs({ id: "ben" });
+  expect(draftTurn("theta")).not.toBe(turn);
 });

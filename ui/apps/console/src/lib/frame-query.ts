@@ -5,7 +5,7 @@
 // branch, and a change of a subject invalidates `[...root, subject]`. A workspace's keys sit under `w` so
 // that a workspace named `me`, `org` or `auth` is not one of those roots.
 import { hashKey, MutationCache, QueryCache, QueryClient } from "@tanstack/svelte-query";
-import { personIs } from "./person";
+import { onOtherPerson, personIs, sessionEnded } from "./person";
 import { ApiError } from "./api/client";
 
 /**
@@ -35,7 +35,7 @@ export function makeQueryClient(
     if (error instanceof ApiError && error.status === 401) onUnauthenticated();
     else if (needsSecondFactor(error)) onSecondFactor();
   };
-  return new QueryClient({
+  const client = new QueryClient({
     queryCache: new QueryCache({
       onError: on401,
       // Before a page sees who it is: what another person typed here is dropped.
@@ -55,6 +55,12 @@ export function makeQueryClient(
       },
     },
   });
+  client.getQueryCache().subscribe((e) => {
+    if (e.type === "removed" && e.query.queryHash === hashKey(frameKeys.me())) sessionEnded();
+  });
+  // What was read for one person is not shown to the next: what a page shows now is read again.
+  onOtherPerson(() => void client.resetQueries({ predicate: (q) => ["org", "w"].includes(String(q.queryKey[0])) }));
+  return client;
 }
 
 /** Changes that end more than their subject: the query branches they refresh besides their own. */
