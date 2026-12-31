@@ -591,6 +591,21 @@ impl<T: S3Transport, R: KeyRecorder> StorageBackend for StsBackend<T, R> {
         read_url(self, &self.store, request, key, file_name, expires_secs).await
     }
 
+    async fn put_url(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+        size: u64,
+        checksum_sha256: &str,
+        expires_secs: u32,
+    ) -> Result<PartUrl, StorageError> {
+        check_upload(request, key)?;
+        self.store.gives_urls(key)?;
+        let vended = upload_key(self, request, key).await?;
+        self.store
+            .object_put_url(&vended, key, size, checksum_sha256, expires_secs)
+    }
+
     async fn part_url(
         &self,
         request: &KeyRequest,

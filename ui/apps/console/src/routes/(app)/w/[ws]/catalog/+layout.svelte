@@ -87,7 +87,7 @@
   .beside {
     display: grid;
     grid-template-columns: 280px minmax(0, 1fr);
-    min-height: calc(100dvh - var(--topbar-h));
+    min-height: calc(100dvh - var(--topbar-h) - var(--bar-b));
   }
   .side {
     position: sticky;
@@ -95,7 +95,7 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
-    height: calc(100dvh - var(--topbar-h));
+    height: calc(100dvh - var(--topbar-h) - var(--bar-b));
     padding: var(--space-3);
     overflow-y: auto;
     border-right: 1px solid var(--border);
