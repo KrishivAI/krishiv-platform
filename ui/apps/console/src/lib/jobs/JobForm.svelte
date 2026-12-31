@@ -28,7 +28,7 @@
   import { KIND_ICON, KIND_LABEL } from "#lib/jobs/kinds.ts";
   import { partOf, partToFix, type Ask, type Part } from "#lib/jobs/part.ts";
   import { repeatText } from "#lib/jobs/schedule-text.ts";
-  import { loadPart } from "#lib/nav.ts";
+  import { leavesSession, loadPart } from "#lib/nav.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
@@ -118,7 +118,7 @@
   let target = $state.raw<BeforeNavigate>();
   let passing = false;
   beforeNavigate((move) => {
-    if (passing || saved || !changed || move.to?.url.pathname === page.url.pathname) return;
+    if (passing || saved || !changed || move.to?.url.pathname === page.url.pathname || leavesSession(move.to)) return;
     move.cancel();
     if (move.willUnload || !move.to) return;
     target = move;

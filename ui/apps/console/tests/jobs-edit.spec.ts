@@ -563,6 +563,59 @@ test("leaving asks only when something was changed, and Stay keeps what was type
   await expect(page).toHaveURL(/\/w\/acme\/catalog/);
 });
 
+for (const [what, status, error, to] of [
+  ["over", 401, { code: "KRISHIV_UNAUTHENTICATED" }, /\/login\?next=/],
+  [
+    "short of its second step",
+    403,
+    { code: "permission_denied", class: "KRISHIV_SECOND_FACTOR_REQUIRED" },
+    /\/enrol\?next=/,
+  ],
+] as const) {
+  const refused = { [POST]: { status, json: { error: { ...error, message: "no", support_id: "s-1" } } } };
+
+  test(`a session that is ${what} leads out of the job editor without a question`, async ({ page }) => {
+    await open(page, "/w/acme/jobs/new", refused);
+    await page.getByLabel("Name", { exact: true }).fill("nightly_stats");
+    await page.getByRole("button", { name: "Add a step" }).click();
+    await page.getByLabel("Statement 1").fill("SELECT 1");
+    await save(page).click();
+    await expect(page).toHaveURL(to);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+
+  test(`a session that is ${what} leads out of the New job window without a question`, async ({ page }) => {
+    await open(page, "/w/acme/jobs?new=query", refused);
+    const dialog = page.getByRole("dialog", { name: "New job" });
+    await dialog.getByLabel("Query").fill("SELECT 1");
+    await dialog.getByLabel("Name", { exact: true }).fill("nightly_stats");
+    await dialog.getByRole("button", { name: "Create" }).click();
+    await expect(page).toHaveURL(to);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+}
+
+test("on a phone, leaving through More shows the question over the form", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, "/w/acme/jobs/new");
+  const name = page.getByLabel("Name", { exact: true });
+  await name.fill("nightly_stats");
+  const more = page.getByRole("button", { name: "More", exact: true });
+  const ask = page.getByRole("dialog", { name: "Leave without saving?" });
+  await more.click();
+  await page.getByRole("link", { name: "Activity" }).click();
+  await expect(ask).toBeVisible();
+  await expect(more).toHaveAttribute("aria-expanded", "false");
+  await ask.getByRole("button", { name: "Stay" }).click();
+  await expect(ask).toBeHidden();
+  await expect(name).toHaveValue("nightly_stats");
+  await more.click();
+  await page.getByRole("link", { name: "Activity" }).click();
+  await ask.getByRole("button", { name: "Leave" }).click();
+  await expect(page).toHaveURL(/\/w\/acme\/queries$/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Activity");
+});
+
 test("leaving while a save runs asks, and its answer does not lead away from the page chosen", async ({ page }) => {
   await open(page, "/w/acme/jobs/new");
   let answer = () => {};

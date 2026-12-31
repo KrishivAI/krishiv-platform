@@ -9822,6 +9822,13 @@
             "description": "`job_…`.",
             "type": "string"
           },
+          "last_result": {
+            "description": "The state its latest ended run ended in, skipped ones aside: the run that ended last, which need not be the one\nqueued last nor one of `recent_runs`. Null when none has ended. `failing=` and `last_result=` go by it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "managed_by": {
             "description": "`console`, or the project that manages it.",
             "type": "string"

@@ -142,6 +142,9 @@ pub struct Job {
     pub updated_at: String,
     /// Its last runs, newest first, at most 10. A new run does not change the job's `version`.
     pub recent_runs: Vec<RunBrief>,
+    /// The state its latest ended run ended in, skipped ones aside: the run that ended last, which need not be the one
+    /// queued last nor one of `recent_runs`. Null when none has ended. `failing=` and `last_result=` go by it.
+    pub last_result: Option<String>,
     /// When its next scheduled run is due (RFC 3339, UTC); null when it is paused or has no schedule.
     pub next_run_at: Option<String>,
     /// The row's version, also the `ETag`; `PATCH` and `DELETE` take it in `If-Match`.

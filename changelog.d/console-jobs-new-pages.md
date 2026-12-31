@@ -22,3 +22,5 @@
 - Fixed: console, Run now and Run again pressed once more after an answer that did not come start one run, not two.
 - Fixed: console, a job that a file or another job starts says so, and times of jobs and runs are in the profile's time
   zone.
+- Added: API, a job says how its latest ended run went, `last_result`: the run that ended last, which need not be the
+  one queued last. The console marks a job as failing by it, and reads the list again while a run is under way.

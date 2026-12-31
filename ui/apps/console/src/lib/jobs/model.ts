@@ -89,10 +89,10 @@ export function lastRun(job: Job): RunBrief | undefined {
   return job.recent_runs?.[0];
 }
 
-/** The newest of a job's runs that ended, without the skipped ones: its state is the job's last result, as the server's
- *  `failing=` counts it. (The list has no end times: of two runs at once, the one queued later counts.) */
-export function lastEnded(job: Job): RunBrief | undefined {
-  return job.recent_runs?.find((r) => !runStateView(r.state).busy && r.state !== "skipped");
+/** The step of the definition that an attempt belongs to: an item of a "for each" step runs as `<step>.<n>`, and no
+ *  step's own key has a dot. */
+export function stepOf(taskKey: string): string {
+  return taskKey.replace(/\.\d+$/, "");
 }
 
 /** Who a principal is in words: its display name, else its id (the server sends no name yet). */
@@ -223,7 +223,7 @@ export function waitReasonText(reason: string): string {
  */
 export function firstFailure(
   attempts: readonly Attempt[],
-  pass = Math.max(...attempts.map((a) => a.repair_pass)),
+  pass = attempts.reduce((newest, a) => Math.max(newest, a.repair_pass), 0),
 ): Attempt | undefined {
   const last = new Map<string, Attempt>();
   for (const a of attempts) {

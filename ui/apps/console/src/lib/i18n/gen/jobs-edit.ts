@@ -18,9 +18,6 @@ export const formForEachHelp = (): string => msg("jobs-edit", "formForEachHelp",
 export const kindSql = (): string => msg("jobs-edit", "kindSql", "SQL");
 export const notFoundBody = (): string => msg("jobs-edit", "notFoundBody", "It was deleted, or you cannot read it.");
 export const notFoundTitle = (): string => msg("jobs-edit", "notFoundTitle", "No such job");
-export const runAsTitle = (): string => msg("jobs-edit", "runAsTitle", "Run this job as you?");
-export const runAsAction = (): string => msg("jobs-edit", "runAsAction", "Save and run as me");
-export const runAsBody = (values: { who: string | number }): string => msg("jobs-edit", "runAsBody", "This job runs as {who}. A change to it saves only if it runs as you from now on: later runs use your permissions. Runs already made keep theirs.", values);
 export const problemName = (): string => msg("jobs-edit", "problemName", "A name is 1 to 128 characters, not only spaces.");
 export const problemNoTask = (): string => msg("jobs-edit", "problemNoTask", "A job has at least one step.");
 export const problemTooManyTasks = (values: { max: string | number }): string => msg("jobs-edit", "problemTooManyTasks", "A job has at most {max} steps.", values);
@@ -83,12 +80,6 @@ export const summaryManual = (): string => msg("jobs-edit", "summaryManual", "By
 export const summaryDay = (values: { day: string | number }): string => msg("jobs-edit", "summaryDay", "day {day}", values);
 export const summaryMinute = (values: { minute: string | number }): string => msg("jobs-edit", "summaryMinute", "minute {minute}", values);
 export const formSaving = (): string => msg("jobs-edit", "formSaving", "Saving…");
-export const previewNone = (): string => msg("jobs-edit", "previewNone", "Type a schedule to see when it runs.");
-export const previewLoading = (): string => msg("jobs-edit", "previewLoading", "Reading the next runs…");
-export const previewLater = (): string => msg("jobs-edit", "previewLater", "The next runs show on the job's page once it is saved.");
-export const previewNever = (): string => msg("jobs-edit", "previewNever", "This schedule never runs.");
-export const previewUtc = (values: { time: string | number }): string => msg("jobs-edit", "previewUtc", "({time} UTC)", values);
-export const previewGap = (values: { time: string | number }): string => msg("jobs-edit", "previewGap", "({time} does not exist that day: it runs at the first minute after the clock change)", values);
 export const newTitle = (): string => msg("jobs-edit", "newTitle", "New job");
 export const cancelEdit = (): string => msg("jobs-edit", "cancelEdit", "Cancel");
 export const managedNote = (): string => msg("jobs-edit", "managedNote", "A project deploys this job, so it cannot be changed here. Change it in the project's files and deploy again.");
@@ -114,7 +105,6 @@ export const computeShared = (): string => msg("jobs-edit", "computeShared", "Co
 export const computeSizes = (): string => msg("jobs-edit", "computeSizes", "Made for each run");
 export const computePerRun = (values: { size: string | number }): string => msg("jobs-edit", "computePerRun", "{size}, made for each run", values);
 export const computeUnread = (): string => msg("jobs-edit", "computeUnread", "Some computes could not be read.");
-export const previewNext = (values: { time: string | number }): string => msg("jobs-edit", "previewNext", "Next run: {time}", values);
 export const formSteps = (): string => msg("jobs-edit", "formSteps", "Steps");
 export const formStep = (): string => msg("jobs-edit", "formStep", "Step");
 export const formSettings = (): string => msg("jobs-edit", "formSettings", "Settings");

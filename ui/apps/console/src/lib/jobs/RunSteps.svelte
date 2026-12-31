@@ -48,8 +48,10 @@
   const output = () => import("./RunOutput.svelte");
 
   const tasks = $derived(runTasks(attempts));
+  // A step that runs for each item of a list can bring thousands of tasks.
+  const byKey = $derived(new Map(tasks.map((one) => [one.key, one])));
   const view = $derived(parseRunView(page.url.searchParams));
-  const task = $derived(tasks.find((one) => one.key === view.task));
+  const task = $derived(byKey.get(view.task ?? ""));
   const shown = $derived(task && shownAttempt(task, view));
 
   // The order of the tasks is in the version the run started with. Without it the tasks are a list.
@@ -66,8 +68,7 @@
     }) + runViewSearch(next);
 
   /** "31 seconds", "Failed after 11 seconds", "Did not run". */
-  function wentText(key: string, word: string): string {
-    const latest = tasks.find((one) => one.key === key)?.latest;
+  function wentText(latest: Attempt | undefined, word: string): string {
     if (!latest) return word;
     const v = attemptStateView(latest.state);
     const took = attemptTook(latest, locale());
@@ -86,11 +87,11 @@
   }
   const steps = $derived(
     graph.nodes.map((n) => {
-      const latest = tasks.find((one) => one.key === n.id)?.latest;
+      const latest = byKey.get(n.id)?.latest;
       return {
         key: n.id,
         ...stateIcon(n.state),
-        line: wentText(n.id, n.state?.word ?? ""),
+        line: wentText(latest, n.state?.word ?? ""),
         href: latest ? address({ task: n.id }) : undefined,
       };
     }),
@@ -101,7 +102,7 @@
   /** The details are under the list, so they take the focus and the choice is seen. */
   async function choose(key: string) {
     // A step that has not started has nothing to open.
-    if (!tasks.some((one) => one.key === key)) return;
+    if (!byKey.has(key)) return;
     // eslint-disable-next-line svelte/no-navigation-without-resolve -- a resolved path with a query string
     await goto(address({ task: key }), { replace: true, reset: false });
     await tick();

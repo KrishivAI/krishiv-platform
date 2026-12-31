@@ -5,6 +5,7 @@
 <script lang="ts">
   import { resolve } from "$app/paths";
   import { createQuery } from "@tanstack/svelte-query";
+  import { untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import * as m from "#lib/i18n/gen/jobs.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
@@ -68,7 +69,20 @@
       lastView?.busy || q.state.data?.some((a) => attemptStateView(a.state).busy) ? LIVE_POLL_MS : (false as const),
   }));
 
-  const broke = $derived(lastView?.tone === "err" ? firstFailure(attempts.data ?? []) : undefined);
+  // The run and its attempts are read apart, so they are read once more when the run has ended, or ended again after a
+  // repair. The first time a read that is on its way will do.
+  const ended = $derived(last && !lastView?.busy ? `${last.id} ${last.repair_pass}` : undefined);
+  let known = false;
+  $effect(() => {
+    if (!ended) return;
+    untrack(() => void attempts.refetch({ cancelRefetch: known }));
+    known = true;
+  });
+
+  // Of the run's newest repair: what broke before that is not the news, also while the attempts of it are read.
+  const broke = $derived(
+    last && lastView?.tone === "err" ? firstFailure(attempts.data ?? [], last.repair_pass) : undefined,
+  );
   const line = createQuery(() =>
     failureLineQuery(
       last && broke?.started_at
@@ -84,7 +98,8 @@
   const steps = $derived.by(() => {
     const read = last?.job_version === job.current_version ? attempts.data : undefined;
     const defined = job.definition.tasks;
-    const ran = runTasks(read ?? []).filter((t) => defined.some((d) => d.key === t.key));
+    const keys = new Set(defined.map((d) => d.key));
+    const ran = runTasks((read ?? []).filter((a) => keys.has(a.task_key)));
     const { nodes, edges } = runGraph(defined, ran, !lastView?.busy, took);
     return {
       edges,
@@ -126,8 +141,11 @@
     </h2>
     <p>
       {broke
-        ? m.failedInStep({ time: atText(last.queued_at, now, loc), task: broke.task_key })
-        : m.failedAt({ state: lastView.word, time: atText(last.queued_at, now, loc) })}
+        ? m.failedInStep({
+            time: atText(broke.ended_at ?? last.ended_at ?? last.queued_at, now, loc),
+            task: broke.task_key,
+          })
+        : m.failedAt({ state: lastView.word, time: atText(last.ended_at ?? last.queued_at, now, loc) })}
     </p>
     <div class="acts"><a class="k-btn" href={href(last.id)}>{m.seeRun()}</a></div>
   </section>

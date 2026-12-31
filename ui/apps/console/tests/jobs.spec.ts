@@ -632,18 +632,126 @@ test("Run now again with the same values is the same write, also when the job's 
   await start.click();
   await expect.poll(() => posts().length).toBe(2);
   await expect(start).toBeEnabled();
-  // Another value is another run; the day that was shown is sent, since it is no longer the job's own.
+  // Another value is another run.
   await form.getByLabel("region").fill("us");
   await start.click();
   await expect(page.getByRole("link", { name: "Open the new run" })).toHaveAttribute("href", /\/runs\/run_215$/);
   expect(posts().map((s) => s.request.postDataJSON())).toEqual([
-    {},
-    {},
+    { parameters: { day: "today", region: "eu" } },
+    { parameters: { day: "today", region: "eu" } },
     { parameters: { day: "today", region: "us" } },
   ]);
   const keys = posts().map((s) => s.request.headers()["idempotency-key"]);
   expect(keys[1]).toBe(keys[0]);
   expect(keys[2]).not.toBe(keys[0]);
+});
+
+test("Run now with the values the job has by now is another run than the one without an answer", async ({ page }) => {
+  const job = (day: string, version: number) => ({
+    json: { ...DAILY, version, definition: { ...DAILY.definition, parameters: { day } } },
+  });
+  const stubs = await open(page, "/w/acme/jobs/job_daily_device_stats", {
+    [`GET ${WS}/jobs/job_daily_device_stats`]: job("today", 8),
+    [`POST ${WS}/jobs/job_daily_device_stats:pause`]: job("yesterday", 9),
+    [`POST ${WS}/jobs/job_daily_device_stats:run`]: [
+      { status: 503, json: { error: { code: "unavailable", message: "Try again." } } },
+      { status: 202, json: fullRun(215, "queued", { ended_at: null }) },
+    ],
+  });
+  const posts = () => stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith(":run"));
+  const run = page.getByRole("button", { name: "Run now" });
+  await run.click();
+  const form = page.getByRole("form", { name: "Parameters of this run" });
+  await expect(form.getByLabel("day")).toHaveValue("today");
+  const start = form.getByRole("button", { name: "Start the run" });
+  await start.click();
+  await expect.poll(() => posts().length).toBe(1);
+  await expect(start).toBeEnabled();
+  await page.getByRole("button", { name: "More actions: daily_device_stats" }).click();
+  await page.getByRole("menuitem", { name: "Pause" }).click();
+  await expect.poll(() => stubs.sent.filter((s) => s.path.endsWith(":pause")).length).toBe(1);
+  await expect(start).toBeEnabled();
+  // Closed and asked again: the form has the job's new day.
+  await run.click();
+  await expect(form).toHaveCount(0);
+  await run.click();
+  await expect(form.getByLabel("day")).toHaveValue("yesterday");
+  await start.click();
+  await expect(page.getByRole("link", { name: "Open the new run" })).toHaveAttribute("href", /\/runs\/run_215$/);
+  // What the form shows is what is sent, so that a change of the job in between cannot run something else.
+  expect(posts().map((s) => s.request.postDataJSON())).toEqual([
+    { parameters: { day: "today" } },
+    { parameters: { day: "yesterday" } },
+  ]);
+  const keys = posts().map((s) => s.request.headers()["idempotency-key"]);
+  expect(keys[1]).not.toBe(keys[0]);
+});
+
+test("the list beside a job marks one that fails while it is open", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.clock.install({ time: new Date(NOW) });
+  const overrides: Overrides = {
+    [`GET ${WS}/jobs`]: { json: { items: [DAILY, job("orders_rollup", ["running", "succeeded"])] } },
+  };
+  await stubApi(page, overrides);
+  await page.goto("/w/acme/jobs/job_daily_device_stats");
+  const orders = page.getByRole("navigation", { name: "List of jobs" }).getByRole("link", { name: /^orders_rollup/ });
+  await expect(orders).toHaveText("orders_rollup");
+  overrides[`GET ${WS}/jobs`] = { json: { items: [DAILY, job("orders_rollup", ["failed", "succeeded"])] } };
+  await page.clock.runFor(6_000);
+  await expect(orders).toContainText("its last run failed");
+});
+
+test("a job whose last run failed says when it failed, not when it was queued", async ({ page }) => {
+  const late = { queued_at: "2026-11-27T02:00:00Z", ended_at: "2026-11-27T05:30:00Z" };
+  const attempt = { ...RUN_212_TASKS.items[0], state: "failed", ended_at: "2026-11-27T05:29:00Z" };
+  await open(page, "/w/acme/jobs/job_daily_device_stats", {
+    [`GET ${WS}/runs`]: { json: { items: [fullRun(212, "failed", late)] } },
+    [`GET ${WS}/runs/run_212/tasks`]: { json: { items: [attempt] } },
+  });
+  await expect(page.getByText(/^Failed yesterday at 05:29, in step extract$/)).toBeVisible();
+});
+
+test("a job's page shows what broke the last repair, also when it ended between two reads", async ({ page }) => {
+  await page.clock.install({ time: new Date(NOW) });
+  const [, broke] = RUN_212_TASKS.items;
+  // An older run still goes, so the list of runs is read every few seconds; the attempts of an ended run are not.
+  const older = fullRun(211, "running", { ended_at: null });
+  const overrides: Overrides = {
+    [`GET ${WS}/runs`]: { json: { items: [fullRun(212, "failed"), older] } },
+    [`GET ${WS}/runs/run_212/tasks`]: { json: { items: [broke] } },
+  };
+  await stubApi(page, overrides);
+  await page.goto("/w/acme/jobs/job_daily_device_stats");
+  await expect(page.getByRole("region", { name: "Division by zero in amount / units." })).toBeVisible();
+  // Repaired elsewhere: it ran and failed again before the list of runs was read once more.
+  // Each attempt's log says what broke it, and the first of the repair says another thing.
+  const again = { ...broke, id: "att_r", repair_pass: 1, attempt: 1 };
+  overrides[`GET ${WS}/runs`] = { json: { items: [fullRun(212, "failed", { repair_pass: 1 }), older] } };
+  overrides[`GET ${WS}/runs/run_212/tasks`] = { json: { items: [broke, again] } };
+  await page.clock.runFor(6_000);
+  await expect(page.getByRole("region", { name: "The table main.ops.readings does not exist." })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Division by zero in amount / units." })).toHaveCount(0);
+});
+
+test("Change this step of a failed item opens the step it is an item of", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const each = {
+    key: "each",
+    kind: "for_each",
+    items: ["eu", "us"],
+    task: { key: "one", kind: "sql", statements: ["SELECT 1"] },
+  };
+  const definition = { ...DAILY.definition, tasks: [each] };
+  const attempt = { ...RUN_212_TASKS.items[1], id: "att_i", task_key: "each.0", state: "failed" };
+  await open(page, RUN_PAGE, {
+    [`GET ${WS}/jobs/job_daily_device_stats`]: { json: { ...DAILY, definition } },
+    [`GET ${WS}/runs/run_212/tasks`]: { json: { items: [attempt] } },
+  });
+  const change = page.getByRole("link", { name: "Change this step" });
+  await expect(change).toHaveAttribute("href", /\/edit\?step=each(&|$)/);
+  await change.click();
+  await expect(page.getByRole("complementary", { name: "each", exact: true })).toBeVisible();
 });
 
 test("another job chosen beside it: neither the parameters asked nor a late answer goes with it", async ({ page }) => {
@@ -1767,7 +1875,7 @@ test("a job named with slashes opens by its id; Run now asks for its parameters 
   );
   await expect(form).toHaveCount(0);
   const post = stubs.sent.find((s) => s.method === "POST" && s.path.endsWith(":run"));
-  expect(post?.request.postDataJSON()).toEqual({ parameters: { day: "2026-11-27" } });
+  expect(post?.request.postDataJSON()).toEqual({ parameters: { day: "2026-11-27", region: "eu" } });
 });
 
 test("when a run ends, its attempts are read once more, every page of them", async ({ page }) => {

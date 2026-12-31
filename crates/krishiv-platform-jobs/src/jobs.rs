@@ -346,6 +346,7 @@ pub(crate) struct Row {
     pub(crate) version_id: Uuid,
     pub(crate) definition: String,
     pub(crate) recent_runs: String,
+    pub(crate) last_result: Option<String>,
     pub(crate) next_run_us: Option<i64>,
 }
 
@@ -368,7 +369,8 @@ const LAST_RESULT: &str = "(SELECT r.state FROM runs r \
      WHERE r.job_id = j.id AND r.ended_at IS NOT NULL AND r.state <> 'skipped' ORDER BY r.ended_at DESC, r.id DESC LIMIT 1)";
 
 /// The columns [`Row`] reads, over `jobs j` joined to its current version `v` and the principals. Who reads a job reads
-/// its runs, so its last 10 come with it (one read of the index `runs_job` per job).
+/// its runs, so its last 10 come with it (one read of the index `runs_job` per job), and its last result by the same rule
+/// as [`LAST_RESULT`] (one read of `runs_job_ended`).
 const ROW_SELECT: &str = "\
     SELECT j.id, j.name, j.paused, j.managed_by, j.owner_principal, op.kind AS owner_kind, op.name AS owner_name, \
            j.run_as_principal, rp.kind AS run_as_kind, rp.name AS run_as_name, \
@@ -381,6 +383,10 @@ const ROW_SELECT: &str = "\
             FROM (SELECT r.id, r.state, r.queued_at FROM runs r \
                   WHERE r.org_id = j.org_id AND r.workspace_id = j.workspace_id AND r.job_id = j.id \
                   ORDER BY r.queued_at DESC, r.id DESC LIMIT 10) b)::text AS recent_runs, \
+           (SELECT r.state FROM runs r \
+            WHERE r.org_id = j.org_id AND r.workspace_id = j.workspace_id AND r.job_id = j.id \
+              AND r.ended_at IS NOT NULL AND r.state <> 'skipped' \
+            ORDER BY r.ended_at DESC, r.id DESC LIMIT 1) AS last_result, \
             (SELECT (extract(epoch FROM min(t.next_fire_at)) * 1000000)::bigint FROM job_triggers t \
              WHERE t.org_id = j.org_id AND t.workspace_id = j.workspace_id AND t.job_id = j.id AND t.enabled) \
                 AS next_run_us \
@@ -412,6 +418,7 @@ pub(crate) fn row_of(r: &sqlx::postgres::PgRow) -> Result<Row, sqlx::Error> {
         version_id: r.try_get("version_id")?,
         definition: r.try_get("definition")?,
         recent_runs: r.try_get("recent_runs")?,
+        last_result: r.try_get("last_result")?,
         next_run_us: r.try_get("next_run_us")?,
     })
 }
@@ -500,6 +507,10 @@ pub(crate) fn job_of(row: &Row) -> Result<Job, ApiError> {
         created_at: time_text(row.created_us)?,
         updated_at: time_text(row.updated_us)?,
         recent_runs: briefs(&row.recent_runs)?,
+        last_result: row
+            .last_result
+            .as_deref()
+            .map(|state| run_state_text(state).to_owned()),
         next_run_at: row.next_run_us.map(time_text).transpose()?,
         version: row.version,
     })

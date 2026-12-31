@@ -112,7 +112,7 @@
     values !== undefined && base !== undefined && JSON.stringify(values) !== JSON.stringify(jobForm(base)),
   );
 
-  const confirm = () => import("#lib/computes/Confirm.svelte");
+  const runAsMe = () => import("#lib/jobs/RunAsMe.svelte");
   const jobList = () => import("#lib/jobs/JobList.svelte");
   /** Beside the steps and their settings the list has its place from 1200 px; a narrower page has the way back above
    *  the title instead. */
@@ -180,20 +180,17 @@
 
 {#if asking}
   {@const ask = asking}
-  <Lazy load={confirm} loading={Loading}>
-    {#snippet children(Confirm)}
-      <Confirm
+  <Lazy load={runAsMe} loading={Loading}>
+    {#snippet children(RunAsMe)}
+      <RunAsMe
         bind:open={askOpen}
-        title={em.runAsTitle()}
-        action={em.runAsAction()}
+        who={ask.before.run_as.name ?? ask.before.run_as.id}
         busy={save.isPending}
         onconfirm={() => {
           askOpen = false;
           save.mutate({ ...ask, asMe: true });
         }}
-      >
-        <p>{em.runAsBody({ who: ask.before.run_as.name ?? ask.before.run_as.id })}</p>
-      </Confirm>
+      />
     {/snippet}
   </Lazy>
 {/if}
