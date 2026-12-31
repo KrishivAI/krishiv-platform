@@ -52,6 +52,10 @@ struct Around {
     copies: HashMap<Uuid, (Uuid, bool)>,
     /// The signer has no key yet.
     keyless: bool,
+    /// The object store signs no upload URL.
+    unsigned: bool,
+    /// Another save got there first.
+    stale: bool,
     minted: Vec<TicketClaims>,
     /// The tickets the signer accepts.
     presented: HashMap<String, Presented>,
@@ -211,7 +215,11 @@ impl Contents for Fakes {
         _handle: &'a SaveHandle,
         _upload: Upload<'a>,
     ) -> SeamFuture<'a, UploadUrl> {
-        Box::pin(async {
+        let unsigned = self.with(|around| around.unsigned);
+        Box::pin(async move {
+            if unsigned {
+                return Err(ApiError::new(ErrorCode::NotReady, "no URL"));
+            }
             Ok(UploadUrl {
                 url: "https://bucket.example/upload".to_owned(),
                 headers: vec![("x-check".to_owned(), "sum".to_owned())],
@@ -226,8 +234,11 @@ impl Contents for Fakes {
         _file: &'a FileFacts,
         _handle: Uuid,
     ) -> SeamFuture<'a, (TenantTx, Uuid)> {
-        let store = self.with(|around| around.store.clone());
+        let (store, stale) = self.with(|around| (around.store.clone(), around.stale));
         Box::pin(async move {
+            if stale {
+                return Err(ApiError::new(ErrorCode::Conflict, "saved by another"));
+            }
             let (org, store) =
                 store.ok_or_else(|| ApiError::new(ErrorCode::Internal, "no store"))?;
             let tx = store
@@ -561,7 +572,7 @@ impl World {
             "ticket": ticket,
             "base_version": base.to_string(),
             "size": 17,
-            "checksum_sha256": "sum",
+            "checksum_sha256": SHA256,
         });
         self.relay("notebook-files:authorize", body).await
     }
@@ -643,6 +654,9 @@ async fn only_the_relay_reads_the_ticket_keys() -> TestResult {
     Ok(())
 }
 
+/// The SHA-256 of 17 zero bytes, as the store takes it.
+const SHA256: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+
 #[tokio::test]
 async fn only_who_holds_the_edit_saves() -> TestResult {
     let world = world().await?;
@@ -661,9 +675,27 @@ async fn only_who_holds_the_edit_saves() -> TestResult {
     let (status, answer) = world.save("reads", base).await?;
     assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
 
+    // A checksum that is no SHA-256 cuts no handle.
+    let body = json!({
+        "file_id": world.file_id(),
+        "verb": "write",
+        "ticket": "anns",
+        "base_version": base.to_string(),
+        "size": 17,
+        "checksum_sha256": "sum",
+    });
+    let (status, answer) = world.relay("notebook-files:authorize", body).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert_eq!(world.fakes.with(|a| a.cut.len()), 1);
+
     // Bob asks to take over: Ann gets one last save, on a short handle.
     let (status, answer) = world.take_over(bob).await?;
     assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
+    // A save that got no URL is not that last one.
+    world.fakes.with(|around| around.unsigned = true);
+    let (status, answer) = world.save("anns", base).await?;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{answer}");
+    world.fakes.with(|around| around.unsigned = false);
     let (status, answer) = world.save("anns", base).await?;
     assert_eq!(status, StatusCode::OK, "{answer}");
     assert_eq!(world.fakes.with(|a| a.cut.last().map(|c| c.2)), Some(5));
@@ -697,6 +729,15 @@ async fn a_commit_is_recorded_and_needs_the_right_to_write() -> TestResult {
         .count("SELECT count(*) FROM audit_records WHERE action = 'file.commit'")
         .await?;
     assert_eq!(recorded, 1);
+
+    // A commit that was allowed and fails is recorded too.
+    world.fakes.with(|around| around.stale = true);
+    let (status, answer) = world.relay("notebook-files:commit", body.clone()).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+    let failed = world
+        .count("SELECT count(*) FROM audit_records WHERE action = 'file.commit' AND outcome = 'failed'")
+        .await?;
+    assert_eq!(failed, 1);
 
     world.fakes.with(|around| around.readers.insert(ann));
     let (status, answer) = world.relay("notebook-files:commit", body).await?;

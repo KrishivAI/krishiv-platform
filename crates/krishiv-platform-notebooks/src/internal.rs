@@ -4,13 +4,14 @@
 
 use axum::http::header::CONTENT_TYPE;
 use axum::response::IntoResponse as _;
-use krishiv_platform_api::audited::{Changed, Recorder};
+use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
 use krishiv_platform_api::internal::{CallerKind, Object, Program};
 use krishiv_platform_api::openapi::{Answer, Doc, schema};
 use krishiv_platform_api::{
     ApiJson, ApiRouter, Audit, Caller, HttpError, Listener, Method, MountError, RouteEntry,
     store_error,
 };
+use krishiv_platform_ext::storage::checksum::full_sha256_digest;
 use krishiv_platform_store::records::audit::{Object as Audited, RecordTable};
 use krishiv_platform_types::{ApiError, ErrorCode, FileId, PlatformId, VolumeId, WorkspaceId};
 use uuid::Uuid;
@@ -216,6 +217,7 @@ impl Notebooks {
         let checksum = request
             .checksum_sha256
             .as_deref()
+            .filter(|checksum| full_sha256_digest(checksum).is_some())
             .ok_or_else(|| missing("checksum_sha256"))?;
         let workspace = presented.workspace;
         let now = self.clock.now();
@@ -257,10 +259,21 @@ impl Notebooks {
             checksum_sha256: checksum,
             seconds,
         };
-        let url = self
+        let signed = self
             .contents
             .upload_url(&caller, workspace, facts, &handle, upload)
-            .await?;
+            .await;
+        let url = match signed {
+            Ok(url) => url,
+            Err(error) => {
+                // No URL went out, so this handle saves nothing: the last save of a take over is still to be had.
+                // Best effort: the answer is why there is no URL.
+                let _ = self
+                    .give_back(&caller, workspace, facts.id, handle.id)
+                    .await;
+                return Err(error);
+            }
+        };
         Ok(NotebookFileWrite {
             url: url.url,
             headers: url.headers,
@@ -281,35 +294,67 @@ impl Notebooks {
             .handle_id
             .parse::<Uuid>()
             .map_err(|_| missing("handle_id"))?;
-        let (mut tx, version) = self
-            .contents
-            .commit_save(&caller, presented.workspace, &facts, handle)
-            .await?;
         let file = FileId::from_uuid(facts.id).to_string();
         let volume = VolumeId::from_uuid(facts.volume).to_string();
+        let changed = Changed {
+            table: RecordTable::Workspace,
+            object: Audited {
+                kind: "file",
+                id: Some(&file),
+                name: None,
+            },
+            changes: &[],
+            details: &[("volume", &volume)],
+            compute_id: None,
+        };
+        let recorder = recorder.by(caller);
+        let committed = self
+            .contents
+            .commit_save(&caller, presented.workspace, &facts, handle)
+            .await;
+        let (mut tx, version) = match committed {
+            Ok(committed) => committed,
+            Err(error) => {
+                let tx = self.tx(&caller, presented.workspace).await?;
+                let attempt = Attempt::begin(tx).await.map_err(|e| e.0)?;
+                return Err(attempt
+                    .failed(&recorder, &FILE_COMMIT, &changed, HttpError(error))
+                    .await
+                    .0);
+            }
+        };
         recorder
-            .by(caller)
-            .record(
-                &mut tx,
-                &FILE_COMMIT,
-                &Changed {
-                    table: RecordTable::Workspace,
-                    object: Audited {
-                        kind: "file",
-                        id: Some(&file),
-                        name: None,
-                    },
-                    changes: &[],
-                    details: &[("volume", &volume)],
-                    compute_id: None,
-                },
-            )
+            .record(&mut tx, &FILE_COMMIT, &changed)
             .await
             .map_err(|e| e.0)?;
         tx.commit().await.map_err(store_error)?;
         Ok(NotebookFileCommitted {
             version: version.to_string(),
         })
+    }
+}
+
+impl Notebooks {
+    /// Frees the take over's last save that `handle` took.
+    async fn give_back(
+        &self,
+        caller: &Caller,
+        workspace: Uuid,
+        file: Uuid,
+        handle: Uuid,
+    ) -> Result<(), ApiError> {
+        let now = self.clock.now();
+        let mut tx = self.tx(caller, workspace).await?;
+        let mut held = self
+            .hold_presence(&mut tx, caller, workspace, file, now)
+            .await?;
+        if let Some(over) = &mut held.now.over
+            && over.save == Some(handle)
+        {
+            over.save = None;
+        }
+        self.keep_presence(&mut tx, &held).await?;
+        tx.commit().await.map_err(store_error)
     }
 }
 
