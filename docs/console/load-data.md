@@ -359,7 +359,8 @@ classes:
 | `KRISHIV_CONNECTION_TEST_LOST` | The test did not end in time | Test again |
 
 The password goes to the data plane once for each test, and the audit log has a record of it
-(`connection.secret_released`, with the process that got it) beside the one of the test (`connection.test`).
+(`connection.secret_released`, with the name the asking process gave itself) beside
+the one of the test (`connection.test`).
 
 ### Change or drop one
 
