@@ -178,3 +178,16 @@ test("on a phone a page's first tab starts under its title, and its menu's icon 
   expect(edges.button).toBeGreaterThanOrEqual(44);
   expect(edges.sideways).toBe(0);
 });
+
+test("a page's tabs stand closer on a phone, and closer still on the narrowest", async ({ page }) => {
+  await open(page, "/w/acme/catalog/main/raw/landing", VOLUME_PAGE);
+  const tabs = page.locator(".k-page-tabs");
+  for (const [width, gap] of [
+    [768, "24px"],
+    [390, "16px"],
+    [360, "12px"],
+  ] as const) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(tabs).toHaveCSS("column-gap", gap);
+  }
+});
