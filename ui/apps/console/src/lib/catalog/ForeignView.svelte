@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- What a registered database holds at one level: the database's schemas, a schema's tables, or a table's
-     columns with the database's own row estimate. "Read the lists again" is REFRESH FOREIGN CATALOG: the server runs
-     it at most once in ten seconds and says when the last one was. -->
+     columns with the database's own row estimate. The columns are left out for a caller without `READ` on the table.
+     "Read the lists again" is REFRESH FOREIGN CATALOG: the server runs it at most once in ten seconds and says when the
+     last one was. -->
 <script lang="ts">
   import { resolve } from "$app/paths";
   import { createInfiniteQuery, createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
@@ -19,7 +20,7 @@
     foreignSchemasQuery,
     foreignTableQuery,
     foreignTablesQuery,
-    needsCompute,
+    noReader,
     type ForeignTable,
   } from "./external.ts";
   import { catalogQuery } from "./objects.ts";
@@ -66,11 +67,9 @@
   const about = (rows: number) => m.dbAbout({ rows: number.format(rows) });
   const heading = $derived(tbl !== "" ? m.dbColumns() : sch !== "" ? m.dbTables() : m.dbSchemas());
   /** The database's own estimate for the open table. */
-  const counted = $derived(
-    tbl !== "" && table.data?.estimated_rows != null
-      ? { rows: table.data.estimated_rows, at: table.data.last_analyzed_at }
-      : undefined,
-  );
+  const estimate = $derived(tbl !== "" ? table.data?.estimated_rows : undefined);
+  /** The database has more tables than one listing holds. */
+  const cut = $derived(sch !== "" && tbl === "" && tables.data?.pages.at(-1)?.truncated === true);
 
   const refresh = createMutation(() => ({
     mutationFn: async () =>
@@ -97,8 +96,7 @@
   {/snippet}
   {@const facts = [
     ...(catalog.data.connection ? [{ label: m.connectPick(), value: connectionLink }] : []),
-    ...(counted ? [{ label: m.dbRowsLabel(), value: about(counted.rows) }] : []),
-    ...(counted ? [{ label: m.dbCounted(), value: counted.at ? at(counted.at) : m.dbNotCounted() }] : []),
+    ...(estimate == null ? [] : [{ label: m.dbRowsLabel(), value: about(estimate) }]),
   ]}
   {#if facts.length > 0}<Facts items={facts} />{/if}
   <div class="row">
@@ -118,10 +116,9 @@
   {#if refresh.isError}<ErrorState error={refresh.error} title={m.dbRefreshFailed()} />{/if}
   {#if shown.isPending}
     <Loading />
-  {:else if shown.isError && !pagingFailed && needsCompute(shown.error)}
-    <Empty title={m.dbNoCompute({ name: parts[0] ?? "" })} body={m.dbNoComputeBody()} icon="cpu">
+  {:else if shown.isError && !pagingFailed && noReader(shown.error)}
+    <Empty title={m.dbNoReader({ name: parts[0] ?? "" })} body={m.dbNoReaderBody()} icon="db">
       {#snippet actions()}
-        <a class="k-btn k-btn--primary" href={resolve("/(app)/w/[ws]/computes", { ws })}>{m.dbComputes()}</a>
         <button class="k-btn" type="button" onclick={() => shown.refetch()}>{m.dbRetry()}</button>
       {/snippet}
     </Empty>
@@ -130,30 +127,36 @@
   {:else if tbl !== "" && table.data}
     {@const t = table.data}
     {#if t.comment}<p>{t.comment}</p>{/if}
-    {#if t.estimated_rows != null && !t.last_analyzed_at}<p class="muted">{m.dbNeverAnalyzed()}</p>{/if}
-    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-    <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.dbColumns()}>
-      <table class="k-grid k-grid--rows">
-        <thead>
-          <tr>
-            <th scope="col">{m.dbColumn()}</th>
-            <th scope="col">{m.dbType()}</th>
-            <th scope="col">{m.dbNull()}</th>
-            <th scope="col">{m.dbComment()}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {#each t.columns as c (c.name)}
+    {#if t.columns}
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+      <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.dbColumns()}>
+        <table class="k-grid k-grid--rows">
+          <thead>
             <tr>
-              <td class="lead">{c.name}</td>
-              <td data-label={m.dbType()}>{c.type}</td>
-              <td data-label={m.dbNull()}>{c.nullable === undefined ? "" : c.nullable ? m.checkYes() : m.checkNo()}</td>
-              <td data-label={m.dbComment()}>{c.comment ?? ""}</td>
+              <th scope="col">{m.dbColumn()}</th>
+              <th scope="col">{m.dbType()}</th>
+              <th scope="col">{m.dbNull()}</th>
+              <th scope="col">{m.dbComment()}</th>
             </tr>
-          {/each}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          <tbody>
+            {#each t.columns as c (c.name)}
+              <tr>
+                <td class="lead">
+                  {c.name}
+                  {#if c.key_position != null}<span class="k-badge">{m.dbKey()}</span>{/if}
+                </td>
+                <td data-label={m.dbType()}>{c.type}</td>
+                <td data-label={m.dbNull()}>{c.nullable ? m.checkYes() : m.checkNo()}</td>
+                <td data-label={m.dbComment()}>{c.comment ?? ""}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+    {:else}
+      <p class="muted">{m.dbColumnsHidden()}</p>
+    {/if}
   {:else if children.length === 0 && !list.hasNextPage}
     <Empty title={m.dbNothing()} body={m.dbNothingBody()} icon="db" />
   {:else}
@@ -184,5 +187,6 @@
       </table>
     </div>
     <More {list} label={m.dbMore()} />
+    {#if cut}<p class="muted">{m.dbTruncated()}</p>{/if}
   {/if}
 {/if}

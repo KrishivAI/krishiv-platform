@@ -41,7 +41,9 @@ use krishiv_platform_store::records::audit::{Object, PrincipalKind, RecordTable}
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::clock::{Clock, SystemClock};
 use krishiv_platform_types::log::Cause;
-use krishiv_platform_types::{ApiError, ErrorCode, FieldProblem, Page, PageSize, PageToken};
+use krishiv_platform_types::{
+    ApiError, ConnectionId, ErrorCode, FieldProblem, Page, PageSize, PageToken, PlatformId as _,
+};
 use serde::Deserialize;
 use serde_json::Value;
 use uuid::Uuid;
@@ -56,6 +58,7 @@ use super::wire::{
 };
 use super::{columns, routes};
 use crate::Name;
+use crate::connections::listing::Listings;
 use crate::iceberg::address::CatalogRef;
 use crate::iceberg::commit::metadata::TableMetadata;
 use crate::iceberg::commit::route::{Commits, stored};
@@ -65,7 +68,9 @@ use crate::iceberg::store::{TableRow, resolve_catalog, table_by_id};
 use crate::names::name_key;
 use crate::trash::Trash;
 
+mod database;
 mod events;
+mod foreign;
 mod health;
 mod maintenance;
 mod search;
@@ -89,6 +94,7 @@ pub struct BrowseRoutes {
     files: Arc<dyn Commits>,
     clock: Arc<dyn Clock>,
     trash: Trash,
+    listings: Listings,
 }
 
 /// A `commit_log` row: its number, snapshot and time, and the principal or the work that committed.
@@ -115,7 +121,10 @@ macro_rules! catalogs {
             micros!("c.created_at"),
             "created_at, ",
             micros!("c.updated_at"),
-            "updated_at, NULL::uuid AS personal_of, '{}' AS details, NULL::text AS secured, \
+            "updated_at, NULL::uuid AS personal_of, \
+             CASE WHEN c.kind = 'foreign' THEN jsonb_build_object('connection', c.connection_id, \
+                 'options', c.options, 'refreshed_at', (extract(epoch FROM c.refreshed_at) * 1000000)::bigint \
+             )::text ELSE '{}' END AS details, NULL::text AS secured, \
              c.id AS c_id, c.owner_id AS c_owner, c.name AS c_name, c.kind AS c_kind, \
              NULL::uuid AS s_id, NULL::uuid AS s_owner, NULL::text AS s_name, \
              NULL::uuid AS o_owner, NULL::text AS o_name \
@@ -227,6 +236,9 @@ pub(super) struct Row {
     s_name: Option<String>,
     o_owner: Option<Uuid>,
     o_name: Option<String>,
+    /// The caller may not manage the foreign catalog this is, so its answer leaves out how it is set up.
+    #[sqlx(skip)]
+    outline: bool,
 }
 
 impl Row {
@@ -263,6 +275,13 @@ impl Row {
         Ok(rights.may(need, &self.path()?, self.c_kind == "foreign"))
     }
 
+    /// Notes whether the caller sees how a foreign catalog is set up.
+    fn outlined(&mut self, rights: &dyn TrashRights) -> Result<(), ApiError> {
+        let catalog = self.c_kind == "foreign" && self.s_id.is_none();
+        self.outline = catalog && !self.may(rights, Need::Manage)?;
+        Ok(())
+    }
+
     /// The row filters and column masks that apply to the caller's read of it.
     async fn policed(
         &self,
@@ -286,7 +305,23 @@ impl Row {
     }
 
     fn catalog(self) -> Result<CatalogItem, ApiError> {
+        let foreign = (self.c_kind == "foreign")
+            .then(|| foreign::Stored::read(&self.details))
+            .transpose()?;
+        let (connection, mut options, refreshed) = foreign.map_or((None, None, None), |f| {
+            (Some(f.connection), Some(f.options), f.refreshed_at)
+        });
+        // The schemas it names are there whether or not the caller may see each.
+        if self.outline
+            && let Some(options) = &mut options
+        {
+            options.schemas = None;
+            options.settings = BTreeMap::new();
+        }
         Ok(CatalogItem {
+            connection: connection.map(|c| ConnectionId::from_uuid(c).to_string()),
+            options,
+            refreshed_at: refreshed.map(time_text).transpose()?,
             id: self.id.to_string(),
             name: self.c_name,
             kind: self.c_kind,
@@ -482,12 +517,26 @@ impl BrowseRoutes {
     #[must_use]
     pub fn new(store: Store, gate: Arc<dyn TrashGate>, files: Arc<dyn Commits>) -> Self {
         Self {
+            listings: Listings::new(store.clone()),
             store,
             gate,
             files,
             clock: Arc::new(SystemClock),
             trash: Trash::default(),
         }
+    }
+
+    /// What these routes know of the databases of the foreign catalogs. The routes to which the data plane answers
+    /// have to share it.
+    #[must_use]
+    pub fn listings(&self) -> Listings {
+        self.listings.clone()
+    }
+
+    /// These routes with the `listings` that others share.
+    #[must_use]
+    pub fn with_listings(self, listings: Listings) -> Self {
+        Self { listings, ..self }
     }
 
     /// The same routes, dropping by `trash`'s rules and hooks.
@@ -540,9 +589,10 @@ impl BrowseRoutes {
             // One row past the round says whether the list goes on.
             let ended = round.len() <= ROUND_ROWS;
             round.truncate(ROUND_ROWS);
-            for row in round {
+            for mut row in round {
                 after = Some((row.name_key.clone(), row.id));
                 if row.may(rights.as_ref(), Need::See)? {
+                    row.outlined(rights.as_ref())?;
                     if kept.len() == request.size {
                         break 'page;
                     }
@@ -1073,7 +1123,10 @@ pub(super) async fn seen(
     .fetch_optional(&mut **tx)
     .await?;
     match row {
-        Some(row) if row.may(rights, Need::See)? => Ok(row),
+        Some(mut row) if row.may(rights, Need::See)? => {
+            row.outlined(rights)?;
+            Ok(row)
+        }
         _ => Err(ApiError::not_found().into()),
     }
 }
@@ -1413,6 +1466,8 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &routes::CATALOGS,
         &routes::CATALOG,
         &routes::SCHEMAS,
+        &routes::FOREIGN_TABLES,
+        &routes::FOREIGN_TABLE,
         &routes::SCHEMA,
         &routes::OBJECTS,
         &routes::OBJECT,
@@ -1431,6 +1486,7 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &routes::ALERT_EVENTS,
         &routes::CATALOG_CREATE,
         &routes::CATALOG_PATCH,
+        &routes::CATALOG_REFRESH,
         &routes::CATALOG_DELETE,
         &routes::SCHEMA_CREATE,
         &routes::SCHEMA_PATCH,
@@ -1457,6 +1513,8 @@ where
     let router = mount_lists(router, browse)?;
     let router = mount_items(router, browse)?;
     let router = mount_writes(router, browse)?;
+    let router = foreign::mount(router, browse)?;
+    let router = database::mount(router, browse)?;
     maintenance::mount(router, browse)
 }
 
@@ -1492,10 +1550,7 @@ where
                   Path((ws, id)): Path<(String, String)>,
                   RawQuery(raw): RawQuery,
                   ApiQuery(q): ApiQuery<PageQuery>| async move {
-                let request = id_of(&id).and_then(|id| {
-                    ListRequest::new(&schemas, Of::Schemas(id), raw.as_deref(), q.into())
-                });
-                listed(&schemas, caller, &ws, request, Row::schema).await
+                database::schemas(&schemas, caller, &ws, &id, raw.as_deref(), q).await
             },
         )?
         .mount(
@@ -1707,11 +1762,8 @@ where
             },
         )?;
     }
-    for (entry, level) in [
-        (&routes::CATALOG_PATCH, Level::Catalog),
-        (&routes::SCHEMA_PATCH, Level::Schema),
-    ] {
-        let browse = browse.clone();
+    {
+        let (entry, browse) = (&routes::SCHEMA_PATCH, browse.clone());
         router = router.mount(
             entry,
             move |caller: Who,
@@ -1731,17 +1783,12 @@ where
                         recorder: &recorder,
                         reservation: None,
                     };
-                    let row = browse.comment(&write, level, body, &if_match).await;
+                    let row = browse.comment(&write, body, &if_match).await;
                     let row = browse
                         .answered(row, &caller, workspace, id, &recorder)
                         .await?;
                     let version = row.version;
-                    Ok(match level {
-                        Level::Catalog => tagged(version, row.catalog().map_err(HttpError)?),
-                        Level::Schema | Level::Object => {
-                            tagged(version, row.schema().map_err(HttpError)?)
-                        }
-                    })
+                    Ok(tagged(version, row.schema().map_err(HttpError)?))
                 })
                 .await
             },
@@ -1788,6 +1835,7 @@ where
                   ApiJson(body): ApiJson<CatalogCreate>| async move {
                 let caller = signed_in(caller).map_err(HttpError)?;
                 let workspace = workspace_of(&ws).map_err(HttpError)?;
+                let connection = body.connection.as_deref().and_then(|c| c.parse().ok());
                 apart(async move {
                     let write = writes::Write {
                         caller: &caller,
@@ -1798,9 +1846,17 @@ where
                         reservation: reservation.as_ref(),
                     };
                     let done = catalog.create_catalog(&write, body).await;
-                    // A refusal names the workspace it was refused in.
+                    // A refusal names the workspace it was refused in, or the connection it was refused on.
+                    let on = match (&done, connection) {
+                        (Err(Stop::Denied { kind, .. }), Some(id))
+                            if *kind == foreign::CONNECTION =>
+                        {
+                            ConnectionId::as_uuid(&id)
+                        }
+                        _ => workspace,
+                    };
                     catalog
-                        .answered(done, &caller, workspace, workspace, &recorder)
+                        .answered(done, &caller, workspace, on, &recorder)
                         .await
                 })
                 .await

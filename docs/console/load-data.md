@@ -240,8 +240,8 @@ a load that the compute refuses is there as `compute.run`.
 > **Draft.** The console and the API list, create, change and drop connections, but a connection needs a secret with the
 > password, and nothing yet lets you create a secret, in the console or through the API. Nothing connects to the
 > database yet either. The API takes a [test](#test-one), but the part of the data plane that runs it is not in this
-> release, so a test ends with `KRISHIV_CONNECTION_NO_WORKER`. A database cannot be registered in the catalog with a
-> connection yet.
+> release, so a test ends with `KRISHIV_CONNECTION_NO_WORKER`. A database can be [registered](#register-a-database) in the
+> catalog, but its schemas and tables are read by the same part, so opening it answers `KRISHIV_FOREIGN_NO_WORKER`.
 
 A connection says how Krishiv signs in to one PostgreSQL database outside the platform: where the server is, which
 database, which user, and which secret holds the password. It belongs to a workspace. A connection is for reading; it
@@ -323,6 +323,8 @@ grants.
 | See and change every option, rename it, delete it | `MANAGE` on the connection |
 | Change `host`, `port`, `tls` or `read.replica_host` | `MANAGE`, and `READ` on every secret that the request does not replace, because the passwords are then sent to the new place |
 | Name another secret | `MANAGE`, and `READ` on the new secret |
+| Register a database with it | `CREATE FOREIGN CATALOG` on the connection, and `CREATE CATALOG` on the workspace |
+| See who holds sessions on the database | `MANAGE` on the connection |
 
 If you do not see a connection that others use, ask its owner for `USE`.
 
@@ -376,6 +378,79 @@ Dropping a connection is final: it does not go to **Recently deleted**, and its 
 connection that a catalog reads through cannot be dropped; the answer names the catalogs that you may see.
 
 When a person leaves, their connections go to the person named to take over their objects.
+
+## Register a database
+
+A registered database is a catalog of kind `foreign`. The catalog then shows the database's schemas, tables and
+columns. Nothing is copied: the lists come from the database, with the connection's user. Queries cannot read these
+tables yet.
+
+1. Open the connection and choose **Register a database with it**.
+2. Enter the name that the database gets in the catalog. To show only some schemas, enter their names with commas
+   between them.
+3. Choose **Register the database**.
+
+With the API, this is the body of `POST /api/v1/w/{ws}/catalogs`:
+
+```json
+{
+  "name": "crm",
+  "kind": "foreign",
+  "connection": "con_…",
+  "options": {
+    "database": "orders",
+    "schemas": ["public", "sales"],
+    "settings": { "read.max_sessions": "2" }
+  }
+}
+```
+
+`schemas` left out shows all of them. `settings` holds `read.` options of the connection that this catalog makes
+stricter; a value that is looser than the connection's is refused. `PATCH /api/v1/w/{ws}/catalogs/{cat}` changes the
+comment, `schemas` and `settings`, and needs `MANAGE` on the catalog. The connection and the database cannot change.
+
+### Browse it
+
+Open the catalog to see its schemas, then a schema for its tables. A table shows its columns, its primary key and
+about how many rows it has. The number is the database's own estimate, and it is empty for a table that the database
+never analyzed.
+
+With the API, a schema and a table are named in the path, percent-encoded, because they have no id:
+
+- `GET /api/v1/w/{ws}/catalogs/{cat}/schemas`
+- `GET /api/v1/w/{ws}/catalogs/{cat}/schemas/{schema}/tables`
+- `GET /api/v1/w/{ws}/catalogs/{cat}/schemas/{schema}/tables/{table}`
+
+The lists are kept in memory for five minutes. **Read the lists again**, or `POST /api/v1/w/{ws}/catalogs/{cat}:refresh`,
+asks the database again, at most once in 10 seconds. A database with a very large number of tables is not listed
+whole; the answer then has `truncated` set to `true`.
+
+### Who sees what
+
+A list holds only what the connection's user may read in the database and what you have access to in Krishiv.
+
+| To see | You need |
+|---|---|
+| The catalog | `USE` on it. The workspace role `viewer` does not give it |
+| A schema | `USE` on the catalog and on the schema |
+| That a table exists | A right on the table, and `USE` on the catalog and the schema |
+| A table's columns | `READ` on the table |
+
+A right on the catalog also counts for all that is in it. A grant on one schema or table goes by its exact name. If
+the table is dropped in the database and another one gets its name, the grant holds for the new one. PostgreSQL's own
+schemas are never shown.
+
+What you may not see is answered as if it were not there, with `404`.
+
+### When the lists cannot be read
+
+| Class | What it means | What to do |
+|---|---|---|
+| `KRISHIV_FOREIGN_NO_WORKER` | No data plane answered in time | Try again in a minute, then ask the platform's administrator |
+| `KRISHIV_FOREIGN_LISTING_FAILED` | The database, or the way to it, did not allow it | The message says which step failed, such as the password or the server's name. Correct the connection or the secret, then try again |
+
+The database's own message is not shown, because it may hold data. The connection's page lists, under
+**Who holds sessions**, what is signed in to the database now.
 
 ## Storage credentials and external locations
 

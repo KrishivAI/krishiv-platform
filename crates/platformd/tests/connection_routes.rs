@@ -15,14 +15,18 @@ use krishiv_platform_access::grants;
 use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteTable};
+use krishiv_platform_catalog::api::browse::{self, mount_browse};
 use krishiv_platform_catalog::connections::Connections;
+use krishiv_platform_catalog::connections::listing::Listings;
 use krishiv_platform_catalog::connections::routes::{entries, mount_connections};
+use krishiv_platform_catalog::iceberg::commit::check::{Files, ReadError, ReadFuture};
 use krishiv_platform_store::owned;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{ConnectionId, PersonId, PlatformId, WorkspaceId};
 use platformd::catalog_objects::with_catalog_objects;
 use platformd::connection_access::{ConnectionGrants, with_connections};
+use platformd::trash::browse_routes;
 use platformd::volume_access::PublicCheck;
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -30,6 +34,9 @@ use uuid::Uuid;
 
 #[path = "connection_routes/test_route.rs"]
 mod test_route;
+
+#[path = "connection_routes/foreign.rs"]
+mod foreign;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -46,6 +53,17 @@ struct World {
     catalog: Uuid,
     schema: Uuid,
     secret: Uuid,
+    /// Shared by every [`World::app`], as by all requests of one process.
+    listings: Listings,
+}
+
+/// A bucket with nothing in it.
+struct NoFiles;
+
+impl Files for NoFiles {
+    fn read<'a>(&'a self, _: &'a str, _: u64) -> ReadFuture<'a> {
+        Box::pin(async { Err(ReadError::Missing) })
+    }
 }
 
 /// An answer: its status, its `ETag` and its body.
@@ -124,6 +142,7 @@ async fn world() -> Result<World, Box<dyn Error>> {
     }
     tx.commit().await?;
     let mut w = World {
+        listings: Listings::new(db.store.clone()),
         db,
         org,
         ws,
@@ -151,6 +170,7 @@ fn code(answer: &Answer) -> (u16, &str) {
 impl World {
     fn app(&self, who: Uuid) -> Result<Router, Box<dyn Error>> {
         let mut served = entries();
+        served.extend(browse::entries());
         served.extend([&grants::GRANTS, &grants::GRANT_ADD, &grants::GRANT_REMOVE]);
         let table = RouteTable::new(served).map_err(|p| format!("{p:?}"))?;
         let store = self.db.store.clone();
@@ -163,7 +183,10 @@ impl World {
             }))
             .idempotency(Idempotency::new(store.clone(), Arc::new(SystemClock)));
         let objects = with_connections(with_catalog_objects(GrantRoutes::new(store.clone())));
+        let browse =
+            browse_routes(store.clone(), Arc::new(NoFiles)).with_listings(self.listings.clone());
         let connections = Connections::new(store, Arc::new(ConnectionGrants));
+        let router = mount_browse(router, &browse)?;
         Ok(
             mount_connections(mount_grants(router, &objects)?, &connections)?
                 .finish((), FrameConfig::default())?,

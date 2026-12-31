@@ -12,6 +12,7 @@ use krishiv_platform_store::{StoreError, TenantTx};
 use uuid::Uuid;
 
 use super::wire::SecurableKind;
+use crate::connections::Right;
 use crate::trash::BoxFuture;
 
 /// One securable on a path, the catalog first.
@@ -63,8 +64,13 @@ pub trait TrashRights: Send + Sync {
     /// The caller is an admin of the workspace. The organization admin role alone is not (it gives no data right).
     fn admin(&self) -> bool;
 
-    /// The caller may drop the last step of `path` (`MANAGE` on it, with `USE` above).
-    fn may_drop(&self, path: &[Step]) -> bool;
+    /// The caller may drop the last step of `path` (`MANAGE` on it, with `USE` above); `foreign` is as in
+    /// [`TrashRights::may`].
+    fn may_drop(&self, path: &[Step], foreign: bool) -> bool;
+
+    /// The caller's right to make a foreign catalog over the connection `id` (`CREATE FOREIGN CATALOG` on it).
+    /// Making a catalog in the workspace is a right of its own.
+    fn may_register(&self, id: Uuid, owner: Uuid) -> Right;
 
     /// The caller may create a `kind` in the last step of `parent` (in the workspace when it is empty), with `USE`
     /// above.
@@ -77,6 +83,10 @@ pub trait TrashRights: Send + Sync {
     /// securable of a kind no grant can name is there for who has `MANAGE` on what it lies in.
     fn may(&self, need: Need, path: &[Step], foreign: bool) -> bool;
 
+    /// The caller has `need` on the schema `schema` of the foreign catalog `catalog`, or on its table `table`, with
+    /// `USE` above. Neither has a row: a grant on one holds its name in the database, letter for letter.
+    fn may_foreign(&self, need: Need, catalog: &Step, schema: &str, table: Option<&str>) -> bool;
+
     /// The rows of the kinds `kinds` the caller may see in the last step of `parent` (in the workspace when it is
     /// empty); `foreign` is as in [`TrashRights::may`].
     fn children(&self, parent: &[Step], foreign: bool, kinds: &[SecurableKind]) -> Children;
@@ -87,6 +97,18 @@ pub trait TrashRights: Send + Sync {
 
 /// Reads [`TrashRights`].
 pub trait TrashGate: Send + Sync {
+    /// Whether a foreign catalog may set its `read.*` option `name` to `value` when its connection has `connection`
+    /// for it: only a stricter value, or the same.
+    ///
+    /// # Errors
+    /// Why not, in words that name neither value.
+    fn check_setting(
+        &self,
+        name: &str,
+        value: &str,
+        connection: Option<&str>,
+    ) -> Result<(), String>;
+
     /// Takes the locks that hold off every change of a right in `workspace` and of `caller` until `tx` ends, then
     /// reads the caller's rights in `tx`, so a decision on them and the write after it are one step. `None` when the
     /// caller does not see the workspace.

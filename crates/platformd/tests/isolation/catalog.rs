@@ -73,6 +73,18 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/w/{ws}/catalogs", Class::Workspace),
     ("/api/v1/w/{ws}/catalogs/{cat}", Class::Securable),
     ("/api/v1/w/{ws}/catalogs/{cat}/schemas", Class::Securable),
+    (
+        "/api/v1/w/{ws}/catalogs/{cat}/schemas/{sch}/tables",
+        Class::NotInSuite(
+            "`connection_routes`' `another_workspaces_database_is_absent`: this suite has no data plane to list a database",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/catalogs/{cat}/schemas/{sch}/tables/{tbl}",
+        Class::NotInSuite(
+            "`connection_routes`' `another_workspaces_database_is_absent`: this suite has no data plane to list a database",
+        ),
+    ),
     ("/api/v1/w/{ws}/schemas/{sch}", Class::Securable),
     ("/api/v1/w/{ws}/schemas/{sch}/objects", Class::Securable),
     ("/api/v1/w/{ws}/objects/{id}", Class::Securable),
@@ -90,6 +102,12 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/w/{ws}/connections", Class::Workspace),
     ("/api/v1/w/{ws}/cdc/slots", Class::Workspace),
     ("/api/v1/w/{ws}/connections/{con}", Class::Securable),
+    (
+        "/api/v1/w/{ws}/connections/{con}/sessions",
+        Class::NotInSuite(
+            "`connection_routes`' `another_workspaces_database_is_absent`: this suite has no data plane to hold a session",
+        ),
+    ),
     ("/api/v1/w/{ws}/connectors", Class::WorkspaceFigures),
     (
         "/api/v1/w/{ws}/connectors/{kind}/manifest",

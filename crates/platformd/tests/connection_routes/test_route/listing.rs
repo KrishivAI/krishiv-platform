@@ -1,0 +1,307 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! What a foreign catalog's schemas and tables answer: one read of the database for everyone who waits, an answer cut
+//! to each caller's grants, a failure in words, and who has the connection's sessions.
+
+use super::*;
+
+/// The report of a database with a few schemas, one of which holds more tables than were listed.
+fn database() -> Value {
+    let table = |name: &str| {
+        json!({
+            "name": name, "kind": "table", "comment": "of the shop", "estimated_rows": 12,
+            "primary_key": ["id"],
+            "columns": [
+                {"name": "total", "data_type": "numeric(10,2)", "nullable": true},
+                {"name": "id", "data_type": "bigint", "nullable": false, "comment": "the key"},
+            ],
+        })
+    };
+    let view = json!({"name": "late", "kind": "view", "columns": []});
+    json!([
+        {"name": "public", "truncated": true, "tables": [table("orders"), view, table("Orders")]},
+        {"name": "a_b", "tables": [table("t")]},
+        {"name": "axb", "tables": [table("t")]},
+        {"name": "x/y%2Fz", "tables": [table("a\"b.c")]},
+    ])
+}
+
+fn names(answer: &Answer) -> Vec<&str> {
+    let items = answer.body["items"].as_array();
+    let items = items.into_iter().flatten();
+    items.filter_map(|item| item["name"].as_str()).collect()
+}
+
+impl Bench {
+    /// The catalog `crm` of `maker` over the connection.
+    async fn foreign(&self, more: Value) -> Result<String, Box<dyn Error>> {
+        self.w.let_register().await?;
+        let made = self.w.register(self.w.maker, &self.path, "crm", more);
+        let made = made.await?;
+        assert_eq!(made.status, 201, "{}", made.body);
+        let id = made.body["id"].as_str().ok_or("no id")?;
+        Ok(format!("catalogs/{id}"))
+    }
+
+    /// The listing that `instance` gets, once one waits.
+    async fn listing(&self, instance: &str) -> Result<Uuid, Box<dyn Error>> {
+        for _ in 0..500 {
+            let asked = json!({"instance": instance});
+            let (status, body) = self.call("tasks:claim", &asked).await?;
+            if status == StatusCode::OK {
+                assert_eq!(body["kind"], "listing");
+                return operation_of(&body["task"]);
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        Err("no listing waits".into())
+    }
+
+    async fn report(&self, task: Uuid, body: Value) -> Result<StatusCode, Box<dyn Error>> {
+        let path = format!("tasks/{}:listing", OperationId::from_uuid(task));
+        Ok(self.call(&path, &body).await?.0)
+    }
+
+    /// Reads the database as the data plane does and tells `schemas`.
+    async fn serve(&self, schemas: Value) -> TestResult {
+        let task = self.listing(ONE).await?;
+        let (status, target) = self.resolve(task, ONE).await?;
+        assert_eq!(status, StatusCode::OK);
+        // The catalog's database, not the connection's.
+        assert_eq!(target["database"], "shop");
+        let told = self.report(task, json!({"instance": ONE, "schemas": schemas}));
+        assert_eq!(told.await?, StatusCode::NO_CONTENT);
+        Ok(())
+    }
+
+    /// Tells of a failure in the place of the next listing.
+    async fn fail(&self, reason: &str) -> TestResult {
+        let task = self.listing(ONE).await?;
+        assert_eq!(self.resolve(task, ONE).await?.0, StatusCode::OK);
+        let told = self.report(task, json!({"instance": ONE, "reason": reason}));
+        assert_eq!(told.await?, StatusCode::NO_CONTENT);
+        Ok(())
+    }
+
+    async fn listings(&self) -> Result<i64, Box<dyn Error>> {
+        let mut admin = self.w.db.connect_admin().await?;
+        let count = "SELECT count(*) FROM connection_tasks WHERE kind = 'listing'";
+        Ok(sqlx::query_scalar(count).fetch_one(&mut admin).await?)
+    }
+}
+
+#[tokio::test]
+async fn one_read_of_the_database_answers_everyone_with_what_they_may_see() -> TestResult {
+    let b = bench().await?;
+    let path = b.foreign(json!({})).await?;
+    let (w, id) = (&b.w, catalog_id(&path)?);
+    let schemas = format!("{path}/schemas");
+    let hidden = w.get(w.other, &schemas).await?;
+    assert_eq!(hidden.status, 404, "{}", hidden.body);
+    for (object, verbs) in [
+        (format!("foreign_catalog/{id}"), &["USE"][..]),
+        (format!("schema/{id}/a_b"), &["USE"]),
+        (format!("schema/{id}/public"), &["USE"]),
+        (format!("table/{id}/public/orders"), &["READ"]),
+        (format!("table/{id}/axb/t"), &["READ"]),
+    ] {
+        let given = w.give(w.maker, &object, verbs).await?;
+        assert!(given.status < 300, "{object}: {}", given.body);
+    }
+
+    let (mine, theirs, served) = tokio::join!(
+        w.get(w.maker, &schemas),
+        w.get(w.other, &schemas),
+        b.serve(database())
+    );
+    served?;
+    let (mine, theirs) = (mine?, theirs?);
+    assert_eq!(mine.status, 200, "{}", mine.body);
+    assert_eq!(names(&mine), ["a_b", "axb", "public", "x/y%2Fz"]);
+    assert_eq!(mine.body["items"][0]["id"], "a_b");
+    assert_eq!(names(&theirs), ["a_b", "public"], "{}", theirs.body);
+
+    // By pages, and a table for whoever has a verb on it. Nothing of this reads the database again.
+    let first = w.get(w.maker, &format!("{schemas}?page_size=3")).await?;
+    assert_eq!(names(&first), ["a_b", "axb", "public"]);
+    let token = first.body["next_page_token"].as_str().ok_or("no token")?;
+    let rest = format!("{schemas}?page_size=3&page_token={token}");
+    assert_eq!(names(&w.get(w.maker, &rest).await?), ["x/y%2Fz"]);
+    let tables = format!("{schemas}/public/tables");
+    let all = w.get(w.maker, &tables).await?;
+    assert_eq!(names(&all), ["Orders", "late", "orders"]);
+    assert_eq!(all.body["truncated"], true);
+    assert_eq!(all.body["items"][1]["kind"], "view");
+    assert_eq!(all.body["items"][1]["estimated_rows"], Value::Null);
+    let some = w.get(w.other, &tables).await?;
+    assert_eq!(names(&some), ["orders"]);
+
+    let orders = w.get(w.other, &format!("{tables}/orders")).await?;
+    assert_eq!(orders.status, 200, "{}", orders.body);
+    assert_eq!(orders.body["has_primary_key"], true);
+    let columns = &orders.body["columns"];
+    assert_eq!(columns[0]["type"], "numeric(10,2)");
+    assert_eq!(columns[0]["key_position"], Value::Null);
+    assert_eq!(columns[1]["key_position"], 1);
+    let odd = format!("{schemas}/x%2Fy%252Fz/tables/a%22b%2Ec");
+    let odd = w.get(w.maker, &odd).await?;
+    assert_eq!(odd.body["name"], "a\"b.c", "{}", odd.body);
+
+    // Hidden and missing are the same, for a schema and for a table.
+    let missing = w.get(w.other, &format!("{tables}/nothing")).await?;
+    assert_eq!(missing.status, 404);
+    for path in [
+        format!("{tables}/Orders"),
+        format!("{schemas}/axb/tables"),
+        format!("{schemas}/axb/tables/t"),
+        format!("{schemas}/nothing/tables"),
+    ] {
+        let answer = w.get(w.other, &path).await?;
+        assert_eq!(code(&answer), code(&missing), "{path}");
+        assert_eq!(
+            answer.body["error"]["message"],
+            missing.body["error"]["message"]
+        );
+    }
+    assert_eq!(b.listings().await?, 1);
+
+    // A catalog that shows some schemas shows them to its owner too, and needs no other read for that.
+    let options = json!({"options": {"database": "shop", "schemas": ["axb"]}});
+    let changed = w.patch(w.maker, &path, options).await?;
+    assert_eq!(changed.status, 200, "{}", changed.body);
+    assert_eq!(names(&w.get(w.maker, &schemas).await?), ["axb"]);
+    assert_eq!(names(&w.get(w.other, &schemas).await?), Vec::<&str>::new());
+    assert_eq!(w.get(w.maker, &tables).await?.status, 404);
+    assert_eq!(b.listings().await?, 1);
+
+    // The caller who may only use the catalog does not learn which schemas it leaves out.
+    let seen = w.get(w.other, &path).await?;
+    assert_eq!(seen.body["options"], json!({"database": "shop"}));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failure_is_told_in_words_and_a_refresh_reads_again() -> TestResult {
+    let b = bench().await?;
+    let path = b.foreign(json!({})).await?;
+    let schemas = format!("{path}/schemas");
+    let (told, failed) = tokio::join!(b.w.get(b.w.maker, &schemas), b.fail("auth_failed"));
+    failed?;
+    let told = told?;
+    assert_eq!(code(&told), (503, "unavailable"), "{}", told.body);
+    assert!(!told.body.to_string().contains(MARK));
+
+    let refresh = format!("{path}:refresh");
+    let fresh = b.w.send(b.w.maker, "POST", &refresh, None, None).await?;
+    assert!(fresh.status < 300, "{}", fresh.body);
+    let (read, served) = tokio::join!(b.w.get(b.w.maker, &schemas), b.serve(database()));
+    served?;
+    assert_eq!(names(&read?).len(), 4);
+    assert_eq!(b.listings().await?, 2);
+
+    // A managed catalog has no tables by name.
+    let managed = format!(
+        "catalogs/{}",
+        krishiv_platform_types::CatalogId::from_uuid(b.w.catalog)
+    );
+    let answer =
+        b.w.get(b.w.boss, &format!("{managed}/schemas/sales/tables"));
+    assert_eq!(answer.await?.status, 400);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_sessions_of_a_connection_are_told_to_who_manages_it() -> TestResult {
+    let b = bench().await?;
+    let path = b.foreign(json!({})).await?;
+    let sessions = format!("{}/sessions", b.path);
+    let none = b.w.get(b.w.maker, &sessions).await?;
+    assert_eq!((none.status, names(&none).len()), (200, 0), "{}", none.body);
+    assert_eq!(b.w.get(b.w.other, &sessions).await?.status, 404);
+
+    let test = b.begun().await?;
+    assert_eq!(b.claim(TWO).await?, Some(test));
+    let schemas = format!("{path}/schemas");
+    let look = async {
+        let task = b.listing(ONE).await?;
+        let page = b.w.get(b.w.maker, &format!("{sessions}?page_size=1"));
+        let page = page.await?;
+        assert_eq!(page.body["items"][0]["kind"], "check", "{}", page.body);
+        assert_eq!(page.body["items"][0]["compute"], Value::Null);
+        let token = page.body["next_page_token"].as_str().ok_or("no token")?;
+        let rest = format!("{sessions}?page_size=1&page_token={token}");
+        let rest = b.w.get(b.w.maker, &rest).await?;
+        assert_eq!(rest.body["items"][0]["kind"], "listing", "{}", rest.body);
+        assert_eq!(rest.body["next_page_token"], Value::Null);
+        assert_eq!(b.resolve(task, ONE).await?.0, StatusCode::OK);
+        let told = b.report(task, json!({"instance": ONE, "schemas": []}));
+        assert_eq!(told.await?, StatusCode::NO_CONTENT);
+        Ok::<_, Box<dyn Error>>(())
+    };
+    let (read, looked) = tokio::join!(b.w.get(b.w.maker, &schemas), look);
+    looked?;
+    assert_eq!(read?.status, 200);
+    let left = b.w.get(b.w.maker, &sessions).await?;
+    let kinds = left.body["items"].as_array().map(Vec::len);
+    assert_eq!(kinds, Some(1), "{}", left.body);
+    Ok(())
+}
+
+#[tokio::test]
+async fn another_workspaces_database_is_absent() -> TestResult {
+    let mut b = bench().await?;
+    let path = b.foreign(json!({})).await?;
+    let away = Uuid::new_v4();
+    let mut tx = b.w.db.store.organization(b.w.org).await?;
+    sqlx::query("INSERT INTO endpoint_labels (region, label) VALUES ('local', $1)")
+        .bind(away.to_string())
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region) \
+         VALUES ($1, $2, 'b', 'b', $2::text, 'local')",
+    )
+    .bind(b.w.org)
+    .bind(away)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let mut tx = b.w.db.store.workspace(b.w.org, away).await?;
+    for sql in [
+        "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ($1, $2, $3, $3)",
+        "INSERT INTO role_bindings (org_id, workspace_id, principal_id, role, bound_by) \
+         VALUES ($1, $2, $3, 'admin', $3)",
+    ] {
+        sqlx::query(sql)
+            .bind(b.w.org)
+            .bind(away)
+            .bind(b.w.maker)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+
+    // The owner of both, asking from the workspace they are not in.
+    b.w.ws = away;
+    let missing =
+        b.w.get(b.w.maker, &format!("catalogs/{}/schemas", Uuid::new_v4()));
+    let missing = code(&missing.await?).0;
+    assert_eq!(missing, 404);
+    for path in [
+        path.clone(),
+        format!("{path}/schemas"),
+        format!("{path}/schemas/public/tables"),
+        format!("{path}/schemas/public/tables/orders"),
+        format!("{}/sessions", b.path),
+    ] {
+        let answer = b.w.get(b.w.maker, &path).await?;
+        assert_eq!(answer.status, 404, "{path}: {}", answer.body);
+    }
+    let refresh = format!("{path}:refresh");
+    let refused = b.w.send(b.w.maker, "POST", &refresh, None, None).await?;
+    assert_eq!(refused.status, 404, "{}", refused.body);
+    let made = b.w.register(b.w.maker, &b.path, "crm", json!({})).await?;
+    assert_eq!(made.status, 400, "{}", made.body);
+    assert_eq!(b.listings().await?, 0);
+    Ok(())
+}

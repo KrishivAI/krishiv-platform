@@ -29252,15 +29252,19 @@
       },
       "ConnectionSession": {
         "type": "object",
-        "description": "Sessions one compute holds on the database now.",
-        "required": ["compute", "kind", "slots", "granted_at"],
+        "description": "Sessions held on the database now, by a compute or by Krishiv itself.",
+        "required": ["id", "kind", "slots", "granted_at"],
         "properties": {
+          "id": {
+            "type": "string"
+          },
           "compute": {
-            "type": "string",
-            "description": "The compute's name."
+            "type": ["string", "null"],
+            "description": "The compute's name; null for a session of Krishiv itself."
           },
           "kind": {
-            "type": "string"
+            "type": "string",
+            "description": "check or listing; open value."
           },
           "slots": {
             "type": "integer"
@@ -29385,13 +29389,17 @@
           },
           "next_page_token": {
             "type": ["string", "null"]
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "The database has more tables than one listing holds."
           }
         }
       },
       "ForeignTableDetail": {
         "type": "object",
         "description": "One table with its columns. No column value and no value statistic is in it.",
-        "required": ["name", "kind", "columns"],
+        "required": ["name", "kind"],
         "properties": {
           "name": {
             "type": "string"
@@ -29410,14 +29418,35 @@
           "has_primary_key": {
             "type": "boolean"
           },
-          "last_analyzed_at": {
-            "type": ["string", "null"]
-          },
           "columns": {
             "type": "array",
+            "description": "Absent for a caller without READ on the table.",
             "items": {
-              "$ref": "#/components/schemas/CatalogColumn"
+              "$ref": "#/components/schemas/ForeignColumn"
             }
+          }
+        }
+      },
+      "ForeignColumn": {
+        "type": "object",
+        "required": ["name", "type", "nullable"],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "description": "As the database writes it."
+          },
+          "nullable": {
+            "type": "boolean"
+          },
+          "comment": {
+            "type": ["string", "null"]
+          },
+          "key_position": {
+            "type": ["integer", "null"],
+            "description": "Its place in the primary key, from 1."
           }
         }
       },

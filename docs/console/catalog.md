@@ -145,6 +145,9 @@ code needs `MANAGE`.
 The page of a connection shows its port, when it was created and the name of the secret that holds the password. The
 password itself is never shown.
 
+A PostgreSQL database can be [registered](load-data.md#register-a-database) as a catalog. It is marked
+**External database**, and its schemas and tables are read from the database each time, not copied.
+
 ### Go back to an earlier snapshot
 
 On **History**, choose **Restore…** next to a commit. The console gives you the statement to run in the SQL editor;

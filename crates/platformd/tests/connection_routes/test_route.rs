@@ -7,6 +7,7 @@
 use std::fmt::{Debug, Write as _};
 use std::sync::{Mutex, PoisonError};
 
+use super::foreign::catalog_id;
 use super::*;
 use axum::http::StatusCode;
 use jiff::Timestamp;
@@ -24,6 +25,9 @@ use platformd::connection_secrets::RootConnectionSecrets;
 use platformd::root_key::{RootKeyFiles, RootKeys};
 use tracing::field::{Field, Visit};
 use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
+
+#[path = "test_route/listing.rs"]
+mod listing;
 
 /// The password. No other secret of these tests has these letters.
 const MARK: &str = "hunter2-do-not-print";
@@ -78,7 +82,9 @@ async fn bench() -> Result<Bench, Box<dyn Error>> {
         Arc::new(Metrics::new()),
     ));
     let secrets = RootConnectionSecrets::new(Some(Arc::clone(&keys)));
-    let external = External::new(w.db.store.clone(), Arc::new(secrets)).with_wait(Duration::ZERO);
+    let external = External::new(w.db.store.clone(), Arc::new(secrets))
+        .with_wait(Duration::ZERO)
+        .with_listings(w.listings.clone());
     let mut bench = Bench {
         w,
         keys,

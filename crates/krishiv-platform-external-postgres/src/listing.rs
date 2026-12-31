@@ -17,9 +17,9 @@ use crate::reason::Reason;
 
 /// Most tables read from one schema.
 pub const TABLES_PER_SCHEMA: usize = 10_000;
-/// Most bytes one listing may hold, names, comments and a fixed charge for each row: what `platformd`'s cache holds in
-/// all.
-pub const MAX_BYTES: usize = 64 * 1024 * 1024;
+/// Most bytes one listing may hold, names, comments and a fixed charge for each row: what `platformd` keeps of one
+/// catalog.
+pub const MAX_BYTES: usize = 16 * 1024 * 1024;
 /// What a row costs besides its text, so that rows of empty values fill a listing too.
 const ROW_BYTES: usize = 64;
 /// Rows of one `FETCH`, so that a long listing is left as soon as it is full.

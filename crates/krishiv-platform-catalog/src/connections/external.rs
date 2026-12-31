@@ -6,9 +6,10 @@
 //! - `tasks:claim` gives one waiting task to an instance, without any secret. It waits up to [`CLAIM_WAIT`] for one.
 //! - `tasks/{op}:resolve` gives that instance the address and the password, once. The release is recorded and
 //!   committed before the value is opened, so an answer that is lost costs the test and never makes a second release.
-//! - `tasks/{op}:finish` takes what the instance found ([`super::verdict`]).
+//! - `tasks/{op}:finish` takes what a test found ([`super::verdict`]).
+//! - `tasks/{op}:listing` takes what a listing read, or why it could not ([`super::listing`]).
 //!
-//! A task that is not there, has ended, is past its deadline or belongs to another instance answers `404` on both.
+//! A task that is not there, has ended, is past its deadline or belongs to another instance answers `404` on each.
 //! Neither the password nor a body that holds it is logged, printed or stored here.
 //!
 //! What the person who asked for a task may do was checked when they asked. It is not asked again at the release, which
@@ -30,7 +31,9 @@ use krishiv_platform_api::{
 };
 use krishiv_platform_store::Store;
 use krishiv_platform_types::log::Cause;
-use krishiv_platform_types::{ApiError, ConnectionId, ErrorCode, OperationId, PlatformId};
+use krishiv_platform_types::{
+    ApiError, CatalogId, ConnectionId, ErrorCode, OperationId, PlatformId,
+};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 use tokio::time::{Instant, timeout_at};
@@ -40,8 +43,9 @@ use zeroize::Zeroizing;
 
 use super::binding::BindingKind;
 use super::check::{Manifest, Options};
+use super::listing::{self, ListingReport, Listings};
 use super::routes::{changed, object};
-use super::tasks::{self, End, Place, RUNS, TEST};
+use super::tasks::{self, End, Kind, Place, RUNS, TEST};
 use super::test_route::TESTED;
 use super::verdict::{ReportedCheck, judge};
 use super::{db_failed, field, internal, store, store_failed};
@@ -75,9 +79,9 @@ pub struct ExternalInstance {
 /// A claimed task.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct ExternalTask {
-    /// The task: the id of its operation.
+    /// The task: for a test, the id of its operation. A listing has no operation.
     pub task: OperationId,
-    /// What to do: `test`.
+    /// What to do: `test` or `listing`.
     pub kind: String,
     /// The seconds until the task's deadline.
     pub expires_in_seconds: u64,
@@ -193,10 +197,34 @@ pub static FINISH: RouteEntry = RouteEntry::internal(
     ],
 });
 
+/// `POST /internal/v1/external/tasks/{op}:listing`.
+pub static LISTED: RouteEntry = RouteEntry::internal(
+    Method::Post,
+    "/internal/v1/external/tasks/{op}:listing",
+    Listener::ProgramInternal,
+    CALLERS,
+    Object::CheckedByHandler("a listing that the instance in the body has claimed"),
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.body_limit(listing::BODY_LIMIT)
+.doc(Doc {
+    operation_id: "finish_external_listing",
+    summary: "Ends a claimed listing with the schemas, tables and columns that the connection's user may read, or with \
+              the reason why there are none. They are kept in memory only.",
+    request: Some(schema::<ListingReport>),
+    answers: &[
+        Answer::empty(204, "The listing has ended."),
+        Answer::empty(400, "The body has not exactly one of `schemas` and `reason`, or it has an unknown reason."),
+        Answer::empty(404, "The instance has no such listing."),
+        Answer::empty(409, "The listing has schemas, but its secret was never given out."),
+    ],
+});
+
 /// The entries [`mount`] mounts.
 #[must_use]
 pub fn entries() -> Vec<&'static RouteEntry> {
-    vec![&CLAIM, &RESOLVE, &FINISH]
+    vec![&CLAIM, &RESOLVE, &FINISH, &LISTED]
 }
 
 /// Why the value of a secret cannot be had.
@@ -226,6 +254,7 @@ pub struct External {
     secrets: Arc<dyn ConnectionSecrets>,
     closed: Arc<watch::Sender<bool>>,
     wait: Duration,
+    listings: Listings,
 }
 
 impl std::fmt::Debug for External {
@@ -239,6 +268,7 @@ impl External {
     #[must_use]
     pub fn new(store: Store, secrets: Arc<dyn ConnectionSecrets>) -> Self {
         Self {
+            listings: Listings::new(store.clone()),
             store,
             secrets,
             closed: Arc::new(watch::Sender::new(false)),
@@ -250,6 +280,13 @@ impl External {
     #[must_use]
     pub fn with_wait(mut self, wait: Duration) -> Self {
         self.wait = wait;
+        self
+    }
+
+    /// Sets where the listings go: to the ones that the browse routes read.
+    #[must_use]
+    pub fn with_listings(mut self, listings: Listings) -> Self {
+        self.listings = listings;
         self
     }
 
@@ -275,14 +312,14 @@ impl External {
             let mut failed = None;
             for at in waiting {
                 match tasks::claim(&self.store, at, instance).await {
-                    Ok(true) => {
+                    Ok(Some(kind)) => {
                         return Ok(Some(ExternalTask {
                             task: OperationId::from_uuid(at.id),
-                            kind: "test".to_owned(),
+                            kind,
                             expires_in_seconds: RUNS.as_secs(),
                         }));
                     }
-                    Ok(false) => {}
+                    Ok(None) => {}
                     // One task that cannot be claimed keeps none of the others.
                     Err(e) => failed = failed.or(Some(e)),
                 }
@@ -298,8 +335,13 @@ impl External {
         }
     }
 
-    async fn held(&self, task: Uuid, instance: &str) -> Result<Place, ApiError> {
-        tasks::held_by(&self.store, task, instance)
+    async fn held(
+        &self,
+        task: Uuid,
+        instance: &str,
+        kind: Option<&str>,
+    ) -> Result<Place, ApiError> {
+        tasks::held_by(&self.store, task, instance, kind)
             .await
             .map_err(store_failed)?
             .ok_or_else(ApiError::not_found)
@@ -313,7 +355,7 @@ impl External {
     }
 
     async fn resolve(&self, task: Uuid, instance: &str) -> Result<Zeroizing<Vec<u8>>, ApiError> {
-        let at = self.held(task, instance).await?;
+        let at = self.held(task, instance, None).await?;
         let mut tx = tasks::begin(&self.store, at.tenant).await?;
         // Before the database reads its clock, so what is left is never told too long.
         let asked = Instant::now();
@@ -329,19 +371,27 @@ impl External {
             tasks::commit(tx).await?;
             return Err(ApiError::not_found());
         };
+        let binding = if release.catalog.is_some() {
+            BindingKind::Listing
+        } else {
+            BindingKind::Test
+        };
         let may_have = Manifest::of(&row.kind).is_some_and(|manifest| {
             let mut slots = manifest.secrets.iter();
-            slots.any(|s| s.name == release.slot && BindingKind::Test.may_have(s))
+            slots.any(|s| s.name == release.slot && binding.may_have(s))
         });
         let connection = ConnectionId::from_uuid(row.id).to_string();
-        let operation = OperationId::from_uuid(task).to_string();
+        let why = release.catalog.map_or_else(
+            || ("operation", OperationId::from_uuid(task).to_string()),
+            |catalog| ("catalog", CatalogId::from_uuid(catalog).to_string()),
+        );
         let (secret, version) = (
             release.secret.to_string(),
             release.secret_version.to_string(),
         );
         let on = Changed {
             details: &[
-                ("operation", &operation),
+                (why.0, &why.1),
                 ("slot", &release.slot),
                 ("secret", &secret),
                 ("secret_version", &version),
@@ -396,7 +446,7 @@ impl External {
     }
 
     async fn finish(&self, task: Uuid, report: &ExternalReport) -> Result<(), ApiError> {
-        let at = self.held(task, &report.instance).await?;
+        let at = self.held(task, &report.instance, Some(Kind::TEST)).await?;
         let names = Manifest::of(TESTED).map_or(&[][..], |manifest| manifest.checks);
         let verdict = judge(names, &report.checks)?;
         let mut tx = tasks::begin(&self.store, at.tenant).await?;
@@ -414,6 +464,13 @@ impl External {
         let how = verdict.failure.map_or(End::Passed, End::Failed);
         tasks::end(&mut tx, at, how, Some(&verdict.progress)).await?;
         tasks::commit(tx).await
+    }
+
+    async fn listed(&self, task: Uuid, report: ListingReport) -> Result<(), ApiError> {
+        let at = self
+            .held(task, &report.instance, Some(Kind::LISTING))
+            .await?;
+        self.listings.take(at, report).await
     }
 }
 
@@ -458,7 +515,7 @@ fn report_of(body: &Bytes) -> Result<ExternalReport, ApiError> {
     })
 }
 
-fn instance_of(text: &str) -> Result<&str, ApiError> {
+pub(super) fn instance_of(text: &str) -> Result<&str, ApiError> {
     let fits = (1..=64).contains(&text.len())
         && text
             .bytes()
@@ -487,7 +544,7 @@ pub fn mount<S>(router: ApiRouter<S>, external: &External) -> Result<ApiRouter<S
 where
     S: Clone + Send + Sync + 'static,
 {
-    let [claim, resolve, finish] = std::array::from_fn(|_| external.clone());
+    let [claim, resolve, finish, listed] = std::array::from_fn(|_| external.clone());
     router
         .mount(
             &CLAIM,
@@ -519,6 +576,16 @@ where
                 instance_of(&body.instance).map_err(HttpError)?;
                 let task = task_of(&op).map_err(HttpError)?;
                 finish.finish(task, &body).await.map_err(HttpError)?;
+                Ok::<_, HttpError>(StatusCode::NO_CONTENT)
+            },
+        )?
+        .mount(
+            &LISTED,
+            move |Path(op): Path<String>, body: Bytes| async move {
+                let task = task_of(&op).map_err(HttpError)?;
+                let report = listing::report_of(body).await.map_err(HttpError)?;
+                instance_of(&report.instance).map_err(HttpError)?;
+                listed.listed(task, report).await.map_err(HttpError)?;
                 Ok::<_, HttpError>(StatusCode::NO_CONTENT)
             },
         )

@@ -1841,7 +1841,7 @@ export const EXTERNAL: Overrides = {
     },
   },
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/connections/con_crm/sessions": {
-    json: { items: [{ compute: "etl-m", kind: "read", slots: 2, granted_at: NOW }] },
+    json: { items: [{ id: "ses_1", compute: null, kind: "listing", slots: 1, granted_at: NOW }] },
   },
 };
 
@@ -3107,6 +3107,7 @@ export const CRM = {
         { name: "orders", kind: "table", estimated_rows: 120000, has_primary_key: true },
         { name: "log", kind: "table", estimated_rows: null, has_primary_key: false },
       ],
+      truncated: false,
     },
   },
 };
