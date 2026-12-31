@@ -185,13 +185,14 @@
     ),
     ...toDecide.slice(0, ROWS_SHOWN),
   ]);
-  /** What dashboards ran: in this browser, and here where nothing can be stored. Read again after each run. */
-  const ran = $derived(
-    new Set([
+  /** What dashboards ran: in this browser, and here where nothing can be stored. Read again with each run and history. */
+  const ran = $derived.by(() => {
+    void queries.dataUpdatedAt;
+    return new Set([
       ...(charts.data?.panels.flatMap((p) => (p.statement_id ? [p.statement_id] : [])) ?? []),
       ...dashboardRuns(),
-    ]),
-  );
+    ]);
+  });
   // The history forgets a statement's id when its rows go, and keeps the query's own.
   $effect(() => {
     rememberDashboardRuns((queries.data ?? []).filter((q) => ran.has(q.statement_id ?? "")).map((q) => q.id));

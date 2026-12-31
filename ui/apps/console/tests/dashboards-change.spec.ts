@@ -610,6 +610,55 @@ test("a chart whose changed query fails or lacks its columns is not saved", asyn
   expect(sent).toHaveLength(0);
 });
 
+test("a chart whose number somebody made a text of is not saved", async ({ page }) => {
+  const overrides = editPage();
+  const { sent } = await open(page, overrides);
+  await addLate(page);
+  changeLate(overrides, [
+    ["order_id", "string"],
+    ["customer", "string"],
+    ["days_late", "string"],
+  ]);
+  await button(page, "Done").click();
+  await expect(notYet(page)).toContainText("It runs again: look at its rows");
+  await button(page, "Done").click();
+  await expect(notYet(page)).toContainText(
+    /Who waits: somebody changed its query, and its column “\w+” holds no numbers any more/,
+  );
+  expect(sent).toHaveLength(0);
+});
+
+test("a chart whose query cannot be read before the save is not saved until it can", async ({ page }) => {
+  const overrides = editPage();
+  const { sent } = await open(page, overrides);
+  await addLate(page);
+  const query = `GET ${WS}/saved-queries/${LATE}`;
+  const before = overrides[query] ?? {};
+  overrides[query] = { status: 500, json: { error: { code: "INTERNAL", message: "x" } } };
+  await button(page, "Done").click();
+  await expect(notYet(page)).toContainText("Who waits: its query could not be read.");
+  expect(sent).toHaveLength(0);
+  overrides[query] = before;
+  await button(page, "Done").click();
+  await expect(page).toHaveURL(SALES_PAGE);
+  expect(sent).toHaveLength(1);
+});
+
+test("a chart that runs only with the value in the address is not saved", async ({ page }) => {
+  const kind = { type: "text" };
+  const overrides = editPage({ variables: [{ name: "least", label: "At least", kind }] });
+  const sql = "SELECT * FROM late WHERE days_late >= :least";
+  const parameters = [{ name: "least", type: "long" }];
+  overrides[`GET ${WS}/saved-queries/${LATE}`] = {
+    json: { ...held(1, { version: 1, title: "Late", sql, parameters }), id: LATE },
+  };
+  const { sent } = await open(page, overrides, `${SALES_PAGE}?v.least=5&change=1`);
+  await addLate(page);
+  await button(page, "Done").click();
+  await expect(notYet(page)).toContainText("Who waits: it runs only with the filter values chosen now.");
+  expect(sent).toHaveLength(0);
+});
+
 test("rows that could not be fetched are tried again while the panels are arranged", async ({ page }) => {
   const overrides = editPage();
   const kept = overrides[`GET ${WS}/statements/st-by_day/result`];

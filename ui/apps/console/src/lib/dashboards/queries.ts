@@ -8,6 +8,7 @@ import type { Cell } from "#lib/sql/cells.ts";
 import { rememberDashboardRuns } from "#lib/prefs.ts";
 import { isTerminal } from "#lib/sql/statement.ts";
 import { REFRESH_MS, type DashboardObject, type DashboardSummary, type Refresh } from "./document.ts";
+import { followRuns } from "./follow.ts";
 import type { Rows } from "./rows.ts";
 
 type Statement = components["schemas"]["Statement"];
@@ -44,7 +45,8 @@ export const dashboardQuery = (ws: string, dashboard: string) => ({
     body(await api.GET("/api/v1/w/{ws}/dashboards/{dashboard}", { params: { path: { ws, dashboard } } })),
 });
 
-/** Runs a dashboard's panels as the viewer, those the request names or all of them. Home then knows these statements. */
+/** Runs a dashboard's panels as the viewer, those the request names or all of them. Home then knows these
+ * statements and, once the history has them, their queries. */
 export async function runDashboard(ws: string, dashboard: string, request: RunDashboard) {
   const run = body(
     await api.POST("/api/v1/w/{ws}/dashboards/{dashboard}:run", {
@@ -52,7 +54,9 @@ export async function runDashboard(ws: string, dashboard: string, request: RunDa
       body: request,
     }),
   );
-  rememberDashboardRuns(run.panels.flatMap((p) => (p.statement_id ? [p.statement_id] : [])));
+  const statements = run.panels.flatMap((p) => (p.statement_id ? [p.statement_id] : []));
+  rememberDashboardRuns(statements);
+  void followRuns(ws, statements);
   return run;
 }
 
