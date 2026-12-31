@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// Who has the Admin area, and what it holds: one area where there is one workspace, and one for each workspace apart
+// Who has the settings, and what it holds: one area where there is one workspace, and one for each workspace apart
 // from the organization's where there are several.
 import { expect, type Page, test } from "@playwright/test";
 import { CAPABILITIES, ME, type Overrides, stubApi, WORKSPACE } from "./stubs";
@@ -16,14 +16,14 @@ const WORK = ["home", "catalog", "sql", "files", "jobs", "pipelines", "computes"
 const ADMIN = pages(...WORK, "access", "usage", "audit", "settings");
 const MEMBER = pages(...WORK, "approvals");
 
-const OWN = ["Access", "Usage", "Audit", "Settings"];
+const OWN = ["Access", "Computes", "Usage", "Audit", "General"];
 const ALL = [
   ...["Overview", "Access", "People", "Teams", "Service principals", "Agents", "Sign-in"],
-  ...["Usage", "Quotas", "Audit", "System health"],
-  ...["Settings", "Feature flags"],
+  ...["Computes", "Usage", "Quotas", "Audit", "System health"],
+  ...["General", "Feature flags"],
 ];
 
-const area = (page: Page) => page.getByRole("navigation", { name: "Admin", exact: true });
+const area = (page: Page) => page.getByRole("navigation", { name: "Settings", exact: true });
 const workspaceMenu = (page: Page) => page.getByRole("navigation", { name: "Workspace", exact: true });
 
 test.describe("with one workspace", () => {
@@ -31,22 +31,25 @@ test.describe("with one workspace", () => {
     const stubs = await stubApi(page, { ...ONE, ...ADMIN });
     await page.goto("/w/acme");
     await stubs.settled();
-    await workspaceMenu(page).getByRole("link", { name: "Admin", exact: true }).click();
+    await workspaceMenu(page).getByRole("link", { name: "Settings", exact: true }).click();
     await expect(page).toHaveURL(/\/w\/acme\/access$/);
     await expect(area(page).getByRole("link")).toHaveText(ALL);
-    await expect(page.getByRole("banner").getByText("Admin", { exact: true })).toBeVisible();
     await area(page).getByRole("link", { name: "People", exact: true }).click();
     await expect(page).toHaveURL(/\/org\/people$/);
     await expect(area(page).getByRole("link")).toHaveText(ALL);
     await expect(area(page).getByRole("link", { name: "People", exact: true })).toHaveAttribute("aria-current", "page");
-    await expect(page.getByRole("link", { name: "Back to the workspace" })).toHaveAttribute("href", "/w/acme");
+    await expect(workspaceMenu(page).getByRole("link", { name: "Settings" })).toHaveAttribute("aria-current", "page");
+    await expect(workspaceMenu(page).getByRole("link", { name: "Home" })).toHaveAttribute("href", "/w/acme");
   });
 
   test("a workspace admin who does not administer the organization has the workspace's pages", async ({ page }) => {
     const stubs = await stubApi(page, { ...ONE, ...ADMIN, ...person(false) });
     await page.goto("/w/acme/settings");
     await expect(area(page).getByRole("link")).toHaveText(OWN);
-    expect(stubs.sent.map((s) => s.path)).not.toContain("/api/v1/org");
+    await stubs.idle();
+    // The organization's name and the workspaces, which every member may read: nothing else of the organization.
+    const read = stubs.sent.map((s) => s.path).filter((p) => p.startsWith("/api/v1/org"));
+    expect(read.filter((p) => p !== "/api/v1/org" && !p.startsWith("/api/v1/org/workspaces"))).toEqual([]);
   });
 
   test("the search and its keys work on each of the area's pages", async ({ page }) => {
@@ -66,12 +69,12 @@ test.describe("with one workspace", () => {
     }
   });
 
-  // Below 768 px the area is a drawer, which the frame's own tests open.
-  test("the area fits every screen it is docked on", async ({ page }) => {
+  // Below 1024 px the section starts closed.
+  test("the area fits every screen it starts open on", async ({ page }) => {
     await stubApi(page, { ...ONE, ...ADMIN });
     await page.goto("/w/acme/access");
     await expect(area(page).getByRole("link")).toHaveText(ALL);
-    await fitsEverywhere(page, area(page), { from: 768 });
+    await fitsEverywhere(page, area(page), { from: 1024 });
   });
 });
 
@@ -80,8 +83,7 @@ test.describe("with several workspaces", () => {
     await stubApi(page, ADMIN);
     await page.goto("/w/acme/access");
     await expect(area(page).getByRole("link")).toHaveText(OWN);
-    await expect(page.getByRole("banner").getByText("Admin · acme", { exact: true })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Back to acme" })).toHaveAttribute("href", "/w/acme");
+    await expect(page.getByRole("banner").getByRole("button", { name: "acme. Change workspace" })).toBeVisible();
   });
 
   test("the organization's area is apart, and holds no page of a workspace", async ({ page }) => {
@@ -97,13 +99,14 @@ for (const [edition, workspaces] of [
   ["one workspace", ONE],
   ["several workspaces", {}],
 ] as const)
-  test(`a member has no Admin entry and none of its pages, with ${edition}`, async ({ page }) => {
+  test(`a member's settings hold the computes only, with ${edition}`, async ({ page }) => {
     const stubs = await stubApi(page, { ...workspaces, ...MEMBER, ...person(false) });
     await page.goto("/w/acme");
     await stubs.settled();
     const menu = workspaceMenu(page);
-    await expect(menu.getByRole("link", { name: "Catalog", exact: true })).toBeVisible();
-    for (const name of ["Admin", ...OWN]) await expect(menu.getByRole("link", { name, exact: true })).toHaveCount(0);
     // What waits for an answer stays in reach.
-    await expect(menu.getByRole("link", { name: /^Requests/ })).toBeVisible();
+    await expect(menu.getByRole("link")).toHaveText(["Home", "Data", "SQL", "Activity", "Settings"]);
+    await menu.getByRole("link", { name: "Settings" }).click();
+    await expect(page).toHaveURL(/\/w\/acme\/computes$/);
+    await expect(area(page).getByRole("link")).toHaveText(["Computes"]);
   });

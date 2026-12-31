@@ -171,6 +171,8 @@ test("no second step is added until the dialog for its recovery codes has loaded
   const stubs = await open(page, {
     "GET /api/v1/me/credentials": { json: { items: CREDENTIALS.items.filter((c) => c.kind !== "totp") } },
   });
+  // The section with the area's pages is a part of its own: it has loaded before the next one fails.
+  await expect(page.getByRole("navigation", { name: "Your account" }).getByRole("link").first()).toBeVisible();
   chunks.failing = true;
   await page.getByRole("button", { name: "Add a passkey" }).click();
   await expect(page.getByRole("heading", NOT_LOADED)).toBeVisible();

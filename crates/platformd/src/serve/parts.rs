@@ -26,6 +26,7 @@ use krishiv_platform_catalog::samples::route::Samples;
 use krishiv_platform_catalog::trash::FolderPurge;
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::compute_api::{ComputeApi, ComputeRules};
+use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::compute_token::SignerSlot as TokenSignerSlot;
 use krishiv_platform_identity::credential::passkey::Party;
@@ -147,16 +148,17 @@ pub(super) fn api_routes(
     Ok((router, access))
 }
 
-/// The computes' rules under the configured engines and admission limits. Out of line, like [`records_ingest`]: what
+/// The computes' rules under the configured engines, admission limits and sizes. Out of line, like [`records_ingest`]: what
 /// it holds would otherwise widen the start future's stack frame.
 #[inline(never)]
 pub(super) fn compute_rules(
     backend: &str,
     computes: Option<&Computes>,
     admission: Admission,
+    sizes: SizeList,
 ) -> Result<ComputeRules, ServeError> {
     let engines = computes.map(Computes::engines).transpose()?;
-    computes_mount::install_rules(backend, engines, admission)
+    computes_mount::install_rules(backend, engines, admission, sizes)
         .map_err(|e| ServeError::Config(format!("the computes' idle maximum: {e}")))
 }
 

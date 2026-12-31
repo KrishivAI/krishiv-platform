@@ -2825,6 +2825,7 @@ name = "krishiv-platform-cost"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "futures-util",
  "jiff 0.2.46",
  "krishiv-platform-api",
  "krishiv-platform-store",
@@ -2850,6 +2851,7 @@ dependencies = [
  "krishiv-platform-api",
  "krishiv-platform-http",
  "krishiv-platform-store",
+ "krishiv-platform-telemetry",
  "krishiv-platform-testkit",
  "krishiv-platform-types",
  "serde",
@@ -2859,6 +2861,8 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tower",
+ "tracing",
+ "tracing-subscriber",
  "utoipa",
  "uuid",
 ]

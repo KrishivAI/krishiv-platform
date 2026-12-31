@@ -11,14 +11,16 @@
 //! - A **table** is there for whoever sees it; its figures are properties of its data and need `READ`, as its
 //!   statistics do. They count every row, so whoever a row filter or a column mask applies to does not get them.
 //! - The **workspace** is there for every member, a refused **principal** for itself and the admins.
+//! - An **alert** (`alert`, `alert_run_as`) is there for whoever may read it: its creator, and who has the right to
+//!   read the workspace's alerts.
 //! - Any other subject is hidden from everyone until the rules that write it bring their check here.
 //!
 //! A page's tables are read in one statement, not one for each event; the filters and masks once for each table.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use krishiv_platform_api::{Caller, page, time_text};
-use krishiv_platform_types::{ApiError, Page, PageToken};
+use krishiv_platform_types::{AlertId, ApiError, Page, PageToken, PlatformId, WorkspaceId};
 use serde::Deserialize;
 use serde_json::Value;
 use uuid::Uuid;
@@ -60,13 +62,15 @@ enum Sight {
     Full,
 }
 
+/// Whether an event's subject is an alert, whose id is the event's rule id too.
+fn is_alert(subject_kind: &str) -> bool {
+    matches!(subject_kind, "alert" | "alert_run_as")
+}
+
 impl EventRow {
     /// The rule and the subject are one object, so the rule's id and name are the subject's.
     fn is_its_own_rule(&self) -> bool {
-        matches!(
-            self.subject_kind.as_str(),
-            "table" | "alert" | "alert_run_as"
-        )
+        self.subject_kind == "table" || is_alert(&self.subject_kind)
     }
 
     fn item(self, sight: Sight) -> Result<AlertEventItem, ApiError> {
@@ -98,6 +102,18 @@ fn open_of(state: Option<&str>) -> Result<Option<bool>, ApiError> {
 }
 
 impl BrowseRoutes {
+    /// Whether the caller may read every alert of the workspace.
+    async fn reads_alerts(&self, caller: &Caller, workspace: Uuid) -> Result<bool, ApiError> {
+        let Some(holds) = &self.holds else {
+            return Ok(false);
+        };
+        let params = [(
+            "ws".to_owned(),
+            WorkspaceId::from_uuid(workspace).to_string(),
+        )];
+        holds.holds(caller, "read", "alert", &params).await
+    }
+
     /// `GET /alert-events`: the events, newest first.
     pub(super) async fn events(
         &self,
@@ -174,7 +190,30 @@ impl BrowseRoutes {
                 tables.insert(row.id.to_string(), sight);
             }
         }
+        let mut alerts: HashSet<Uuid> = rows
+            .iter()
+            .filter(|e| is_alert(&e.subject_kind))
+            .filter_map(|e| e.subject_id.parse::<AlertId>().ok())
+            .map(|id| id.as_uuid())
+            .collect();
+        let named = alerts.len();
+        if named > 0 {
+            alerts = sqlx::query_scalar(
+                "SELECT id FROM alerts WHERE org_id = $1 AND workspace_id = $2 AND id = ANY($3) AND created_by = $4 \
+                   AND deleted_at IS NULL",
+            )
+            .bind(caller.org_id)
+            .bind(workspace)
+            .bind(alerts.into_iter().collect::<Vec<_>>())
+            .bind(caller.principal_id)
+            .fetch_all(&mut *tx)
+            .await?
+            .into_iter()
+            .collect();
+        }
         tx.commit().await?;
+        // Asked without a transaction: the question takes a connection of its own.
+        let all_alerts = alerts.len() < named && self.reads_alerts(caller, workspace).await?;
 
         let me = caller.principal_id.to_string();
         let sight = |event: &EventRow| match event.subject_kind.as_str() {
@@ -184,6 +223,17 @@ impl BrowseRoutes {
                 .unwrap_or(Sight::Hidden),
             "workspace" => Sight::Full,
             "principal" if rights.admin() || event.subject_id == me => Sight::Full,
+            kind if is_alert(kind) => {
+                let own = event
+                    .subject_id
+                    .parse::<AlertId>()
+                    .is_ok_and(|id| alerts.contains(&id.as_uuid()));
+                if own || all_alerts {
+                    Sight::Full
+                } else {
+                    Sight::Hidden
+                }
+            }
             _ => Sight::Hidden,
         };
         let mut next_page_token = rows

@@ -6,13 +6,11 @@ import KeyList from "./KeyList.svelte";
 
 let shown: Record<string, unknown> | undefined;
 
-/** `creates`: "+ New" is on the page, so its key is listed. */
-export function showKeyList(creates: boolean): void {
+export function showKeyList(): void {
   if (shown) return;
   const list = mount(KeyList, {
     target: document.body,
     props: {
-      creates,
       onclosed: () => {
         shown = undefined;
         void unmount(list);
