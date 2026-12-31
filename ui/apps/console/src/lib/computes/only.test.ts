@@ -12,7 +12,7 @@ const compute = (name: string, kind = "shared", privileges = ["USE", "RUN"]) => 
   engine_version: "0.4.0" as string | null,
   engine_setting: "stable",
 });
-const OF_A_RUN = `job-${"0193a5b0c1d27e4f".repeat(2)}`;
+const OF_A_RUN = "job-0193a5b0c1d27e4f8193a5b0c1d27e4f";
 
 describe("the only compute", () => {
   it("is the one compute a person may use", () => {
@@ -31,6 +31,8 @@ describe("the only compute", () => {
 it("a compute of kind job that a person made is one to choose, but not for a job", () => {
   const all = [compute(OF_A_RUN, "job"), compute("mine", "job"), compute("p-1", "pipeline"), compute("etl")];
   expect(all.filter(toChoose).map((c) => c.name)).toEqual(["mine", "etl"]);
+  // A random UUID is no run's id.
+  expect(toChoose(compute("job-3f2b8c1e9a4d4c7ab1e25d6f708192a3", "job"))).toBe(true);
   expect(forJobs(all.filter(toChoose)).map((c) => c.name)).toEqual(["etl"]);
   expect(onlyCompute([compute("mine", "job")])?.name).toBe("mine");
   expect(newJobCompute([compute("mine", "job")])).toBe("auto");
@@ -59,6 +61,8 @@ describe("a new job", () => {
     ["0.4.0", "0.3.2", "shared:etl"],
     ["0.30.1", "stable", "shared:etl"],
     [null, "stable", "shared:etl"],
+    [null, "lts", "auto"],
+    ["0.4.2", "lts", "shared:etl"],
     ["1.0.0", "stable", "shared:etl"],
   ])("with engine %s, set to %s, is %s: SQL tasks need 0.4.0", (engine_version, engine_setting, runsOn) => {
     expect(newJobCompute([{ ...compute("etl"), engine_version, engine_setting }])).toBe(runsOn);

@@ -563,6 +563,19 @@ test("leaving asks only when something was changed, and Stay keeps what was type
   await expect(page).toHaveURL(/\/w\/acme\/catalog/);
 });
 
+test("a time limit of its own keeps its field while it is emptied and typed again", async ({ page }) => {
+  await open(page, "/w/acme/jobs/new");
+  await page.getByRole("button", { name: "Add a step" }).click();
+  await page.getByLabel("Stop it after").selectOption("Other…");
+  const limit = page.getByLabel("Time limit (min)");
+  await limit.fill("7");
+  await limit.fill("");
+  await expect(limit).toBeFocused();
+  await limit.pressSequentially("60");
+  await expect(limit).toHaveValue("60");
+  await expect(page.getByLabel("Stop it after")).toHaveValue("own");
+});
+
 for (const [what, status, error, to] of [
   ["over", 401, { code: "KRISHIV_UNAUTHENTICATED" }, /\/login\?next=/],
   [
@@ -592,6 +605,32 @@ for (const [what, status, error, to] of [
     await dialog.getByRole("button", { name: "Create" }).click();
     await expect(page).toHaveURL(to);
     await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+}
+
+for (const [what, path, type] of [
+  ["job editor", "/w/acme/jobs/new", (page: Page) => page.getByLabel("Name", { exact: true }).fill("nightly_stats")],
+  [
+    "New job window",
+    "/w/acme/jobs?new=query",
+    (page: Page) => page.getByRole("dialog", { name: "New job" }).getByLabel("Query").fill("SELECT 1"),
+  ],
+] as const) {
+  test(`signing out leads out of the ${what} without the browser's question`, async ({ page }) => {
+    let asked = false;
+    page.on("dialog", (dialog) => {
+      asked = true;
+      void dialog.dismiss();
+    });
+    await open(page, path);
+    await type(page);
+    // The window covers the menu: the palette's command, opened by its keys, works in both.
+    await page.keyboard.press("Control+k");
+    const palette = page.getByRole("dialog", { name: "Search and commands" });
+    await palette.getByRole("combobox").fill("sign out");
+    await palette.getByRole("option", { name: "Sign out", exact: true }).click();
+    await expect(page).toHaveURL(/\/login$/);
+    expect(asked).toBe(false);
   });
 }
 
@@ -780,7 +819,7 @@ const ONE_COMPUTE: Overrides = {
         c.name === "etl-m"
           ? [c]
           : c.name === "bi"
-            ? [{ ...c, name: `job-${"0193a5b0c1d27e4f".repeat(2)}`, kind: "job" }]
+            ? [{ ...c, name: "job-0193a5b0c1d27e4f8193a5b0c1d27e4f", kind: "job" }]
             : [],
       ),
     },
@@ -911,23 +950,26 @@ test("a new job is not sent when the computes cannot be read at the save", async
 test("a new job is offered the computes of its own workspace when the name goes to another one", async ({ page }) => {
   const [acme, beta] = WORKSPACES.items;
   const theirs = `/api/v1/w/${beta?.id}/computes`;
-  const overrides: Overrides = {
+  const listed: Overrides[string] = { json: WORKSPACES };
+  const jobs: Overrides[string] = { json: JOBS };
+  const stubs = await open(page, "/w/acme/jobs/new", {
     ...POST_JOB,
+    "GET /api/v1/org/workspaces": listed,
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs": jobs,
     [`GET ${theirs}`]: { json: { items: only("etl-m").json.items.map((c) => ({ ...c, name: "theirs" })) } },
-  };
-  const stubs = await open(page, "/w/acme/jobs/new", overrides);
+  });
   const runsOn = page.getByLabel("Runs on");
   await expect(runsOn.getByRole("option", { name: "etl-m" })).toBeAttached();
   // A read answered 404 makes the page look the names up anew: acme is the other workspace now.
-  overrides["GET /api/v1/org/workspaces"] = {
+  Object.assign(listed, {
     json: {
       items: [
         { ...acme, name: "acme-old" },
         { ...beta, name: "acme" },
       ],
     },
-  };
-  overrides["GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs"] = { status: 404, json: ERROR("KRISHIV_NOT_FOUND") };
+  });
+  Object.assign(jobs, { status: 404, json: ERROR("KRISHIV_NOT_FOUND") });
   const names = () => stubs.sent.filter((s) => s.path === "/api/v1/org/workspaces").length;
   const reads = () => stubs.sent.filter((s) => s.path === COMPUTES_PATH).length;
   const [before, read] = [names(), reads()];

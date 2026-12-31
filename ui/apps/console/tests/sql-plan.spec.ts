@@ -137,9 +137,12 @@ test("the Query page opens from the record the plan read, as one cached shape", 
   await page.getByRole("menuitem", { name: "Plan" }).click();
   await expect(page.getByRole("region", { name: "Plan" })).toContainText("Query plans are not shown here yet.");
 
-  await page.getByRole("navigation").getByRole("link", { name: "Activity", exact: true }).click();
-  const grid = page.getByRole("region", { name: "List of finished queries", exact: true });
-  await grid.getByRole("link", { name: text }).click();
+  await page
+    .getByRole("navigation", { name: "Workspace" })
+    .getByRole("link", { name: "Activity", exact: true })
+    .click();
+  await page.getByRole("main").getByRole("button", { name: text }).click();
+  await page.getByRole("link", { name: "All details of this query" }).click();
   await expect(page).toHaveURL(/\/w\/acme\/queries\/q-77$/);
   const fact = (label: string) =>
     page.locator(".k-facts > div", { has: page.locator("dt", { hasText: label }) }).locator("dd");

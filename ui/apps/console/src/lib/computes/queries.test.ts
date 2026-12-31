@@ -4,7 +4,8 @@ import { QueryClient, QueryObserver } from "@tanstack/svelte-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { api, workspaceIds } from "#lib/api/client.ts";
 import { usableComputesQuery } from "./queries";
-import { addressOf, savingIn, savingTo, usableComputesNow } from "./saving";
+import { addressOf, usableComputesNow } from "./at-save";
+import { savingIn, savingTo } from "./saving";
 
 const X = "ws_01jde6x3rgf8xsrbaebxn7q37a";
 const Y = "ws_01jde6x3rgf8xsrbaebxn7q37b";

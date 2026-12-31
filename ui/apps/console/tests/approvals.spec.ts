@@ -77,13 +77,15 @@ test("a proposal that expires while the page is open waits no longer", async ({ 
 });
 
 test("an empty page of the answer is read past, and only so far", async ({ page }) => {
+  // The menu's count reads the first page too: a page is told by its token.
   let read = 0;
   await runningClock(page);
   await stubApi(page, MAY_DECIDE);
   await page.route(`**${W}/proposals?*`, (route) => {
-    read += 1;
+    const at = Number(new URL(route.request().url()).searchParams.get("page_token")?.slice(1) ?? 0) + 1;
+    read = Math.max(read, at);
     return route.fulfill({
-      json: { items: read === 6 ? [waiting] : [], next_page_token: read === 6 ? null : `t${read}` },
+      json: { items: at === 6 ? [waiting] : [], next_page_token: at === 6 ? null : `t${at}` },
     });
   });
   await page.goto(REQUESTS);
