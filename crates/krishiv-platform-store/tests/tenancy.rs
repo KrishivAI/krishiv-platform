@@ -2366,6 +2366,8 @@ async fn the_cross_organization_role_reads_no_secret_column() -> TestResult {
         ("oidc_providers", "client_secret_ref", "id"),
         ("oidc_providers", "client_id", "id"),
         ("sign_in_providers", "issuer", "id"),
+        ("oidc_subjects", "issuer", "principal_id"),
+        ("oidc_subjects", "subject", "principal_id"),
         ("sessions", "hash", "expires_at"),
         ("sign_in_steps", "hash", "expires_at"),
         ("passkey_ceremonies", "state", "expires_at"),

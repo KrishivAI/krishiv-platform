@@ -23,6 +23,11 @@ CREATE TABLE sign_in_providers (
 CREATE UNIQUE INDEX sign_in_providers_issuer ON sign_in_providers (org_id, method, issuer);
 SELECT tenancy_apply('sign_in_providers', 'organization', xorg_select => ARRAY['org_id', 'id']);
 
+-- `oidc_subjects.issuer` now holds the issuer of these providers too, which the cross-organization role must not read, so
+-- of that table it keeps what tells whether a person is bound; no loop reads more.
+REVOKE SELECT ON oidc_subjects FROM krishiv_platform_xorg;
+GRANT SELECT (org_id, principal_id) ON oidc_subjects TO krishiv_platform_xorg;
+
 -- The providers that are a way in now. `subject_issuer` is the issuer in `oidc_subjects`: of OIDC the issuer itself, of
 -- another method `<method>:<issuer>`. A provider whose method this program does not have is left out: the program names
 -- its methods in `krishiv.sign_in_methods`, and without that setting there are none.

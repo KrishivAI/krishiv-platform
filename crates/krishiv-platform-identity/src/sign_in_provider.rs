@@ -251,7 +251,7 @@ pub async fn delete(
     Ok(Ok(current))
 }
 
-/// Locks the organization's provider rows ([`ways_in::lock_providers`]) and answers the one of `id`, its version
+/// Takes the locks of [`ways_in::lock_providers`] and answers the one of `id`, its version
 /// checked against `if_match`.
 async fn locked(
     conn: &mut PgConnection,

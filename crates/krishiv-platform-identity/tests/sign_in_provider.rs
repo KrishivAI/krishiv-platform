@@ -18,7 +18,7 @@ use krishiv_platform_identity::sign_in_provider::{
 use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
 use krishiv_platform_store::{Store, ways_in};
 use krishiv_platform_testkit::TestDb;
-use krishiv_platform_types::{PersonId, PlatformId as _, SignInProviderId};
+use krishiv_platform_types::{OidcProviderId, PersonId, PlatformId as _, SignInProviderId};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -319,6 +319,74 @@ async fn a_provider_of_a_method_the_program_lacks_is_no_way_in() -> TestResult {
     Ok(())
 }
 
+/// Returns once a transaction of the test's database waits for a lock.
+async fn someone_waits(admin: &mut PgConnection) -> TestResult {
+    for _ in 0..200 {
+        let waits: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity \
+             WHERE datname = current_database() AND wait_event_type = 'Lock')",
+        )
+        .fetch_one(&mut *admin)
+        .await?;
+        if waits {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    Err("the second change does not wait for the first".into())
+}
+
+/// The provider rows' locks alone would miss a provider made again after they were taken.
+#[tokio::test]
+async fn a_disable_waits_for_a_setting_that_began_before_the_provider_was_there() -> TestResult {
+    let db = TestDb::new().await?;
+    let store = db.store.clone().with_sign_in_methods(&["ldap"])?;
+    let (org, asha) = organization(&db).await?;
+    let mut admin = db.connect_admin().await?;
+    // What a deleted provider leaves.
+    bind(&mut admin, org, &subject_issuer("ldap", "urn:acme"), asha).await?;
+    bind(&mut admin, org, "https://acme.example.com", asha).await?;
+
+    for added in [true, false] {
+        let mut setting = store.organization(org).await?;
+        ways_in::lock_admins(&mut setting, org).await?;
+        let id = if added {
+            *add(&store, org, "urn:acme").await?.id.as_uuid()
+        } else {
+            *add_oidc(&store, org).await?.id.as_uuid()
+        };
+        assert_eq!(
+            ways_in::without(&mut setting, org, "oidc_only", None).await?,
+            []
+        );
+        oidc_only(&mut setting, org).await?;
+        let mut second = store.organization(org).await?;
+        let waiting = tokio::spawn(async move {
+            if added {
+                let id = SignInProviderId::from_uuid(id);
+                let done = sign_in_provider::update(&mut second, org, id, &any(), &DISABLE).await?;
+                Ok::<_, sqlx::Error>(done.map(|_| ()))
+            } else {
+                let id = OidcProviderId::from_uuid(id);
+                let done =
+                    oidc_provider::update(&mut second, org, id, &any(), &DISABLE_OIDC).await?;
+                Ok(done.map(|_| ()))
+            }
+        });
+        someone_waits(&mut admin).await?;
+        setting.commit().await?;
+        assert_eq!(waiting.await??, Err(locks_out(asha)));
+        for undo in [
+            "DELETE FROM org_settings WHERE org_id = $1 AND key = 'sign_in.methods'",
+            "DELETE FROM sign_in_providers WHERE org_id = $1",
+            "DELETE FROM oidc_providers WHERE org_id = $1",
+        ] {
+            sqlx::query(undo).bind(org).execute(&mut admin).await?;
+        }
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn two_disables_of_both_kinds_cannot_each_leave_the_other_the_last() -> TestResult {
     let db = TestDb::new().await?;
@@ -338,20 +406,7 @@ async fn two_disables_of_both_kinds_cannot_each_leave_the_other_the_last() -> Te
     let waiting = tokio::spawn(async move {
         oidc_provider::update(&mut second, org, oidc.id, &any(), &DISABLE_OIDC).await
     });
-    let mut waits = false;
-    for _ in 0..200 {
-        waits = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity \
-             WHERE datname = current_database() AND wait_event_type = 'Lock')",
-        )
-        .fetch_one(&mut admin)
-        .await?;
-        if waits {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-    }
-    assert!(waits, "the second change waits for the first");
+    someone_waits(&mut admin).await?;
     first.commit().await?;
     assert_eq!(waiting.await??, Err(locks_out(asha)));
     Ok(())

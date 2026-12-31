@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! Whether people have a way to sign in under the organization's `sign_in.methods` (the identity specification,
-//! section 6a rules 1a and 3), for the two changes that must keep one for every active organization admin: the
-//! setting's own `PUT` (identity) and a new `org_admin` binding (access). Those crates do not depend on each other,
-//! so the locks and the query they share are here.
+//! section 6a rules 1a and 3), for the changes that must keep one for every active organization admin: the setting's
+//! own `PUT` and a provider's disable or delete (identity), and a new `org_admin` binding (access). Those crates do not
+//! depend on each other, so the locks and the query they share are here.
 //!
 //! **The locks.** Each change first takes the organization's advisory lock `ways_in`, which it holds until its
-//! transaction ends, so whichever of the two waits sees the other's commit in its next statement: a grant reads the
-//! new setting, and a change of the setting counts the new admin. Then come the provider rows
-//! ([`lock_providers`]), and the credential rows of those counted, in id order; a grant takes the person's row
+//! transaction ends, so whichever of two waits sees the other's commit in its next statement: a grant and a provider's
+//! disable read the new setting, and a change of the setting counts the new admin. The provider rows alone would not do:
+//! a provider added after they were locked is in nobody's locks and yet counts as a way in. They come next, both by
+//! [`lock_providers`], and then the credential rows of those counted, in id order; a grant takes the person's row
 //! before the credentials, as a reset does. A grant locks the credentials `FOR KEY SHARE`: that holds off a delete
 //! and not a sign-in, which writes `last_used_at` and then the person's row, the other way round.
 //!
@@ -113,12 +114,17 @@ pub fn valid_method(name: &str) -> bool {
         && !matches!(name, "oidc" | "http" | "https")
 }
 
-/// Locks every provider row of the organization until the transaction ends, OIDC's first and each table in id order,
-/// so two changes wait rather than deadlock, and cannot each leave the other's provider the last.
+/// Takes the organization's advisory lock (module doc), then every provider row, until the transaction ends: OIDC's
+/// first and each table in id order, so two changes wait rather than deadlock, and cannot each leave the other's
+/// provider the last.
 ///
 /// # Errors
 /// The database failed.
 pub async fn lock_providers(conn: &mut PgConnection, org_id: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('ways_in:' || $1::text, 0))")
+        .bind(org_id)
+        .execute(&mut *conn)
+        .await?;
     for lock in [
         "SELECT id FROM oidc_providers WHERE org_id = $1 ORDER BY id FOR UPDATE",
         "SELECT id FROM sign_in_providers WHERE org_id = $1 ORDER BY id FOR UPDATE",
@@ -128,21 +134,12 @@ pub async fn lock_providers(conn: &mut PgConnection, org_id: Uuid) -> Result<(),
     Ok(())
 }
 
-/// The advisory lock, then the organization's provider rows.
-async fn lock_organization(conn: &mut PgConnection, org_id: Uuid) -> Result<(), sqlx::Error> {
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('ways_in:' || $1::text, 0))")
-        .bind(org_id)
-        .execute(&mut *conn)
-        .await?;
-    lock_providers(conn, org_id).await
-}
-
 /// Locks what [`without`] counts for the organization's admins, until the transaction ends (module doc).
 ///
 /// # Errors
 /// The database failed.
 pub async fn lock_admins(conn: &mut PgConnection, org_id: Uuid) -> Result<(), sqlx::Error> {
-    lock_organization(conn, org_id).await?;
+    lock_providers(conn, org_id).await?;
     sqlx::query(
         "SELECT c.id FROM credentials c \
          WHERE c.org_id = $1 \
@@ -166,7 +163,7 @@ pub async fn lock_person(
     org_id: Uuid,
     person: Uuid,
 ) -> Result<Option<String>, sqlx::Error> {
-    lock_organization(conn, org_id).await?;
+    lock_providers(conn, org_id).await?;
     let state = sqlx::query_scalar(
         "SELECT state FROM principals WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE",
     )

@@ -14,7 +14,7 @@
 //! admin with no way in before the change does not refuse it (the change takes nothing from them; the people page
 //! shows them as `needs_reset`). A subject counts only through an enabled provider of its issuer, here and in
 //! [`crate::people`]'s `needs_reset`: a disabled or deleted provider's subjects stay bound but are no way in. The
-//! organization's provider rows are locked first, so two changes cannot each leave the other's provider the last.
+//! locks of [`ways_in::lock_providers`] come first, so two changes cannot each leave the other's provider the last.
 //!
 //! **The contract of the other writer of rule 1a**: the `PUT` of `sign_in.methods` ([`crate::org_setting_routes`])
 //! takes the same locks ([`ways_in::lock_providers`]) before its check and counts a subject only through an
@@ -308,7 +308,7 @@ pub async fn delete(
     Ok(Ok(current))
 }
 
-/// Locks the organization's provider rows ([`ways_in::lock_providers`]) and answers the one of `id`, its version
+/// Takes the locks of [`ways_in::lock_providers`] and answers the one of `id`, its version
 /// checked against `if_match`.
 async fn locked(
     conn: &mut PgConnection,
