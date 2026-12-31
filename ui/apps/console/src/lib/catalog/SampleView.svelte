@@ -12,6 +12,7 @@
   import { pickCompute } from "#lib/computes/picker.ts";
   import { defaultComputeQuery, usableComputesQuery } from "#lib/computes/queries.ts";
   import * as m from "#lib/i18n/gen/catalog.ts";
+  import * as t from "#lib/i18n/gen/catalog_sample.ts";
   import { capabilitiesQuery } from "#lib/session.ts";
   import { cellText, isNumeric, numberText } from "#lib/sql/cells.ts";
   import { cancelStatement, resultQuery, runStatement, statementQuery } from "#lib/sql/queries.ts";
@@ -131,26 +132,26 @@
 </script>
 
 {#snippet startIt(compute: string)}
-  <p class="s-note">{m.sampleStopped({ compute })}</p>
+  <p class="s-note">{t.sampleStopped({ compute })}</p>
   <div>
-    <button class="k-btn" type="button" onclick={() => sample()}>{m.sampleStartRun({ compute })}</button>
+    <button class="k-btn" type="button" onclick={() => sample()}>{t.sampleStartRun({ compute })}</button>
   </div>
 {/snippet}
 
 {#snippet readAgain()}
-  <button class="k-btn k-btn--sm k-btn--ghost" type="button" onclick={again}>{m.sampleAgain()}</button>
+  <button class="k-btn k-btn--sm k-btn--ghost" type="button" onclick={again}>{t.sampleAgain()}</button>
 {/snippet}
 
 <div class="s-wrap">
   {#if allowed === false}
     {#snippet giveAccess()}
       <!-- eslint-disable svelte/no-navigation-without-resolve -- the same page, on another tab, already resolved -->
-      <a class="k-btn" href={accessHref}>{m.sampleHiddenGive()}</a>
+      <a class="k-btn" href={accessHref}>{t.sampleHiddenGive()}</a>
       <!-- eslint-enable svelte/no-navigation-without-resolve -->
     {/snippet}
     <Empty
-      title={m.sampleHidden()}
-      body={admin ? m.sampleHiddenAdmin() : m.sampleHiddenBody()}
+      title={t.sampleHidden()}
+      body={admin ? t.sampleHiddenAdmin() : t.sampleHiddenBody()}
       actions={admin ? giveAccess : undefined}
     />
   {:else if usable.isPending || wsDefault.isPending || allowed === undefined}
@@ -158,14 +159,14 @@
   {:else if usable.isError}
     <ErrorState read error={usable.error} onRetry={() => usable.refetch()} />
   {:else if compute === null}
-    <Empty title={m.sampleNoCompute()} body={m.sampleNoComputeBody()} icon="db" />
+    <Empty title={t.sampleNoCompute()} body={t.sampleNoComputeBody()} icon="db" />
   {:else if busy}
     <div class="s-line">
-      <span role="status">{stopped ? m.sampleStarting({ compute: compute.name }) : m.sampleRunning()}</span>
-      <button class="k-btn k-btn--sm" type="button" onclick={cancel} disabled={!runId}>{m.sampleCancel()}</button>
+      <span role="status">{stopped ? t.sampleStarting({ compute: compute.name }) : t.sampleRunning()}</span>
+      <button class="k-btn k-btn--sm" type="button" onclick={cancel} disabled={!runId}>{t.sampleCancel()}</button>
     </div>
     {#if notCancelled !== undefined && notCancelled === runId}
-      <p class="s-note" role="alert">{m.sampleNotCancelled()}</p>
+      <p class="s-note" role="alert">{t.sampleNotCancelled()}</p>
     {/if}
   {:else if stopped && ((confirm && lost) || (runId === undefined && !runError))}
     {@render startIt(compute.name)}
@@ -174,11 +175,11 @@
   {:else if run.isError}
     <ErrorState read={!lost} error={run.error} onRetry={lost ? again : () => run.refetch()} />
   {:else if s?.state === "failed"}
-    <p class="s-note" role="alert">{s.error?.message ?? m.sampleFailed()}</p>
+    <p class="s-note" role="alert">{s.error?.message ?? t.sampleFailed()}</p>
     {#if asks}{@render startIt(compute.name)}{:else}<div>{@render readAgain()}</div>{/if}
   {:else if s?.state === "cancelled"}
     <div class="s-line">
-      <span role="status">{m.sampleCancelled()}</span>{#if !asks}{@render readAgain()}{/if}
+      <span role="status">{t.sampleCancelled()}</span>{#if !asks}{@render readAgain()}{/if}
     </div>
     {#if asks}{@render startIt(compute.name)}{/if}
   {:else if done}
@@ -191,11 +192,11 @@
         <span>
           {[
             page.rows.length >= LIMIT
-              ? m.sampleFirst({ count: LIMIT })
+              ? t.sampleFirst({ count: LIMIT })
               : page.rows.length > 0
-                ? m.sampleRows({ count: page.rows.length })
+                ? t.sampleRows({ count: page.rows.length })
                 : null,
-            credits === null ? null : m.sampleCost({ count: credits }),
+            credits === null ? null : t.sampleCost({ count: credits }),
           ]
             .filter(Boolean)
             .join(" · ")}
@@ -204,7 +205,7 @@
       </div>
       {#if asks}{@render startIt(compute.name)}{/if}
       {#if page.rows.length === 0}
-        <Empty title={m.sampleEmpty()} body="" icon="db" />
+        <Empty title={t.sampleEmpty()} body="" icon="db" />
       {:else}
         <div class="k-grid-wrap k-grid-wrap--bare s-scroll">
           <table class="k-grid" aria-label={m.tabSample()}>

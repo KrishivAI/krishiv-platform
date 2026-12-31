@@ -18,6 +18,15 @@
      the cursor there once the file is open. "…" shares the text of the query, tags it and shows
      the person's last queries. The tables are the frame's left section and the
      history its right one; on a phone both open over the page, and the actions are a bar at the bottom. -->
+<script module lang="ts">
+  // The ids of the saved queries read or made here, by workspace and path: a name may be another query's later. Of every
+  // page, so an answer that comes after its page is gone knows that too.
+  const ids: Record<string, string> = {};
+  onOtherPerson(() => {
+    for (const path in ids) delete ids[path];
+  });
+</script>
+
 <script lang="ts">
   import "#lib/sql/sql.css";
   import { onDestroy, tick, untrack } from "svelte";
@@ -69,11 +78,13 @@
   import {
     drafts,
     draftTurn,
-    draftJobs,
+    changeJobsMade,
     draftValues,
     endDraft,
     givenValues,
+    jobsMade,
     onDraftAdded,
+    onJobsMade,
     startDraft,
     starterOf,
     startText,
@@ -84,12 +95,12 @@
   import { closeTab, DRAFT, openTab, parseTabs, pushClosed, renameTab, reopen, storeTabs } from "#lib/sql/tabs.ts";
   import { onOtherPerson, personIs } from "#lib/person.ts";
   import { capabilitiesQuery, meQuery, workspaceIdQuery } from "#lib/session.ts";
-  import { rememberSqlJobs, rememberSqlTabs, sqlJobs, sqlTabs } from "#lib/prefs.ts";
+  import { rememberSqlTabs, sqlTabs } from "#lib/prefs.ts";
   import type { Bound, QueryValues } from "#lib/sql/query-values.svelte.ts";
   import CatalogTree from "#lib/catalog/CatalogTree.svelte";
   import type { QueryRecord } from "#lib/queries/model.ts";
   import { nameOfTitle, savedQueryIo, savedQueryName, savedQueryPath, titleOf } from "#lib/sql/saved-query.ts";
-  import { moveJob, parseJobs, storeJobs, withJob, withoutJob, type Jobs, type Made } from "#lib/sql/scheduled.ts";
+  import { moveJob, withJob, withoutJob, type Jobs, type Made } from "#lib/sql/scheduled.ts";
   import ResultViews from "#lib/sql/ResultViews.svelte";
   import SqlEditor from "#lib/sql/SqlEditor.svelte";
   import SqlError from "#lib/sql/SqlError.svelte";
@@ -224,6 +235,8 @@
     ws: string;
     sql: string;
     from: string;
+    /** The id of the saved query it is of: another one may get its name before the answer. */
+    query?: string;
     /** Which new query it is of, when it is of one. */
     turn: number;
     /** What a saved query declares with the text, and what a job binds. */
@@ -242,6 +255,7 @@
       ws,
       sql,
       from: file,
+      query: idOf(ws, file),
       turn: draftTurn(ws),
       ...(what === "schedule" ? values?.forJob(sql) : values && { like: { parameters: values.declared(sql) } }),
     };
@@ -252,23 +266,11 @@
     if (asking === asked) asking = undefined;
   }
   // The jobs made here, by the path of the query they were made from.
-  const jobsOf = (w: string): Jobs => ({
-    ...parseJobs(sqlJobs(person, w)),
-    ...(draftJobs[w] && { [DRAFT]: draftJobs[w] }),
-  });
-  let jobs = $derived(jobsOf(ws));
+  let jobs = $derived(jobsMade(person, ws));
+  $effect(() => onJobsMade(() => (jobs = jobsMade(person, ws))));
   const made = $derived(jobs[file]);
-  /** Changes the jobs of a workspace, whether it still shows or not. */
-  function changeJobs(w: string, change: (held: Jobs) => Jobs): void {
-    const next = change(jobsOf(w));
-    if (next[DRAFT]) draftJobs[w] = next[DRAFT];
-    else delete draftJobs[w];
-    rememberSqlJobs(person, w, storeJobs(next));
-    if (!gone && w === ws) jobs = next;
-  }
+  const changeJobs = (w: string, change: (held: Jobs) => Jobs): void => changeJobsMade(person, w, change);
 
-  // The ids of the saved queries this page read or made, by workspace and path: a name may be another query's later.
-  const ids: Record<string, string> = {};
   const idOf = (w: string, path: string): string | undefined => ids[`${w}\n${path}`];
 
   // The new query is the saved query from now on.
@@ -288,7 +290,10 @@
     changeJobs(w, (held) => moveJob(held, from, path, query.id));
     // One of an earlier new query, whose place this one took, stays without a query.
     for (const other of asks)
-      if (other.ws === w && other.from === from && (from !== DRAFT || other.turn === asked.turn)) other.from = path;
+      if (other.ws === w && other.from === from && (from !== DRAFT || other.turn === asked.turn)) {
+        other.from = path;
+        other.query = query.id;
+      }
     if (from === DRAFT) {
       endDraft(w);
       setTabs(w, renameTab(tabs, from, path), path);
@@ -300,7 +305,9 @@
     answered(asked);
     // Another query took the place of the new one meanwhile: the job does not run that.
     if (asked.from === DRAFT && asked.turn !== draftTurn(asked.ws)) return;
-    const query = idOf(asked.ws, asked.from);
+    // Nor when another one has the name now.
+    const { query } = asked;
+    if (idOf(asked.ws, asked.from) !== query) return;
     changeJobs(asked.ws, (held) =>
       withJob(held, asked.from, { job: job.id, expression: job.expression, ...(query && { query }) }),
     );
@@ -479,7 +486,7 @@
     titles[path] = titleOf(found);
     ids[`${w}\n${path}`] = found.id;
     // The job of a query that had this name before runs that one's text.
-    if ((jobsOf(w)[path]?.query ?? found.id) !== found.id) changeJobs(w, (held) => withoutJob(held, path));
+    if ((jobsMade(person, w)[path]?.query ?? found.id) !== found.id) changeJobs(w, (held) => withoutJob(held, path));
     const { parameters } = readText(found.document);
     let values: QueryValues | undefined;
     if (parameters.length > 0) {
@@ -556,7 +563,11 @@
       if (s?.state === "failed") runId = undefined;
     }
     if (opening || missing || locked || openError !== undefined) return;
-    if (!save?.path) drafts[ws] = text;
+    // The console's own text is not the person's: what comes into the new query takes its place.
+    if (!save?.path) {
+      if (text === starter()) delete drafts[ws];
+      else drafts[ws] = text;
+    }
     save?.change(text);
   }
 

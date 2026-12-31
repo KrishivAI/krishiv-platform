@@ -1159,3 +1159,139 @@ test("a schedule answered after a later new query was saved does not go with tha
   await expect(schedule).toBeVisible();
   await expect(page.getByRole("link", { name: "Monday to Friday, 06:30" })).toHaveCount(0);
 });
+
+/** Holds the answers of one kind of request until the returned call; counts what was asked. */
+async function hold(page: Page, method: string, path: string) {
+  const { held, open: answer } = gate();
+  const count = { asked: 0 };
+  await page.route(
+    (url) => url.pathname === path,
+    async (route) => {
+      if (route.request().method() !== method) return route.fallback();
+      count.asked++;
+      await held;
+      return route.fallback();
+    },
+  );
+  return { count, answer };
+}
+
+/** One more round of the page: a late answer has been taken by then. */
+const settle = (page: Page) => page.evaluate(() => new Promise((r) => setTimeout(r, 500)));
+
+/** Asks for a schedule that only checks, and closes its window before the answer. */
+async function askSchedule(page: Page, count: { asked: number }) {
+  await actions(page).getByRole("button", { name: "Schedule" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox", { name: "Name" }).fill(NAME);
+  await dialog.getByRole("radio", { name: "Only check" }).check();
+  await dialog.getByRole("button", { name: "Schedule" }).click();
+  await expect.poll(() => count.asked).toBe(1);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+}
+
+test("a save does not try another name for the person who signed in in another tab meanwhile", async ({ page }) => {
+  const answers: NonNullable<Parameters<typeof stubApi>[1]> = {};
+  await stubApi(page, answers);
+  await statements(page, {});
+  const { held, open: answer } = gate();
+  const writes = await savedQueries(page, { [NAME]: saved(NAME, TITLE, SQL) }, held);
+  await page.goto("/w/acme/sql");
+  await expect(heading(page)).toHaveText("New query");
+  await sendSave(page, writes);
+  answers["GET /api/v1/me"] = { json: { ...ME, id: "usr_ben" } };
+  answer();
+  await expect(page.getByRole("textbox", { name: "SQL statement" })).not.toContainText("market.trades");
+  await settle(page);
+  expect(writes).toHaveLength(1);
+});
+
+test("no job is made for the person who signed in in another tab during the look-up of its table", async ({ page }) => {
+  const answers = { ...SCHEDULING };
+  const stubs = await stubApi(page, answers);
+  await statements(page, {});
+  await savedQueries(page, { [NAME]: saved(NAME, TITLE, SQL) });
+  const { count, answer } = await hold(page, "GET", `${WS}/lookup`);
+  await page.goto(`/w/acme/sql/query:${NAME}`);
+  await expect(heading(page)).toHaveText(TITLE);
+  await actions(page).getByRole("button", { name: "Schedule" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("combobox", { name: "Table" }).fill(TABLE);
+  await dialog.getByRole("button", { name: "Schedule" }).click();
+  await expect.poll(() => count.asked).toBeGreaterThan(0);
+  answers["GET /api/v1/me"] = { json: { ...ME, id: "usr_ben" } };
+  const me = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/v1/me");
+  answer();
+  await me;
+  await settle(page);
+  expect(stubs.sent.filter((s) => s.path === `${WS}/jobs` && s.method === "POST")).toEqual([]);
+});
+
+test("a schedule answered after another query got the name is not that one's", async ({ page }) => {
+  await stubApi(page, { ...SCHEDULING });
+  await statements(page, {});
+  const queries: Record<string, Json> = { [NAME]: saved(NAME, TITLE, SQL) };
+  await savedQueries(page, queries);
+  const { count, answer } = await hold(page, "POST", `${WS}/jobs`);
+  await page.goto(`/w/acme/sql/query:${NAME}`);
+  await expect(heading(page)).toHaveText(TITLE);
+  await askSchedule(page, count);
+  queries[NAME] = { ...saved(NAME, "The later one", "SELECT 2"), id: "sqry_later" };
+  await followLink(page, "/w/acme/sql");
+  await expect(heading(page)).toHaveText("New query");
+  await followLink(page, `/w/acme/sql/query:${NAME}`);
+  await expect(heading(page)).toHaveText("The later one");
+  answer();
+  await settle(page);
+  const schedule = actions(page).getByRole("button", { name: "Schedule" });
+  await expect(schedule).toBeVisible();
+  await page.reload();
+  await expect(heading(page)).toHaveText("The later one");
+  await expect(schedule).toBeVisible();
+  await expect(state(page).getByRole("link", { name: "Monday to Friday, 06:30" })).toHaveCount(0);
+});
+
+test("a second schedule does not forget the first when the browser stores nothing", async ({ page }) => {
+  await page.addInitScript(() => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key: string, value: string) {
+      if (key.startsWith("krishiv.sqlJobs.")) throw new DOMException("full", "QuotaExceededError");
+      set.call(this, key, value);
+    };
+  });
+  await stubApi(page, { ...SCHEDULING });
+  await statements(page, {});
+  await savedQueries(page, { [NAME]: saved(NAME, TITLE, SQL), other: saved("other", "Other", "SELECT 2") });
+  const link = state(page).getByRole("link", { name: "Monday to Friday, 06:30" });
+  const dialog = page.getByRole("dialog");
+  await page.goto(`/w/acme/sql/query:${NAME}`);
+  for (const title of [TITLE, "Other"]) {
+    if (title === "Other") await followLink(page, "/w/acme/sql/query:other");
+    await expect(heading(page)).toHaveText(title);
+    await actions(page).getByRole("button", { name: "Schedule" }).click();
+    await dialog.getByRole("radio", { name: "Only check" }).check();
+    await dialog.getByRole("button", { name: "Schedule" }).click();
+    await expect(link).toBeVisible();
+  }
+  await followLink(page, `/w/acme/sql/query:${NAME}`);
+  await expect(heading(page)).toHaveText(TITLE);
+  await expect(link).toBeVisible();
+});
+
+test("a schedule answered after the new query was left and opened again is shown there", async ({ page }) => {
+  await stubApi(page, { ...SCHEDULING });
+  await statements(page, {});
+  const { count, answer } = await hold(page, "POST", `${WS}/jobs`);
+  await page.goto("/w/acme/sql");
+  await expect(heading(page)).toHaveText("New query");
+  await askSchedule(page, count);
+  await followLink(page, "/w/acme/alerts");
+  await followLink(page, "/w/acme/sql");
+  await expect(heading(page)).toHaveText("New query");
+  const schedule = actions(page).getByRole("button", { name: "Schedule" });
+  await expect(schedule).toBeVisible();
+  answer();
+  await expect(state(page).getByRole("link", { name: "Monday to Friday, 06:30" })).toBeVisible();
+  await expect(schedule).toHaveCount(0);
+});

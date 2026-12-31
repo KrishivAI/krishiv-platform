@@ -36,3 +36,7 @@
 - Fixed: the open queries and the schedules a browser remembers are kept for each person, so the next one to sign in
   there does not see them. A query that later gets the name of another one takes neither its schedule nor its values, and
   a whole number that does not fit in 64 bits is asked for again.
+- Fixed: a save or a schedule that is still on its way sends nothing more once another person has signed in in another
+  tab. A schedule answered late stays with the query it was asked for, also when another query has its name by then or
+  the page was left and opened again, and a browser that stores nothing no longer forgets the schedule before. A text of
+  History opens alone in a new query that nobody typed in, and History stays when a later check of who is signed in fails.
