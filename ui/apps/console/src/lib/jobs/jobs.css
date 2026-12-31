@@ -384,7 +384,7 @@
 
 /* ---------- Job editor (JobForm.svelte) ---------- */
 .jb-form :is(input, select, textarea, button, summary) {
-  scroll-margin-bottom: 88px;
+  scroll-margin-bottom: calc(24px + var(--bar-b));
 }
 /* Only the inline margin: a block margin here would outrank `.stack > * + *` and close the gap above a nested
    fieldset (Runs after, Parameters, the next task). */

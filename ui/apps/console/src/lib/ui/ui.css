@@ -248,9 +248,12 @@ code {
   white-space: nowrap;
   line-height: 22px;
 }
+/* The top bar stays where it is, so a long list of workspaces scrolls in itself. */
 .k-brand .k-dd-menu {
   right: auto;
   left: 0;
+  max-height: calc(100dvh - var(--topbar-h) - var(--bar-b) - 8px);
+  overflow-y: auto;
 }
 .k-mark {
   width: 26px;

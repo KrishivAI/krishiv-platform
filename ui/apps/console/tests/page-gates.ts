@@ -79,7 +79,8 @@ async function layoutProblems(page: Page): Promise<string[]> {
     const texts: { el: HTMLElement; r: DOMRect }[] = [];
     // A form's bar of buttons stays at the bottom edge while the form scrolls under it (sticky, with a solid
     // background): the text it covers is a scroll away, so it is no overlap. So does the menu of a phone (fixed), and
-    // a page's bar of buttons that stands on that menu. Two texts in the same bar still are.
+    // a page's bar of buttons that stands on that menu. Two texts in the same bar still are, and so are two in different
+    // bars: one bar then covers the other.
     const menu = document.querySelector<HTMLElement>(".k-nav");
     const menuTop =
       menu && getComputedStyle(menu).position === "fixed" ? menu.getBoundingClientRect().top : window.innerHeight;
@@ -129,13 +130,16 @@ async function layoutProblems(page: Page): Promise<string[]> {
       for (let j = i + 1; j < texts.length; j++) {
         const a = texts[i];
         const b = texts[j];
-        if (!a || !b || a.el.contains(b.el) || b.el.contains(a.el) || pinned(a.el) !== pinned(b.el)) continue;
+        if (!a || !b || a.el.contains(b.el) || b.el.contains(a.el)) continue;
         const overlap =
           a.r.left < b.r.right - 0.5 &&
           b.r.left < a.r.right - 0.5 &&
           a.r.top < b.r.bottom - 0.5 &&
           b.r.top < a.r.bottom - 0.5;
-        if (overlap && bottomBar(a.el) === bottomBar(b.el))
+        if (!overlap) continue;
+        const [barA, barB] = [bottomBar(a.el), bottomBar(b.el)];
+        const covers = barA && barB && barA !== barB;
+        if (covers || (barA === barB && pinned(a.el) === pinned(b.el)))
           out.push(
             `overlap: ${a.el.tagName} "${a.el.textContent?.slice(0, 30)}" / ${b.el.tagName} "${b.el.textContent?.slice(0, 30)}"`,
           );

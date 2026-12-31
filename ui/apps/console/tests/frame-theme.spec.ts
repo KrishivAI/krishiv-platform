@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 // The frame's top bar and user menu: the bar at the bottom of a phone, and the theme.
 import { expect, test } from "@playwright/test";
-import { ME, stubApi } from "./stubs";
+import { ME, stubApi, WORKSPACES } from "./stubs";
 
 test.describe("the menu at 390", () => {
   test.use({ viewport: { width: 390, height: 900 } });
@@ -97,6 +97,31 @@ test("the top bar names the workspace, and its menu opens another one", async ({
   await expect(page).toHaveURL(/\/w\/beta$/);
   await expect(header.getByRole("button", { name: "beta. Change workspace" })).toBeVisible();
 });
+
+for (const [width, height] of [
+  [1440, 600],
+  [390, 844],
+] as const) {
+  test(`with many workspaces the last one is reached in the menu at ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    const [first] = WORKSPACES.items;
+    const more = Array.from({ length: 60 }, (_, i) => ({ ...first, id: `ws_${i}`, name: `team_${i}` }));
+    const stubs = await stubApi(page, {
+      "GET /api/v1/org/workspaces": { json: { items: [...WORKSPACES.items, ...more] } },
+    });
+    await page.goto("/w/acme");
+    await stubs.settled();
+    await page.getByRole("banner").getByRole("button", { name: "acme. Change workspace" }).click();
+    const last = page.getByRole("menuitemradio", { name: "team_59" });
+    await last.scrollIntoViewIfNeeded();
+    // Whole in the window, and above the bar at the bottom of a phone.
+    const box = await last.boundingBox();
+    const bar = width === 390 ? await page.getByRole("navigation", { name: "Workspace" }).boundingBox() : null;
+    expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(bar?.y ?? height);
+    await last.click();
+    await expect(page).toHaveURL(/\/w\/team_59$/);
+  });
+}
 
 test("help is in the pages and in the user menu's Docs link: the top bar has no button for it", async ({ page }) => {
   const stubs = await stubApi(page);
