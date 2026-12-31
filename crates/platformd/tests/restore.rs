@@ -72,7 +72,15 @@ struct Install {
 }
 
 impl Install {
-    async fn new((dump, program): (PathBuf, PathBuf)) -> Result<Self, Box<dyn Error>> {
+    async fn new(programs: (PathBuf, PathBuf)) -> Result<Self, Box<dyn Error>> {
+        Self::with(programs, &[]).await
+    }
+
+    /// Also runs `more` as the owner before the backup is made.
+    async fn with(
+        (dump, program): (PathBuf, PathBuf),
+        more: &[&'static str],
+    ) -> Result<Self, Box<dyn Error>> {
         let db = TestDb::new().await?;
         let mut admin = db.connect_admin().await?;
         let id = Uuid::now_v7();
@@ -130,6 +138,10 @@ impl Install {
                 .execute(&mut admin)
                 .await?;
             }
+        }
+        let mut owner = db.connect(Role::Owner).await?;
+        for sql in more {
+            sqlx::raw_sql(*sql).execute(&mut owner).await?;
         }
         let backup = Uuid::now_v7();
         sqlx::query("INSERT INTO backups (id, target, requested_by) VALUES ($1, 'install', $2)")
@@ -211,6 +223,15 @@ impl Install {
         kit: Kit,
         dry_run: bool,
     ) -> Result<(Result<Report, String>, TestDb), Box<dyn Error>> {
+        self.restore_as(kit, dry_run, false).await
+    }
+
+    async fn restore_as(
+        &self,
+        kit: Kit,
+        dry_run: bool,
+        empty_plugins: bool,
+    ) -> Result<(Result<Report, String>, TestDb), Box<dyn Error>> {
         let new = TestDb::empty().await?;
         let database = new
             .options(Role::Owner)
@@ -230,6 +251,7 @@ impl Install {
             database,
             dry_run,
             keep_tokens: false,
+            empty_plugins,
         };
         let done = timeout(PATIENCE, restorer.prepare(&wanted, kit)).await?;
         Ok((done.map_err(|e| e.to_string()), new))
@@ -308,6 +330,38 @@ async fn a_restored_database_is_held_and_lists_its_own_backup_as_complete() -> T
         .fetch_one(&mut install.admin)
         .await?;
     assert_eq!(live, 0);
+    Ok(())
+}
+
+/// A plug-in made the table; this binary does not have it, so it does not know what must end in it.
+#[tokio::test(flavor = "multi_thread")]
+async fn rows_of_a_plugin_that_is_not_linked_are_refused_or_emptied() -> TestResult {
+    const MADE: &[&str] = &[
+        "CREATE TABLE ext_abc_keys (org_id uuid NOT NULL, id uuid NOT NULL, PRIMARY KEY (org_id, id)); \
+         SELECT tenancy_apply('ext_abc_keys', 'organization'); \
+         CREATE TABLE ext_abc_none (LIKE ext_abc_keys INCLUDING ALL); \
+         SELECT tenancy_apply('ext_abc_none', 'organization');",
+        "ALTER TABLE ext_abc_keys NO FORCE ROW LEVEL SECURITY; \
+         INSERT INTO ext_abc_keys VALUES (gen_random_uuid(), gen_random_uuid()); \
+         ALTER TABLE ext_abc_keys FORCE ROW LEVEL SECURITY;",
+    ];
+    let install = Install::with(programs()?, MADE).await?;
+    for dry_run in [true, false] {
+        let (done, _new) = install.restore(install.kit()?, dry_run).await?;
+        let refused = done.err().ok_or("rows without a rule are refused")?;
+        assert!(
+            refused.contains("(ext_abc_keys)") && refused.contains("--empty-plugins"),
+            "{refused}"
+        );
+    }
+    let (done, new) = install.restore_as(install.kit()?, false, true).await?;
+    let report = done?;
+    assert_eq!(report.emptied, ["ext_abc_keys"]);
+    assert!(report.to_string().contains("ext_abc_keys"), "{report}");
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM ext_abc_keys")
+        .fetch_one(&mut new.connect_admin().await?)
+        .await?;
+    assert_eq!(left, 0);
     Ok(())
 }
 

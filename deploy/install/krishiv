@@ -24,7 +24,7 @@
 #                              for later backups (the old kit still opens the old ones)
 #   krishiv backup kit <kit file> <new kit file>
 #                              the same keys with the install's present authority, when `kit_outdated` asks for it
-#   krishiv restore <backup> --kit <kit file> [--dry-run] [--keep-tokens]
+#   krishiv restore <backup> --kit <kit file> [--dry-run] [--keep-tokens] [--empty-plugins]
 #                              put the install back to a backup, or only try whether that works (--dry-run). The
 #                              same command again goes on after a stop half way. The install then runs held:
 #   krishiv restore accept <table id>     let a table changed after the backup be written again
@@ -43,7 +43,7 @@ pd() { dc exec -T platformd platformd "$@" </dev/null; }
 dcb() { dc --profile backup "$@"; }
 
 usage() {
-  printf '%s\n' 'usage: krishiv status --json | setup --open | setup --print | admin init [--recover] [--print-link | --no-link] [--region <label>] [--cell <label>] | admin root-key add <file> | start | stop | backup init [--replace] <kit file> | backup kit <kit file> <new kit file> | restore <backup> --kit <kit file> [--dry-run] [--keep-tokens] | restore accept <table id> | restore check-files | restore release | restore --undo' >&2
+  printf '%s\n' 'usage: krishiv status --json | setup --open | setup --print | admin init [--recover] [--print-link | --no-link] [--region <label>] [--cell <label>] | admin root-key add <file> | start | stop | backup init [--replace] <kit file> | backup kit <kit file> <new kit file> | restore <backup> --kit <kit file> [--dry-run] [--keep-tokens] [--empty-plugins] | restore accept <table id> | restore check-files | restore release | restore --undo' >&2
   exit 64
 }
 
@@ -332,7 +332,7 @@ restore_switch() {
 }
 
 restore_backup() {
-  backup=$1 kit=$2 dry=$3 keep=$4
+  backup=$1 kit=$2 dry=$3 keep=$4 empty=$5
   # A folder of the store names its backup last.
   id=${backup%/}
   id=${id##*/}
@@ -376,7 +376,7 @@ restore_backup() {
     return 1
   fi
   trap 'restore_drop "$new"; exit 1' INT TERM HUP
-  if ! pdr prepare "$new" "$backup" ${dry:+--dry-run} ${keep:+--keep-tokens} <"$kit"; then
+  if ! pdr prepare "$new" "$backup" ${dry:+--dry-run} ${keep:+--keep-tokens} ${empty:+--empty-plugins} <"$kit"; then
     restore_drop "$new"
     say_err 'restore: the install was not changed'
     return 1
@@ -515,19 +515,20 @@ case $1 in
       accept:3) case $3 in -*) usage ;; esac; pdr accept "$3" </dev/null ;;
       -*:* | :* | release:* | check-files:* | accept:*) usage ;;
       *)
-        backup=$2 kit_file='' dry='' keep=''
+        backup=$2 kit_file='' dry='' keep='' empty=''
         shift 2
         while [ $# -gt 0 ]; do
           case $1 in
             --kit) [ $# -ge 2 ] || usage; kit_file=$2; shift ;;
             --dry-run) dry=yes ;;
             --keep-tokens) keep=yes ;;
+            --empty-plugins) empty=yes ;;
             *) usage ;;
           esac
           shift
         done
         [ -n "$kit_file" ] || usage
-        restore_backup "$backup" "$kit_file" "$dry" "$keep"
+        restore_backup "$backup" "$kit_file" "$dry" "$keep" "$empty"
         ;;
     esac
     ;;

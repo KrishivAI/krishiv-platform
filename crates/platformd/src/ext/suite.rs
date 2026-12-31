@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! [`tenancy_suite`]: what every edition's [`Extensions`] must keep, checked against a real database (feature
-//! `ext-suite`, for tests).
+//! [`tenancy_suite`] and [`plugin_suite`]: what every edition's [`Extensions`] must keep, checked against a real database
+//! (feature `ext-suite`, for tests).
 //!
-//! It installs the organization as `platformd init` and the setup page do, adds a second workspace and a person who
+//! Each installs the organization as `platformd init` and the setup page do, adds a second workspace and a person who
 //! is a member of the first only, and drives the public router of [`start_with`](crate::serve::start_with).
 
 use std::collections::BTreeSet;
@@ -13,12 +13,14 @@ use std::sync::Arc;
 use axum::body::{Body, to_bytes};
 use axum::extract::ConnectInfo;
 use axum::http::{Method, Request, StatusCode, header};
-use krishiv_platform_http::Credential;
+use krishiv_platform_api::AUDIT_ACTION_LIST;
+use krishiv_platform_api::denials::OBJECT_PARAMS;
+use krishiv_platform_http::{Audit, Credential};
 use krishiv_platform_identity::setup::{SetupRequest, redeem};
 use krishiv_platform_identity::token::{self, Expiry, NewRow};
 use krishiv_platform_identity::{TokenKind, TokenScope};
 use krishiv_platform_store::Store;
-use krishiv_platform_store::queue::housekeeping::Housekeeping;
+use krishiv_platform_store::queue::housekeeping::{Housekeeping, Work};
 use krishiv_platform_types::clock::{Clock, SystemClock};
 use krishiv_platform_types::{PlatformId as _, WorkspaceId};
 use tower::ServiceExt as _;
@@ -35,10 +37,10 @@ const ANSWER_BYTES: usize = 1 << 20;
 #[derive(Debug, thiserror::Error)]
 pub enum SuiteError {
     /// An assertion of the suite.
-    #[error("tenancy suite: {0}")]
+    #[error("extensions suite: {0}")]
     Failed(String),
     /// A step of the suite could not run.
-    #[error("tenancy suite: {step}: {source}")]
+    #[error("extensions suite: {step}: {source}")]
     Step {
         /// What was being done.
         step: &'static str,
@@ -81,7 +83,7 @@ pub async fn tenancy_suite(
     let other = second_workspace(&store, installed.org).await?;
     let member = member_of(&store, installed.org, installed.workspace).await?;
 
-    run_work(&store, &ext).await?;
+    run_work(&store, ext.tenancy.work(&store)).await?;
 
     let get = async |ws: Uuid, token: &str| {
         let uri = format!("/api/v1/w/{}/home", WorkspaceId::from_uuid(ws));
@@ -99,9 +101,100 @@ pub async fn tenancy_suite(
     active(&store, installed.org, installed.workspace).await
 }
 
+/// The path parameters that name no object in a record: a code is a secret, and a path is the caller's text.
+const UNNAMED_PARAMS: [&str; 2] = ["code", "path"];
+
+/// Checks the plug-ins of `extensions` over `config`, whose database is migrated with them
+/// ([`run_with`](crate::migrate::run_with)) and has no organization yet:
+///
+/// 1. they can be linked together ([`Extensions::check`]); every entry of theirs is on the public listener, and the
+///    route table assembles;
+/// 2. an action names the operation of each entry that records it, and each path parameter of such an entry has an
+///    object's kind;
+/// 3. the process starts, which refuses a table without its tenancy policies, and one pass of all the extensions' work succeeds, with unique names;
+/// 4. a member of one workspace gets `404` on every `/api/v1/w/{ws}` route of another;
+/// 5. the list of audit actions has theirs.
+///
+/// A plug-in's own test adds what its routes answer.
+///
+/// # Errors
+/// [`SuiteError`] at the first check that fails.
+pub async fn plugin_suite(
+    config: &ServeConfig,
+    extensions: impl Fn() -> Extensions,
+) -> Result<(), SuiteError> {
+    let ext = extensions();
+    ext.check().map_err(step("the declarations"))?;
+    entries_are_public(&ext)?;
+    records_are_declared(&ext)?;
+    let started = start_with(config, &ext).await.map_err(step("the start"))?;
+    let store = started.store.clone();
+    let router = started.public_router.clone();
+    let installed = install(&store).await?;
+    let other = second_workspace(&store, installed.org).await?;
+    let member = member_of(&store, installed.org, installed.workspace).await?;
+    let mut work = ext.tenancy.work(&store);
+    work.extend(ext.plugin_work(&store));
+    run_work(&store, work).await?;
+    isolated(&router, &ext, other, &member).await?;
+    let list = AUDIT_ACTION_LIST.path;
+    let (status, body) = send(&router, Method::GET, list, &installed.admin).await?;
+    for entry in ext.plugin_actions() {
+        if status != StatusCode::OK || !body.contains(&format!("\"{}\"", entry.action)) {
+            return Err(SuiteError::Failed(format!(
+                "{list} answered {status} without the action `{}`",
+                entry.action
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn records_are_declared(ext: &Extensions) -> Result<(), SuiteError> {
+    let actions = ext.plugin_actions();
+    let own = ext.plugin_params();
+    let known = |param: &str| {
+        let mut platform = OBJECT_PARAMS.iter().copied().flatten();
+        platform.any(|(name, _)| *name == param)
+            || own.iter().any(|(_, name, _)| *name == param)
+            || UNNAMED_PARAMS.contains(&param)
+    };
+    for entry in ext.plugin_entries() {
+        let (Audit::Action(action) | Audit::AuditedRead(action)) = entry.makes() else {
+            continue;
+        };
+        let operation = entry.doc.map(|doc| doc.operation_id);
+        let named = actions.iter().any(|a| {
+            a.action == action
+                && operation.is_none_or(|operation| a.operations.contains(&operation))
+        });
+        if !named {
+            return Err(SuiteError::Failed(format!(
+                "the action `{action}` does not name the operation {operation:?}"
+            )));
+        }
+        let params = entry.path.split('{').skip(1);
+        if let Some(param) = params
+            .filter_map(|rest| rest.split_once('}').map(|(name, _)| name))
+            .find(|name| !known(name))
+        {
+            return Err(SuiteError::Failed(format!(
+                "the parameter `{param}` of {} {} has no object's kind",
+                entry.method, entry.path
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn entries_are_public(ext: &Extensions) -> Result<(), SuiteError> {
     let public = public_entries_with(ext);
-    for entry in ext.tenancy.entries() {
+    for entry in ext
+        .tenancy
+        .entries()
+        .into_iter()
+        .chain(ext.plugin_entries())
+    {
         if !public.iter().any(|e| std::ptr::eq(*e, entry)) {
             return Err(SuiteError::Failed(format!(
                 "{} {} is not on the public listener",
@@ -244,10 +337,9 @@ async fn member_of(store: &Store, org: Uuid, workspace: Uuid) -> Result<String, 
     Ok(token)
 }
 
-/// One pass of the extension's work, its names unique.
-async fn run_work(store: &Store, ext: &Extensions) -> Result<(), SuiteError> {
+/// One pass of `work`, its names unique.
+async fn run_work(store: &Store, work: Vec<Arc<dyn Work>>) -> Result<(), SuiteError> {
     const STEP: &str = "the work";
-    let work = ext.tenancy.work(store);
     let mut names = BTreeSet::new();
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let mut loop_ = Housekeeping::new(store.clone(), clock, Uuid::new_v4());

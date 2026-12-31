@@ -32,6 +32,7 @@ use super::db::Ledger;
 use super::load::{PG_RESTORE, compare, connect, has_tables, load};
 use super::targets::BackupSettings;
 use super::worker::database;
+use crate::ext::Extensions;
 use crate::migrate::OWNER_URL_FILE;
 use crate::object_store::ObjectStoreConfig;
 use crate::s3_transport::StoreTransport;
@@ -49,6 +50,8 @@ pub struct Wanted {
     pub dry_run: bool,
     /// Leave API tokens, compute report tokens and OAuth consents as the backup has them.
     pub keep_tokens: bool,
+    /// Empty the tables of plug-ins that this binary does not have. Without it a backup with rows in them is refused.
+    pub empty_plugins: bool,
 }
 
 /// What a restore made, for the admin.
@@ -68,6 +71,8 @@ pub struct Report {
     pub changed: Option<Vec<Changed>>,
     /// Whether the tokens were kept.
     pub tokens_kept: bool,
+    /// The emptied tables of plug-ins that this binary does not have.
+    pub emptied: Vec<String>,
 }
 
 impl Report {
@@ -118,6 +123,13 @@ impl fmt::Display for Report {
                 self.changed("agent_credentials"),
                 self.changed("compute_report_tokens"),
                 self.changed("oauth_consents")
+            )?;
+        }
+        if !self.emptied.is_empty() {
+            writeln!(
+                f,
+                "Emptied, as this program does not have their plug-ins: {}.",
+                self.emptied.join(", ")
             )?;
         }
         if self.other_keys {
@@ -185,6 +197,19 @@ impl Restorer {
     /// # Errors
     /// [`ServeError`] with what is wrong with the kit, the backup or the database. The database is to be thrown away.
     pub async fn prepare(&self, wanted: &Wanted, kit: Kit) -> Result<Report, ServeError> {
+        self.prepare_with(wanted, kit, &Extensions::open()).await
+    }
+
+    /// [`Restorer::prepare`], with the tables of the plug-ins of `ext`.
+    ///
+    /// # Errors
+    /// As [`Restorer::prepare`].
+    pub async fn prepare_with(
+        &self,
+        wanted: &Wanted,
+        kit: Kit,
+        ext: &Extensions,
+    ) -> Result<Report, ServeError> {
         let place = place(&wanted.backup, &kit)?;
         let kit = Arc::new(kit);
         let (vault, manifest) = self.find(&kit, place).await?;
@@ -221,21 +246,36 @@ impl Restorer {
             other_keys: false,
             changed: None,
             tokens_kept: wanted.keep_tokens,
+            emptied: Vec::new(),
         };
         // Also in a dry run: a migration that cannot follow this backup is what it is to find.
-        crate::migrate::apply(&self.owner.clone().database(&wanted.database)).await?;
+        crate::migrate::apply(&self.owner.clone().database(&wanted.database), ext).await?;
+        let rules = ext.restore_rules();
+        if !wanted.empty_plugins {
+            let unlinked = restore::unlinked(&mut conn, &rules).await?;
+            if !unlinked.is_empty() {
+                return Err(ServeError::Config(format!(
+                    "{}, or restore with --empty-plugins to go on without those rows",
+                    restore::unlinked_text(&unlinked)
+                )));
+            }
+        }
         if wanted.dry_run {
             self.note_verified(place.backup_id).await;
             return Ok(report);
         }
         report.other_keys = self.machine_has_other_keys(&kit).await;
-        let changed = restore::begin(
+        if wanted.empty_plugins {
+            report.emptied = restore::empty_unlinked(&mut conn, &rules).await?;
+        }
+        let changed = restore::begin_with(
             &mut conn,
             restore::Restored {
                 taken_at,
                 restored_at: Timestamp::now(),
                 keep_tokens: wanted.keep_tokens,
             },
+            &rules,
         )
         .await?;
         report.changed = Some(changed);
@@ -366,11 +406,22 @@ impl Restorer {
 pub async fn release(
     var: impl Fn(&str) -> Option<String>,
 ) -> Result<Option<Vec<Changed>>, ServeError> {
+    release_with(var, &Extensions::open()).await
+}
+
+/// [`release`], with the tables of the plug-ins of `ext`.
+///
+/// # Errors
+/// As [`release`].
+pub async fn release_with(
+    var: impl Fn(&str) -> Option<String>,
+    ext: &Extensions,
+) -> Result<Option<Vec<Changed>>, ServeError> {
     let mut conn = database_url(&var, OWNER_URL_FILE)?
         .connect()
         .await
         .map_err(database)?;
-    Ok(restore::release(&mut conn, Timestamp::now()).await?)
+    Ok(restore::release_with(&mut conn, Timestamp::now(), &ext.restore_rules()).await?)
 }
 
 /// Whether the running installation is held.

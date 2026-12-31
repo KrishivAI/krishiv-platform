@@ -178,14 +178,17 @@ impl Started {
             &(Arc::new(|held: &str| log("agent_removal_held", held)) as Held),
         ))
         .chain([Arc::new(BranchExpiry::new(self.store.clone())) as _])
-        .chain([Arc::new(WorkspacePurge::new(
-            Kinds {
-                rows_only: &ROWS_ONLY_KINDS,
-                hard: &HARD_KINDS,
-            },
-            krishiv_platform_records::hours::KEPT,
-            Arc::new(|held| log("workspace_purge_held", held)),
-        )) as _])
+        .chain([Arc::new(
+            WorkspacePurge::new(
+                Kinds {
+                    rows_only: &ROWS_ONLY_KINDS,
+                    hard: &HARD_KINDS,
+                },
+                krishiv_platform_records::hours::KEPT,
+                Arc::new(|held| log("workspace_purge_held", held)),
+            )
+            .with_tables(self.purged_tables),
+        ) as _])
         .chain([Arc::new(ChangesRemoval) as _])
         .chain(wake_route::wakes_work())
         .chain(self.extra_work)

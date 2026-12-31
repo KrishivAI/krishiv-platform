@@ -116,7 +116,10 @@ fn a_restore_takes_the_id_as_the_api_writes_it() {
 #[test]
 fn a_restore_swaps_the_databases_and_holds_until_the_release() {
     let r = Restoring::new("rst-full");
-    let o = r.run(&[BACKUP, "--kit", &r.kit, "--keep-tokens"], "krishiv\n");
+    let o = r.run(
+        &[BACKUP, "--kit", &r.kit, "--keep-tokens", "--empty-plugins"],
+        "krishiv\n",
+    );
     assert_eq!(code(&o), 0, "{}", stderr(&o));
     assert!(stderr(&o).contains("works again"), "{}", stderr(&o));
     let names = r.databases();
@@ -124,7 +127,9 @@ fn a_restore_swaps_the_databases_and_holds_until_the_release() {
     assert!(names[1].starts_with("krishiv_before_"), "{names:?}");
     assert_eq!(
         r.m.log("restore.log"),
-        format!("prepare {RESTORED} {BACKUP} --keep-tokens\nauthority {BACKUP}\ncheck-files\n")
+        format!(
+            "prepare {RESTORED} {BACKUP} --keep-tokens --empty-plugins\nauthority {BACKUP}\ncheck-files\n"
+        )
     );
     // Stopped before the names change, started after the files are checked.
     let docker = r.m.log("docker.log");

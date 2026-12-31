@@ -93,8 +93,21 @@ pub fn check(
     name: &str,
     props: &BTreeMap<String, String>,
 ) -> Result<&'static EventDef, EventRefused> {
+    check_with(&[], name, props)
+}
+
+/// [`check`] over [`REGISTRY`] and the events `plugins`, which plug-ins declare.
+///
+/// # Errors
+/// As [`check`].
+pub fn check_with(
+    plugins: &[&'static EventDef],
+    name: &str,
+    props: &BTreeMap<String, String>,
+) -> Result<&'static EventDef, EventRefused> {
     let event = REGISTRY
         .iter()
+        .chain(plugins.iter().copied())
         .find(|event| event.name == name)
         .ok_or(EventRefused::Event)?;
     for (key, value) in props {

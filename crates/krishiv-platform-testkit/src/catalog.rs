@@ -1191,6 +1191,25 @@ async fn outside_public(
     Ok(())
 }
 
+/// The record of a plug-in's migrations: the start of a serving process reads what is applied.
+const PLUGIN_RECORD: InstallWide = InstallWide {
+    table: "_ext_<plug-in>_migrations",
+    row_security: false,
+    grants: &[(XORG, "SELECT (success)"), (XORG, "SELECT (version)")],
+};
+
+/// The entry of the install-wide table `name`, if it is one. The record of a plug-in's migrations, `_ext_<plug-in>_migrations`,
+/// has the entry [`PLUGIN_RECORD`].
+fn install_wide(name: &str) -> Option<&'static InstallWide> {
+    let plugin = name
+        .strip_prefix("_ext_")
+        .and_then(|rest| rest.strip_suffix("_migrations"));
+    if plugin.is_some_and(krishiv_platform_store::plugin::is_plugin_name) {
+        return Some(&PLUGIN_RECORD);
+    }
+    INSTALL_WIDE.iter().find(|entry| entry.table == name)
+}
+
 /// The install-wide tables against their entries, and every other table of `public` against the helper.
 async fn tables(
     conn: &mut PgConnection,
@@ -1223,7 +1242,7 @@ async fn tables(
         let rls: bool = row.try_get("rls")?;
         let forced: bool = row.try_get("forced")?;
         let oid: i64 = row.try_get("oid")?;
-        if let Some(entry) = INSTALL_WIDE.iter().find(|e| e.table == name) {
+        if let Some(entry) = install_wide(&name) {
             if rls != entry.row_security {
                 found.push(format!(
                     "{name}: row security is {rls}, the install-wide list says {}",
@@ -1412,8 +1431,8 @@ async fn tables(
                 seen_keys.insert(at);
                 continue;
             }
-            let install_wide = INSTALL_WIDE.iter().any(|e| e.table == target)
-                || !k.try_get::<bool, _>("target_rls")?;
+            let install_wide =
+                install_wide(&target).is_some() || !k.try_get::<bool, _>("target_rls")?;
             if install_wide {
                 found.push(format!(
                     "{name}: a foreign key {cols:?} to the install-wide {target} {target_cols:?}, not on the list"

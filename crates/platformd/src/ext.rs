@@ -2,9 +2,10 @@
 // Copyright 2026 Krishiv AI
 //! What an edition of the binary links in beyond the open platform: [`Extensions`], handed to [`crate::run`].
 //!
-//! Today one seam, [`Tenancy`]: the workspace lifecycle (list, create, rename, delete, restore, retry). The open edition
-//! links [`Extensions::open`].
+//! [`Tenancy`] is the workspace lifecycle (list, create, rename, delete, restore, retry); a [`Plugin`] adds routes, tables
+//! and work of its own. The open edition links [`Extensions::open`], which has no plug-in.
 
+mod plugin;
 #[cfg(feature = "ext-suite")]
 mod suite;
 
@@ -20,16 +21,20 @@ use krishiv_platform_tenancy::runner::{StepFailure, WorkspaceCreate};
 use crate::mounts::PublicState;
 use crate::serve::log;
 
+pub use plugin::Plugin;
 #[cfg(feature = "ext-suite")]
-pub use suite::{SuiteError, tenancy_suite};
+pub use suite::{SuiteError, plugin_suite, tenancy_suite};
 
-/// The extensions one binary links: [`crate::run`] threads them to the public routes and the housekeeping loop.
+/// The extensions one binary links: [`crate::run`] threads them to the public routes, the
+/// housekeeping loop, `migrate` and `restore`.
 #[derive(Clone)]
 pub struct Extensions {
     /// The workspace lifecycle.
     pub tenancy: Arc<dyn Tenancy>,
     /// Where product events go; `None`: the staging folder of a storage root, and no events without one.
     pub events: Option<Arc<dyn EventSink>>,
+    /// The modules beside the platform's own, in the order their migrations run and their routes are listed.
+    pub plugins: Vec<Arc<dyn Plugin>>,
 }
 
 impl Extensions {
@@ -39,6 +44,7 @@ impl Extensions {
         Self {
             tenancy: Arc::new(LegacyTenancy),
             events: None,
+            plugins: Vec::new(),
         }
     }
 }

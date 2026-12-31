@@ -40,6 +40,7 @@ pub mod onboarding;
 pub mod outbox;
 pub mod owned;
 pub mod owner_team;
+pub mod plugin;
 pub mod program_secret;
 pub mod queue;
 pub mod quotas;

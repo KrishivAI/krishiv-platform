@@ -19,6 +19,7 @@ use krishiv_platform_records::rule_coverage::{
 use krishiv_platform_records::serve::IngestService;
 use krishiv_platform_store::Store;
 
+use crate::ext::Extensions;
 use crate::mounts::{self, PublicState};
 use crate::serve::ServeError;
 
@@ -52,6 +53,7 @@ pub(in crate::serve) fn mount(
     router: ApiRouter<PublicState>,
     store: &Store,
     queries: &Queries,
+    ext: &Extensions,
 ) -> Result<ApiRouter<PublicState>, ServeError> {
     // The query history (J6-D, AU-T3).
     let router = mount_queries(router, queries)?;
@@ -67,7 +69,8 @@ pub(in crate::serve) fn mount(
     );
     let router = mount_alert_rules(router, &alert_rules)?;
     // The audit search (OP-1 3b): every record for an admin, else the caller's own; the role check answers which.
-    let trail = AuditTrail::new(store.clone(), Arc::new(RoleCheck::new(store.clone())));
+    let trail = AuditTrail::new(store.clone(), Arc::new(RoleCheck::new(store.clone())))
+        .with_actions(ext.plugin_actions().into_iter().map(|entry| entry.action));
     let router = mount_audit(router, &trail)?;
     let router = mount_install_audit(router, &trail)?;
     Ok(router)

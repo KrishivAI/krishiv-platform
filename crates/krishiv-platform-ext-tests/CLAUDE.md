@@ -11,3 +11,5 @@ Design: the secrets' store design note in the maintainers' notes (the root key s
   (the caller puts its root into the refused or unavailable state first), `SuiteFailure`.
 - `tests/doubles.rs`: two in-memory doubles that pass the suite (bytes AAD with a 200-byte `Wrapped`; map AAD with
   the `krishiv-aad` rule, where an extra or missing entry is `NotOpened`) and one that must fail it.
+- `tests/plugin/`: a test plug-in of `platformd` (`notes.rs`, its table in `migrations/`) and its tests: the suite,
+  the upgrade of a database in use, isolation, purge, restore, the document. Only its tests depend on `platformd`.

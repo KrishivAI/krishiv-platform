@@ -48,8 +48,21 @@ pub async fn begin(
     conn: &mut PgConnection,
     restored: Restored,
 ) -> Result<Vec<Changed>, StoreError> {
+    begin_with(conn, restored, &[]).await
+}
+
+/// [`begin`], with the rules of the plug-ins' tables after the platform's.
+///
+/// # Errors
+/// As [`begin`], and [`StoreError::Refused`] when a table of another plug-in holds rows ([`unlinked`]).
+pub async fn begin_with(
+    conn: &mut PgConnection,
+    restored: Restored,
+    plugins: &[TableRule],
+) -> Result<Vec<Changed>, StoreError> {
     let at = restored.restored_at.as_microsecond();
     let mut tx = conn.begin().await?;
+    refuse_unlinked(&mut tx, plugins).await?;
     // A backup taken during a hold brings that hold back; this one takes its place.
     sqlx::query(
         "UPDATE restore_epoch SET released_at = to_timestamp($1::bigint / 1000000.0) WHERE released_at IS NULL",
@@ -66,7 +79,7 @@ pub async fn begin(
     .bind(restored.keep_tokens)
     .execute(&mut *tx)
     .await?;
-    let changed = apply(&mut tx, |rule| {
+    let changed = apply(&mut tx, plugins, |rule| {
         if rule.rule == Rule::Suspend && restored.keep_tokens {
             &[]
         } else {
@@ -87,6 +100,18 @@ pub async fn begin(
 pub async fn release(
     conn: &mut PgConnection,
     now: Timestamp,
+) -> Result<Option<Vec<Changed>>, StoreError> {
+    release_with(conn, now, &[]).await
+}
+
+/// [`release`], with the rules of the plug-ins' tables after the platform's.
+///
+/// # Errors
+/// As [`release`], and [`StoreError::Refused`] when a table of another plug-in holds rows ([`unlinked`]).
+pub async fn release_with(
+    conn: &mut PgConnection,
+    now: Timestamp,
+    plugins: &[TableRule],
 ) -> Result<Option<Vec<Changed>>, StoreError> {
     let mut tx = conn.begin().await?;
     // The install serves while it is held: a release that waits long for a row must not keep others waiting behind it.
@@ -136,7 +161,8 @@ pub async fn release(
         .bind(now.to_string())
         .execute(&mut *tx)
         .await?;
-    let changed = apply(&mut tx, |rule| rule.on_release).await?;
+    refuse_unlinked(&mut tx, plugins).await?;
+    let changed = apply(&mut tx, plugins, |rule| rule.on_release).await?;
     sqlx::query(
         "UPDATE restore_epoch SET released_at = to_timestamp($1::bigint / 1000000.0) WHERE released_at IS NULL",
     )
@@ -177,12 +203,96 @@ pub async fn last_release(conn: &mut PgConnection) -> Result<Option<Timestamp>, 
     .transpose()
 }
 
+/// The plug-in tables that hold rows and have no rule in `plugins`: this binary does not know what a restore does with
+/// them, and a binary that has the plug-in would find them as they were at the backup. `conn` is the owner's.
+///
+/// # Errors
+/// The database refused a statement.
+pub async fn unlinked(
+    conn: &mut PgConnection,
+    plugins: &[TableRule],
+) -> Result<Vec<String>, StoreError> {
+    let mut tx = conn.begin().await?;
+    let found = find_unlinked(&mut tx, plugins).await?;
+    tx.rollback().await?;
+    Ok(found)
+}
+
+/// Empties the tables that [`unlinked`] names, and returns them. `conn` is the owner's.
+///
+/// # Errors
+/// The database refused a statement; nothing was changed.
+pub async fn empty_unlinked(
+    conn: &mut PgConnection,
+    plugins: &[TableRule],
+) -> Result<Vec<String>, StoreError> {
+    let mut tx = conn.begin().await?;
+    let found = find_unlinked(&mut tx, plugins).await?;
+    if !found.is_empty() {
+        name_tables(&mut tx, &found.join(",")).await?;
+        sqlx::query(EMPTY).execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
+    Ok(found)
+}
+
+async fn refuse_unlinked(tx: &mut PgConnection, plugins: &[TableRule]) -> Result<(), StoreError> {
+    let found = find_unlinked(tx, plugins).await?;
+    if found.is_empty() {
+        return Ok(());
+    }
+    Err(StoreError::Refused(unlinked_text(&found)))
+}
+
+/// What to tell the admin about the tables of [`unlinked`].
+#[must_use]
+pub fn unlinked_text(tables: &[String]) -> String {
+    format!(
+        "tables of plug-ins that this binary does not have hold rows ({}); use the binary that made them",
+        tables.join(", ")
+    )
+}
+
+/// In the caller's transaction: it locks the tables it looks into until that ends.
+async fn find_unlinked(
+    tx: &mut PgConnection,
+    plugins: &[TableRule],
+) -> Result<Vec<String>, StoreError> {
+    let known: Vec<String> = plugins.iter().map(|rule| rule.table.to_owned()).collect();
+    let tables: Vec<String> = sqlx::query_scalar(
+        "SELECT relname::text FROM pg_class WHERE relnamespace = 'public'::regnamespace \
+         AND relkind IN ('r', 'p') AND NOT relispartition AND relname ~ '^ext_[a-z][a-z0-9]*_[a-z0-9_]+$' \
+         AND relname::text <> ALL ($1) ORDER BY 1",
+    )
+    .bind(known)
+    .fetch_all(&mut *tx)
+    .await?;
+    if tables.is_empty() {
+        return Ok(tables);
+    }
+    let names = tables.join(",");
+    lift(tx, &names).await?;
+    // `query_to_xml` is how one fixed statement looks into tables whose names it is given.
+    let found = sqlx::query_scalar(
+        "SELECT t.name FROM unnest($1::text[]) AS t (name) \
+         WHERE query_to_xml(format('SELECT EXISTS (SELECT 1 FROM public.%I) AS held', t.name), false, true, '')::text \
+               LIKE '%<held>true</held>%' ORDER BY 1",
+    )
+    .bind(&tables)
+    .fetch_all(&mut *tx)
+    .await?;
+    force(tx, &names).await?;
+    Ok(found)
+}
+
 async fn apply(
     tx: &mut PgConnection,
+    plugins: &[TableRule],
     statements: impl Fn(&TableRule) -> &'static [&'static str],
 ) -> Result<Vec<Changed>, StoreError> {
     let work: Vec<(&'static str, &'static [&'static str])> = RULES
         .iter()
+        .chain(plugins)
         .map(|rule| (rule.table, statements(rule)))
         .filter(|(_, statements)| !statements.is_empty())
         .collect();
@@ -225,6 +335,9 @@ async fn name_tables(tx: &mut PgConnection, tables: &str) -> Result<(), StoreErr
         .await?;
     Ok(())
 }
+
+const EMPTY: &str = "DO $$ BEGIN EXECUTE (SELECT 'TRUNCATE ' || string_agg(format('public.%I', t), ', ') \
+    FROM unnest(string_to_array(current_setting('krishiv.restore_tables'), ',')) AS t); END $$";
 
 /// Every table with policies has them forced (the catalog check holds that), so "enabled and not forced" names
 /// exactly the tables this lifted.
