@@ -144,3 +144,36 @@ it("a read that was sent before an action does not take away its answer", async 
   expect(data(client, "a")).toMatchObject({ version: 2 });
   stop();
 });
+
+it("a job that is gone leaves every list read before, its runs too, and these are due to be read again", async () => {
+  const sent = reads();
+  const client = new QueryClient();
+  const list = [...jobKeys.jobs(WS), { q: "" }];
+  const runs = jobKeys.allRuns(WS, {});
+  const home = ["w", WS, "run", "list", "home", "failed"];
+  const pages = (...items: object[]) => ({ pages: [{ items }], pageParams: [undefined] });
+  for (const [at, name] of [
+    ["job_1", "a"],
+    ["B", "b"],
+  ] as const) {
+    client.setQueryData(list, pages(job("job_1", "a"), job("job_2", "b"), job("job_3", "c")));
+    client.setQueryData(runs, pages({ id: "run_1", job_id: "job_1" }, { id: "run_3", job_id: "job_3" }));
+    client.setQueryData(jobKeys.jobFires(WS), { fires: [{ job_id: "job_1" }, { job_id: "job_3" }], complete: true });
+    client.setQueryData(home, [
+      { id: "run_1", job_id: "job_1" },
+      { id: "run_3", job_id: "job_3" },
+    ]);
+    const read = client.fetchQuery(jobQuery(WS, at)).catch(() => undefined);
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    sent.pop()?.answer(refused(404));
+    await read;
+    await vi.waitFor(() => expect(client.getQueryState(list)?.isInvalidated).toBe(true));
+    const left = client.getQueryData<ReturnType<typeof pages>>(list)?.pages[0]?.items as Job[];
+    expect(left.map((j) => j.name)).toEqual(["a", "b", "c"].filter((n) => n !== name));
+    const ran = client.getQueryData<ReturnType<typeof pages>>(runs)?.pages[0]?.items;
+    const rest = at === "job_1" ? 1 : 2;
+    expect(ran).toHaveLength(rest);
+    expect(client.getQueryData(home)).toHaveLength(rest);
+    expect(client.getQueryData<{ fires: object[] }>(jobKeys.jobFires(WS))?.fires).toHaveLength(rest);
+  }
+});

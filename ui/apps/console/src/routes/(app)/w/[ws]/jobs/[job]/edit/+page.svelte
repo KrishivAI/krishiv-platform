@@ -43,8 +43,9 @@
   const job = createQuery(() => ({ ...jobQuery(ws, name), staleTime: 0 }));
   const client = useQueryClient();
 
-  // The form starts from the job as first read and keeps what is typed when a refresh comes. Another job that has the
-  // address's name by now starts it anew: what was typed is for the job before.
+  // The form starts from the job as first read and keeps what is typed when a refresh comes. When another job
+  // has the address's name by now, what is typed stays with its own job, whose id becomes the address; with nothing
+  // typed, or after leaving was agreed to, the form starts anew.
   let values = $state<JobFormValues | undefined>();
   let base = $state<Job | undefined>();
   /** The address `base` was read by. */
@@ -52,6 +53,7 @@
   $effect(() => {
     const read = job.data;
     if (!read) return;
+    if (untrack(() => base && read.id !== base.id && from === path && changed)) return untrack(toOwn);
     from = path;
     if (read.id === base?.id) return;
     base = read;
@@ -67,7 +69,15 @@
   let askOpen = $state(false);
 
   type Save = { v: JobFormValues; before: Job; asMe?: boolean };
+  /** Nothing is lost by leaving: the job is saved, or the way goes to the form's own job. */
   let saved = $state(false);
+  function toOwn() {
+    if (saved || !base) return;
+    saved = true;
+    void goto(resolve("/(app)/w/[ws]/jobs/[job]/edit", { ws, job: base.id }), { replace: true }).finally(
+      () => (saved = false),
+    );
+  }
   let left = false;
   onDestroy(() => (left = true));
   const save = createMutation(() => ({

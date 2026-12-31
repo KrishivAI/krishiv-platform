@@ -4,6 +4,7 @@
   "kindPython": "Python",
   "kindCondition": "Condition",
   "kindIngest": "Ingest",
+  "kindContainer": "Container",
   "kindRunJob": "Run a job",
   "kindForEach": "For each",
   "kindSql": "SQL",
