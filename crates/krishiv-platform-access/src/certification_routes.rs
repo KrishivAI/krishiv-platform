@@ -142,11 +142,11 @@ fn certifiable(word: &str) -> Option<Kind> {
     Kind::from_word(word).filter(|k| CERTIFIABLE.contains(k))
 }
 
-/// The `404` of an object the caller does not see.
-fn hidden_target(target: &Target<'_>) -> ApiError {
+/// The `404` of the object `wire_id` that the caller does not see.
+fn hidden_target(kind: Kind, wire_id: &str) -> ApiError {
     ApiError::hidden_object(HiddenObject {
-        kind: target.kind.word(),
-        id: target.id.to_owned(),
+        kind: kind.word(),
+        id: wire_id.to_owned(),
         privilege: "SELECT",
     })
 }
@@ -380,19 +380,28 @@ impl CertificationRoutes {
             .map_err(|e| failure(&e))?;
         let object_path = GrantRoutes::nodes(workspace, &target.object, found.as_deref());
         let on_object = decide_one(&mut tx, caller, workspace, Verb::Read, &object_path).await?;
-        let Some(path) = found.filter(|_| on_object != Outcome::Hidden) else {
-            return Err(hidden_target(target));
+        let Some(path) = found else {
+            return Err(ApiError::not_found());
         };
+        // The record names the object by its id, also when the call named it by its name.
+        let object_wire = path.last().map_or(target.id, |n| n.wire.as_str());
+        if on_object == Outcome::Hidden {
+            return Err(hidden_target(target.kind, object_wire));
+        }
         let tag_path = tag_nodes(workspace, tag, tag_owner);
         let on_tag = decide_one(&mut tx, caller, workspace, Verb::Write, &tag_path).await?;
         let person = is_person(&mut tx, caller.principal_id).await?;
         let tag_wire = TagId::from_uuid(tag).to_string();
         let refused = if !person {
-            Some(((target.kind.word(), target.id), "SELECT", person_required()))
+            Some((
+                (target.kind.word(), object_wire),
+                "SELECT",
+                person_required(),
+            ))
         } else if on_tag != Outcome::Allowed {
             Some((("tag", tag_wire.as_str()), "WRITE", denied()))
         } else if on_object != Outcome::Allowed {
-            Some(((target.kind.word(), target.id), "SELECT", denied()))
+            Some(((target.kind.word(), object_wire), "SELECT", denied()))
         } else {
             None
         };
@@ -423,7 +432,7 @@ impl CertificationRoutes {
         {
             Securable::Live | Securable::NoTrash => {}
             Securable::Gone | Securable::InTrash | Securable::ValueGone => {
-                return Err(hidden_target(target));
+                return Err(ApiError::not_found());
             }
         }
         // A change of the view's definition waits for this write, so its trigger finds the mark.

@@ -383,22 +383,24 @@ impl GrantRoutes {
         let found = self.resolve(caller.org_id, workspace, &body.object).await?;
         let nodes = Self::nodes(workspace, &body.object, found.as_deref());
 
-        // Read before the locks, so no second connection is taken while they are held.
+        // Read before the locks, so no second connection is taken while they are held; also for an object that is not
+        // there, so that the time of the answer does not tell it from a hidden one.
         let object = found.as_deref().and_then(<[Named]>::last);
-        let listed = match (object, self.resolver(kind)) {
-            (Some(object), Some(resolver)) => resolver
+        let node_id = object.map_or_else(|| Uuid::nil().to_string(), |o| o.node.id.clone());
+        let listed = match self.resolver(kind) {
+            Some(resolver) => resolver
                 .listed(
                     self.store(),
                     caller.org_id,
                     workspace,
-                    std::slice::from_ref(&object.node.id),
+                    std::slice::from_ref(&node_id),
                 )
                 .await
                 .map_err(|e| failure(&e))?
                 .into_iter()
                 .next()
                 .flatten(),
-            _ => None,
+            None => None,
         };
 
         // One transaction decides and writes: a right lost or an object dropped meanwhile is seen, or waits.
@@ -431,7 +433,8 @@ impl GrantRoutes {
             .zip(&outcomes)
             .find(|(_, o)| **o == Outcome::Hidden)
         {
-            return Err(hidden_from(kind, wire_id, verb.columns().0));
+            // The record names the object by its id, also when the call named it by its name.
+            return Err(hidden_from(kind, &object.wire, verb.columns().0));
         }
         let live = matches!(
             write::lock_securable(&mut tx, (caller.org_id, workspace), kind, &object.node.id)

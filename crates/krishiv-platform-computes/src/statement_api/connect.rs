@@ -89,7 +89,7 @@ use super::rows::{self, ResultTypes, RowError};
 use super::session_mode::{
     ENGINE_NOT_READ_ONLY, ENGINE_NOT_READ_ONLY_MESSAGE, ERROR_LOST, NO_PATH_GRANT_MESSAGE,
     NOT_BY_NAME, NOT_BY_NAME_MESSAGE, OPERATION_CANCELED, POSITION_MESSAGE, READ_ONLY,
-    READ_ONLY_MESSAGE, READ_ONLY_POSITION_MESSAGE, groups,
+    READ_ONLY_MESSAGE, READ_ONLY_POSITION_MESSAGE, groups, rights_group, session_groups,
 };
 use crate::statements::Sqlstate;
 

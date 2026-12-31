@@ -31,6 +31,7 @@ use uuid::Uuid;
 use krishiv_platform_api::{TraceContext, trace};
 use krishiv_platform_engine_client::flight::Named;
 use krishiv_platform_engine_client::{Parameters, SessionMode};
+use krishiv_platform_store::rights_session;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ErrorCode};
 
@@ -220,6 +221,15 @@ pub async fn run_read_only(
     api: &StatementApi,
     statement: McpStatement,
 ) -> Result<McpRows, McpRefused> {
+    let until = Instant::now() + statement.time;
+    let session_id = rights_session::new(
+        &api.store,
+        statement.org_id,
+        statement.workspace_id,
+        statement.principal,
+    )
+    .await
+    .map_err(McpRefused::store)?;
     let (answer, answered) = oneshot::channel();
     let work = Work {
         api: api.clone(),
@@ -233,9 +243,9 @@ pub async fn run_read_only(
             workspace_id: statement.workspace_id,
             compute_id: statement.compute_id,
         },
-        until: Instant::now() + statement.time,
+        until,
         id: Uuid::now_v7(),
-        session_id: Uuid::now_v7(),
+        session_id,
         operation_id: Uuid::now_v7(),
         trace: trace::current(),
         statement,

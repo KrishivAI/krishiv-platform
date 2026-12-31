@@ -16,7 +16,7 @@ use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::{Caller, HttpError};
 use krishiv_platform_engine_client::SessionMode;
 use krishiv_platform_engine_client::load::{LoadPlan, LoadStep};
-use krishiv_platform_store::{Store, StoreError};
+use krishiv_platform_store::{Store, StoreError, rights_session};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ErrorCode};
 use tokio::time::{Instant, sleep, timeout};
@@ -212,11 +212,19 @@ impl Work<'_> {
     ) -> Result<Target, LoadEnd> {
         let api = self.api;
         let until = Instant::now() + start_time.min(LOAD_START_MAX);
+        let session_id = rights_session::new(
+            &api.store,
+            self.owner.org_id,
+            self.owner.workspace_id,
+            self.owner.principal,
+        )
+        .await
+        .map_err(|e| LoadEnd::NotRun(store_internal(e).0))?;
         let new = NewStatement {
             id: self.id,
             origin: Origin::Load,
             compute_id: self.compute.compute_id,
-            session_id: Uuid::now_v7(),
+            session_id,
             operation_id: Uuid::now_v7(),
             idempotency_key: self.id.to_string(),
             request_hash,

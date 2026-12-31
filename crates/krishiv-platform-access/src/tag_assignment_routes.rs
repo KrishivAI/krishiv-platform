@@ -289,13 +289,18 @@ impl TagAssignmentRoutes {
         if on_tag == Outcome::Hidden {
             return Err(hidden_tag(&tag_wire));
         }
-        let Some(path) = found.filter(|_| on_object != Outcome::Hidden) else {
-            return Err(hidden(target.kind, target.id));
+        let Some(path) = found else {
+            return Err(ApiError::not_found());
         };
+        // The record names the object by its id, also when the call named it by its name.
+        let object_wire = path.last().map_or(target.id, |n| n.wire.as_str());
+        if on_object == Outcome::Hidden {
+            return Err(hidden(target.kind, object_wire));
+        }
         let refused = if on_tag != Outcome::Allowed {
             Some((("tag", tag_wire.as_str()), "WRITE"))
         } else if on_object != Outcome::Allowed {
-            Some(((target.kind.word(), target.id), "MANAGE"))
+            Some(((target.kind.word(), object_wire), "MANAGE"))
         } else {
             None
         };
@@ -321,7 +326,7 @@ impl TagAssignmentRoutes {
         {
             Securable::Live | Securable::NoTrash => {}
             Securable::Gone | Securable::InTrash | Securable::ValueGone => {
-                return Err(hidden(target.kind, target.id));
+                return Err(ApiError::not_found());
             }
         }
         // The row as it is under the share lock: a `PATCH` that ran while this one waited is seen.

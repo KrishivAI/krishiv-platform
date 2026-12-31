@@ -6318,7 +6318,7 @@ export interface components {
     };
     /** @description `POST /api/v1/w/{ws}/access:explain`. */
     ExplainRequest: {
-      /** @description The object, `<kind>/<id>`. */
+      /** @description The object, `<kind>/<id>` or `<kind>/<name>` (`table/main.ops.readings`). */
       object: string;
       /**
        * @description The principal asked about; the caller when absent (read, not recorded). Another principal needs
@@ -6368,7 +6368,7 @@ export interface components {
       grantee: string;
       /** @description For `CREATE`, the object kind it creates. */
       kind?: string;
-      /** @description The object, `<kind>/<id>`. */
+      /** @description The object, `<kind>/<id>` or `<kind>/<name>` (`table/main.ops.readings`). */
       object: string;
       /** @description The verbs to add or remove. */
       verbs: string[];
@@ -10653,7 +10653,7 @@ export interface components {
     AccessRequestCreate: {
       /** @description A message to whoever decides, at most 500 characters. */
       message?: string;
-      /** @description The object, `<kind>/<id>`. */
+      /** @description The object, `<kind>/<id>` or `<kind>/<name>` (`table/main.ops.readings`). */
       object: string;
       /** @description The verbs asked for, at least one: those the kind takes of `USE`, `READ`, `WRITE` and `RUN`. */
       verbs: string[];
@@ -16481,7 +16481,7 @@ export interface operations {
   list_grants: {
     parameters: {
       query: {
-        /** @description The object, `<kind>/<id>`. */
+        /** @description The object, `<kind>/<id>` or `<kind>/<name>` (`table/main.ops.readings`). */
         object: string;
         /** @description Only the rows of this principal's id (and of the teams it is in); the owner and warnings likewise. */
         grantee?: string;

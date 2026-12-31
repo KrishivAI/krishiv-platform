@@ -287,6 +287,31 @@ async fn an_open_session_is_found_again_and_a_statement_is_sent_with_its_paramet
     Ok(())
 }
 
+/// Every call of an attempt's session names the rights group of the session's id, so the engine never finds a session
+/// opened under other groups.
+#[tokio::test]
+async fn every_call_of_a_marked_session_names_its_rights_group() -> TestResult {
+    let mut lab = Lab::new().await?;
+    lab.session.session_id = Uuid::from_u128(0x0190_0000_0000_8000_8000_0000_00ab_01ff);
+    let OpenAnswer::Open(engine) = lab.sessions.open(&lab.session).await else {
+        return Err("the session did not open".into());
+    };
+    lab.session.engine = Some(engine);
+    assert_eq!(lab.run("q1", INSERT, false).await, EngineAnswer::Done);
+    lab.sessions.cancel(&lab.session, "q1").await;
+    assert!(lab.sessions.close(&lab.session).await);
+    let st = lab.fake.lock();
+    assert!(st.identities.len() >= 4, "{:?}", st.identities);
+    assert!(
+        st.identities
+            .iter()
+            .all(|i| i.ends_with(",krishiv-platform-rights-00ab01ff")),
+        "{:?}",
+        st.identities
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_query_runs_in_a_second_call_and_a_follower_finds_that_one() -> TestResult {
     let lab = Lab::open().await?;

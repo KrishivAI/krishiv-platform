@@ -1001,6 +1001,8 @@ pub const fn created_in(created: Kind, kind: Kind) -> bool {
         | Kind::App
         | Kind::Project
         | Kind::Branch
+        | Kind::SavedQuery
+        | Kind::Dashboard
         | Kind::Tag => matches!(kind, Kind::Workspace),
         // A foreign catalog is registered on the connection it reads.
         Kind::ForeignCatalog => matches!(kind, Kind::Connection),

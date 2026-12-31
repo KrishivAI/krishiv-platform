@@ -1169,6 +1169,12 @@ async fn a_repeat_answers_the_row_and_another_request_is_a_mismatch() -> TestRes
 
     let (_, fresh) = w.run(select("SELECT 1"), None).await?;
     assert_ne!(id_of(&fresh)?, id, "no key: a new statement");
+    assert!(
+        w.engine.script().submitted.iter().all(|s| {
+            krishiv_platform_store::rights_session::mark(s.target.session_id).is_some()
+        }),
+        "each session carries its owner's rights"
+    );
     Ok(())
 }
 
@@ -3298,6 +3304,11 @@ async fn an_alerts_statement_runs_to_its_rows_and_no_person_reads_it() -> TestRe
         .collect();
     let session = w.engine.script().submitted[0].target.session_id;
     assert_eq!(released, [session], "the alert's, and not the person's");
+    let marked = |s| krishiv_platform_store::rights_session::mark(s).is_some();
+    assert!(
+        marked(session),
+        "the alert's session carries its owner's rights"
+    );
     assert_eq!(w.look(&api, id).await?, expired);
     Ok(())
 }

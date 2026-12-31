@@ -75,6 +75,7 @@ mod job_loops;
 mod load_route;
 mod loads;
 mod pipeline_checks;
+mod rights;
 mod task_sessions;
 mod writes;
 

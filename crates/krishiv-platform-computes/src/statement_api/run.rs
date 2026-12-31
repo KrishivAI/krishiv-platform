@@ -14,7 +14,7 @@ use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::idempotency::{IDEMPOTENCY_KEY, MAX_KEY_LEN};
 use krishiv_platform_api::{ApiJson, Caller, CapScope, HttpError, TokenCap, TraceContext, trace};
 use krishiv_platform_engine_client::{Parameters, SessionMode};
-use krishiv_platform_store::cost_tags;
+use krishiv_platform_store::{cost_tags, rights_session};
 use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, HiddenObject, PlatformId};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -199,6 +199,14 @@ pub(super) async fn begin(
     run: NewRun,
 ) -> Result<Statement, HttpError> {
     let owner = &allowed.owner;
+    let session_id = rights_session::new(
+        &api.store,
+        owner.org_id,
+        owner.workspace_id,
+        owner.principal,
+    )
+    .await
+    .map_err(store_internal)?;
     // The row first, so a repeat finds it; the gate's refusal then ends it with the refusal's class, which a
     // repeat answers.
     let now = api.clock.now();
@@ -206,7 +214,7 @@ pub(super) async fn begin(
         id: Uuid::now_v7(),
         origin: Origin::Console,
         compute_id: allowed.id,
-        session_id: Uuid::now_v7(),
+        session_id,
         operation_id: Uuid::now_v7(),
         idempotency_key: run.key,
         request_hash: run.request_hash,

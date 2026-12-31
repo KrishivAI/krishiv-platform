@@ -6,6 +6,7 @@
 //! every member.
 
 use krishiv_platform_access::capabilities::{AlsoNeeds, Create, Page};
+use krishiv_platform_api::{Audit, Credential, Method, RouteEntry};
 
 /// The console's workspace pages in menu order, the only list of them on the server.
 ///
@@ -75,6 +76,18 @@ pub(crate) const ADMIN: &[AlsoNeeds] = &[
     ("usage", &krishiv_platform_access::roles::BINDINGS),
 ];
 
+/// What a branch of the whole workspace needs. `POST .../branches` admits every member, because a branch of one table
+/// needs only `READ` on it; its handler asks this right for the others. Never mounted: only the report asks it.
+static WORKSPACE_BRANCH: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/branches",
+    Credential::Needs {
+        verb: "create",
+        resource_kind: "branch",
+    },
+    Audit::Action("branch.create"),
+);
+
 /// The kinds created directly in a workspace.
 pub(crate) const CREATES: &[Create] = &[
     ("compute", &krishiv_platform_computes::compute_api::CREATE),
@@ -83,14 +96,13 @@ pub(crate) const CREATES: &[Create] = &[
         &krishiv_platform_dashboards::routes::dashboards::CREATE,
     ),
     (
+        "saved_query",
+        &krishiv_platform_dashboards::routes::saved_queries::CREATE,
+    ),
+    ("branch", &WORKSPACE_BRANCH),
+    (
         "alert",
         &krishiv_platform_dashboards::alert_api::CREATE_ALERT,
-    ),
-    // The sample install's route and not `POST .../catalogs`: both need `CREATE CATALOG` on the workspace, but the
-    // latter asks for it in its handler, so its gate admits a caller who may not.
-    (
-        "catalog",
-        &krishiv_platform_catalog::samples::route::SAMPLES_INSTALL,
     ),
     // Edit and delete of a budget stand on the same right, so the console's Budgets page reads all three from this.
     ("budget", &krishiv_platform_cost::budgets::CREATE),

@@ -121,7 +121,7 @@
             "type": "string"
           },
           "object": {
-            "description": "The object, `<kind>/<id>`.",
+            "description": "The object, `<kind>/<id>` or `<kind>/<name>` (`table/main.ops.readings`).",
             "type": "string"
           },
           "verbs": {
@@ -8058,7 +8058,7 @@
         "description": "`POST /api/v1/w/{ws}/access:explain`.",
         "properties": {
           "object": {
-            "description": "The object, `<kind>/<id>`.",
+            "description": "The object, `<kind>/<id>` or `<kind>/<name>` (`table/main.ops.readings`).",
             "type": "string"
           },
           "principal": {
@@ -9101,7 +9101,7 @@
             "type": "string"
           },
           "object": {
-            "description": "The object, `<kind>/<id>`.",
+            "description": "The object, `<kind>/<id>` or `<kind>/<name>` (`table/main.ops.readings`).",
             "type": "string"
           },
           "verbs": {
@@ -27488,7 +27488,7 @@
         "operationId": "list_org_grants",
         "parameters": [
           {
-            "description": "The object, `<kind>/<id>`.",
+            "description": "The object, `<kind>/<id>` or `<kind>/<name>` (`table/main.ops.readings`).",
             "in": "query",
             "name": "object",
             "required": true,
@@ -44657,7 +44657,7 @@
             }
           },
           {
-            "description": "The object, `<kind>/<id>`.",
+            "description": "The object, `<kind>/<id>` or `<kind>/<name>` (`table/main.ops.readings`).",
             "in": "query",
             "name": "object",
             "required": true,
@@ -44715,7 +44715,7 @@
             }
           }
         },
-        "summary": "The grants of `object` (`<kind>/<id>`) the caller may see, with inherited and role rows.",
+        "summary": "The grants of `object` (`<kind>/<id or name>`) the caller may see, with inherited and role rows.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -55744,8 +55744,8 @@
         },
         "summary": "Installs the bundled sample data (TPC-H at scale 0.1) as catalog `samples`, schema `tpch`.",
         "x-krishiv-needs": {
-          "resource_kind": "workspace",
-          "verb": "create-catalog"
+          "resource_kind": "catalog",
+          "verb": "create"
         }
       }
     },

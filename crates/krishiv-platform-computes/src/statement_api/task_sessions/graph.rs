@@ -23,7 +23,7 @@ use krishiv_platform_store::StoreError;
 use tokio::time::{Duration, Instant, timeout_at};
 use uuid::Uuid;
 
-use super::{ConnectSessions, NOT_BY_NAME, Place, ids, not_confirmed, session_unknown};
+use super::{ConnectSessions, NOT_BY_NAME, Place, Who, not_confirmed, session_unknown};
 
 /// The engine's last message of a run that went well.
 const COMPLETED: &str = "Run is COMPLETED.";
@@ -169,8 +169,7 @@ impl ConnectSessions {
         };
         let call = Commands {
             client: &client,
-            session_id: session.session_id.to_string(),
-            run_as: session.run_as.to_string(),
+            who: Who::of(session),
             server_id: &engine.server_id,
             until: Instant::now() + CHECK,
         };
@@ -182,8 +181,7 @@ impl ConnectSessions {
                 GraphAnswer::NoAnswer
             }
             Err(Stop::Call(CallError::Engine(e), file)) => {
-                let id = &call.session_id;
-                let ids = ids(id, id, &call.run_as, Some(call.server_id));
+                let ids = call.who.session_ids(Some(call.server_id));
                 let (class, message) = Self::failure(&client, ids, e).await;
                 let message = if class == NOT_BY_NAME {
                     GRAPH_NOT_BY_NAME.to_owned()
@@ -221,8 +219,7 @@ struct Said {
 /// The pipeline commands of one session.
 struct Commands<'a> {
     client: &'a EngineClient,
-    session_id: String,
-    run_as: String,
+    who: Who,
     server_id: &'a str,
     until: Instant,
 }
@@ -281,12 +278,7 @@ impl Commands<'_> {
 
     async fn said(&self, command: PipelineCommand) -> Result<Said, Unsaid> {
         let operation = Uuid::now_v7().to_string();
-        let ids = ids(
-            &self.session_id,
-            &operation,
-            &self.run_as,
-            Some(self.server_id),
-        );
+        let ids = self.who.ids(&operation, Some(self.server_id));
         let mut stream = self
             .client
             .execute_pipeline(ids, command)

@@ -8812,7 +8812,7 @@
             }
           },
           {
-            "description": "The object, `<kind>/<id>`.",
+            "description": "The object, `<kind>/<id>` or `<kind>/<name>` (`table/main.ops.readings`).",
             "in": "query",
             "name": "object",
             "required": true,
@@ -31593,7 +31593,7 @@
         "description": "`POST /api/v1/w/{ws}/access:explain`.",
         "properties": {
           "object": {
-            "description": "The object, `<kind>/<id>`.",
+            "description": "The object, `<kind>/<id>` or `<kind>/<name>` (`table/main.ops.readings`).",
             "type": "string"
           },
           "principal": {
@@ -31676,7 +31676,7 @@
             "type": "string"
           },
           "object": {
-            "description": "The object, `<kind>/<id>`.",
+            "description": "The object, `<kind>/<id>` or `<kind>/<name>` (`table/main.ops.readings`).",
             "type": "string"
           },
           "verbs": {
@@ -40400,7 +40400,7 @@
             "type": "string"
           },
           "object": {
-            "description": "The object, `<kind>/<id>`.",
+            "description": "The object, `<kind>/<id>` or `<kind>/<name>` (`table/main.ops.readings`).",
             "type": "string"
           },
           "verbs": {

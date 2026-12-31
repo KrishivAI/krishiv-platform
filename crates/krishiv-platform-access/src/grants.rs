@@ -284,7 +284,7 @@ pub static GRANTS: RouteEntry = RouteEntry::new(
 .query(GRANTS_QUERY)
 .doc(Doc {
     operation_id: "list_grants",
-    summary: "The grants of `object` (`<kind>/<id>`) the caller may see, with inherited and role rows.",
+    summary: "The grants of `object` (`<kind>/<id or name>`) the caller may see, with inherited and role rows.",
     request: None,
     answers: &[Answer::json(200, "The grants.", schema::<ObjectGrants>)],
 });
