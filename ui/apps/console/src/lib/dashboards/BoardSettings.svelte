@@ -4,7 +4,7 @@
 <script lang="ts">
   import * as e from "#lib/i18n/gen/dashboards-edit.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
-  import { boardCompute } from "#lib/computes/only.ts";
+  import { boardCompute, boardRunsOn } from "#lib/computes/only.ts";
   import OnlyCompute from "#lib/computes/OnlyCompute.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import { PRESETS } from "./choices.ts";
@@ -96,12 +96,12 @@
   </div>
   {#if computes.length === 1 && computes[0] !== undefined}
     {@const only = computes[0]}
-    {@const own = boardCompute(only)}
+    {@const here = boardRunsOn(d.compute, only)}
     <OnlyCompute
       id="{uid}-compute"
       label={e.computeLabel()}
-      text={d.compute === own ? only : (d.compute ?? e.computeDefault())}
-      move={d.compute === own ? undefined : { name: only, onmove: () => change({ ...doc, compute: own }) }}
+      text={here ? only : (d.compute ?? e.computeDefault())}
+      move={here ? undefined : { name: only, onmove: () => change({ ...doc, compute: boardCompute(only) }) }}
     />
   {:else}
     {@render choice(

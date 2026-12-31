@@ -45,6 +45,7 @@
     back,
     cancel,
     start,
+    unchosen,
     changed,
     busy,
     readonly = false,
@@ -62,6 +63,8 @@
     cancel: string;
     /** The step to open at, by its key, and its statement from 1: the one that broke a run. */
     start?: { step: string | null; statement: number };
+    /** Where a new job runs while nobody chose a compute, once that is known. */
+    unchosen?: string | undefined;
     /** Something is typed that is not saved: leaving asks first. */
     changed: boolean;
     busy: boolean;
@@ -226,6 +229,7 @@
       }),
     );
   });
+  const runsOn = $derived(values.compute || unchosen);
   const settingsLine = $derived.by(() => {
     if (wrong.has("settings")) return em.formNeedsChange();
     const [first, second] = values.triggers;
@@ -234,7 +238,7 @@
       : second
         ? em.formSchedules({ count: values.triggers.length })
         : repeatText(first.expression, locale());
-    return `${when} · ${computeText(values.compute)}`;
+    return runsOn === undefined ? when : `${when} · ${computeText(runsOn)}`;
   });
 
   showSection("right", () =>

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
-import { boardCompute, newJobCompute, onlyCompute } from "./only";
+import { boardCompute, boardRunsOn, newJobCompute, onlyCompute } from "./only";
 
 const compute = (name: string, kind = "shared", privileges = ["USE", "RUN"]) => ({ name, kind, privileges });
 
@@ -34,4 +34,12 @@ describe("a new job", () => {
 it("stores a dashboard's compute by name, and the one named default as null", () => {
   expect(boardCompute("etl")).toBe("etl");
   expect(boardCompute("default")).toBeNull();
+});
+
+it("reads a dashboard that stores nothing, or the name default, as running on default", () => {
+  expect(boardRunsOn(null, "default")).toBe(true);
+  expect(boardRunsOn("default", "default")).toBe(true);
+  expect(boardRunsOn("etl", "etl")).toBe(true);
+  expect(boardRunsOn(null, "etl")).toBe(false);
+  expect(boardRunsOn("etl", "default")).toBe(false);
 });

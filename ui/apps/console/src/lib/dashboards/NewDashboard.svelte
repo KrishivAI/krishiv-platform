@@ -7,7 +7,7 @@
   import { createMutation, useQueryClient } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
   import { boardCompute, onlyCompute } from "#lib/computes/only.ts";
-  import { usableComputesQuery } from "#lib/computes/queries.ts";
+  import { usableComputesNow } from "#lib/computes/queries.ts";
   import * as e from "#lib/i18n/gen/dashboards-edit.ts";
   import * as m from "#lib/i18n/gen/dashboards.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -32,8 +32,7 @@
   const create = createMutation(() => ({
     mutationFn: async (o: { name: string; title: string; opened: number }) => {
       // Without a compute the server runs a dashboard on the one named `default`, which may not be the one there is.
-      const usable = await client.ensureQueryData(usableComputesQuery(ws)).catch(() => undefined);
-      const only = onlyCompute(usable?.items);
+      const only = onlyCompute(await usableComputesNow(client, ws));
       const compute = only ? boardCompute(only.name) : null;
       return createDashboard(ws, o.name, { ...blankDocument(o.title), ...(compute ? { compute } : {}) });
     },

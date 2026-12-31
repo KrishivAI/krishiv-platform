@@ -614,3 +614,58 @@ test("with one compute a saved job keeps where it runs until the person moves it
   const patch = stubs.sent.find((s) => s.method === "PATCH");
   expect(patch?.request.postDataJSON()).toMatchObject({ definition: { compute: "shared:etl-m" } });
 });
+
+const COMPUTES_PATH = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes";
+const only = (name: string) => ({ json: { items: COMPUTES.items.filter((c) => c.name === name) } });
+
+test("a new job follows the computes there are until the person chooses", async ({ page }) => {
+  const list = only("etl-m");
+  const stubs = await open(page, "/w/acme/jobs?new=query", { ...POST_JOB, [`GET ${COMPUTES_PATH}`]: list });
+  const dialog = page.getByRole("dialog", { name: "New job" });
+  const runsOn = dialog.getByRole("group", { name: "Runs on" });
+  await expect(runsOn).toHaveText("Runs on etl-m");
+  // It is deleted and another one is there; the window reads the list again when the person comes back to it.
+  list.json = only("bi").json;
+  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect(runsOn).toHaveText("Runs on bi");
+  await dialog.getByLabel("Query", { exact: true }).fill("SELECT 1");
+  await dialog.getByLabel("Name", { exact: true }).fill("nightly_stats");
+  await dialog.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(page).toHaveURL(/\/jobs\/job_nightly_stats$/);
+  const post = stubs.sent.find((s) => s.method === "POST" && s.path.endsWith("/jobs"));
+  expect(post?.request.postDataJSON()).toMatchObject({ definition: { compute: "shared:bi" } });
+});
+
+test("the job editor says where the job will run also when a step is open before the computes are read", async ({
+  page,
+}) => {
+  let read = () => {};
+  const held = new Promise<void>((done) => (read = done));
+  await page.clock.setFixedTime(new Date(NOW));
+  const stubs = await stubApi(page, {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_JOB },
+    ...ONE_COMPUTE,
+    ...POST_JOB,
+  });
+  await page.route(
+    (url) => url.pathname === COMPUTES_PATH,
+    async (route) => {
+      await held;
+      await route.fallback();
+    },
+  );
+  await page.goto("/w/acme/jobs/new");
+  await fields(page, "Settings").getByLabel("Name", { exact: true }).fill("nightly_stats");
+  await page.getByRole("button", { name: "Add a step" }).click();
+  await page.getByLabel("Statement 1").fill("SELECT 1");
+  const row = page.getByRole("main").getByRole("listitem").filter({ hasText: "Settings" });
+  await expect(row).toContainText("Every day");
+  await expect(row).not.toContainText("Automatic");
+  read();
+  await expect(row).toContainText("etl-m");
+  await save(page).click();
+  await expect(page).toHaveURL(/\/jobs\/job_nightly_stats$/);
+  const post = stubs.sent.find((s) => s.method === "POST" && s.path.endsWith("/jobs"));
+  expect(post?.request.postDataJSON()).toMatchObject({ definition: { compute: "shared:etl-m" } });
+});

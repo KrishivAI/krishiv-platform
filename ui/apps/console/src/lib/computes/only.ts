@@ -25,3 +25,6 @@ export function newJobCompute(usable: readonly Usable[] | undefined): string {
 
 /** What a dashboard on this compute stores: null is the compute named `default`, any other is stored by its name. */
 export const boardCompute = (name: string): string | null => (name === "default" ? null : name);
+
+/** Whether a dashboard that stores this runs on the compute of that name: `default` may also be stored by its name. */
+export const boardRunsOn = (stored: string | null, name: string): boolean => (stored ?? "default") === name;

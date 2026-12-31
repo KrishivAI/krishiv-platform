@@ -56,7 +56,7 @@ export type JobFormValues = {
   triggers: TriggerValues[];
   parameters: ParameterValues[];
   timeoutMin: string;
-  /** Empty in a new job until the computes are read (`newJobCompute`). */
+  /** Empty in a new job until the person chooses: it then runs on `newJobCompute`, as the form says. */
   compute: string;
 };
 /** Problems by JSON pointer. */

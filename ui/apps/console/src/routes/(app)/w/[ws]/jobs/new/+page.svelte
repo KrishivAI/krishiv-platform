@@ -15,7 +15,7 @@
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, body } from "#lib/api/client.ts";
   import { newJobCompute } from "#lib/computes/only.ts";
-  import { usableComputesQuery } from "#lib/computes/queries.ts";
+  import { usableComputesNow, usableComputesQuery } from "#lib/computes/queries.ts";
   import { showSection } from "#lib/frame/sections.svelte.ts";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
@@ -42,7 +42,7 @@
   let values = $state(structuredClone(first));
   /** The form before the person typed in it: with what the file filled in. */
   let start = $state(first);
-  // The only compute is filled in by the form, not by the person.
+  // Choosing what the job would run on anyway is no change.
   const computes = createQuery(() => usableComputesQuery(ws));
   const own = $derived(newJobCompute(computes.data?.items));
   const withCompute = (v: JobFormValues) => JSON.stringify({ ...v, compute: v.compute || own });
@@ -57,11 +57,7 @@
 
   const create = createMutation(() => ({
     mutationFn: async (v: JobFormValues) => {
-      // Sent before the computes were read: they are waited for, so that the job does not run elsewhere unseen.
-      const usable = v.compute
-        ? undefined
-        : await client.ensureQueryData(usableComputesQuery(ws)).catch(() => undefined);
-      const compute = v.compute || newJobCompute(usable?.items);
+      const compute = v.compute || newJobCompute(await usableComputesNow(client, ws));
       return body(
         await api.POST("/api/v1/w/{ws}/jobs", {
           params: { path: { ws } },
@@ -103,6 +99,7 @@
   back={beside.current ? undefined : { href: list, label: em.crumb() }}
   cancel={list}
   {...from ? { notes: file, start: { step: "main", statement: 1 } } : {}}
+  unchosen={computes.isPending ? undefined : own}
   {changed}
   busy={create.isPending}
   error={create.error}

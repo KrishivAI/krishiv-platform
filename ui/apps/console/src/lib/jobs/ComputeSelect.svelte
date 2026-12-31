@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- Where a job runs: automatic, a compute this person can use, or one of a size made for each run. The saved value
-     stays chosen when the lists do not have it or cannot be read. With one compute there is no list: a new job (its
-     value still empty) gets that compute, and a saved job shows what it has. -->
+     stays chosen when the lists do not have it or cannot be read. With one compute there is no list: a saved
+     job shows what it has. An empty value is a new job where nobody chose: it shows where that job will run. -->
 <script lang="ts">
   import { createQuery } from "@tanstack/svelte-query";
   import { newJobCompute, onlyCompute } from "#lib/computes/only.ts";
@@ -23,12 +23,10 @@
 
   const computes = createQuery(() => usableComputesQuery(ws));
   const sizes = createQuery(() => computeSizesQuery(ws));
-  const choices = $derived(computeChoices(computes.data?.items ?? [], sizes.data?.items ?? [], value || "auto"));
-  const only = $derived(onlyCompute(computes.data?.items));
   const own = $derived(newJobCompute(computes.data?.items));
-  $effect(() => {
-    if (value === "" && computes.data) onchange(own);
-  });
+  const now = $derived(value || own);
+  const choices = $derived(computeChoices(computes.data?.items ?? [], sizes.data?.items ?? [], now));
+  const only = $derived(onlyCompute(computes.data?.items));
   const unread = $derived(computes.isError || sizes.isError);
 </script>
 
@@ -36,11 +34,9 @@
   <OnlyCompute
     {id}
     label={em.formCompute()}
-    text={value === "" ? "\u00a0" : computeText(value)}
+    text={value === "" && computes.isPending ? "\u00a0" : computeText(now)}
     {problem}
-    move={only && own !== "auto" && value !== "" && value !== own
-      ? { name: only.name, onmove: () => onchange(own) }
-      : undefined}
+    move={only && own !== "auto" && now !== own ? { name: only.name, onmove: () => onchange(own) } : undefined}
   />
 {:else}
   <div class="k-field" class:k-field--error={problem}>
@@ -48,7 +44,7 @@
     <select
       {id}
       class="k-select"
-      bind:value={() => value || "auto", onchange}
+      bind:value={() => now, onchange}
       aria-invalid={problem ? "true" : undefined}
       aria-describedby={[problem ? `${id}-e` : "", unread ? `${id}-h` : ""].filter(Boolean).join(" ") || undefined}
     >

@@ -2,8 +2,10 @@
 // Copyright 2026 Krishiv AI
 // The computes pages' reads as query options, keyed under the workspace, so `compute.state` on the workspace
 // stream refreshes them all.
+import type { QueryClient } from "@tanstack/svelte-query";
 import { ApiError, api, body } from "#lib/api/client.ts";
 import { frameKeys as keys } from "#lib/frame-query.ts";
+import type { Compute } from "./model.ts";
 import { toChoose } from "./only.ts";
 
 /** The sessions tab polls every 10 s while the page is visible. */
@@ -59,6 +61,16 @@ export const usableComputesQuery = (ws: string) => ({
   queryKey: keys.usableComputes(ws),
   queryFn: async () => ({ items: (await allComputes(ws, true)).items.filter(toChoose) }),
 });
+
+/**
+ * The same list for a save: read again when it is out of date, so that a compute deleted meanwhile is not saved. A
+ * failed read gives the list the page had, if any.
+ */
+export async function usableComputesNow(client: QueryClient, ws: string) {
+  const query = usableComputesQuery(ws);
+  const read = await client.fetchQuery(query).catch(() => client.getQueryData<{ items: Compute[] }>(query.queryKey));
+  return read?.items;
+}
 
 /**
  * The id `compute.default` names, or null when the workspace sets none or the read fails: the pickers then go on

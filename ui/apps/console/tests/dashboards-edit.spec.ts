@@ -5,7 +5,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { NOT_LOADED, refuseNewChunks } from "./chunks";
 import { ALL_RIGHTS, DOCUMENT, editPage, MEERA, SALES, SALES_PAGE, WS } from "./dashboards-stubs";
-import { COMPUTES, NOW, stubApi, type Overrides } from "./stubs";
+import { COMPUTES, followLink, NOW, stubApi, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 const ONE = `${WS}/dashboards/${SALES}`;
@@ -355,4 +355,26 @@ test("a new dashboard names the only compute, unless the server takes it by itse
     const { document } = sent()?.request.postDataJSON() as { document: { compute?: string } };
     expect(document.compute).toBe(stored);
   }
+});
+
+test("a dashboard saved with the name default runs on it already: nothing to move", async ({ page }) => {
+  await open(page, { ...editPage({ compute: "default" }), ...only("default") });
+  const compute = settings(page).getByRole("group", { name: "Compute" });
+  await expect(compute).toHaveText("Compute default");
+  await expect(compute.getByRole("button")).toHaveCount(0);
+});
+
+test("a new dashboard names the compute there is now, not one that was read before and is gone", async ({ page }) => {
+  const overrides: Overrides = { ...editPage(), ...only("bi") };
+  const { stubs } = await open(page, overrides);
+  await expect(settings(page).getByRole("group", { name: "Compute" })).toBeVisible();
+  Object.assign(overrides, only("etl-m"));
+  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
+  await followLink(page, "/w/acme/dashboards");
+  await page.getByRole("button", { name: "New dashboard" }).click();
+  await page.getByRole("dialog").getByLabel("Title").fill("Weekly sales");
+  await page.getByRole("dialog").getByRole("button", { name: "Create dashboard" }).click();
+  const sent = () => stubs.sent.find((s) => s.path === `${WS}/dashboards` && s.request.method() === "POST");
+  await expect.poll(sent).toBeDefined();
+  expect(sent()?.request.postDataJSON()).toMatchObject({ document: { compute: "etl-m" } });
 });
