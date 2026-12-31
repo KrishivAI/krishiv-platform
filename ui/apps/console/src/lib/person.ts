@@ -6,6 +6,8 @@
 /** `undefined` until the first person is known; `null` when the console could not learn who it is. */
 let current: string | null | undefined;
 const drops: (() => void)[] = [];
+/** Reads again who is signed in, and notes it. */
+let read: () => Promise<unknown> = () => Promise.resolve();
 /** Counts the sessions: one more with each that ends and with each other person. */
 let session = 0;
 
@@ -28,13 +30,18 @@ export function personIs(me: { id: string } | null): void {
 /** Notes that what was read was dropped, as each sign-in and each ended session does: the next person is not known yet. */
 export const sessionEnded = (): void => void session++;
 
+/** Says how to read who is signed in. */
+export const readPersonBy = (how: () => Promise<unknown>): void => void (read = how);
+
 /**
  * For work of more than one request. The call it returns throws `because` once the session is another one: a request
- * sent then would do, in the next person's name, what the one before asked for.
+ * sent then would do, in the next person's name, what the one before asked for. Another tab of the browser may have
+ * changed the session unseen, so the server is asked each time; without its answer nothing more is sent either.
  */
-export function sameSession(): (because?: unknown) => void {
+export function sameSession(): (because?: unknown) => Promise<void> {
   const mine = session;
-  return (because) => {
+  return async (because) => {
+    if (session === mine) await read();
     if (session !== mine) throw because ?? new Error("The session ended.");
   };
 }

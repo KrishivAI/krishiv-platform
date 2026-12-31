@@ -88,7 +88,7 @@ export async function createSavedQuery(
       return made;
     } catch (e) {
       if (!(e instanceof ApiError) || e.errorClass !== "KRISHIV_OBJECT_NAME_TAKEN") throw e;
-      mine(e);
+      await mine(e);
       keys.delete(of);
       taken = e;
     }

@@ -5,6 +5,7 @@
 // KRISHIV_FILE_CHANGED`: the tab stops saving and says "Changed since you opened it"; nothing is written over
 // another's change without the person's word. No browser framework here, so the controller is tested with plain
 // timers.
+import { sameSession } from "#lib/person.ts";
 
 /** The volume of My files. */
 export const MY_FILES = "me.files";
@@ -104,12 +105,14 @@ const realTimers: Timers = {
  * name already taken answers "changed" and the next is tried.
  */
 export async function createFree(io: SaveIo, name: (n: number) => string, text: string): Promise<Written> {
+  const mine = sameSession();
   let last: unknown;
   for (let n = 1; n <= UNTITLED_TRIES; n++) {
     try {
       return await io.write(name(n), text, undefined);
     } catch (e) {
       if (!isChanged(e)) throw e;
+      await mine(e);
       last = e;
     }
   }

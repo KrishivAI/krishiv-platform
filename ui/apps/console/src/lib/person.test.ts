@@ -26,19 +26,32 @@ it("drops what was typed while nobody could be known", () => {
   expect(dropped).toBe(1);
 });
 
-it("stops work of more than one request when the session is another one", () => {
+it("stops work of more than one request when the session is another one", async () => {
   person.personIs({ id: "asha" });
   const same = person.sameSession();
   person.personIs({ id: "asha" });
-  same();
+  await same();
   person.personIs({ id: "ben" });
   const refused = new Error("taken");
-  expect(() => same(refused)).toThrow(refused);
+  await expect(same(refused)).rejects.toBe(refused);
   const second = person.sameSession();
-  second();
+  await second();
   // Signed out: nobody else is known yet.
   person.sessionEnded();
-  expect(() => second()).toThrow("The session ended.");
+  await expect(second()).rejects.toThrow("The session ended.");
+});
+
+it("asks who is signed in before more is sent: another tab may have changed that", async () => {
+  person.personIs({ id: "asha" });
+  const same = person.sameSession();
+  let now = "asha";
+  person.readPersonBy(() => Promise.resolve(person.personIs({ id: now })));
+  await same();
+  now = "ben";
+  await expect(same()).rejects.toThrow("The session ended.");
+  const unread = new Error("no answer");
+  person.readPersonBy(() => Promise.reject(unread));
+  await expect(person.sameSession()(new Error("taken"))).rejects.toBe(unread);
 });
 
 it("does not call one that stopped", () => {

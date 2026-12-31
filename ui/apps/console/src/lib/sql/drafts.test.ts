@@ -1,20 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { personIs } from "#lib/person.ts";
 import {
   addToDraft,
+  changeJobsMade,
   draftJobs,
   drafts,
   draftTurn,
   draftValues,
   endDraft,
   givenValues,
+  jobsMade,
   onDraftAdded,
+  onJobsMade,
   startDraft,
   starterOf,
   startText,
 } from "./drafts.ts";
+import { withJob } from "./scheduled.ts";
+import { DRAFT } from "./tabs.ts";
 import { QueryValues } from "./query-values.svelte.ts";
 
 it("a text given to the new query never replaces what the person typed", () => {
@@ -119,4 +124,34 @@ it("gives the new query of another person another number", () => {
   const turn = draftTurn("theta");
   personIs({ id: "ben" });
   expect(draftTurn("theta")).not.toBe(turn);
+});
+
+it("jobs the browser's storage does not take are known while the console is open, each person's their own", () => {
+  personIs({ id: "asha" });
+  vi.stubGlobal("localStorage", {
+    getItem: () => null,
+    setItem: () => {
+      throw new Error("full");
+    },
+    removeItem: () => {},
+  });
+  let heard = 0;
+  const stop = onJobsMade(() => heard++);
+  const [one, two] = [
+    { job: "job_1", expression: "0 1 * * *", query: "q1" },
+    { job: "job_2", expression: "0 2 * * *" },
+  ];
+  changeJobsMade("asha", "kappa", (held) => withJob(held, "query:one", one));
+  changeJobsMade("asha", "kappa", (held) => withJob(held, DRAFT, two));
+  stop();
+  expect(jobsMade("asha", "kappa")).toEqual({ "query:one": one, [DRAFT]: two });
+  expect(jobsMade("asha", "other")).toEqual({});
+  expect(heard).toBe(2);
+  // The new query ended: its job is not of the next one.
+  endDraft("kappa");
+  expect(jobsMade("asha", "kappa")).toEqual({ "query:one": one });
+  personIs({ id: "ben" });
+  expect(jobsMade("ben", "kappa")).toEqual({});
+  expect(jobsMade("asha", "kappa")).toEqual({});
+  vi.unstubAllGlobals();
 });
