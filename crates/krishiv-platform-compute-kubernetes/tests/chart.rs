@@ -10,7 +10,9 @@
 //!   account of the release namespace; its ClusterRole only reads namespaces;
 //! - `platformd` runs as its image's user with a read-only root, and its install authority is on a data volume that
 //!   `helm uninstall` keeps and whose modes the kubelet changes only at the first mount;
-//! - member Pods take connections from `platformd`'s Pod only, on the backend's Connect and admin ports;
+//! - member Pods take connections from `platformd`'s Pod only, on the backend's Connect and admin ports, and no other
+//!   Pod in an organization's namespace takes any;
+//! - what is in an organization's namespace stays when its name leaves the values;
 //! - the chart names its image in one place, `images`, and it is one the release workflow pushes.
 
 use std::path::PathBuf;
@@ -72,6 +74,11 @@ fn the_preflight_looks_for_computes_of_an_older_platformd() -> Result<(), String
     for part in [
         "lookup \"compute.krishiv.ai/v1alpha1\" \"KrishivCompute\" $namespace \"\"".to_owned(),
         format!("hasKey $labels \"{COMPUTE_LABEL}\""),
+        // With a namespace per organization, those left in the shared one, of either kind.
+        "append $namespaces .Values.computeNamespace | uniq".to_owned(),
+        "lookup \"cluster.krishiv.ai/v1alpha1\" \"KrishivCluster\" .Values.computeNamespace \"\""
+            .to_owned(),
+        format!("hasKey (.metadata.labels | default dict) \"{COMPUTE_LABEL}\""),
     ] {
         if !text.contains(&part) {
             return Err(format!("preflight.yaml does not have: {part}"));
@@ -87,6 +94,9 @@ fn the_preflight_looks_for_computes_of_an_older_platformd() -> Result<(), String
 /// What repeats a document for each namespace members run in: the one of `computeNamespace`, or each organization's own.
 const EACH_NAMESPACE: &str =
     r#"{{- range $namespace := include "krishiv.memberNamespaces" . | fromJsonArray }}"#;
+
+/// What keeps a document in an organization's namespace.
+const KEPT: &str = "\n  {{- include \"krishiv.memberNamespaceAnnotations\" $ }}\n";
 
 /// The only right outside those namespaces, and only with one of each organization's own: to read their names and labels.
 #[test]
@@ -131,6 +141,11 @@ fn platformds_role_is_in_the_compute_namespace() -> Result<(), String> {
             continue;
         }
         found += 1;
+        if !doc.contains(KEPT) {
+            return Err(format!(
+                "a {kind:?} goes when its namespace leaves the values"
+            ));
+        }
         let (meta, rest) = doc
             .split_once("metadata:")
             .and_then(|(_, m)| m.split_once("\n  labels:"))
@@ -253,13 +268,25 @@ fn the_install_authority_and_the_root_key_are_on_platformds_kept_data_volume() -
 #[test]
 fn members_take_connections_from_platformd_only() -> Result<(), String> {
     let text = read("charts/krishiv/templates/networkpolicy.yaml")?;
-    let (_, spec) = text
-        .split_once("\nspec:\n")
-        .ok_or("networkpolicy.yaml has no spec")?;
-    let spec: Vec<&str> = spec
-        .lines()
-        .filter(|l| !l.trim_start().starts_with('#'))
-        .collect();
+    let docs: Vec<&str> = text.split("\n---\n").skip(1).collect();
+    let [members, closed] = docs[..] else {
+        return Err(format!("{} network policies, not 2", docs.len()));
+    };
+    let mut specs = Vec::new();
+    for doc in [members, closed] {
+        let (meta, spec) = doc
+            .split_once("\nspec:\n")
+            .ok_or("a network policy has no spec")?;
+        if !format!("{meta}\n").contains(KEPT)
+            || !meta.contains("\n  namespace: {{ $namespace }}\n")
+        {
+            return Err(format!(
+                "not in each of the members' namespaces, or not kept there:\n{meta}"
+            ));
+        }
+        let lines = spec.lines().filter(|l| !l.trim_start().starts_with('#'));
+        specs.push(lines.collect::<Vec<_>>());
+    }
     let member = format!("      - {{key: {MEMBER_LABEL}, operator: Exists}}");
     let connect = format!("        - {{protocol: TCP, port: {CONNECT_PORT}}}");
     let admin = format!("        - {{protocol: TCP, port: {ADMIN_PORT}}}");
@@ -281,15 +308,19 @@ fn members_take_connections_from_platformd_only() -> Result<(), String> {
         "      ports:",
         &connect,
         &admin,
+        "{{- if ($.Values.computes | default dict).namespacePrefix }}",
+    ];
+    // Every Pod, and no rule that lets anything in.
+    let shut = [
+        "  podSelector: {}",
+        r#"  policyTypes: ["Ingress"]"#,
+        "{{- end }}",
         "{{- end }}",
     ];
-    if spec != want {
-        return Err(format!(
-            "the members' NetworkPolicy differs:\n{}",
-            spec.join("\n")
-        ));
+    if specs[0] != want || specs[1] != shut {
+        return Err(format!("the members' network policies differ:\n{specs:#?}"));
     }
-    if !text.contains(EACH_NAMESPACE) || !text.contains("\n  namespace: {{ $namespace }}\n") {
+    if !text.contains(EACH_NAMESPACE) {
         return Err("the members' NetworkPolicy is not in each of their namespaces".to_owned());
     }
     Ok(())

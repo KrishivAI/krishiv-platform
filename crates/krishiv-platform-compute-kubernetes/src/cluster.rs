@@ -11,7 +11,7 @@ use std::future::Future;
 use std::time::Duration;
 
 use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Secret};
-use kube::api::{DeleteParams, ListParams, ObjectMeta, Patch, PatchParams};
+use kube::api::{DeleteParams, ListParams, ObjectMeta, Patch, PatchParams, Preconditions};
 use kube::core::NamespaceResourceScope;
 use kube::{Api, Client};
 use serde::Serialize;
@@ -21,6 +21,9 @@ use crate::engine_cluster::{FIELD_MANAGER, INSTALL_LABEL, KrishivCluster};
 
 /// The bound of one API call.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The labels of an object.
+pub type Labels = BTreeMap<String, String>;
 
 /// A failed API call.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -44,12 +47,12 @@ pub trait Cluster: Send + Sync {
     fn namespace_labels(
         &self,
         namespace: &str,
-    ) -> impl Future<Output = Result<Option<BTreeMap<String, String>>, ApiError>> + Send;
-    /// The names of the namespaces with the install label `install`.
+    ) -> impl Future<Output = Result<Option<Labels>, ApiError>> + Send;
+    /// The namespaces with the install label `install`: each name with its labels.
     fn namespaces(
         &self,
         install: &str,
-    ) -> impl Future<Output = Result<Vec<String>, ApiError>> + Send;
+    ) -> impl Future<Output = Result<Vec<(String, Labels)>, ApiError>> + Send;
     /// The object by name; `None` for a 404.
     fn compute(
         &self,
@@ -78,7 +81,7 @@ pub trait Cluster: Send + Sync {
         &self,
         namespace: &str,
         name: &str,
-        labels: &BTreeMap<String, String>,
+        labels: &Labels,
         data: BTreeMap<String, String>,
     ) -> impl Future<Output = Result<(), ApiError>> + Send;
     /// Server-side apply of an `Opaque` Secret.
@@ -86,20 +89,23 @@ pub trait Cluster: Send + Sync {
         &self,
         namespace: &str,
         name: &str,
-        labels: &BTreeMap<String, String>,
+        labels: &Labels,
         data: BTreeMap<String, String>,
     ) -> impl Future<Output = Result<(), ApiError>> + Send;
-    /// Delete the ConfigMap. A 404 is success.
+    /// Delete the ConfigMap when it has every one of the labels `owner`. A 404 is success, and so is one that does not
+    /// have them: it is another's and stays.
     fn delete_config(
         &self,
         namespace: &str,
         name: &str,
+        owner: &Labels,
     ) -> impl Future<Output = Result<(), ApiError>> + Send;
-    /// Delete the Secret. A 404 is success.
+    /// Delete the Secret, as [`delete_config`](Self::delete_config) does.
     fn delete_secret(
         &self,
         namespace: &str,
         name: &str,
+        owner: &Labels,
     ) -> impl Future<Output = Result<(), ApiError>> + Send;
 }
 
@@ -179,7 +185,28 @@ where
     gone(call(api.delete(name, &params)).await.map(drop))
 }
 
-fn meta(name: &str, labels: &BTreeMap<String, String>) -> ObjectMeta {
+/// [`Cluster::delete_config`] of either kind. It reads the metadata only, and deletes only the object it read.
+async fn delete_owned<K>(api: &Api<K>, name: &str, owner: &Labels) -> Result<(), ApiError>
+where
+    K: Clone + DeserializeOwned + fmt::Debug,
+{
+    let metadata = match call(api.get_metadata(name)).await {
+        Ok(found) => found.metadata,
+        Err(ApiError::Status { code: 404, .. }) => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    let labels = metadata.labels.unwrap_or_default();
+    if owner.iter().any(|(k, v)| labels.get(k) != Some(v)) {
+        return Ok(());
+    }
+    let params = DeleteParams::default().preconditions(Preconditions {
+        uid: metadata.uid,
+        resource_version: None,
+    });
+    delete(api, name, params).await
+}
+
+fn meta(name: &str, labels: &Labels) -> ObjectMeta {
     ObjectMeta {
         name: Some(name.to_owned()),
         labels: Some(labels.clone()),
@@ -193,10 +220,7 @@ fn of_install(install: &str) -> ListParams {
 }
 
 impl Cluster for KubeApi {
-    async fn namespace_labels(
-        &self,
-        namespace: &str,
-    ) -> Result<Option<BTreeMap<String, String>>, ApiError> {
+    async fn namespace_labels(&self, namespace: &str) -> Result<Option<Labels>, ApiError> {
         let namespaces: Api<Namespace> = Api::all(self.client.clone());
         match call(namespaces.get_metadata(namespace)).await {
             Ok(found) => Ok(Some(found.metadata.labels.unwrap_or_default())),
@@ -205,13 +229,13 @@ impl Cluster for KubeApi {
         }
     }
 
-    async fn namespaces(&self, install: &str) -> Result<Vec<String>, ApiError> {
+    async fn namespaces(&self, install: &str) -> Result<Vec<(String, Labels)>, ApiError> {
         let namespaces: Api<Namespace> = Api::all(self.client.clone());
         let found = call(namespaces.list_metadata(&of_install(install))).await?;
         Ok(found
             .items
             .into_iter()
-            .filter_map(|n| n.metadata.name)
+            .filter_map(|n| Some((n.metadata.name?, n.metadata.labels.unwrap_or_default())))
             .collect())
     }
 
@@ -254,7 +278,7 @@ impl Cluster for KubeApi {
         &self,
         namespace: &str,
         name: &str,
-        labels: &BTreeMap<String, String>,
+        labels: &Labels,
         data: BTreeMap<String, String>,
     ) -> Result<(), ApiError> {
         let object = ConfigMap {
@@ -269,7 +293,7 @@ impl Cluster for KubeApi {
         &self,
         namespace: &str,
         name: &str,
-        labels: &BTreeMap<String, String>,
+        labels: &Labels,
         data: BTreeMap<String, String>,
     ) -> Result<(), ApiError> {
         let object = Secret {
@@ -281,11 +305,21 @@ impl Cluster for KubeApi {
         apply(&self.of(namespace), name, &object).await
     }
 
-    async fn delete_config(&self, namespace: &str, name: &str) -> Result<(), ApiError> {
-        delete::<ConfigMap>(&self.of(namespace), name, DeleteParams::default()).await
+    async fn delete_config(
+        &self,
+        namespace: &str,
+        name: &str,
+        owner: &Labels,
+    ) -> Result<(), ApiError> {
+        delete_owned::<ConfigMap>(&self.of(namespace), name, owner).await
     }
 
-    async fn delete_secret(&self, namespace: &str, name: &str) -> Result<(), ApiError> {
-        delete::<Secret>(&self.of(namespace), name, DeleteParams::default()).await
+    async fn delete_secret(
+        &self,
+        namespace: &str,
+        name: &str,
+        owner: &Labels,
+    ) -> Result<(), ApiError> {
+        delete_owned::<Secret>(&self.of(namespace), name, owner).await
     }
 }

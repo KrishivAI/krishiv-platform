@@ -55,6 +55,20 @@ jobs:
             --set 'computes.organizationNamespaces={org-aaaaaaaaaaaaaaaaaaaaaaaaaa,org-bbbbbbbbbbbbbbbbbbbbbbbbbb}' \
             --set storage.root=s3://lake/managed/ --set storage.objectStore.url=https://store.example \
             --set storage.objectStore.bucket=lake >/dev/null
+          # Without an image: the rights and the policies, and no setting of the built-in backend.
+          helm template ci charts/krishiv --set installId=ci \
+            --set platformd.consoleUrl=https://console.example \
+            --set platformd.allowPlainHttpInCluster=true --set computes.namespacePrefix=org- \
+            --set 'computes.organizationNamespaces={org-aaaaaaaaaaaaaaaaaaaaaaaaaa}' >"$RUNNER_TEMP/plugged.yaml"
+          grep -q 'name: ci-closed' "$RUNNER_TEMP/plugged.yaml"
+          if grep -q KRISHIV_COMPUTES_KUBERNETES_ "$RUNNER_TEMP/plugged.yaml"; then exit 1; fi
+          # As `--reuse-values` from a chart without engineMemberId.
+          helm template ci charts/krishiv --set installId=ci \
+            --set platformd.consoleUrl=https://console.example \
+            --set platformd.allowPlainHttpInCluster=true --set computes.engineMemberId=null \
+            --set computes.image="registry.example/krishiv:1.0.0@sha256:$(printf '0%.0s' $(seq 64))" \
+            --set computes.engineVersion=1.0.0 >"$RUNNER_TEMP/reused.yaml"
+          grep -A2 KUBERNETES_ENGINE_MEMBER_ID "$RUNNER_TEMP/reused.yaml" | grep -q 'value: "true"'
       # In the release's build image: the image's base is Debian 12 (glibc 2.36), older than the runner's.
       - name: platformd (pinned container)
         env:

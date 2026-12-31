@@ -7,18 +7,18 @@
 //! revision to the chart's preflight. It gets no ClusterRole for this: installing the platform chart in its shared form
 //! would then need cluster-admin rights.
 //!
-//! With a namespace per organization it asks in the first of them: whether each has its rights shows when a compute
+//! With a namespace per organization it asks in the first of this install's: whether each has its rights shows when a compute
 //! starts there.
 
 use std::fmt;
 
 use k8s_openapi::api::core::v1::Namespace;
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
+use krishiv_platform_compute_backend::InstallId;
 use krishiv_platform_types::doctor::{Check, CheckFuture, Finding};
 use kube::api::ListParams;
 use kube::{Api, Client, CustomResourceExt};
 
-use crate::backend::ORG_LABEL;
 use crate::cluster::{ApiError, call};
 use crate::engine_cluster::{CRD_REVISION, CRD_REVISION_ANNOTATION, INSTALL_LABEL, KrishivCluster};
 use crate::placement::Placement;
@@ -27,6 +27,7 @@ use crate::placement::Placement;
 pub struct Definition {
     client: Option<Client>,
     placement: Placement,
+    install: Option<InstallId>,
 }
 
 impl fmt::Debug for Definition {
@@ -37,37 +38,48 @@ impl fmt::Debug for Definition {
 
 impl Definition {
     /// Through the client of the environment, as [`crate::cluster::KubeApi::from_environment`] makes it. With no
-    /// cluster configuration the check is a failure.
-    pub async fn from_environment(placement: Placement) -> Self {
+    /// cluster configuration the check is a failure. `install` is `None` when it could not be read: only a namespace per
+    /// organization needs it.
+    pub async fn from_environment(placement: Placement, install: Option<InstallId>) -> Self {
         Self {
             client: Client::try_default().await.ok(),
             placement,
+            install,
         }
     }
 
     /// Through `client`.
     #[must_use]
-    pub fn new(client: Client, placement: Placement) -> Self {
+    pub fn new(client: Client, placement: Placement, install: Option<InstallId>) -> Self {
         Self {
             client: Some(client),
             placement,
+            install,
         }
     }
 
     /// The namespace to ask in, or the finding that there is none.
     async fn namespace(&self, client: &Client) -> Result<String, Finding> {
-        let prefix = match &self.placement {
-            Placement::Shared { namespace } => return Ok(namespace.clone()),
-            Placement::PerOrganization { prefix } => prefix,
+        if let Placement::Shared { namespace } = &self.placement {
+            return Ok(namespace.clone());
+        }
+        let Some(install) = self.install else {
+            return Err(Finding::warning(
+                "this install's id could not be read, so its organizations' namespaces are not known",
+                "look at the database checks, then run it again",
+            ));
         };
         let namespaces: Api<Namespace> = Api::all(client.clone());
-        let labelled = ListParams::default().labels(&format!("{INSTALL_LABEL},{ORG_LABEL}"));
+        let labelled = ListParams::default().labels(&format!("{INSTALL_LABEL}={}", install.0));
         match call(namespaces.list_metadata(&labelled)).await {
             Ok(found) => found
                 .items
                 .into_iter()
-                .filter_map(|n| n.metadata.name)
-                .find(|name| name.starts_with(prefix.as_str()))
+                .find_map(|n| {
+                    let name = n.metadata.name?;
+                    let labels = n.metadata.labels.unwrap_or_default();
+                    self.placement.is_home(&name, &labels).then_some(name)
+                })
                 .ok_or_else(|| {
                     Finding::warning(
                         "no organization has a namespace yet, so none of its computes can start",

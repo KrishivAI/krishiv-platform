@@ -5,6 +5,7 @@
 use std::convert::Infallible;
 
 use http::{Request, Response};
+use krishiv_platform_compute_backend::InstallId;
 use krishiv_platform_compute_kubernetes::doctor::Definition;
 use krishiv_platform_compute_kubernetes::engine_cluster::CRD_REVISION;
 use krishiv_platform_compute_kubernetes::placement::{NamespacePrefix, Placement};
@@ -13,20 +14,24 @@ use kube::Client;
 use kube::client::Body;
 use serde_json::{Value, json};
 use tower::service_fn;
+use uuid::Uuid;
 
 type Answer = (u16, Value);
+
+const INSTALL: InstallId = InstallId(Uuid::from_u128(7));
 
 /// Answers the list of computes with `list` and the get of the definition with `definition`.
 async fn check(list: Answer, definition: Answer) -> (CheckStatus, &'static str) {
     let shared = Placement::Shared {
         namespace: "ns".to_owned(),
     };
-    check_in(shared, refused(403), list, definition).await
+    check_in(shared, None, refused(403), list, definition).await
 }
 
-/// [`check`] for `placement`; the list of namespaces is answered with `namespaces`.
+/// [`check`] for `placement`; the list of [`INSTALL`]'s namespaces is answered with `namespaces`.
 async fn check_in(
     placement: Placement,
+    install: Option<InstallId>,
     namespaces: Answer,
     list: Answer,
     definition: Answer,
@@ -35,7 +40,13 @@ async fn check_in(
         let (code, answer) = if request.uri().path().contains("/customresourcedefinitions/") {
             definition.clone()
         } else if request.uri().path() == "/api/v1/namespaces" {
-            namespaces.clone()
+            // As the API server: only those with the asked label.
+            let asked = request.uri().query().unwrap_or_default();
+            if namespaces.0 != 200 || asked.contains(&INSTALL.0.to_string()) {
+                namespaces.clone()
+            } else {
+                (200, none())
+            }
         } else if !request.uri().path().contains("/namespaces/ns") {
             refused(404)
         } else {
@@ -49,10 +60,17 @@ async fn check_in(
             Ok::<_, Infallible>(response)
         }
     });
-    let finding = Definition::new(Client::new(service, "other"), placement)
+    let finding = Definition::new(Client::new(service, "other"), placement, install)
         .run()
         .await;
     (finding.status, finding.reason)
+}
+
+fn none() -> Value {
+    json!({
+        "apiVersion": "meta.k8s.io/v1", "kind": "PartialObjectMetadataList", "metadata": {},
+        "items": [],
+    })
 }
 
 fn refused(code: u16) -> Answer {
@@ -122,26 +140,40 @@ async fn a_revision_platformd_may_not_read_is_left_to_the_chart() {
 
 #[tokio::test]
 async fn with_a_namespace_per_organization_it_asks_in_one_of_them() -> Result<(), String> {
+    let prefix = NamespacePrefix::parse("ns-").map_err(|e| e.to_string())?;
+    let placement = Placement::PerOrganization { prefix };
+    let org = Uuid::from_u128(1);
     let named = |name: &str| {
+        let labels = json!({ "krishiv.ai/org": org.to_string() });
         let list = json!({
             "apiVersion": "meta.k8s.io/v1", "kind": "PartialObjectMetadataList", "metadata": {},
             "items": [{
                 "apiVersion": "meta.k8s.io/v1", "kind": "PartialObjectMetadata",
-                "metadata": { "name": name },
+                "metadata": { "name": name, "labels": labels },
             }],
         });
         (200, list)
     };
-    for (namespaces, status, word) in [
-        (named("ns-a"), CheckStatus::Ok, "current"),
-        (named("another-a"), CheckStatus::Warning, "no organization"),
-        (refused(403), CheckStatus::Failure, "refuses"),
-        (refused(500), CheckStatus::Failure, "did not answer"),
+    let own = placement.namespace(org);
+    let ours = Some(INSTALL);
+    for (install, namespaces, status, word) in [
+        (ours, named(&own), CheckStatus::Ok, "current"),
+        // Of an earlier prefix, or with another organization's label.
+        (ours, named("ns-a"), CheckStatus::Warning, "no organization"),
+        // Another install's, with the same prefix.
+        (
+            Some(InstallId(Uuid::from_u128(8))),
+            named(&own),
+            CheckStatus::Warning,
+            "no organization",
+        ),
+        (None, named(&own), CheckStatus::Warning, "install's id"),
+        (ours, refused(403), CheckStatus::Failure, "refuses"),
+        (ours, refused(500), CheckStatus::Failure, "did not answer"),
     ] {
-        let prefix = NamespacePrefix::parse("ns-").map_err(|e| e.to_string())?;
-        let placement = Placement::PerOrganization { prefix };
         let defined = defined(Some(CRD_REVISION));
-        let (got, reason) = check_in(placement, namespaces, listed(), defined).await;
+        let (got, reason) =
+            check_in(placement.clone(), install, namespaces, listed(), defined).await;
         assert_eq!(got, status, "{reason}");
         assert!(reason.contains(word), "{reason}");
     }

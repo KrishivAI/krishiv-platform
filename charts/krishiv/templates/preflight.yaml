@@ -13,6 +13,9 @@ definition of that kind first, because `lookup` fails, and does not return nothi
 cluster does not have. Only `platformd` writes the `krishiv.ai/compute` label, so an object that someone made by hand
 does not count. The object's install label is not compared: `platformd` wrote its organization's id there, which is not
 this chart's `installId`.
+
+With a namespace for each organization it refuses too while the shared namespace, `computeNamespace`, still has a
+member of either kind: `platformd` no longer looks there.
 */}}
 {{- if lookup "v1" "Namespace" "" "kube-system" }}
 {{- $name := "krishivclusters.cluster.krishiv.ai" }}
@@ -25,8 +28,21 @@ this chart's `installId`.
 {{- if lt $have $need }}
 {{- fail (printf "the cluster's %s is at revision %d, older than the %d this chart needs: upgrade its chart of definitions first" $name $have $need) }}
 {{- end }}
+{{- $namespaces := include "krishiv.memberNamespaces" . | fromJsonArray }}
+{{- if and (.Values.computes | default dict).namespacePrefix .Values.computeNamespace }}
+{{- $namespaces = append $namespaces .Values.computeNamespace | uniq }}
+{{- $left := list }}
+{{- range (lookup "cluster.krishiv.ai/v1alpha1" "KrishivCluster" .Values.computeNamespace "").items }}
+{{- if hasKey (.metadata.labels | default dict) "krishiv.ai/compute" }}
+{{- $left = append $left .metadata.name }}
+{{- end }}
+{{- end }}
+{{- if $left }}
+{{- fail (printf "computes.namespacePrefix is set, and namespace %s still has computes that platformd would no longer find: %s. Stop every compute first. If they are another install's, set computeNamespace to an empty string" .Values.computeNamespace (join ", " $left)) }}
+{{- end }}
+{{- end }}
 {{- if lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" "krishivcomputes.compute.krishiv.ai" }}
-{{- range $namespace := include "krishiv.memberNamespaces" . | fromJsonArray }}
+{{- range $namespace := $namespaces }}
 {{- $left := list }}
 {{- range (lookup "compute.krishiv.ai/v1alpha1" "KrishivCompute" $namespace "").items }}
 {{- $labels := .metadata.labels | default dict }}

@@ -168,8 +168,8 @@ it; the chart does not make it.
 ### A namespace and nodes for each organization
 
 Without more settings, the members of all organizations share `computeNamespace` and the cluster's nodes. With
-`computes.namespacePrefix`, each organization's members run in a namespace of its own and on nodes of its own, and
-`computeNamespace` is not used:
+`computes.namespacePrefix`, each organization's members run in a namespace of its own and on nodes of its own. The
+chart then uses `computeNamespace` only to check that no compute is left there:
 
 ```yaml
 computes:
@@ -215,7 +215,8 @@ run somewhere else instead. For each organization:
    ```
 
 4. **Add the namespace to `computes.organizationNamespaces`** and run `helm upgrade` for `krishiv`. The chart gives
-   `platformd` its rights there and adds the network policy that closes the members to everyone else.
+   `platformd` its rights there and adds the network policies that close the namespace: `platformd` may connect to the
+   members, and nobody to anything else in it, the engine's operator included.
 
 5. **Label the namespace last.** The labels tell `platformd` that the namespace is ready:
 
@@ -226,13 +227,25 @@ run somewhere else instead. For each organization:
    `INSTALL_ID` is not the chart's `installId`. While that label is missing, `platformd` logs it with its
    value: `namespace krishiv-org-... does not have the label krishiv.ai/install=...`.
 
-   Do not label a namespace before step 4. `platformd` looks through every namespace with the install's label, and one
-   where it has no rights stops it from cleaning up members in all of them.
+   Do not label a namespace before step 4. `platformd` looks through every organization's namespace with the install's
+   label, and one where it has no rights stops it from cleaning up members in all of them.
 
 The next start of the compute finds the namespace. A start that ran out of time is tried again.
 
+Before each new key or token that `platformd` writes for a member, it checks these labels and the member's node
+selector again. If they no longer name the organization, the member gets no new keys, but can still be stopped.
+
+**To remove an organization's namespace**, stop its computes, delete the namespace, and then take its name off
+`computes.organizationNamespaces`. If you only take the name off, `platformd`'s rights and the network policies stay in
+the namespace, also after `helm uninstall`, so members that still run there stay closed and can be stopped. Helm
+manages them again when the name comes back.
+
 Stop every compute before you turn this on or off, or change the prefix: `platformd` looks for members only where the
-current settings put them.
+current settings put them. The chart refuses to turn it on while `computeNamespace` still has a compute. If those are
+another install's, set `computeNamespace` to an empty string.
+
+If your `platformd` has a compute backend of its own, set the prefix without `computes.image`. The chart then adds the
+rights and the network policies, and leaves the built-in backend off.
 
 ## What you must close yourself
 
@@ -241,22 +254,24 @@ current settings put them.
   NetworkPolicy that admits only your proxy to 8470 and only your monitoring to 8471.
 - **Behind the proxy all callers share one address**, so they share one
   [sign-in limit](../reference/reverse-proxy.md#why-sign-in-needs-this).
-- The chart's own policy covers compute members only: `platformd` alone may connect to them. What a member connects to
-  is not limited.
+- The chart's own policies cover compute members, and with `computes.namespacePrefix` everything else in the
+  organizations' namespaces: `platformd` alone may connect to members, and nobody to the rest. **What a member connects
+  to is not limited.** It can reach every other address that the cluster's network lets it reach, so close what it must
+  not reach, such as your other services, on their side or with an egress policy of your own.
 
 ## Values
 
 | Value | Default | Meaning |
 |---|---|---|
 | `installId` | none, required | The name of this install |
-| `computeNamespace` | `krishiv-computes` | Where members run, unless `computes.namespacePrefix` is set |
+| `computeNamespace` | `krishiv-computes` | Where members run. With `computes.namespacePrefix`, only checked for computes left there |
 | `computes.image`, `.engineVersion` | none: no computes | The engine's image, `<image>:<version>@sha256:<digest>`, and its version |
 | `computes.engineMemberId` | `true` | Whether that engine checks the member's own id (0.4.0 or later) |
 | `computes.runtimeClass` | none | The RuntimeClass of the members' Pods |
 | `computes.ephemeralBytes` | 20 GiB | A member's temporary disk space, in bytes, in quotes |
 | `computes.queue` | none | A Kueue LocalQueue in the members' namespace |
 | `computes.namespacePrefix` | none | Turns on a namespace and nodes for each organization. At most 37 characters, the last one a `-` |
-| `computes.organizationNamespaces` | empty | Those namespaces, by name |
+| `computes.organizationNamespaces` | empty | Those namespaces, by name. What the chart puts in one stays when its name goes |
 | `storage.root` | none: no managed tables | Where managed tables are kept |
 | `storage.objectStore.url`, `.bucket`, `.credentialsSecret` | none, none, `krishiv-object-store` | An object store. The Secret holds the store's key under `object_store` |
 | `images.registry`, `images.tag` | `ghcr.io/krishivai`, the chart's `appVersion` | Where the `platformd` image comes from |

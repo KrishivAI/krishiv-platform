@@ -13,8 +13,10 @@
 //!   with, so a shorter grace does not end a running server sooner: `platformd` has no right on Pods, on purpose.
 //!   `stop` then answers `Unavailable` until the Pod's own grace is over, and the reconcile pass asks again.
 //! - **Place**: [`Placement`] gives an organization's namespace and nodes. The reference names the namespace, so a member
-//!   is found again without its organization. Where organizations have namespaces of their own, `create` first checks
-//!   that the namespace names the install and the organization.
+//!   is found again without its organization. Where organizations have namespaces of their own, every write of a
+//!   member's keys or tokens first checks that the namespace names the install and the organization, and that the
+//!   object stays on the organization's nodes. One that does not gets no new keys; it can still be observed, stopped
+//!   and deleted.
 //! - **Files**: the operator mounts the ConfigMap and the Secrets as directories; the stand-ins for file paths in the
 //!   engine settings become paths in them.
 //! - **Not yet**: a Python environment, `run_as`, the compute-internal URL, a collector of the member's logs, and the
@@ -280,6 +282,14 @@ impl<C: Cluster, P: ReadyProbe> KubernetesBackend<C, P> {
                 .cluster
                 .namespaces(&install.0.to_string())
                 .await
+                .map(|found| {
+                    // One left from another prefix has no members `platformd` looks after, and perhaps no rights for it.
+                    found
+                        .into_iter()
+                        .filter(|(name, labels)| self.config.placement.is_home(name, labels))
+                        .map(|(name, _)| name)
+                        .collect()
+                })
                 .map_err(api_error),
         }
     }
@@ -305,6 +315,47 @@ impl<C: Cluster, P: ReadyProbe> KubernetesBackend<C, P> {
             }
         }
         Ok(())
+    }
+
+    /// The organization `object` names, when `at` is that organization's place and the object stays on its nodes;
+    /// else [`BackendError::ForeignRef`]. An object restored to another place, or without its node selector, is one.
+    fn placed(&self, at: &At, object: &KrishivCluster) -> Result<Uuid, BackendError> {
+        let placement = &self.config.placement;
+        object
+            .metadata
+            .labels
+            .as_ref()
+            .and_then(|labels| labels.get(ORG_LABEL))
+            .and_then(|org| Uuid::parse_str(org).ok())
+            .filter(|org| {
+                placement.namespace(*org) == at.namespace && placement.keeps(*org, &object.spec.pod)
+            })
+            .ok_or_else(|| BackendError::ForeignRef {
+                reason: format!(
+                    "{} in {} is not where its organization's members run",
+                    names::object(&at.member),
+                    at.namespace
+                ),
+            })
+    }
+
+    /// The labels for a new version of the member's Secrets, once its place is checked to be its organization's still.
+    async fn writable(&self, at: &At) -> Result<BTreeMap<String, String>, BackendError> {
+        let object = self.existing(at).await?;
+        // The one namespace is everyone's; a reference may name the one of an earlier configuration.
+        if matches!(self.config.placement, Placement::PerOrganization { .. }) {
+            let org = self.placed(at, &object)?;
+            self.check_namespace(&at.namespace, org).await?;
+        }
+        Ok(object.metadata.labels.unwrap_or_default())
+    }
+
+    /// The settings of `org`'s Pods.
+    fn pod(&self, org: Uuid) -> PodSettings {
+        PodSettings {
+            runtime_class_name: self.config.runtime_class.clone(),
+            ..self.config.placement.pod(org)
+        }
     }
 
     /// The object `spec` asks for.
@@ -351,10 +402,7 @@ impl<C: Cluster, P: ReadyProbe> KubernetesBackend<C, P> {
                 suspend_reason: None,
                 drain_grace_seconds: i64::from(self.config.drain_grace_seconds),
                 settings: BTreeMap::new(),
-                pod: PodSettings {
-                    runtime_class_name: self.config.runtime_class.clone(),
-                    ..self.config.placement.pod(spec.org_id)
-                },
+                pod: self.pod(spec.org_id),
             },
         );
         object.metadata.namespace = Some(self.config.placement.namespace(spec.org_id));
@@ -419,8 +467,13 @@ impl<C: Cluster, P: ReadyProbe> KubernetesBackend<C, P> {
         self.cluster.apply_compute(object).await.map_err(api_error)
     }
 
+    /// Removes the member's ConfigMap and Secrets: those with its labels, never another's of the same name.
     async fn remove_settings(&self, at: &At) -> Result<(), BackendError> {
         let m = at.member;
+        let owner = BTreeMap::from([
+            (INSTALL_LABEL.to_owned(), self.install.0.to_string()),
+            (MEMBER_LABEL.to_owned(), m.0.to_string()),
+        ]);
         for name in [
             names::trust_material(&m),
             names::member_token(&m),
@@ -428,12 +481,12 @@ impl<C: Cluster, P: ReadyProbe> KubernetesBackend<C, P> {
             names::collector_token(&m),
         ] {
             self.cluster
-                .delete_secret(&at.namespace, &name)
+                .delete_secret(&at.namespace, &name, &owner)
                 .await
                 .map_err(api_error)?;
         }
         self.cluster
-            .delete_config(&at.namespace, &names::config(&m))
+            .delete_config(&at.namespace, &names::config(&m), &owner)
             .await
             .map_err(api_error)
     }
@@ -529,8 +582,16 @@ impl<C: Cluster, P: ReadyProbe> ComputeBackend for KubernetesBackend<C, P> {
         let made = reference(at.member, &at.namespace);
         // First: in a namespace that is not made yet, `platformd` has no rights, and a read there only says 403.
         self.check_namespace(&at.namespace, spec.org_id).await?;
-        if self.get(&at).await?.is_some() {
-            return Ok(made);
+        if let Some(found) = self.get(&at).await? {
+            // Made by an earlier call, or put there by someone: only one with this place and runtime is the answer.
+            let same = self.placed(&at, &found) == Ok(spec.org_id)
+                && found.spec.pod == self.pod(spec.org_id);
+            return same.then_some(made).ok_or_else(|| {
+                invalid(format!(
+                    "{} is there already, for another organization, other nodes or another runtime",
+                    names::object(&at.member)
+                ))
+            });
         }
         let object = self.object(spec)?;
         match self.write_all(&at, spec, &object).await {
@@ -596,6 +657,7 @@ impl<C: Cluster, P: ReadyProbe> ComputeBackend for KubernetesBackend<C, P> {
     }
 
     async fn delete_member(&self, m: &MemberId) -> Result<(), BackendError> {
+        let mut failed = None;
         for namespace in self.namespaces(self.install).await? {
             let at = At {
                 namespace,
@@ -604,10 +666,11 @@ impl<C: Cluster, P: ReadyProbe> ComputeBackend for KubernetesBackend<C, P> {
             match self.remove(&at).await {
                 // Another install's object of that name: nothing of ours is held, and its Secrets are not ours.
                 Ok(()) | Err(BackendError::ForeignRef { .. }) => {}
-                other => return other,
+                // The member may be in one of the others.
+                Err(e) => failed = failed.or(Some(e)),
             }
         }
-        Ok(())
+        failed.map_or(Ok(()), Err)
     }
 
     async fn observe(&self, r: &BackendRef) -> Result<Observed, BackendError> {
@@ -676,12 +739,7 @@ impl<C: Cluster, P: ReadyProbe> ComputeBackend for KubernetesBackend<C, P> {
 
     async fn update_trust(&self, r: &BackendRef, t: &TrustMaterial) -> Result<(), BackendError> {
         let at = self.at(r)?;
-        let labels = self
-            .existing(&at)
-            .await?
-            .metadata
-            .labels
-            .unwrap_or_default();
+        let labels = self.writable(&at).await?;
         self.cluster
             .apply_secret(
                 &at.namespace,
@@ -704,12 +762,7 @@ impl<C: Cluster, P: ReadyProbe> ComputeBackend for KubernetesBackend<C, P> {
 
     async fn renew_token(&self, r: &BackendRef, token: &MemberToken) -> Result<(), BackendError> {
         let at = self.at(r)?;
-        let labels = self
-            .existing(&at)
-            .await?
-            .metadata
-            .labels
-            .unwrap_or_default();
+        let labels = self.writable(&at).await?;
         self.cluster
             .apply_secret(
                 &at.namespace,

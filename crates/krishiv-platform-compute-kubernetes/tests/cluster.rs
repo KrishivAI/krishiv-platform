@@ -47,9 +47,10 @@ fn server(code: u16, answer: Value) -> (KubeApi, Log) {
                     body: String::from_utf8_lossy(&body).into_owned(),
                 });
             // A ConfigMap or Secret apply reads the answer as its own kind.
+            let applied = code < 300 && parts.method != http::Method::GET;
             let answer = match parts.uri.path() {
-                path if code < 300 && path.contains("/configmaps/") => core("ConfigMap"),
-                path if code < 300 && path.contains("/secrets/") => core("Secret"),
+                path if applied && path.contains("/configmaps/") => core("ConfigMap"),
+                path if applied && path.contains("/secrets/") => core("Secret"),
                 _ => answer,
             };
             let mut response = Response::new(Body::from(answer));
@@ -151,8 +152,11 @@ async fn an_answer_of_the_server_keeps_its_code_and_message() {
     );
     assert_eq!(api.apply_compute(&object()).await, Err(refused.clone()));
     assert_eq!(api.delete_compute("ns", "kc-1").await, Err(refused.clone()));
-    assert_eq!(api.delete_config("ns", "c").await, Err(refused.clone()));
-    assert_eq!(api.delete_secret("ns", "s").await, Err(refused));
+    let owner = BTreeMap::new();
+    let config = api.delete_config("ns", "c", &owner).await;
+    assert_eq!(config, Err(refused.clone()));
+    let secret = api.delete_secret("ns", "s", &owner).await;
+    assert_eq!(secret, Err(refused));
 }
 
 #[tokio::test]
@@ -193,12 +197,44 @@ async fn an_apply_forces_the_platform_field_manager() {
 async fn a_delete_of_a_missing_object_succeeds_and_a_compute_goes_after_its_pod() {
     let (api, log) = server(404, status(404));
     assert_eq!(api.delete_compute("ns", "kc-1").await, Ok(()));
-    assert_eq!(api.delete_config("ns", "c").await, Ok(()));
-    assert_eq!(api.delete_secret("ns", "s").await, Ok(()));
+    let owner = BTreeMap::new();
+    assert_eq!(api.delete_config("ns", "c", &owner).await, Ok(()));
+    assert_eq!(api.delete_secret("ns", "s", &owner).await, Ok(()));
     let asked = requests(&log);
-    assert!(asked.iter().all(|r| r.method == "DELETE"));
+    let methods: Vec<&str> = asked.iter().map(|r| r.method.as_str()).collect();
+    assert_eq!(methods, ["DELETE", "GET", "GET"]);
     assert!(asked[0].body.contains("Foreground"), "{}", asked[0].body);
-    assert!(!asked[1].body.contains("Foreground"), "{}", asked[1].body);
+}
+
+#[tokio::test]
+async fn a_secret_or_config_is_deleted_only_with_its_owners_labels() {
+    let held = json!({
+        "apiVersion": "meta.k8s.io/v1", "kind": "PartialObjectMetadata",
+        "metadata": { "name": "x", "uid": "u-1", "labels": { "a": "b", "c": "d" } },
+    });
+    let owner = |value: &str| BTreeMap::from([("a".to_owned(), value.to_owned())]);
+    for (value, methods) in [("b", vec!["GET", "DELETE"]), ("other", vec!["GET"])] {
+        for secret in [true, false] {
+            let (api, log) = server(200, held.clone());
+            let done = if secret {
+                api.delete_secret("ns", "x", &owner(value)).await
+            } else {
+                api.delete_config("ns", "x", &owner(value)).await
+            };
+            assert_eq!(done, Ok(()));
+            let asked = requests(&log);
+            let kind = if secret { "secrets" } else { "configmaps" };
+            let path = format!("/api/v1/namespaces/ns/{kind}/x");
+            assert!(asked.iter().all(|r| r.path == path));
+            let did: Vec<&str> = asked.iter().map(|r| r.method.as_str()).collect();
+            assert_eq!(did, methods);
+            // Only the one whose labels were read, not one made in between.
+            if let Some(delete) = asked.get(1) {
+                assert!(delete.body.contains(r#""uid":"u-1""#), "{}", delete.body);
+                assert!(!delete.body.contains("Foreground"), "{}", delete.body);
+            }
+        }
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -213,7 +249,7 @@ async fn no_answer_is_a_lost_call() {
         Err::<Response<Body>, _>(std::io::Error::other("connection reset"))
     });
     let api = KubeApi::new(Client::new(broken, "other"));
-    let lost = api.delete_secret("ns", "s").await;
+    let lost = api.delete_secret("ns", "s", &BTreeMap::new()).await;
     assert!(
         matches!(&lost, Err(ApiError::Lost(why)) if why.contains("connection reset")),
         "{lost:?}"
@@ -239,7 +275,9 @@ async fn an_installs_namespaces_are_listed_and_ones_labels_read() {
         "metadata": {}, "items": [one],
     });
     let (api, log) = server(200, list);
-    assert_eq!(api.namespaces("i-1").await, Ok(vec!["org-a".to_owned()]));
+    let labels = BTreeMap::from([("krishiv.ai/org".to_owned(), "a".to_owned())]);
+    let found = api.namespaces("i-1").await;
+    assert_eq!(found, Ok(vec![("org-a".to_owned(), labels)]));
     let asked = &requests(&log)[0];
     assert_eq!(asked.path, "/api/v1/namespaces");
     assert!(

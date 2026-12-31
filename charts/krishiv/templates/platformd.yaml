@@ -23,6 +23,7 @@ metadata:
   namespace: {{ $namespace }}
   labels:
     {{- include "krishiv.labels" $ | nindent 4 }}
+  {{- include "krishiv.memberNamespaceAnnotations" $ }}
 rules:
   - apiGroups: ["cluster.krishiv.ai"]
     resources: ["krishivclusters"]
@@ -38,6 +39,7 @@ metadata:
   namespace: {{ $namespace }}
   labels:
     {{- include "krishiv.labels" $ | nindent 4 }}
+  {{- include "krishiv.memberNamespaceAnnotations" $ }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -148,7 +150,7 @@ spec:
             - name: KRISHIV_ROOT_KEY_FILE
               value: /var/lib/krishiv/root.key
             {{- $computes := .Values.computes | default dict }}
-            {{- if or $computes.image $computes.namespacePrefix }}
+            {{- if $computes.image }}
             {{- if $computes.namespacePrefix }}
             - name: KRISHIV_COMPUTES_KUBERNETES_NAMESPACE_PREFIX
               value: {{ $computes.namespacePrefix | quote }}
@@ -157,11 +159,12 @@ spec:
               value: {{ include "krishiv.computeNamespace" . | quote }}
             {{- end }}
             - name: KRISHIV_COMPUTES_KUBERNETES_IMAGE
-              value: {{ required "computes.image is required with computes.namespacePrefix" $computes.image | quote }}
+              value: {{ $computes.image | quote }}
             - name: KRISHIV_COMPUTES_KUBERNETES_ENGINE_VERSION
               value: {{ required "computes.engineVersion is required with computes.image" $computes.engineVersion | quote }}
             - name: KRISHIV_COMPUTES_KUBERNETES_ENGINE_MEMBER_ID
-              value: {{ $computes.engineMemberId | quote }}
+              # Missing with `--reuse-values` from a chart that did not have it.
+              value: {{ kindIs "invalid" $computes.engineMemberId | ternary true $computes.engineMemberId | quote }}
             {{- with $computes.runtimeClass }}
             - name: KRISHIV_COMPUTES_KUBERNETES_RUNTIME_CLASS
               value: {{ . | quote }}

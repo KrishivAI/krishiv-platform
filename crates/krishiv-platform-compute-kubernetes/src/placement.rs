@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 
 use uuid::Uuid;
 
+use crate::backend::ORG_LABEL;
 use crate::engine_cluster::{PodSettings, Toleration};
 use crate::names;
 
@@ -82,6 +83,25 @@ impl Placement {
                 format!("{}{}", prefix.0, names::base32(org.as_bytes()))
             }
         }
+    }
+
+    /// Whether `namespace`, with these labels, is the one of the organization its label names. One left from another
+    /// prefix is not.
+    #[must_use]
+    pub fn is_home(&self, namespace: &str, labels: &BTreeMap<String, String>) -> bool {
+        labels
+            .get(ORG_LABEL)
+            .and_then(|org| Uuid::parse_str(org).ok())
+            .is_some_and(|org| self.namespace(org) == namespace)
+    }
+
+    /// Whether a Pod with the settings `pod` can only run on `org`'s nodes, where it has nodes of its own.
+    #[must_use]
+    pub fn keeps(&self, org: Uuid, pod: &PodSettings) -> bool {
+        self.pod(org)
+            .node_selector
+            .iter()
+            .all(|(label, value)| pod.node_selector.get(label) == Some(value))
     }
 
     /// The pod settings that keep `org`'s members on its nodes.

@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use krishiv_platform_compute_kubernetes::doctor::Definition;
 use krishiv_platform_compute_kubernetes::placement::Placement;
+use krishiv_platform_computes::backend::InstallId;
 use krishiv_platform_computes::local::{SubtreeFault, inspect_subtree};
 use krishiv_platform_store::Store;
 use krishiv_platform_store::doctor::{DatabaseRoles, DatabaseSchema};
@@ -165,11 +166,14 @@ fn no_answer() -> Finding {
 
 /// [`Definition::from_environment`] on a thread of its own, under [`CHECK_TIMEOUT`]: a kubeconfig's credential
 /// plugin may block, and a thread left behind does not hold the process open. `None`: it did not answer.
-async fn definition_from_environment(placement: Placement) -> Option<Definition> {
+async fn definition_from_environment(
+    placement: Placement,
+    install: Option<InstallId>,
+) -> Option<Definition> {
     let runtime = tokio::runtime::Handle::current();
     let (send, receive) = tokio::sync::oneshot::channel();
     std::thread::spawn(move || {
-        let definition = runtime.block_on(Definition::from_environment(placement));
+        let definition = runtime.block_on(Definition::from_environment(placement, install));
         // The receiver is gone once the time is up.
         let _ = send.send(definition);
     });
@@ -177,6 +181,12 @@ async fn definition_from_environment(placement: Placement) -> Option<Definition>
         .await
         .ok()?
         .ok()
+}
+
+/// The id this install's objects are labelled with. `None`: not set up, or the database did not answer in time.
+async fn install_id(store: Option<&Store>) -> Option<InstallId> {
+    let identity = tokio::time::timeout(CHECK_TIMEOUT, store?.install_identity());
+    Some(InstallId(identity.await.ok()?.ok()??.org_id))
 }
 
 /// The cluster's client could not be made in time.
@@ -310,7 +320,8 @@ pub async fn run_with(
     let computes = ComputeSettings::new(read(), &var).await;
     let definition = match read() {
         Ok(Some(Computes::Kubernetes(k))) => {
-            Some(definition_from_environment(k.kubernetes.placement).await)
+            let install = install_id(store.as_ref().ok()).await;
+            Some(definition_from_environment(k.kubernetes.placement, install).await)
         }
         _ => None,
     };

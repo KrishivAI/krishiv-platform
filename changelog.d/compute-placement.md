@@ -3,7 +3,7 @@
 - Added: on Kubernetes, each organization's computes can run in a namespace and on nodes of its own
   (`computes.namespacePrefix`, or `KRISHIV_COMPUTES_KUBERNETES_NAMESPACE_PREFIX`), and with a RuntimeClass
   (`computes.runtimeClass`, or `KRISHIV_COMPUTES_KUBERNETES_RUNTIME_CLASS`). Whoever runs the cluster makes the
-  namespaces and the nodes.
+  namespaces and the nodes. The chart closes those namespaces to connections from elsewhere.
 - Upgrade: the preview Helm chart needs revision 5 of the engine's `KrishivCluster` definition. Upgrade
   `krishiv-engine-crds` and the engine's operator first.
 - Internal: a program that links `platformd` can bring a compute backend of its own.
