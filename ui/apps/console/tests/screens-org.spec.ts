@@ -1,12 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The pictures of the Admin area: see `page-pictures.ts`.
+import { asks } from "./people-stubs";
 import { NOW } from "./stubs";
 import { pagePictures } from "./page-pictures";
 
 pagePictures([
   { name: "org-overview", path: "/org", ready: "Overview", at: NOW },
   { name: "people", path: "/org/people", ready: "People", at: NOW },
+  { name: "people-asking", path: "/org/people", ready: "People", at: NOW, overrides: asks() },
+  {
+    name: "people-decide",
+    path: "/org/people",
+    ready: "People",
+    at: NOW,
+    overrides: asks(),
+    opens: "Decide about the request of Priya Shah",
+  },
   { name: "person", path: "/org/people/usr_01jde6x3rgf8xsrbaebxn7q35d", ready: "Priya Shah", at: NOW },
   { name: "teams", path: "/org/teams", ready: "People", at: NOW },
   { name: "team", path: "/org/teams/team_01jde6x3rgf8xsrbaebxn7q36b", ready: "data-eng", at: NOW },

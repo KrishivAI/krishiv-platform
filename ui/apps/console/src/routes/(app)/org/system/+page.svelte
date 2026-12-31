@@ -20,7 +20,7 @@
   import { organizationQuery } from "#lib/frame/organization.ts";
   import { severalWorkspaces } from "#lib/frame/several.svelte.ts";
   import Problem from "#lib/health/Problem.svelte";
-  import { systemHealthQuery } from "#lib/health/queries.ts";
+  import { POLL_MS, systemHealthQuery } from "#lib/health/queries.ts";
   import { stateView } from "#lib/health/state.ts";
   import {
     figures,
@@ -56,7 +56,13 @@
   const organization = createQuery(organizationQuery);
   const spaces = createQuery(workspacesQuery);
   const ws = $derived(backTo(spaces.data));
-  const computes = createQuery(() => ({ ...computesQuery(ws ?? ""), enabled: ws !== undefined }));
+  // As often as the parts: the page says of both together that they work.
+  const computes = createQuery(() => ({
+    ...computesQuery(ws ?? ""),
+    enabled: ws !== undefined,
+    staleTime: 0,
+    refetchInterval: POLL_MS,
+  }));
   $effect(() => getLive()?.watch(["backup_schedule.update", "backup.create", "backup.finish", "backup.expire"]));
 
   let now = $state(Date.now());
@@ -159,7 +165,11 @@
 <div class="k-page">
   <PageHead
     title={m.title()}
-    lead={works && checked ? m.allWorks({ time: checked }) : undefined}
+    lead={!works || !checked
+      ? undefined
+      : severalWorkspaces() && ws !== undefined
+        ? m.allWorksIn({ name: ws, time: checked })
+        : m.allWorks({ time: checked })}
     help={m.help()}
     actions={schedule.data && !unreachable ? actions : undefined}
     bar={failed !== undefined}

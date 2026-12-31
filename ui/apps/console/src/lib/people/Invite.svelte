@@ -32,7 +32,6 @@
   type Refused = { person: NewPerson; what: string; reason: string };
 
   const client = useQueryClient();
-  const several = $derived(severalWorkspaces() === true);
   const reason = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
 
   // A role can be given everywhere, data only where the caller is a member: their row and their teams say where.
@@ -41,7 +40,10 @@
   const row = createQuery(() => ({ ...personQuery(me.data?.id ?? ""), enabled: me.data !== undefined }));
   const teams = createQuery(() => teamsQuery());
   const own = $derived(row.data && teams.data ? placesOf(row.data, teams.data) : undefined);
-  const places = $derived(own && every.data);
+  // Until the frame has read whether there are several, nothing is chosen for the person.
+  const places = $derived(own && severalWorkspaces() !== undefined ? every.data : undefined);
+  // The frame's list can be older than this one.
+  const several = $derived(severalWorkspaces() === true || (places?.length ?? 0) > 1);
   const unread = $derived(places ? undefined : [every, me, row, teams].find((q) => q.isError));
 
   let text = $state("");

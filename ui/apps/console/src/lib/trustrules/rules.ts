@@ -22,14 +22,16 @@ export function providerName(provider: string): string {
 export const ownIssuer = ({ provider, issuer }: Pick<TrustRule, "provider" | "issuer">): string | undefined =>
   provider === "github" || (provider === "gitlab" && issuer === GITLAB) ? undefined : issuer;
 
-/** What a rule is called where one line names it: the provider, the claim that tells its jobs apart, and the issuer
- * where two rules can differ in nothing else. */
-export function ruleName(rule: Pick<TrustRule, "provider" | "claims" | "issuer">): string {
-  const { provider, claims } = rule;
+/** A rule's title where the issuer stands beside it: the provider and the claim that tells its jobs apart. */
+export function ruleTitle({ provider, claims }: Pick<TrustRule, "provider" | "claims">): string {
   const what = claims.sub?.replace(/^system:serviceaccount:/, "") ?? claims.ref ?? claims.environment ?? "";
+  return m.ruleName({ provider: providerName(provider), what });
+}
+
+/** What a rule is called where one line names it: its title, and the issuer where two rules can differ in nothing else. */
+export function ruleName(rule: Pick<TrustRule, "provider" | "claims" | "issuer">): string {
   const issuer = ownIssuer(rule);
-  const name = { provider: providerName(provider), what };
-  return issuer ? m.ruleNameFrom({ ...name, issuer }) : m.ruleName(name);
+  return issuer ? m.ruleNameFrom({ name: ruleTitle(rule), issuer }) : ruleTitle(rule);
 }
 
 export const trustRulesQuery = (service_principal: string) => ({

@@ -39,6 +39,11 @@ const LOADS: Record<string, Phrase> = {
   create: [m.didLoadNew, m.toLoadNew],
   append: [m.didLoadMore, m.toLoadMore],
 };
+const STARTED: Record<string, Phrase[0]> = {
+  preview: m.startedPreview,
+  create: m.startedLoadNew,
+  append: m.startedLoadMore,
+};
 
 const VERBS: Record<string, Phrase> = {
   create: MAKE,
@@ -280,7 +285,7 @@ const words = (raw: string) =>
 const upper = (text: string) => text.charAt(0).toLocaleUpperCase(locale()) + text.slice(1);
 
 /** A detail of a record that is a text. */
-function detail(e: AuditEntry, key: string): string {
+function detail(e: { readonly details?: unknown }, key: string): string {
   const all = e.details as Record<string, unknown> | null | undefined;
   const value = all && Object.hasOwn(all, key) ? all[key] : undefined;
   return typeof value === "string" ? value : "";
@@ -311,6 +316,8 @@ function otherOf(e: AuditEntry, names: Names): string {
 
 /** The table a load made or added to: what the record is about to its reader. */
 const loadedInto = (e: AuditEntry) => (e.action === "table.load" ? detail(e, "target") : "");
+/** Whether the record's name is that of its object: a load names the table, and its object is the volume of the file. */
+export const namesObject = (e: AuditEntry) => !loadedInto(e);
 const fullName = (e: AuditEntry, names: Names) =>
   loadedInto(e) || e.object?.name || names.get(e.object?.id ?? "") || "";
 const lastPart = (e: AuditEntry, name: string) =>
@@ -345,6 +352,16 @@ function phraseOf(e: AuditEntry) {
   return own(WHOLE, e.action) ?? own(VERBS, e.action.slice(e.action.indexOf(".") + 1));
 }
 
+/** What a heading is made from: a record, or only the outcome somebody looks for. */
+interface Titled {
+  readonly outcome: string;
+  readonly action?: string;
+  readonly details?: unknown;
+}
+/** A load is written down when it is accepted, and once more when it has ended: only the second says whether it worked. */
+const isStart = (e: Titled) =>
+  e.outcome === "allowed" && e.action === "table.load" && detail(e, "state") === "accepted";
+
 /** What was done or asked for, without who: "Read main.hr.salaries", "Make the job nightly". */
 export function whatOf(e: AuditEntry, names: Names): string {
   const what = (isRead(e) && fullName(e, names)) || thingOf(e, names).what;
@@ -362,6 +379,7 @@ export function sentence(e: AuditEntry, names: Names): string {
   const said = { who, what: thingOf(e, names).what, other: otherOf(e, names) };
   const phrase = phraseOf(e);
   if (!phrase) return m.unknownAction({ who, action: words(e.action) });
+  if (isStart(e)) return (own(STARTED, detail(e, "mode")) ?? m.startedLoad)(said);
   if (e.outcome === "allowed") return phrase[0](said);
   const asked = { who, do: phrase[1](said) };
   // Nobody forbids a person to sign in: the password or the code was wrong.
@@ -423,7 +441,8 @@ export function actionText(action: string): string {
 }
 
 /** The result in one word, over an open record. */
-export function heading(e: Pick<AuditEntry, "outcome">): string {
+export function heading(e: Titled): string {
+  if (isStart(e)) return m.started();
   if (e.outcome === "denied") return m.refused();
   return e.outcome === "failed" ? m.failed() : m.done();
 }

@@ -55,6 +55,7 @@ export const unreachableBody = (): string => msg("system", "unreachableBody", "N
 export const figureFreePercent = (): string => msg("system", "figureFreePercent", "Free share");
 export const versionPlatform = (): string => msg("system", "versionPlatform", "Platform");
 export const allWorks = (values: { time: string | number }): string => msg("system", "allWorks", "Everything works, checked at {time}", values);
+export const allWorksIn = (values: { name: string | number; time: string | number }): string => msg("system", "allWorksIn", "Krishiv and the computes in {name} work, checked at {time}", values);
 export const health = (): string => msg("system", "health", "Health");
 export const computes = (): string => msg("system", "computes", "Computes");
 export const computesIn = (values: { name: string | number }): string => msg("system", "computesIn", "Computes in {name}", values);
@@ -110,7 +111,7 @@ export const reasonStorageError = (): string => msg("system", "reasonStorageErro
 export const doSlow = (): string => msg("system", "doSlow", "Look at the load on the database and on this machine.");
 export const doPoolFull = (): string => msg("system", "doPoolFull", "Wait a minute. If it stays, look at the load on the database.");
 export const doFinishUpdate = (): string => msg("system", "doFinishUpdate", "The last update was not finished. Finish it on the machine that runs Krishiv.");
-export const doNotWritable = (): string => msg("system", "doNotWritable", "Let Krishiv write to this folder again. Until then no data can be saved.");
+export const doNotWritable = (): string => msg("system", "doNotWritable", "Let Krishiv write to the storage folder again. Until then no data can be saved.");
 export const doNotAFolder = (): string => msg("system", "doNotAFolder", "Choose a folder for the storage in the settings of the install.");
 export const doReplaced = (): string => msg("system", "doReplaced", "Put the folder back, or restart Krishiv to use the new one.");
 export const doMakeRoom = (): string => msg("system", "doMakeRoom", "Make room on the disk that holds your data.");

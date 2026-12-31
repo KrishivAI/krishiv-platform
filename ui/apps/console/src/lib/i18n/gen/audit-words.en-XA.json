@@ -121,12 +121,16 @@
   "toReadOutput": "[réád thé öütpüt öf {what} ········]",
   "didLoad": "[{who} löádéd dátá fröm á fîlé ··········]",
   "toLoad": "[löád dátá fröm á fîlé ·······]",
+  "startedLoad": "[{who} štártéd tö löád dátá fröm á fîlé ··············]",
   "didPreview": "[{who} löökéd át á fîlé îñ {what} ···········]",
   "toPreview": "[löök át á fîlé îñ {what} ········]",
+  "startedPreview": "[{who} áškéd tö löök át á fîlé îñ {what} ··············]",
   "didLoadNew": "[{who} mádé {what} fröm á fîlé ··········]",
   "toLoadNew": "[máké {what} fröm á fîlé ········]",
+  "startedLoadNew": "[{who} štártéd tö máké {what} fröm á fîlé ··············]",
   "didLoadMore": "[{who} áddéd röwš fröm á fîlé tö {what} ··············]",
   "toLoadMore": "[ádd röwš fröm á fîlé tö {what} ··········]",
+  "startedLoadMore": "[{who} štártéd tö ádd röwš fröm á fîlé tö {what} ·················]",
   "didDownloadResult": "[{who} döwñlöádéd á réšült ········]",
   "toDownloadResult": "[döwñlöád á réšült ·····]",
   "didMe": "[{who} çháñgéd théîr öwñ détáîlš ···········]",
@@ -257,5 +261,6 @@
   "canManage": "[máñágé ·]",
   "refused": "[Réfüšéd ·]",
   "failed": "[Fáîléd ·]",
-  "done": "[Döñé ·]"
+  "done": "[Döñé ·]",
+  "started": "[Štártéd ·]"
 }

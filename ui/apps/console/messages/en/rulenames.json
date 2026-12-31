@@ -3,5 +3,5 @@
   "gitlab": "GitLab CI",
   "kubernetes": "Kubernetes",
   "ruleName": "{provider}, {what}",
-  "ruleNameFrom": "{provider}, {what}, {issuer}"
+  "ruleNameFrom": "{name}, {issuer}"
 }

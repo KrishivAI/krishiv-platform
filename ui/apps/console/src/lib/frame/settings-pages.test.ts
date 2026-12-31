@@ -38,6 +38,12 @@ describe("the pages of the settings", () => {
       expect(more(several)).not.toContain("/org/audit");
     }
   });
+  it("have the organization's own settings where no tab of the workspace's leads there", () => {
+    const has = (several: boolean, ids: readonly string[]) =>
+      paths(of(true, several, ids).more).includes("/org/settings");
+    expect([has(true, ALL), has(false, ["home"]), has(false, ALL)]).toEqual([true, true, false]);
+    expect(paths(of(false, true).more)).not.toContain("/org/settings");
+  });
   it("open the organization's audit log for an administrator who may not see the workspace's", () => {
     expect(paths(of(true, true, ["home"]).running)).toEqual(["/org/audit", "/org/system"]);
   });

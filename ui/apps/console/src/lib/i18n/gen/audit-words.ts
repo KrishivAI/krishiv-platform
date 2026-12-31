@@ -128,12 +128,16 @@ export const didReadOutput = (values: { who: string | number; what: string | num
 export const toReadOutput = (values: { what: string | number }): string => msg("audit-words", "toReadOutput", "read the output of {what}", values);
 export const didLoad = (values: { who: string | number }): string => msg("audit-words", "didLoad", "{who} loaded data from a file", values);
 export const toLoad = (): string => msg("audit-words", "toLoad", "load data from a file");
+export const startedLoad = (values: { who: string | number }): string => msg("audit-words", "startedLoad", "{who} started to load data from a file", values);
 export const didPreview = (values: { who: string | number; what: string | number }): string => msg("audit-words", "didPreview", "{who} looked at a file in {what}", values);
 export const toPreview = (values: { what: string | number }): string => msg("audit-words", "toPreview", "look at a file in {what}", values);
+export const startedPreview = (values: { who: string | number; what: string | number }): string => msg("audit-words", "startedPreview", "{who} asked to look at a file in {what}", values);
 export const didLoadNew = (values: { who: string | number; what: string | number }): string => msg("audit-words", "didLoadNew", "{who} made {what} from a file", values);
 export const toLoadNew = (values: { what: string | number }): string => msg("audit-words", "toLoadNew", "make {what} from a file", values);
+export const startedLoadNew = (values: { who: string | number; what: string | number }): string => msg("audit-words", "startedLoadNew", "{who} started to make {what} from a file", values);
 export const didLoadMore = (values: { who: string | number; what: string | number }): string => msg("audit-words", "didLoadMore", "{who} added rows from a file to {what}", values);
 export const toLoadMore = (values: { what: string | number }): string => msg("audit-words", "toLoadMore", "add rows from a file to {what}", values);
+export const startedLoadMore = (values: { who: string | number; what: string | number }): string => msg("audit-words", "startedLoadMore", "{who} started to add rows from a file to {what}", values);
 export const didDownloadResult = (values: { who: string | number }): string => msg("audit-words", "didDownloadResult", "{who} downloaded a result", values);
 export const toDownloadResult = (): string => msg("audit-words", "toDownloadResult", "download a result");
 export const didMe = (values: { who: string | number }): string => msg("audit-words", "didMe", "{who} changed their own details", values);
@@ -262,3 +266,4 @@ export const canManage = (): string => msg("audit-words", "canManage", "manage")
 export const refused = (): string => msg("audit-words", "refused", "Refused");
 export const failed = (): string => msg("audit-words", "failed", "Failed");
 export const done = (): string => msg("audit-words", "done", "Done");
+export const started = (): string => msg("audit-words", "started", "Started");

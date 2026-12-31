@@ -121,12 +121,16 @@
   "toReadOutput": "read the output of {what}",
   "didLoad": "{who} loaded data from a file",
   "toLoad": "load data from a file",
+  "startedLoad": "{who} started to load data from a file",
   "didPreview": "{who} looked at a file in {what}",
   "toPreview": "look at a file in {what}",
+  "startedPreview": "{who} asked to look at a file in {what}",
   "didLoadNew": "{who} made {what} from a file",
   "toLoadNew": "make {what} from a file",
+  "startedLoadNew": "{who} started to make {what} from a file",
   "didLoadMore": "{who} added rows from a file to {what}",
   "toLoadMore": "add rows from a file to {what}",
+  "startedLoadMore": "{who} started to add rows from a file to {what}",
   "didDownloadResult": "{who} downloaded a result",
   "toDownloadResult": "download a result",
   "didMe": "{who} changed their own details",
@@ -257,5 +261,6 @@
   "canManage": "manage",
   "refused": "Refused",
   "failed": "Failed",
-  "done": "Done"
+  "done": "Done",
+  "started": "Started"
 }

@@ -143,7 +143,8 @@ test.describe("one workspace or several", () => {
 
   test("a role in two workspaces is counted while the list of workspaces is unread", async ({ page }) => {
     const workspaces = WORKSPACES.items.map(({ id, name }) => ({ id, name, role: "admin" }));
-    const [person] = PEOPLE.items;
+    // Not the caller: whose own two workspaces already say that there are several.
+    const [, person] = PEOPLE.items;
     const [team] = TEAMS.items;
     if (!person || !team) throw new Error("the stubs hold a person and a team");
     await stubApi(page, {

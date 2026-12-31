@@ -56,6 +56,7 @@ export const unset = (): string => msg("audit", "unset", "Not set");
 export const chain = (): string => msg("audit", "chain", "How it was decided");
 export const details = (): string => msg("audit", "details", "Details");
 export const find = (): string => msg("audit", "find", "Find a person, table or change");
+export const findShort = (): string => msg("audit", "findShort", "Find a change");
 export const findOrg = (): string => msg("audit", "findOrg", "Find a person or change");
 export const findOne = (): string => msg("audit", "findOne", "Find a table or change");
 export const groupPeople = (): string => msg("audit", "groupPeople", "People");

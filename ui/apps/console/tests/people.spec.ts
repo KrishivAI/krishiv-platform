@@ -3,17 +3,8 @@
 // People: one row each with when they were last here and their role; whoever asks for access is answered here; Invite
 // sends one request per address and shows each link once, with what did not work named. The rest is on a person's page.
 import { expect, test, type Page } from "@playwright/test";
-import {
-  ACCESS_REQUESTS_PAGE,
-  ALL_WORKSPACES,
-  nextPoll,
-  NOW,
-  PEOPLE,
-  runningClock,
-  stubApi,
-  ONE_WORKSPACE,
-  type Overrides,
-} from "./stubs";
+import { ALL_WORKSPACES, nextPoll, NOW, PEOPLE, runningClock, stubApi, ONE_WORKSPACE, type Overrides } from "./stubs";
+import { asks, REQUESTS } from "./people-stubs";
 import { fitsEverywhere } from "./widths";
 
 async function open(page: Page, overrides: Overrides = {}) {
@@ -234,23 +225,6 @@ test("an address already in the organization fails alone and stays in the field"
   await expect(invite(page).getByLabel("Email")).toHaveValue("Taken One <taken@example.com>");
 });
 
-const REQUESTS = `/api/v1/w/${ACME}/access-requests`;
-/** Priya asks to read the dashboard Sales overview. */
-const asks = (): Overrides => {
-  const page = (ACCESS_REQUESTS_PAGE[`GET ${REQUESTS}`] as { json: { items: { id: string; requester: object }[] } })
-    .json;
-  return {
-    ...ONE_WORKSPACE,
-    [`GET ${REQUESTS}`]: {
-      json: {
-        items: page.items
-          .filter((r) => r.id === "arq_2")
-          .map((r) => ({ ...r, requester: { kind: "person", id: PEOPLE.items[3]?.id, name: "Priya Shah" } })),
-      },
-    },
-  };
-};
-
 test("whoever asks for access says so in their row, and Decide declines it from there", async ({ page }) => {
   const stubs = await open(page, { ...asks(), [`POST ${REQUESTS}/arq_2:decline`]: { json: {} } });
   const row = rows(page).last();
@@ -272,6 +246,31 @@ test("with several workspaces a request says which one it is about", async ({ pa
   await expect(row).toContainText("Asks to read Sales overview, in acme");
   await row.getByRole("button", { name: "Decide about the request of Priya Shah" }).click();
   await expect(page.getByRole("dialog").getByLabel("Workspace", { exact: true })).toHaveValue("acme");
+});
+
+test("until the frame knows how many workspaces there are, no request is decided and nobody is invited", async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(new Date(NOW));
+  await stubApi(page, { ...ALL_WORKSPACES, [`GET ${REQUESTS}`]: asks()[`GET ${REQUESTS}`] ?? {} });
+  const list = Promise.withResolvers<void>();
+  await page.route(/\/api\/v1\/org\/workspaces\?page_size=100$/, async (route) => {
+    await list.promise;
+    await route.fallback();
+  });
+  const asked = page.waitForResponse((r) => new URL(r.url()).pathname === REQUESTS);
+  await page.goto("/org/people");
+  await asked;
+  await expect(rows(page).last()).toContainText("Priya Shah");
+  const every = page.waitForResponse((r) => r.url().includes("/api/v1/org/workspaces?page_size=1000"));
+  await openInvite(page);
+  await every;
+  await expect(invite(page).getByLabel("Email")).toBeVisible();
+  await expect(invite(page).getByRole("radio")).toHaveCount(0);
+  await expect(page.getByText("Asks to read Sales overview")).toHaveCount(0);
+  list.resolve();
+  await expect(invite(page).getByLabel("Workspace", { exact: true })).toHaveValue("");
+  await expect(rows(page).last()).toContainText("Asks to read Sales overview, in acme");
 });
 
 test("a request somebody else has answered says so in the window", async ({ page }) => {

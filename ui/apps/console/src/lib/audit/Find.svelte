@@ -47,6 +47,10 @@
   const client = useQueryClient();
   const label = $derived(people ? (ws ? m.find() : m.findOrg()) : m.findOne());
 
+  /** The box's name does not fit in it on a phone, where a hint that is cut says less than a short one. */
+  let width = $state(innerWidth);
+  const hint = $derived(people && ws && width < 600 ? m.findShort() : label);
+
   let text = $state("");
   let open = $state(false);
   let active = $state(0);
@@ -145,6 +149,8 @@
   }
 </script>
 
+<svelte:window bind:innerWidth={width} />
+
 <div class="k-input-icon au-find">
   <Icon name="search" />
   <input
@@ -152,7 +158,7 @@
     type="text"
     role="combobox"
     aria-label={label}
-    placeholder={label}
+    placeholder={hint}
     aria-expanded={open && options.length > 0}
     aria-controls="{uid}-list"
     aria-autocomplete="list"

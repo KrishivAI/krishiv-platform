@@ -10,4 +10,4 @@ export const github = (): string => msg("rulenames", "github", "GitHub Actions")
 export const gitlab = (): string => msg("rulenames", "gitlab", "GitLab CI");
 export const kubernetes = (): string => msg("rulenames", "kubernetes", "Kubernetes");
 export const ruleName = (values: { provider: string | number; what: string | number }): string => msg("rulenames", "ruleName", "{provider}, {what}", values);
-export const ruleNameFrom = (values: { provider: string | number; what: string | number; issuer: string | number }): string => msg("rulenames", "ruleNameFrom", "{provider}, {what}, {issuer}", values);
+export const ruleNameFrom = (values: { name: string | number; issuer: string | number }): string => msg("rulenames", "ruleNameFrom", "{name}, {issuer}", values);

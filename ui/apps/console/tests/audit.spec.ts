@@ -236,6 +236,23 @@ test("one record at the right: its facts, the rest for support, and everything a
   expect(reads()).toHaveLength(3);
 });
 
+test("a load that was accepted is only started, and the volume is not offered under the table's name", async ({
+  page,
+}) => {
+  const volume = { kind: "volume", id: "vol_1" };
+  const one = { ...AUDIT_FIRST[0]!, action: "table.load", object: volume, changes: [] };
+  const items = [
+    { ...one, id: "aud_end", outcome: "failed", details: { operation: "op_1", state: "failed" } },
+    { ...one, id: "aud_start", details: { mode: "create", target: "main.hr.salaries", state: "accepted" } },
+  ];
+  await open(page, "", { [`GET ${WS}/audit`]: { json: { items } } });
+  await expect(rows(page).nth(0)).toContainText("Asha Rao could not load data from a file");
+  await row(page, "Asha Rao started to make the table salaries from a file").click();
+  const record = panel(page, "Started");
+  await expect(record.getByRole("button", { name: "All by Asha Rao" })).toBeVisible();
+  await expect(record.getByRole("button", { name: /^All about/ })).toHaveCount(0);
+});
+
 test("a changed secret says only that it changed, and what the server withholds is left out", async ({ page }) => {
   await open(page);
   await row(page, SECRET).click();

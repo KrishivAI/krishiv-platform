@@ -87,15 +87,18 @@
   }}
   {onclose}
 >
-  <Combo
-    label={m.who()}
-    placeholder={m.whoPlaceholder()}
-    bind:picked
-    bind:text={named}
-    error={sent && !picked ? m.pickWho() : undefined}
-    {find}
-    word={(p) => kindWord(p.kind)}
-  />
+  <!-- Each workspace finds its own people: what another one found goes with its list. -->
+  {#key where}
+    <Combo
+      label={m.who()}
+      placeholder={m.whoPlaceholder()}
+      bind:picked
+      bind:text={named}
+      error={sent && !picked ? m.pickWho() : undefined}
+      {find}
+      word={(p) => kindWord(p.kind)}
+    />
+  {/key}
   {#if places.length > 1}
     <Field label={m.where()}>
       {#snippet control(at)}

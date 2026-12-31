@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { uuidOf } from "#lib/catalog/owner.ts";
 import type { AuditEntry } from "./model.ts";
-import { actionText, iconOf, lineOf, sentence } from "./sentence.ts";
+import { actionText, heading, iconOf, lineOf, sentence } from "./sentence.ts";
 
 const NOW = Date.parse("2026-11-28T17:41:00Z");
 const TEAM = "team_01jde6x3rgf8xsrbaebxn7q36b";
@@ -76,6 +76,21 @@ describe("the sentence of a record", () => {
     expect(say("table.load", load("append", { outcome: "denied" }))).toBe(
       "Asha Rao was not allowed to add rows from a file to the table salaries",
     );
+    const accepted = (mode: string) => load(mode, { details: { mode, target: "main.hr.salaries", state: "accepted" } });
+    expect(say("table.load", accepted("create"))).toBe("Asha Rao started to make the table salaries from a file");
+    expect(say("table.load", accepted("append"))).toBe(
+      "Asha Rao started to add rows from a file to the table salaries",
+    );
+    expect(say("table.load", { object: volume, details: { state: "accepted" } })).toBe(
+      "Asha Rao started to load data from a file",
+    );
+    const looks = { object: volume, details: { mode: "preview", state: "accepted" } };
+    expect(say("table.load", looks)).toBe("Asha Rao asked to look at a file in a volume");
+    expect(heading({ outcome: "allowed", action: "table.load", details: { state: "accepted" } })).toBe("Started");
+    expect(heading({ outcome: "allowed", action: "table.load", details: { state: "succeeded" } })).toBe("Done");
+    // Its end has neither the table nor what was asked for.
+    const ended = { object: volume, details: { state: "failed" }, outcome: "failed" };
+    expect(say("table.load", ended)).toBe("Asha Rao could not load data from a file");
     expect(say("table.load", { object: volume })).toBe("Asha Rao loaded data from a file");
     expect(actionText("table.load")).toBe("Load data from a file");
   });

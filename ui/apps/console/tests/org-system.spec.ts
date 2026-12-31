@@ -3,7 +3,7 @@
 // The System page: what is wrong with what to do, a row for each part, the backups and the version; that it reads again
 // by itself; and that what could not be read is never shown as a number or as healthy.
 import { expect, test, type Page } from "@playwright/test";
-import { BACKUPS, NOW, stubApi, SYSTEM_HEALTH, type Overrides } from "./stubs";
+import { ALL_WORKSPACES, BACKUPS, COMPUTES, NOW, ONE_WORKSPACE, stubApi, SYSTEM_HEALTH, type Overrides } from "./stubs";
 
 const PATH = "/api/v1/org/system/health";
 const READ = `GET ${PATH}`;
@@ -57,7 +57,7 @@ test("what is wrong comes first with what to do; then each part with one figure"
     "Version",
   ]);
   const storage = problem(page, "The storage folder cannot be written");
-  await expect(storage).toContainText("Let Krishiv write to this folder again.");
+  await expect(storage).toContainText("Let Krishiv write to the storage folder again.");
   // The server's own words, with its settings and commands, are for the support.
   await expect(storage.getByText("KRISHIV_STORAGE_ROOT")).toBeHidden();
   await expect(storage.getByText("not_writable")).toBeHidden();
@@ -86,7 +86,7 @@ test("what is wrong comes first with what to do; then each part with one figure"
 });
 
 test("when all is well it says so, and nothing else stands above the rows", async ({ page }) => {
-  await open(page, ALL_WELL);
+  await open(page, { ...ALL_WELL, ...ONE_WORKSPACE });
   await expect(page.getByText(/^Everything works, checked at 5:40\sPM$/)).toBeVisible();
   await expect(page.getByRole("heading", { level: 2 })).toHaveText(["Health", "Backups", "Version"]);
   await expect(row(page, "Signing key")).toContainText("Renews by itself on December 28");
@@ -100,6 +100,23 @@ test("computes that could not be read are not said to work", async ({ page }) =>
   });
   await expect(row(page, "Computes")).toContainText("Could not be read");
   await expect(page.getByText(/^Everything works/)).toHaveCount(0);
+});
+
+test("a compute that fails while the page is open ends the word that everything works", async ({ page }) => {
+  const all: Overrides = { ...ALL_WELL };
+  await open(page, all);
+  await expect(page.getByText(/work.*, checked at/)).toBeVisible();
+  all["GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes"] = {
+    json: { items: COMPUTES.items.map((c) => ({ ...c, state: "failed" })) },
+  };
+  await page.clock.runFor(31_000);
+  await expect(row(page, "Computes")).toContainText("not working");
+  await expect(page.getByText(/work.*, checked at/)).toHaveCount(0);
+});
+
+test("with several workspaces it says whose computes work", async ({ page }) => {
+  await open(page, { ...ALL_WELL, ...ALL_WORKSPACES });
+  await expect(page.getByText(/^Krishiv and the computes in acme work, checked at 5:40\sPM$/)).toBeVisible();
 });
 
 test("while older backups are not read, only the newest are said to have failed", async ({ page }) => {

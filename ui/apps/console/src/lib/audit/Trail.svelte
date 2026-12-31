@@ -307,7 +307,7 @@
     {#if giveHref}
       <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- the page resolved it -->
       <a class="k-btn" href={giveHref}>{m.giveAccess()}</a>
-    {:else if e.object?.id && name && filters.object_id !== e.object.id}
+    {:else if e.object?.id && name && say.namesObject(e) && filters.object_id !== e.object.id}
       <button
         type="button"
         class="k-btn"

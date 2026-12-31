@@ -12,7 +12,14 @@
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import { SOON_DAYS, serviceTokens, type Token, type TokenScope } from "#lib/tokens/sources.ts";
-  import { deleteTrustRule, ruleName, type TrustRule, trustRulesQuery } from "#lib/trustrules/rules.ts";
+  import {
+    deleteTrustRule,
+    ownIssuer,
+    ruleName,
+    ruleTitle,
+    type TrustRule,
+    trustRulesQuery,
+  } from "#lib/trustrules/rules.ts";
   import ListRow from "#lib/ui/ListRow.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import { dayText } from "#lib/day.ts";
@@ -59,6 +66,7 @@
       mayText(r.scope),
       r.keys_pasted ? ways.pastedKeys() : "",
       used(r.last_used_at),
+      ownIssuer(r) ?? "",
     ]);
 
   // What is asked about stays while its dialog closes.
@@ -179,7 +187,13 @@
           </button>
           {@render menu(name, { is: "rule", of: r })}
         {/snippet}
-        <ListRow icon="code" {name} line={ruleLine(r)} tone={soon(r.expires_at) ? "warn" : undefined} {end} />
+        <ListRow
+          icon="code"
+          name={ruleTitle(r)}
+          line={ruleLine(r)}
+          tone={soon(r.expires_at) ? "warn" : undefined}
+          {end}
+        />
       {/each}
       {#if rules.data && !(account.deactivated && rules.data.length)}
         <ListRow

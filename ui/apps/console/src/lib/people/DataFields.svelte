@@ -66,15 +66,17 @@
 </script>
 
 <div class="g-fields">
-  <Combo
-    label={m.data()}
-    placeholder={m.dataPlaceholder()}
-    bind:picked={target}
-    bind:text
-    {error}
-    find={(q) => findData(client, ws, q)}
-    word={(t) => kindWord(t.kind)}
-  />
+  {#key ws}
+    <Combo
+      label={m.data()}
+      placeholder={m.dataPlaceholder()}
+      bind:picked={target}
+      bind:text
+      {error}
+      find={(q) => findData(client, ws, q)}
+      word={(t) => kindWord(t.kind)}
+    />
+  {/key}
   <Field label={m.can()}>
     {#snippet control(at)}
       <span class="k-select-wrap">

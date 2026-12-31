@@ -175,6 +175,27 @@ test("moving Give access to another workspace keeps the person of the page and d
   await expect(who).toHaveValue("Priya Shah");
 });
 
+test("Give access offers nobody that was found in another workspace", async ({ page }) => {
+  await open(page, PRIYA?.id, ALL_WORKSPACES);
+  await press(page, "Give access");
+  const dialog = page.getByRole("dialog", { name: "Give access" });
+  const who = dialog.getByRole("combobox", { name: "Person, team or service account" });
+  await who.fill("asha");
+  await expect(dialog.getByRole("option", { name: /^Asha/ })).toBeVisible();
+  const second = Promise.withResolvers<void>();
+  await page.route(/\/principals\?q=asha$/, async (route) => {
+    await second.promise;
+    await route.fulfill({ json: { items: [{ id: ASHA?.id, name: ASHA?.name, kind: "person" }] } });
+  });
+  await dialog.getByRole("combobox", { name: "Workspace" }).selectOption("samples");
+  const again = page.waitForRequest(/\/principals\?q=asha$/);
+  await who.fill("asha");
+  await again;
+  await expect(dialog.getByRole("option", { name: /^Asha/ })).toHaveCount(0);
+  second.resolve();
+  await expect(dialog.getByRole("option", { name: /^Asha/ })).toBeVisible();
+});
+
 test("a name in the people list opens the person's page", async ({ page }) => {
   await page.clock.setFixedTime(new Date(NOW));
   const stubs = await stubApi(page);

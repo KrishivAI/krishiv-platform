@@ -79,6 +79,8 @@ export function settingsPages({ ws, ids, org, several }: SettingsOf): SettingsPa
       settings && WEBHOOKS_SERVED && page("webhooks", "bell", `${base}/settings/webhooks`, m.webhooks()),
       org && page("quotas", "usage", "/org/quotas", m.quotas()),
       org && page("flags", "code", "/org/flags", m.flags()),
+      // With one workspace it is a tab of the general settings, for who may open those.
+      org && (several || !settings) && page("organization", "home", "/org/settings", m.organization()),
       org && several && page("workspaces", "layers", "/org/workspaces", m.workspaces()),
       org && several && own.has("audit") && page("organization-audit", "audit", "/org/audit", m.organizationAudit()),
     ),

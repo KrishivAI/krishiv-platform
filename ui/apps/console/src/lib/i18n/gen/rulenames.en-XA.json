@@ -3,5 +3,5 @@
   "gitlab": "[GîtLáb ÇÎ ··]",
   "kubernetes": "[Kübérñétéš ··]",
   "ruleName": "[{provider}, {what} ······]",
-  "ruleNameFrom": "[{provider}, {what}, {issuer} ··········]"
+  "ruleNameFrom": "[{name}, {issuer} ·····]"
 }

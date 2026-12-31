@@ -37,7 +37,6 @@
   const LONG = 10;
 
   const client = useQueryClient();
-  const several = $derived(severalWorkspaces() === true);
   const list = createQuery(() => peopleQuery());
   const teams = createQuery(() => teamsQuery());
   const me = createQuery(meQuery);
@@ -55,6 +54,7 @@
   // The requests of every workspace the caller is in: no other shows them. One that cannot be read hides nobody: its rows say less.
   const mine = $derived(people.find((p) => p.id === me.data?.id));
   const places = $derived(mine && teams.data ? placesOf(mine, teams.data) : []);
+  const several = $derived(severalWorkspaces() === true || places.length > 1);
   const asking = createQueries(() => ({
     queries: places.map((w) => ({
       queryKey: [...requestsKey(w.id), "~open"] as const,
@@ -78,10 +78,10 @@
   }));
   type Asked = { ws: string; place: string; request: AccessRequest };
   let answered = $state.raw<readonly string[]>([]);
-  /** The oldest open request of each person. */
+  /** The oldest open request of each person; none before it is known whether its workspace has to be named. */
   const requests = $derived.by(() => {
     const first: Record<string, Asked> = {};
-    if (!me.data) return first;
+    if (!me.data || severalWorkspaces() === undefined) return first;
     for (const [i, w] of places.entries())
       for (const request of waiting(asking[i]?.data ?? [], me.data.id)) {
         if (answered.includes(request.id)) continue;
