@@ -602,6 +602,12 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
                 .map(String::as_str)
                 .chain(self.protocols.iter().map(|p| p.root)),
         );
+        config.cross_site_forms = self
+            .mounted
+            .iter()
+            .filter(|entry| entry.cross_site_form)
+            .map(|entry| entry.path)
+            .collect();
         let mut routes = Router::new();
         for (path, methods) in self.routes {
             // The mark is checked both ways: an inner form answers only a request `split_action` rewrote, so a

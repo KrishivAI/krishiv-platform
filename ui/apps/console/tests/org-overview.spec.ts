@@ -59,6 +59,14 @@ test("lists two identity providers that have the same name", async ({ page }) =>
   await expect(providers.nth(1)).toContainText("Off");
 });
 
+test("lists the providers of an added sign-in method beside those of OpenID Connect", async ({ page }) => {
+  const sign_in = { ...OVERVIEW.sign_in, providers_total: 3, providers: [{ name: "Acme SSO", enabled: true }] };
+  await stubApi(page, { [READ]: { json: { ...OVERVIEW, sign_in } } });
+  await page.goto("/org");
+  const providers = page.getByRole("region", { name: "Sign-in" }).getByRole("listitem");
+  await expect(providers).toHaveText(["Acme Entra ID", /Old Okta/, "Acme SSO", "and 2 more"]);
+});
+
 test("says how many more identity providers there are", async ({ page }) => {
   await stubApi(page, {
     [READ]: { json: { ...OVERVIEW, sign_in: { ...OVERVIEW.sign_in, oidc_providers_total: 23 } } },

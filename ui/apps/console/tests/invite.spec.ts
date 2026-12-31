@@ -151,6 +151,18 @@ test("oidc only: accepting sends the browser to the provider", async ({ page }) 
   await expect(page).toHaveURL(IDP);
 });
 
+test("a provider of an added sign-in method alone: accepting sends the browser to it", async ({ page }) => {
+  const methods = { ...NO_PASSWORD, oidc: [], providers: [{ id: "sip_1", name: "Acme", method: "test" }] };
+  await stubApi(page, { "GET /api/v1/auth/invitations/c0de": { json: { ...INVITATION, methods } } });
+  await answerWith(page, "POST", "/api/v1/auth/invitations/c0de:accept", { json: { authorization_url: IDP } });
+  await page.route("https://idp.example.test/**", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<title>Acme</title>" }),
+  );
+  await page.goto("/invite/c0de");
+  await page.getByRole("button", { name: "Continue with Acme" }).click();
+  await expect(page).toHaveURL(IDP);
+});
+
 test("passkey only: accepting enrols a passkey, then the codes and the console", async ({ page }) => {
   await standInPasskey(page);
   await stubApi(page, {

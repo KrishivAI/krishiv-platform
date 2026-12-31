@@ -12,6 +12,7 @@ use krishiv_platform_store::Store;
 use krishiv_platform_store::plugin::{PluginSchema, Purge, is_plugin_name};
 use krishiv_platform_store::queue::housekeeping::Work;
 use krishiv_platform_store::restore::TableRule;
+use krishiv_platform_store::ways_in::valid_method;
 use krishiv_platform_types::events::{EventDef, REGISTRY};
 use krishiv_platform_types::{AUDIT_ACTIONS, AuditAction};
 
@@ -76,8 +77,8 @@ pub trait Plugin: Send + Sync {
 }
 
 impl Extensions {
-    /// Whether the plug-ins can be linked together: names, tables, actions, events and parameters are well formed, and
-    /// none is another plug-in's or the platform's.
+    /// Whether the plug-ins and the sign-in methods can be linked together: names, tables, actions, events and
+    /// parameters are well formed, and none is another's or the platform's.
     ///
     /// # Errors
     /// [`ServeError::Config`] naming every fault.
@@ -155,11 +156,25 @@ impl Extensions {
                 }
             }
         }
+        let mut methods = BTreeSet::new();
+        for method in &self.sign_in {
+            let name = method.name();
+            if !valid_method(name) {
+                faults.push(format!("`{name}` is no name for a sign-in method"));
+            }
+            if !methods.insert(name) {
+                faults.push(format!("two sign-in methods are named `{name}`"));
+            }
+        }
         if faults.is_empty() {
             Ok(())
         } else {
             Err(ServeError::Config(faults.join("; ")))
         }
+    }
+
+    pub(crate) fn sign_in_names(&self) -> Vec<&'static str> {
+        self.sign_in.iter().map(|method| method.name()).collect()
     }
 
     /// The plug-ins' schemas, in the order they are linked.
@@ -245,6 +260,10 @@ fn dotted(text: &str) -> bool {
 mod tests {
     use super::*;
     use krishiv_platform_api::{Credential, Method};
+    use krishiv_platform_identity::sign_in_method::{
+        Answer, BeginRequest, FinishRequest, MethodError, MethodFuture, ProvenIdentity,
+        SignInMethod,
+    };
     use krishiv_platform_types::AuditRecords;
 
     struct Named {
@@ -315,6 +334,37 @@ mod tests {
             ..named("one")
         };
         assert_eq!(refusal(vec![one, named("two")]), None);
+    }
+
+    #[test]
+    fn a_sign_in_method_has_a_name_of_its_own() {
+        #[derive(Debug)]
+        struct Method(&'static str);
+        impl SignInMethod for Method {
+            fn name(&self) -> &'static str {
+                self.0
+            }
+            fn answer(&self) -> Answer {
+                Answer::Query
+            }
+            fn begin<'a>(&'a self, _: &'a BeginRequest<'a>) -> MethodFuture<'a, String> {
+                Box::pin(async { Err(MethodError::Refused("a test")) })
+            }
+            fn finish<'a>(&'a self, _: &'a FinishRequest<'a>) -> MethodFuture<'a, ProvenIdentity> {
+                Box::pin(async { Err(MethodError::Refused("a test")) })
+            }
+        }
+        let refusal = |names: &[&'static str]| {
+            let ext = Extensions {
+                sign_in: names.iter().map(|n| Arc::new(Method(n)) as _).collect(),
+                ..Extensions::open()
+            };
+            ext.check().err().map(|e| e.to_string())
+        };
+        assert_eq!(refusal(&["one", "two"]), None);
+        let refused = refusal(&["oidc", "one", "one"]).unwrap_or_default();
+        assert!(refused.contains("`oidc` is no name"), "{refused}");
+        assert!(refused.contains("are named `one`"), "{refused}");
     }
 
     /// `path` is in routes of the platform too, whose records leave it out.

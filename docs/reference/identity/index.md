@@ -127,6 +127,21 @@ exactly. The console origin is `KRISHIV_CONSOLE_URL` as the server reads it, wit
 The console must be served over `https` (or at `localhost`): on a plain `http` address a browser drops
 the `__Host-krishiv_oidc` cookie, and the callback sends the person back to the sign-in page to start again.
 
+### Sign-in methods a build adds
+
+A build of the platform can add sign-in methods of its own. `GET /api/v1/auth/methods` lists their providers in
+`providers`, each with its method's name, and the sign-in page shows them after the OpenID Connect providers. The
+standard build adds none, so the list is empty.
+
+The rules above hold for them too: an admin adds the person first, and the first sign-in binds the provider's
+subject to the pending person. The flow starts at `POST /api/v1/auth/providers/{provider}:begin`, with the same
+optional body, which sets the `__Host-krishiv_sign_in` cookie for 10 minutes. The provider answers to
+`<console origin>/api/v1/auth/providers/{provider}/callback`, by a redirect (`GET`) or with a form that its page
+posts (`POST`), as the method says. For a form the cookie is set with `SameSite=None`, because the form comes from
+the provider's site; otherwise with `SameSite=Lax`.
+
+### Reaching a provider
+
 `platformd serve` reaches a provider over `https` only, and only at a public address unless you name its host.
 Three optional variables set this up:
 

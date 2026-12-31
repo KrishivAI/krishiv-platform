@@ -1825,6 +1825,45 @@
         }
       }
     },
+    "/api/v1/auth/providers/{provider}:begin": {
+      "post": {
+        "operationId": "authProviderBegin",
+        "summary": "Starts a sign-in at a provider of an added sign-in method; the browser goes to authorization_url.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Redirect"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/auth/setup/{code}": {
       "get": {
         "operationId": "authSetupLink",
@@ -33478,9 +33517,25 @@
           }
         }
       },
+      "ProviderChoice": {
+        "type": "object",
+        "required": ["id", "name", "method"],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "method": {
+            "description": "The sign-in method's name.",
+            "type": "string"
+          }
+        }
+      },
       "SignInMethods": {
         "type": "object",
-        "required": ["password", "passkey", "authenticator_app", "oidc", "device"],
+        "required": ["password", "passkey", "authenticator_app", "oidc", "providers", "device"],
         "properties": {
           "password": {
             "type": "boolean"
@@ -33496,6 +33551,13 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/OidcChoice"
+            }
+          },
+          "providers": {
+            "description": "The providers of added sign-in methods.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProviderChoice"
             }
           },
           "device": {
@@ -41540,7 +41602,7 @@
         "type": "object"
       },
       "OverviewProvider": {
-        "description": "An OIDC provider as the overview names it.",
+        "description": "An identity provider as the overview names it.",
         "properties": {
           "enabled": {
             "description": "Whether people may sign in with it.",
@@ -41572,9 +41634,21 @@
             "description": "How many OIDC providers there are.",
             "format": "int64",
             "type": "integer"
+          },
+          "providers": {
+            "description": "The first of those providers, by name.",
+            "items": {
+              "$ref": "#/components/schemas/OverviewProvider"
+            },
+            "type": "array"
+          },
+          "providers_total": {
+            "description": "How many providers there are of the sign-in methods this build adds.",
+            "format": "int64",
+            "type": "integer"
           }
         },
-        "required": ["methods", "oidc_providers", "oidc_providers_total"],
+        "required": ["methods", "oidc_providers", "oidc_providers_total", "providers", "providers_total"],
         "type": "object"
       },
       "OverviewSystem": {

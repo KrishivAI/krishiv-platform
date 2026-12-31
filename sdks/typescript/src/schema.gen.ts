@@ -244,6 +244,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/providers/{provider}/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The provider's redirect: checks the cookie and the provider's answer, then signs in and redirects. */
+        get: operations["sign_in_provider_callback"];
+        put?: never;
+        /** The provider's form, posted from its own site: as the redirect. */
+        post: operations["sign_in_provider_callback_form"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/providers/{provider}:begin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Starts a sign-in with a provider of an added sign-in method, with an optional same-origin `next`; sets the `__Host-krishiv_sign_in` cookie for 10 minutes. */
+        post: operations["sign_in_provider_begin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/setup": {
         parameters: {
             query?: never;
@@ -11019,8 +11054,8 @@ export interface components {
             saved_at: string;
         };
         /**
-         * @description `POST /api/v1/auth/oidc/{provider}:begin`: an optional body (a `POST` with no `Content-Type` and no content
-         *     means `next` absent).
+         * @description `POST /api/v1/auth/oidc/{provider}:begin` and `POST /api/v1/auth/providers/{provider}:begin`: an optional body (a
+         *     `POST` with no `Content-Type` and no content means `next` absent).
          */
         OidcBegin: {
             /**
@@ -11334,7 +11369,7 @@ export interface components {
              */
             teams: number;
         };
-        /** @description An OIDC provider as the overview names it. */
+        /** @description An identity provider as the overview names it. */
         OverviewProvider: {
             /** @description Whether people may sign in with it. */
             enabled: boolean;
@@ -11352,6 +11387,13 @@ export interface components {
              * @description How many OIDC providers there are.
              */
             oidc_providers_total: number;
+            /** @description The first of those providers, by name. */
+            providers: components["schemas"]["OverviewProvider"][];
+            /**
+             * Format: int64
+             * @description How many providers there are of the sign-in methods this build adds.
+             */
+            providers_total: number;
         };
         /** @description The overview's system section; `GET /api/v1/org/system/health` has the parts. */
         OverviewSystem: {
@@ -12243,12 +12285,25 @@ export interface components {
         };
         /** @description Where a proposal stands. */
         ProposalState: ("open" | "approved" | "applying" | "applied" | "failed" | "rejected" | "withdrawn" | "expired") | string;
+        /** @description The fields a provider's page posts to the callback. Which ones there are is the sign-in method's. */
+        ProviderAnswer: {
+            [key: string]: string;
+        };
         /** @description One check of a provider's test. */
         ProviderCheck: {
             /** @description What was checked (`discovery`, `key_set`). */
             check: string;
             /** @description `ok`, or a reason word. */
             outcome: string;
+        };
+        /** @description A provider of an added sign-in method as the sign-in page offers it. */
+        ProviderChoice: {
+            /** @description The provider's id. */
+            id: components["schemas"]["SignInProviderId"];
+            /** @description The sign-in method's name. */
+            method: string;
+            /** @description Its name. */
+            name: string;
         };
         /** @description `POST /api/v1/org/oidc-providers/{provider}:test`. */
         ProviderTest: {
@@ -13384,13 +13439,20 @@ export interface components {
             authenticator_app: boolean;
             /** @description Whether the device flow is on. */
             device: boolean;
-            /** @description The providers. */
+            /** @description The OpenID Connect providers. */
             oidc: components["schemas"]["OidcChoice"][];
             /** @description Whether a passkey alone signs in. */
             passkey: boolean;
             /** @description Whether a password is taken. */
             password: boolean;
+            /** @description The providers of the sign-in methods this build adds; they begin at `/api/v1/auth/providers/{provider}:begin`. */
+            providers: components["schemas"]["ProviderChoice"][];
         };
+        /**
+         * @description A sign-in provider id.
+         * @example sip_01jde6x3rgf8xsrbaebxn7q34x
+         */
+        SignInProviderId: string;
         /** @description Where a sign-in stands after a call; an open value. */
         SignInState: ("signed_in" | "second_step" | "enrol") | string;
         /** @description The computes of a workspace that have advice. */
@@ -15269,6 +15331,118 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SignIn"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    sign_in_provider_callback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description To the console; `/login?error=not_added` for a subject that binds to no active person, `/login?error=unavailable` when the provider does not answer, `/login?error=start_again` otherwise. A malformed provider id is `404` and too many callbacks from one address `429` (the error answer). */
+            303: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    sign_in_provider_callback_form: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/x-www-form-urlencoded": components["schemas"]["ProviderAnswer"];
+            };
+        };
+        responses: {
+            /** @description To the console; `/login?error=not_added` for a subject that binds to no active person, `/login?error=unavailable` when the provider does not answer, `/login?error=start_again` otherwise. A malformed provider id is `404` and too many callbacks from one address `429` (the error answer). */
+            303: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    sign_in_provider_begin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["OidcBegin"];
+            };
+        };
+        responses: {
+            /** @description Where the browser goes. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Redirect"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */

@@ -16,6 +16,7 @@ use super::{
 pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/auth/setup/{code}", Class::PreAuth),
     ("/api/v1/auth/oidc/{provider}/callback", Class::PreAuth),
+    ("/api/v1/auth/providers/{provider}/callback", Class::PreAuth),
     ("/api/v1/auth/methods", Class::PreAuth),
     ("/api/v1/auth/authorize", Class::PreAuth),
     (

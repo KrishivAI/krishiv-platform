@@ -365,6 +365,9 @@ pub struct FrameConfig {
     /// The segments an unmatched request's logged route keeps; `krishiv_platform_api::ApiRouter::finish` sets
     /// them from its routes.
     pub known_segments: KnownSegments,
+    /// The routes whose `POST` another site's page may send ([`crate::RouteEntry::cross_site_form`]);
+    /// `krishiv_platform_api::ApiRouter::finish` sets them from its routes.
+    pub cross_site_forms: Arc<[&'static str]>,
     /// Where each answer is counted. A program passes its own [`Metrics`], the registry its ops listener serves
     /// (`krishiv_platform_api::serve`'s `/metrics`); the default is a fresh registry that nothing renders.
     pub metrics: Arc<Metrics>,
@@ -379,6 +382,7 @@ impl Default for FrameConfig {
             deadline: REQUEST_DEADLINE,
             error_log: ErrorLog::default(),
             known_segments: KnownSegments::default(),
+            cross_site_forms: Arc::from([]),
             metrics: Arc::default(),
             kept_budget: Arc::default(),
         }
@@ -502,7 +506,7 @@ async fn framed(
         client_request_id = client.client_request_id.as_deref(),
         krishiv.kept = tracing::field::Empty,
     );
-    let refused = origin_refusal(config, request.method(), headers);
+    let refused = origin_refusal(config, request.method(), request.uri().path(), headers);
     let route = RouteSlot::default();
     let path = Some(request.uri().clone());
     let method = request.method().clone();
@@ -722,11 +726,23 @@ fn for_status(status: StatusCode) -> ApiError {
     }
 }
 
+/// Whether `path` is one of the route template `template`: segment by segment, a `{parameter}` taking any text.
+fn is_path_of(template: &str, path: &str) -> bool {
+    let mut segments = path.split('/');
+    template.split('/').all(|expected| {
+        segments.next().is_some_and(|found| {
+            expected == found || (expected.starts_with('{') && !found.is_empty())
+        })
+    }) && segments.next().is_none()
+}
+
 /// A cookie session's state-changing request without a matching `Origin` and [`CSRF_HEADER`] is refused.
-/// A request with `Authorization` carries no ambient credential and is not checked.
+/// A request with `Authorization` carries no ambient credential and is not checked, nor is a `POST` to one of
+/// [`FrameConfig::cross_site_forms`].
 fn origin_refusal(
     config: &FrameConfig,
     method: &axum::http::Method,
+    path: &str,
     headers: &HeaderMap,
 ) -> Option<ApiError> {
     let safe = matches!(
@@ -735,6 +751,10 @@ fn origin_refusal(
     );
     if safe || !headers.contains_key(header::COOKIE) || headers.contains_key(header::AUTHORIZATION)
     {
+        return None;
+    }
+    let forms = &config.cross_site_forms;
+    if *method == axum::http::Method::POST && forms.iter().any(|form| is_path_of(form, path)) {
         return None;
     }
     let origin_ok = headers
@@ -915,6 +935,7 @@ mod tests {
 
     #[test]
     fn origin_rule() {
+        const PATH: &str = "/api/v1/org";
         let config = FrameConfig {
             allowed_origins: vec![HeaderValue::from_static("https://console.krishiv.test")],
             ..FrameConfig::default()
@@ -927,15 +948,17 @@ mod tests {
             origin_refusal(
                 &config,
                 &post,
+                PATH,
                 &headers(&[cookie.clone(), good.clone(), csrf.clone()])
             )
             .is_none()
         );
-        assert!(origin_refusal(&config, &post, &headers(&[cookie.clone(), good])).is_some());
+        assert!(origin_refusal(&config, &post, PATH, &headers(&[cookie.clone(), good])).is_some());
         assert!(
             origin_refusal(
                 &config,
                 &post,
+                PATH,
                 &headers(&[cookie.clone(), (header::ORIGIN, "https://evil.test"), csrf])
             )
             .is_some()
@@ -944,6 +967,7 @@ mod tests {
             origin_refusal(
                 &config,
                 &axum::http::Method::GET,
+                PATH,
                 &headers(std::slice::from_ref(&cookie))
             )
             .is_none()
@@ -952,11 +976,48 @@ mod tests {
             origin_refusal(
                 &config,
                 &post,
+                PATH,
                 &headers(&[cookie, (header::AUTHORIZATION, "Bearer k")])
             )
             .is_none()
         );
-        assert!(origin_refusal(&config, &post, &HeaderMap::new()).is_none());
+        assert!(origin_refusal(&config, &post, PATH, &HeaderMap::new()).is_none());
+    }
+
+    /// A provider's page posts to the callback with the cookie of this site; every other route stays closed to it.
+    #[test]
+    fn only_a_named_form_is_open_to_another_site() {
+        let config = FrameConfig {
+            allowed_origins: vec![HeaderValue::from_static("https://console.krishiv.test")],
+            cross_site_forms: Arc::from(["/api/v1/auth/providers/{provider}/callback"]),
+            ..FrameConfig::default()
+        };
+        let sent = headers(&[
+            (header::COOKIE, "a=b"),
+            (header::ORIGIN, "https://provider.test"),
+        ]);
+        let refused = |method: axum::http::Method, path: &str| {
+            origin_refusal(&config, &method, path, &sent).is_some()
+        };
+        let post = axum::http::Method::POST;
+        assert!(!refused(
+            post.clone(),
+            "/api/v1/auth/providers/sip_1/callback"
+        ));
+        for path in [
+            "/api/v1/auth/providers/sip_1:begin",
+            "/api/v1/auth/providers//callback",
+            "/api/v1/auth/providers/sip_1/callback/",
+            "/api/v1/auth/providers/sip_1/callback/more",
+            "/api/v1/auth/providers/a/b/callback",
+            "/api/v1/auth/providers/callback",
+            "/api/v1/org",
+        ] {
+            assert!(refused(post.clone(), path), "{path}");
+        }
+        for method in [axum::http::Method::PUT, axum::http::Method::DELETE] {
+            assert!(refused(method, "/api/v1/auth/providers/sip_1/callback"));
+        }
     }
 
     #[test]

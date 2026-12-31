@@ -489,7 +489,7 @@ async fn methods_follow_the_setting_and_list_the_enabled_providers_by_name() -> 
     assert_eq!(before.status, StatusCode::OK);
     assert_eq!(
         before.body,
-        json!({"password": true, "passkey": true, "authenticator_app": false, "oidc": [], "device": true})
+        json!({"password": true, "passkey": true, "authenticator_app": false, "oidc": [], "providers": [], "device": true})
     );
 
     let org = world.organization().await?;
@@ -514,14 +514,14 @@ async fn methods_follow_the_setting_and_list_the_enabled_providers_by_name() -> 
     let default = world.call("GET", "/api/v1/auth/methods", None).await?;
     assert_eq!(
         default.body,
-        json!({"password": true, "passkey": true, "authenticator_app": false, "oidc": listed, "device": true})
+        json!({"password": true, "passkey": true, "authenticator_app": false, "oidc": listed, "providers": [], "device": true})
     );
 
     world.setting(org, "oidc_only").await?;
     let oidc_only = world.call("GET", "/api/v1/auth/methods", None).await?;
     assert_eq!(
         oidc_only.body,
-        json!({"password": false, "passkey": false, "authenticator_app": false, "oidc": listed, "device": true})
+        json!({"password": false, "passkey": false, "authenticator_app": false, "oidc": listed, "providers": [], "device": true})
     );
     // The answer names no person.
     assert!(!oidc_only.body.to_string().contains("Asha"));
@@ -536,7 +536,7 @@ async fn methods_under_passkey_only_offer_no_password() -> TestResult {
     let answer = world.call("GET", "/api/v1/auth/methods", None).await?;
     assert_eq!(
         answer.body,
-        json!({"password": false, "passkey": true, "authenticator_app": false, "oidc": [], "device": true})
+        json!({"password": false, "passkey": true, "authenticator_app": false, "oidc": [], "providers": [], "device": true})
     );
     Ok(())
 }

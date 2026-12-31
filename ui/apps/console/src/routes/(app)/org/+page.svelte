@@ -66,6 +66,8 @@
     <ErrorState read error={overview.error} onRetry={() => overview.refetch()} />
   {:else}
     {@const o = overview.data}
+    {@const providers = [...o.sign_in.oidc_providers, ...o.sign_in.providers]}
+    {@const providersTotal = o.sign_in.oidc_providers_total + o.sign_in.providers_total}
     <div class="stack">
       <section class="k-panel" aria-labelledby="{id}-attention">
         <div class="k-panel-head"><h2 id="{id}-attention">{m.attention()}</h2></div>
@@ -149,19 +151,19 @@
               <dd><a href={resolve("/(app)/org/sign-in")}>{methodWord(o.sign_in.methods)}</a></dd>
               <dt>{m.providers()}</dt>
               <dd>
-                {#if o.sign_in.oidc_providers.length === 0}
+                {#if providers.length === 0}
                   {m.providersNone()}
                 {:else}
                   <ul class="ov-list">
                     <!-- Two providers may have the same name, so the place in the list is the key. -->
-                    {#each o.sign_in.oidc_providers as p, i (i)}
+                    {#each providers as p, i (i)}
                       <li>
                         {p.name}
                         {#if !p.enabled}<span class="k-badge k-badge--nodot">{m.providerOff()}</span>{/if}
                       </li>
                     {/each}
-                    {#if o.sign_in.oidc_providers_total > o.sign_in.oidc_providers.length}
-                      <li>{m.more({ count: o.sign_in.oidc_providers_total - o.sign_in.oidc_providers.length })}</li>
+                    {#if providersTotal > providers.length}
+                      <li>{m.more({ count: providersTotal - providers.length })}</li>
                     {/if}
                   </ul>
                 {/if}

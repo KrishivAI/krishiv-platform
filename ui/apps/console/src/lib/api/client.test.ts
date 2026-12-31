@@ -22,7 +22,7 @@ describe("api client", () => {
     const seen: Request[] = [];
     const client = makeClient({
       baseUrl: "http://console.test",
-      fetch: fake(200, { password: true, passkey: false, oidc: [], device: false }, seen),
+      fetch: fake(200, { password: true, passkey: false, oidc: [], providers: [], device: false }, seen),
     });
     const { data } = await client.GET("/api/v1/auth/methods");
     expect(data?.password).toBe(true);

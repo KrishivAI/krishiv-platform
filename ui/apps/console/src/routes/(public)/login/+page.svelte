@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- Sign in, `/login` (sign-in.html). The methods come from GET /api/v1/auth/methods:
-     each identity provider (`oidc/{provider}:begin`, then the browser goes to the provider), email and password
+     each identity provider (`oidc/{provider}:begin`, or `providers/{provider}:begin` for one of an added sign-in
+     method; then the browser goes to the provider), email and password
      (`auth/password`, then the second step or the forced enrolment), a passkey (`passkey:begin|finish`). The
      provider's callback comes back with `?error=not_added` for a person nobody added: "ask your organization's
      administrator", never a person's name (the route is public) and never "invalid
@@ -49,7 +50,10 @@
   let ended = $state(false);
   const sessionEnded = $derived(ended || page.url.searchParams.get("session") === "ended");
   const reopenLink = $derived(!ended && page.url.searchParams.get("session") === "reopen");
-  const providers = $derived(methods.data?.oidc ?? []);
+  const providers = $derived([
+    ...(methods.data?.oidc ?? []).map(({ id, name }) => ({ id, name, added: false })),
+    ...(methods.data?.providers ?? []).map(({ id, name }) => ({ id, name, added: true })),
+  ]);
   const password = $derived(methods.data?.password === true);
   const passkey = $derived(methods.data?.passkey === true && passkeysAvailable());
 
@@ -84,10 +88,13 @@
     }
   }
 
-  function withProvider(provider: string) {
+  function withProvider(id: string, added: boolean) {
     // `next` is not carried through the provider: `:begin` has no field for it.
     void run("provider", async () => {
-      const answer = body(await api.POST("/api/v1/auth/oidc/{provider}:begin", { params: { path: { provider } } }));
+      const params = { path: { provider: id } };
+      const answer = added
+        ? body(await api.POST("/api/v1/auth/providers/{provider}:begin", { params }))
+        : body(await api.POST("/api/v1/auth/oidc/{provider}:begin", { params }));
       location.assign(httpsUrl(answer.authorization_url)); // the provider's own page
     });
   }
@@ -168,7 +175,7 @@
         class={["k-btn", "k-btn--lg", i === 0 && "k-btn--primary"]}
         type="button"
         disabled={busy}
-        onclick={() => withProvider(p.id)}
+        onclick={() => withProvider(p.id, p.added)}
       >
         <Icon name="key" />{auth.provider({ provider: p.name })}
       </button>

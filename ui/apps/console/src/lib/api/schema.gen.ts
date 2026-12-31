@@ -366,6 +366,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/auth/providers/{provider}:begin": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Starts a sign-in at a provider of an added sign-in method; the browser goes to authorization_url. */
+    post: operations["authProviderBegin"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/auth/setup/{code}": {
     parameters: {
       query?: never;
@@ -7328,12 +7345,20 @@ export interface components {
       id: string;
       name: string;
     };
+    ProviderChoice: {
+      id: string;
+      name: string;
+      /** @description The sign-in method's name. */
+      method: string;
+    };
     SignInMethods: {
       password: boolean;
       passkey: boolean;
       /** @description Whether an authenticator app can be added: the install can seal its seed. */
       authenticator_app: boolean;
       oidc: components["schemas"]["OidcChoice"][];
+      /** @description The providers of added sign-in methods. */
+      providers: components["schemas"]["ProviderChoice"][];
       device: boolean;
     };
     /** @description Where a sign-in stands (section 6a rule 5 (a)). Open value (TA4a.3). */
@@ -11257,7 +11282,7 @@ export interface components {
        */
       teams: number;
     };
-    /** @description An OIDC provider as the overview names it. */
+    /** @description An identity provider as the overview names it. */
     OverviewProvider: {
       /** @description Whether people may sign in with it. */
       enabled: boolean;
@@ -11275,6 +11300,13 @@ export interface components {
        * @description How many OIDC providers there are.
        */
       oidc_providers_total: number;
+      /** @description The first of those providers, by name. */
+      providers: components["schemas"]["OverviewProvider"][];
+      /**
+       * Format: int64
+       * @description How many providers there are of the sign-in methods this build adds.
+       */
+      providers_total: number;
     };
     /** @description The overview's system section; `GET /api/v1/org/system/health` has the parts. */
     OverviewSystem: {
@@ -12702,6 +12734,37 @@ export interface operations {
     };
   };
   authOidcBegin: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        provider: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Redirect"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  authProviderBegin: {
     parameters: {
       query?: never;
       header?: never;

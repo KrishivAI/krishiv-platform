@@ -38,8 +38,12 @@ use crate::programs_tls::ProgramsTls;
 use crate::table_loads::{self, StatementLoads};
 use crate::volume_files::{Mounted, VolumeCopies, VolumeStore};
 
-/// The store, once its roles, its schema and the records' partitions are as this release needs them.
-pub(super) async fn open_store(config: &ServeConfig) -> Result<Store, ServeError> {
+/// The store, once its roles, its schema and the records' partitions are as this release needs them. `methods`: the
+/// added sign-in methods' names.
+pub(super) async fn open_store(
+    config: &ServeConfig,
+    methods: &[&str],
+) -> Result<Store, ServeError> {
     let store = Store::connect_lazy(&StoreConfig {
         app: config.app.clone(),
         cross_org: config.cross_org.clone(),
@@ -48,7 +52,9 @@ pub(super) async fn open_store(config: &ServeConfig) -> Result<Store, ServeError
         app_max_connections: APP_CONNECTIONS,
         cross_org_max_connections: XORG_CONNECTIONS,
         acquire_timeout: ACQUIRE_TIMEOUT,
-    });
+    })
+    .with_sign_in_methods(methods)
+    .map_err(|e| ServeError::Config(e.to_string()))?;
     step("the store's role check", store.verify()).await?;
     let compat = step("the compatibility row read", read_compat(&store)).await?;
     if !compat.is_some_and(|c| c.admits(RELEASE)) {

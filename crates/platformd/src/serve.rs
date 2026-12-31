@@ -318,7 +318,7 @@ async fn prepare(
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let oidc = Arc::new(oidc_client(config, Arc::clone(&clock))?);
     // Boxed, as every awaited part here: its future would otherwise add to this one's stack frame.
-    let store = Box::pin(open_store(config)).await?;
+    let store = Box::pin(open_store(config, &ext.sign_in_names())).await?;
     Box::pin(check_plugin_tables(&store, ext)).await?;
     // One registry: the public, ops and program-internal frames and the install authority count into it, `/metrics` renders it.
     let metrics = Arc::new(Metrics::new());
@@ -403,7 +403,7 @@ async fn prepare(
         .clone()
         .map(|settings| (settings, Arc::clone(&clock)));
     // Setup's redeem also makes the compute `default` (I12).
-    let auth = auth_api(config, &store, &computes, &clock, &signer, oidc)?;
+    let auth = auth_api(config, &store, &computes, &clock, &signer, oidc, ext)?;
     // Authenticator app seeds are sealed by the secrets store; without a root key those routes answer `503`.
     let auth = match &root_keys {
         Some(root_keys) => auth.with_seed_sealer(Arc::new(RootSeeds(Arc::clone(root_keys)))),

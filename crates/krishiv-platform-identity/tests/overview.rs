@@ -81,7 +81,8 @@ impl World {
         let (org, asha) = (made.org_id, made.principal_id);
         made.tx.commit().await?;
 
-        let api = AuthApi::new(db.store.clone(), "krishiv.example.com", "0.1.0");
+        let store = db.store.clone().with_sign_in_methods(&["test"])?;
+        let api = AuthApi::new(store, "krishiv.example.com", "0.1.0");
         let table = RouteTable::new(overview::entries())
             .map_err(|p| format!("the table is valid: {p:?}"))?;
         let router = ApiRouter::<AuthApi>::new(table, Listener::Public)
@@ -234,6 +235,8 @@ async fn a_new_organization_has_one_administrator_to_attend_to() -> TestResult {
     assert_eq!(body["people"]["active_tokens"], 1);
     assert_eq!(body["sign_in"]["oidc_providers"], json!([]));
     assert_eq!(body["sign_in"]["oidc_providers_total"], 0);
+    assert_eq!(body["sign_in"]["providers"], json!([]));
+    assert_eq!(body["sign_in"]["providers_total"], 0);
     assert_eq!(body["administrators"]["total"], 1);
     assert_eq!(body["administrators"]["items"][0]["name"], "Asha Rao");
     assert!(
@@ -282,6 +285,17 @@ async fn the_numbers_count_this_organization_and_what_its_pages_list() -> TestRe
     .execute(&mut admin)
     .await?;
 
+    // The build has `test` and not `gone`.
+    sqlx::query(
+        "INSERT INTO sign_in_providers (org_id, id, method, issuer, name, enabled) \
+         VALUES ($1, gen_random_uuid(), 'test', 'one', 'One', false), \
+                ($1, gen_random_uuid(), 'test', 'two', 'another', true), \
+                ($1, gen_random_uuid(), 'gone', 'one', 'Gone', true)",
+    )
+    .bind(w.org)
+    .execute(&mut admin)
+    .await?;
+
     let other = Uuid::new_v4();
     sqlx::query("INSERT INTO organizations (id, name, name_key) VALUES ($1, 'Other', 'other')")
         .bind(other)
@@ -316,6 +330,11 @@ async fn the_numbers_count_this_organization_and_what_its_pages_list() -> TestRe
         json!([{"name": "IdP", "enabled": false}])
     );
     assert_eq!(body["sign_in"]["oidc_providers_total"], 1);
+    assert_eq!(
+        body["sign_in"]["providers"],
+        json!([{"name": "another", "enabled": true}, {"name": "One", "enabled": false}])
+    );
+    assert_eq!(body["sign_in"]["providers_total"], 2);
     // Setup makes the first workspace; a deleted one and another organization's are left out.
     assert_eq!(body["workspaces"]["total"], 2);
     assert_eq!(names(&body["workspaces"]["items"])?, ["default", "sales"]);

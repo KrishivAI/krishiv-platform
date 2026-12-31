@@ -10,7 +10,8 @@
 //!   code up and makes the person `active` (`POST /me/credentials/passkey:finish`). Until then an invited person
 //!   stays `pending`, and their restricted session lives only as long as the code ([`session::find`]); a new code
 //!   ends the sessions opened with the earlier one.
-//! - **`oidc_only`:** answers the provider's address and sets the state cookie, as `/auth/oidc/{provider}:begin`.
+//! - **`oidc_only`:** answers the provider's address and sets the state cookie, as `/auth/oidc/{provider}:begin`; an
+//!   organization without an OpenID Connect provider sends the person to its first one of an added method.
 //!   The first sign-in there uses the code up (`crate::provider_sign_in`).
 //!
 //! **Refusals.** An unknown, malformed, used or expired code, and one whose person is no longer in the state the
@@ -52,6 +53,7 @@ use crate::auth::{self, AcceptInvitation, Accepted, SignInState};
 use crate::credential::passkey::{OIDC_ONLY, PASSKEY_ONLY};
 use crate::credential::password;
 use crate::invitation::{PREFIX, hash};
+use crate::method_sign_in;
 use crate::oidc_sign_in::{bodiless, sign_in_methods, start};
 use crate::passkey_routes::{append_cookie, party};
 use crate::routes::{AuthApi, Caller, action, commit, field, internal, store_failure};
@@ -295,8 +297,15 @@ impl Accepting<'_> {
         .await
         .map_err(database)?;
         tx.rollback().await.map_err(|e| store_failure(&e))?;
-        let provider = choices.oidc.first().ok_or_else(|| {
-            HttpError(
+        // The provider is asked with no transaction open.
+        let (method, started) = if let Some(provider) = choices.oidc.first() {
+            let started = start(self.api, self.org_id, provider.id, None).await?;
+            ("oidc", started)
+        } else if let Some(provider) = choices.providers.first() {
+            let started = method_sign_in::start(self.api, self.org_id, provider.id, None).await?;
+            (provider.method.as_str(), started)
+        } else {
+            return Err(HttpError(
                 ApiError::new(
                     ErrorCode::Unavailable,
                     "This organization has no sign-in provider that is switched on.",
@@ -304,13 +313,11 @@ impl Accepting<'_> {
                 .with_hint(
                     "Ask an organization admin to switch a provider on, then open the link again.",
                 ),
-            )
-        })?;
-        // The provider is asked with no transaction open.
-        let started = start(self.api, self.org_id, provider.id, None).await?;
+            ));
+        };
         let mut tx = self.begin(OIDC_ONLY).await?;
         let coded = self.locked(&mut tx).await?;
-        self.record(&mut tx, &coded, "oidc", "redirect").await?;
+        self.record(&mut tx, &coded, method, "redirect").await?;
         commit(tx).await?;
         let mut response = ApiJson(Accepted {
             state: None,

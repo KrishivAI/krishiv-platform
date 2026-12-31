@@ -70,8 +70,8 @@ pub struct SetupLink {
     pub expires_at: String,
 }
 
-/// `POST /api/v1/auth/oidc/{provider}:begin`: an optional body (a `POST` with no `Content-Type` and no content
-/// means `next` absent).
+/// `POST /api/v1/auth/oidc/{provider}:begin` and `POST /api/v1/auth/providers/{provider}:begin`: an optional body (a
+/// `POST` with no `Content-Type` and no content means `next` absent).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct OidcBegin {
@@ -387,6 +387,22 @@ pub struct OidcChoice {
     pub name: String,
 }
 
+/// A provider of an added sign-in method as the sign-in page offers it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ProviderChoice {
+    /// The provider's id.
+    pub id: krishiv_platform_types::SignInProviderId,
+    /// Its name.
+    pub name: String,
+    /// The sign-in method's name.
+    pub method: String,
+}
+
+/// The fields a provider's page posts to the callback. Which ones there are is the sign-in method's.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(transparent)]
+pub struct ProviderAnswer(pub std::collections::BTreeMap<String, String>);
+
 /// What the sign-in page offers (`GET /api/v1/auth/methods`). An unknown host label answers the default set.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct SignInMethods {
@@ -396,8 +412,10 @@ pub struct SignInMethods {
     pub passkey: bool,
     /// Whether an authenticator app can be added: the install can seal its seed.
     pub authenticator_app: bool,
-    /// The providers.
+    /// The OpenID Connect providers.
     pub oidc: Vec<OidcChoice>,
+    /// The providers of the sign-in methods this build adds; they begin at `/api/v1/auth/providers/{provider}:begin`.
+    pub providers: Vec<ProviderChoice>,
     /// Whether the device flow is on.
     pub device: bool,
 }
@@ -599,7 +617,7 @@ pub static OIDC_BEGIN: RouteEntry = RouteEntry::new(
     )],
 });
 
-/// `GET /api/v1/auth/oidc/{provider}/callback`: the one `GET` that changes state. axum answers a `HEAD` from the
+/// `GET /api/v1/auth/oidc/{provider}/callback`: a `GET` that changes state. axum answers a `HEAD` from the
 /// `GET` endpoint, so a `HEAD` runs the sign-in too; it needs the same browser's cookie, so it does nothing a `GET`
 /// of that browser could not.
 pub static OIDC_CALLBACK: RouteEntry = RouteEntry::new(
@@ -619,6 +637,66 @@ pub static OIDC_CALLBACK: RouteEntry = RouteEntry::new(
          `/login?error=unavailable` when the provider does not answer, `/login?error=start_again` otherwise. \
          An unknown provider is `404` and too many callbacks from one address `429` (the error answer).",
     )],
+});
+
+/// `POST /api/v1/auth/providers/{provider}:begin`.
+pub static PROVIDER_BEGIN: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/auth/providers/{provider}:begin",
+    PUBLIC,
+    Audit::Action("session.oidc_begin"),
+)
+.phase(1)
+.optional_body()
+.doc(Doc {
+    operation_id: "sign_in_provider_begin",
+    summary: "Starts a sign-in with a provider of an added sign-in method, with an optional same-origin `next`; sets the `__Host-krishiv_sign_in` cookie for 10 minutes.",
+    request: Some(schema::<OidcBegin>),
+    answers: &[Answer::json(
+        200,
+        "Where the browser goes.",
+        schema::<Redirect>,
+    )],
+});
+
+/// What both callbacks of an added sign-in method answer.
+const PROVIDER_RETURNS: &[Answer] = &[Answer::empty(
+    303,
+    "To the console; `/login?error=not_added` for a subject that binds to no active person, \
+     `/login?error=unavailable` when the provider does not answer, `/login?error=start_again` otherwise. \
+     A malformed provider id is `404` and too many callbacks from one address `429` (the error answer).",
+)];
+
+/// `GET /api/v1/auth/providers/{provider}/callback`, for a sign-in method whose provider redirects.
+pub static PROVIDER_CALLBACK: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/auth/providers/{provider}/callback",
+    PUBLIC,
+    Audit::Action("session.sign_in"),
+)
+.phase(1)
+.doc(Doc {
+    operation_id: "sign_in_provider_callback",
+    summary: "The provider's redirect: checks the cookie and the provider's answer, then signs in and redirects.",
+    request: None,
+    answers: PROVIDER_RETURNS,
+});
+
+/// `POST /api/v1/auth/providers/{provider}/callback`, for a sign-in method whose provider's page posts a form.
+pub static PROVIDER_CALLBACK_FORM: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/auth/providers/{provider}/callback",
+    PUBLIC,
+    Audit::Action("session.sign_in"),
+)
+.phase(1)
+.form_body()
+.cross_site_form()
+.doc(Doc {
+    operation_id: "sign_in_provider_callback_form",
+    summary: "The provider's form, posted from its own site: as the redirect.",
+    request: Some(schema::<ProviderAnswer>),
+    answers: PROVIDER_RETURNS,
 });
 
 /// `POST /api/v1/auth/clients`.
@@ -814,7 +892,7 @@ pub static KEYS: RouteEntry = RouteEntry::new(
 });
 
 /// The sign-in entries.
-pub(crate) fn entries() -> [&'static RouteEntry; 18] {
+pub(crate) fn entries() -> [&'static RouteEntry; 21] {
     [
         &SETUP,
         &SETUP_LINK,
@@ -824,6 +902,9 @@ pub(crate) fn entries() -> [&'static RouteEntry; 18] {
         &TOTP,
         &OIDC_BEGIN,
         &OIDC_CALLBACK,
+        &PROVIDER_BEGIN,
+        &PROVIDER_CALLBACK,
+        &PROVIDER_CALLBACK_FORM,
         &DEVICE,
         &TOKEN,
         &CLIENTS,

@@ -2,7 +2,8 @@
 // Copyright 2026 Krishiv AI
 //! The part of a sign-in through a provider that is the same for every sign-in method: what follows once the method
 //! has proven who the person is (`Identity`), and what a refusal writes and answers. A method (OpenID Connect:
-//! [`crate::oidc_callback`]) checks its provider's answer; it names no person and opens no session.
+//! [`crate::oidc_callback`]; an added one: [`crate::method_sign_in`]) checks its provider's answer; it names no person
+//! and opens no session.
 //!
 //! **The bind (section 2 rule 3), in one transaction with the session and the record.** A subject already bound signs
 //! its person in when that person is `active`. An unknown subject binds to the one `pending` person whose `email_key`
@@ -55,7 +56,8 @@ pub const UNAVAILABLE: &str = "/login?error=unavailable";
 pub const START_AGAIN: &str = "/login?error=start_again";
 
 /// Why a callback signed nobody in: the audit record's reason word. The browser is told only [`Refusal::location`].
-/// The words that name a `code`, a token or a nonce are OpenID Connect's.
+/// The words that name a `code`, a token or a nonce are OpenID Connect's; those that name an answer or a reference are
+/// of the added methods ([`crate::method_sign_in`]), whose signed `state` is their cookie.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
     /// No `state`, a malformed query, a `state` this install did not sign or that has lapsed, or no key.
@@ -68,7 +70,7 @@ pub enum Refusal {
     Cookie,
     /// The `state`'s `next` is not a path of this origin.
     Next,
-    /// The provider sent `error` (the person declined, or the provider refused).
+    /// The provider signed nobody in (the person declined, or the provider refused).
     ProviderError,
     /// No `code`.
     NoCode,
@@ -82,6 +84,14 @@ pub enum Refusal {
     Issuer,
     /// The ID token's nonce is absent or not the one `:begin` sent.
     Nonce,
+    /// The answer came by another HTTP method than the sign-in method's.
+    OtherVerb,
+    /// The sign-in method, or a check that holds for every one, refuses the provider's answer.
+    AnswerRefused,
+    /// The provider's answer was used before.
+    AnswerUsed,
+    /// The provider's answer is to another sign-in than this browser's.
+    Reference,
     /// No person binds: an unknown subject with no pending person that rule 3 accepts.
     NotAdded,
     /// The subject's person is not `active`.
@@ -107,6 +117,10 @@ impl Refusal {
             Self::TokenRefused => "token_refused",
             Self::Issuer => "issuer_mismatch",
             Self::Nonce => "nonce_mismatch",
+            Self::OtherVerb => "answer_by_other_verb",
+            Self::AnswerRefused => "answer_refused",
+            Self::AnswerUsed => "answer_used",
+            Self::Reference => "reference_mismatch",
             Self::NotAdded => "not_added",
             Self::Deactivated => "deactivated",
             Self::Raced => "subject_raced",
@@ -352,8 +366,8 @@ impl Attempt<'_> {
 }
 
 /// Section 2 rule 3 in the caller's organization transaction (the module doc): the person a subject signs in, or
-/// why none. `issuer` is [`Prover::issuer`]. A refusal may follow writes ([`Refusal::Raced`] comes after the subject's insert): a caller rolls the
-/// transaction back on any refusal.
+/// why none. `issuer` is [`Prover::issuer`]. A refusal may follow writes ([`Refusal::Raced`] comes after the subject's
+/// insert): a caller rolls the transaction back on any refusal.
 ///
 /// # Errors
 /// A database refusal.
@@ -530,6 +544,10 @@ mod tests {
             Refusal::Nonce,
             Refusal::Raced,
             Refusal::TokenRefused,
+            Refusal::OtherVerb,
+            Refusal::AnswerRefused,
+            Refusal::AnswerUsed,
+            Refusal::Reference,
         ] {
             assert_eq!(other.location(), START_AGAIN, "{other:?}");
         }
@@ -564,6 +582,10 @@ mod tests {
             Refusal::TokenRefused,
             Refusal::Issuer,
             Refusal::Nonce,
+            Refusal::OtherVerb,
+            Refusal::AnswerRefused,
+            Refusal::AnswerUsed,
+            Refusal::Reference,
             Refusal::NotAdded,
             Refusal::Deactivated,
             Refusal::Raced,

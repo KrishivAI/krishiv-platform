@@ -2949,8 +2949,8 @@ class ObjectVersion(TypedDict):
 
 
 class OidcBegin(TypedDict):
-    """`POST /api/v1/auth/oidc/{provider}:begin`: an optional body (a `POST` with no `Content-Type` and no content
-    means `next` absent)."""
+    """`POST /api/v1/auth/oidc/{provider}:begin` and `POST /api/v1/auth/providers/{provider}:begin`: an optional body (a
+    `POST` with no `Content-Type` and no content means `next` absent)."""
 
     next: NotRequired[Union[str, None]]
 
@@ -3114,7 +3114,7 @@ class OverviewPeople(TypedDict):
 
 
 class OverviewProvider(TypedDict):
-    """An OIDC provider as the overview names it."""
+    """An identity provider as the overview names it."""
 
     enabled: Required[bool]
     name: Required[str]
@@ -3126,6 +3126,8 @@ class OverviewSignIn(TypedDict):
     methods: Required[str]
     oidc_providers: Required[list["OverviewProvider"]]
     oidc_providers_total: Required[int]
+    providers: Required[list["OverviewProvider"]]
+    providers_total: Required[int]
 
 
 class OverviewSystem(TypedDict):
@@ -3637,6 +3639,14 @@ class ProviderCheck(TypedDict):
 
     check: Required[str]
     outcome: Required[str]
+
+
+class ProviderChoice(TypedDict):
+    """A provider of an added sign-in method as the sign-in page offers it."""
+
+    id: Required["SignInProviderId"]
+    method: Required[str]
+    name: Required[str]
 
 
 class ProviderTest(TypedDict):
@@ -4248,6 +4258,7 @@ class SignInMethods(TypedDict):
     oidc: Required[list["OidcChoice"]]
     passkey: Required[bool]
     password: Required[bool]
+    providers: Required[list["ProviderChoice"]]
 
 
 SizeAdvice = TypedDict(
@@ -5182,6 +5193,8 @@ ProposalPayload: TypeAlias = dict[str, Any]
 
 ProposalState: TypeAlias = Union[Literal["open", "approved", "applying", "applied", "failed", "rejected", "withdrawn", "expired"], str]
 
+ProviderAnswer: TypeAlias = dict[str, str]
+
 PublicationOwner: TypeAlias = Literal["provided", "managed"]
 
 QueryPhase: TypeAlias = Union[Literal["live", "history"], str]
@@ -5211,6 +5224,8 @@ ServicePrincipalId: TypeAlias = str
 SessionId: TypeAlias = str
 
 SetupLinkKind: TypeAlias = Union[Literal["setup", "recover"], str]
+
+SignInProviderId: TypeAlias = str
 
 SignInState: TypeAlias = Union[Literal["signed_in", "second_step", "enrol"], str]
 
@@ -5750,7 +5765,9 @@ __all__ = [
     "ProposalKind",
     "ProposalPayload",
     "ProposalState",
+    "ProviderAnswer",
     "ProviderCheck",
+    "ProviderChoice",
     "ProviderTest",
     "PublicationOwner",
     "PurgeAnswer",
@@ -5826,6 +5843,7 @@ __all__ = [
     "SharedPage",
     "SignIn",
     "SignInMethods",
+    "SignInProviderId",
     "SignInState",
     "SizeAdvice",
     "SizeDirection",
@@ -6342,6 +6360,9 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "sign_in_passkey_begin": ("POST", "/api/v1/auth/passkey:begin"),
     "sign_in_passkey_finish": ("POST", "/api/v1/auth/passkey:finish"),
     "sign_in_password": ("POST", "/api/v1/auth/password"),
+    "sign_in_provider_begin": ("POST", "/api/v1/auth/providers/{provider}:begin"),
+    "sign_in_provider_callback": ("GET", "/api/v1/auth/providers/{provider}/callback"),
+    "sign_in_provider_callback_form": ("POST", "/api/v1/auth/providers/{provider}/callback"),
     "sign_in_totp": ("POST", "/api/v1/auth/totp"),
     "sign_out": ("POST", "/api/v1/auth/sign-out"),
     "start_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:start"),

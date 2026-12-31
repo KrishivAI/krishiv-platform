@@ -4,7 +4,8 @@
 //! ([`auth::SETUP_LINK`]), `POST /api/v1/auth/setup` ([`auth::SETUP`]) and `POST /api/v1/auth/password`
 //! ([`auth::PASSWORD`]); `GET /api/v1/auth/methods` ([`auth::METHODS`]) and `POST
 //! /api/v1/auth/oidc/{provider}:begin` ([`auth::OIDC_BEGIN`]) are [`crate::oidc_sign_in`]'s, `GET
-//! /api/v1/auth/oidc/{provider}/callback` ([`auth::OIDC_CALLBACK`]) [`crate::oidc_callback`]'s. `GET
+//! /api/v1/auth/oidc/{provider}/callback` ([`auth::OIDC_CALLBACK`]) [`crate::oidc_callback`]'s, and those under
+//! `/api/v1/auth/providers/` [`crate::method_sign_in`]'s. `GET
 //! /api/v1/auth/keys` ([`auth::KEYS`]) answers the `platform` key set to anyone: public keys, and no limit of its own.
 //!
 //! Each runs as the application role in the open edition's one organization (`tenancy.md` section 4 rule 7: the
@@ -50,11 +51,13 @@ use crate::credential::passkey::Party as PasskeyParty;
 use crate::credential::password as pw;
 use crate::credential::totp::SeedSealer;
 use crate::exchange_keys::{ExchangeKeys, NoExchangeKeys};
+use crate::method_sign_in;
 use crate::oidc_callback;
 use crate::oidc_sign_in::{self, NoOidcClient, OidcClient};
 use crate::session::{self, Origin, Stage};
 use crate::setup::{self, Redemption, SetupCompute, SetupError, SetupRequest};
 use crate::sign_in::{self, Outcome, SignInError};
+use crate::sign_in_method::SignInMethod;
 use crate::signer::{self, PLATFORM_ISSUER, Signer};
 use crate::statement_token::StatementCompute;
 use crate::throttle::{DeviceLimits, ExchangeLimits, PickerLimits, SignInLimits, StatementLimits};
@@ -87,6 +90,7 @@ pub struct AuthApi {
     statement_limits: Arc<StatementLimits>,
     picker_limits: Arc<PickerLimits>,
     oidc: Arc<dyn OidcClient>,
+    sign_in_methods: Arc<[Arc<dyn SignInMethod>]>,
     clock: Arc<dyn Clock>,
     passkeys: Option<Arc<PasskeyParty>>,
     seed_sealer: Option<Arc<dyn SeedSealer>>,
@@ -118,6 +122,7 @@ impl AuthApi {
             statement_limits: Arc::new(StatementLimits::default()),
             picker_limits: Arc::new(PickerLimits::default()),
             oidc: Arc::new(NoOidcClient),
+            sign_in_methods: Arc::from([]),
             clock: Arc::new(SystemClock),
             passkeys: None,
             seed_sealer: None,
@@ -239,6 +244,14 @@ impl AuthApi {
     #[must_use]
     pub fn with_oidc(mut self, client: Arc<dyn OidcClient>) -> Self {
         self.oidc = client;
+        self
+    }
+
+    /// The same state with the sign-in methods this build adds; without them it has none. The store must know their
+    /// names too ([`Store::with_sign_in_methods`]), or their providers are no way in.
+    #[must_use]
+    pub fn with_sign_in_methods(mut self, methods: Vec<Arc<dyn SignInMethod>>) -> Self {
+        self.sign_in_methods = methods.into();
         self
     }
 
@@ -387,6 +400,12 @@ impl AuthApi {
         self.oidc.as_ref()
     }
 
+    /// The added sign-in method `name`, when this build has it.
+    pub(crate) fn sign_in_method(&self, name: &str) -> Option<Arc<dyn SignInMethod>> {
+        let mut methods = self.sign_in_methods.iter();
+        methods.find(|method| method.name() == name).cloned()
+    }
+
     /// What seals an authenticator app's seed, when the install has a root key.
     pub(crate) fn seed_sealer(&self) -> Option<&dyn SeedSealer> {
         self.seed_sealer.as_deref()
@@ -410,6 +429,9 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &auth::KEYS,
         &auth::OIDC_BEGIN,
         &auth::OIDC_CALLBACK,
+        &auth::PROVIDER_BEGIN,
+        &auth::PROVIDER_CALLBACK,
+        &auth::PROVIDER_CALLBACK_FORM,
         &auth::INVITATION,
         &auth::ACCEPT,
         &auth::DEVICE,
@@ -437,6 +459,9 @@ where
         .mount(&auth::KEYS, keys)?
         .mount(&auth::OIDC_BEGIN, oidc_sign_in::begin)?
         .mount(&auth::OIDC_CALLBACK, oidc_callback::callback)?
+        .mount(&auth::PROVIDER_BEGIN, method_sign_in::begin)?
+        .mount(&auth::PROVIDER_CALLBACK, method_sign_in::callback)?
+        .mount(&auth::PROVIDER_CALLBACK_FORM, method_sign_in::callback_form)?
         .mount(&auth::INVITATION, crate::invitation::get)?
         .mount(&auth::ACCEPT, crate::accept::accept)
         .and_then(crate::device_routes::mount_auth)

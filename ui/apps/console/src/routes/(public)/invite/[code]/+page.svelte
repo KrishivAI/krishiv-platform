@@ -43,15 +43,17 @@
   }));
   const notFound = $derived(invitation.error instanceof ApiError && invitation.error.status === 404);
   const inv = $derived(invitation.data);
+  // `:accept` sends the person to the first of them, OpenID Connect before the added sign-in methods.
+  const providers = $derived([...(inv?.methods.oidc ?? []), ...(inv?.methods.providers ?? [])]);
   // What `:accept` takes: a password when the policy has one, else the provider, else a passkey.
   const mode = $derived.by(() => {
     const methods = inv?.methods;
     if (!methods) return undefined;
     if (methods.password) return "password" as const;
-    if (methods.oidc.length) return "oidc" as const;
+    if (providers.length) return "oidc" as const;
     return methods.passkey ? ("passkey" as const) : undefined;
   });
-  const provider = $derived(inv?.methods.oidc[0]?.name);
+  const provider = $derived(providers[0]?.name);
   // The second step after a password, or the passkey itself, needs a browser with passkeys unless an app will do.
   const noPasskey = $derived(
     !passkeysAvailable() &&

@@ -45,28 +45,31 @@ use axum::Extension;
 use axum::extract::connect_info::ConnectInfo;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{FromRequest, Path, Request, State};
-use axum::http::header::{CONTENT_LENGTH, CONTENT_TYPE, SET_COOKIE, TRANSFER_ENCODING};
-use axum::http::{HeaderMap, HeaderValue};
+use axum::http::HeaderMap;
+use axum::http::header::{CONTENT_LENGTH, CONTENT_TYPE, TRANSFER_ENCODING};
 use axum::response::{IntoResponse, Response};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hmac::{Hmac, KeyInit, Mac};
-use krishiv_platform_api::{ApiJson, HttpError};
+use krishiv_platform_api::{ApiJson, HttpError, RouteEntry};
 use krishiv_platform_store::records::audit::{
     AuditRecord, Object, Outcome as RecordOutcome, RecordTable, write_record,
 };
 use krishiv_platform_store::ways_in;
+use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{
-    ApiError, ErrorCode, OidcProviderId, OrgId, PlatformId as _, SupportId,
+    ApiError, ErrorCode, OidcProviderId, OrgId, PlatformId as _, SignInProviderId, SupportId,
 };
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::auth::{self, OidcBegin, OidcChoice, Redirect, SignInMethods};
+use crate::auth::{self, OidcBegin, OidcChoice, ProviderChoice, Redirect, SignInMethods};
 use crate::credential::passkey::OIDC_ONLY;
 use crate::credential::random_bytes;
 pub use crate::org::ProviderCheck;
+use crate::passkey_routes::append_cookie;
 use crate::routes::{AuthApi, Caller, action, commit, field, internal, store_failure};
 use crate::sign_in::PASSWORD_METHOD;
 
@@ -239,9 +242,9 @@ pub enum SignError {
     Key,
 }
 
-fn state_mac(key: &[u8; 32], payload: &str) -> Option<Hmac<Sha256>> {
+fn state_mac(domain: &[u8], key: &[u8; 32], payload: &str) -> Option<Hmac<Sha256>> {
     let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(key).ok()?;
-    mac.update(STATE_DOMAIN);
+    mac.update(domain);
     mac.update(payload.as_bytes());
     Some(mac)
 }
@@ -251,16 +254,35 @@ fn state_mac(key: &[u8; 32], payload: &str) -> Option<Hmac<Sha256>> {
 /// # Errors
 /// [`SignError`] (never in practice).
 pub fn sign_state(key: &[u8; 32], claims: &StateClaims) -> Result<String, SignError> {
+    sign(STATE_DOMAIN, key, claims)
+}
+
+/// [`sign_state`] for any claims; `domain` ends in a zero byte and is of this kind of claims alone.
+pub(crate) fn sign<T: Serialize>(
+    domain: &[u8],
+    key: &[u8; 32],
+    claims: &T,
+) -> Result<String, SignError> {
     let payload = URL_SAFE_NO_PAD.encode(serde_json::to_vec(claims)?);
-    let mac = state_mac(key, &payload).ok_or(SignError::Key)?;
+    let mac = state_mac(domain, key, &payload).ok_or(SignError::Key)?;
     let tag = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
     Ok(format!("{STATE_VERSION}.{payload}.{tag}"))
 }
 
 /// The claims of a `state` this key signed that has not lapsed at `now` (seconds since the epoch); `None` for any
-/// other text. The MAC is compared in constant time before the payload is read.
+/// other text.
 #[must_use]
 pub fn open_state(key: &[u8; 32], text: &str, now: i64) -> Option<StateClaims> {
+    open_signed(STATE_DOMAIN, key, text).filter(|claims: &StateClaims| now < claims.expires)
+}
+
+/// The claims of a text [`sign`] made with this domain and key, whatever their expiry. The MAC is compared in constant
+/// time before the payload is read.
+pub(crate) fn open_signed<T: DeserializeOwned>(
+    domain: &[u8],
+    key: &[u8; 32],
+    text: &str,
+) -> Option<T> {
     let mut parts = text.split('.');
     let (Some(STATE_VERSION), Some(payload), Some(tag), None) =
         (parts.next(), parts.next(), parts.next(), parts.next())
@@ -268,10 +290,8 @@ pub fn open_state(key: &[u8; 32], text: &str, now: i64) -> Option<StateClaims> {
         return None;
     };
     let tag = URL_SAFE_NO_PAD.decode(tag).ok()?;
-    state_mac(key, payload)?.verify_slice(&tag).ok()?;
-    let claims: StateClaims =
-        serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).ok()?).ok()?;
-    (now < claims.expires).then_some(claims)
+    state_mac(domain, key, payload)?.verify_slice(&tag).ok()?;
+    serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).ok()?).ok()
 }
 
 /// The SHA-256 of a value in unpadded base64url, as a `state` holds it.
@@ -367,9 +387,9 @@ pub fn clear_cookie() -> String {
     format!("{COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0")
 }
 
-/// Whether the endpoint a provider's discovery names is one the browser may be sent to: `https`, a host, no
-/// fragment, nothing that is white space or a control character.
-fn endpoint_ok(endpoint: &str) -> bool {
+/// Whether the address a provider's discovery or a sign-in method names is one the browser may be sent to: `https`, a
+/// host, no fragment, nothing that is white space or a control character.
+pub(crate) fn endpoint_ok(endpoint: &str) -> bool {
     endpoint
         .strip_prefix("https://")
         .is_some_and(|rest| !rest.is_empty() && !rest.starts_with(['/', '?', '#']))
@@ -380,7 +400,8 @@ fn endpoint_ok(endpoint: &str) -> bool {
 }
 
 /// `GET /api/v1/auth/methods`: by the organization's `sign_in.methods` (section 6a rule 3) and its enabled
-/// providers, by name. The default set before the organization exists (`password_and_second_step`, no provider).
+/// providers of every method, by name. The default set before the organization exists (`password_and_second_step`, no
+/// provider).
 pub(crate) async fn methods(State(api): State<AuthApi>) -> Result<Response, HttpError> {
     let org = api
         .store()
@@ -393,6 +414,7 @@ pub(crate) async fn methods(State(api): State<AuthApi>) -> Result<Response, Http
             passkey: api.passkeys().is_some(),
             authenticator_app: api.seed_sealer().is_some(),
             oidc: Vec::new(),
+            providers: Vec::new(),
             device: true,
         },
         Some(identity) => {
@@ -440,11 +462,28 @@ pub(crate) async fn sign_in_methods(
             name,
         })
         .collect();
+    let rows: Vec<(Uuid, String, String)> = sqlx::query_as(
+        "SELECT id, name, method FROM enabled_sign_in_providers \
+         WHERE org_id = $1 AND method <> 'oidc' ORDER BY name, id LIMIT $2",
+    )
+    .bind(org_id)
+    .bind(MAX_CHOICES)
+    .fetch_all(&mut *conn)
+    .await?;
+    let providers = rows
+        .into_iter()
+        .map(|(id, name, method)| ProviderChoice {
+            id: SignInProviderId::from_uuid(id),
+            name,
+            method,
+        })
+        .collect();
     Ok(SignInMethods {
         password: method == PASSWORD_METHOD,
         passkey: method != OIDC_ONLY && passkeys && allowed.passkey,
         authenticator_app: method == PASSWORD_METHOD && apps && allowed.totp,
         oidc,
+        providers,
         device: true,
     })
 }
@@ -500,21 +539,58 @@ pub(crate) async fn begin(
     let started = start(&api, org_id, provider_id, body.next).await?;
 
     let support = support.map(|Extension(s)| s.to_string());
-    let provider_text = provider_id.to_string();
+    record_begin(
+        &api,
+        org_id,
+        &Begun {
+            entry: &auth::OIDC_BEGIN,
+            provider_kind: "oidc_provider",
+            provider_id: &provider_id.to_string(),
+            provider_name: &started.provider_name,
+        },
+        &from,
+        support.as_deref(),
+    )
+    .await?;
+
+    let mut response = ApiJson(Redirect {
+        authorization_url: started.authorization_url,
+    })
+    .into_response();
+    append_cookie(&mut response, &started.cookie)?;
+    Ok(response)
+}
+
+/// What the record of a `:begin` names.
+pub(crate) struct Begun<'a> {
+    pub(crate) entry: &'static RouteEntry,
+    pub(crate) provider_kind: &'static str,
+    pub(crate) provider_id: &'a str,
+    pub(crate) provider_name: &'a str,
+}
+
+/// Writes the record of a `:begin`, in a transaction of its own.
+pub(crate) async fn record_begin(
+    api: &AuthApi,
+    org_id: Uuid,
+    begun: &Begun<'_>,
+    from: &Caller,
+    support: Option<&str>,
+) -> Result<(), HttpError> {
     let mut record = AuditRecord::new(
         Uuid::new_v4(),
         RecordTable::Organization,
-        action(&auth::OIDC_BEGIN),
+        action(begun.entry),
         RecordOutcome::Allowed,
     );
     record.object = Some(Object {
-        kind: "oidc_provider",
-        id: Some(&provider_text),
-        name: Some(&started.provider_name),
+        kind: begun.provider_kind,
+        id: Some(begun.provider_id),
+        name: Some(begun.provider_name),
     });
     record.client_ip = from.address;
     record.user_agent = from.user_agent.as_deref();
-    record.support_id = support.as_deref();
+    record.support_id = support;
     let mut tx = api
         .store()
         .organization(org_id)
@@ -523,16 +599,21 @@ pub(crate) async fn begin(
     write_record(&mut tx, &record)
         .await
         .map_err(|e| store_failure(&e))?;
-    commit(tx).await?;
+    commit(tx).await
+}
 
-    let mut response = ApiJson(Redirect {
-        authorization_url: started.authorization_url,
+/// The key that signs what a browser carries from `:begin` to the callback; `503` on an install that has none yet.
+pub(crate) async fn state_key(api: &AuthApi) -> Result<[u8; 32], HttpError> {
+    let key = api.store().oidc_state_key().await;
+    key.map_err(|e| store_failure(&e))?.ok_or_else(|| {
+        HttpError(
+            ApiError::new(
+                ErrorCode::Unavailable,
+                "Single sign-on is not ready on this Krishiv yet.",
+            )
+            .with_hint("Your admin runs “krishiv admin init --no-link” once to finish it; it keeps the organization."),
+        )
     })
-    .into_response();
-    let value = HeaderValue::from_str(&started.cookie)
-        .map_err(|_| internal("the state cookie is not a header value"))?;
-    response.headers_mut().append(SET_COOKIE, value);
-    Ok(response)
 }
 
 /// A provider sign-in that is ready to be sent to the provider.
@@ -565,20 +646,7 @@ pub(crate) async fn start(
     let provider = provider
         .filter(|p| p.enabled)
         .ok_or_else(|| HttpError(ApiError::not_found()))?;
-    let key = api
-        .store()
-        .oidc_state_key()
-        .await
-        .map_err(|e| store_failure(&e))?
-        .ok_or_else(|| {
-            HttpError(
-                ApiError::new(
-                    ErrorCode::Unavailable,
-                    "Single sign-on is not ready on this Krishiv yet.",
-                )
-                .with_hint("Your admin runs “krishiv admin init --no-link” once to finish it; it keeps the organization."),
-            )
-        })?;
+    let key = state_key(api).await?;
 
     // The provider is asked before anything is drawn or written; the organization's transaction is closed.
     let endpoint = api
@@ -637,7 +705,7 @@ pub(crate) fn redirect_uri(origin: &str, provider_id: OidcProviderId) -> String 
 }
 
 /// `503`: the provider gave nothing usable; the sign-in page says to try again.
-fn unreachable(cause: &'static str) -> HttpError {
+pub(crate) fn unreachable(cause: impl Into<Cause>) -> HttpError {
     HttpError(
         ApiError::new(
             ErrorCode::Unavailable,

@@ -16,9 +16,12 @@ use crate::internal::{CallerKind, Object};
 use crate::openapi::{Doc, SchemaFn};
 use crate::respond::ProtocolErrors;
 
-/// The one `GET` that changes state: the OIDC callback, because a provider redirects with `GET` (`api.md`
-/// section 1 rule 2). A list of one; an addition is an ADR change.
-pub const STATE_CHANGING_GETS: &[&str] = &["/api/v1/auth/oidc/{provider}/callback"];
+/// The `GET`s that change state: the callbacks of a sign-in through a provider, because a provider redirects with `GET`
+/// (`api.md` section 1 rule 2): OpenID Connect's and the one of the added sign-in methods. An addition is an ADR change.
+pub const STATE_CHANGING_GETS: &[&str] = &[
+    "/api/v1/auth/oidc/{provider}/callback",
+    "/api/v1/auth/providers/{provider}/callback",
+];
 
 /// The literals that name a file, so they have its extension: what a client saves is what it asked for. The trust
 /// roots' PEM bundle (`computes.md` section 10) is the only one.
@@ -251,6 +254,8 @@ pub struct RouteEntry {
     /// The request body is a form (`application/x-www-form-urlencoded`) instead of JSON: the OAuth token request of
     /// RFC 6749 section 4.1.3. Its schema is [`Doc::request`]'s.
     pub form_body: bool,
+    /// A page of another site sends the browser here with a form ([`RouteEntry::cross_site_form`]).
+    pub cross_site_form: bool,
     /// How the frame writes this route's errors, for a route whose specification has its own error body; `None`:
     /// the API's envelope.
     pub errors: Option<OwnErrors>,
@@ -302,6 +307,7 @@ impl RouteEntry {
             records_own_denials: false,
             bytes_body: None,
             form_body: false,
+            cross_site_form: false,
             errors: None,
             deadline: None,
         }
@@ -319,6 +325,15 @@ impl RouteEntry {
     #[must_use]
     pub const fn form_body(mut self) -> Self {
         self.form_body = true;
+        self
+    }
+
+    /// The frame does not check where a request of this `POST` comes from, although it may carry cookies: another
+    /// site's page posts a form here, as a sign-in provider does. The route must be public, and its handler must take
+    /// nothing from a cookie that such a page could use for a person: never the session.
+    #[must_use]
+    pub const fn cross_site_form(mut self) -> Self {
+        self.cross_site_form = true;
         self
     }
 
@@ -973,8 +988,15 @@ fn check_entry(entry: &RouteEntry) -> Vec<String> {
         && !STATE_CHANGING_GETS.contains(&path)
     {
         rules.push(
-            "a `GET` changes no state: only the OIDC callback has an audit action".to_owned(),
+            "a `GET` changes no state: only a sign-in callback has an audit action".to_owned(),
         );
+    }
+    if entry.cross_site_form
+        && (entry.method != Method::Post
+            || !entry.form_body
+            || entry.credential != Credential::Public)
+    {
+        rules.push("only a public `POST` of a form is open to another site's page".to_owned());
     }
     if let Some(audited) = entry.audited_query {
         if entry.method != Method::Get || entry.audit != Audit::ReadNotRecorded {
@@ -1237,6 +1259,40 @@ mod tests {
         static E: RouteEntry =
             RouteEntry::new(Method::Get, "/api/v1/me/x", READ, Audit::Action("x"));
         assert_eq!(problems(&E).len(), 1);
+    }
+
+    #[test]
+    fn only_a_public_post_of_a_form_is_open_to_another_site() {
+        const FORM: RouteEntry = RouteEntry::new(
+            Method::Post,
+            "/api/v1/auth/x/callback",
+            Credential::Public,
+            Audit::Action("x"),
+        )
+        .form_body()
+        .cross_site_form();
+        static GOOD: RouteEntry = FORM;
+        static JSON: RouteEntry = RouteEntry {
+            form_body: false,
+            ..FORM
+        };
+        static SIGNED_IN: RouteEntry = RouteEntry {
+            credential: READ,
+            ..FORM
+        };
+        static PUT: RouteEntry = RouteEntry {
+            method: Method::Put,
+            ..FORM
+        };
+        assert_eq!(problems(&GOOD), Vec::<String>::new());
+        for entry in [&JSON, &SIGNED_IN, &PUT] {
+            assert!(
+                problems(entry)
+                    .iter()
+                    .any(|rule| rule.contains("another site's page")),
+                "{entry:?}"
+            );
+        }
     }
 
     #[test]

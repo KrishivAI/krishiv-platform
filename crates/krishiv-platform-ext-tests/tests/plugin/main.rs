@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! A plug-in of its own crate on a real Postgres: it upgrades a database of the open platform that holds rows, its
-//! routes keep the workspaces apart, and a restore and a purge treat its table as declared.
+//! routes keep the workspaces apart, and a restore and a purge treat its table as declared. A sign-in method of the
+//! same crate signs a person in.
 
+mod method;
 mod notes;
 
 use std::error::Error;
@@ -16,9 +18,12 @@ use krishiv_platform_api::limits::RequestLimits;
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_http::openapi::{Surface, document};
 use krishiv_platform_identity::secret_ref::EnvOrFile;
+use krishiv_platform_identity::setup::{SetupRequest, redeem};
+use krishiv_platform_identity::sign_in_provider::{self, NewSignInProvider};
 use krishiv_platform_identity::token::{self, Expiry, NewRow};
 use krishiv_platform_identity::{TokenKind, TokenScope};
 use krishiv_platform_outbound::Egress;
+use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
 use krishiv_platform_store::queue::housekeeping::{Step, Work as _};
 use krishiv_platform_store::restore::{self, Restored};
 use krishiv_platform_store::roles::Role;
@@ -35,6 +40,7 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
+use method::{METHOD, PROVIDER, Posted};
 use notes::{LIST_NOTES, Notes, SET, SET_NOTE, TABLE};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -213,12 +219,27 @@ impl Server {
         token: &str,
         body: &str,
     ) -> Result<(u16, String), Box<dyn Error>> {
+        let target = format!(
+            "{method} /api/v1/w/{}/test-notes{rest}",
+            WorkspaceId::from_uuid(ws)
+        );
+        let headers =
+            format!("authorization: Bearer {token}\r\ncontent-type: application/json\r\n");
+        let (status, _, body) = self.send(&target, &headers, body).await?;
+        Ok((status, body))
+    }
+
+    /// The status, head and body of the answer to `target`, a method and a path.
+    async fn send(
+        &self,
+        target: &str,
+        headers: &str,
+        body: &str,
+    ) -> Result<(u16, String, String), Box<dyn Error>> {
         let mut stream = TcpStream::connect(self.public).await?;
         let request = format!(
-            "{method} /api/v1/w/{}/test-notes{rest} HTTP/1.1\r\nhost: krishiv.test\r\n\
-             authorization: Bearer {token}\r\ncontent-type: application/json\r\n\
+            "{target} HTTP/1.1\r\nhost: console.krishiv.test\r\n{headers}\
              content-length: {}\r\nconnection: close\r\n\r\n{body}",
-            WorkspaceId::from_uuid(ws),
             body.len(),
         );
         stream.write_all(request.as_bytes()).await?;
@@ -226,7 +247,7 @@ impl Server {
         stream.read_to_string(&mut answer).await?;
         let (head, body) = answer.split_once("\r\n\r\n").ok_or("no end of the head")?;
         let status = head.split(' ').nth(1).ok_or("no status")?.parse()?;
-        Ok((status, body.to_owned()))
+        Ok((status, head.to_owned(), body.to_owned()))
     }
 }
 
@@ -415,5 +436,91 @@ fn the_document_has_the_plugins_operations_and_the_open_one_has_not() -> TestRes
     let mut with = paths(&with_notes())?;
     with.sort();
     assert_eq!(with, open);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_sign_in_method_of_the_build_signs_a_person_in() -> TestResult {
+    let db = TestDb::new().await?;
+    let mut tx = db.store.cross_organization().await?;
+    let identity = init_identity(&mut tx, Uuid::new_v4(), Some("local"), None).await?;
+    let link = mint_link(&mut tx, identity.org_id, LinkKind::Setup).await?;
+    tx.commit().await?;
+    let setup = SetupRequest {
+        code: &link.secret,
+        organization: Some("Acme"),
+        name: "Asha Rao",
+        email: "asha@example.com",
+        password: "a long enough password",
+    };
+    let made = redeem(&db.store, &setup).await?;
+    let org = made.org_id;
+    made.tx.commit().await?;
+    let mut tx = db.store.organization(org).await?;
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key, state) \
+         VALUES ($1, $2, 'person', 'Bo', 'bo', 'bo@example.com', 'bo@example.com', 'pending')",
+    )
+    .bind(org)
+    .bind(Uuid::new_v4())
+    .execute(&mut *tx)
+    .await?;
+    let new = NewSignInProvider {
+        method: METHOD,
+        issuer: "urn:test:idp",
+        name: "Test",
+        owns_email_domains: false,
+    };
+    let provider = sign_in_provider::create(&mut tx, org, &new).await??.id;
+    tx.commit().await?;
+
+    let ext = Extensions {
+        sign_in: vec![Arc::new(Posted)],
+        ..Extensions::open()
+    };
+    let offered = format!(r#""providers":[{{"id":"{provider}","name":"Test","method":"test"}}]"#);
+    let begin = format!("POST /api/v1/auth/providers/{provider}:begin");
+    let server = Server::start(&db, &ext).await?;
+    let (status, _, body) = server.send("GET /api/v1/auth/methods", "", "").await?;
+    assert_eq!(status, 200);
+    assert!(body.contains(&offered), "{body}");
+
+    let (status, head, body) = server.send(&begin, "", "").await?;
+    assert_eq!(status, 200, "{body}");
+    let reference = body
+        .split_once(PROVIDER)
+        .and_then(|(_, rest)| rest.split('"').next())
+        .ok_or("no reference")?;
+    let cookie = head
+        .split_once("__Host-krishiv_sign_in=")
+        .and_then(|(_, rest)| rest.split(';').next())
+        .ok_or("no cookie")?;
+    let (status, head, _) = server
+        .send(
+            &format!("POST /api/v1/auth/providers/{provider}/callback"),
+            &format!(
+                "origin: https://idp.example.com\r\ncookie: __Host-krishiv_sign_in={cookie}\r\n\
+                 content-type: application/x-www-form-urlencoded\r\n"
+            ),
+            &format!("reference={reference}&email=bo%40example.com"),
+        )
+        .await?;
+    assert_eq!(status, 303);
+    assert!(!head.contains("error="), "{head}");
+    let mut admin = db.connect_admin().await?;
+    let state: String =
+        sqlx::query_scalar("SELECT state FROM principals WHERE email_key = 'bo@example.com'")
+            .fetch_one(&mut admin)
+            .await?;
+    assert_eq!(state, "active");
+    server.stop().await?;
+
+    // The binary without the method offers nothing of it.
+    let open = Server::start(&db, &Extensions::open()).await?;
+    let (_, _, body) = open.send("GET /api/v1/auth/methods", "", "").await?;
+    assert!(body.contains(r#""providers":[]"#), "{body}");
+    let (status, _, _) = open.send(&begin, "", "").await?;
+    assert_eq!(status, 404);
+    open.stop().await?;
     Ok(())
 }

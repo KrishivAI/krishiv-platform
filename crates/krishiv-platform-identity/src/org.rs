@@ -96,9 +96,13 @@ pub struct OverviewSignIn {
     pub oidc_providers_total: i64,
     /// The first of the OIDC providers, by name.
     pub oidc_providers: Vec<OverviewProvider>,
+    /// How many providers there are of the sign-in methods this build adds.
+    pub providers_total: i64,
+    /// The first of those providers, by name.
+    pub providers: Vec<OverviewProvider>,
 }
 
-/// An OIDC provider as the overview names it.
+/// An identity provider as the overview names it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 pub struct OverviewProvider {
     /// Its name.

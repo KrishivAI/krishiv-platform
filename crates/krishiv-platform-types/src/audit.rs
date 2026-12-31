@@ -726,7 +726,10 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("service_principal.update", &["update_service_principal"]),
     action("session.delete", &["delete_my_session"]),
     action("session.device_start", &["start_device_sign_in"]),
-    action("session.oidc_begin", &["sign_in_oidc_begin"]),
+    action(
+        "session.oidc_begin",
+        &["sign_in_oidc_begin", "sign_in_provider_begin"],
+    ),
     action("session.passkey_begin", &["sign_in_passkey_begin"]),
     action(
         "session.revoke_all",
@@ -738,6 +741,8 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
             "sign_in_oidc_callback",
             "sign_in_passkey_finish",
             "sign_in_password",
+            "sign_in_provider_callback",
+            "sign_in_provider_callback_form",
             "sign_in_totp",
         ],
     ),

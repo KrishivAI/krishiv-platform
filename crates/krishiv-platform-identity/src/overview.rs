@@ -191,6 +191,10 @@ CROSS JOIN LATERAL ( \
     WHERE b.org_id = o.id AND b.role = 'org_admin' AND p.state = 'active') a \
 CROSS JOIN LATERAL ( \
     SELECT count(*) AS oidc_providers FROM oidc_providers WHERE org_id = o.id) d \
+CROSS JOIN LATERAL ( \
+    SELECT count(*) AS added_providers FROM sign_in_providers \
+    WHERE org_id = o.id \
+      AND method = ANY (string_to_array(current_setting('krishiv.sign_in_methods', true), ','))) e \
 WHERE o.id = $1"
 );
 
@@ -211,6 +215,7 @@ struct Counts {
     workspaces: i64,
     administrators: i64,
     oidc_providers: i64,
+    added_providers: i64,
 }
 
 async fn read(conn: &mut PgConnection, org_id: Uuid) -> Result<Read, sqlx::Error> {
@@ -222,6 +227,15 @@ async fn read(conn: &mut PgConnection, org_id: Uuid) -> Result<Read, sqlx::Error
     let methods = sign_in::methods(conn, org_id).await?;
     let providers: Vec<(String, bool)> = sqlx::query_as(
         "SELECT name, enabled FROM oidc_providers WHERE org_id = $1 ORDER BY lower(name), id LIMIT $2",
+    )
+    .bind(org_id)
+    .bind(LISTED)
+    .fetch_all(&mut *conn)
+    .await?;
+    let added: Vec<(String, bool)> = sqlx::query_as(
+        "SELECT name, enabled FROM sign_in_providers WHERE org_id = $1 \
+         AND method = ANY (string_to_array(current_setting('krishiv.sign_in_methods', true), ',')) \
+         ORDER BY lower(name), id LIMIT $2",
     )
     .bind(org_id)
     .bind(LISTED)
@@ -262,16 +276,20 @@ async fn read(conn: &mut PgConnection, org_id: Uuid) -> Result<Read, sqlx::Error
         sign_in: OverviewSignIn {
             methods,
             oidc_providers_total: counts.oidc_providers,
-            oidc_providers: providers
-                .into_iter()
-                .map(|(name, enabled)| OverviewProvider { name, enabled })
-                .collect(),
+            oidc_providers: providers.into_iter().map(provider).collect(),
+            providers_total: counts.added_providers,
+            providers: added.into_iter().map(provider).collect(),
         },
         workspaces_total: counts.workspaces,
         workspaces,
         administrators_total: counts.administrators,
         administrators,
     })
+}
+
+/// An identity provider on the wire.
+fn provider((name, enabled): (String, bool)) -> OverviewProvider {
+    OverviewProvider { name, enabled }
 }
 
 /// A workspace on the wire.

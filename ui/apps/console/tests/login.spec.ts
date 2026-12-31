@@ -50,6 +50,22 @@ test("SSO sends the browser to the provider's https address", async ({ page }) =
   await expect(page).toHaveURL(IDP);
 });
 
+test("a provider of an added sign-in method stands after the others and begins at its own route", async ({ page }) => {
+  await stubApi(page, {
+    "GET /api/v1/auth/methods": {
+      json: { ...AUTH_METHODS, password: false, providers: [{ id: "sip_1", name: "Acme", method: "test" }] },
+    },
+  });
+  await answerWith(page, "POST", "/api/v1/auth/providers/sip_1:begin", { json: { authorization_url: IDP } });
+  await page.route("https://idp.example.test/**", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<title>Acme</title>" }),
+  );
+  await page.goto("/login");
+  await expect(page.getByRole("button")).toHaveText(["Continue with Okta", "Continue with Acme"]);
+  await page.getByRole("button", { name: "Continue with Acme" }).click();
+  await expect(page).toHaveURL(IDP);
+});
+
 test("a provider address that is not https is refused", async ({ page }) => {
   await stubApi(page);
   await answerWith(page, "POST", "/api/v1/auth/oidc/okta:begin", {

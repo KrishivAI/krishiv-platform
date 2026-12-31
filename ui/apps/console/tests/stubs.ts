@@ -58,6 +58,8 @@ export const OVERVIEW = {
       { name: "Acme Entra ID", enabled: true },
       { name: "Old Okta", enabled: false },
     ],
+    providers_total: 0,
+    providers: [],
   },
   workspaces: {
     total: 2,
@@ -352,6 +354,7 @@ export const AUTH_METHODS = {
   passkey: false,
   authenticator_app: true,
   oidc: [{ id: "okta", name: "Okta" }],
+  providers: [],
   device: true,
 };
 

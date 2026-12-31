@@ -63,6 +63,7 @@ pub(super) fn auth_api(
     clock: &Arc<dyn Clock>,
     signer: &TokenSignerSlot,
     oidc: Arc<OutboundOidcClient>,
+    ext: &Extensions,
 ) -> Result<AuthApi, ServeError> {
     let auth = AuthApi::new(
         store.clone(),
@@ -108,6 +109,7 @@ pub(super) fn auth_api(
         .map_err(|e| ServeError::Config(format!("the token exchange's key client: {e}")))?;
     Ok(auth
         .with_oidc(oidc)
+        .with_sign_in_methods(ext.sign_in.clone())
         .with_exchange_keys(Arc::new(exchange_keys)))
 }
 

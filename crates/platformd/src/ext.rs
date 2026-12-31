@@ -3,7 +3,8 @@
 //! What an edition of the binary links in beyond the open platform: [`Extensions`], handed to [`crate::run`].
 //!
 //! [`Tenancy`] is the workspace lifecycle (list, create, rename, delete, restore, retry); a [`Plugin`] adds routes, tables
-//! and work of its own. The open edition links [`Extensions::open`], which has no plug-in.
+//! and work of its own; a [`SignInMethod`] lets people sign in through a provider of its kind. The open edition links
+//! [`Extensions::open`], which has neither.
 
 mod plugin;
 #[cfg(feature = "ext-suite")]
@@ -14,6 +15,7 @@ use std::sync::Arc;
 use krishiv_platform_api::{ApiRouter, MountError, RouteEntry};
 use krishiv_platform_catalog::workspace_names::WorkspaceNames;
 use krishiv_platform_ext::EventSink;
+use krishiv_platform_identity::sign_in_method::SignInMethod;
 use krishiv_platform_store::Store;
 use krishiv_platform_store::queue::housekeeping::Work;
 use krishiv_platform_tenancy::runner::{StepFailure, WorkspaceCreate};
@@ -35,6 +37,9 @@ pub struct Extensions {
     pub events: Option<Arc<dyn EventSink>>,
     /// The modules beside the platform's own, in the order their migrations run and their routes are listed.
     pub plugins: Vec<Arc<dyn Plugin>>,
+    /// The sign-in methods beside passwords, passkeys and OpenID Connect. Their providers' settings and pages are a
+    /// plug-in's.
+    pub sign_in: Vec<Arc<dyn SignInMethod>>,
 }
 
 impl Extensions {
@@ -45,6 +50,7 @@ impl Extensions {
             tenancy: Arc::new(LegacyTenancy),
             events: None,
             plugins: Vec::new(),
+            sign_in: Vec::new(),
         }
     }
 }
