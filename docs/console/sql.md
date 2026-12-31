@@ -35,6 +35,12 @@ The SQL itself is the engine's, which follows Spark SQL: see the
 changes are saved as you type. If someone else changed the query after you opened it, your text is not saved over
 theirs. For now only an admin can save queries.
 
+A query that you may read but not change says **Read only**. You can run and schedule it. **Copy to edit** puts its text
+into your new query.
+
+If the query has parameters, such as `:region`, each one the text uses has a field above the editor, filled with its
+default. A run uses the values in the fields. A schedule keeps the values it was made with.
+
 ### Schedule a query
 
 A schedule is a job, so **Schedule** shows only when the server has Jobs open.
@@ -44,11 +50,11 @@ times before you confirm. Later changes to the text do not change the job.
 
 If the last statement gives rows, the window also asks what each run does with them:
 
-| Choice | What each run does |
-|---|---|
-| Replace a table | Deletes the rows in the table and writes the new ones |
-| Add to a table | Adds the new rows to the table |
-| Only check | Keeps no rows. The run fails when the query gives any, so you hear about it |
+| Choice          | What each run does                                                          |
+| --------------- | --------------------------------------------------------------------------- |
+| Replace a table | Deletes the rows in the table and writes the new ones                       |
+| Add to a table  | Adds the new rows to the table                                              |
+| Only check      | Keeps no rows. The run fails when the query gives any, so you hear about it |
 
 The table must exist already. Give its full name: catalog, schema and table.
 
@@ -65,12 +71,12 @@ page says so and you choose another one.
 
 A statement sent to a stopped compute starts it and waits. While it waits, the results area says what for:
 
-| What you see | What it means |
-|---|---|
-| Starting | The compute is starting. The usual time shows when it is known |
-| Waiting for the compute | The statement is queued |
-| The compute failed and is restarting | The platform is starting it again. The statement waits |
-| The compute failed | It could not start or it stopped. The reason is shown below, and the statement still waits. **Cancel** ends it, and you can run it on another compute |
+| What you see                         | What it means                                                                                                                                         |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Starting                             | The compute is starting. The usual time shows when it is known                                                                                        |
+| Waiting for the compute              | The statement is queued                                                                                                                               |
+| The compute failed and is restarting | The platform is starting it again. The statement waits                                                                                                |
+| The compute failed                   | It could not start or it stopped. The reason is shown below, and the statement still waits. **Cancel** ends it, and you can run it on another compute |
 
 > **Draft.** If a statement fails with `REQUIRES_SINGLE_PART_NAMESPACE` for a catalog that you can see, the catalog was
 > probably made after the compute started. [Stop and start the compute](computes-and-cost.md#start-stop-and-delete), or
@@ -84,12 +90,12 @@ the rows already read.
 Above the rows are their number and the statement's time. While the end of the result is not read yet, it gives
 the rows read so far, for example **First 10,000 rows**, and says that there may be more: scroll down to read on.
 
-| Limit | Value |
-|---|---|
-| Rows the console holds | The first 100,000 |
-| One page of rows | 10,000 rows or 16 MiB, whichever comes first |
+| Limit                     | Value                                                                  |
+| ------------------------- | ---------------------------------------------------------------------- |
+| Rows the console holds    | The first 100,000                                                      |
+| One page of rows          | 10,000 rows or 16 MiB, whichever comes first                           |
 | How long a result is kept | One hour after its last page was read, and only while its compute runs |
-| How many results are kept | Your 50 most recent on each compute |
+| How many results are kept | Your 50 most recent on each compute                                    |
 
 A single row larger than 16 MiB is shown alone. When a result has expired, or newer statements have replaced it, run the statement again.
 
@@ -100,10 +106,10 @@ The file is named after the query. If the server refuses the download, the brows
 does not say why. Beside **Download all as CSV** it says what to do: run the statement again, and download the result
 before you scroll.
 
-| Format | What the file holds |
-|---|---|
-| CSV | UTF-8 text with a header row. `NULL` is an empty field, an empty string is `""` |
-| Parquet | The columns with the engine's own types |
+| Format  | What the file holds                                                             |
+| ------- | ------------------------------------------------------------------------------- |
+| CSV     | UTF-8 text with a header row. `NULL` is an empty field, an empty string is `""` |
+| Parquet | The columns with the engine's own types                                         |
 
 Download within an hour of reading the last page, while the compute still runs; a download reads the result too, so the hour starts again. The compute
 keeps a large result (more than about 10 MiB) only from the last page read. After you scroll past its first page, or
@@ -152,12 +158,12 @@ Before you share, know what the people get:
   the share. End it yourself when it should not be read any more.
 - They do not see the text of the query.
 
-| Limit | Value |
-|---|---|
-| Rows | 100,000, or the workspace's `results.download_max_rows` if that is lower |
-| Size of the copy | 64 MiB |
-| Shares of one person at a time | 50 |
-| Size of all shares of a workspace | 5 GiB |
+| Limit                             | Value                                                                    |
+| --------------------------------- | ------------------------------------------------------------------------ |
+| Rows                              | 100,000, or the workspace's `results.download_max_rows` if that is lower |
+| Size of the copy                  | 64 MiB                                                                   |
+| Shares of one person at a time    | 50                                                                       |
+| Size of all shares of a workspace | 5 GiB                                                                    |
 
 A result over a limit is refused, never cut short: add a filter or a `LIMIT`, and run the query again.
 

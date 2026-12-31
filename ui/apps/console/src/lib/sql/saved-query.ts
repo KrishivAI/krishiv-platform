@@ -48,6 +48,9 @@ export function nameOfTitle(title: string, n = 1): string {
  */
 export type CreateKeys = Map<string, string>;
 
+/** The other fields of a document. */
+export type Like = Record<string, unknown>;
+
 /**
  * Saves `sql` as a new query; a name already taken gets a number. `keys` lives as long as the Save may be tried
  * again; `like` is the document whose other fields (parameters, compute, description) the new one takes over.
@@ -57,7 +60,7 @@ export async function createSavedQuery(
   title: string,
   sql: string,
   keys: CreateKeys,
-  like?: SavedQueryObject["document"],
+  like?: Like,
 ): Promise<SavedQueryObject> {
   const document = { version: DOCUMENT_VERSION, ...like, title: title.trim(), sql } as unknown as Sent;
   let taken: unknown;

@@ -78,6 +78,12 @@ export function isChanged(e: unknown): boolean {
   return o.errorClass === "KRISHIV_FILE_CHANGED" || o.code === "KRISHIV_FILE_CHANGED" || o.status === 412;
 }
 
+/** The server's answer that nothing was written. Without one (no connection, a 5xx) the write may have happened. */
+function refused(e: unknown): boolean {
+  const status = (e as { status?: number } | null)?.status;
+  return status !== undefined && status >= 400 && status < 500 && status !== 408;
+}
+
 export type SaveIo = {
   /** Writes `text` at `path`; `token` undefined is a create that must not replace a file there. */
   write(path: string, text: string, token: string | undefined): Promise<Written>;
@@ -127,6 +133,8 @@ export class Autosave {
   #state: SaveState;
   #timer: unknown;
   #writing: Promise<void> | undefined;
+  /** The last write got no clear answer: the server may hold its text, not `#saved`. */
+  #unsure = false;
   #epoch = 0;
   #disposed = false;
 
@@ -164,6 +172,7 @@ export class Autosave {
     this.#token = token;
     this.#saved = text;
     this.#text = text;
+    this.#unsure = false;
     this.#set("saved");
   }
 
@@ -173,7 +182,7 @@ export class Autosave {
     this.#text = text;
     if (this.#state === "conflict" || this.#state === "unserved") return;
     this.#cancelTimer();
-    if (text === this.#saved) {
+    if (text === this.#saved && !this.#unsure) {
       if (!this.#writing) this.#set(this.#path ? "saved" : "idle");
       return;
     }
@@ -187,7 +196,7 @@ export class Autosave {
     if (this.#disposed) return;
     if (this.#state === "conflict" || this.#state === "unserved") return;
     while (this.#writing) await this.#writing;
-    if (this.#text === this.#saved) return;
+    if (this.#text === this.#saved && !this.#unsure) return;
     const epoch = this.#epoch;
     const p = this.#write(this.#text, epoch);
     this.#writing = p;
@@ -236,9 +245,12 @@ export class Autosave {
     this.#rearm(epoch);
   }
 
-  /** Whether leaving now would lose typing. */
+  /**
+   * Whether leaving now would lose typing, or leave another text stored than the one shown: a write on its way, or one
+   * without a clear answer, may have stored a text that was undone since.
+   */
   get unsaved(): boolean {
-    return this.#text !== this.#saved;
+    return this.#writing !== undefined || this.#unsure || this.#text !== this.#saved;
   }
 
   /** Stops every timer and every later write (the tab is gone or its typing is dropped); a write in flight
@@ -263,7 +275,14 @@ export class Autosave {
         this.#set("unserved");
         return;
       }
-      this.#set(this.#path && isChanged(e) ? "conflict" : "failed", e);
+      if (this.#path && isChanged(e)) {
+        this.#set("conflict", e);
+        return;
+      }
+      if (this.#path && !refused(e)) this.#unsure = true;
+      // Refused, and undone since: what is stored is what shows.
+      if (this.#path && !this.#unsure && this.#text === this.#saved) this.#set("saved");
+      else this.#set("failed", e);
     }
   }
 
@@ -272,6 +291,7 @@ export class Autosave {
     this.#path = w.path;
     this.#token = w.version_token;
     this.#saved = text;
+    this.#unsure = false;
     this.#set("saved");
     if (moved) this.#onPath(w.path);
   }

@@ -20,12 +20,15 @@
   let {
     ws,
     busy,
+    turn,
     onshow,
     onopentext,
   }: {
     ws: string;
     /** A query runs now: its result keeps the panel. */
     busy: boolean;
+    /** Counts what the panel turned to: an answer that comes after the next turn is not shown. */
+    turn: () => number;
     onshow: (statement: string, record: QueryRecord) => void;
     onopentext: (record: QueryRecord) => Promise<void>;
   } = $props();
@@ -45,14 +48,14 @@
   }
 
   // The statement is read before the panel turns to it: it may have expired since the list was read.
+  type Asked = { q: QueryRecord; w: string; at: number };
   const show = createMutation(() => ({
-    mutationFn: async (q: QueryRecord) => {
-      const w = ws;
+    mutationFn: async ({ q, w }: Asked) => {
       const read = await client.fetchQuery(statementQuery(w, q.statement_id ?? undefined));
-      return { w, id: read.id };
+      return read.id;
     },
-    onSuccess: ({ w, id }: { w: string; id: string }, q: QueryRecord) => {
-      if (w === ws) onshow(id, q);
+    onSuccess: (id: string, { q, w, at }: Asked) => {
+      if (w === ws && at === turn()) onshow(id, q);
     },
   }));
   const text = createMutation(() => ({ mutationFn: (q: QueryRecord) => onopentext(q) }));
@@ -62,7 +65,7 @@
     chosen = q.id;
     text.reset();
     show.reset();
-    if (q.statement_id) show.mutate(q);
+    if (q.statement_id) show.mutate({ q, w: ws, at: turn() });
   }
   const gone = (q: QueryRecord) =>
     !q.statement_id || (show.error instanceof ApiError && (show.error.status === 404 || show.error.status === 410));

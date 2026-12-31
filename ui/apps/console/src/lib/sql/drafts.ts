@@ -2,12 +2,16 @@
 // Copyright 2026 Krishiv AI
 import { nameParts } from "#lib/catalog/objects.ts";
 import { qualified } from "#lib/catalog/names.ts";
+import type { QueryValues } from "./query-values.svelte.ts";
 
 /**
  * A new query's text until its first save makes it a file, per workspace, kept across navigation within the
  * console. Not in browser storage: SQL may hold what storage must not.
  */
 export const drafts: Record<string, string> = {};
+
+/** The values of the parameters a text brought into the new query from a saved query. */
+export const draftValues: Record<string, QueryValues> = {};
 
 const added = new Set<(ws: string) => void>();
 
@@ -31,7 +35,8 @@ export function startText(from: string): string | undefined {
   return `SELECT *\nFROM ${qualified(...parts)}\nLIMIT 100`;
 }
 
-/** Starts the workspace's new query with `text`: in place of the console's own text, under what the person typed. */
+/** Starts the workspace's new query with `text`: in place of the console's own text (and the values given for it),
+ * under what the person typed. */
 export function startDraft(ws: string, text: string, starter: string): void {
   const now = drafts[ws];
   if (now?.trim() && now !== starter && now !== started[ws]) {
@@ -40,6 +45,7 @@ export function startDraft(ws: string, text: string, starter: string): void {
   }
   drafts[ws] = text;
   started[ws] = text;
+  delete draftValues[ws];
 }
 
 /** The text of a new query nobody has typed in yet, which is never saved as a file. */

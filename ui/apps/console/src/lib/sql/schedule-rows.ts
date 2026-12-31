@@ -29,7 +29,7 @@ function commentEnd(sql: string, at: number): number {
 }
 
 /** The text with everything that is not code blanked out: each place stays where it is. */
-function codeOf(sql: string): string {
+export function codeOf(sql: string): string {
   let code = "";
   let next: RegExpExecArray | null;
   NOT_CODE.lastIndex = 0;
@@ -43,17 +43,51 @@ function codeOf(sql: string): string {
   return code + sql.slice(code.length);
 }
 
-/** The statements of a text, without their semicolons. A script (`BEGIN … END`) is one. */
+/** After these a statement of a script starts. */
+const STARTS = new Set(["", ";", ":", "then", "else", "do", "loop", "repeat", "begin"]);
+/** `END IF` and the like end another block than `BEGIN`. */
+const OTHER_ENDS = new Set(["if", "case", "while", "loop", "repeat", "for"]);
+/** After these a value stands, so an `end` there is a name: `CASE WHEN x THEN end END`. */
+const VALUE_NEXT = /^(?:[^\w)\]}]|case|when|then|else|and|or|not|like|between)$/;
+
+/** The statements of a text, without their semicolons. A script (`BEGIN … END`) is one, wherever it stands. */
 export function statementsIn(sql: string): string[] {
   const code = codeOf(sql);
-  if (/^\s*begin\b/i.test(code)) return [sql.trim()];
   const found: string[] = [];
   let from = 0;
-  for (let i = 0; i <= code.length; i++) {
-    if (i < code.length && code[i] !== ";") continue;
-    if (code.slice(from, i).trim() !== "") found.push(sql.slice(from, i).trim());
-    from = i + 1;
-  }
+  const take = (to: number) => {
+    if (code.slice(from, to).trim() !== "") found.push(sql.slice(from, to).trim());
+    from = to + 1;
+  };
+  const words = [...code.matchAll(/\w+|[^\w\s]/g)].map((w) => ({ at: w.index, word: w[0].toLowerCase() }));
+  let depth = 0;
+  // The open `CASE … END` of an expression. A `CASE` that starts a statement ends in `END CASE` and is not one.
+  let cases = 0;
+  let last = "";
+  // `DECLARE … HANDLER FOR … BEGIN`: the block of a handler follows its condition.
+  let handler = false;
+  words.forEach(({ at, word }, i) => {
+    const next = words[i + 1]?.word ?? "";
+    if (word === ";") {
+      if (depth === 0) take(at);
+      handler = false;
+      cases = 0;
+    } else if (word === "case") {
+      if (cases > 0 || !STARTS.has(last)) cases++;
+    } else if (word === "end" && cases > 0) {
+      if (!VALUE_NEXT.test(last)) cases--;
+    } else if (word === "handler" && depth > 0) handler = true;
+    else if (word === "begin") {
+      // Outside a script only the start of a statement, after its label if it has one. In an expression it is a name.
+      const starts = depth > 0 ? STARTS.has(last) || handler : /^\s*(?:\w+\s*:\s*)?$/.test(code.slice(from, at));
+      if (starts && cases === 0) {
+        depth++;
+        handler = false;
+      }
+    } else if (word === "end" && depth > 0 && (last === ";" || last === "begin") && !OTHER_ENDS.has(next)) depth--;
+    last = word;
+  });
+  take(code.length);
   return found;
 }
 

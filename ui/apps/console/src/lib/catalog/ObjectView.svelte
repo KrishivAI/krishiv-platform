@@ -252,7 +252,8 @@
   let commentError = $state<unknown>();
   let saved = $state(false);
   function startEdit() {
-    if (!o) return;
+    // Asked for again while it is open: what was typed stays.
+    if (!o || editing) return;
     draft = o.comment ?? "";
     editVersion = o.version;
     commentError = undefined;

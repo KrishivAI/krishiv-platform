@@ -114,8 +114,10 @@
   const retry = () => (failedUnasked ? void sample(true).then((sent) => (asked = sent)) : void sample());
   /** Reads the rows again; a compute that stopped meanwhile is asked about first. */
   const again = () => void sample(true);
-  /** The run is no longer known to the server: asking for it again cannot help. */
-  const lost = $derived(run.error instanceof ApiError && (run.error.status === 404 || run.error.status === 410));
+  /** The run or its rows are no longer kept: asking for them again cannot help, only another run can. */
+  const lost = $derived(
+    [run.error, result.error].some((e) => e instanceof ApiError && (e.status === 404 || e.status === 410)),
+  );
 
   const asks = $derived(confirm && stopped);
 
@@ -179,7 +181,7 @@
     {#if result.isPending}
       <Loading />
     {:else if result.isError}
-      <ErrorState read error={result.error} onRetry={() => result.refetch()} />
+      <ErrorState read={!lost} error={result.error} onRetry={lost ? again : () => result.refetch()} />
     {:else if page}
       <div class="s-line">
         <span>
