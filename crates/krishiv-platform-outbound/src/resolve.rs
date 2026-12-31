@@ -97,6 +97,13 @@ pub struct Checked {
     pub addr: SocketAddr,
 }
 
+/// Whether [`Rules::check_host`] reads `text` as a host: a name, or an IP address (an IPv6 one in brackets). Resolves
+/// nothing.
+#[must_use]
+pub fn is_host(text: &str) -> bool {
+    Host::parse(text).is_ok()
+}
+
 impl Rules {
     /// Parses `text`, resolves its host once with `resolver` and judges every address.
     ///

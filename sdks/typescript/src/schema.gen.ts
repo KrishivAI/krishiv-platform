@@ -10282,11 +10282,8 @@ export interface components {
             has_password: boolean;
             /** @description The host name or IP address. */
             host: string;
-            /**
-             * Format: int32
-             * @description The port.
-             */
-            port: number;
+            /** @description The port. */
+            port: (25 | 465 | 587 | 2525) | number;
             /**
              * Format: date-time
              * @description When it was set (RFC 3339).
@@ -10654,15 +10651,15 @@ export interface components {
             from_address: string;
             /** @description The name shown with it. */
             from_name?: string;
-            /** @description The host name or IP address. */
+            /** @description The host name or IP address, an IPv6 one in brackets. */
             host: string;
             /** @description The password. Absent with a user name: the stored one is kept, while host, port and user name stay the same. */
             password?: components["schemas"]["Secret"];
             /**
-             * Format: int32
-             * @description The port: 25, 465, 587 or 2525.
+             * @description The port.
+             * @enum {integer}
              */
-            port: number;
+            port: 25 | 465 | 587 | 2525;
             /** @description The user name to sign in with; absent for a server that asks for none. */
             username?: string;
         };

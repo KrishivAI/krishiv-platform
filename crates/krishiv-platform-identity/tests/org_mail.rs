@@ -348,12 +348,30 @@ impl World {
     /// The whole audit trail as text.
     async fn audit(&self) -> Result<String, Box<dyn Error>> {
         let mut tx = self.db.store.organization(self.org).await?;
-        let rows: Vec<String> =
-            sqlx::query_scalar("SELECT row_to_json(a)::text FROM org_audit_records a")
-                .fetch_all(&mut *tx)
-                .await?;
+        let rows: Vec<String> = sqlx::query_scalar(
+            "SELECT row_to_json(a)::text FROM org_audit_records a WHERE org_id = $1",
+        )
+        .bind(self.org)
+        .fetch_all(&mut *tx)
+        .await?;
         tx.rollback().await?;
         Ok(rows.join("\n"))
+    }
+
+    /// Waits for the next UTC day when this one is about to end: the day's count starts again at midnight.
+    async fn within_one_day(&self) -> TestResult {
+        let mut tx = self.db.store.organization(self.org).await?;
+        let left: f64 = sqlx::query_scalar(
+            "SELECT extract(epoch FROM (date_trunc('day', t) + interval '1 day' - t))::float8 \
+             FROM (SELECT clock_timestamp() AT TIME ZONE 'UTC' AS t) now",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.rollback().await?;
+        if left < 20.0 {
+            tokio::time::sleep(Duration::from_secs_f64(left + 0.1)).await;
+        }
+        Ok(())
     }
 
     async fn count_of(&self) -> Result<i32, Box<dyn Error>> {
@@ -508,7 +526,8 @@ async fn the_password_is_stored_sealed_and_never_shown() -> TestResult {
     assert!(!audit.contains(PASSWORD));
     let sealed: Vec<u8> = {
         let mut tx = w.db.store.organization(w.org).await?;
-        let sealed = sqlx::query_scalar("SELECT password FROM org_mail")
+        let sealed = sqlx::query_scalar("SELECT password FROM org_mail WHERE org_id = $1")
+            .bind(w.org)
             .fetch_one(&mut *tx)
             .await?;
         tx.rollback().await?;
@@ -566,6 +585,7 @@ async fn a_server_that_is_not_accepted_names_its_field() -> TestResult {
             "from_name",
         ),
         (with(signed(), "host", json!("a b")), "host"),
+        (with(signed(), "host", json!("[")), "host"),
     ] {
         let answer = w.put(0, body).await?;
         assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{field}");
@@ -586,6 +606,7 @@ async fn a_password_needs_a_root_key() -> TestResult {
 #[tokio::test]
 async fn versions_and_the_days_count_outlive_a_deleted_server() -> TestResult {
     let w = World::new(Mailer::Limit(2)).await?;
+    w.within_one_day().await?;
     assert_eq!(w.put(1, relay()).await?.status, 412);
     assert_eq!(w.put(0, relay()).await?.status, 200);
     assert_eq!(w.put(0, relay()).await?.status, 412);
@@ -614,7 +635,8 @@ async fn versions_and_the_days_count_outlive_a_deleted_server() -> TestResult {
     assert_eq!((w.taken(), w.count_of().await?), (2, 2));
     // Another day starts at 0.
     let mut tx = w.db.store.organization(w.org).await?;
-    sqlx::query("UPDATE org_mail SET count_day = count_day - 1")
+    sqlx::query("UPDATE org_mail SET count_day = count_day - 1 WHERE org_id = $1")
+        .bind(w.org)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
@@ -627,6 +649,7 @@ async fn versions_and_the_days_count_outlive_a_deleted_server() -> TestResult {
 #[tokio::test]
 async fn emails_at_once_stay_within_the_days_limit() -> TestResult {
     let w = World::new(Mailer::Limit(2)).await?;
+    w.within_one_day().await?;
     w.put(0, relay()).await?;
     let (a, b, c, d) = tokio::try_join!(
         w.invite("bo", "example.com"),

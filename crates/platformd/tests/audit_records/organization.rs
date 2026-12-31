@@ -110,9 +110,9 @@ async fn settings(run: &mut Run<'_>, home: &str) -> TestResult {
         stale("session.idle_minutes", json!({"value": 30})),
     )
     .await?;
-    // Nothing answers at a name under `.invalid`, so the test email is not sent.
+    // No request may reach this address, so the test email is not sent, and no name is looked up.
     let mail = || {
-        json!({"host": "mail.invalid", "port": 587, "encryption": "starttls",
+        json!({"host": "127.0.0.1", "port": 587, "encryption": "starttls",
                "from_address": "krishiv@example.com"})
     };
     run.made("set_org_mail", with("", mail())).await?;

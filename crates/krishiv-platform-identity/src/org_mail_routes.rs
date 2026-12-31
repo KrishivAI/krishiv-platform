@@ -362,9 +362,10 @@ async fn test(
     let address = address.ok_or_else(|| internal("a signed-in person has no address"))?;
     // Before the change's transaction opens: the server may take as long as the sender's deadline.
     let result = mailer
-        .send(
+        .send_through(
             api.store(),
             org_id,
+            row.clone(),
             &org_mail::test_letter(&organization, address),
         )
         .await;

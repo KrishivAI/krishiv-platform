@@ -78,7 +78,7 @@ pub struct OrgMailer {
 }
 
 /// The stored server, with its password still sealed.
-#[derive(sqlx::FromRow)]
+#[derive(Clone, sqlx::FromRow)]
 pub(crate) struct Row {
     pub(crate) host: String,
     pub(crate) port: i32,
@@ -186,28 +186,37 @@ impl OrgMailer {
     /// Sends `mail` through the organization's server and says what happened. Holds no database connection while it
     /// speaks to the server.
     pub(crate) async fn send(&self, store: &Store, org_id: Uuid, mail: &Mail) -> EmailResult {
-        match tokio::time::timeout(DEADLINE, self.try_send(store, org_id, mail)).await {
-            Ok(Ok(result)) => result,
-            Ok(Err(error)) => {
-                log_unread(&error);
-                EmailResult::failed(EmailReason::SettingsUnreadable)
+        in_time(async {
+            let mut tx = store.organization(org_id).await?;
+            let row = read(&mut tx, org_id).await?;
+            tx.commit().await?;
+            match row {
+                Some(row) => self.try_send(store, org_id, row, mail).await,
+                None => Ok(EmailResult::not_configured()),
             }
-            Err(_) => EmailResult::failed(EmailReason::Timeout),
-        }
+        })
+        .await
+    }
+
+    /// As [`OrgMailer::send`], through the server that the caller has read: whoever records the server records the
+    /// one that was used.
+    pub(crate) async fn send_through(
+        &self,
+        store: &Store,
+        org_id: Uuid,
+        row: Row,
+        mail: &Mail,
+    ) -> EmailResult {
+        in_time(self.try_send(store, org_id, row, mail)).await
     }
 
     async fn try_send(
         &self,
         store: &Store,
         org_id: Uuid,
+        row: Row,
         mail: &Mail,
     ) -> Result<EmailResult, StoreError> {
-        let mut tx = store.organization(org_id).await?;
-        let row = read(&mut tx, org_id).await?;
-        tx.commit().await?;
-        let Some(row) = row else {
-            return Ok(EmailResult::not_configured());
-        };
         let Some(server) = self.opened(org_id, row).await else {
             return Ok(EmailResult::failed(EmailReason::SettingsUnreadable));
         };
@@ -279,6 +288,18 @@ impl From<Reason> for EmailReason {
     }
 }
 
+/// What `sending` answers within the [`DEADLINE`].
+async fn in_time(sending: impl Future<Output = Result<EmailResult, StoreError>>) -> EmailResult {
+    match tokio::time::timeout(DEADLINE, sending).await {
+        Ok(Ok(result)) => result,
+        Ok(Err(error)) => {
+            log_unread(&error);
+            EmailResult::failed(EmailReason::SettingsUnreadable)
+        }
+        Err(_) => EmailResult::failed(EmailReason::Timeout),
+    }
+}
+
 /// Who a letter is about: the organization's name, the inviter's name, the person's name and address.
 type Names = (String, String, String, String);
 
@@ -294,18 +315,26 @@ pub(crate) async fn send_code(
     code: &mut OneUseCode,
 ) {
     let Some(mailer) = mailer else { return };
-    let names = match names(store, org_id, person, by).await {
-        Ok(Some(names)) => names,
-        Ok(None) => return,
-        Err(error) => {
-            log_unread(&error);
-            code.email = EmailResult::failed(EmailReason::SettingsUnreadable);
-            return;
+    // One deadline for the names and the email: the answer with the link waits for both.
+    let sent = tokio::time::timeout(DEADLINE, async {
+        match names(store, org_id, person, by).await {
+            Ok(Some(names)) => Some(
+                mailer
+                    .send(store, org_id, &letter(purpose, &names, code))
+                    .await,
+            ),
+            Ok(None) => None,
+            Err(error) => {
+                log_unread(&error);
+                Some(EmailResult::failed(EmailReason::SettingsUnreadable))
+            }
         }
-    };
-    code.email = mailer
-        .send(store, org_id, &letter(purpose, &names, code))
-        .await;
+    })
+    .await
+    .unwrap_or_else(|_| Some(EmailResult::failed(EmailReason::Timeout)));
+    if let Some(sent) = sent {
+        code.email = sent;
+    }
 }
 
 fn log_unread(error: &StoreError) {

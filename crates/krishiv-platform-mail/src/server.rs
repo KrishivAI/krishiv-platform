@@ -3,6 +3,7 @@
 //! An organization's mail server and the checks of its settings, which run when they are saved and again before a
 //! mail is sent (the operator's list of hosts may have changed since).
 
+use krishiv_platform_outbound::resolve::is_host;
 use krishiv_platform_types::Secret;
 use lettre::Address;
 use serde::{Deserialize, Serialize};
@@ -95,8 +96,12 @@ impl Server {
                 .host
                 .chars()
                 .any(|c| c.is_control() || c.is_whitespace() || "/@?#\\".contains(c))
+            || !is_host(&self.host)
         {
-            wrong("host", "must be a host name or an IP address");
+            wrong(
+                "host",
+                "must be a host name or an IP address, an IPv6 one in brackets",
+            );
         }
         if !PORTS.contains(&self.port) {
             wrong("port", "must be 25, 465, 587 or 2525");
@@ -177,12 +182,21 @@ mod tests {
             "https://mail.example",
             "u@mail.example",
             "a\r\nb",
+            "[",
+            "::1",
         ] {
             let wrong = Server {
                 host: host.to_owned(),
                 ..server()
             };
             assert_eq!(fields(&wrong, false), ["host"], "{host:?}");
+        }
+        for host in ["192.0.2.1", "[2001:db8::1]", "mail.example."] {
+            let fine = Server {
+                host: host.to_owned(),
+                ..server()
+            };
+            assert!(fields(&fine, false).is_empty(), "{host:?}");
         }
         for port in [0, 22, 80, 5432] {
             assert_eq!(fields(&Server { port, ..server() }, false), ["port"]);

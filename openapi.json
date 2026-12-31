@@ -11154,10 +11154,22 @@
             "type": "string"
           },
           "port": {
+            "anyOf": [
+              {
+                "enum": [
+                  25,
+                  465,
+                  587,
+                  2525
+                ],
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              }
+            ],
             "description": "The port.",
-            "format": "int32",
-            "minimum": 0,
-            "type": "integer"
+            "x-krishiv-open": true
           },
           "set_at": {
             "description": "When it was set (RFC 3339).",
@@ -12420,7 +12432,7 @@
             "type": "string"
           },
           "host": {
-            "description": "The host name or IP address.",
+            "description": "The host name or IP address, an IPv6 one in brackets.",
             "type": "string"
           },
           "password": {
@@ -12428,10 +12440,15 @@
             "description": "The password. Absent with a user name: the stored one is kept, while host, port and user name stay the same."
           },
           "port": {
-            "description": "The port: 25, 465, 587 or 2525.",
-            "format": "int32",
-            "minimum": 0,
-            "type": "integer"
+            "description": "The port.",
+            "enum": [
+              25,
+              465,
+              587,
+              2525
+            ],
+            "type": "integer",
+            "x-krishiv-open": true
           },
           "username": {
             "description": "The user name to sign in with; absent for a server that asks for none.",

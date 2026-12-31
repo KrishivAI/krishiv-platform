@@ -165,10 +165,10 @@ pub(crate) async fn fill(w: &mut World, boss: &str) -> TestResult {
     .await?;
     w.name("team", &team);
     let _: TeamId = team.parse()?;
-    // Nothing answers at a name under `.invalid`, so the test email is not sent.
+    // No request may reach this address, so the test email is not sent, and no name is looked up.
     w.plant(
         "INSERT INTO org_mail (org_id, host, port, encryption, from_address, from_name) \
-         SELECT $1, 'mail.invalid', 587, 'starttls', 'krishiv@example.com', '' \
+         SELECT $1, '127.0.0.1', 587, 'starttls', 'krishiv@example.com', '' \
          WHERE $2::uuid IS NOT NULL AND $3::uuid IS NOT NULL RETURNING org_id",
     )
     .await?;

@@ -33,8 +33,11 @@ use tokio_rustls::client::TlsStream;
 use crate::message::{Mail, Unwritable, compose};
 use crate::server::{Encryption, Server};
 
-/// The time one mail may take, from the name's resolution to the server's last reply.
+/// The time one mail may take, from the name's resolution to the server's word that it has the message.
 const DEADLINE: Duration = Duration::from_secs(10);
+
+/// The time the goodbye may take after that.
+const GOODBYE: Duration = Duration::from_millis(500);
 
 /// Why a mail was not sent: a closed list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
@@ -153,12 +156,16 @@ impl Sender {
         {
             return Err(Reason::Settings.into());
         }
-        tokio::time::timeout(self.deadline, self.exchange(server, mail))
+        let mut connection = tokio::time::timeout(self.deadline, self.exchange(server, mail))
             .await
-            .unwrap_or_else(|_| Err(Reason::Timeout.into()))
+            .unwrap_or_else(|_| Err(Reason::Timeout.into()))?;
+        // Accepted: how the goodbye goes, and whether it is in time, changes nothing.
+        let _ = tokio::time::timeout(GOODBYE, connection.quit()).await;
+        Ok(())
     }
 
-    async fn exchange(&self, server: &Server, mail: &Mail) -> Result<(), Failure> {
+    /// The exchange up to the server's word that it has the message.
+    async fn exchange(&self, server: &Server, mail: &Mail) -> Result<AsyncSmtpConnection, Failure> {
         let (envelope, bytes) = compose(server, mail).map_err(|part| match part {
             Unwritable::Sender => Reason::SenderRefused,
             Unwritable::Recipient => Reason::RecipientRefused,
@@ -241,9 +248,7 @@ impl Sender {
         )?;
         let reply = connection.message(&bytes).await;
         expect(reply, Severity::PositiveCompletion, Reason::MessageRefused)?;
-        // Accepted: how the goodbye goes, and whether it is in time, changes nothing.
-        let _ = tokio::time::timeout(Duration::from_millis(500), connection.quit()).await;
-        Ok(())
+        Ok(connection)
     }
 
     fn roots(&self) -> Result<RootCertStore, Failure> {

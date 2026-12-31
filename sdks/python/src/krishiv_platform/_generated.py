@@ -2494,7 +2494,7 @@ class MailServer(TypedDict):
     from_name: Required[str]
     has_password: Required[bool]
     host: Required[str]
-    port: Required[int]
+    port: Required[Union[Literal[25, 465, 587, 2525], int]]
     set_at: Required[str]
     username: NotRequired[str]
     version: Required[int]
@@ -2727,7 +2727,7 @@ class NewMailServer(TypedDict):
     from_name: NotRequired[str]
     host: Required[str]
     password: NotRequired["Secret"]
-    port: Required[int]
+    port: Required[Literal[25, 465, 587, 2525]]
     username: NotRequired[str]
 
 

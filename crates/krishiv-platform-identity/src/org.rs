@@ -358,13 +358,24 @@ impl EmailResult {
     }
 }
 
+/// The port of a mail server: one of [`krishiv_platform_mail::PORTS`].
+fn mail_port() -> utoipa::openapi::schema::Object {
+    use utoipa::openapi::schema::{ObjectBuilder, Type};
+    ObjectBuilder::new()
+        .schema_type(Type::Integer)
+        .description(Some("The port."))
+        .enum_values(Some(krishiv_platform_mail::PORTS))
+        .build()
+}
+
 /// `PUT /api/v1/org/mail`.
 #[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NewMailServer {
-    /// The host name or IP address.
+    /// The host name or IP address, an IPv6 one in brackets.
     pub host: String,
     /// The port: 25, 465, 587 or 2525.
+    #[schema(schema_with = mail_port)]
     pub port: u16,
     /// How the connection is protected.
     pub encryption: krishiv_platform_mail::Encryption,
@@ -389,6 +400,7 @@ pub struct MailServer {
     /// The host name or IP address.
     pub host: String,
     /// The port.
+    #[schema(schema_with = mail_port)]
     pub port: u16,
     /// How the connection is protected.
     pub encryption: krishiv_platform_mail::Encryption,
