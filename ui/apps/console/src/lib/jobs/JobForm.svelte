@@ -238,7 +238,6 @@
       }),
     );
   });
-  const runsOn = $derived(values.compute || unchosen);
   const settingsLine = $derived.by(() => {
     if (wrong.has("settings")) return em.formNeedsChange();
     const [first, second] = values.triggers;
@@ -249,6 +248,7 @@
         : first.saved
           ? em.summaryEvent()
           : repeatText(first.expression, locale());
+    const runsOn = values.compute || unchosen;
     return runsOn === undefined ? when : `${when} · ${computeText(runsOn)}`;
   });
 
