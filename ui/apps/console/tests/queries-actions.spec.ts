@@ -110,6 +110,26 @@ test("run again opens a cancelled query's text in the SQL editor, never runs the
   expect(new URL(read?.request.url() ?? "http://x").search).toBe("");
 });
 
+test("run again shows the text, not the saved query that was open last", async ({ page }) => {
+  const text = "DELETE FROM main.ops.readings WHERE day < ?";
+  const cx = QUERIES.find((r) => r.query_id === "q_cx1");
+  await page.clock.setFixedTime(new Date(NOW));
+  const stubs = await stubApi(page, {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_cx1": { json: { ...cx, statement_text: text } },
+  });
+  await page.goto("/w/acme/sql/query:volume");
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("volume");
+  await followLink(page, "/w/acme/queries");
+  await stubs.settled();
+  await page.getByRole("button", { name: /^Run again: open the query SELECT \* FROM samples\.orders_10gb/ }).click();
+  await expect(page).toHaveURL(/\/w\/acme\/sql$/);
+  await expect(page.getByRole("textbox", { name: /SQL/ })).toContainText(text);
+  // Asked for once: the next visit opens the tab that showed last.
+  await page.goBack();
+  await followLink(page, "/w/acme/sql");
+  await expect(page.getByRole("textbox", { name: /SQL/ })).toContainText(text);
+});
+
 test("a text asked for by one person is not put in the editor of the next one", async ({ page }) => {
   const text = "DELETE FROM main.ops.readings WHERE day < ?";
   const cx = QUERIES.find((r) => r.query_id === "q_cx1");

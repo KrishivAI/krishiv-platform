@@ -45,6 +45,11 @@ export function isChanged(e: unknown): boolean {
   return o.errorClass === "KRISHIV_FILE_CHANGED" || o.code === "KRISHIV_FILE_CHANGED" || o.status === 412;
 }
 
+/** The answer that a project manages the object: only its deploy changes it, so every later write is refused too. */
+export function isManaged(e: unknown): boolean {
+  return (e as { errorClass?: string } | null | undefined)?.errorClass === "KRISHIV_OBJECT_MANAGED_BY_PROJECT";
+}
+
 /** The server's answer that nothing was written. Without one (no connection, a 5xx) the write may have happened. */
 function refused(e: unknown): boolean {
   const status = (e as { status?: number } | null)?.status;
@@ -89,6 +94,7 @@ export class Autosave {
   /** Whose text this is: it is not written in the name of the next one. */
   #same = samePerson();
   #disposed = false;
+  #dropped = false;
 
   constructor(options: {
     io: SaveIo;
@@ -219,19 +225,26 @@ export class Autosave {
     this.#cancelTimer();
   }
 
+  /** The person let the typing go: a write that was not sent yet is not sent either. */
+  drop(): void {
+    this.#dropped = true;
+    this.dispose();
+  }
+
   async #write(path: string, text: string, epoch: number): Promise<void> {
     this.#set("saving");
     const token = this.#token;
     let sent = false;
     try {
       await this.#same();
+      if (this.#dropped) throw new Error("The text was dropped.");
       sent = true;
       const w = await this.#io.write(path, text, token);
       if (epoch !== this.#epoch) return;
       this.#done(w, text);
     } catch (e) {
       if (epoch !== this.#epoch) return;
-      if (isChanged(e)) {
+      if (isChanged(e) || isManaged(e)) {
         this.#set("conflict", e);
         return;
       }

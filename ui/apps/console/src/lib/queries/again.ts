@@ -5,7 +5,7 @@
 import { api, body } from "#lib/api/client.ts";
 import * as m from "#lib/i18n/gen/queries.ts";
 import { sameSession } from "#lib/person.ts";
-import { addToDraft } from "#lib/sql/drafts.ts";
+import { addToDraft, draftAsked } from "#lib/sql/drafts.ts";
 import type { QuerySummary } from "./model.ts";
 
 /**
@@ -23,6 +23,7 @@ export async function openAgain(ws: string, q: Pick<QuerySummary, "id">): Promis
 /** The same with a record's text that was read already. */
 export function openText(ws: string, masked: string | null | undefined): void {
   if (!masked) throw new Error(m.runAgainNoText());
+  draftAsked.add(ws);
   addToDraft(ws, `-- ${m.againMasked()}\n${masked}\n`);
 }
 

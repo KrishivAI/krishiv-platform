@@ -2,7 +2,8 @@
 <!-- Copyright 2026 Krishiv AI -->
 <!--
   @component
-  Why the open query is not saved: a save that holds back a move elsewhere, or a change made to it by someone else.
+  Why the open query is not saved: a save that holds back a move elsewhere, a change made to it by someone else, or a
+  project that manages it.
   Loaded once there is such a problem.
 -->
 <script lang="ts">
@@ -12,6 +13,7 @@
     name,
     stuck,
     conflict,
+    managed,
     onleave,
     ontheirs,
     oncopy,
@@ -19,6 +21,8 @@
     name: string;
     stuck?: { saving: boolean };
     conflict: boolean;
+    /** The query changes only with its project. */
+    managed: boolean;
     onleave: () => void;
     ontheirs: () => void;
     oncopy: () => void;
@@ -36,10 +40,10 @@
 {/if}
 {#if conflict}
   <div class="sqlx-conflict" role="alert" aria-labelledby="sqlx-conflict-t">
-    <p id="sqlx-conflict-t" class="sqlx-ask-t">{m.changedTitle()}</p>
-    <p>{m.changedBody({ name })}</p>
+    <p id="sqlx-conflict-t" class="sqlx-ask-t">{managed ? m.managedTitle() : m.changedTitle()}</p>
+    <p>{managed ? m.managedBody() : m.changedBody({ name })}</p>
     <div class="sqlx-ask-a">
-      <button class="k-btn" onclick={ontheirs}>{m.openTheirs()}</button>
+      <button class="k-btn" onclick={ontheirs}>{managed ? m.dropMine() : m.openTheirs()}</button>
       <button class="k-btn k-btn--primary" onclick={oncopy}>{m.saveCopy()}</button>
     </div>
   </div>

@@ -338,6 +338,42 @@ describe("autosave", () => {
     expect(h.save.unsaved).toBe(true);
   });
 
+  it("typing dropped before its write was sent is not sent", async () => {
+    const h = harness();
+    h.save.opened("a.sql", "SELECT 1", "t0");
+    h.save.change("SELECT 2");
+    const flushed = h.save.flush();
+    h.save.drop();
+    await flushed;
+    expect(h.calls).toHaveLength(0);
+  });
+
+  it("typing whose page was left while it is checked is still written", async () => {
+    const h = harness();
+    h.save.opened("a.sql", "SELECT 1", "t0");
+    h.save.change("SELECT 2");
+    const flushed = h.save.flush();
+    h.save.dispose();
+    await flushed;
+    expect(h.calls).toHaveLength(1);
+  });
+
+  it("a query that a project manages is not written again: its text can be saved as a copy", async () => {
+    const h = harness((c) =>
+      c.token !== undefined
+        ? Promise.reject({ status: 409, errorClass: "KRISHIV_OBJECT_MANAGED_BY_PROJECT" })
+        : Promise.resolve({ path: "a (copy).sql", version_token: "t1" }),
+    );
+    h.save.opened("a.sql", "SELECT 1", "t0");
+    h.save.change("SELECT 2");
+    await h.save.flush();
+    expect(h.save.state).toBe("conflict");
+    await h.save.flush();
+    expect(h.calls).toHaveLength(1);
+    await h.save.saveCopy();
+    expect(h.save.path).toBe("a (copy).sql");
+  });
+
   it("a flush that waited for a failing write sends nothing once the typing was dropped", async () => {
     let fail: (e: unknown) => void = () => {};
     const h = harness(() => new Promise<Written>((_, reject) => (fail = reject)));

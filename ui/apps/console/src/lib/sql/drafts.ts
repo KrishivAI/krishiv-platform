@@ -51,6 +51,9 @@ export function onJobsMade(listener: () => void): () => void {
   return () => void jobListeners.delete(listener);
 }
 
+/** The workspaces whose new query is to open next, not the tab that showed last: it was given a text to show. */
+export const draftAsked = new Set<string>();
+
 const added = new Set<(ws: string) => void>();
 
 /** Puts `text` into the workspace's new query, under what the person already typed there: nothing is lost. */
@@ -75,6 +78,7 @@ export const draftTurn = (ws: string): number => turns[ws] ?? first;
 
 onOtherPerson(() => {
   first = ++turn;
+  draftAsked.clear();
   for (const held of [drafts, draftValues, draftJobs, givenValues, started, under, turns, unstored])
     for (const key in held) delete held[key];
 });
