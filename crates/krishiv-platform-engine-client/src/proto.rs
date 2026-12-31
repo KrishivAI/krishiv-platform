@@ -1074,7 +1074,7 @@ message! {
         state: String = 4 scalar string,
         /// `READ`, `WRITE`, `DDL`, `SESSION` or `ADMIN`; empty when the engine has not classified it.
         statement_class: String = 5 scalar string,
-        /// Its text, cut and masked by the engine.
+        /// Its text, which the engine may have cut. It is as written unless the engine's configuration masks it.
         text: String = 6 scalar string,
         /// When it was submitted.
         submitted: Option<Timestamp> = 7 optional message,

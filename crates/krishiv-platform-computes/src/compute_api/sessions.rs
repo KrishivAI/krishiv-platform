@@ -119,15 +119,15 @@ impl Open {
     fn key(&self) -> (i64, &str) {
         (self.opened_at.as_microsecond(), &self.session.session_id)
     }
+
+    /// Whether `caller` may know of it: everybody's with `MANAGE`, else their own.
+    fn known(&self, compute: &Ready, caller: &Caller) -> bool {
+        compute.may(Privilege::Manage) || self.principal == caller.principal_id
+    }
 }
 
-/// The sessions open on `compute` that `caller` may see, the oldest first.
-async fn open(
-    api: &ComputeApi,
-    caller: &Caller,
-    compute: &Ready,
-    now: Timestamp,
-) -> Result<Vec<Open>, HttpError> {
+/// The sessions open on `compute`, everybody's, the oldest first.
+async fn open(api: &ComputeApi, compute: &Ready, now: Timestamp) -> Result<Vec<Open>, HttpError> {
     let mut clients = Vec::with_capacity(compute.members.len());
     for member in &compute.members {
         clients.push(client(api, member).await?);
@@ -141,7 +141,6 @@ async fn open(
     })
     .await
     .map_err(|e| e.answer())?;
-    let everybodys = compute.may(Privilege::Manage);
     let mut open: Vec<Open> = answers
         .into_iter()
         .enumerate()
@@ -150,7 +149,7 @@ async fn open(
             // One of no principal of the platform is the engine's own.
             let principal = session.principal.parse::<Uuid>().ok()?;
             let opened_at = session.created.as_ref().and_then(at).unwrap_or(now);
-            (everybodys || principal == caller.principal_id).then_some(Open {
+            Some(Open {
                 opened_at,
                 principal,
                 member,
@@ -235,12 +234,14 @@ pub(super) async fn list(
             Some(
                 opened_at
                     .zip(id.map(str::to_owned))
-                    .ok_or_else(|| internal("a page token without its key"))?,
+                    // Another list's token.
+                    .ok_or_else(|| HttpError(page::no_longer_valid()))?,
             )
         }
     };
     let compute = ready(&api, &caller, workspace_id, &name, "sessions", true).await?;
-    let mut rows = open(&api, &caller, &compute, now).await?;
+    let mut rows = open(&api, &compute, now).await?;
+    rows.retain(|o| o.known(&compute, &caller));
     if let Some((opened_at, id)) = &after {
         rows.retain(|o| o.key() > (*opened_at, id.as_str()));
     }
@@ -331,13 +332,20 @@ async fn holder(
     session: &str,
 ) -> Result<(Uuid, AdminMember), HttpError> {
     let compute = ready(api, caller, workspace_id, name, "sessions", true).await?;
-    let member = open(api, caller, &compute, Timestamp::now())
+    let found = open(api, &compute, Timestamp::now())
         .await?
         .into_iter()
         .find(|o| o.session.session_id == session)
-        .and_then(|o| compute.members.get(o.member).cloned())
-        // Another's session, for a caller without `MANAGE`, answers as one that is not there.
         .ok_or_else(|| HttpError(ApiError::not_found()))?;
+    if !found.known(&compute, caller) {
+        // Answers as one that is not there; the refusal has its audit record.
+        return Err(HttpError(ApiError::hidden()));
+    }
+    let member = compute
+        .members
+        .get(found.member)
+        .cloned()
+        .ok_or_else(|| internal("a session's member"))?;
     Ok((compute.compute_id, member))
 }
 

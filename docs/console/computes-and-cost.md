@@ -85,12 +85,14 @@ The [access model](../reference/identity/access.md) explains the verbs and roles
 
 The API lists what runs or waits on a compute now, the oldest first, whichever client sent it:
 `GET /api/v1/w/{ws}/computes/{compute}/queries`. You need `RUN` on the compute and see your own queries. With `MANAGE`
-you see everybody's. The text is the engine's, cut and masked. Queries that have ended are in the query history.
+you see everybody's. The text has `?` in place of every value, your own queries' too, as in the query
+history, and a long one may be cut. When the values cannot be told apart, the whole text is `?`. Queries that have
+ended are in the query history.
 
 `POST /api/v1/w/{ws}/computes/{compute}/sessions/{session}/queries/{query}:cancel` cancels one of them: your own with
 `RUN`, anybody's with `MANAGE`. The audit log records who did it. A query id is unique only within its session. When
 two sessions run a query with the same id, the cancel is refused: close the session instead. `cancellable` is `false`
-beforehand when you may see both sessions.
+beforehand when you may see both sessions. A cancel that the engine could not do is refused too, and the query runs on.
 
 The compute must be running, and the platform must run it. The console has no page for this yet.
 

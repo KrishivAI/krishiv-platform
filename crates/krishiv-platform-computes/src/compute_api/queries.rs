@@ -6,7 +6,8 @@
 //!
 //! Listing one's own queries takes `RUN`, everybody's takes `MANAGE`, as for the sessions. The list merges every member
 //! of the compute and fails as a whole when one does not answer: without that member's queries it would look complete.
-//! A query's text is the engine's, already cut and masked. What has ended is in the query history, not here.
+//! A query's text is masked here ([`mask_literals`]), the caller's own too, as in the query history: the engine gives it
+//! as written unless its own configuration masks it. What has ended is in the query history, not here.
 //!
 //! Cancelling one's own query takes `RUN`, another's takes `MANAGE`; another's without it answers as one that is not
 //! there, as for a session. The engine names a query by its id alone, and an id is unique only within its session, so
@@ -15,7 +16,11 @@
 //! cancel is refused stays visible, until the engine's `CancelQuery` takes a session.
 //!
 //! The engine is asked inside the transaction that writes the operation, its audit record and its answer, as for the
-//! close of a session. A query that ends by itself meanwhile is cancelled too.
+//! close of a session. Directly before the cancel the member's queries are read once more, as the query may have ended
+//! and its id may be another session's by then: a query that has ended is cancelled too, and an id now live in another
+//! session is refused. Between that reading and the engine's own lookup one round trip remains in which the id could
+//! still pass to another session; only an engine that takes the session closes it. A query that the engine says it does
+//! not have although it lists it is refused too, so no answer says that a running query was cancelled.
 
 use std::collections::{HashMap, HashSet};
 
@@ -32,6 +37,7 @@ use krishiv_platform_api::operation_routes::no_fields;
 use krishiv_platform_api::{ApiJson, ApiQuery, Caller, HttpError, page};
 use krishiv_platform_engine_client::proto;
 use krishiv_platform_store::TenantTx;
+use krishiv_platform_types::sql_mask::mask_literals;
 use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, PageSize, PageToken, PlatformId};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -70,7 +76,8 @@ pub struct ComputeQuery {
     /// `READ`, `WRITE`, `DDL`, `SESSION` or `ADMIN`; absent while the engine has not classified it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub statement_class: Option<String>,
-    /// Its text, cut and masked by the engine; absent when the engine has none.
+    /// Its text, which the engine may have cut, with every literal as `?`; absent when the engine has none. A text
+    /// whose literals cannot be told apart is `?` as a whole.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
     /// When it was submitted.
@@ -201,7 +208,8 @@ pub(super) async fn list(
                     .and_then(Value::as_i64)
                     .zip(word(1))
                     .zip(word(2))
-                    .ok_or_else(|| internal("a page token without its key"))?,
+                    // Another list's token.
+                    .ok_or_else(|| HttpError(page::no_longer_valid()))?,
             )
         }
     };
@@ -235,7 +243,7 @@ pub(super) async fn list(
                     .ok_or_else(|| internal("a query's principal"))?,
                 state: q.query.state,
                 statement_class: said(q.query.statement_class),
-                text: said(q.query.text),
+                text: said(mask_literals(&q.query.text)),
                 submitted_at: q.submitted_at.map(|t| t.to_string()),
                 started_at: q.query.started.as_ref().and_then(at).map(|t| t.to_string()),
                 cancellable: q.cancellable,
@@ -267,7 +275,7 @@ pub(super) async fn cancel(
     let Path((ws, name, session, query)) = path.map_err(|r| invalid(r.body_text()))?;
     let workspace_id = workspace(&ws)?;
     let named = Named { session, query };
-    let (compute_id, member) = match holder(&api, &caller, workspace_id, &name, &named).await {
+    let (compute_id, found) = match holder(&api, &caller, workspace_id, &name, named).await {
         Ok(found) => found,
         Err(error) => {
             let at = (workspace_id, name.as_str());
@@ -283,10 +291,68 @@ pub(super) async fn cancel(
     // In a task of its own, so that a dropped request does not cancel the query without its record.
     tokio::spawn(async move {
         let by = (&recorder, reservation.as_ref());
-        end(&api, &caller, &key, (&member, &named), by).await
+        end(&api, &caller, &key, &found, by).await
     })
     .await
     .map_err(|e| internal(during("the cancel's handler: ", &e)))?
+}
+
+/// Where a query is live, by the lists of a compute's members.
+struct Place {
+    /// The query named, and its member by its place in [`Ready::members`].
+    found: Option<(usize, proto::AdminQuery)>,
+    /// The queries of other sessions with the same id.
+    others: Vec<proto::AdminQuery>,
+}
+
+impl Place {
+    fn of(named: &Named, answers: Vec<Vec<proto::AdminQuery>>) -> Self {
+        let mut place = Self {
+            found: None,
+            others: Vec::new(),
+        };
+        for (member, queries) in answers.into_iter().enumerate() {
+            for query in queries.into_iter().filter(|q| q.query_id == named.query) {
+                if query.session_id == named.session {
+                    place.found = Some((member, query));
+                } else {
+                    place.others.push(query);
+                }
+            }
+        }
+        place
+    }
+
+    /// Refuses a query whose id is live in another session too; the refusal names that session's query only to a
+    /// caller who may know of it.
+    fn alone(&self, everybodys: bool, caller: Uuid) -> Result<(), HttpError> {
+        if self.others.is_empty() {
+            return Ok(());
+        }
+        let told = self.others.iter().any(|q| known(q, everybodys, caller));
+        Err(conflict(if told {
+            "Another session on this compute runs a query with the same id, and the engine cannot tell them apart. \
+             Close the session to stop this query."
+        } else {
+            NOT_ALONE
+        }))
+    }
+}
+
+/// The refusal of a cancel that the engine cannot do, without why.
+const NOT_ALONE: &str =
+    "The engine cannot cancel this query on its own. Close the session to stop it.";
+
+fn conflict(message: &'static str) -> HttpError {
+    HttpError(ApiError::new(ErrorCode::Conflict, message))
+}
+
+/// A query that `holder` found, and whom the cancel is for.
+struct Found {
+    member: AdminMember,
+    named: Named,
+    /// Whether the caller may see everybody's queries.
+    everybodys: bool,
 }
 
 /// The compute `name` and its member that has the query `named`, when the caller may cancel it.
@@ -295,43 +361,33 @@ async fn holder(
     caller: &Caller,
     workspace_id: Uuid,
     name: &str,
-    named: &Named,
-) -> Result<(Uuid, AdminMember), HttpError> {
+    named: Named,
+) -> Result<(Uuid, Found), HttpError> {
     let compute = ready(api, caller, workspace_id, name, "sessions", true).await?;
-    let answers = live(api, &compute).await?;
+    let place = Place::of(&named, live(api, &compute).await?);
     let everybodys = compute.may(Privilege::Manage);
-    let known = |query: &proto::AdminQuery| known(query, everybodys, caller.principal_id);
-    let mut found = None;
-    // Whether another session runs the same id, and whether the caller may know of one that does.
-    let (mut shared, mut told) = (false, false);
-    for (member, queries) in answers.into_iter().enumerate() {
-        for query in queries.into_iter().filter(|q| q.query_id == named.query) {
-            if query.session_id == named.session {
-                found = Some((member, query));
-            } else {
-                shared = true;
-                told |= known(&query);
-            }
-        }
-    }
-    let member = found
+    let (member, query) = place
+        .found
+        .as_ref()
         // One of no principal of the platform is the engine's own.
-        .filter(|(_, query)| query.principal.parse::<Uuid>().is_ok() && known(query))
-        .and_then(|(member, _)| compute.members.get(member).cloned())
-        // Another's query, for a caller without `MANAGE`, answers as one that is not there.
+        .filter(|(_, query)| query.principal.parse::<Uuid>().is_ok())
         .ok_or_else(|| HttpError(ApiError::not_found()))?;
-    if shared {
-        return Err(HttpError(ApiError::new(
-            ErrorCode::Conflict,
-            if told {
-                "Another session on this compute runs a query with the same id, and the engine cannot tell them \
-                 apart. Close the session to stop this query."
-            } else {
-                "The engine cannot cancel this query on its own. Close the session to stop it."
-            },
-        )));
+    if !known(query, everybodys, caller.principal_id) {
+        // Answers as one that is not there; the refusal has its audit record.
+        return Err(HttpError(ApiError::hidden()));
     }
-    Ok((compute.compute_id, member))
+    place.alone(everybodys, caller.principal_id)?;
+    let member = compute
+        .members
+        .get(*member)
+        .cloned()
+        .ok_or_else(|| internal("a query's member"))?;
+    let found = Found {
+        member,
+        named,
+        everybodys,
+    };
+    Ok((compute.compute_id, found))
 }
 
 /// The cancel, its operation, its record and its answer, in one transaction.
@@ -339,7 +395,7 @@ async fn end(
     api: &ComputeApi,
     caller: &Caller,
     key: &ComputeKey,
-    on: (&AdminMember, &Named),
+    on: &Found,
     (recorder, reservation): (&Recorder, Option<&Reservation>),
 ) -> Result<Response, HttpError> {
     let tx = api
@@ -366,9 +422,10 @@ async fn end_in(
     api: &ComputeApi,
     caller: &Caller,
     key: &ComputeKey,
-    (member, named): (&AdminMember, &Named),
+    on: &Found,
     (recorder, reservation): (&Recorder, Option<&Reservation>),
 ) -> Result<StoredAnswer, HttpError> {
+    let named = &on.named;
     let scope = Scope::Workspace(key.workspace_id);
     let target = ResourceRef::of(ComputeId::from_uuid(key.compute_id));
     let made = operation::create(
@@ -397,10 +454,26 @@ async fn end_in(
     let answer = answer(tx, reservation, key, &done)
         .await
         .map_err(HttpError)?;
-    // Last, so that whatever fails before it leaves the query running. `false` is a query that ended by itself.
-    let admin = client(api, member).await?;
-    asked(admin.cancel_query(&named.query, &operation_id))
+    // Last, so that whatever fails before it leaves the query running.
+    let admin = client(api, &on.member).await?;
+    let place = async || {
+        asked(admin.queries())
+            .await
+            .map(|queries| Place::of(named, vec![queries]))
+            .map_err(|e| e.answer())
+    };
+    let now = place().await?;
+    if now.found.is_none() {
+        // It ended by itself, and its id may be another query's now.
+        return Ok(answer);
+    }
+    now.alone(on.everybodys, caller.principal_id)?;
+    let cancelled = asked(admin.cancel_query(&named.query, &operation_id))
         .await
         .map_err(|e| e.answer())?;
+    // Not there to cancel: it ended by itself, or the engine looked at another session's query with this id.
+    if !cancelled && place().await?.found.is_some() {
+        return Err(conflict(NOT_ALONE));
+    }
     Ok(answer)
 }

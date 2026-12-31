@@ -23,7 +23,9 @@ use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::operation::Outcome;
 use krishiv_platform_api::task_session::{OpenAnswer, TaskSession, TaskSessions as _};
-use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
+use krishiv_platform_api::{
+    ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable, page,
+};
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::claims::{self, ComputeKey};
 use krishiv_platform_computes::compute_api::{
@@ -3932,8 +3934,14 @@ mod engine_views {
 
         // With `RUN` alone another's session is one that is not there, and stays open.
         w.access.set(id, vec![Privilege::Run, Privilege::Use]);
+        assert_eq!(w.post(&close("none")).await?.0, StatusCode::NOT_FOUND);
+        assert_eq!(audit(&w).await?.0, [] as [Value; 0]);
         assert_eq!(w.post(&close("theirs")).await?.0, StatusCode::NOT_FOUND);
         assert_eq!(state("theirs").as_deref(), Some("open"));
+        assert_eq!(
+            audit(&w).await?.0,
+            [json!(["compute.session_close", "denied", "not_found"])]
+        );
         let (status, _, body) = w.post(&close("mine")).await?;
         assert!(status.is_success(), "{status}: {body}");
         assert_eq!(w.operation_state(&op_id(&body)?).await?, "succeeded");
@@ -3951,7 +3959,10 @@ mod engine_views {
 
     /// A query of `session`, running, as the fake engine lists it.
     fn query(state: &mut fake::State, id: &str, session: &str, by: Uuid) {
-        state.owners.insert(session.to_owned(), by.to_string());
+        // As a statement leaves it: the principal and its groups.
+        state
+            .owners
+            .insert(session.to_owned(), format!("{by}|analysts,ops"));
         state.ops.insert(
             id.to_owned(),
             fake::Op {
@@ -3987,9 +3998,17 @@ mod engine_views {
         let (status, ..) = w.post(&cancel("s2", "theirs")).await?;
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(state("theirs"), running);
-        // Nor is a query of another session than the one named.
+        // The refusal is recorded, on the compute.
+        let (short, records) = audit(&w).await?;
+        assert_eq!(
+            short,
+            [json!(["compute.query_cancel", "denied", "not_found"])]
+        );
+        assert_eq!(records[0]["object"][0], "compute", "{records:?}");
+        // Nor is a query of another session than the one named; one that is not there leaves no record.
         let (status, ..) = w.post(&cancel("s2", "mine")).await?;
         assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(audit(&w).await?.0.len(), 1);
         let (status, _, body) = w.post(&cancel("s1", "mine")).await?;
         assert!(status.is_success(), "{status}: {body}");
         assert_eq!(w.operation_state(&op_id(&body)?).await?, "succeeded");
@@ -4019,7 +4038,7 @@ mod engine_views {
         let mut first = of("q1", "s1", w.principal, 1_766_000_100);
         "running".clone_into(&mut first.state);
         "READ".clone_into(&mut first.statement_class);
-        "SELECT * FROM t WHERE k = ?".clone_into(&mut first.text);
+        "SELECT * FROM t WHERE k = 'Ann' AND v > 10 -- Ann".clone_into(&mut first.text);
         first.started = at(1_766_000_160);
         let mut engines_own = of("q0", "s0", AGENT, 1);
         "krishiv-platform".clone_into(&mut engines_own.principal);
@@ -4043,7 +4062,7 @@ mod engine_views {
                               "name": "Asha", "agent": false},
                 "state": "running",
                 "statement_class": "READ",
-                "text": "SELECT * FROM t WHERE k = ?",
+                "text": "SELECT * FROM t WHERE k = ? AND v > ?  ",
                 "submitted_at": "2025-12-17T19:35:00Z",
                 "started_at": "2025-12-17T19:36:00Z",
                 "cancellable": true,
@@ -4146,6 +4165,105 @@ mod engine_views {
                 (json!("s2"), json!(false)),
             ]
         );
+        Ok(())
+    }
+
+    /// What changes between the list a cancel is decided on and the cancel itself.
+    #[tokio::test]
+    async fn a_cancel_looks_again_before_it_asks_the_engine() -> TestResult {
+        let w = World::new().await?;
+        let (_, fake) = running(&w).await?;
+        let cancel = format!("{}/etl/sessions/s1/queries/q:cancel", w.base());
+        let running = Some(proto::OPERATION_STATE_RUNNING);
+        let state = || fake.lock().ops.get("q").map(|o| o.state);
+        let begin = |change: fn(&mut fake::State, usize)| {
+            let mut state = fake.lock();
+            state.ops.clear();
+            query(&mut state, "q", "s1", w.principal);
+            state.queries_answered = 0;
+            state.before_queries = Some(change);
+        };
+
+        // It ended and another session has its id now: that session's query runs on.
+        begin(|state, answered| {
+            if answered == 1 {
+                query(state, "q", "s2", AGENT);
+            }
+        });
+        let (status, _, body) = w.post(&cancel).await?;
+        assert!(status.is_success(), "{status}: {body}");
+        assert_eq!(w.operation_state(&op_id(&body)?).await?, "succeeded");
+        assert_eq!(state(), running);
+
+        // It runs still, and another session has its id too.
+        begin(|state, answered| {
+            if answered == 1 {
+                state.admin_queries = vec![listed("s2")];
+            }
+        });
+        let (status, _, body) = w.post(&cancel).await?;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert_eq!(state(), running);
+        assert_eq!(
+            audit(&w).await?.0.last(),
+            Some(&json!(["compute.query_cancel", "failed", "conflict"]))
+        );
+        Ok(())
+    }
+
+    /// The query `q` of `session`, which the engine lists and does not find to cancel.
+    fn listed(session: &str) -> proto::AdminQuery {
+        proto::AdminQuery {
+            query_id: "q".to_owned(),
+            session_id: session.to_owned(),
+            principal: AGENT.to_string(),
+            state: "running".to_owned(),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_query_the_engine_did_not_cancel_is_not_said_to_be() -> TestResult {
+        let w = World::new().await?;
+        let (_, fake) = running(&w).await?;
+        let cancel = format!("{}/etl/sessions/s1/queries/q:cancel", w.base());
+        fake.lock().admin_queries = vec![listed("s1")];
+        let (status, _, body) = w.post(&cancel).await?;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert!(body.to_string().contains("Close the session"), "{body}");
+        assert_eq!(
+            audit(&w).await?.0,
+            [json!(["compute.query_cancel", "failed", "conflict"])]
+        );
+
+        // Gone from the list after the engine did not find it: it ended by itself.
+        {
+            let mut state = fake.lock();
+            state.queries_answered = 0;
+            state.before_queries = Some(|state, answered| {
+                if answered == 2 {
+                    state.admin_queries.clear();
+                }
+            });
+        }
+        let (status, _, body) = w.post(&cancel).await?;
+        assert!(status.is_success(), "{status}: {body}");
+        assert_eq!(fake.lock().queries_answered, 3);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn another_lists_page_token_is_refused() -> TestResult {
+        let w = World::new().await?;
+        let (_id, _fake) = running(&w).await?;
+        let filters = page::filters_of(None);
+        let token = page::encode(vec![json!("a name")], &filters, jiff::Timestamp::now());
+        for list in ["queries", "sessions"] {
+            let uri = format!("{}/etl/{list}?page_token={}", w.base(), token.as_str());
+            let (status, _, body) = w.read(&uri).await?;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{list}: {body}");
+            assert!(body.to_string().contains("page_token"), "{list}: {body}");
+        }
         Ok(())
     }
 

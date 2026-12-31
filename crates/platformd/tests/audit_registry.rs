@@ -67,8 +67,9 @@ fn the_registry_names_only_operations_that_make_the_action() {
 }
 
 /// The path parameters whose value no denied record may hold: a code is a secret, and a file's path is text of the
-/// caller's, so the record names its volume, and so is a task's key, where the record names its run.
-const SECRET_PARAMS: [&str; 4] = ["code", "path", "task_key", "user_code"];
+/// caller's, so the record names its volume, and so are a task's key, where the record names its run, and an engine's
+/// query id, where it names the compute.
+const SECRET_PARAMS: [&str; 5] = ["code", "path", "query", "task_key", "user_code"];
 
 #[test]
 fn every_path_parameter_is_an_object_a_denied_record_may_name_or_a_secret() {

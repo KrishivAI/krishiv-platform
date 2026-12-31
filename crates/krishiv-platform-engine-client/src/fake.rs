@@ -196,6 +196,10 @@ pub struct State {
     pub admin_sessions: Vec<AdminSession>,
     /// More queries of `ListQueries`, beside the running operations. `CancelQuery` does not know them.
     pub admin_queries: Vec<AdminQuery>,
+    /// Called before each answer of `ListQueries`, with how many it has answered: what changes between two lists.
+    pub before_queries: Option<fn(&mut State, usize)>,
+    /// How many `ListQueries` it has answered.
+    pub queries_answered: usize,
     /// The groups `ListResourceGroups` lists, in this order.
     pub resource_groups: Vec<ResourceGroup>,
     /// The admin service never answers `ListSessions`, as a stalled engine's.
@@ -1029,6 +1033,11 @@ impl UnaryService<ListQueriesRequest> for QueriesSvc {
         let page = usize::try_from(request.get_ref().page_size).unwrap_or(0);
         let mut state = self.0.lock();
         state.maintain();
+        if let Some(change) = state.before_queries {
+            let answered = state.queries_answered;
+            change(&mut state, answered);
+        }
+        state.queries_answered += 1;
         let mut running: Vec<AdminQuery> = state
             .ops
             .iter()
@@ -1036,7 +1045,10 @@ impl UnaryService<ListQueriesRequest> for QueriesSvc {
             .map(|(id, o)| AdminQuery {
                 query_id: id.clone(),
                 session_id: o.session.clone(),
-                principal: state.owners.get(&o.session).cloned().unwrap_or_default(),
+                // An owner is `user|groups`; the engine lists the user.
+                principal: state.owners.get(&o.session).map_or_else(String::new, |of| {
+                    of.split('|').next().unwrap_or_default().to_owned()
+                }),
                 state: "running".to_owned(),
                 text: o.text.clone(),
                 ..Default::default()
