@@ -43,7 +43,7 @@ pagePictures([
     path: "/w/acme/catalog",
     ready: "Data",
     at: NOW,
-    part: ".k-page .k-list",
+    part: ".dt-schema .k-list",
     overrides: TABLE_HISTORY,
   },
   { name: "catalog-empty", path: "/w/acme/catalog", ready: "Data", at: NOW, part: ".k-empty", overrides: NO_VOLUMES },

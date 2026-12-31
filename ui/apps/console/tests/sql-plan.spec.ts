@@ -147,8 +147,8 @@ test("the Query page opens from the record the Plan tab read, as one cached shap
     .getByRole("navigation", { name: "Workspace" })
     .getByRole("link", { name: "Activity", exact: true })
     .click();
-  const grid = page.getByRole("region", { name: "List of finished queries", exact: true });
-  await grid.getByRole("link", { name: text }).click();
+  await page.getByRole("main").getByRole("button", { name: text }).click();
+  await page.getByRole("link", { name: "All details of this query" }).click();
   await expect(page).toHaveURL(/\/w\/acme\/queries\/q-77$/);
   const fact = (label: string) =>
     page.locator(".k-facts > div", { has: page.locator("dt", { hasText: label }) }).locator("dd");

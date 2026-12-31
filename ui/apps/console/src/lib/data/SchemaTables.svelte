@@ -62,11 +62,12 @@
 
 <style>
   h2 {
-    margin: var(--space-6) 0 var(--space-2);
+    margin: var(--space-8) 0 var(--space-2);
+    font: var(--t-section);
     overflow-wrap: anywhere;
   }
   .dt-schema:first-of-type h2 {
-    margin-top: var(--space-4);
+    margin-top: var(--space-6);
   }
   .dt-schema :global(.k-list + div) {
     margin-top: var(--space-3);
