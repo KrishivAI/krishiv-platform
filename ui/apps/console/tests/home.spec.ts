@@ -6,7 +6,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { LATE_PAGE } from "./alerts-stubs";
 import { DASHBOARDS, SALES, SALES_PAGE } from "./dashboards-stubs";
 import { BUSY_HOME, FIRST_DAY, INVITED } from "./home-stubs";
-import { ACCESS_REQUESTS_PAGE, CATALOGS, fullRun, HOME, job, NOW, stubApi, WORKSPACE } from "./stubs";
+import { ACCESS_REQUESTS_PAGE, CATALOGS, COMPUTES, fullRun, HOME, job, NOW, stubApi, WORKSPACE } from "./stubs";
 
 type Stubs = Awaited<ReturnType<typeof stubApi>>;
 
@@ -168,6 +168,42 @@ test("a compute that stopped since Home was read is not started by the charts", 
   await stubs.idle();
   expect(runsOf(stubs)).toHaveLength(0);
   await expect(main(page).locator(".db-panel")).toHaveCount(0);
+});
+
+test("a compute that is about to stop is left to stop", async ({ page }) => {
+  const soon = new Date(Date.parse(NOW) + 20_000).toISOString();
+  const items = COMPUTES.items.map((c) => (c.name === "default" ? { ...c, idle_stop_at: soon } : c));
+  const stubs = await stubApi(page, { ...BUSY_HOME, [at("computes")]: { json: { items } } });
+  await page.goto("/w/acme");
+  await expect(rows(page, "Next runs")).toHaveCount(2);
+  await stubs.idle();
+  expect(runsOf(stubs)).toHaveLength(0);
+  await expect(main(page).locator(".db-panel")).toHaveCount(0);
+});
+
+test("many empty schemas are still a first day, and a table in the last of them is found", async ({ page }) => {
+  const schemas = Array.from({ length: 24 }, (_, i) => ({
+    id: `sch_${i}`,
+    catalog_id: CATALOGS.items[0]?.id,
+    name: `s${i}`,
+    personal_of: null,
+    comment: null,
+    version: 1,
+  }));
+  const empty = Object.fromEntries(schemas.map((s) => [at(`schemas/${s.id}/objects`), EMPTY]));
+  const day = {
+    ...FIRST_DAY,
+    ...empty,
+    [at(`catalogs/${CATALOGS.items[0]?.id}/schemas`)]: { json: { items: schemas } },
+  };
+  await stubApi(page, day);
+  await page.goto("/w/acme");
+  await expect(main(page).getByRole("heading", { name: "There is no data yet" })).toBeVisible();
+  const table = { json: { items: [{ id: "obj_t", name: "t", kind: "table" }] } };
+  await stubApi(page, { ...day, [at("schemas/sch_23/objects")]: table });
+  await page.reload();
+  await expect(main(page).getByText("Nothing needs you, and nothing is running.")).toBeVisible();
+  await expect(main(page).getByRole("heading", { name: "There is no data yet" })).toHaveCount(0);
 });
 
 test("a request to decide on a later page needs the person too", async ({ page }) => {

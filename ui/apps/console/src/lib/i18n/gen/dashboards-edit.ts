@@ -52,6 +52,7 @@ export const goToPanel = (values: { title: string | number; problem: string | nu
 export const heightLabel = (): string => msg("dashboards-edit", "heightLabel", "Height");
 export const hintChoose = (): string => msg("dashboards-edit", "hintChoose", "Choose a saved query or write SQL for this chart.");
 export const hintFailed = (): string => msg("dashboards-edit", "hintFailed", "The rows could not be read.");
+export const hintNewer = (): string => msg("dashboards-edit", "hintNewer", "Somebody else saved this dashboard meanwhile. The rows are here again after you save.");
 export const hintNoCompute = (): string => msg("dashboards-edit", "hintNoCompute", "Choose a compute to see rows here.");
 export const hintRun = (): string => msg("dashboards-edit", "hintRun", "Run the query to see its rows here.");
 export const hintSave = (): string => msg("dashboards-edit", "hintSave", "This query reads a filter or the time range. Save the dashboard to see its rows.");

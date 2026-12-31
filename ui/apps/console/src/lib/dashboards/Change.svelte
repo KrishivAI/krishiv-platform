@@ -27,7 +27,9 @@
     GRID_COLUMNS,
     hasRows,
     readDashboard,
+    type Dashboard,
     type DashboardObject,
+    type DashboardRun,
     type Panel,
     type PanelRun,
     type Source,
@@ -41,6 +43,7 @@
   import NewChart from "./NewChart.svelte";
   import NewText from "./NewText.svelte";
   import { problemText } from "./problem-text.ts";
+  import { ranFor, valuesOf, type Versions } from "./ran.ts";
   import { dashboardQuery } from "./queries.ts";
   import { noCompute } from "./text.ts";
   import Tile from "./Tile.svelte";
@@ -49,7 +52,7 @@
     ws,
     object,
     choices,
-    parts,
+    run,
     error,
     now,
     retry,
@@ -57,12 +60,12 @@
     onSaved,
   }: {
     ws: string;
-    /** As it was when the change began. */
+    /** As it is stored; the change begins with the first one. */
     object: DashboardObject;
     /** The period and the variables the page shows. */
     choices: Choices;
-    /** The runs of the saved panels. */
-    parts: ReadonlyMap<string, PanelRun>;
+    /** The last run of the saved dashboard, whichever version that was. */
+    run: DashboardRun | undefined;
     /** Why they could not be run. */
     error: unknown;
     now: number;
@@ -78,6 +81,7 @@
   const id = first.id;
   let saved = $state.raw({ doc: first.document as Raw, version: first.version });
   let doc = $state.raw<Raw>(first.document as Raw);
+  let versions = $state.raw<Versions>({ [first.version]: readDashboard(first.document) });
   let adding = $state<"chart" | "text" | null>(null);
   let said = $state("");
   let saving = $state(false);
@@ -88,13 +92,14 @@
   let full = $state("");
 
   const d = $derived(readDashboard(doc));
+  const savedD = $derived(readDashboard(saved.doc));
   const dirty = $derived(!same(doc, saved.doc));
   const title = $derived(d.title || first.name);
   const wrong = $derived(checked ? problems(doc) : []);
   const denied = $derived(failed instanceof ApiError && failed.status === 403);
   const nameOf = (p: Panel) => p.title || panelText.untitled();
   /** Removed here and still stored: each can come back. */
-  const removed = $derived(readDashboard(saved.doc).panels.filter((p) => !d.panels.some((one) => one.id === p.id)));
+  const removed = $derived(savedD.panels.filter((p) => !d.panels.some((one) => one.id === p.id)));
 
   // ---- The rows of a panel that is not saved yet ----
   const usable = createQuery(() => usableComputesQuery(ws));
@@ -102,17 +107,20 @@
   /** The period a dashboard starts with, once a chart that reads one is added to it. */
   const FIRST_PERIOD = "last_7d";
   /** The dashboard's period once it has a panel of this query: the preview runs with what is then saved. */
-  const periodWith = (document: unknown) => d.time_range ?? (needsPeriod(document, d) ? FIRST_PERIOD : null);
+  const periodWith = (document: unknown, of: Dashboard) =>
+    of.time_range ?? (needsPeriod(document, of) ? FIRST_PERIOD : null);
   const drafts = new Drafts(
     untrack(() => ws),
-    async (name) => {
+    async (name, of) => {
       const { document } = await client.fetchQuery(savedQueryQuery(ws, name));
-      return withValues(document, { ...d, time_range: periodWith(document) }, choices, Date.now());
+      return withValues(document, { ...of, time_range: periodWith(document, of) }, choices, Date.now());
     },
+    // A chart keeps the rows of its preview when adding it gives the dashboard its first period.
+    (of) => valuesOf({ ...of, time_range: of.time_range ?? FIRST_PERIOD }),
   );
-  const draftOf = (source: Source) => (compute ? drafts.of(source, compute) : undefined);
+  const draftOf = (source: Source) => (compute ? drafts.of(source, compute, d) : undefined);
   const start = (source: Source) => {
-    if (compute) void drafts.start(source, compute);
+    if (compute) void drafts.start(source, compute, d);
   };
   /** The query chosen before the computes were known. */
   let waiting = $state.raw<Source | null>(null);
@@ -123,7 +131,7 @@
     untrack(() => start(source));
   });
   function runOf(p: Panel): PanelRun | undefined {
-    const part = parts.get(p.id);
+    const part = ranFor(run, versions, savedD, p);
     if (part) return part;
     const draft = draftOf(p.source);
     return draft?.state === "ran" ? { panel: p.id, ...draft.run } : undefined;
@@ -131,10 +139,21 @@
   /** What a panel says in place of its rows when none can come. */
   function hintOf(p: Panel): string | undefined {
     if (!hasRows(p) || runOf(p)) return undefined;
+    if (newer && savedD.panels.some((one) => one.id === p.id)) return e.hintNewer();
     if (!compute && !usable.isPending) return e.hintNoCompute();
     if (!error || draftOf(p.source)) return undefined;
     return noCompute(error) ? e.hintNoCompute() : e.hintFailed();
   }
+
+  /** Somebody saved since: with nothing changed here theirs is taken at once, otherwise at Done. */
+  const newer = $derived(object.version > saved.version);
+  $effect(() => {
+    if (!newer || dirty || saving) return;
+    untrack(() => {
+      keep(object);
+      change(object.document as Raw);
+    });
+  });
 
   // ---- Arranging ----
   const wide = new MediaQuery("(min-width: 1100px)");
@@ -156,9 +175,17 @@
     const end = by < 0 ? to === 0 : to === d.panels.length - 1;
     void focus(buttonId(by < 0 !== end ? "up" : "down", p.id));
   }
+  /** The queries whose charts gave the dashboard its first period. */
+  let wantPeriod: readonly Source[] = [];
+  /** The period goes with the last chart that brought it. */
+  function withoutPeriod(next: Raw, gone: Panel): Raw {
+    const wants = (p: Panel) => wantPeriod.some((source) => same(source, p.source));
+    if (savedD.time_range !== null || !wants(gone) || readDashboard(next).panels.some(wants)) return next;
+    return { ...next, time_range: saved.doc.time_range };
+  }
   function remove(p: Panel) {
     const at = d.panels.indexOf(p);
-    change(flow.without(doc, p.id));
+    change(withoutPeriod(flow.without(doc, p.id), p));
     const next = d.panels[at] ?? d.panels[at - 1];
     void focus(next ? buttonId("remove", next.id) : `${uid}-new`);
   }
@@ -175,7 +202,8 @@
     );
     if (!made) return noRoom();
     adding = null;
-    const period = periodWith(document);
+    const period = periodWith(document, d);
+    if (savedD.time_range === null && needsPeriod(document, d)) wantPeriod = [...wantPeriod, panel.source];
     change(period === d.time_range ? made.doc : { ...made.doc, time_range: period });
     void shown(made.id);
     return "";
@@ -249,6 +277,7 @@
   // ---- Saving ----
   function keep(next: DashboardObject) {
     saved = { doc: next.document as Raw, version: next.version };
+    versions = { ...versions, [next.version]: readDashboard(next.document) };
     client.setQueryData(dashboardQuery(ws, id).queryKey, next);
   }
   async function done() {
@@ -435,7 +464,7 @@
           hint={hintOf(p)}
           renewing={false}
           {now}
-          retry={() => (parts.has(p.id) ? retry() : start(p.source))}
+          retry={() => (ranFor(run, versions, savedD, p) ? retry() : start(p.source))}
           chosen={held?.id === p.id}
           {tools}
           {corner}

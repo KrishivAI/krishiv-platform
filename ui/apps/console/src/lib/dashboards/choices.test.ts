@@ -32,6 +32,15 @@ describe("ranges", () => {
       expect(readRange(bad)).toBeNull();
   });
 
+  it("tells two instants of one millisecond apart, as far as the server reads them", () => {
+    const range = (from: string, to: string) => readRange(`2026-11-01T00:00:00.${from}Z/2026-11-01T00:00:00.${to}Z`);
+    expect(range("000100", "000900")).not.toBeNull();
+    expect(range("0001", "0009")).not.toBeNull();
+    expect(range("000900", "000100")).toBeNull();
+    expect(range("000100", "000100")).toBeNull();
+    expect(range("0001001", "0001009")).toBeNull();
+  });
+
   it("offers the document's own range when it is not a preset", () => {
     expect(offeredRanges("last_7d")).toHaveLength(4);
     expect(offeredRanges("last_14d")).toContain("last_14d");

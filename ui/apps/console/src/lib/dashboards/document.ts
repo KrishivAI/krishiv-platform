@@ -7,6 +7,7 @@ import type { components } from "#lib/api/schema.gen.ts";
 export type DashboardSummary = components["schemas"]["ObjectSummary"];
 export type DashboardObject = components["schemas"]["DashboardObject"];
 export type PanelRun = components["schemas"]["PanelRun"];
+export type DashboardRun = components["schemas"]["DashboardRun"];
 
 export const GRID_COLUMNS = 12;
 

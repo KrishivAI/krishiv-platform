@@ -339,41 +339,50 @@ export function soonText(iso: string, now: number, locale?: string, timeZone?: s
 /** `none`: the person sees no schema. `empty`: schemas, and no table in them. */
 export type Holds = "none" | "empty" | "some";
 const TABLES: ReadonlySet<string> = new Set(["table", "view", "metric_view", "materialized_view", "streaming_table"]);
-const MOST_CATALOGS = 5;
-const MOST_SCHEMAS = 10;
+/** How many schemas are looked at before the answer is "some" without a table seen, and how many at a time. */
+const MOST_SCHEMAS = 200;
+const AT_ONCE = 8;
 /** The sample data's place, and the last table an install makes: before that one, what is there is no start yet. */
 const SAMPLE = { catalog: "samples", schema: "tpch", last: "lineitem" };
 
+const groupsOf = <T>(all: readonly T[]): T[][] =>
+  Array.from({ length: Math.ceil(all.length / AT_ONCE) }, (_, i) => all.slice(i * AT_ONCE, (i + 1) * AT_ONCE));
+
 /**
- * Whether the person can open a table. No read says so, so the catalogs are walked until the first one; where there is
- * more to walk than a new workspace has, it is not new. Read once a visit: the first day stays on the page while its
- * sample data loads.
+ * Whether the person can open a table. No read says so, so the catalogs are walked until the first one, a few at a
+ * time. Read once a visit: the first day stays on the page while its sample data loads.
  */
 export const holdsQuery = (ws: string) => ({
   // Not under `home`, which other changes read again.
   queryKey: ["w", ws, "home-data"],
   queryFn: async (): Promise<Holds> => {
-    const query = { page_size: "100" };
+    const query = { page_size: "1000" };
     const catalogs = body(await api.GET("/api/v1/w/{ws}/catalogs", { params: { path: { ws }, query } }));
     const own = catalogs.items.filter((c) => c.kind !== "system");
     // A foreign catalog is somebody's database: its tables are not in these lists.
-    if (own.some((c) => c.kind !== "managed") || own.length > MOST_CATALOGS || catalogs.next_page_token) return "some";
-    const levels = await Promise.all(
-      own.map(async (c) =>
-        body(await api.GET("/api/v1/w/{ws}/catalogs/{cat}/schemas", { params: { path: { ws, cat: c.id }, query } })),
-      ),
-    );
-    const schemas = levels.flatMap((l) => l.items);
+    if (own.some((c) => c.kind !== "managed") || own.length > MOST_SCHEMAS || catalogs.next_page_token) return "some";
     const samples = own.find((c) => c.name === SAMPLE.catalog)?.id;
-    if (schemas.length > MOST_SCHEMAS || levels.some((l) => l.next_page_token)) return "some";
-    for (const s of schemas) {
+    const holdsTable = async (s: { id: string; catalog_id: string; name: string }): Promise<boolean> => {
       const path = { ws, sch: s.id };
       const objects = body(await api.GET("/api/v1/w/{ws}/schemas/{sch}/objects", { params: { path, query } }));
       const tables = objects.items.filter((o) => TABLES.has(o.kind));
       const begun = s.catalog_id === samples && s.name === SAMPLE.schema && !tables.some((o) => o.name === SAMPLE.last);
-      if (objects.next_page_token || (tables.length > 0 && !begun)) return "some";
+      return Boolean(objects.next_page_token) || (tables.length > 0 && !begun);
+    };
+    let looked = 0;
+    for (const some of groupsOf(own)) {
+      const levels = await Promise.all(
+        some.map(async ({ id: cat }) =>
+          body(await api.GET("/api/v1/w/{ws}/catalogs/{cat}/schemas", { params: { path: { ws, cat }, query } })),
+        ),
+      );
+      if (levels.some((l) => l.next_page_token)) return "some";
+      for (const schemas of groupsOf(levels.flatMap((l) => l.items))) {
+        looked += schemas.length;
+        if (looked > MOST_SCHEMAS || (await Promise.all(schemas.map(holdsTable))).includes(true)) return "some";
+      }
     }
-    return schemas.length > 0 ? "empty" : "none";
+    return looked > 0 ? "empty" : "none";
   },
   staleTime: Infinity,
   gcTime: 0,

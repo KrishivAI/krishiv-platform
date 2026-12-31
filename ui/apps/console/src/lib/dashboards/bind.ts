@@ -3,7 +3,7 @@
 // The dashboard's values for a saved query, to look at its rows before the panel is saved. A dashboard's run gives them
 // to its queries on the server (`values.rs`); the preview is a statement of its own, which takes the same values beside
 // its text, never in it. The rules follow the server's; a query it would refuse is not run here.
-import { readRange, type Choices } from "./choices.ts";
+import { readRange, utcOf, type Choices } from "./choices.ts";
 import type { Dashboard } from "./document.ts";
 
 type Fields = Record<string, unknown>;
@@ -15,7 +15,7 @@ const MINUTES = { m: 1, h: 60, d: 1_440, w: 10_080 } as const;
 export function instantsOf(range: string | null, now: number): { from: string; to: string } | null {
   const r = readRange(range);
   if (!r) return null;
-  if ("from" in r) return { from: new Date(r.from).toISOString(), to: new Date(r.to).toISOString() };
+  if ("from" in r) return { from: utcOf(r.from), to: utcOf(r.to) };
   const from = new Date(now - r.last * MINUTES[r.unit] * 60_000);
   return Number.isFinite(from.getTime()) ? { from: from.toISOString(), to: new Date(now).toISOString() } : null;
 }

@@ -23,8 +23,8 @@ const held = (version: number, document: object) => ({
   document,
 });
 
-/** Opens the change mode on a server that keeps what it is sent. */
-async function open(page: Page, overrides: Overrides = editPage(), path = CHANGE) {
+/** Opens the change mode on a server that keeps what it is sent. `routes` adds answers that go before the stubs'. */
+async function open(page: Page, overrides: Overrides = editPage(), path = CHANGE, routes = async () => {}) {
   await page.clock.setFixedTime(new Date(NOW));
   const stubs = await stubApi(page, overrides);
   let version = 3;
@@ -42,6 +42,7 @@ async function open(page: Page, overrides: Overrides = editPage(), path = CHANGE
     if (r.method() === "PATCH" && new URL(r.url()).pathname === ONE)
       sent.push({ match: r.headers()["if-match"], document: (r.postDataJSON() as { document: Doc }).document });
   });
+  await routes();
   await page.goto(path);
   await stubs.settled();
   return { stubs, sent };
@@ -220,6 +221,58 @@ test("a chart that reads the period gives a new dashboard its period", async ({ 
   await button(page, "Done").click();
   await expect(page.getByRole("combobox", { name: "Period" })).toHaveValue("last_7d");
   expect(sent[0]?.document).toMatchObject({ time_range: "last_7d" });
+});
+
+test("the period a chart brought goes with it when it is removed", async ({ page }) => {
+  const sql = "SELECT * FROM late WHERE at >= :time_from";
+  const parameters = [{ name: "time_from", type: "timestamp" }];
+  const { sent } = await open(page, {
+    ...editPage({ panels: [], variables: [], time_range: null }),
+    [`GET ${WS}/saved-queries/${LATE}`]: {
+      json: { ...held(1, { version: 1, title: "Late", sql, parameters }), id: LATE },
+    },
+  });
+  await button(page, "New chart from a query").click();
+  const dialog = page.getByRole("dialog", { name: "New chart" });
+  await dialog.getByLabel("Query").selectOption({ label: "Late orders by customer" });
+  await dialog.getByRole("button", { name: "Run" }).click();
+  await expect(dialog.getByRole("group", { name: /bar chart, 3 bars/ })).toBeVisible();
+  await dialog.getByRole("button", { name: "Add" }).click();
+  await expect(order(page)).toHaveCount(1);
+  // The rows of the preview stay on the page.
+  await expect(page.locator(".db-flow--change").getByRole("group", { name: /bar chart, 3 bars/ })).toBeVisible();
+  await expect(button(page, "Reset")).toBeEnabled();
+  await page.getByRole("button", { name: /^Remove: / }).click();
+  await expect(order(page)).toHaveCount(0);
+  await expect(button(page, "Reset")).toBeDisabled();
+  await button(page, "Done").click();
+  await expect(page).toHaveURL(SALES_PAGE);
+  expect(sent).toHaveLength(0);
+});
+
+test("rows of somebody else's newer version are not shown under a changed dashboard", async ({ page }) => {
+  const overrides = editPage();
+  const run = (overrides[`POST ${ONE}:run`] as { json: object }).json;
+  let answer = () => {};
+  const held5 = new Promise<void>((done) => (answer = done));
+  const late5 = () =>
+    page.route(`**${ONE}:run`, async (route) => {
+      await held5;
+      return route.fulfill({ json: { ...run, version: 5 } });
+    });
+  await open(page, overrides, CHANGE, async () => void (await late5()));
+  await button(page, "Remove: About").click();
+  const late = page.locator(".db-flow--change .db-panel").filter({ hasText: "Late orders" });
+  const theirs = DOCUMENT.panels.map((p) => (p.id === "orders" ? { ...p, title: "Paid orders" } : p));
+  overrides[`GET ${ONE}`] = { json: held(5, { ...DOCUMENT, panels: theirs }) };
+  answer();
+  await expect(late).toContainText("Somebody else saved this dashboard meanwhile.");
+  await expect(late.getByText("Lindqvist AB")).toHaveCount(0);
+  await expect(order(page).first()).toHaveText("Orders");
+  // Undone here, theirs is taken as it is, with its rows.
+  await button(page, "Reset").click();
+  await expect(order(page).first()).toHaveText("Paid orders");
+  await expect(late.getByText("Lindqvist AB")).toBeVisible();
 });
 
 test("a filter's value is sent beside the query's text, whatever is in it", async ({ page }) => {

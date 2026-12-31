@@ -39,6 +39,7 @@
   import { merge } from "./merge.ts";
   import PanelSettings from "./PanelSettings.svelte";
   import { problemText } from "./problem-text.ts";
+  import { ranFor, valuesOf, type Versions } from "./ran.ts";
   import { dashboardQuery, dashboardsKey, runQuery } from "./queries.ts";
   import { noCompute } from "./text.ts";
 
@@ -52,6 +53,7 @@
 
   let saved = $state.raw({ doc: first.document as Raw, version: first.version });
   let doc = $state.raw<Raw>(first.document as Raw);
+  let versions = $state.raw<Versions>({ [first.version]: readDashboard(first.document) });
   let past = $state.raw<readonly Raw[]>([]);
   let lastKey = "";
   let chosen = $state<string | null>(null);
@@ -95,12 +97,11 @@
     }),
     placeholderData: (before) => before,
   }));
-  const parts = $derived(new Map(run.data?.panels.map((p) => [p.panel, p])));
   const drafts = new Drafts(
     untrack(() => ws),
-    async (name) => {
+    async (name, of) => {
       const query = await client.fetchQuery(savedQueryQuery(ws, name));
-      return withValues(query.document, d, readChoices(new URLSearchParams(), d), Date.now());
+      return withValues(query.document, of, readChoices(new URLSearchParams(), of), Date.now());
     },
   );
 
@@ -108,6 +109,14 @@
   const inSaved = (p: Panel) =>
     d.compute === savedD.compute &&
     edit.same(p.source, savedD.panels.find((one) => one.id === p.id && hasRows(one))?.source);
+  /** Whether it also gives the query the values that are set here. */
+  const sameValues = $derived(valuesOf(d) === valuesOf(savedD));
+  /** Somebody saved since: with nothing changed here theirs is taken at once, otherwise at the save. */
+  const newer = $derived(run.data !== undefined && run.data.version > saved.version);
+  $effect(() => {
+    if (newer && !dirty && !saving) untrack(() => void takeTheirs());
+  });
+  const draftOf = (p: Panel) => (compute ? drafts.of(p.source, compute, d) : undefined);
   const named = (p: Panel) =>
     p.source.type === "saved_query" ? p.source.name !== "" : p.source.type === "sql" && p.source.sql.trim() !== "";
 
@@ -115,12 +124,14 @@
   function preview(p: Panel): Preview {
     if (!hasRows(p)) return {};
     if (!named(p)) return { hint: e.hintChoose() };
-    const draft = compute ? drafts.of(p.source, compute) : undefined;
-    // A panel the saved dashboard runs shows that run; a draft run from before the save only until it comes.
-    if (inSaved(p)) {
-      const part = parts.get(p.id);
+    const draft = draftOf(p);
+    // A panel the saved dashboard runs shows that run; a draft run from before the save only until it comes. With
+    // another period or default it shows it until it is run with that.
+    if (inSaved(p) && (sameValues || !draft)) {
+      const part = ranFor(run.data, versions, savedD, p);
       if (part) return { run: part };
       if (draft?.state !== "ran") {
+        if (newer) return { hint: e.hintNewer() };
         if (run.isError)
           return {
             hint: noCompute(run.error) ? e.hintNoCompute() : e.hintFailed(),
@@ -136,8 +147,8 @@
     return { run: { panel: p.id, ...draft.run } };
   }
   function again(p: Panel) {
-    if (inSaved(p)) void run.refetch();
-    else if (compute) void drafts.start(p.source, compute);
+    if (inSaved(p) && sameValues) void run.refetch();
+    else if (compute) void drafts.start(p.source, compute, d);
   }
 
   // ---- Changes ----
@@ -239,6 +250,7 @@
 
   function keep(next: DashboardObject) {
     saved = { doc: next.document as Raw, version: next.version };
+    versions = { ...versions, [next.version]: readDashboard(next.document) };
     client.setQueryData(dashboardQuery(ws, id).queryKey, next);
   }
   async function save() {
@@ -278,6 +290,15 @@
     } catch (error) {
       failed = error;
     }
+  }
+  /** Their version in place of one that nothing was changed in. When it cannot be read, each panel says why it is empty. */
+  async function takeTheirs() {
+    const theirs = await client.fetchQuery({ ...dashboardQuery(ws, id), staleTime: 0 }).catch(() => undefined);
+    if (!theirs || theirs.version <= saved.version || dirty || saving || held) return;
+    keep(theirs);
+    doc = theirs.document as Raw;
+    past = [];
+    lastKey = "";
   }
   const denied = $derived(failed instanceof ApiError && failed.status === 403);
 
@@ -382,8 +403,7 @@
           {panel}
           {raw}
           run={preview(panel).run}
-          running={(inSaved(panel) && run.isFetching) ||
-            (compute !== undefined && drafts.of(panel.source, compute)?.state === "starting")}
+          running={(inSaved(panel) && sameValues && run.isFetching) || draftOf(panel)?.state === "starting"}
           queries={queries.data}
           queriesError={queries.error}
           patch={(p, key) => change(edit.patchPanel(doc, panel.id, p), key)}

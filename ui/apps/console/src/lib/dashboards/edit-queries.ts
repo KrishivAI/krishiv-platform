@@ -24,6 +24,9 @@ export const createDashboard = async (ws: string, name: string, doc: Raw, key?: 
     }),
   );
 
+/** A 409 says it too of a request that still runs under its key: that one is asked for again, not passed over. */
+const nameTaken = (error: unknown) => error instanceof ApiError && error.errorClass === "KRISHIV_OBJECT_NAME_TAKEN";
+
 /** How many names are tried for a new dashboard before the server's refusal is shown. */
 const TRIES = 20;
 
@@ -42,7 +45,7 @@ export async function createNamed(ws: string, title: string, held: Map<string, s
       held.clear();
       return made;
     } catch (error) {
-      if (n >= TRIES || !(error instanceof ApiError && error.status === 409)) throw error;
+      if (n >= TRIES || !nameTaken(error)) throw error;
     }
   }
 }

@@ -101,30 +101,34 @@
   const compute = $derived(board?.board.compute ?? home.data?.compute?.name);
   const elsewhere = $derived(compute !== undefined && compute !== home.data?.compute?.name);
   const computes = createQuery(() => ({ ...usableComputesQuery(ws), enabled: elsewhere && home.data !== undefined }));
+  /** The compute was about to stop when the charts were to run: they stay away for this visit. */
+  let stopping = $state(false);
   const awake = $derived(
-    (elsewhere ? computes.data?.items.find((c) => c.name === compute)?.state : home.data?.compute?.state) === "running",
+    !stopping &&
+      (elsewhere ? computes.data?.items.find((c) => c.name === compute)?.state : home.data?.compute?.state) ===
+        "running",
   );
   /**
    * What is known here may be minutes old, and a run starts a compute that sleeps: both are read again right before
-   * it. The run itself cannot ask for that, so a compute that stops in between is still started. A read that differs
-   * lands in the cache, which takes the charts away or runs those of the newer version.
+   * it, and one that is to stop within a minute is left to stop. The run itself cannot ask for that, so a compute that
+   * somebody stops in between is still started. A read that differs lands in the cache, which takes the charts away or
+   * runs those of the newer version.
    */
   async function stillRuns(of: NonNullable<typeof board>): Promise<void> {
-    const [stored, mine] = await Promise.all([
+    const [stored, mine, { items }] = await Promise.all([
       client.fetchQuery({ ...dashboardQuery(ws, of.id), staleTime: 0 }),
       client.fetchQuery({ ...homeQuery(ws), staleTime: 0 }),
+      client.fetchQuery({ ...usableComputesQuery(ws), staleTime: 0 }),
     ]);
     if (stored.version !== of.version) {
       void client.invalidateQueries({ queryKey: [...dashboardsKey(ws), "home"] });
       throw new Error("the dashboard has a newer version");
     }
     const on = of.board.compute ?? mine.compute?.name;
-    const state =
-      on === mine.compute?.name
-        ? mine.compute?.state
-        : (await client.fetchQuery({ ...usableComputesQuery(ws), staleTime: 0 })).items.find((c) => c.name === on)
-            ?.state;
-    if (state !== "running") throw new Error("the compute does not run");
+    const listed = items.find((c) => c.name === on);
+    const state = on === mine.compute?.name ? mine.compute?.state : listed?.state;
+    stopping = Boolean(listed?.idle_stop_at) && Date.parse(listed?.idle_stop_at ?? "") - Date.now() < 60_000;
+    if (state !== "running" || stopping) throw new Error("the compute does not run, or not for long");
   }
   const charts = createQuery(() => {
     const of = board;
@@ -140,7 +144,12 @@
       ...run,
       queryFn: async () => {
         if (of) await stillRuns(of);
-        return run.queryFn();
+        const ran = await run.queryFn();
+        if (of && ran.version !== of.version) {
+          void client.invalidateQueries({ queryKey: [...dashboardsKey(ws), "home"] });
+          throw new Error("another version ran");
+        }
+        return ran;
       },
       staleTime: 10 * 60_000,
     };

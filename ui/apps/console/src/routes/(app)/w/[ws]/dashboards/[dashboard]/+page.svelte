@@ -9,6 +9,7 @@
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
+  import { untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import { ApiError } from "#lib/api/client.ts";
   import { choiceSearch, readChoices, runBody, type Choices } from "#lib/dashboards/choices.ts";
@@ -53,7 +54,12 @@
     // The panels keep their last rows while the next choice is read; another dashboard starts empty.
     placeholderData: (before, query) => (query?.queryKey[3] === id ? before : undefined),
   }));
-  const parts = $derived(new Map(run.data?.panels.map((p) => [p.panel, p])));
+  /** Somebody saved between the read and the run: the rows are of a version that is not shown yet, so it is read. */
+  const newer = $derived(object.data !== undefined && run.data !== undefined && run.data.version > object.data.version);
+  $effect(() => {
+    if (newer) untrack(() => void object.refetch());
+  });
+  const parts = $derived(new Map(newer ? [] : run.data?.panels.map((p) => [p.panel, p])));
   const phone = new MediaQuery("(max-width: 767px)");
   const panels = $derived(d ? (phone.current ? phoneOrder(d.panels) : d.panels) : []);
   const title = $derived(d?.title || object.data?.name || panelText.untitled());
@@ -137,7 +143,7 @@
               {ws}
               object={object.data}
               {choices}
-              {parts}
+              run={run.data}
               error={run.error}
               {now}
               retry={() => run.refetch()}

@@ -4,7 +4,7 @@
 // that is refused, late or against somebody else's.
 import { expect, test, type Page } from "@playwright/test";
 import { NOT_LOADED, refuseNewChunks } from "./chunks";
-import { ALL_RIGHTS, DOCUMENT, editPage, MEERA, SALES, SALES_PAGE, WS } from "./dashboards-stubs";
+import { ALL_RIGHTS, DOCUMENT, editPage, LATE, MEERA, SALES, SALES_PAGE, WS } from "./dashboards-stubs";
 import { NOW, stubApi, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
@@ -57,7 +57,7 @@ test("a new dashboard asks for its name only, takes the next free one, and opens
     const { name, document } = route.request().postDataJSON() as { name: string; document: object };
     overrides[create] =
       name === "weekly_sales"
-        ? { status: 409, json: { error: { code: "CONFLICT", message: "in use" } } }
+        ? { status: 409, json: { error: { code: "CONFLICT", class: "KRISHIV_OBJECT_NAME_TAKEN", message: "in use" } } }
         : { status: 201, json: { ...held(1, document), name } };
     return route.fallback();
   });
@@ -227,6 +227,65 @@ test("a new dashboard whose answer was lost is asked for again, not made twice",
   expect(tries).toHaveLength(2);
   expect(tries[0]?.key).toBeTruthy();
   expect(tries[1]).toEqual(tries[0]);
+});
+
+test("a new dashboard whose first request still runs is asked for again under the same name", async ({ page }) => {
+  await open(page, editPage({ title: "Weekly sales", panels: [], variables: [] }), "/w/acme/dashboards");
+  const running = { error: { code: "CONFLICT", class: "KRISHIV_IDEMPOTENCY_IN_PROGRESS", message: "still running" } };
+  const tries: { name: string; key: string | undefined }[] = [];
+  await page.route(`**${WS}/dashboards`, (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const { name, document } = route.request().postDataJSON() as { name: string; document: object };
+    tries.push({ name, key: route.request().headers()["idempotency-key"] });
+    return route.fulfill(
+      tries.length === 1 ? { status: 409, json: running } : { status: 201, json: { ...held(1, document), name } },
+    );
+  });
+  await page.getByRole("main").getByRole("button", { name: "New", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "New dashboard" });
+  await dialog.getByLabel("Name").fill("Weekly sales");
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  expect(tries).toHaveLength(1);
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(page).toHaveURL(`${SALES_PAGE}?change=1`);
+  expect(tries).toHaveLength(2);
+  expect(tries[1]).toEqual(tries[0]);
+});
+
+test("a run of somebody else's newer version brings that version into the editor", async ({ page }) => {
+  const overrides = editPage();
+  const theirs = DOCUMENT.panels.map((p) => (p.id === "orders" ? { ...p, title: "Paid orders" } : p));
+  const run = `POST ${ONE}:run`;
+  overrides[run] = { json: { ...(overrides[run] as { json: object }).json, version: 5 } };
+  overrides[`GET ${ONE}`] = [{ json: held(3, DOCUMENT) }, { json: held(5, { ...DOCUMENT, panels: theirs }) }];
+  await open(page, overrides);
+  await expect(handle(page, "Paid orders")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Late orders", exact: true }).getByText("Lindqvist AB")).toBeVisible();
+  await expect(save(page)).toBeDisabled();
+});
+
+test("Run after another default period runs the panel with that period", async ({ page }) => {
+  const sql = "SELECT * FROM late WHERE at >= :time_from AND at < :time_to";
+  const parameters = ["time_from", "time_to"].map((name) => ({ name, type: "timestamp" }));
+  const [first] = DOCUMENT.panels;
+  const source = { type: "saved_query", name: "late_orders_by_customer" };
+  const waits = { ...first, id: "late", title: "Who waits", source, viz: { type: "table" } };
+  const { stubs } = await open(page, {
+    ...editPage({ panels: [waits], variables: [] }),
+    [`GET ${WS}/saved-queries/${LATE}`]: {
+      json: { ...held(1, { version: 1, title: "Late", sql, parameters }), id: LATE },
+    },
+  });
+  const statements = () => stubs.sent.filter((s) => s.path === `${WS}/statements` && s.request.method() === "POST");
+  await expect(page.getByRole("region", { name: "Who waits", exact: true }).getByText("Lindqvist AB")).toBeVisible();
+  await settings(page).getByRole("combobox", { name: "Time range" }).selectOption("last_24h");
+  await handle(page, "Who waits").click();
+  await panel(page).getByRole("button", { name: "Run", exact: true }).click();
+  await expect.poll(() => statements().length).toBe(1);
+  const sent = statements()[0]?.request.postDataJSON() as { parameters: Record<string, { value: string }> };
+  const at = (name: string) => Date.parse(sent.parameters[name]?.value ?? "");
+  expect(at("time_to") - at("time_from")).toBe(86_400_000);
 });
 
 test("a filter of listed values is added and taken away", async ({ page }) => {

@@ -22,7 +22,18 @@ export function readRange(text: string | null): Range | null {
   if (last) return { last: Number(last[1]), unit: last[2] as Unit };
   const [from = "", to = "", ...rest] = text.split("/");
   const good = (t: string) => INSTANT.test(t) && Number.isFinite(Date.parse(t));
-  return rest.length === 0 && good(from) && good(to) && Date.parse(from) < Date.parse(to) ? { from, to } : null;
+  const before = () => Date.parse(from) - Date.parse(to) || Number(micros(from)) - Number(micros(to));
+  return rest.length === 0 && good(from) && good(to) && before() < 0 ? { from, to } : null;
+}
+
+/** The three digits after an instant's milliseconds: a `Date` drops them, and the server reads them. */
+const micros = (instant: string) => (/\.\d{3}(\d{1,3})/.exec(instant)?.[1] ?? "").padEnd(3, "0");
+
+/** An instant of a range in UTC, to the microsecond. */
+export function utcOf(instant: string): string {
+  const utc = new Date(instant).toISOString();
+  const more = micros(instant);
+  return more === "000" ? utc : utc.replace("Z", `${more}Z`);
 }
 
 /** The ranges to offer, the document's own among them. */
