@@ -1870,7 +1870,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** What the workspace's alert rules and the tables' freshness and volume rules found, newest first. An event whose subject the caller may not see is in the list without the subject and its figures, with `subject_hidden`; a table's figures need `READ` on it, and no row filter or column mask that applies to the caller. */
+        /** What the workspace's alert rules and the tables' freshness and volume rules found, newest first. An event whose subject the caller may not see is in the list without the subject and its figures, with `subject_hidden`; a table's figures need `READ` on it, and no row filter or column mask that applies to the caller. An alert's event is named to who may read the alert. */
         get: operations["list_alert_events"];
         put?: never;
         post?: never;
@@ -6274,7 +6274,7 @@ export interface components {
         /** @description `GET /alert-events` item: one finding of an alert rule or of a table's freshness and volume rules. */
         AlertEventItem: {
             /**
-             * @description The numbers the rule compared, by kind; `null` when the caller may not read them (a table's need `READ`,
+             * @description The numbers the rule compared, by kind, none for an alert; `null` when the caller may not read them (a table's need `READ`,
              *     and no row filter or column mask that applies to the caller).
              */
             figures?: Record<string, never> | null;
@@ -6285,19 +6285,22 @@ export interface components {
              * @description The event's id.
              */
             id: number;
-            /** @description What was found, such as `table_late`, `table_volume_drop` or `table_small_load`. */
+            /** @description What was found, such as `table_late`, `table_volume_drop`, `table_small_load`, or `chart` for an alert. */
             kind: string;
             /** @description When it ended, `null` while it is open. */
             resolved_at?: string | null;
-            /** @description The rule that fired; the table's own id for a table rule. `null` when it is a subject the caller may not see. */
+            /** @description The rule that fired; the table's own id for a table rule, the alert's for an alert. `null` when it is a subject the caller may not see. */
             rule_id?: string | null;
-            /** @description The rule's name (`Late`, `Volume drop` or `Small load` for a table rule), `null` as `rule_id` is. */
+            /** @description The rule's name (`Late`, `Volume drop` or `Small load` for a table rule, the alert's name for an alert), `null` as `rule_id` is. */
             rule_name?: string | null;
             /** @description `true` when the caller may not see the subject: the event is listed without what would name it. */
             subject_hidden: boolean;
             /** @description What the event is about, `null` when the caller may not see it. */
             subject_id?: string | null;
-            /** @description What `subject_id` names, such as `table`. */
+            /**
+             * @description What `subject_id` names: `table`, or for an alert `alert` (its condition triggered) or `alert_run_as` (who it
+             *     runs as may not run it).
+             */
             subject_kind: string;
         };
         /** @description What an alert is about. */
