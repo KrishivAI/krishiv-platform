@@ -23,8 +23,9 @@ export const tokenUntil = (values: { date: string | number }): string => msg("se
 export const tokens = (values: { count: number }): string => plural("serviceaccounts", "tokens", {"one":"{count} token","other":"{count} tokens"} as { other: string }, values);
 export const tokensUntil = (values: { count: number; date: string | number }): string => plural("serviceaccounts", "tokensUntil", {"one":"{count} token, ends on {date}","other":"{count} tokens, the next ends on {date}"} as { other: string }, values);
 export const tokenEnded = (values: { date: string | number }): string => msg("serviceaccounts", "tokenEnded", "Token ended on {date}", values);
+export const connectionEnded = (values: { date: string | number }): string => msg("serviceaccounts", "connectionEnded", "Connection ended on {date}", values);
 export const rules = (values: { name: string | number; count: number }): string => plural("serviceaccounts", "rules", {"one":"{name} and {count} more","other":"{name} and {count} more"} as { other: string }, values);
-export const both = (values: { token: string | number; rule: string | number }): string => msg("serviceaccounts", "both", "{token}, and {rule}", values);
+export const both = (values: { token: string | number; rule: string | number }): string => msg("serviceaccounts", "both", "{token}, {rule}", values);
 export const noWay = (): string => msg("serviceaccounts", "noWay", "No way to sign in yet");
 export const waysFailed = (): string => msg("serviceaccounts", "waysFailed", "How it signs in did not load");
 export const suspended = (): string => msg("serviceaccounts", "suspended", "Suspended");

@@ -6,7 +6,11 @@
   import { resolve } from "$app/paths";
   import { severalWorkspaces } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/accountpage.ts";
+  import { inBoth, placesOf } from "#lib/people/places.ts";
+  import { personQuery } from "#lib/people/state.ts";
+  import { meQuery } from "#lib/session.ts";
   import Lazy from "#lib/states/Lazy.svelte";
+  import { teamsQuery } from "#lib/teams/query.ts";
   import ListRow from "#lib/ui/ListRow.svelte";
   import { servicePrincipalRolesQuery } from "./roles.ts";
 
@@ -21,6 +25,11 @@
   const several = $derived(severalWorkspaces() === true);
   const roles = createQuery(() => servicePrincipalRolesQuery(who.id));
   const places = $derived((roles.data ?? []).map((r) => r.workspace));
+  const me = createQuery(meQuery);
+  const mine = createQuery(() => ({ ...personQuery(me.data?.id ?? ""), enabled: me.data !== undefined }));
+  const teams = createQuery(() => teamsQuery());
+  // Data is given where the caller is a member too: elsewhere they find none.
+  const givePlaces = $derived(mine.data && teams.data ? inBoth(places, placesOf(mine.data, teams.data)) : []);
   let giving = $state(false);
 </script>
 
@@ -28,7 +37,7 @@
   <section class="k-part" aria-labelledby="{id}-h">
     <div class="k-part-head">
       <h2 id="{id}-h">{m.canUse()}</h2>
-      {#if places.length > 0}
+      {#if givePlaces.length > 0}
         <button type="button" class="k-btn k-btn--ghost" onclick={() => (giving = true)}>{m.giveAccess()}</button>
       {/if}
     </div>
@@ -52,7 +61,7 @@
     {#snippet children(GiveWindow)}
       <GiveWindow
         {who}
-        {places}
+        places={givePlaces}
         ongiven={(name, data) => ongiven(m.given({ name, data }))}
         onclose={() => (giving = false)}
       />

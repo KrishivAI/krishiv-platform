@@ -3,6 +3,7 @@
 // An audit record in plain words: "Asha Rao made the job nightly". An action is a verb and a thing (`job.create`), so
 // the sentence is put together from both; what does not read well that way has a sentence of its own.
 import { severalWorkspaces } from "#lib/frame/several.svelte.ts";
+import { UUID, uuidOf } from "#lib/catalog/owner.ts";
 import * as m from "#lib/i18n/gen/audit-words.ts";
 import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
 import { dayText } from "#lib/day.ts";
@@ -31,6 +32,13 @@ const SIGN_IN: Phrase = [m.didSignIn, m.toSignIn];
 const ADD_WAY: Phrase = [m.didAddWay, m.toAddWay];
 const USE_TOKEN: Phrase = [m.didUseToken, m.toUseToken];
 const COMMIT: Phrase = [m.didCommit, m.toCommit];
+/** `table.load` is about a volume; what became of its files is in the record's mode. */
+const LOAD: Phrase = [m.didLoad, m.toLoad];
+const LOADS: Record<string, Phrase> = {
+  preview: [m.didPreview, m.toPreview],
+  create: [m.didLoadNew, m.toLoadNew],
+  append: [m.didLoadMore, m.toLoadMore],
+};
 
 const VERBS: Record<string, Phrase> = {
   create: MAKE,
@@ -66,7 +74,6 @@ const VERBS: Record<string, Phrase> = {
   resume: [m.didResume, m.toResume],
   cancel: CANCEL,
   read: READ,
-  load: READ,
   download: DOWNLOAD,
   upload: [m.didUpload, m.toUpload],
   move: [m.didMove, m.toMove],
@@ -95,11 +102,10 @@ const REMOVE: Phrase = [m.didRemoveMember, m.toRemoveMember];
 const ROLE: Phrase = [m.didRole, m.toRole];
 
 const WHOLE: Record<string, Phrase> = {
-  "session.create": SIGN_IN,
   "session.sign_in": SIGN_IN,
-  "session.oidc_begin": SIGN_IN,
-  "session.passkey_begin": SIGN_IN,
-  "session.device_start": SIGN_IN,
+  "session.oidc_begin": [m.didStartSso, m.toStartSso],
+  "session.passkey_begin": [m.didStartPasskey, m.toStartPasskey],
+  "session.device_start": [m.didStartDevice, m.toStartDevice],
   "session.sign_out": [m.didSignOut, m.toSignOut],
   "session.delete": [m.didSignOut, m.toSignOut],
   "session.revoke_all": [m.didSignOutAll, m.toSignOutAll],
@@ -137,6 +143,7 @@ const WHOLE: Record<string, Phrase> = {
   "token.issue": USE_TOKEN,
   "token.statement": USE_TOKEN,
   "mcp_token.issue": USE_TOKEN,
+  "table.load": LOAD,
   "table.commit": [m.didChangeData, m.toChangeData],
   "table.maintenance.update": [m.didUpkeep, m.toUpkeep],
   "workspace.maintenance.update": [m.didUpkeep, m.toUpkeep],
@@ -279,27 +286,40 @@ function detail(e: AuditEntry, key: string): string {
   return typeof value === "string" ? value : "";
 }
 
+/** The names once more, by the UUID in each id: a record may have either. */
+const BY_UUID = new WeakMap<Names, Names>();
+function nameById(id: string, names: Names): string | undefined {
+  if (!UUID.test(id)) return names.get(id);
+  let byUuid = BY_UUID.get(names);
+  if (!byUuid) BY_UUID.set(names, (byUuid = new Map([...names].map(([key, name]) => [uuidOf(key), name]))));
+  return byUuid.get(id);
+}
+/** An id says nobody's name. */
+const isId = (text: string) => UUID.test(text) || /^[a-z]+_[0-9a-z]{20,}$/.test(text);
+
 /** Whom an action was about besides its object: who got the access, or joined the team. */
 function otherOf(e: AuditEntry, names: Names): string {
   for (const key of ["grantee", "grantee_id", "principal", "principal_id"]) {
     const value = detail(e, key);
-    // An id says nobody's name.
-    if (value) return names.get(value) ?? (/^[a-z]+_[0-9a-z]{20,}$/.test(value) ? m.somebody() : value);
+    if (value) return nameById(value, names) ?? (isId(value) ? m.somebody() : value);
   }
   const member = e.changes?.find((c) => c.field === "member");
   const value = member?.to ?? member?.from;
-  if (typeof value === "string") return names.get(value) ?? value;
+  if (typeof value === "string") return nameById(value, names) ?? (isId(value) ? m.somebody() : value);
   return (e.object?.kind === "principal" && names.get(e.object.id ?? "")) || m.somebody();
 }
 
-const fullName = (e: AuditEntry, names: Names) => e.object?.name || names.get(e.object?.id ?? "") || "";
+/** The table a load made or added to: what the record is about to its reader. */
+const loadedInto = (e: AuditEntry) => (e.action === "table.load" ? detail(e, "target") : "");
+const fullName = (e: AuditEntry, names: Names) =>
+  loadedInto(e) || e.object?.name || names.get(e.object?.id ?? "") || "";
 const lastPart = (e: AuditEntry, name: string) =>
   CATALOGUE.has(e.object?.kind ?? "") ? name.slice(name.lastIndexOf(".") + 1) : name;
 
 function thingOf(e: AuditEntry, names: Names): { kind: Kind | undefined; what: string } {
   const resource = e.action.slice(0, e.action.indexOf("."));
-  const kind =
-    own(KINDS, OF_OBJECT.has(resource) ? (e.object?.kind ?? "") : resource) ?? own(KINDS, e.object?.kind ?? "");
+  const ofObject = OF_OBJECT.has(resource) || (e.action === "table.load" && !loadedInto(e));
+  const kind = own(KINDS, ofObject ? (e.object?.kind ?? "") : resource) ?? own(KINDS, e.object?.kind ?? "");
   const name = lastPart(e, fullName(e, names));
   // With one workspace no page says its name: it is the organization to whoever reads this.
   if (kind === KINDS.workspace && !severalWorkspaces()) return { kind, what: m.anOrganization() };
@@ -310,13 +330,18 @@ function thingOf(e: AuditEntry, names: Names): { kind: Kind | undefined; what: s
 /** Who did it, as the sentence starts. */
 export function whoOf(e: AuditEntry): string {
   if (e.principal) return partyName(e.principal);
-  return e.outcome === "allowed" ? m.platform() : m.someone();
+  // Whoever only starts to sign in is not known yet.
+  const starts = /^session\.(oidc_begin|passkey_begin|device_start)$/.test(e.action);
+  return e.outcome === "allowed" && !starts ? m.platform() : m.someone();
 }
 
-export const isRead = (e: AuditEntry) => ["table.read", "table.load", "view.read", "access.deny"].includes(e.action);
+export const isRead = (e: AuditEntry) =>
+  ["table.read", "view.read", "access.deny"].includes(e.action) ||
+  (e.action === "table.load" && detail(e, "mode") === "preview");
 
 function phraseOf(e: AuditEntry) {
   if (e.action === "audit.search" && detail(e, "principal")) return [m.didSearchAuditOf, m.toSearchAuditOf] as const;
+  if (e.action === "table.load") return own(LOADS, detail(e, "mode")) ?? LOAD;
   return own(WHOLE, e.action) ?? own(VERBS, e.action.slice(e.action.indexOf(".") + 1));
 }
 

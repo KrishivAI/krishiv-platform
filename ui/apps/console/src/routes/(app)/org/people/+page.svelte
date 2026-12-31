@@ -14,7 +14,7 @@
   import * as seen from "#lib/i18n/gen/personseen.ts";
   import * as tabs from "#lib/i18n/gen/peopletabs.ts";
   import { filterPeople, workspaceRoles } from "#lib/people/model.ts";
-  import { adminWorkspaces } from "#lib/people/admin-workspaces.ts";
+  import { placesOf } from "#lib/people/places.ts";
   import PeopleTabs from "#lib/people/PeopleTabs.svelte";
   import { seenText } from "#lib/people/seen.ts";
   import SeenLine from "#lib/people/SeenLine.svelte";
@@ -52,9 +52,9 @@
     return () => clearInterval(tick);
   });
 
-  // The requests of every workspace the caller is admin of. One that cannot be read hides nobody: its rows say less.
+  // The requests of every workspace the caller is in: no other shows them. One that cannot be read hides nobody: its rows say less.
   const mine = $derived(people.find((p) => p.id === me.data?.id));
-  const places = $derived(mine && teams.data ? adminWorkspaces(mine, teams.data) : []);
+  const places = $derived(mine && teams.data ? placesOf(mine, teams.data) : []);
   const asking = createQueries(() => ({
     queries: places.map((w) => ({
       queryKey: [...requestsKey(w.id), "~open"] as const,
@@ -76,7 +76,7 @@
       },
     })),
   }));
-  type Asked = { ws: string; request: AccessRequest };
+  type Asked = { ws: string; place: string; request: AccessRequest };
   let answered = $state.raw<readonly string[]>([]);
   /** The oldest open request of each person. */
   const requests = $derived.by(() => {
@@ -87,7 +87,7 @@
         if (answered.includes(request.id)) continue;
         const known = first[request.requester.id]?.request;
         if (!known || Date.parse(request.created_at) < Date.parse(known.created_at))
-          first[request.requester.id] = { ws: w.id, request };
+          first[request.requester.id] = { ws: w.id, place: w.name, request };
       }
     return first;
   });
@@ -99,7 +99,11 @@
     return long ? [...found.filter((p) => requests[p.id]), ...found.filter((p) => !requests[p.id])] : found;
   });
 
-  function wants({ request: r }: Asked): string {
+  function wants({ request: r, place }: Asked): string {
+    const text = wanted(r);
+    return several ? m.asksIn({ text, workspace: place }) : text;
+  }
+  function wanted(r: AccessRequest): string {
     const level = askedLevel(r.object, r.verbs);
     if (level === "edit") return m.asksChange({ name: r.name });
     if (level === "run" || level === "use") return m.asksRun({ name: r.name });
@@ -202,11 +206,12 @@
   <Lazy load={invite}>{#snippet children(Invite)}<Invite bind:open={inviteOpen} />{/snippet}</Lazy>
 {/if}
 {#if deciding}
-  {@const { ws, request } = deciding}
+  {@const { ws, place, request } = deciding}
   <Lazy load={decide}>
     {#snippet children(RequestWindow)}
       <RequestWindow
         {ws}
+        place={several ? place : undefined}
         {request}
         {now}
         onanswer={(text, partly) => {

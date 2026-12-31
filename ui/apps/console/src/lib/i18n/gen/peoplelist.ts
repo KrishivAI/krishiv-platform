@@ -11,6 +11,7 @@ export const asksRead = (values: { name: string | number }): string => msg("peop
 export const asksRun = (values: { name: string | number }): string => msg("peoplelist", "asksRun", "Asks to run {name}", values);
 export const asksChange = (values: { name: string | number }): string => msg("peoplelist", "asksChange", "Asks to change {name}", values);
 export const asksOther = (values: { name: string | number }): string => msg("peoplelist", "asksOther", "Asks for access to {name}", values);
+export const asksIn = (values: { text: string | number; workspace: string | number }): string => msg("peoplelist", "asksIn", "{text}, in {workspace}", values);
 export const decide = (): string => msg("peoplelist", "decide", "Decide");
 export const decideFor = (values: { name: string | number }): string => msg("peoplelist", "decideFor", "Decide about the request of {name}", values);
 export const andMore = (values: { first: string | number; count: number }): string => msg("peoplelist", "andMore", "{first}, +{count}", values);

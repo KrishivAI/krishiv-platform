@@ -14,7 +14,7 @@
   import { retryKey } from "#lib/api/retry-key.ts";
   import { computesQuery } from "#lib/computes/queries.ts";
   import { dayText } from "#lib/day.ts";
-  import { dataBytes } from "#lib/format.ts";
+  import { diskSize } from "#lib/format.ts";
   import { isNotServed } from "#lib/frame/absence.ts";
   import { backTo } from "#lib/frame/back-to.ts";
   import { organizationQuery } from "#lib/frame/organization.ts";
@@ -23,12 +23,12 @@
   import { systemHealthQuery } from "#lib/health/queries.ts";
   import { stateView } from "#lib/health/state.ts";
   import {
-    advice,
     figures,
     healthRows,
     STATUS_COMMAND,
     systemPart,
     systemReason,
+    whatToDo,
     wrongParts,
   } from "#lib/health/system.ts";
   import * as b from "#lib/i18n/gen/backups.ts";
@@ -81,8 +81,17 @@
       (p) => p.part !== "backup" || !failed || (p.reason !== "failures" && p.reason !== "overdue"),
     ),
   );
+  const running = $derived(computes.data && computesLine(computes.data.items, new Intl.NumberFormat(locale())));
+  // Computes that are not read, or could not be, are not said to work.
+  const computesWork = $derived(spaces.isSuccess && (ws === undefined || (computes.isSuccess && !running?.tone)));
   const works = $derived(
-    data && data.parts.length > 0 && !health.error && !failed && !wrong.length && !rows.some((r) => r.tone),
+    data &&
+      data.parts.length > 0 &&
+      !health.error &&
+      !failed &&
+      !wrong.length &&
+      !rows.some((r) => r.tone) &&
+      computesWork,
   );
   const checked = $derived(
     data &&
@@ -90,8 +99,6 @@
         Date.parse(data.checked_at),
       ),
   );
-
-  const running = $derived(computes.data && computesLine(computes.data.items, new Intl.NumberFormat(locale())));
 
   let refusal = $state<{ text: string; hint?: string } | undefined>();
   let asked = $state(false);
@@ -204,17 +211,12 @@
           [m.state(), part.reason ? `${part.state}, ${part.reason}` : part.state],
           ...figures(part, locale()).map((f) => [f.name, f.value] as const),
           [m.checked(), data.checked_at],
+          // The server's own text, in English.
+          ...(part.fix ? [[m.serverSays(), part.fix.replaceAll("`", "")] as const] : []),
         ]}
-        children={part.fix ? fix : undefined}
-      />
-      {#snippet fix()}
-        <!-- The server's own text, in English. -->
-        <span lang="en">
-          {#each advice(part.fix ?? "") as piece, i (i)}{#if piece.code}<code>
-                {piece.text}
-              </code>{:else}{piece.text}{/if}{/each}
-        </span>
-      {/snippet}
+      >
+        {whatToDo(part)}
+      </Problem>
     {/each}
 
     <section class="k-part" aria-label={m.health()}>
@@ -257,12 +259,14 @@
               line={last
                 ? joined([
                     madeText(last.requested_at, reader),
-                    last.size_bytes == null ? "" : dataBytes(last.size_bytes, locale()),
+                    last.size_bytes == null ? "" : diskSize(last.size_bytes, locale()),
                   ])
-                : m.noneYet()}
+                : list.hasNextPage
+                  ? m.noneNewest({ count: backups.length })
+                  : m.noneYet()}
               end={standing.open
                 ? stateText(standing.open.state)
-                : failed
+                : failed && (last || !list.hasNextPage)
                   ? (last ? m.failedSince : m.failedAll)({ count: standing.failures })
                   : undefined}
             />

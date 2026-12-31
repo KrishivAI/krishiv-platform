@@ -3,7 +3,6 @@
 // Giving data to somebody: what may be chosen, what they get for it, and the calls. The windows that invite, answer a
 // request and give access share it.
 import type { QueryClient } from "@tanstack/svelte-query";
-import { ended } from "#lib/access/ends.ts";
 import { managesQuery } from "#lib/access/manages.ts";
 import { grantsQuery } from "#lib/access/objects.ts";
 import { api, body } from "#lib/api/client.ts";
@@ -24,7 +23,13 @@ export const ENDS = [0, 7, 30] as const;
 export const giftLevels = (kind: string, agent = false): Level[] =>
   (agent ? agentLevels(kind) : levelsOf(kind)).filter((l) => l === "view" || l === "edit" || l === "manage");
 
-const WORDS: Record<string, () => string> = { view: m.canRead, run: m.canRun, edit: m.canChange, manage: m.canManage };
+const WORDS: Record<string, () => string> = {
+  use: m.canUse,
+  view: m.canRead,
+  run: m.canRun,
+  edit: m.canChange,
+  manage: m.canManage,
+};
 export const canWord = (level: Level): string => WORDS[level]?.() ?? level;
 
 /** The names that match, of what can be read: only that can be given here. */
@@ -48,16 +53,26 @@ export function getsText({ kind, name }: Pick<Target, "kind" | "name">, level: L
       : { text: m.getRead({ name }), line: m.toRead() };
   if (level === "run") return { text: m.getRun({ name }), line: m.toRun() };
   if (level === "edit") return { text: m.getChange({ name }), line: m.toChange() };
-  return { text: m.getManage({ name }), line: all ? m.toManageAll() : m.toManage() };
+  if (level === "manage") return { text: m.getManage({ name }), line: all ? m.toManageAll() : m.toManage() };
+  return { text: m.getUse({ name }), line: m.toUse() };
 }
 
+/** When access given at `now` for `days` ends. */
+export const endOf = (days: number, now: number): string | null =>
+  days === 0 ? null : new Date(now + days * 86_400_000).toISOString();
+
+/** Whether access that ends at `iso` is there until `until`; without an end it always is. */
+const lasts = (iso: string | null | undefined, until: string | null) =>
+  iso == null || (until !== null && Date.parse(iso) >= Date.parse(until));
+
 /** What has to be opened for `grantee` to reach the data: `open` the caller can open, `closed` it cannot, and somebody
- * else has to look at. Without a grantee: for a new person, who can open nothing yet. */
+ * else has to look at. What they can open already counts when it lasts as long as what is given: `days` days, 0 without an
+ * end. Without a grantee: for a new person, who can open nothing yet. */
 export type Reach = { open: Parent[]; closed: Parent[] };
-export const reachQuery = (client: QueryClient, ws: string, target: Target, grantee: string | undefined) => ({
-  queryKey: ["w", ws, "grant", "~reach", target.id, grantee ?? ""] as const,
+export const reachQuery = (client: QueryClient, ws: string, target: Target, grantee: string | undefined, days = 0) => ({
+  queryKey: ["w", ws, "grant", "~reach", target.id, grantee ?? "", days] as const,
   queryFn: async (): Promise<Reach> => {
-    const now = Date.now();
+    const until = endOf(days, Date.now());
     // Only the catalog's names are paths: a dashboard may have a dot in its name and lies in nothing.
     const parents = inCatalog(target.kind)
       ? await client.fetchQuery(parentsQuery(client, ws, target.kind, target.name))
@@ -67,7 +82,7 @@ export const reachQuery = (client: QueryClient, ws: string, target: Target, gran
         if (!(await client.fetchQuery(managesQuery(ws, p.object)))) return "closed";
         if (grantee === undefined) return "open";
         const { items } = await client.fetchQuery({ ...grantsQuery(ws, p.object, grantee), staleTime: 0 });
-        return items.some((g) => ["USE", "MANAGE"].includes(g.verb) && !ended(g.expires_at, now)) ? "has" : "open";
+        return items.some((g) => ["USE", "MANAGE"].includes(g.verb) && lasts(g.expires_at, until)) ? "has" : "open";
       }),
     );
     // The outermost first, as a path is read.
@@ -89,10 +104,6 @@ export const openParents = async (ws: string, grantee: string, parents: readonly
   for (const p of parents) await post(ws, p.object, grantee, ["USE"], until);
 };
 
-/** When access given at `now` for `days` ends. */
-export const endOf = (days: number, now: number): string | null =>
-  days === 0 ? null : new Date(now + days * 86_400_000).toISOString();
-
 /**
  * Gives the data, then what is needed to reach it. A verb somebody holds already for as long or longer is left as it
  * is: giving access never shortens what is there. Managing has no end on the server.
@@ -105,17 +116,16 @@ export async function giveData(
   isNew = false,
 ): Promise<void> {
   const now = Date.now();
-  const until = level === "manage" ? null : endOf(days, now);
+  const lasting = level === "manage" ? 0 : days;
+  const until = endOf(lasting, now);
   const reach = await client.fetchQuery({
-    ...reachQuery(client, ws, target, isNew ? undefined : grantee),
+    ...reachQuery(client, ws, target, isNew ? undefined : grantee, lasting),
     staleTime: 0,
   });
   let verbs = verbsOf(target.kind, level);
   if (!isNew) {
     const { items } = await client.fetchQuery({ ...grantsQuery(ws, target.id, grantee), staleTime: 0 });
-    const lasts = (iso: string | undefined) =>
-      iso === undefined || (until !== null && Date.parse(iso) >= Date.parse(until));
-    const held = items.filter((g) => g.source === "direct" && g.grantee.id === grantee && lasts(g.expires_at));
+    const held = items.filter((g) => g.source === "direct" && g.grantee.id === grantee && lasts(g.expires_at, until));
     verbs = verbs.filter((v) => !held.some((g) => g.verb === v));
   }
   if (verbs.length > 0) await post(ws, target.id, grantee, verbs, until);

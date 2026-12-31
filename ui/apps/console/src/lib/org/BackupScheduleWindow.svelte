@@ -8,6 +8,7 @@
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
   import * as w from "#lib/i18n/gen/backup-schedule.ts";
   import * as m from "#lib/i18n/gen/backups.ts";
+  import * as own from "#lib/i18n/gen/backupspage.ts";
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { atTime, expressionOf, pickOf, REPEATS, repeatAs, timeOf, type Pick } from "#lib/jobs/cron.ts";
@@ -91,26 +92,26 @@
   async function refused(error: unknown, value: ScheduleEdit) {
     const reason = error instanceof Error ? error.message : String(error);
     if (!(error instanceof ApiError)) {
-      general = { text: m.failed({ reason }) };
+      general = { text: own.failed({ reason }) };
       return;
     }
     const field = refusedField(error);
     if (error.status === 412) {
       const fresh = await reread();
       if (!fresh) {
-        general = { text: m.failed({ reason }) };
+        general = { text: own.failed({ reason }) };
       } else if (sameEdit(editOf(fresh), value)) {
         open = false;
       } else {
         base = fresh;
-        general = { text: m.stale({ theirs: summaryText(fresh) }) };
+        general = { text: own.stale({ theirs: summaryText(fresh) }) };
       }
     } else if (field) {
       problems = { [field]: reason };
     } else if (error.status === 403) {
       general = { text: m.refused() };
     } else {
-      general = { text: m.failed({ reason }), ...(error.body?.hint && { hint: error.body.hint }) };
+      general = { text: own.failed({ reason }), ...(error.body?.hint && { hint: error.body.hint }) };
     }
   }
 
@@ -158,7 +159,7 @@
   <div>
     <label class="k-check bk-on">
       <input type="checkbox" bind:checked={d.enabled} />
-      {m.enabled()}
+      {own.enabled()}
     </label>
     {#if next}<p class="help">{next}</p>{/if}
   </div>
@@ -244,13 +245,13 @@
       </span>
     {/snippet}
   </Field>
-  <Field label={m.keep()} help={w.keepHelp()} error={problems.keep}>
+  <Field label={own.keep()} help={w.keepHelp()} error={problems.keep}>
     {#snippet control(at)}
       <input class="k-input" {...at} bind:value={d.keep} inputmode="numeric" autocomplete="off" />
     {/snippet}
   </Field>
   <Field
-    label={m.target()}
+    label={own.target()}
     help={w.targetHelp()}
     hint={target?.same_machine ? w.sameMachine() : undefined}
     error={problems.target}

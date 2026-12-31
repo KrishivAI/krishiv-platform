@@ -3,7 +3,6 @@
 // The pages of the settings a person may open, whether an address is the workspace's or the organization's. The
 // overview (`/w/{ws}/settings`) and a phone's "More" both list them from here. Apart from `menu.ts`, so a workspace
 // page does not load it (U5's 90 KB).
-import { COMPUTE_POLICIES_SERVED } from "#lib/compute-policies/served.ts";
 import * as m from "#lib/i18n/gen/admin.ts";
 import { SECRETS_SERVED } from "#lib/secrets/served.ts";
 import type { IconName } from "#lib/ui/icons.ts";
@@ -74,19 +73,14 @@ export function settingsPages({ ws, ids, org, several }: SettingsOf): SettingsPa
       org && page("system", "shield", "/org/system", m.system()),
     ),
     more: pages(
-      org && own.has("access") && page("access", "users", `${base}/access`, m.access()),
-      org && page("teams", "users", "/org/teams", m.teams()),
+      org && own.has("access") && page("access", "users", `${base}/access?tab=reach`, m.reach()),
       settings && page("settings", "sliders", `${base}/settings/general`, m.general()),
       settings && SECRETS_SERVED && page("secrets", "key", `${base}/settings/secrets`, m.secrets()),
       settings && WEBHOOKS_SERVED && page("webhooks", "bell", `${base}/settings/webhooks`, m.webhooks()),
-      settings &&
-        COMPUTE_POLICIES_SERVED &&
-        page("compute-policies", "cpu", `${base}/settings/compute-policies`, m.computePolicies()),
       org && page("quotas", "usage", "/org/quotas", m.quotas()),
       org && page("flags", "code", "/org/flags", m.flags()),
       org && several && page("workspaces", "layers", "/org/workspaces", m.workspaces()),
       org && several && own.has("audit") && page("organization-audit", "audit", "/org/audit", m.organizationAudit()),
-      org && page("organization", "home", "/org", m.organizationDetails()),
     ),
   };
 }

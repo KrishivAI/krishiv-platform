@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
-import { advice, figures, healthRows, spanText, systemPart, systemReason, wrongParts } from "./system";
+import { figures, healthRows, spanText, systemPart, systemReason, whatToDo, wrongParts } from "./system";
 
 const rows = (counts: Record<string, number>, state = "ok") =>
   figures({ state, counts }, "en").map((f) => [f.name, f.value]);
@@ -11,10 +11,9 @@ describe("names and reasons", () => {
     expect(systemPart("signing_key")).toBe("Signing key");
     expect(systemPart("mail")).toBe("mail");
     expect(systemPart("constructor")).toBe("constructor");
-    expect(systemReason({ reason: "pool_full" })).toBe(
-      "Every database connection is in use, so requests wait for one.",
-    );
-    expect(systemReason({ reason: "timeout" })).toContain("did not end in time");
+    expect(systemReason({ reason: "pool_full" })).toBe("Every database connection is in use, so requests wait for one");
+    expect(systemReason({ reason: "timeout" })).toBe("The check did not end in time");
+    expect(systemReason({ part: "storage", reason: "error" })).toBe("The storage does not answer");
     expect(systemReason({ reason: "moved" as "slow" })).toBe("Reason: moved");
     expect(systemReason({})).toBeUndefined();
   });
@@ -22,11 +21,11 @@ describe("names and reasons", () => {
   it("has the backups' own words for the reasons other parts share", () => {
     expect(systemPart("backup")).toBe("Backups");
     const said = (reason: string) => systemReason({ part: "backup", reason });
-    expect(said("not_configured")).toBe("Backups are not set up.");
-    expect(said("not_running")).toBe("The backup worker is not running.");
-    expect(said("failures")).toBe("The last backups failed.");
-    expect(said("overdue")).toBe("A backup is overdue.");
-    expect(said("kit_outdated")).toBe("The recovery kit is out of date.");
+    expect(said("not_configured")).toBe("Backups are not set up");
+    expect(said("not_running")).toBe("The backup worker is not running");
+    expect(said("failures")).toBe("The last backups failed");
+    expect(said("overdue")).toBe("A backup is overdue");
+    expect(said("kit_outdated")).toBe("The recovery kit is out of date");
     expect(systemReason({ part: "collector", reason: "not_running" })).not.toBe(said("not_running"));
   });
 });
@@ -38,7 +37,7 @@ describe("figures", () => {
       ["Connections in use", "2 of 20"],
     ]);
     expect(rows({ free_percent: 43, free_bytes: 214_748_364_800 })).toEqual([
-      ["Free space", "200 GiB"],
+      ["Free space", "215 GB"],
       ["Free share", "43%"],
     ]);
   });
@@ -73,12 +72,13 @@ it("what is wrong comes failed first; what could not be read is not said to be w
   expect(wrongParts(parts).map((p) => p.state)).toEqual(["failing", "attention"]);
 });
 
-it("the advice is a sentence of its own", () => {
-  expect(advice("run `krishiv doctor` on the host").map((p) => p.text)).toEqual([
-    "Run ",
-    "krishiv doctor",
-    " on the host.",
-  ]);
+it("says what to do about each part, and where to look when it does not know", () => {
+  expect(whatToDo({ part: "database", reason: "migrations_behind" })).toContain("Finish it on the machine");
+  expect(whatToDo({ part: "disk", reason: "low" })).toBe(whatToDo({ part: "storage", reason: "full" }));
+  expect(whatToDo({ part: "backup", reason: "failures" })).toContain("Back up again");
+  const other = whatToDo({ part: "mail", reason: "error" });
+  expect(other).toContain("The log of Krishiv");
+  expect(whatToDo({ part: "constructor" })).toBe(other);
 });
 
 describe("the rows", () => {
@@ -98,7 +98,7 @@ describe("the rows", () => {
       ),
     ).toEqual([
       { id: "database", icon: "db", name: "Database", line: "Answers in 3 ms" },
-      { id: "storage", icon: "layers", name: "Storage", line: "4 GiB free, 2%" },
+      { id: "storage", icon: "layers", name: "Storage", line: "4.3 GB free, 2%" },
       { id: "signing_key", icon: "key", name: "Signing key", line: "Renews by itself on 2026-12-08" },
     ]);
   });
@@ -106,11 +106,11 @@ describe("the rows", () => {
   it("have one row for the folder and the disk under it, as bad as the worse of them", () => {
     const full = { part: "disk", state: "attention", reason: "low", counts: disk };
     expect(of({ part: "storage", state: "ok" }, full)).toEqual([
-      { id: "storage", icon: "warn", tone: "warn", name: "Storage", line: "4 GiB free, 2%", end: "Nearly full" },
+      { id: "storage", icon: "warn", tone: "warn", name: "Storage", line: "4.3 GB free, 2%", end: "Nearly full" },
     ]);
     expect(of(full, { part: "storage", state: "failing", reason: "not_writable" })[0]).toMatchObject({
       tone: "err",
-      line: "4 GiB free, 2%",
+      line: "4.3 GB free, 2%",
       end: "Failing",
     });
     expect(of(full, { part: "storage", state: "unavailable", reason: "not_configured" })[0]).toMatchObject({

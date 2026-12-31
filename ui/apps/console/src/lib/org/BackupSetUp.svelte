@@ -4,7 +4,7 @@
      were; an empty list and the server's refusal do. -->
 <script lang="ts">
   import * as r from "#lib/i18n/gen/backup-restore.ts";
-  import BackupCommand from "./BackupCommand.svelte";
+  import Command from "#lib/ui/Command.svelte";
   import "./backups.css";
   import { SET_UP_COMMAND } from "./backups.ts";
 </script>
@@ -12,5 +12,5 @@
 <div class="stack">
   <p>{r.empty()}</p>
   <p class="muted">{r.setUp()}</p>
-  <BackupCommand command={SET_UP_COMMAND} label={r.copySetUp()} />
+  <Command command={SET_UP_COMMAND} label={r.copySetUp()} />
 </div>

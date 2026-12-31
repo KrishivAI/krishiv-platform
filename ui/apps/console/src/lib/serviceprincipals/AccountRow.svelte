@@ -8,7 +8,7 @@
   import * as m from "#lib/i18n/gen/serviceaccounts.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { serviceTokens } from "#lib/tokens/sources.ts";
-  import { ruleName, trustRulesQuery } from "#lib/trustrules/rules.ts";
+  import { providerName, ruleName, trustRulesQuery } from "#lib/trustrules/rules.ts";
   import ListRow from "#lib/ui/ListRow.svelte";
   import { waysLine } from "./ways.ts";
   import { dayText } from "#lib/day.ts";
@@ -26,7 +26,12 @@
   const failed = $derived(tokens.isLoadingError || rules.isLoadingError);
   const ways = $derived(
     tokens.data && rules.data
-      ? waysLine(tokens.data, rules.data.map(ruleName), now, (iso) => dayText(iso, now, locale(), timeZone()))
+      ? waysLine(
+          tokens.data,
+          rules.data.map((r) => ({ name: ruleName(r), system: providerName(r.provider), expires_at: r.expires_at })),
+          now,
+          (iso) => dayText(iso, now, locale(), timeZone()),
+        )
       : undefined,
   );
 

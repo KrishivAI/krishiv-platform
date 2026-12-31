@@ -51,6 +51,13 @@ describe("the pages of the settings", () => {
       expect([...none.access, ...none.running, ...none.more]).toEqual([]);
     }
   });
+  it("leave out what is a tab or a part of another page", () => {
+    const pages = of(true, true);
+    const all = paths([...pages.access, ...pages.running, ...pages.more]);
+    for (const gone of ["/org", "/org/teams", "/w/acme/settings/compute-policies"]) expect(all).not.toContain(gone);
+    // People is named above: this one is about what they can reach.
+    expect(pages.more.find((p) => p.id === "access")?.path).toBe("/w/acme/access?tab=reach");
+  });
   it("all have a name", () => {
     const pages = of(true, true);
     for (const p of [...pages.access, ...pages.running, ...pages.more]) expect(p.label, p.id).not.toBe("");

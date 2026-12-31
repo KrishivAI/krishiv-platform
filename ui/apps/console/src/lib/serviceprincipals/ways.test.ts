@@ -10,7 +10,7 @@ const day = (iso: string) => dayText(iso, NOW, "en-GB", "UTC");
 const line = (ends: (string | null)[], rules: string[] = []) =>
   waysLine(
     ends.map((expires_at) => ({ expires_at })),
-    rules,
+    rules.map((name) => ({ name, system: name.split(",")[0] ?? name })),
     NOW,
     day,
   );
@@ -34,7 +34,10 @@ describe("how a service account signs in", () => {
       icon: "code",
     });
     expect(line([], ["A", "B", "C"]).text).toBe("A and 2 more");
-    expect(line([null], ["A"])).toEqual({ text: "Token, and A", icon: "key" });
+    expect(line([null], ["A"])).toEqual({ text: "Token, A", icon: "key" });
+    expect(line(["2027-03-30T00:00:00Z", null], ["GitHub Actions, refs/heads/main", "B"]).text).toBe(
+      "2 tokens, GitHub Actions and 1 more",
+    );
   });
 
   it("warns when every token has ended, and says when there is none", () => {
@@ -44,6 +47,23 @@ describe("how a service account signs in", () => {
       tone: "warn",
     });
     expect(line([])).toEqual({ text: "No way to sign in yet", icon: "key" });
+  });
+
+  it("leaves out connections that have ended, and warns when nothing else is left", () => {
+    const rule = (name: string, expires_at: string | null) => ({ name, system: name, expires_at });
+    const ways = (ends: string[], rules: Parameters<typeof waysLine>[1]) =>
+      waysLine(
+        ends.map((expires_at) => ({ expires_at })),
+        rules,
+        NOW,
+        day,
+      );
+    const over = rule("A", "2026-12-01T00:00:00Z");
+    expect(ways([], [over, rule("B", null)])).toEqual({ text: "B", icon: "code" });
+    expect(ways(["2027-03-30T00:00:00Z"], [over]).text).toBe("Token, works until 30 March 2027");
+    const ended = { text: "Connection ended on 1 December", icon: "code", tone: "warn" };
+    expect(ways([], [over])).toEqual(ended);
+    expect(ways(["2026-11-01T00:00:00Z"], [over])).toEqual(ended);
   });
 
   it("finds the last use of all of them", () => {

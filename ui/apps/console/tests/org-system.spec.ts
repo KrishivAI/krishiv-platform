@@ -50,21 +50,24 @@ test("what is wrong comes first with what to do; then each part with one figure"
   await expect(main.getByText("Everything works")).toHaveCount(0);
   await expect(main.getByRole("heading", { level: 2 })).toHaveText([
     "No backup since November 27",
-    "The storage folder cannot be written.",
-    "The signing key ends soon and was not renewed yet.",
+    "The storage folder cannot be written",
+    "The signing key ends soon and was not renewed yet",
     "Health",
     "Backups",
     "Version",
   ]);
-  const storage = problem(page, "The storage folder cannot be written.");
-  await expect(storage.locator("code").first()).toHaveText("KRISHIV_STORAGE_ROOT");
+  const storage = problem(page, "The storage folder cannot be written");
+  await expect(storage).toContainText("Let Krishiv write to this folder again.");
+  // The server's own words, with its settings and commands, are for the support.
+  await expect(storage.getByText("KRISHIV_STORAGE_ROOT")).toBeHidden();
   await expect(storage.getByText("not_writable")).toBeHidden();
   await storage.getByText("Details for support").click();
   await expect(storage.getByText("failing, not_writable")).toBeVisible();
+  await expect(storage.getByText("KRISHIV_STORAGE_ROOT")).toBeVisible();
   const health = part(page, "Health");
   await expect(health.getByRole("listitem")).toHaveCount(4);
   await expect(row(page, "Database")).toContainText("Answers in 3 ms");
-  await expect(row(page, "Storage")).toContainText("200 GiB free, 43%");
+  await expect(row(page, "Storage")).toContainText("215 GB free, 43%");
   await expect(row(page, "Storage")).toContainText("Failing");
   await expect(row(page, "Signing key")).toContainText("Ends in 12 days");
   // Not running is not a fault of the install.
@@ -90,6 +93,24 @@ test("when all is well it says so, and nothing else stands above the rows", asyn
   await expect(row(page, "Computes").getByRole("link")).toHaveAttribute("href", /\/computes$/);
 });
 
+test("computes that could not be read are not said to work", async ({ page }) => {
+  await open(page, {
+    ...ALL_WELL,
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes": refused("internal", 500),
+  });
+  await expect(row(page, "Computes")).toContainText("Could not be read");
+  await expect(page.getByText(/^Everything works/)).toHaveCount(0);
+});
+
+test("while older backups are not read, only the newest are said to have failed", async ({ page }) => {
+  await open(page, {
+    ...ALL_WELL,
+    "GET /api/v1/org/system/backups": { json: { items: BACKUPS.slice(0, 1), next_page_token: "p2" } },
+  });
+  await expect(part(page, "Backups").getByRole("listitem").first()).toContainText("The newest one did not work");
+  await expect(part(page, "Backups").getByText("None yet")).toHaveCount(0);
+});
+
 test("a part that fails shows within a minute, without a press", async ({ page }) => {
   const { all, reads } = await open(page);
   expect(reads()).toBe(1);
@@ -101,8 +122,8 @@ test("a part that fails shows within a minute, without a press", async ({ page }
     },
   };
   await page.clock.runFor(31_000);
-  const said = problem(page, "The database schema is older than this release needs.");
-  await expect(said.locator("code")).toHaveText("platformd migrate");
+  const said = problem(page, "The database schema is older than this release needs");
+  await expect(said).toContainText("Finish it on the machine that runs Krishiv.");
   await expect(row(page, "Database")).toContainText("Failing");
   await part(page, "Version").getByText("Details for support").click();
   await expect(part(page, "Version")).toContainText("Could not be read");
@@ -133,7 +154,7 @@ test("a later check that fails for another cause keeps the figures and says they
   await page.clock.runFor(60_000);
   await expect(page.getByText("these figures may be old")).toBeVisible();
   await expect(page.getByText("Everything works")).toHaveCount(0);
-  await expect(row(page, "Storage")).toContainText("200 GiB");
+  await expect(row(page, "Storage")).toContainText("215 GB");
 });
 
 test("a first read that is refused shows the refusal and no state", async ({ page }) => {

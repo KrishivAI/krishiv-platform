@@ -6,7 +6,7 @@
 // an admin has not got on themself; an unknown id.
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
-import { NOW, ONE_WORKSPACE, PEOPLE, RESET_CODE, stubApi, WORKSPACE, type Overrides } from "./stubs";
+import { ALL_WORKSPACES, NOW, ONE_WORKSPACE, PEOPLE, RESET_CODE, stubApi, WORKSPACE, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 const ASHA = PEOPLE.items[0];
@@ -40,12 +40,13 @@ const sentTo = (stubs: Awaited<ReturnType<typeof open>>, method: string, path: s
 test("the page shows when the person was last here, their roles, teams, what they can use and what they own", async ({
   page,
 }) => {
-  await open(page);
+  await open(page, PRIYA?.id, ALL_WORKSPACES);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Priya Shah");
   await expect(page.getByText("priya.shah@example.com, needs a new sign-in")).toBeVisible();
   await expect(about(page)).toHaveText([
     /Role in acme\s*Operator, through data-eng\s*Change$/,
-    /Role in samples\s*Admin, through data-eng\s*$/,
+    /Role in samples\s*Admin, through data-eng\s*Change$/,
+    /Role in beta\s*No role yet\s*Change$/,
     /Teams\s*analytics, data-eng\s*Change$/,
   ]);
   await expect(part(page, "Can use").getByRole("link", { name: "In acme" })).toHaveAttribute(
@@ -152,6 +153,26 @@ test("Give access opens with the person filled in, and asks for the data before 
   await expect(dialog.getByText("Choose a name from the list.")).toBeVisible();
   await fitsEverywhere(page, dialog, { modal: true });
   expect(stubs.sent.filter((s) => s.method !== "GET")).toHaveLength(0);
+});
+
+test("moving Give access to another workspace keeps the person of the page and drops anybody else", async ({
+  page,
+}) => {
+  await open(page, PRIYA?.id, ALL_WORKSPACES);
+  await press(page, "Give access");
+  const dialog = page.getByRole("dialog", { name: "Give access" });
+  const who = dialog.getByRole("combobox", { name: "Person, team or service account" });
+  const where = dialog.getByRole("combobox", { name: "Workspace" });
+  // Both Asha and Priya are in these two; beta has neither.
+  await expect(where.locator("option")).toHaveText(["acme", "samples"]);
+  await where.selectOption("samples");
+  await expect(who).toHaveValue("Priya Shah");
+  await where.selectOption("acme");
+  await who.fill("asha");
+  await dialog.getByRole("option", { name: /^Asha/ }).click();
+  await expect(who).toHaveValue(/^Asha/);
+  await where.selectOption("samples");
+  await expect(who).toHaveValue("Priya Shah");
 });
 
 test("a name in the people list opens the person's page", async ({ page }) => {
@@ -364,6 +385,8 @@ test("a suspended person is restored with one click", async ({ page }) => {
   const stubs = await open(page, LENA?.id);
   await expect(page.getByRole("button", { name: "Give access" })).toHaveCount(0);
   await expect(part(page, "Sign-in").last()).toContainText("Lena Fischer cannot sign in");
+  // Nothing else about signing in is of use before that.
+  await expect(part(page, "Sign-in")).toHaveCount(1);
   await press(page, "Restore");
   await expect(page.getByRole("status")).toHaveText("Lena Fischer is active again.");
   expect(sentTo(stubs, "POST", `/api/v1/org/people/${LENA?.id}:reactivate`)).toHaveLength(1);

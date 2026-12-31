@@ -101,7 +101,7 @@ export function timeText(iso: string, locale?: string, zone = false): string {
     year: "numeric",
     month: "short",
     day: "numeric",
-    hour: "2-digit",
+    hour: "numeric",
     minute: "2-digit",
     second: "2-digit",
     ...(zone ? { timeZoneName: "short" } : {}),

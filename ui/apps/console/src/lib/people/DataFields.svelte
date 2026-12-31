@@ -100,4 +100,4 @@
     {/snippet}
   </Field>
 </div>
-{#if target && !refused}<Gets {ws} {target} {level} {grantee} />{/if}
+{#if target && !refused}<Gets {ws} {target} {level} {grantee} days={level === "manage" ? 0 : days} />{/if}

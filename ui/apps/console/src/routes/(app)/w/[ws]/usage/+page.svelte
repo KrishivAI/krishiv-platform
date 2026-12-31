@@ -270,7 +270,7 @@
   {/if}
 
   <Lazy load={loadBudgets}>
-    {#snippet children(Budgets)}<Budgets {ws} cost={has.cost} />{/snippet}
+    {#snippet children(Budgets)}<Budgets {ws} />{/snippet}
   </Lazy>
 </div>
 

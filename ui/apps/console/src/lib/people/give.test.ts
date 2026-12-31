@@ -3,7 +3,7 @@
 import { QueryClient } from "@tanstack/svelte-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "#lib/api/client.ts";
-import { endOf, getsText, giftLevels, giveData, reachQuery, type Target } from "./give.ts";
+import { canWord, endOf, getsText, giftLevels, giveData, reachQuery, type Target } from "./give.ts";
 
 const TRADES: Target = { id: "table/t1", kind: "table", name: "main.market.trades" };
 const NOW = Date.parse("2026-12-31T09:00:00Z");
@@ -86,6 +86,28 @@ it("never shortens access that lasts longer, and extends what ends sooner", asyn
   ];
   await give("edit", 7);
   expect(sent).toEqual([{ object: "table/t1", verbs: ["WRITE"], expires_at: "2027-01-07T09:00:00.000Z" }]);
+});
+
+it("opens again for as long as the data what closes sooner", async () => {
+  managed = ["table/t1", "schema/s1", "catalog/c1"];
+  held = [
+    { object: "schema/s1", verb: "USE", expires_at: "2027-01-01T09:00:00Z" },
+    { object: "catalog/c1", verb: "USE", expires_at: "2027-03-01T09:00:00Z" },
+  ];
+  await give("view", 30);
+  const expires_at = "2027-01-30T09:00:00.000Z";
+  expect(sent).toEqual([
+    { object: "table/t1", verbs: ["READ"], expires_at },
+    { object: "schema/s1", verbs: ["USE"], expires_at },
+  ]);
+  sent.length = 0;
+  await give("view");
+  expect(sent.map((s) => s.object)).toEqual(["table/t1", "catalog/c1", "schema/s1"]);
+});
+
+it("has words for using alone", () => {
+  expect(canWord("use")).toBe("Use");
+  expect(getsText({ kind: "tag", name: "pii" }, "use").text).toBe("Use pii");
 });
 
 it("counts access through a team as not their own", async () => {

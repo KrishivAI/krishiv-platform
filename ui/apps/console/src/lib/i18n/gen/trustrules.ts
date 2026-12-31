@@ -12,9 +12,11 @@ export const issuerHelpKubernetes = (): string => msg("trustrules", "issuerHelpK
 export const issuerRequired = (): string => msg("trustrules", "issuerRequired", "Give the issuer's address.");
 export const issuerBad = (): string => msg("trustrules", "issuerBad", "Give an https address without a user name, a query or a fragment.");
 export const repositoryId = (): string => msg("trustrules", "repositoryId", "Repository id");
-export const repositoryIdHelp = (): string => msg("trustrules", "repositoryIdHelp", "The number, not the name: a name can pass to someone else. gh api repos/OWNER/REPO --jq .id shows it.");
+export const repositoryIdHelp = (): string => msg("trustrules", "repositoryIdHelp", "The number, not the name: a name can pass to someone else. This command shows it:");
+export const copyRepositoryId = (): string => msg("trustrules", "copyRepositoryId", "Copy the command for the repository id");
 export const ownerId = (): string => msg("trustrules", "ownerId", "Owner id");
-export const ownerIdHelp = (): string => msg("trustrules", "ownerIdHelp", "The number of the user or organization that owns it. gh api repos/OWNER/REPO --jq .owner.id shows it.");
+export const ownerIdHelp = (): string => msg("trustrules", "ownerIdHelp", "The number of the user or organization that owns it. This command shows it:");
+export const copyOwnerId = (): string => msg("trustrules", "copyOwnerId", "Copy the command for the owner id");
 export const projectId = (): string => msg("trustrules", "projectId", "Project id");
 export const projectIdHelp = (): string => msg("trustrules", "projectIdHelp", "The number, not the path: a path can pass to someone else. The project's page shows it.");
 export const namespaceId = (): string => msg("trustrules", "namespaceId", "Group id");

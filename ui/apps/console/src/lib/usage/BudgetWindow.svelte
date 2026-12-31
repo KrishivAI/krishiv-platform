@@ -31,12 +31,7 @@
   import { type Budget, budgetsQuery, budgetStatusQuery } from "./budget-queries.ts";
   import { usageKeys } from "./keys.ts";
 
-  let {
-    ws,
-    budget,
-    cost = false,
-    onclose,
-  }: { ws: string; budget?: Budget; cost?: boolean; onclose: () => void } = $props();
+  let { ws, budget, onclose }: { ws: string; budget?: Budget; onclose: () => void } = $props();
 
   const client = useQueryClient();
   // The window is made anew for each opening.
@@ -164,16 +159,14 @@
         {#snippet control(at)}<input class="k-input" {...at} bind:value={d.tagValue} autocomplete="off" />{/snippet}
       </Field>
     {/if}
-    {#if cost}
-      <Radios
-        label={m.unit()}
-        options={[
-          { value: "core_hours", label: m.unitHours() },
-          { value: "cost", label: m.unitCost() },
-        ]}
-        bind:value={d.unit}
-      />
-    {/if}
+    <Radios
+      label={m.unit()}
+      options={[
+        { value: "core_hours", label: m.unitHours() },
+        { value: "cost", label: m.unitCost() },
+      ]}
+      bind:value={d.unit}
+    />
   {/if}
   <Field
     label={unit === "cost" ? m.amountCost() : m.amountHours()}

@@ -6,27 +6,15 @@ import { msg, plural, register } from "../runtime.svelte";
 
 register("backups", { "en-XA": () => import("./backups.en-XA.json") });
 
-export const title = (): string => msg("backups", "title", "Backups");
-export const help = (): string => msg("backups", "help", "A backup is an encrypted copy of this install's database. It does not hold the files of tables and volumes (turn on versioning at the object store, or copy it), the recovery kit, the computes' local disks or the database roles' passwords. A managed PostgreSQL may need its provider's own backups.");
-export const views = (): string => msg("backups", "views", "Backups and restore");
-export const restoreTab = (): string => msg("backups", "restoreTab", "Restore");
-export const systemHealth = (): string => msg("backups", "systemHealth", "System");
 export const now = (): string => msg("backups", "now", "Back up now");
 export const nowBusy = (): string => msg("backups", "nowBusy", "Asking for a backup…");
 export const nowDone = (): string => msg("backups", "nowDone", "The backup is asked for.");
 export const nowRunning = (): string => msg("backups", "nowRunning", "A backup is already waiting or running.");
 export const nowFailed = (values: { reason: string | number }): string => msg("backups", "nowFailed", "No backup was asked for: {reason}", values);
 export const refused = (): string => msg("backups", "refused", "Only an organization administrator can do this.");
-export const enabled = (): string => msg("backups", "enabled", "Make backups on a schedule");
-export const keep = (): string => msg("backups", "keep", "Backups to keep");
-export const target = (): string => msg("backups", "target", "Where backups are kept");
 export const targetInstall = (): string => msg("backups", "targetInstall", "This install's object store");
-export const failed = (values: { reason: string | number }): string => msg("backups", "failed", "The schedule was not saved: {reason}", values);
-export const stale = (values: { theirs: string | number }): string => msg("backups", "stale", "Someone else changed the schedule after you opened it. It is now: {theirs}. Save again to replace theirs.", values);
 export const summaryOn = (values: { cron: string | number; zone: string | number; keep: string | number; target: string | number }): string => msg("backups", "summaryOn", "“{cron}” in {zone}, {keep} kept, at {target}", values);
 export const summaryOff = (values: { cron: string | number; zone: string | number; keep: string | number; target: string | number }): string => msg("backups", "summaryOff", "off, “{cron}” in {zone}, {keep} kept, at {target}", values);
-export const listLabel = (): string => msg("backups", "listLabel", "Backups, newest first");
-export const more = (): string => msg("backups", "more", "Show more backups");
 export const stateQueued = (): string => msg("backups", "stateQueued", "Waiting");
 export const stateRunning = (): string => msg("backups", "stateRunning", "Running");
 export const stateComplete = (): string => msg("backups", "stateComplete", "Complete");
@@ -41,5 +29,3 @@ export const reasonDiskFull = (): string => msg("backups", "reasonDiskFull", "Th
 export const reasonInterrupted = (): string => msg("backups", "reasonInterrupted", "The backup worker stopped before the backup was complete.");
 export const reasonTimeout = (): string => msg("backups", "reasonTimeout", "The backup took too long and was stopped.");
 export const reasonOther = (values: { reason: string | number }): string => msg("backups", "reasonOther", "Reason: {reason}", values);
-export const tested = (values: { time: string | number }): string => msg("backups", "tested", "test restore {time}", values);
-export const took = (values: { time: string | number }): string => msg("backups", "took", "took {time}", values);

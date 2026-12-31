@@ -1,27 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-import { describe, expect, it } from "vitest";
-import { ApiError } from "#lib/api/client.ts";
+import { describe, expect, it, vi } from "vitest";
+import { api, ApiError } from "#lib/api/client.ts";
+import { joinSteps, joinStepWord, parseLines, splitFields } from "./adding";
 import {
   ADD_ROLE_DEFAULT,
   addRoleWord,
-  joinSteps,
-  joinStepWord,
   filterPeople,
   kindWord,
   nameProblem,
   newOwners,
   lastSignIn,
-  parseLines,
   type Person,
   notMemberOf,
   refusal,
-  splitFields,
   stateTone,
   stateWord,
   workspaceRoles,
 } from "./model";
-import { adminWorkspaces } from "#lib/people/admin-workspaces.ts";
+import { inBoth, placesOf, placesQuery } from "#lib/people/places.ts";
 
 const person = (name: string, email: string, state: string): Person =>
   ({
@@ -333,28 +330,42 @@ describe("Add people's memberships", () => {
   });
 });
 
-describe("adminWorkspaces", () => {
+describe("placesOf", () => {
   const ws = (id: string, name: string, role: string) => ({ id, name, role });
-  it("keeps the workspaces where the caller is admin, directly or through one of their teams, once each, by name", () => {
-    const me = {
-      workspaces: [ws("w1", "sales", "admin"), ws("w2", "default", "viewer"), ws("w3", "ops", "member")],
-      teams: [{ id: "t1" }],
-    };
+  it("has the workspaces somebody is in, directly or through one of their teams, once each, by name", () => {
+    const who = { workspaces: [ws("w1", "sales", "admin"), ws("w3", "ops", "member")], teams: [{ id: "t1" }] };
     const teams = [
-      // sales is admin only on the caller's own row (the team holds it as member), so the direct case stands alone.
-      {
-        id: "t1",
-        workspaces: [ws("w2", "default", "admin"), ws("w1", "sales", "member"), ws("w4", "lab", "operator")],
-      },
-      // A team the caller is not in gives them nothing.
+      { id: "t1", workspaces: [ws("w2", "default", "viewer"), ws("w1", "sales", "member")] },
+      // A team they are not in gives them nothing.
       { id: "t2", workspaces: [ws("w5", "finance", "admin")] },
     ];
-    expect(adminWorkspaces(me, teams)).toEqual([
+    const places = [
       { id: "w2", name: "default" },
+      { id: "w3", name: "ops" },
+      { id: "w1", name: "sales" },
+    ];
+    expect(placesOf(who, teams)).toEqual(places);
+    expect(inBoth([ws("w1", "sales", "viewer"), ws("w5", "finance", "admin")], places)).toEqual([
       { id: "w1", name: "sales" },
     ]);
   });
-  it("is empty for a caller who is admin nowhere", () => {
-    expect(adminWorkspaces({ workspaces: [ws("w1", "sales", "operator")], teams: [] }, [])).toEqual([]);
+});
+
+describe("placesQuery", () => {
+  it("reads every page and sorts them by name", async () => {
+    const get = vi.spyOn(api, "GET").mockImplementation(((
+      _: string,
+      { params }: { params: { query: { page_token?: string } } },
+    ) =>
+      Promise.resolve({
+        data: params.query.page_token
+          ? { items: [{ id: "w1", name: "acme" }] }
+          : { items: [{ id: "w2", name: "sales" }], next_page_token: "p2" },
+      })) as never);
+    expect(await placesQuery().queryFn()).toEqual([
+      { id: "w1", name: "acme" },
+      { id: "w2", name: "sales" },
+    ]);
+    get.mockRestore();
   });
 });

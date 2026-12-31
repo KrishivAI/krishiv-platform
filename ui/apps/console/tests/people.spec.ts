@@ -5,6 +5,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import {
   ACCESS_REQUESTS_PAGE,
+  ALL_WORKSPACES,
   nextPoll,
   NOW,
   PEOPLE,
@@ -125,7 +126,7 @@ test("Invite sends one request per address and shows each invitation link once",
   await expect(page.getByLabel("Invitation link for Ana Silva")).toHaveCount(0);
 });
 
-/** acme: the one workspace where Asha (`ME`) is admin. */
+/** The workspace Asha (`ME`) and most others are in. */
 const ACME = "ws_01jde6x3rgf8xsrbaebxn7q37a";
 const joinStubs = (people: string[]): Overrides =>
   Object.fromEntries(
@@ -162,15 +163,22 @@ test("Invite gives each person the chosen role in the workspace, after their 201
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
-test("Invite offers only the workspaces where the caller is admin, directly or through a team", async ({ page }) => {
-  // Asha is admin of acme (her own row and her team platform), a member of samples; samples' admin team is not hers,
-  // and the organization's other workspace (beta) she holds nothing in: only a workspace's admin adds members there.
-  await open(page);
+test("Invite offers every workspace, and data only in those the caller is in", async ({ page }) => {
+  // An organization admin gives roles everywhere, but only the members of a workspace find its data: Asha is not in
+  // beta.
+  const stubs = await open(page, ALL_WORKSPACES);
   await openInvite(page);
-  await expect(invite(page).getByLabel("Workspace", { exact: true }).locator("option")).toHaveText([
-    "None yet",
-    "acme",
-  ]);
+  const where = invite(page).getByLabel("Workspace", { exact: true });
+  await expect(where.locator("option")).toHaveText(["None yet", "acme", "beta", "samples"]);
+  await where.selectOption({ label: "acme" });
+  await expect(invite(page).getByRole("combobox", { name: "Data" })).toBeVisible();
+  await where.selectOption({ label: "beta" });
+  await expect(invite(page).getByRole("radio", { name: /^Viewer/ })).toBeChecked();
+  await expect(invite(page).getByRole("combobox", { name: "Data" })).toHaveCount(0);
+  await invite(page).getByLabel("Email").fill("ana@example.com");
+  await invite(page).getByRole("button", { name: "Make the invitation" }).click();
+  await expect(page.getByRole("dialog", { name: "Invitation ready" })).toBeVisible();
+  expect(stubs.sent.filter((s) => s.path.endsWith("/members") && s.method === "POST")).toHaveLength(1);
 });
 
 test("with one workspace the invitation asks for the role at once and names no workspace", async ({ page }) => {
@@ -255,6 +263,15 @@ test("whoever asks for access says so in their row, and Decide declines it from 
   await expect(page.getByRole("status")).toHaveText("Priya Shah was not given Sales overview.");
   await expect(row).toContainText("needs a new sign-in");
   expect(posts(stubs, `${REQUESTS}/arq_2:decline`)).toHaveLength(1);
+});
+
+test("with several workspaces a request says which one it is about", async ({ page }) => {
+  const several = Object.fromEntries(Object.entries(asks()).filter(([key]) => key.includes("access-requests")));
+  await open(page, several);
+  const row = rows(page).last();
+  await expect(row).toContainText("Asks to read Sales overview, in acme");
+  await row.getByRole("button", { name: "Decide about the request of Priya Shah" }).click();
+  await expect(page.getByRole("dialog").getByLabel("Workspace", { exact: true })).toHaveValue("acme");
 });
 
 test("a request somebody else has answered says so in the window", async ({ page }) => {

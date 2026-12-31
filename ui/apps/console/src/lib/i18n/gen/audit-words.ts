@@ -70,6 +70,12 @@ export const didLift = (values: { who: string | number; what: string | number })
 export const toLift = (values: { what: string | number }): string => msg("audit-words", "toLift", "lift {what}", values);
 export const didSignIn = (values: { who: string | number }): string => msg("audit-words", "didSignIn", "{who} signed in", values);
 export const toSignIn = (): string => msg("audit-words", "toSignIn", "sign in");
+export const didStartSso = (values: { who: string | number }): string => msg("audit-words", "didStartSso", "{who} started to sign in with single sign-on", values);
+export const toStartSso = (): string => msg("audit-words", "toStartSso", "start to sign in with single sign-on");
+export const didStartPasskey = (values: { who: string | number }): string => msg("audit-words", "didStartPasskey", "{who} started to sign in with a passkey", values);
+export const toStartPasskey = (): string => msg("audit-words", "toStartPasskey", "start to sign in with a passkey");
+export const didStartDevice = (values: { who: string | number }): string => msg("audit-words", "didStartDevice", "{who} started to sign in on a device", values);
+export const toStartDevice = (): string => msg("audit-words", "toStartDevice", "start to sign in on a device");
 export const didSignOut = (values: { who: string | number }): string => msg("audit-words", "didSignOut", "{who} signed out", values);
 export const toSignOut = (): string => msg("audit-words", "toSignOut", "sign out");
 export const didSignOutAll = (values: { who: string | number }): string => msg("audit-words", "didSignOutAll", "{who} signed out everywhere", values);
@@ -120,6 +126,14 @@ export const didUpkeep = (values: { who: string | number; what: string | number 
 export const toUpkeep = (values: { what: string | number }): string => msg("audit-words", "toUpkeep", "change the upkeep of {what}", values);
 export const didReadOutput = (values: { who: string | number; what: string | number }): string => msg("audit-words", "didReadOutput", "{who} read the output of {what}", values);
 export const toReadOutput = (values: { what: string | number }): string => msg("audit-words", "toReadOutput", "read the output of {what}", values);
+export const didLoad = (values: { who: string | number }): string => msg("audit-words", "didLoad", "{who} loaded data from a file", values);
+export const toLoad = (): string => msg("audit-words", "toLoad", "load data from a file");
+export const didPreview = (values: { who: string | number; what: string | number }): string => msg("audit-words", "didPreview", "{who} looked at a file in {what}", values);
+export const toPreview = (values: { what: string | number }): string => msg("audit-words", "toPreview", "look at a file in {what}", values);
+export const didLoadNew = (values: { who: string | number; what: string | number }): string => msg("audit-words", "didLoadNew", "{who} made {what} from a file", values);
+export const toLoadNew = (values: { what: string | number }): string => msg("audit-words", "toLoadNew", "make {what} from a file", values);
+export const didLoadMore = (values: { who: string | number; what: string | number }): string => msg("audit-words", "didLoadMore", "{who} added rows from a file to {what}", values);
+export const toLoadMore = (values: { what: string | number }): string => msg("audit-words", "toLoadMore", "add rows from a file to {what}", values);
 export const didDownloadResult = (values: { who: string | number }): string => msg("audit-words", "didDownloadResult", "{who} downloaded a result", values);
 export const toDownloadResult = (): string => msg("audit-words", "toDownloadResult", "download a result");
 export const didMe = (values: { who: string | number }): string => msg("audit-words", "didMe", "{who} changed their own details", values);

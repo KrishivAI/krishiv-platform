@@ -71,8 +71,7 @@ test("the list says how each one signs in, with the AI agents among them, by nam
     "superset",
     "ticket-triage",
   ]);
-  await expect(rows.nth(0)).toContainText("2 tokens, the next ends on");
-  await expect(rows.nth(0)).toContainText("GitHub Actions, refs/heads/main and 1 more");
+  await expect(rows.nth(0)).toContainText("2 tokens, GitHub Actions and 1 more");
   await expect(rows.nth(1)).toContainText("Suspended");
   await expect(rows.nth(2)).toContainText("AI agent, data-eng answers for it");
   await expect(rows.nth(5)).toContainText("AI agent, suspended");
@@ -128,6 +127,22 @@ test("New checks the name, makes the account, its role and its token, and opens 
   await expect(page).toHaveURL(`/org/service-principals/${MADE.id}`);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("finance");
   await expect(secret).toHaveCount(0);
+});
+
+test("nothing is made while the workspaces are not read", async ({ page }) => {
+  const overrides: Overrides = { "GET /api/v1/org/workspaces": { status: 500, json: ERROR("internal") } };
+  const stubs = await open(page, "/org/service-principals", overrides);
+  await page.getByRole("button", { name: "New" }).click();
+  const dialog = page.getByRole("dialog", { name: "New service account" });
+  await dialog.getByRole("textbox", { name: "Name" }).fill("finance");
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Create" })).toBeDisabled();
+  overrides["GET /api/v1/org/workspaces"] = { json: { items: [WORKSPACE] } };
+  await dialog.getByRole("button", { name: "Try again" }).click();
+  await expect(dialog.getByRole("radio", { name: "Viewer" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(page.getByRole("textbox", { name: "Token for finance" })).toHaveValue(SECRET);
+  expect(sentTo(stubs, "PUT", `${ACME}/role-bindings/${MADE.id}`)).toHaveLength(1);
 });
 
 test("a role that is refused leaves the account made; the next try does not make another", async ({ page }) => {

@@ -11,6 +11,7 @@
   import Confirm from "#lib/computes/Confirm.svelte";
   import * as ways from "#lib/i18n/gen/accountways.ts";
   import * as m from "#lib/i18n/gen/agents.ts";
+  import * as keyText from "#lib/i18n/gen/agentkeys.ts";
   import * as tk from "#lib/i18n/gen/tokens.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { momentText } from "#lib/moment.ts";
@@ -119,7 +120,9 @@
 </script>
 
 {#snippet start()}
-  <button type="button" class="k-btn k-btn--ghost" disabled={!me.data} onclick={openForm}>{m.newCredential()}</button>
+  <button type="button" class="k-btn k-btn--ghost" disabled={!me.data} onclick={openForm}>
+    {keyText.newCredential()}
+  </button>
 {/snippet}
 
 <section class="k-part" aria-labelledby="{id}-h">
@@ -129,11 +132,11 @@
   </div>
   {#if deleted}
     <div class="k-callout k-callout--plain" role="status">
-      <Icon name="check" />{m.credentialDeleted({ id: deleted })}
+      <Icon name="check" />{keyText.credentialDeleted({ id: deleted })}
     </div>
   {/if}
   {#if remove.isError}
-    <ErrorState error={remove.error} title={m.credentialDeleteFailed({ reason: refusalText(remove.error) })} />
+    <ErrorState error={remove.error} title={keyText.credentialDeleteFailed({ reason: refusalText(remove.error) })} />
   {/if}
   {#if list.isPending}
     <Loading lines={2} />
@@ -157,7 +160,7 @@
                   deleteOpen = true;
                 }}
               >
-                {m.credentialDelete()}
+                {keyText.credentialDelete()}
               </button>
             {/snippet}
           </MoreMenu>
@@ -170,7 +173,7 @@
           {end}
         />
       {:else}
-        <ListRow icon="key" name={m.noCredentials()} line={m.noCredentialsBody()} end={start} />
+        <ListRow icon="key" name={keyText.noCredentials()} line={keyText.noCredentialsBody()} end={start} />
       {/each}
     </ul>
     {#if full}<p class="muted">{m.credentialLimit({ count: items.length })}</p>{/if}
@@ -179,17 +182,17 @@
 
 <FormDialog
   bind:open={formOpen}
-  title={m.newCredential()}
-  action={create.isPending ? m.creating() : m.credentialCreate()}
+  title={keyText.newCredential()}
+  action={create.isPending ? keyText.creating() : keyText.credentialCreate()}
   busy={create.isPending}
   onsubmit={() => create.mutate(days)}
 >
   {#snippet notice()}
     {#if create.isError}
-      <ErrorState error={create.error} title={m.credentialFailed({ reason: refusalText(create.error) })} />
+      <ErrorState error={create.error} title={keyText.credentialFailed({ reason: refusalText(create.error) })} />
     {/if}
   {/snippet}
-  <Field label={m.credentialLifetime()} help={m.credentialMax({ count: max })}>
+  <Field label={keyText.credentialLifetime()} help={keyText.credentialMax({ count: max })}>
     {#snippet control(at)}
       <div class="k-select-wrap">
         <select {...at} class="k-select" bind:value={days}>
@@ -207,29 +210,33 @@
   look="small"
   quiet
   other={null}
-  title={m.newCredential()}
-  action={m.done()}
+  title={keyText.newCredential()}
+  action={keyText.done()}
   onsubmit={() => (secretOpen = false)}
   onclose={() => (made = undefined)}
 >
   {#if made}
-    <p>{m.credentialMade()}</p>
+    <p>{keyText.credentialMade()}</p>
     <div class="k-field">
-      <span class="k-label">{m.clientId()}</span><CopyLink url={made.client_id} label={m.clientId()} />
+      <span class="k-label">{keyText.clientId()}</span><CopyLink url={made.client_id} label={keyText.clientId()} />
     </div>
     <div class="k-field">
-      <span class="k-label">{m.clientSecret()}</span><CopyLink url={made.client_secret} label={m.clientSecret()} main />
+      <span class="k-label">{keyText.clientSecret()}</span><CopyLink
+        url={made.client_secret}
+        label={keyText.clientSecret()}
+        main
+      />
     </div>
   {/if}
 </FormDialog>
 
 <Confirm
   bind:open={deleteOpen}
-  title={m.credentialDeleteTitle()}
-  action={m.credentialDelete()}
+  title={keyText.credentialDeleteTitle()}
+  action={keyText.credentialDelete()}
   danger
   busy={remove.isPending}
   onconfirm={() => deleting && remove.mutate(deleting)}
 >
-  <p>{m.credentialDeleteBody({ id: deleting?.client_id ?? "" })}</p>
+  <p>{keyText.credentialDeleteBody({ id: deleting?.client_id ?? "" })}</p>
 </Confirm>

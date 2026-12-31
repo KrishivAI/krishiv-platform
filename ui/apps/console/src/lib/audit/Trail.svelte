@@ -195,9 +195,7 @@
     return () => el.removeEventListener("click", back);
   }
 
-  const clock = $derived(
-    new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), hour: "2-digit", minute: "2-digit" }),
-  );
+  const clock = $derived(new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), timeStyle: "short" }));
   const seconds = $derived(new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), timeStyle: "medium" }));
   const DAY = 86_400_000;
   function dayWord(at: string): string {
@@ -381,7 +379,7 @@
       actions={(actions.data ?? []).map((a) => a.action)}
       onpick={pick}
     />
-    {#if !phone.current}{@render period()}{/if}
+    {@render period()}
   </div>
   {#if filters.time === "dates"}
     <form
@@ -459,7 +457,6 @@
     </div>
     <div class="au-foot">
       {#if !trail.isPlaceholderData}<More list={trail} label={m.showMore()} />{/if}
-      {#if phone.current}{@render period()}{/if}
       {#if !trail.isPlaceholderData}
         <span class="muted">{m.asOf({ time: clock.format(asOf) })}</span>
       {/if}

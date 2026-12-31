@@ -17,7 +17,7 @@
   "noneTag": "No value",
   "rowOther": "Other values",
   "rowOtherNote": "More values than are counted by name",
-  "rowIdle": "Free compute time",
+  "rowIdle": "Compute time without queries",
   "rowIdleNote": "Computes ran with no query on them",
   "rowNotAttributed": "Not attributed",
   "rowNotAttributedNote": "Compute time whose queries are not known",

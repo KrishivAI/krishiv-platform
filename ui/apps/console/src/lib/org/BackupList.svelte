@@ -2,8 +2,8 @@
 <!-- Copyright 2026 Krishiv AI -->
 <!-- The backups made, newest first: when, why it failed or why it was made, and its size. -->
 <script lang="ts">
-  import { dataBytes, durationText } from "#lib/format.ts";
-  import * as m from "#lib/i18n/gen/backups.ts";
+  import { diskSize, durationText } from "#lib/format.ts";
+  import * as own from "#lib/i18n/gen/backupspage.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { joined } from "#lib/settings/joined.ts";
   import type { IconName } from "#lib/ui/icons.ts";
@@ -20,20 +20,20 @@
     if (b.state !== "complete") return failureText(b) ?? why;
     return joined([
       why,
-      took === undefined ? "" : m.took({ time: durationText(took, locale()) }),
-      b.verified_at ? m.tested({ time: when(b.verified_at) }) : "",
+      took === undefined ? "" : own.took({ time: durationText(took, locale()) }),
+      b.verified_at ? own.tested({ time: when(b.verified_at) }) : "",
     ]);
   }
 </script>
 
-<ul class="k-list k-list--facts k-list--tabs" aria-label={m.listLabel()}>
+<ul class="k-list k-list--facts k-list--tabs" aria-label={own.listLabel()}>
   {#each backups as b (b.id)}
     <ListRow
       icon={ICONS[b.state] ?? "hist"}
       tone={b.state === "failed" ? "err" : undefined}
       name={when(b.requested_at)}
       line={line(b)}
-      end={b.state === "complete" && b.size_bytes != null ? dataBytes(b.size_bytes, locale()) : stateText(b.state)}
+      end={b.state === "complete" && b.size_bytes != null ? diskSize(b.size_bytes, locale()) : stateText(b.state)}
     />
   {/each}
 </ul>

@@ -22,17 +22,9 @@
   import CopyLink from "./CopyLink.svelte";
   import DataFields from "./DataFields.svelte";
   import { giveData, type Gift } from "./give.ts";
-  import {
-    type AddedPerson,
-    addRoleWord,
-    joinSteps,
-    joinStepWord,
-    MAX_LINES,
-    type NewPerson,
-    parseLines,
-    personQuery,
-  } from "./model.ts";
-  import { adminWorkspaces } from "#lib/people/admin-workspaces.ts";
+  import { joinSteps, joinStepWord, MAX_LINES, parseLines } from "./adding.ts";
+  import { type AddedPerson, addRoleWord, type NewPerson, personQuery } from "./model.ts";
+  import { placesOf, placesQuery } from "#lib/people/places.ts";
 
   let { open = $bindable(false) }: { open?: boolean } = $props();
 
@@ -43,12 +35,14 @@
   const several = $derived(severalWorkspaces() === true);
   const reason = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
 
-  // Only a workspace's own admin adds members there: the caller's row and their teams say where that is.
+  // A role can be given everywhere, data only where the caller is a member: their row and their teams say where.
+  const every = createQuery(() => placesQuery());
   const me = createQuery(meQuery);
   const row = createQuery(() => ({ ...personQuery(me.data?.id ?? ""), enabled: me.data !== undefined }));
   const teams = createQuery(() => teamsQuery());
-  const places = $derived(row.data && teams.data ? adminWorkspaces(row.data, teams.data) : undefined);
-  const unread = $derived(places ? undefined : [me, row, teams].find((q) => q.isError));
+  const own = $derived(row.data && teams.data ? placesOf(row.data, teams.data) : undefined);
+  const places = $derived(own && every.data);
+  const unread = $derived(places ? undefined : [every, me, row, teams].find((q) => q.isError));
 
   let text = $state("");
   let role = $state<Role>("viewer");
@@ -57,6 +51,7 @@
   let giftReady = $state(true);
   let sent = $state(false);
   const place = $derived(several ? places?.find((w) => w.id === where) : places?.[0]);
+  const givesData = $derived(place !== undefined && own?.some((w) => w.id === place.id) === true);
   const parsed = $derived(parseLines(text));
   const problem = $derived.by(() => {
     if (parsed.errors.length > 0)
@@ -162,8 +157,8 @@
 
   function submit() {
     sent = true;
-    if (!places || problem || (place && !giftReady)) return;
-    invite.mutate({ people: parsed.people, ws: place, role, gift: place ? gift : undefined });
+    if (!places || problem || (givesData && !giftReady)) return;
+    invite.mutate({ people: parsed.people, ws: place, role, gift: givesData ? gift : undefined });
   }
 
   const until = $derived(
@@ -268,7 +263,7 @@
         ]}
         bind:value={role}
       />
-      <DataFields ws={place.id} bind:gift bind:ready={giftReady} {sent} />
+      {#if givesData}<DataFields ws={place.id} bind:gift bind:ready={giftReady} {sent} />{/if}
     {:else}
       <p class="muted">{m.noRole()}</p>
     {/if}

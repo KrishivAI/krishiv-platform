@@ -18,7 +18,6 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
-  import Icon from "#lib/ui/Icon.svelte";
   import ListRow from "#lib/ui/ListRow.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
   import { type Budget, budgetsQuery, budgetStatusQuery, percentOf, standing } from "#lib/usage/budget-queries.ts";
@@ -174,24 +173,21 @@
     {:else if status.isLoadingError}
       <ErrorState error={status.error} title={m.unread()} onRetry={() => status.refetch()} />
     {/if}
-    {#if warning}
-      <div class="k-callout k-callout--warn warning">
-        <Icon name="warn" />
-        <div>
-          <p><b>{warning.title}</b></p>
-          {#each warning.lines as line (line)}<p>{line}</p>{/each}
-        </div>
-      </div>
-    {/if}
-
     <ul class="k-list k-list--facts facts" aria-label={b.name}>
+      {#if warning}<ListRow
+          icon="warn"
+          tone="warn"
+          name={warning.title}
+          line={warning.lines.join(" ") || undefined}
+        />{/if}
       <ListRow
         icon="pause"
         name={m.whenUsed()}
         line={b.on_exceeded === "cancel_queries" ? m.whenStops() : m.whenKeeps()}
       />
       <ListRow icon="bell" name={m.alertsRow()} line={alertsLine} />
-      {#if s && how !== "incomplete"}
+      <!-- An amount that is already passed says nothing about the end of the month. -->
+      {#if s && how !== "incomplete" && (s.forecast == null || s.forecast >= (s.spent ?? 0))}
         <ListRow
           icon="hist"
           name={m.byEnd()}
@@ -237,7 +233,6 @@
 {/if}
 
 <style>
-  .warning,
   .facts {
     margin-top: var(--space-4);
   }

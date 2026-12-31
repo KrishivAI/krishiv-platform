@@ -104,6 +104,15 @@ export const WORKSPACES = {
   ],
 };
 
+/** Every workspace of the organization, the one Asha is only a member of too. */
+export const ALL_WORKSPACES: Overrides = {
+  "GET /api/v1/org/workspaces": {
+    json: {
+      items: [...WORKSPACES.items, { ...WORKSPACE, id: "ws_01jde6x3rgf8xsrbaebxn7q37b", name: "samples" }],
+    },
+  },
+};
+
 /** The settings for agents and MCP of the workspace acme. */
 export const AGENT_SETTINGS = {
   mcp_enabled: true,
@@ -1057,7 +1066,7 @@ export const BUDGETS = {
   items: [
     budget(
       "bud_etl",
-      "etl-m in money",
+      "etl-m cost",
       { kind: "compute", id: "cmp-1" },
       { scope_name: "etl-m", unit: "cost", amount: 500_000 },
     ),
@@ -1073,7 +1082,7 @@ export const BUDGETS = {
       { kind: "team", id: "team_01jde6x3rgf8xsrbaebxn7q36b" },
       { scope_name: "data-eng", amount: 2000, version: 3 },
     ),
-    budget("bud_all", "Whole workspace", { kind: "workspace" }, { amount: 12_000 }),
+    budget("bud_all", "Everything", { kind: "workspace" }, { amount: 12_000 }),
   ],
 };
 const budgetStatus = (budget_id: string, more: object) => ({

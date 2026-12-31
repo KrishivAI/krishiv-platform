@@ -21,12 +21,15 @@
 
   let {
     ws,
+    place,
     request,
     now,
     onanswer,
     onclose,
   }: {
     ws: string;
+    /** The workspace by name, where there are several. */
+    place?: string | undefined;
     request: AccessRequest;
     now: number;
     /** It was answered: what to say on the page. */
@@ -114,6 +117,11 @@
     <button type="button" class="k-btn" disabled={answer.isPending} onclick={() => send(false)}>{m.decline()}</button>
   {/snippet}
   <p class="muted">{request.message ? m.quoted({ message: request.message, when }) : m.asked({ when })}</p>
+  {#if place}
+    <Field label={m.where()}>
+      {#snippet control(at)}<input class="k-input" readonly {...at} value={place} />{/snippet}
+    </Field>
+  {/if}
   <div class="g-fields g-fields--two">
     <Field label={g.data()}>
       {#snippet control(at)}<input class="k-input" readonly {...at} value={request.name} />{/snippet}

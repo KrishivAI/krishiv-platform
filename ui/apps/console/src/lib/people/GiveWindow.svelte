@@ -37,7 +37,15 @@
   const client = useQueryClient();
   let open = $state(true);
   let picked = $state.raw<Who | undefined>(untrack(() => who));
+  let named = $state(untrack(() => who?.name ?? ""));
   let where = $state(untrack(() => places[0]?.id ?? ""));
+  /** Somebody picked from one workspace need not be in another; whose page it is, is in all of `places`. */
+  function moveTo(place: string) {
+    where = place;
+    if (picked?.id === who?.id && picked) return;
+    picked = who;
+    named = who?.name ?? "";
+  }
   let gift = $state.raw<Gift>();
   let ready = $state(false);
   let sent = $state(false);
@@ -83,6 +91,7 @@
     label={m.who()}
     placeholder={m.whoPlaceholder()}
     bind:picked
+    bind:text={named}
     error={sent && !picked ? m.pickWho() : undefined}
     {find}
     word={(p) => kindWord(p.kind)}
@@ -91,7 +100,7 @@
     <Field label={m.where()}>
       {#snippet control(at)}
         <span class="k-select-wrap">
-          <select class="k-select" {...at} bind:value={where}>
+          <select class="k-select" {...at} bind:value={() => where, moveTo}>
             {#each places as w (w.id)}<option value={w.id}>{w.name}</option>{/each}
           </select><Icon name="cd" small />
         </span>

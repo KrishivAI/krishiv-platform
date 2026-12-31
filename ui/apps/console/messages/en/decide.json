@@ -1,6 +1,7 @@
 {
   "title": "{name} asks for access",
   "quoted": "“{message}” {when}",
+  "where": "Workspace",
   "asked": "Asked {when}",
   "give": "Give access",
   "decline": "Decline",

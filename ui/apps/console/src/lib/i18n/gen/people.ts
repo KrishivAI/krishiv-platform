@@ -24,15 +24,7 @@ export const suspendTitle = (values: { name: string | number }): string => msg("
 export const suspendBody = (values: { name: string | number }): string => msg("people", "suspendBody", "{name} is signed out everywhere at once, and their tokens and agent tokens stop working. Their jobs keep running and keep their owner. You can restore them later.", values);
 export const suspended = (values: { name: string | number }): string => msg("people", "suspended", "{name} is suspended.", values);
 export const restored = (values: { name: string | number }): string => msg("people", "restored", "{name} is active again.", values);
-export const lineNoEmail = (): string => msg("people", "lineNoEmail", "no email address");
-export const lineManyEmails = (): string => msg("people", "lineManyEmails", "more than one email address");
-export const lineBadEmail = (values: { email: string | number }): string => msg("people", "lineBadEmail", "\"{email}\" is not an email address", values);
 export const linkLabel = (values: { name: string | number }): string => msg("people", "linkLabel", "Invitation link for {name}", values);
-export const joinTeam = (values: { team: string | number }): string => msg("people", "joinTeam", "team {team}", values);
-export const joinWorkspace = (values: { workspace: string | number }): string => msg("people", "joinWorkspace", "workspace {workspace}", values);
-export const joinOnlyWorkspace = (): string => msg("people", "joinOnlyWorkspace", "the workspace");
-export const joinOnlyRole = (values: { role: string | number }): string => msg("people", "joinOnlyRole", "role {role}", values);
-export const joinRole = (values: { role: string | number; workspace: string | number }): string => msg("people", "joinRole", "role {role} in {workspace}", values);
 export const kindJob = (): string => msg("people", "kindJob", "Job");
 export const kindCompute = (): string => msg("people", "kindCompute", "Compute");
 export const nameRequired = (): string => msg("people", "nameRequired", "Enter a name.");

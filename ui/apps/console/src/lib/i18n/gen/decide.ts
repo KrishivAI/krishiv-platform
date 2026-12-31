@@ -8,6 +8,7 @@ register("decide", { "en-XA": () => import("./decide.en-XA.json") });
 
 export const title = (values: { name: string | number }): string => msg("decide", "title", "{name} asks for access", values);
 export const quoted = (values: { message: string | number; when: string | number }): string => msg("decide", "quoted", "“{message}” {when}", values);
+export const where = (): string => msg("decide", "where", "Workspace");
 export const asked = (values: { when: string | number }): string => msg("decide", "asked", "Asked {when}", values);
 export const give = (): string => msg("decide", "give", "Give access");
 export const decline = (): string => msg("decide", "decline", "Decline");

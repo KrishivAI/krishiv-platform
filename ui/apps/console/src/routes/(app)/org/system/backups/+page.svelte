@@ -8,7 +8,7 @@
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { getLive } from "#lib/api/live.svelte.ts";
-  import * as m from "#lib/i18n/gen/backups.ts";
+  import * as own from "#lib/i18n/gen/backupspage.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import BackupList from "#lib/org/BackupList.svelte";
   import { backupsQuery } from "#lib/org/backups.ts";
@@ -28,23 +28,25 @@
 </script>
 
 <svelte:head>
-  <title>{m.title()} · {frame.areaOrganization()} · {frame.productName()}</title>
+  <title>{own.title()} · {frame.areaOrganization()} · {frame.productName()}</title>
 </svelte:head>
 
 {#snippet tabs()}
   {@const here = resolve("/(app)/org/system/backups")}
-  <a class="k-tab" href={here} aria-current={tab === "backups" ? "page" : undefined}>{m.title()}</a>
+  <a class="k-tab" href={here} aria-current={tab === "backups" ? "page" : undefined}>{own.title()}</a>
   <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- `here` is resolved -->
-  <a class="k-tab" href="{here}?tab=restore" aria-current={tab === "restore" ? "page" : undefined}>{m.restoreTab()}</a>
+  <a class="k-tab" href="{here}?tab=restore" aria-current={tab === "restore" ? "page" : undefined}>
+    {own.restoreTab()}
+  </a>
 {/snippet}
 
 <div class="k-page">
   <PageHead
-    title={m.title()}
-    back={{ href: resolve("/(app)/org/system"), label: m.systemHealth() }}
-    help={m.help()}
+    title={own.title()}
+    back={{ href: resolve("/(app)/org/system"), label: own.systemHealth() }}
+    help={own.help()}
     {tabs}
-    tabsLabel={m.views()}
+    tabsLabel={own.views()}
   />
   {#if list.isPending}
     <Loading lines={4} />
@@ -58,6 +60,6 @@
     <BackupSetUp />
   {:else}
     <BackupList {backups} />
-    <More {list} label={m.more()} />
+    <More {list} label={own.more()} />
   {/if}
 </div>

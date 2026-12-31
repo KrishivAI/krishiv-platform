@@ -24,7 +24,7 @@ export const deletedTeam = (): string => msg("usage", "deletedTeam", "Deleted te
 export const noneTag = (): string => msg("usage", "noneTag", "No value");
 export const rowOther = (): string => msg("usage", "rowOther", "Other values");
 export const rowOtherNote = (): string => msg("usage", "rowOtherNote", "More values than are counted by name");
-export const rowIdle = (): string => msg("usage", "rowIdle", "Free compute time");
+export const rowIdle = (): string => msg("usage", "rowIdle", "Compute time without queries");
 export const rowIdleNote = (): string => msg("usage", "rowIdleNote", "Computes ran with no query on them");
 export const rowNotAttributed = (): string => msg("usage", "rowNotAttributed", "Not attributed");
 export const rowNotAttributedNote = (): string => msg("usage", "rowNotAttributedNote", "Compute time whose queries are not known");

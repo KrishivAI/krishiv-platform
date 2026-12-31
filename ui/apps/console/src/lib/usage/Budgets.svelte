@@ -16,7 +16,7 @@
 
   /** Each row reads how its budget stands, so a long list comes in parts. */
   const PAGE = 20;
-  let { ws, cost }: { ws: string; cost: boolean } = $props();
+  let { ws }: { ws: string } = $props();
 
   const budgets = createQuery(() => budgetsQuery(ws));
   const caps = createQuery(() => capabilitiesQuery(ws));
@@ -59,7 +59,7 @@
 
 {#if making}
   <Lazy load={budgetWindow}>
-    {#snippet children(BudgetWindow)}<BudgetWindow {ws} {cost} onclose={() => (making = false)} />{/snippet}
+    {#snippet children(BudgetWindow)}<BudgetWindow {ws} onclose={() => (making = false)} />{/snippet}
   </Lazy>
 {/if}
 

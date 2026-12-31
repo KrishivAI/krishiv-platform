@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
+import { uuidOf } from "#lib/catalog/owner.ts";
 import type { AuditEntry } from "./model.ts";
 import { actionText, iconOf, lineOf, sentence } from "./sentence.ts";
 
@@ -37,11 +38,20 @@ describe("the sentence of a record", () => {
     expect(say("compute.start", { outcome: "failed" })).toBe("Asha Rao could not start a compute");
     expect(say("session.sign_in", { outcome: "denied", principal: null })).toBe("Someone could not sign in");
   });
+  it("does not call a sign-in what only started one", () => {
+    expect(say("session.sign_in")).toBe("Asha Rao signed in");
+    expect(say("session.oidc_begin", { principal: null })).toBe("Someone started to sign in with single sign-on");
+    expect(say("session.passkey_begin")).toBe("Asha Rao started to sign in with a passkey");
+    expect(say("session.device_start")).toBe("Asha Rao started to sign in on a device");
+  });
   it("names whom access, a role or a team was about, and never by an id", () => {
-    expect(say("grant.create", { object: table, details: { grantee_id: TEAM } })).toBe("Asha Rao gave data-eng access");
-    expect(say("grant.delete", { details: { grantee_id: "usr_01jde6x3rgf8xsrbaebxn7q3zz" } })).toBe(
+    expect(say("grant.create", { object: table, details: { grantee_id: uuidOf(TEAM) } })).toBe(
+      "Asha Rao gave data-eng access",
+    );
+    expect(say("grant.delete", { details: { grantee_id: "0193dc6e-8f10-7a3d-ac2d-4ebf6a7b8dff" } })).toBe(
       "Asha Rao took access from a person",
     );
+    expect(say("grant.create", { object: table, details: { grantee: TEAM } })).toBe("Asha Rao gave data-eng access");
     expect(say("team.member_add", { object: { kind: "team", name: "on-call" }, details: { principal: "usr_1" } })).toBe(
       "Asha Rao added Priya Shah to the team on-call",
     );
@@ -49,6 +59,25 @@ describe("the sentence of a record", () => {
       "Asha Rao changed the role of Priya Shah",
     );
     expect(say("audit.search", { details: { principal: "usr_1" } })).toBe("Asha Rao looked at what Priya Shah did");
+  });
+  it("says what a load did: looked at a file, made a table, or added rows to one", () => {
+    const volume = { kind: "volume", id: "vol_1" };
+    const load = (mode: string, rest: object = {}) => ({
+      object: volume,
+      details: { mode, path: "/raw/pay.csv", target: "main.hr.salaries" },
+      ...rest,
+    });
+    const preview = { object: volume, details: { mode: "preview", path: "/raw/pay.csv" } };
+    expect(say("table.load", preview)).toBe("Asha Rao looked at a file in a volume");
+    expect(say("table.load", { ...preview, outcome: "denied" })).toBe("Asha Rao was refused a volume");
+    expect(say("table.load", load("create"))).toBe("Asha Rao made the table salaries from a file");
+    expect(say("table.load", load("append"))).toBe("Asha Rao added rows from a file to the table salaries");
+    expect(line("table.load", load("append"))).toBe("In main.hr");
+    expect(say("table.load", load("append", { outcome: "denied" }))).toBe(
+      "Asha Rao was not allowed to add rows from a file to the table salaries",
+    );
+    expect(say("table.load", { object: volume })).toBe("Asha Rao loaded data from a file");
+    expect(actionText("table.load")).toBe("Load data from a file");
   });
   it("falls back to the action's own words for one it does not know", () => {
     expect(say("robot.dance_wild")).toBe("Asha Rao: robot dance wild");

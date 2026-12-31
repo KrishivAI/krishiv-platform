@@ -32,7 +32,7 @@
     refusal,
     roleWord,
   } from "#lib/people/model.ts";
-  import { adminWorkspaces } from "#lib/people/admin-workspaces.ts";
+  import { inBoth, placesOf, placesQuery } from "#lib/people/places.ts";
   import { seenText } from "#lib/people/seen.ts";
   import { PEOPLE_TEAM_EVENTS } from "#lib/people/state.ts";
   import { keys } from "#lib/query.ts";
@@ -55,13 +55,17 @@
   const me = createQuery(meQuery);
   const workspaces = createQuery(workspacesQuery);
   const teams = createQuery(() => teamsQuery());
-  // Only a workspace's own admin changes a role there: the caller's row and their teams say where that is.
+  const every = createQuery(() => placesQuery());
+  const places = $derived(every.data ?? []);
   const mine = createQuery(() => ({ ...personQuery(me.data?.id ?? ""), enabled: me.data !== undefined }));
-  const places = $derived(mine.data && teams.data ? adminWorkspaces(mine.data, teams.data) : []);
   const client = useQueryClient();
   const id = $props.id();
 
   const p = $derived(one.data);
+  // Data is given where both are: only a member finds it, and only a member can use it.
+  const givePlaces = $derived(
+    p && mine.data && teams.data ? inBoth(placesOf(p, teams.data), placesOf(mine.data, teams.data)) : [],
+  );
   const self = $derived(p !== undefined && p.id === me.data?.id);
   const missing = $derived(one.error instanceof ApiError && one.error.status === 404);
   // A minute's tick, so that "today" is "yesterday" past midnight while the page is open.
@@ -104,7 +108,7 @@
     failed = undefined;
     shown = next;
   }
-  const mayGive = $derived(!self && p !== undefined && p.state !== "deactivated" && !!workspaces.data?.items.length);
+  const mayGive = $derived(!self && p !== undefined && p.state !== "deactivated" && givePlaces.length > 0);
   /** Brings what a row at the bottom of the page did into sight: it is said at the top. */
   const seenNow = (el: HTMLElement) => el.scrollIntoView({ block: "center" });
 
@@ -406,7 +410,11 @@
         {#if self}
           <ListRow icon="key" name={t.ownSignIn()} href={resolve("/(app)/me")} line={t.ownSignInLine()} />
         {:else}
-          {#if p.state === "pending"}
+          {#if p.state === "deactivated"}
+            <!-- Nobody suspended is signed in, or signs in: only the way back is of use. -->
+            {#snippet restore()}{@render does(m.restore(), () => act.mutate({ person: p, to: "restore" }))}{/snippet}
+            <ListRow icon="x" tone="warn" name={t.suspended()} line={t.suspendedLine({ name: p.name })} end={restore} />
+          {:else if p.state === "pending"}
             {#snippet newLink()}{@render does(t.newLink(), () => act.mutate({ person: p, to: "resend" }))}{/snippet}
             <ListRow icon="key" name={t.invitation()} line={t.invitationLine({ name: p.name })} end={newLink} />
           {:else}
@@ -417,10 +425,7 @@
             <ListRow icon="key" name={t.both()} line={t.bothLine()} end={both} />
             <ListRow icon="key" name={t.second()} line={t.secondLine()} end={second} />
           {/if}
-          {#if p.state === "deactivated"}
-            {#snippet restore()}{@render does(m.restore(), () => act.mutate({ person: p, to: "restore" }))}{/snippet}
-            <ListRow icon="x" tone="warn" name={t.suspended()} line={t.suspendedLine({ name: p.name })} end={restore} />
-          {:else}
+          {#if p.state !== "deactivated"}
             {#snippet suspend()}{@render does(m.suspend(), () => ask("suspend"))}{/snippet}
             <ListRow icon="x" name={m.suspend()} line={t.suspendLine()} end={suspend} />
           {/if}
@@ -464,7 +469,7 @@
         {#snippet children(GiveWindow)}
           <GiveWindow
             who={{ id: p.id, name: p.name, kind: "person" }}
-            places={workspaces.data?.items ?? []}
+            places={givePlaces}
             ongiven={(name, data) => (done = t.given({ name, data }))}
             onclose={() => (shown = undefined)}
           />

@@ -24,8 +24,8 @@ export const outside = (): string => msg("accountways", "outside", "GitHub, GitL
 export const notConnected = (): string => msg("accountways", "notConnected", "Not connected");
 export const connect = (): string => msg("accountways", "connect", "Connect");
 export const connectAnother = (): string => msg("accountways", "connectAnother", "Connect another");
-export const setUp = (): string => msg("accountways", "setUp", "Set up");
-export const setUpNamed = (values: { name: string | number }): string => msg("accountways", "setUpNamed", "Set up {name}", values);
+export const setUp = (): string => msg("accountways", "setUp", "Show the lines");
+export const setUpNamed = (values: { name: string | number }): string => msg("accountways", "setUpNamed", "Show the lines for {name}", values);
 export const removeTokenTitle = (values: { name: string | number }): string => msg("accountways", "removeTokenTitle", "Remove the token {name}?", values);
 export const removeTokenBody = (): string => msg("accountways", "removeTokenBody", "The program that uses it cannot sign in with it any more. You cannot undo this.");
 export const removeTokenFailed = (): string => msg("accountways", "removeTokenFailed", "The token was not removed");

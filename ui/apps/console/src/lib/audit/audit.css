@@ -144,10 +144,24 @@
   gap: var(--space-2);
   margin-bottom: var(--space-4);
 }
-@media (pointer: coarse), (max-width: 767px) {
-  .au-find {
-    flex: 1 1 100%;
+/* One line for the search and its time, and one for the dates. */
+@media (max-width: 767px) {
+  .au-bar,
+  .au-dates {
+    flex-wrap: nowrap;
+    gap: var(--space-2);
   }
+  .au-find,
+  .au-dates label {
+    flex: 1;
+    min-width: 0;
+  }
+  .au-dates .k-input {
+    width: 100%;
+    min-width: 0;
+  }
+}
+@media (pointer: coarse), (max-width: 767px) {
   .au-option,
   .au-chips .k-chip {
     min-height: var(--ctl-h-touch);

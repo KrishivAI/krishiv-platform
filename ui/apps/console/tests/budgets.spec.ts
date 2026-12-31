@@ -32,6 +32,7 @@ const STOPPING: Overrides = {
     json: {
       ...BUDGET_STATUS[3],
       spent: 12_400,
+      forecast: 13_300,
       stopping_since: "2026-11-26T15:30:00Z",
       cancelled: 14,
       failed: 1,
@@ -182,7 +183,7 @@ test("a use that cannot be read says so and can be read again", async ({ page })
 
 test("a month that has used less than 1 core hour does not say 0 in the list", async ({ page }) => {
   await open(page, { [`GET ${ALL}/status`]: { json: { ...BUDGET_STATUS[3], spent: 0 } } });
-  const all = page.getByRole("list", { name: "Budgets" }).getByRole("listitem").filter({ hasText: "Whole workspace" });
+  const all = page.getByRole("list", { name: "Budgets" }).getByRole("listitem").filter({ hasText: "Everything" });
   await expect(all).toContainText("Less than 1 core hour used");
 });
 
@@ -205,7 +206,7 @@ test("an alert of last month says its month", async ({ page }) => {
 
 test("a budget that stops queries says since when, how many, and what it cannot stop", async ({ page }) => {
   await openOne(page, "bud_all", STOPPING);
-  const box = page.locator(".warning");
+  const box = page.getByRole("main").getByRole("listitem").filter({ hasText: "This budget is used up" });
   await expect(box).toContainText("This budget is used up");
   await expect(box).toContainText(/since November 26 at 03:30\sPM UTC/);
   await expect(box).toContainText("14 queries stopped");
@@ -218,10 +219,10 @@ test("a budget that stops queries says since when, how many, and what it cannot 
 
 test("stopping queries is asked for, with a warning when the budget is used up already", async ({ page }) => {
   const stubs = await openOne(page, "bud_all", {
-    [`GET ${ALL}/status`]: { json: { ...BUDGET_STATUS[3], spent: 12_400 } },
+    [`GET ${ALL}/status`]: { json: { ...BUDGET_STATUS[3], spent: 12_400, forecast: 13_300 } },
   });
   await page.getByRole("button", { name: "Change", exact: true }).click();
-  const form = page.getByRole("dialog", { name: "Change Whole workspace" });
+  const form = page.getByRole("dialog", { name: "Change Everything" });
   await expect(form.getByRole("radio", { name: "Queries keep running" })).toBeChecked();
   const warned = form.getByText("This budget is used up already");
   await expect(warned).toHaveCount(0);

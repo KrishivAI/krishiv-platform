@@ -16,12 +16,12 @@
   import * as m from "#lib/i18n/gen/teams.ts";
   import * as w from "#lib/i18n/gen/teampage.ts";
   import * as tabs from "#lib/i18n/gen/peopletabs.ts";
-  import { adminWorkspaces } from "#lib/people/admin-workspaces.ts";
+  import { inBoth, placesOf, placesQuery } from "#lib/people/places.ts";
   import { seenText } from "#lib/people/seen.ts";
   import SeenLine from "#lib/people/SeenLine.svelte";
   import { PEOPLE_TEAM_EVENTS, peopleQuery, personQuery, roleWord } from "#lib/people/state.ts";
   import { keys } from "#lib/query.ts";
-  import { meQuery, workspacesQuery } from "#lib/session.ts";
+  import { meQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
@@ -58,12 +58,15 @@
   const personById = $derived(new Map((people.data ?? []).map((p) => [p.id, p])));
   const candidates = $derived(addable(people.data ?? [], members.data ?? []));
 
-  // Only a workspace's own admin changes a role there: the caller's row and their teams say where that is.
+  const every = createQuery(() => placesQuery());
+  const places = $derived(every.data ?? []);
   const me = createQuery(meQuery);
   const mine = createQuery(() => ({ ...personQuery(me.data?.id ?? ""), enabled: me.data !== undefined }));
   const teams = createQuery(() => teamsQuery());
-  const workspaces = createQuery(workspacesQuery);
-  const places = $derived(mine.data && teams.data ? adminWorkspaces(mine.data, teams.data) : []);
+  // Data is given where the team and the caller both are: only a member finds it, and only a member can use it.
+  const givePlaces = $derived(
+    t && mine.data && teams.data ? inBoth(t.workspaces, placesOf(mine.data, teams.data)) : [],
+  );
   // A minute's tick, so that "today" is "yesterday" past midnight while the page is open.
   let now = $state(Date.now());
   $effect(() => {
@@ -350,7 +353,7 @@
               close();
               run();
             }}
-            {#if workspaces.data?.items.length}
+            {#if givePlaces.length > 0}
               <button type="button" role="menuitem" onclick={item(() => show({ is: "give" }))}>{w.giveAccess()}</button>
             {/if}
             <button type="button" role="menuitem" onclick={item(openRename)}>{m.rename()}</button>
@@ -491,7 +494,7 @@
         {#snippet children(GiveWindow)}
           <GiveWindow
             who={{ id: t.id, name: t.name, kind: "team" }}
-            places={workspaces.data?.items ?? []}
+            places={givePlaces}
             ongiven={(name, data) => (done = w.given({ name, data }))}
             onclose={() => (shown = undefined)}
           />

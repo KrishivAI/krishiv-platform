@@ -27,13 +27,15 @@ const send = (page: Page) => page.getByRole("dialog").getByRole("button", { name
 const more = (page: Page) => page.getByText("More choices", { exact: true }).click();
 const box = (page: Page, name: string | RegExp) => page.getByRole("textbox", { name });
 
-test("each connection says when it ends and when it was used; Set up says what it accepts", async ({ page }) => {
+test("each connection says when it ends and when it was used; Show the lines says what it accepts", async ({
+  page,
+}) => {
   await open(page);
   await expect(rows(page).filter({ hasText: NAME })).toContainText("Works until");
   const pasted = rows(page).filter({ hasText: "with pasted keys" });
   await expect(pasted).toContainText("Works until you remove it");
   await expect(pasted).toContainText("never used");
-  await page.getByRole("button", { name: `Set up ${NAME}` }).click();
+  await page.getByRole("button", { name: `Show the lines for ${NAME}` }).click();
   await expect(page.getByRole("list", { name: "What it accepts" })).toContainText("ref = refs/heads/main");
 });
 
@@ -151,7 +153,7 @@ test("a suspended service account gets no new way in", async ({ page }) => {
 test("the page, the form and the setup pass the accessibility rules", async ({ page }) => {
   await open(page);
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
-  await page.getByRole("button", { name: `Set up ${NAME}` }).click();
+  await page.getByRole("button", { name: `Show the lines for ${NAME}` }).click();
   await expect(box(page, "Audience")).toBeVisible();
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   await page.getByRole("button", { name: "Done" }).click();

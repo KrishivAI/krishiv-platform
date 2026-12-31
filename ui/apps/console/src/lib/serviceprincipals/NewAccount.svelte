@@ -13,12 +13,11 @@
   import * as ag from "#lib/i18n/gen/agents.ts";
   import * as m from "#lib/i18n/gen/serviceaccounts.ts";
   import { join } from "#lib/people/join.ts";
-  import { adminWorkspaces } from "#lib/people/admin-workspaces.ts";
-  import { personQuery } from "#lib/people/state.ts";
+  import { type Place, placesQuery } from "#lib/people/places.ts";
   import { keys } from "#lib/query.ts";
   import { meQuery } from "#lib/session.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
-  import { teamsQuery } from "#lib/teams/query.ts";
+  import Loading from "#lib/states/Loading.svelte";
   import { defaultLifetime, newTokenBody } from "#lib/tokens/model.ts";
   import { type CreatedToken, serviceTokens } from "#lib/tokens/sources.ts";
   import Field from "#lib/ui/Field.svelte";
@@ -36,10 +35,9 @@
 
   const client = useQueryClient();
   const me = createQuery(meQuery);
-  const mine = createQuery(() => ({ ...personQuery(me.data?.id ?? ""), enabled: me.data !== undefined }));
-  const teams = createQuery(() => teamsQuery());
-  // The workspaces where the viewer may set a role. Without one, somebody else gives the account its role.
-  const places = $derived(mine.data && teams.data ? adminWorkspaces(mine.data, teams.data) : []);
+  // Until these are read nothing is made: an account made without a place would silently have no role.
+  const every = createQuery(() => placesQuery());
+  const places = $derived(every.data ?? []);
 
   let open = $state(true);
   let name = $state("");
@@ -60,7 +58,18 @@
   let left = false;
   onDestroy(() => (left = true));
 
-  async function makeAccount(): Promise<Account> {
+  /** What was chosen when Create was pressed: the fields can change while it is made. */
+  type Chosen = {
+    name: string;
+    use: Use;
+    place: Place | undefined;
+    role: Role;
+    owner: string;
+    purpose: string;
+    software: string;
+  };
+
+  async function makeAccount({ name, use, owner, purpose, software }: Chosen): Promise<Account> {
     if (use !== "agent") return body(await api.POST("/api/v1/org/service-principals", { body: { name: name.trim() } }));
     const by = ownerOf(owner);
     if (!by) throw new Error(ag.ownerRequired());
@@ -76,7 +85,7 @@
     );
   }
 
-  async function giveRole(account: Account, ws: string) {
+  async function giveRole(account: Account, ws: string, { use, role }: Chosen) {
     if (use === "agent") {
       body(await api.POST("/api/v1/w/{ws}/agents", { params: { path: { ws } }, body: { agent: account.id } }));
       return;
@@ -92,10 +101,11 @@
 
   const create = createMutation(() => ({
     ...SECRET,
-    mutationFn: async () => {
-      const account = made ?? (await makeAccount());
+    mutationFn: async (chosen: Chosen) => {
+      const { use, place, role } = chosen;
+      const account = made ?? (await makeAccount(chosen));
       made = { id: account.id, name: account.name };
-      if (place && !placed) await giveRole(made, place.id);
+      if (place && !placed) await giveRole(made, place.id, chosen);
       placed = true;
       if (use !== "program") return { account: made };
       const days = defaultLifetime(me.data?.max_token_lifetime_days ?? 365);
@@ -103,14 +113,14 @@
       const token = await serviceTokens(made.id).create(newTokenBody(made.name, scope, "", days, Date.now()));
       return { account: made, token };
     },
-    onSuccess: (answer: { account: Account; token?: CreatedToken }) => {
+    onSuccess: (answer: { account: Account; token?: CreatedToken }, { use }: Chosen) => {
       // The token's secret goes to the window that shows it and stays nowhere else.
       create.reset();
       if (left) return;
       open = false;
       onmade(answer.account, use, answer.token);
     },
-    onSettled: () =>
+    onSettled: (_data, _error, { place }) =>
       Promise.all([
         client.invalidateQueries({ queryKey: keys.servicePrincipalAll() }),
         client.invalidateQueries({ queryKey: keys.agentAll() }),
@@ -128,6 +138,7 @@
   });
 
   function submit() {
+    if (!every.data) return;
     if (!made) {
       const agent = use === "agent";
       wrong = {
@@ -138,7 +149,7 @@
       };
       if (Object.values(wrong).some(Boolean)) return;
     }
-    create.mutate();
+    create.mutate({ name, use, place, role, owner, purpose, software });
   }
 </script>
 
@@ -147,7 +158,7 @@
   look="window"
   title={m.newLong()}
   action={made ? m.goOn() : m.create()}
-  busy={create.isPending}
+  busy={create.isPending || !every.data}
   locked={create.isPending}
   onsubmit={submit}
   onclose={() => {
@@ -175,7 +186,11 @@
       <TextField bind:value={software} label={ag.softwareLabel()} help={ag.softwareHelp()} error={wrong.software} />
     {/if}
   {/if}
-  {#if place && !placed}
+  {#if every.isLoadingError}
+    <ErrorState read error={every.error} onRetry={() => every.refetch()} />
+  {:else if !every.data}
+    <Loading lines={3} />
+  {:else if place && !placed}
     {#if places.length > 1}
       <Field label={m.where()}>
         {#snippet control(at)}

@@ -27,6 +27,7 @@
     TOKEN_MINUTES,
   } from "#lib/trustrules/model.ts";
   import { providerName } from "#lib/trustrules/rules.ts";
+  import Command from "#lib/ui/Command.svelte";
   import Icon from "#lib/ui/Icon.svelte";
 
   let { onsubmit }: { onsubmit: (rule: NewTrustRule) => void } = $props();
@@ -83,7 +84,7 @@
   };
 </script>
 
-{#snippet field(name: Field, label: string, help: string, long = false)}
+{#snippet field(name: Field, label: string, help: string, { long = false, command = "", copy = "" } = {})}
   {@const problem = problems[name]}
   {@const described = [problem && `${id}-${name}-e`, help && `${id}-${name}-h`].filter(Boolean).join(" ") || undefined}
   <div class="k-field" class:k-field--error={problem}>
@@ -110,6 +111,7 @@
       />
     {/if}
     {#if help}<p class="help" id="{id}-{name}-h">{help}</p>{/if}
+    {#if command}<Command {command} label={copy} />{/if}
     {#if problem}<p class="k-field-msg" id="{id}-{name}-e">{problem}</p>{/if}
   </div>
 {/snippet}
@@ -143,8 +145,14 @@
   </div>
 
   {#if draft.provider === "github"}
-    {@render field("repositoryId", m.repositoryId(), m.repositoryIdHelp())}
-    {@render field("ownerId", m.ownerId(), m.ownerIdHelp())}
+    {@render field("repositoryId", m.repositoryId(), m.repositoryIdHelp(), {
+      command: "gh api repos/OWNER/REPO --jq .id",
+      copy: m.copyRepositoryId(),
+    })}
+    {@render field("ownerId", m.ownerId(), m.ownerIdHelp(), {
+      command: "gh api repos/OWNER/REPO --jq .owner.id",
+      copy: m.copyOwnerId(),
+    })}
     {@render field("ref", m.ref(), m.refHelpGithub())}
   {:else if draft.provider === "gitlab"}
     {@render field("issuer", m.issuer(), m.issuerHelpGitlab())}
@@ -209,7 +217,7 @@
         {@render startedBy(m.event(), "source", m.eventUsualGitlab(), GITLAB_SOURCES)}
       {:else}
         {@render field("uid", m.uid(), m.uidHelp())}
-        {@render field("keys", m.keys(), m.keysHelp(), true)}
+        {@render field("keys", m.keys(), m.keysHelp(), { long: true })}
       {/if}
       {#if severalWorkspaces()}
         <div class="k-field">

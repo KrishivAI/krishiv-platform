@@ -6,15 +6,12 @@
   import { api, body } from "#lib/api/client.ts";
   import { severalWorkspaces } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/accountpage.ts";
-  import { adminWorkspaces } from "#lib/people/admin-workspaces.ts";
-  import { personQuery } from "#lib/people/state.ts";
+  import { placesQuery } from "#lib/people/places.ts";
   import { keys } from "#lib/query.ts";
-  import { meQuery } from "#lib/session.ts";
   import { servicePrincipalRolesQuery } from "#lib/serviceprincipals/roles.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
-  import { teamsQuery } from "#lib/teams/query.ts";
   import ListRow from "#lib/ui/ListRow.svelte";
 
   let { who, onsaved }: { who: { id: string; name: string }; onsaved: (text: string) => void } = $props();
@@ -23,10 +20,8 @@
   const client = useQueryClient();
   const several = $derived(severalWorkspaces() === true);
   const roles = createQuery(() => servicePrincipalRolesQuery(who.id));
-  const me = createQuery(meQuery);
-  const mine = createQuery(() => ({ ...personQuery(me.data?.id ?? ""), enabled: me.data !== undefined }));
-  const teams = createQuery(() => teamsQuery());
-  const places = $derived(mine.data && teams.data ? adminWorkspaces(mine.data, teams.data) : []);
+  const every = createQuery(() => placesQuery());
+  const places = $derived(every.data ?? []);
   const rows = $derived.by(() => {
     if (!roles.data) return [];
     const held = roles.data.map((r) => ({ id: r.workspace.id, name: r.workspace.name, has: true }));

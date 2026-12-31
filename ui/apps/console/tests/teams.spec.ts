@@ -7,7 +7,7 @@
 // member who is not an admin.
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
-import { nextPoll, NOW, PEOPLE, runningClock, stubApi, TEAMS, type Overrides } from "./stubs";
+import { ALL_WORKSPACES, nextPoll, NOW, PEOPLE, runningClock, stubApi, TEAMS, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 const DATA_ENG = TEAMS.items[1];
@@ -119,12 +119,14 @@ test("a member who is not an admin is told who manages teams, with no New team",
 const memberRows = (page: Page) => page.getByRole("list", { name: "Members of data-eng" }).getByRole("listitem");
 
 test("the team page shows its role in each workspace, its members and what it can use", async ({ page }) => {
-  await open(page, `/org/teams/${DATA_ENG?.id}`);
+  await open(page, `/org/teams/${DATA_ENG?.id}`, ALL_WORKSPACES);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("data-eng");
   const roles = page.getByRole("list", { name: "Role of the team" }).getByRole("listitem");
-  await expect(roles).toHaveText([/Role in acme\s*Operator: .*Change/s, /Role in samples\s*Admin: /]);
-  // Asha is admin of acme only.
-  await expect(roles.nth(1).getByRole("button")).toHaveCount(0);
+  await expect(roles).toHaveText([
+    /Role in acme\s*Operator: .*Change/s,
+    /Role in beta\s*No role yet\s*Change/s,
+    /Role in samples\s*Admin: .*Change/s,
+  ]);
   await expect(memberRows(page)).toHaveText([/ci-deploy\s*Service account/, /Lena Fischer.*uspended/s, /Priya Shah/]);
   await expect(memberRows(page).nth(2).getByRole("link")).toHaveAttribute("href", `/org/people/${PRIYA?.id}`);
   await expect(page.getByRole("link", { name: "In acme" })).toHaveAttribute("href", `/w/acme/access/${DATA_ENG?.id}`);
@@ -265,7 +267,8 @@ test("a delete made stale says so and stays on the team", async ({ page }) => {
 test("an empty team says so, and its delete says nobody is in it", async ({ page }) => {
   await open(page, `/org/teams/${ON_CALL?.id}`);
   await expect(page.getByText("Nobody is in this team yet.")).toBeVisible();
-  await expect(page.getByText("No role yet")).toBeVisible();
+  // In neither workspace.
+  await expect(page.getByText("No role yet")).toHaveCount(2);
   await choose(page, "on-call", "Delete");
   await expect(page.getByRole("dialog")).toContainText("Nobody is in it;");
 });

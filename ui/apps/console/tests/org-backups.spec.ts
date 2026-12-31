@@ -51,7 +51,7 @@ const row = (page: Page, text: string | RegExp) =>
 test("System says how the last backups went and leads to them, and they lead back", async ({ page }) => {
   await open(page, {}, "/org/system");
   const last = row(page, "Last backup");
-  await expect(last).toContainText("Yesterday at 2:00\u202fAM, 46 MiB");
+  await expect(last).toContainText("Yesterday at 2:00\u202fAM, 48.2 MB");
   await expect(last).toContainText("1 failed since");
   await expect(row(page, "Last test restore")).toContainText("November 26");
   await expect(row(page, "Last test restore")).toContainText("Passed");
@@ -206,7 +206,7 @@ test("each backup has why it failed, or its size, how long it took and when a re
   await expect(rows).toHaveCount(3);
   await expect(rows.nth(0)).toContainText("Failed");
   await expect(rows.nth(0)).toContainText("could not be reached");
-  await expect(rows.nth(1)).toContainText("46 MiB");
+  await expect(rows.nth(1)).toContainText("48.2 MB");
   await expect(rows.nth(1)).toContainText("took");
   await expect(rows.nth(1)).not.toContainText("test restore");
   await expect(rows.nth(2)).toContainText("Before an upgrade, offsite");
@@ -245,7 +245,7 @@ test("Back up now asks once, and the page follows the backup until it ends", asy
   await page.clock.fastForward(5_100);
   await expect(mine).toContainText("Running");
   await page.clock.fastForward(5_100);
-  await expect(mine).toContainText("1 KiB");
+  await expect(mine).toContainText("1 kB");
   await expect(mine).not.toContainText("failed");
   await mine.getByRole("link").click();
   await openRestore(page);

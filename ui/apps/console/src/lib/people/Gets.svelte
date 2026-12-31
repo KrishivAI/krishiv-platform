@@ -14,17 +14,20 @@
     target,
     level,
     grantee,
+    days = 0,
   }: {
     ws: string;
     target: Target;
     level: Level;
     /** Who gets it; without one, somebody new. */
     grantee?: string | undefined;
+    /** For how long it is given; 0 is without an end. */
+    days?: number;
   } = $props();
 
   const id = $props.id();
   const client = useQueryClient();
-  const reach = createQuery(() => reachQuery(client, ws, target, grantee));
+  const reach = createQuery(() => reachQuery(client, ws, target, grantee, days));
   const gets = $derived(getsText(target, level));
   const names = (parents: readonly { name: string }[]) =>
     new Intl.ListFormat(locale()).format(parents.map((p) => p.name));

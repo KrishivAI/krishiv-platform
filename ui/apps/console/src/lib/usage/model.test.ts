@@ -144,7 +144,7 @@ describe("the rows", () => {
     expect(rows.map((r) => [r.name, r.known])).toEqual([
       ["data-eng", true],
       ["analytics", true],
-      ["Free compute time", false],
+      ["Compute time without queries", false],
       ["No team", false],
       ["Not attributed", false],
     ]);

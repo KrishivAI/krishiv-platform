@@ -12,45 +12,50 @@ interface TokenEnds {
 export interface Ways {
   text: string;
   icon: IconName;
-  /** Its only tokens have ended: it cannot sign in. */
+  /** Its tokens and connections have all ended: it cannot sign in. */
   tone?: "warn";
 }
 
-const works = (t: TokenEnds, now: number) => !t.expires_at || Date.parse(t.expires_at) > now;
+const works = (t: { expires_at?: string | null }, now: number) => !t.expires_at || Date.parse(t.expires_at) > now;
+
+interface Rule {
+  name: string;
+  /** The outside system alone, where the line has other things to say too. */
+  system: string;
+  expires_at?: string | null;
+}
 
 /**
- * The line of one account. `rules` are the names of its trust rules, `day` writes a date.
+ * The line of one account. `rules` are its trust rules, `day` writes a date. With tokens and rules both, it is short:
+ * the account's page has the dates and the branches.
  */
 export function waysLine(
   tokens: readonly TokenEnds[],
-  rules: readonly string[],
+  rules: readonly Rule[],
   now: number,
   day: (iso: string) => string,
 ): Ways {
   const live = tokens.filter((t) => works(t, now));
   const ends = live.flatMap((t) => t.expires_at ?? []).sort((a, b) => Date.parse(a) - Date.parse(b));
   const [next] = ends;
-  const token =
-    live.length === 0
-      ? undefined
-      : live.length === 1
-        ? next
-          ? m.tokenUntil({ date: day(next) })
-          : m.token()
-        : next
-          ? m.tokensUntil({ count: live.length, date: day(next) })
-          : m.tokens({ count: live.length });
-  const [first] = rules;
-  const rule =
-    first === undefined ? undefined : rules.length === 1 ? first : m.rules({ name: first, count: rules.length - 1 });
-  if (token && rule) return { text: m.both({ token, rule }), icon: "key" };
-  if (token) return { text: token, icon: "key" };
-  if (rule) return { text: rule, icon: "code" };
-  const ended = tokens
-    .flatMap((t) => t.expires_at ?? [])
-    .sort((a, b) => Date.parse(a) - Date.parse(b))
-    .at(-1);
-  return ended
-    ? { text: m.tokenEnded({ date: day(ended) }), icon: "key", tone: "warn" }
+  const open = rules.filter((r) => works(r, now));
+  const [first] = open;
+  const count = live.length;
+  const rule = (name: string) => (open.length === 1 ? name : m.rules({ name, count: open.length - 1 }));
+  if (count > 0 && first)
+    return {
+      text: m.both({ token: count === 1 ? m.token() : m.tokens({ count }), rule: rule(first.system) }),
+      icon: "key",
+    };
+  if (count === 1) return { text: next ? m.tokenUntil({ date: day(next) }) : m.token(), icon: "key" };
+  if (count > 1) return { text: next ? m.tokensUntil({ count, date: day(next) }) : m.tokens({ count }), icon: "key" };
+  if (first) return { text: rule(first.name), icon: "code" };
+  // Nothing works any more: what ended last.
+  const [last] = [
+    ...tokens.map((t) => ({ at: t.expires_at, text: m.tokenEnded, icon: "key" as const })),
+    ...rules.map((r) => ({ at: r.expires_at, text: m.connectionEnded, icon: "code" as const })),
+  ].sort((a, b) => Date.parse(b.at ?? "") - Date.parse(a.at ?? ""));
+  return last?.at
+    ? { text: last.text({ date: day(last.at) }), icon: last.icon, tone: "warn" }
     : { text: m.noWay(), icon: "key" };
 }

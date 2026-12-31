@@ -45,7 +45,7 @@ test("this month by person, against the budget of everything", async ({ page }) 
   await expect(rows.nth(0)).toContainText("Service account");
   await expect(rows.nth(0)).toContainText("3,428.0 h");
   await expect(rows.nth(1)).toContainText("Asha Rao");
-  await expect(rows.nth(3), "free time comes last").toContainText("Free compute time");
+  await expect(rows.nth(3), "free time comes last").toContainText("Compute time without queries");
   await expect(page.getByText("Only your own use")).toHaveCount(0);
 });
 
@@ -70,7 +70,9 @@ test("a month whose budget cannot be worked out is its own sum", async ({ page }
 });
 
 test("a used-up budget fills the bar and says how much", async ({ page }) => {
-  await open(page, { [`GET ${API}/budgets/bud_all/status`]: { json: { ...BUDGET_STATUS[3], spent: 12_400 } } });
+  await open(page, {
+    [`GET ${API}/budgets/bud_all/status`]: { json: { ...BUDGET_STATUS[3], spent: 12_400, forecast: 13_300 } },
+  });
   await expect(page.getByText("12,400 of 12,000 core hours in November")).toBeVisible();
   await expect(page.getByRole("progressbar", { name: "103 percent used" })).toBeVisible();
 });
@@ -223,10 +225,10 @@ test("the budgets stand under the use, those that need a look in their own words
   await open(page);
   const rows = page.getByRole("list", { name: "Budgets" }).getByRole("listitem");
   await expect(rows).toHaveCount(BUDGETS.items.length);
-  await expect(rows.filter({ hasText: "etl-m in money" })).toContainText("no rate for the sizes M");
+  await expect(rows.filter({ hasText: "etl-m cost" })).toContainText("no rate for the sizes M");
   await expect(rows.filter({ hasText: "Nightly project" })).toContainText("Its tag is no longer in use");
   await expect(rows.filter({ hasText: "Team data-eng" })).toContainText("Used up: 2,140 of 2,000 core hours");
-  const all = rows.filter({ hasText: "Whole workspace" });
+  const all = rows.filter({ hasText: "Everything" });
   await expect(all).toContainText("12,000 core hours a month");
   await expect(all).toContainText("5,880 core hours used");
   await all.getByRole("link").press("Enter");

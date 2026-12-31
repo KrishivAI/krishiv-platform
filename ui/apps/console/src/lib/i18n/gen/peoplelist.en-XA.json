@@ -4,6 +4,7 @@
   "asksRun": "[Åškš tö rüñ {name} ······]",
   "asksChange": "[Åškš tö çháñgé {name} ·······]",
   "asksOther": "[Åškš för áççéšš tö {name} ········]",
+  "asksIn": "[{text}, îñ {workspace} ·······]",
   "decide": "[Déçîdé ·]",
   "decideFor": "[Déçîdé áböüt thé réqüéšt öf {name} ············]",
   "andMore": "[{first}, +{count} ·····]",
