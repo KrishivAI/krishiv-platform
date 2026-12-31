@@ -1936,3 +1936,14 @@ test("when a run ends, its attempts are read once more, every page of them", asy
   );
   await expect(page.getByRole("region", { name: "Step extract", exact: true }).getByRole("listitem")).toHaveCount(2);
 });
+
+test("a browser that does not allow copying: the definition's button says so", async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", { value: undefined }));
+  const errors: Error[] = [];
+  page.on("pageerror", (e) => errors.push(e));
+  await open(page, "/w/acme/jobs/job_daily_device_stats?tab=settings");
+  await page.locator(".jb-definition > summary").click();
+  await page.getByRole("button", { name: "Copy", exact: true }).click();
+  await expect(page.getByText("Could not copy. Select the text and copy it.")).toBeVisible();
+  expect(errors).toEqual([]);
+});

@@ -17,7 +17,7 @@
   "rebuild": "[Büîld {name} ágáîñ ······]",
   "files": "[Whát çháñgéd ···]",
   "filesSame": "[Thé fîléš áré thé šámé áš îñ thé lîvé véršîöñ. ·················]",
-  "filesUnknown": "[Thé lîvé véršîöñ wáš ñöt püt lîvé héré, šö îtš fîléš çáññöt bé çömpáréd. ···························]",
+  "filesUnknown": "[Thé éñgîñé háš á véršîöñ thát wáš ñöt déplöýéd fröm héré, šö îtš fîléš çáññöt bé çömpáréd. ··································]",
   "readers": "[Whö réádš thîš táblé ······]",
   "readersOf": "[Whö réádš {name} ·····]",
   "readersNone": "[Ñö öthér táblé öf thîš pîpélîñé réádš ît. ···············]",

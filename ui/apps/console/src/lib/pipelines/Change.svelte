@@ -30,8 +30,8 @@
   import type { Decision, Pipeline, PipelinePlan, PlannedDataset } from "./model.ts";
   import {
     deployPipeline,
+    deployedAsQuery,
     deployStateQuery,
-    liveBeforeQuery,
     pipelinesKey,
     resumeDeploy,
     versionQuery,
@@ -181,7 +181,7 @@
 
   const after = createQuery(() => versionQuery(ws, pipeline.id, plan.version));
   const was = createQuery(() => ({
-    ...liveBeforeQuery(ws, pipeline.id, plan.compared_with ?? 0),
+    ...deployedAsQuery(ws, pipeline.id, plan.compared_with ?? 0),
     enabled: plan.compared_with != null,
   }));
   const before = createQuery(() => ({

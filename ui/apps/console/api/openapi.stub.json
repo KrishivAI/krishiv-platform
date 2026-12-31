@@ -41264,6 +41264,12 @@
             "$ref": "#/components/schemas/PipelinePrincipal",
             "description": "Who saved it."
           },
+          "engine_version": {
+            "description": "The engine's version that this one was deployed as, also while its deploy is not finished; absent when the engine is\nnot known to have it. The `compared_with` of a plan names the same.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "files": {
             "description": "Its files, ordered by path: only when one version is read, and only for a caller who may change the pipeline.",
             "items": {

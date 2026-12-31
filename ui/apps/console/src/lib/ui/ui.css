@@ -1458,7 +1458,8 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   position: absolute;
   left: 0;
   right: 0;
-  bottom: -1px;
+  /* Inside the row: it scrolls sideways, so it cuts off what stands below it. */
+  bottom: 0;
   height: 2px;
   background: var(--accent);
   border-radius: 2px;

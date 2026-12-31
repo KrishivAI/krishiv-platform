@@ -631,10 +631,17 @@ test.describe("your change", () => {
     const live = { ...version(3, "live"), files: FILES };
     let deployed = false;
     const { stubs, change, go } = await start(page, {
-      [`POST ${ONE}:validate`]: { json: { ...PLAN, version: 5, compared_with: 4 } },
+      [`POST ${ONE}:validate`]: { json: { ...PLAN, version: 5 } },
       [`GET ${ONE}/versions`]: {
         json: (q: URLSearchParams) => {
-          if (deployed) return { items: [version(5, "live"), version(4, "saved"), version(2, "superseded")] };
+          if (deployed)
+            return {
+              items: [
+                version(5, "live", { engine_version: 42 }),
+                version(4, "saved"),
+                version(2, "superseded", { engine_version: 41 }),
+              ],
+            };
           return q.has("page_token")
             ? { items: VERSIONS.slice(1) }
             : { items: [version(5, "saved"), version(4, "saved")], next_page_token: "p2" };
@@ -657,9 +664,29 @@ test.describe("your change", () => {
     await expect(diff).toContainText("sum(amount)");
   });
 
-  test("says when the live version is not one of these", async ({ page }) => {
+  test("compares with a deploy that stopped half-way when the engine has it, not with the live one", async ({
+    page,
+  }) => {
+    const stopped = version(4, "pending", { engine_version: 42 });
+    await start(page, {
+      [`POST ${ONE}:validate`]: { json: { ...PLAN, version: 5, compared_with: 42 } },
+      [`GET ${ONE}/versions`]: { json: { items: [version(5, "saved"), stopped, ...VERSIONS.slice(1)] } },
+      [`GET ${ONE}/versions/5`]: { json: { ...version(5, "saved"), files: FILES } },
+      [`GET ${ONE}/versions/4`]: {
+        json: {
+          ...stopped,
+          files: FILES.map((f) => ({ ...f, content: f.content.replace("sum(amount)", "max(amount)") })),
+        },
+      },
+    });
+    const diff = page.getByRole("region", { name: "Changes in sql/orders.sql" });
+    await expect(diff).toContainText("max(amount)");
+    await expect(diff).not.toContainText("count(*)");
+  });
+
+  test("says when the version in the engine is not one of these", async ({ page }) => {
     await start(page, { [`GET ${ONE}/versions`]: { json: { items: [version(3, "saved"), version(2, "diverged")] } } });
-    await expect(page.getByText("The live version was not put live here")).toBeVisible();
+    await expect(page.getByText("The engine has a version that was not deployed from here")).toBeVisible();
   });
 
   test("its address opened anew shows the files, also after a check", async ({ page }) => {

@@ -11110,6 +11110,12 @@ export interface components {
       created_at: string;
       /** @description Who saved it. */
       created_by: components["schemas"]["PipelinePrincipal"];
+      /**
+       * Format: int64
+       * @description The engine's version that this one was deployed as, also while its deploy is not finished; absent when the engine is
+       *     not known to have it. The `compared_with` of a plan names the same.
+       */
+      engine_version?: number;
       /** @description Its files, ordered by path: only when one version is read, and only for a caller who may change the pipeline. */
       files?: components["schemas"]["PipelineFile"][];
       /** @description The number as text. */

@@ -19,7 +19,7 @@
   const versions = createInfiniteQuery(() => jobVersionsQuery(ws, name, tab === "settings"));
   const time = (iso: string | null | undefined) => (iso ? nameText(iso, now, loc) : m.noValue());
 
-  let copied = $state(false);
+  let copied = $state<"no" | "done" | "failed">("no");
   /** A for_each task's list, or the task value it is read from. */
   function itemsText(items: unknown): string {
     if (Array.isArray(items)) return items.join(", ");
@@ -28,11 +28,14 @@
   }
 
   async function copy(text: string) {
-    copied = false;
-    await navigator.clipboard.writeText(text).then(
-      () => (copied = true),
-      () => undefined,
-    );
+    copied = "no";
+    try {
+      await navigator.clipboard.writeText(text);
+      copied = "done";
+    } catch {
+      // No clipboard (an insecure origin, a denied permission).
+      copied = "failed";
+    }
   }
   function download() {
     const url = URL.createObjectURL(new Blob([definitionText(job)], { type: "application/json" }));
@@ -146,9 +149,10 @@
     <summary>{m.tabCode()}</summary>
     <div class="jb-code-actions">
       <button class="k-btn k-btn--sm" onclick={() => copy(definitionText(job))}>
-        {copied ? m.copied() : m.copy()}
+        {copied === "done" ? m.copied() : m.copy()}
       </button>
       <button class="k-btn k-btn--sm" onclick={() => download()}>{m.download()}</button>
+      <span role="status">{copied === "failed" ? m.copyFailed() : ""}</span>
     </div>
     <pre class="jb-code" aria-label={m.codeLabel()}>{definitionText(job)}</pre>
   </details>

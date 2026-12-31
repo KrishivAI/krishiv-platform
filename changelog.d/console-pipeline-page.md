@@ -4,3 +4,5 @@
 - Changed: console, "See your change" in a pipeline's editor opens a page of its own instead of a dialog: the changed
   lines of each file, what happens to each table, and one choice for each table whose rows could be lost. The browser's
   Back leads to the files again.
+- Added: a pipeline's versions name the engine's version they were deployed as (`engine_version`), so "See your change"
+  compares with the files the engine has, also after a deploy that stopped half-way.

@@ -17,7 +17,7 @@
   "rebuild": "Build {name} again",
   "files": "What changed",
   "filesSame": "The files are the same as in the live version.",
-  "filesUnknown": "The live version was not put live here, so its files cannot be compared.",
+  "filesUnknown": "The engine has a version that was not deployed from here, so its files cannot be compared.",
   "readers": "Who reads this table",
   "readersOf": "Who reads {name}",
   "readersNone": "No other table of this pipeline reads it.",

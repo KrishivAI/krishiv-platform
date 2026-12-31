@@ -73,7 +73,12 @@ export const version = (
   ...extra,
 });
 
-export const VERSIONS = [version(3, "saved"), version(2, "live"), version(1, "superseded")];
+/** The engine counts its own versions: 40 and 41 are numbers 1 and 2 here. */
+export const VERSIONS = [
+  version(3, "saved"),
+  version(2, "live", { engine_version: 41 }),
+  version(1, "superseded", { engine_version: 40 }),
+];
 
 const OLD_FILES: Schemas["PipelineFile"][] = [
   { path: "spark-pipeline.yml", content: PROJECT_TEXT },

@@ -100,6 +100,7 @@ export const colBy = (): string => msg("jobs", "colBy", "By");
 export const current = (): string => msg("jobs", "current", "Current");
 export const copy = (): string => msg("jobs", "copy", "Copy");
 export const copied = (): string => msg("jobs", "copied", "Copied");
+export const copyFailed = (): string => msg("jobs", "copyFailed", "Could not copy. Select the text and copy it.");
 export const download = (): string => msg("jobs", "download", "Download");
 export const codeLabel = (): string => msg("jobs", "codeLabel", "The job's definition");
 export const runPageTitle = (values: { run: string | number }): string => msg("jobs", "runPageTitle", "Run {run}", values);

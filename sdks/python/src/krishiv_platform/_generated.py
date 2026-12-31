@@ -3429,6 +3429,7 @@ class PipelineVersion(TypedDict):
 
     created_at: Required[str]
     created_by: Required["PipelinePrincipal"]
+    engine_version: NotRequired[int]
     files: NotRequired[list["PipelineFile"]]
     id: Required[str]
     number: Required[int]

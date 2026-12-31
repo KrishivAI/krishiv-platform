@@ -93,6 +93,7 @@
   "current": "Current",
   "copy": "Copy",
   "copied": "Copied",
+  "copyFailed": "Could not copy. Select the text and copy it.",
   "download": "Download",
   "codeLabel": "The job's definition",
   "runPageTitle": "Run {run}",

@@ -29,8 +29,7 @@ describe("a read that failed", () => {
   });
 
   /** A page that watches one read; `fn` answers it. `states` is what the page showed. */
-  async function watch(fn: () => unknown, more: object = {}) {
-    const client = makeQueryClient();
+  async function watch(fn: () => unknown, more: object = {}, client = makeQueryClient()) {
     const states: string[] = [];
     const read = vi.fn(async () => fn());
     const observer = new QueryObserver(client, { queryKey: ["a"], queryFn: read, retryDelay: 1, ...more });
@@ -127,5 +126,68 @@ describe("a read that failed", () => {
     status = 404;
     await later();
     expect(observer.getCurrentResult().error).toMatchObject({ status: 404 });
+  });
+
+  it("asks no second time when the session is over, and says so at once", async () => {
+    const [out, step] = [vi.fn(), vi.fn()];
+    let error = err(503);
+    const { read, observer } = await watch(() => Promise.reject(error), {}, makeQueryClient(out, step));
+    const calls = read.mock.calls.length;
+    error = err(401);
+    await later();
+    expect(read).toHaveBeenCalledTimes(calls + 1);
+    expect(out).toHaveBeenCalledOnce();
+    expect(observer.getCurrentResult().error).toMatchObject({ status: 401 });
+    await later(3);
+    expect(read).toHaveBeenCalledTimes(calls + 1);
+  });
+
+  it("asks for the second step when that is what the server wants", async () => {
+    const [out, step] = [vi.fn(), vi.fn()];
+    let error = err(500);
+    await watch(() => Promise.reject(error), {}, makeQueryClient(out, step));
+    error = new ApiError(403, { code: "second_factor_required", message: "x", support_id: "s-1" });
+    await later();
+    expect(step).toHaveBeenCalledOnce();
+    expect(out).not.toHaveBeenCalled();
+  });
+
+  it.each([503, 429])("waits as long as a later answer asked (%i)", async (status) => {
+    let error = err(503);
+    const { read, states } = await watch(() => Promise.reject(error));
+    const [calls, shown] = [read.mock.calls.length, states.length];
+    error = err(status, 40);
+    await later();
+    expect(read).toHaveBeenCalledTimes(calls + 1);
+    await later(2);
+    expect(read).toHaveBeenCalledTimes(calls + 1);
+    await later();
+    expect(read).toHaveBeenCalledTimes(calls + 2);
+    expect(states).toHaveLength(shown);
+  });
+
+  it("keeps saying that the next page of a list failed", async () => {
+    const client = makeQueryClient();
+    const params: unknown[] = [];
+    const observer = new InfiniteQueryObserver(client, {
+      queryKey: ["list"],
+      queryFn: async ({ pageParam }) => {
+        params.push(pageParam);
+        if (pageParam === 2) throw err(503);
+        return "page";
+      },
+      initialPageParam: 1,
+      getNextPageParam: () => 2,
+      retry: false,
+    });
+    ends.push(
+      observer.subscribe(() => {}),
+      readAgain(client),
+    );
+    await vi.advanceTimersByTimeAsync(100);
+    await observer.fetchNextPage();
+    await later(3);
+    expect(params).toEqual([1, 2]);
+    expect(observer.getCurrentResult().isFetchNextPageError).toBe(true);
   });
 });

@@ -85,12 +85,12 @@ export const deployStateQuery = (ws: string, pipeline: string, number: number) =
   },
 });
 
-/** The number of the version that is live, for a plan made against the engine's version `engine`: the plan names no
- * version of the files. `null` when the engine's was not put live here. Kept as first read: the deploy of the plan makes
- * another version live, and the plan's page still compares with the one before. */
-export const liveBeforeQuery = (ws: string, pipeline: string, engine: number) => ({
-  queryKey: [...pipelinesKey(ws), pipeline, "live-before", engine] as const,
-  staleTime: "static" as const,
+/** The number of the version that the engine has as `engine`, which is what a plan was compared with. Not always the
+ * live one: a deploy that stopped half-way is in the engine before it is live here. `null` when none of the versions is
+ * known to be that one. A number that was found stays. */
+export const deployedAsQuery = (ws: string, pipeline: string, engine: number) => ({
+  queryKey: [...pipelinesKey(ws), pipeline, "deployed-as", engine] as const,
+  staleTime: (q: { state: { data?: number | null } }) => (q.state.data == null ? 0 : ("static" as const)),
   queryFn: async (): Promise<number | null> => {
     let token: string | null | undefined;
     do {
@@ -99,8 +99,8 @@ export const liveBeforeQuery = (ws: string, pipeline: string, engine: number) =>
           params: { path: { ws, pipeline }, query: { page_size: 50, ...(token ? { page_token: token } : {}) } },
         }),
       );
-      const live = read.items.find((v) => v.state === "live");
-      if (live) return live.number;
+      const found = read.items.find((v) => v.engine_version === engine);
+      if (found) return found.number;
       token = read.next_page_token;
     } while (token);
     return null;
