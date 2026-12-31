@@ -197,6 +197,17 @@
   $effect(() => {
     rememberDashboardRuns((queries.data ?? []).filter((q) => ran.has(q.statement_id ?? "")).map((q) => q.id));
   });
+  // What ran and does not any more has ended: it is work to continue now, or a failure that needs the person.
+  let ranLast: readonly string[] = [];
+  $effect(() => {
+    const runs = [...(live.data ?? []), ...(running.data ?? [])].map((one) => one.id);
+    const ended = ranLast.some((id) => !runs.includes(id));
+    ranLast = runs;
+    if (!ended) return;
+    const lists = [["w", ws, "query", "home"], failedRunsQuery(ws, true).queryKey];
+    void client.invalidateQueries({ queryKey: homeQuery(ws).queryKey, exact: true });
+    for (const queryKey of lists) void client.invalidateQueries({ queryKey });
+  });
   const now = $derived(runningRows(live.data ?? [], running.data ?? [], ran).slice(0, ROWS_SHOWN));
   const recent = $derived(
     continueRows(

@@ -361,6 +361,25 @@ test("a run that runs is named by its job and says for how long", async ({ page 
   await expect(row).toContainText(/2\smin/);
 });
 
+test("a query that ends while Home is open goes from what runs to the work to continue", async ({ page }) => {
+  const one = { query_id: "q_1", statement_id: "stmt_1", statement_text: "SELECT 1 AS elsewhere", submitted_at: NOW };
+  const list = (row: ReturnType<typeof queryRow>) => ({ json: (params: URLSearchParams) => queryList(params, [row]) });
+  const recent = (state: string) => ({ json: { ...QUIET, recent: [{ kind: "query", id: "stmt_1", state, at: NOW }] } });
+  const overrides: Overrides = {
+    [at("runs")]: EMPTY,
+    [at("home")]: recent("running"),
+    [at("queries")]: list(queryRow({ ...one, state: "running", started_at: NOW })),
+  };
+  await stubApi(page, overrides);
+  await page.goto("/w/acme");
+  await expect(rows(page, "Running now")).toContainText("SELECT 1 AS elsewhere");
+  await expect(main(page).getByRole("region", { name: "Continue" })).toHaveCount(0);
+  overrides[at("home")] = recent("succeeded");
+  overrides[at("queries")] = list(queryRow({ ...one, state: "finished", started_at: NOW, ended_at: NOW }));
+  await expect(rows(page, "Continue")).toContainText("SELECT 1 AS elsewhere", { timeout: 15_000 });
+  await expect(main(page).getByText("SELECT 1 AS elsewhere")).toHaveCount(1);
+});
+
 test("nothing to show leaves one line", async ({ page }) => {
   await stubApi(page, {
     [at("home")]: { json: QUIET },

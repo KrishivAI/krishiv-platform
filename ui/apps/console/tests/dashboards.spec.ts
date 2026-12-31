@@ -247,6 +247,28 @@ test("a chart whose query does not read the period says so, and none does on a d
   await expect(page.getByText(note)).toHaveCount(0);
 });
 
+test("a chart whose query reads the period since it was changed no longer says that it does not", async ({ page }) => {
+  const note = "The period does not change this chart.";
+  const saved = "sqry_01jf0rev00000000000000000";
+  const source = { type: "saved_query", name: "revenue" };
+  const panels = DOCUMENT.panels.map((p) => (p.id === "revenue" ? { ...p, source } : p));
+  const query = (sql: string) => ({
+    json: { id: saved, name: "revenue", version: 1, document: { version: 1, title: "Revenue", sql } },
+  });
+  const overrides = {
+    ...salesPage({ panels }),
+    [`GET ${WS}/saved-queries`]: { json: { items: [{ id: saved, name: "revenue" }] } },
+    [`GET ${WS}/saved-queries/${saved}`]: query("SELECT sum(x) FROM t"),
+  };
+  await open(page, SALES_PAGE, overrides);
+  await expect(tile(page, "Revenue")).toContainText(note);
+  overrides[`GET ${WS}/saved-queries/${saved}`] = query("SELECT sum(x) FROM t WHERE at >= :time_from");
+  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
+  await choose(page, "Sales", "Refresh");
+  await expect(tile(page, "Revenue")).not.toContainText(note);
+  await expect(tile(page, "Late orders")).toContainText(note);
+});
+
 test("a custom range needs its end after its start", async ({ page }) => {
   const { runs } = await open(page, SALES_PAGE);
   await period(page).selectOption({ label: "Custom…" });

@@ -568,9 +568,7 @@ test("a chart whose query somebody changed is saved only once its new rows are t
   const ran = stubs.sent.filter((s) => s.path === `${WS}/statements` && s.request.method() === "POST");
   expect(ran.map((s) => (s.request.postDataJSON() as { text: string }).text)).toEqual(["SELECT * FROM late", sql]);
   await button(page, "Done").click();
-  await expect(notYet(page)).toContainText(
-    "Who waits: somebody changed its query, and its new rows are still being read",
-  );
+  await expect(notYet(page)).toContainText("Who waits: its new rows are still being read");
   expect(sent).toHaveLength(0);
   ends("succeeded");
   await expect(waits(page).getByRole("group", { name: /bar chart, 1 bar/ })).toBeVisible();
@@ -594,9 +592,7 @@ test("a chart whose changed query fails or lacks its columns is not saved", asyn
   };
   overrides[`GET ${WS}/statements/st-more/result`] = overrides[`GET ${WS}/statements/st-next/result`] ?? {};
   await button(page, "Done").click();
-  await expect(notYet(page)).toContainText(
-    "Who waits: somebody changed its query, and its new rows could not be read.",
-  );
+  await expect(notYet(page)).toContainText("Who waits: its new rows could not be read.");
   expect(runs()).toBe(3);
   await expect(waits(page)).not.toContainText("Zero");
   await button(page, "Done").click();
@@ -657,6 +653,72 @@ test("a chart that runs only with the value in the address is not saved", async 
   await button(page, "Done").click();
   await expect(notYet(page)).toContainText("Who waits: it runs only with the filter values chosen now.");
   expect(sent).toHaveLength(0);
+});
+
+test("a chart whose run on somebody else's new compute failed is not saved until one ends well", async ({ page }) => {
+  const overrides = editPage();
+  const { sent } = await open(page, overrides);
+  await addLate(page);
+  overrides[`PATCH ${ONE}`] = { status: 412, json: { error: { code: "PRECONDITION_FAILED", message: "stale" } } };
+  overrides[`GET ${ONE}`] = { json: held(5, { ...DOCUMENT, compute: "etl-m" }) };
+  const next = { id: "st-next", compute: "etl-m", submitted_at: NOW };
+  const answered = overrides[`POST ${WS}/statements`];
+  if (!answered) throw new Error("the page runs a new chart");
+  overrides[`POST ${WS}/statements`] = { json: { ...next, state: "queued" } };
+  overrides[`GET ${WS}/statements/st-next`] = {
+    json: { ...next, state: "failed", error: { class: "DIVIDE_BY_ZERO", message: "Zero" } },
+  };
+  await button(page, "Done").click();
+  await expect(page.getByRole("alert").filter({ hasText: "Somebody else saved this dashboard" })).toBeVisible();
+  await expect(waits(page)).toContainText("DIVIDE_BY_ZERO");
+  delete overrides[`PATCH ${ONE}`];
+  const before = sent.length;
+  await button(page, "Done").click();
+  await expect(notYet(page)).toContainText("Who waits: its new rows could not be read.");
+  expect(sent).toHaveLength(before);
+  overrides[`POST ${WS}/statements`] = answered;
+  // Its last run failed too, so it runs again, and this one ends well.
+  await button(page, "Done").click();
+  await expect(notYet(page)).toContainText("Who waits: its new rows could not be read.");
+  await expect(waits(page).getByRole("group", { name: /bar chart, 3 bars/ })).toBeVisible();
+  await button(page, "Done").click();
+  await expect(page).toHaveURL(SALES_PAGE);
+  expect(sent).toHaveLength(before + 1);
+});
+
+test("a stored chart whose query got times of its own keeps a new period from being saved", async ({ page }) => {
+  const other = "sqry_01jf0b7c4de500000000000000";
+  const list = (editPage()[`GET ${WS}/saved-queries`] as { json: { items: object[] } }).json.items;
+  const at = { name: "time_from", type: "timestamp" };
+  const stored = { ...DOCUMENT.panels[0], id: "kept", title: "Orders", source: { type: "saved_query", name: "all" } };
+  const all = (document: object) => ({
+    json: { ...held(1, { version: 1, title: "All", sql: "SELECT 1", ...document }), id: other },
+  });
+  const overrides: Overrides = {
+    ...editPage({ panels: [stored], variables: [], time_range: null }),
+    [`GET ${WS}/saved-queries`]: { json: { items: [...list, { ...list[0], id: other, name: "all" }] } },
+    [`GET ${WS}/saved-queries/${other}`]: all({}),
+    [`GET ${WS}/saved-queries/${LATE}`]: {
+      json: {
+        ...held(1, { title: "Late", sql: "SELECT * FROM late WHERE at >= :time_from", parameters: [at] }),
+        id: LATE,
+      },
+    },
+  };
+  const { sent } = await open(page, overrides);
+  await addLate(page);
+  await expect(order(page)).toHaveCount(2);
+  overrides[`GET ${WS}/saved-queries/${other}`] = all({
+    sql: "SELECT * FROM orders WHERE at >= :time_from",
+    parameters: [{ ...at, default: "2026-05-01T00:00:00Z" }],
+  });
+  await button(page, "Done").click();
+  await expect(notYet(page)).toContainText("Orders: a new chart brings a period");
+  expect(sent).toHaveLength(0);
+  overrides[`GET ${WS}/saved-queries/${other}`] = all({});
+  await button(page, "Done").click();
+  await expect(page).toHaveURL(SALES_PAGE);
+  expect(sent.at(-1)?.document).toMatchObject({ time_range: "last_7d" });
 });
 
 test("rows that could not be fetched are tried again while the panels are arranged", async ({ page }) => {

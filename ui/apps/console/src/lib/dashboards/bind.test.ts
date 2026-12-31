@@ -147,6 +147,25 @@ describe("withValues", () => {
       ["2026-12-01T09:30:00.999999999+01:00", "2026-12-01T09:30:00.999999+01:00"],
     ] as const)
       expect(value("timestamp", at)).toEqual({ value: cut, type: "TIMESTAMP" });
+    for (const day of ["2024-02-29", "0001-01-01", "9999-12-30"])
+      expect(value("date", day)).toEqual({ value: day, type: "DATE" });
+    // Of the right form, and none that the server reads.
+    for (const day of ["2026-02-30", "2026-02-29", "2026-13-01", "2026-00-10", "2026-04-00", "9999-12-31"])
+      expect(value("date", day), day).toBeUndefined();
+    for (const long of ["9223372036854775807", "-9223372036854775808", "+7"])
+      expect(value("long", long)).toEqual({ value: long, type: "BIGINT" });
+    for (const long of ["9223372036854775808", "-9223372036854775809"])
+      expect(value("long", long), long).toBeUndefined();
+    for (const at of [
+      "2026-02-30T00:00:00Z",
+      "2026-12-01T24:00:00Z",
+      "2026-12-01T09:60Z",
+      "2026-12-01T09:30:61Z",
+      "2026-12-01T09:30:00+01:60",
+      "9999-12-31T00:00:00Z",
+    ])
+      expect(value("timestamp", at), at).toBeUndefined();
+    expect(value("timestamp", "9999-12-31T01:00:00+04:00")?.type).toBe("TIMESTAMP");
     for (const at of ["2026-12-01", "2026-12-01T09:30:00", "2026-12-01T:::Z"])
       expect(value("timestamp", at), at).toBeUndefined();
   });
