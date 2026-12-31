@@ -9822,6 +9822,17 @@
             "description": "`job_…`.",
             "type": "string"
           },
+          "last_ended_run": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RunBrief",
+                "description": "Its run that ended last, a skipped one apart: the one the filters `failing` and `last_result` judge it by. It may\nbe older than `recent_runs`; null before a run ended."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "managed_by": {
             "description": "`console`, or the project that manages it.",
             "type": "string"
@@ -17808,7 +17819,7 @@
         "type": "object"
       },
       "RunBrief": {
-        "description": "A run in [`Job::recent_runs`].",
+        "description": "A run in [`Job::recent_runs`] and [`Job::last_ended_run`].",
         "properties": {
           "ended_at": {
             "description": "When it ended.",

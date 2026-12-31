@@ -2176,6 +2176,12 @@ const recentRun = (job: string, i: number, state: string) => ({
   queued_at: new Date(Date.parse(NOW) - (i + 1) * 86_400_000).toISOString(),
 });
 
+/** The newest of them that ended and was not skipped, as a job's `last_ended_run` has it. */
+const lastEnded = (runs: ReturnType<typeof recentRun>[]) => {
+  const run = runs.find((r) => ["succeeded", "failed", "timed_out", "cancelled"].includes(r.state));
+  return run ? { ...run, ended_at: run.queued_at } : null;
+};
+
 /** A principal as the server sends it; `name` is the console's proposal, not served yet. */
 const ASHA_P = { kind: "person", id: "usr_asha", name: "Asha Rao" };
 const PRIYA_P = { kind: "person", id: "usr_priya", name: "Priya Shah" };
@@ -2197,6 +2203,7 @@ export const job = (name: string, states: string[], extra: Record<string, unknow
   updated_at: "2026-11-27T10:00:00Z",
   version: 7,
   recent_runs: states.map((s, i) => recentRun(name, i, s)),
+  last_ended_run: lastEnded(states.map((s, i) => recentRun(name, i, s))),
   ...extra,
 });
 
@@ -2216,7 +2223,7 @@ const computeOf = (definition: object) => ("compute" in definition ? definition.
 export const jobsFor = (params: URLSearchParams) => ({
   items: JOBS.items
     .filter((j) => j.name.toLowerCase().startsWith((params.get("q") ?? "").toLowerCase()))
-    .filter((j) => params.get("failing") !== "true" || ["failed", "timed_out"].includes(j.recent_runs[0]?.state ?? ""))
+    .filter((j) => params.get("failing") !== "true" || ["failed", "timed_out"].includes(j.last_ended_run?.state ?? ""))
     .filter(
       (j) => !params.get("owner") || j.owner.id === (params.get("owner") === "me" ? ASHA_P.id : params.get("owner")),
     )

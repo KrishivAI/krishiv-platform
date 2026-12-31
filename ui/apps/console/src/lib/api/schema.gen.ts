@@ -7948,6 +7948,7 @@ export interface components {
        * @description The row's version (TA4.5), also the `ETag`; `PATCH` and `DELETE` take it in `If-Match`.
        */
       version: number;
+      last_ended_run?: components["schemas"]["RunBrief"] | null;
       /** @description The last 10 runs, newest first, for the jobs list strip. Not yet in the jobs routes: the console's proposal. */
       recent_runs?: components["schemas"]["RunBrief"][];
     };

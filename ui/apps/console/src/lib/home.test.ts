@@ -8,6 +8,7 @@ import {
   agoText,
   attentionRows,
   chartsOf,
+  chartTexts,
   continueRows,
   forText,
   nextFires,
@@ -221,7 +222,7 @@ describe("continueRows", () => {
       ["c/s2/q6", expect.objectContaining({ at: expect.objectContaining({ session: "s2" }) })],
     ]);
   });
-  it("leaves out what a dashboard ran, by its statement or its text", () => {
+  it("leaves out what Home's own charts ran, by its statement or its text", () => {
     const rows = continueRows(
       [item({ id: "stmt_1" }), item({ id: "stmt_8" }), item({ id: "stmt_9" })],
       [query(1, "SELECT total\n", AT)],
@@ -261,6 +262,14 @@ describe("soonText", () => {
     expect(soonText("2026-11-28T18:00:00Z", now, "en-US", "UTC")).toBe("today, 18:00");
     expect(soonText("2026-11-28T18:40:00Z", now, "en-GB", "Asia/Kolkata")).toBe("tomorrow, 00:10");
     expect(soonText("2026-12-02T05:40:00Z", now, "en-GB", "UTC")).toMatch(/^Wed.* 2 Dec, 05:40$/);
+  });
+});
+
+describe("chartTexts", () => {
+  it("has the statements of the charts themselves, not a saved query's name", () => {
+    const chart = (source: object) => ({ id: "a", viz: { type: "bar" }, source }) as unknown as Panel;
+    const charts = [chart({ type: "sql", sql: " SELECT 1\n" }), chart({ type: "saved_query", name: "late" })];
+    expect([...chartTexts(charts)]).toEqual(["SELECT 1"]);
   });
 });
 

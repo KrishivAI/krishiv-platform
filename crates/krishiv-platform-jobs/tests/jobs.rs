@@ -1611,6 +1611,7 @@ async fn a_job_shows_its_last_ten_runs_and_its_principals_names() -> Result<(), 
     let job = created(&owner, &jobs, sql_job("nightly")).await?;
     created(&owner, &jobs, sql_job("b")).await?;
     assert_eq!(job["recent_runs"], json!([]));
+    assert_eq!(job["last_ended_run"], json!(null));
     assert_eq!(job["owner"]["name"], "Asha Rao");
     assert_eq!(job["run_as"]["name"], "Asha Rao");
 
@@ -1648,6 +1649,18 @@ async fn a_job_shows_its_last_ten_runs_and_its_principals_names() -> Result<(), 
     let ended = send(&owner, "GET", &ended, None, None).await?;
     assert!(ended.body["ended_at"].is_string(), "{}", ended.body);
     assert_eq!(strip[0]["ended_at"], ended.body["ended_at"]);
+    assert_eq!(list.body["items"][1]["last_ended_run"], strip[0]);
+
+    // The one that ended last stays, when ten newer runs are all skipped or still go on.
+    end_run(&f, &runs[0], "skipped", "now()").await?;
+    end_run(&f, &runs[10], "timed_out", "now()").await?;
+    let one = send(&owner, "GET", &format!("{jobs}/nightly"), None, None).await?;
+    let last = &one.body["last_ended_run"];
+    assert_eq!(last["id"], json!(runs[10]), "{last}");
+    assert_eq!(last["state"], "timed_out");
+    assert!(last["ended_at"].is_string(), "{last}");
+    let recent = one.body["recent_runs"].as_array().into_iter().flatten();
+    assert!(recent.into_iter().all(|r| r["id"] != last["id"]));
     assert_eq!(run.body["actor"]["name"], "Asha Rao");
     let versions = send(
         &owner,

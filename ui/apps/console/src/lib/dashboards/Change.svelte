@@ -94,6 +94,7 @@
   let full = $state("");
 
   const d = $derived(readDashboard(doc));
+  const lines = $derived(flow.linesOf(d.panels));
   const savedD = $derived(readDashboard(saved.doc));
   const dirty = $derived(!same(doc, saved.doc));
   const title = $derived(d.title || first.name);
@@ -476,7 +477,7 @@
     <Empty title={m.noPanelsTitle()} body={e.emptyChange()} icon="dash" />
   {:else}
     <div
-      class="db-flow db-flow--change"
+      class="db-flow db-flow--placed db-flow--change"
       role="presentation"
       bind:this={grid}
       onpointerdown={grab}
@@ -546,6 +547,7 @@
           {tools}
           {corner}
           flow
+          lines={lines.get(p.id)}
           still
         />
       {/each}

@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { problems } from "./check.ts";
 import { readDashboard } from "./document.ts";
 import { blankDocument, MAX_PANELS, type Raw } from "./edit.ts";
-import { appendNew, dropAt, fills, inOrder, moveTo, setWidth, without } from "./flow.ts";
+import { appendNew, dropAt, fills, flows, inOrder, linesOf, moveTo, setWidth, without } from "./flow.ts";
 
 const panel = (id: string, x: number, y: number, w = 6, h = 4, more: Raw = {}): Raw => ({
   id,
@@ -106,5 +106,33 @@ describe("adding and removing", () => {
     expect(inOrder(moveTo(d, "a", 1))[1]).toMatchObject({ note: "kept", grid: { x: 6, pinned: true } });
     const tall = doc([panel("a", 0, 0, 12, 600), panel("b", 0, 600, 12, 400)]);
     expect(appendNew(tall, { title: "x", source: { type: "none" }, viz: { type: "table" } })).toBeNull();
+  });
+});
+
+describe("the places on the page", () => {
+  const of = (panels: Raw[]) => readDashboard(doc(panels)).panels;
+  const lines = (panels: Raw[]) => [...linesOf(of(panels))].map(([id, { from, to }]) => `${id} ${from}-${to}`);
+
+  it("keep a panel under another when the place beside it is free", () => {
+    const under = [panel("a", 0, 0), panel("b", 0, 4)];
+    expect(lines(under)).toEqual(["a 1-2", "b 2-3"]);
+    expect(flows(of(under))).toBe(false);
+  });
+
+  it("let a tall panel stand beside two", () => {
+    const tall = [panel("a", 0, 0, 6, 8), panel("b", 6, 0), panel("c", 6, 4)];
+    expect(lines(tall)).toEqual(["a 1-3", "b 1-2", "c 2-3"]);
+    expect(flows(of(tall))).toBe(false);
+  });
+
+  it("have no row for a height at which nothing starts", () => {
+    expect(lines([panel("a", 0, 0, 12), panel("b", 0, 20, 12)])).toEqual(["a 1-2", "b 2-3"]);
+  });
+
+  it("are those of panels that follow each other once they were laid out", () => {
+    const d = doc([panel("a", 0, 0, 6, 2), panel("b", 6, 0, 6, 7), panel("c", 0, 7, 6, 3)]);
+    expect(flows(readDashboard(d).panels)).toBe(true);
+    expect(flows(readDashboard(moveTo(d, "c", 0)).panels)).toBe(true);
+    expect(flows(of([panel("a", 0, 0, 3), panel("b", 6, 0)]))).toBe(false);
   });
 });

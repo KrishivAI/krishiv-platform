@@ -295,6 +295,36 @@ test("a run of somebody else's newer version brings that version into the editor
   await expect(save(page)).toBeDisabled();
 });
 
+test("Run on a saved panel runs that panel alone, at the version that is open", async ({ page }) => {
+  const overrides = editPage();
+  const { stubs } = await open(page, overrides);
+  const late = page.getByRole("region", { name: "Late orders", exact: true });
+  await expect(late.getByText("Lindqvist AB")).toBeVisible();
+  const runs = () =>
+    stubs.sent.filter((s) => s.path === `${ONE}:run`).map((s) => s.request.postDataJSON() as Record<string, unknown>);
+  expect(runs()).toHaveLength(1);
+  // The first answer was the open's own.
+  overrides[`POST ${ONE}:run`] = [
+    overrides[`POST ${ONE}:run`] as { json: object },
+    { json: { version: 3, panels: [{ panel: "late", error_class: "KRISHIV_BUSY", error_message: "try again" }] } },
+    { status: 412, json: { error: { code: "stale_version", message: "it changed" } } },
+  ];
+  await handle(page, "Late orders").click();
+  await panel(page).getByRole("button", { name: "Run", exact: true }).click();
+  await expect(late).toContainText("KRISHIV_BUSY");
+  // The others keep the rows they had.
+  await expect(page.getByRole("region", { name: "Orders", exact: true })).toContainText("1,284");
+  expect(runs()).toHaveLength(2);
+  expect(runs()[1]).toMatchObject({ panels: ["late"], version: 3 });
+  // Somebody saved meanwhile, and something is changed here too: nothing of theirs is run or taken.
+  await panel(page).getByLabel("Title").fill("Late ones");
+  await panel(page).getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Late ones", exact: true })).toContainText(
+    "Somebody else saved this dashboard meanwhile.",
+  );
+  expect(runs()).toHaveLength(3);
+});
+
 test("Run after another default period runs the panel with that period", async ({ page }) => {
   const sql = "SELECT * FROM late WHERE at >= :time_from AND at < :time_to";
   const parameters = ["time_from", "time_to"].map((name) => ({ name, type: "timestamp" }));

@@ -622,6 +622,10 @@
   max-height: 320px;
   overflow: auto;
 }
+.db-preview .db-body > .k-btn {
+  flex: none;
+  align-self: flex-start;
+}
 .db-wrong {
   margin: 0;
 }
@@ -629,6 +633,10 @@
   .db-flow--change .db-panel-head {
     cursor: grab;
     touch-action: none;
+  }
+  /* Where somebody placed them. */
+  .db-flow--placed > .db-panel {
+    grid-area: var(--from) / var(--x) / var(--to) / span var(--w);
   }
   /* The keyboard moves a panel with these; the pointer drags it. */
   .db-step:not(:focus-visible) {

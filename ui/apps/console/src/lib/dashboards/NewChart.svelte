@@ -14,7 +14,7 @@
   import { savedQueriesQuery, savedQueryQuery } from "./edit-queries.ts";
   import { showable, SIZES, vizAs, type Form } from "./edit.ts";
   import { isNumeric } from "#lib/sql/cells.ts";
-  import { panelRowsQuery, panelStatementQuery } from "./queries.ts";
+  import { expired, panelRowsQuery, panelStatementQuery } from "./queries.ts";
   import { MOST } from "./rows.ts";
   import Tile from "./Tile.svelte";
 
@@ -101,6 +101,20 @@
     if (draft.state === "parameters") return e.needValue();
     return columns && !drawn ? e.needNumbers() : undefined;
   });
+  const busy = $derived(waiting || draft?.state === "starting");
+  /** Nothing is run before it is asked for: arrow keys in the list pass queries nobody means to run. After that only
+   * where there are no rows; an answer that was not read has a button of its own. */
+  const offered = $derived.by(() => {
+    if (name === "" || busy) return false;
+    if (draft?.state !== "ran") return true;
+    return failed && !statement.isError && (!rows.isError || expired(rows.error));
+  });
+  let preview = $state<HTMLElement>();
+  function ask() {
+    // The button goes once there are rows; who pressed it with the keyboard stays where they come.
+    preview?.focus();
+    start(source);
+  }
   /** Why it cannot be added yet. */
   const wrong = $derived.by(() => {
     if (name === "") return e.needQuery();
@@ -109,10 +123,11 @@
     if (draft?.state === "writes") return e.needReads();
     if (!saved.data) return saved.isError ? e.needRows() : e.needWait();
     if (draft?.state === "starting" || (waiting && !noCompute)) return e.needWait();
-    if (!draft && !noCompute) return e.needRun();
+    // Its text is only checked by a run, so a table is not added without one either.
+    if (!draft) return noCompute ? e.needCompute() : e.needRun();
     if (drawn) return "";
     if (columns) return e.needNumbers();
-    return failed || noCompute ? e.needRows() : e.needWait();
+    return failed ? e.needRows() : e.needWait();
   });
   const panel = $derived<Panel>({ id: "new", title, grid: { x: 0, y: 0, ...SIZES[form], w: 12 }, source, viz });
 
@@ -141,6 +156,14 @@
   ];
 </script>
 
+{#snippet act()}
+  {#if offered}
+    <button type="button" class="k-btn k-btn--sm" disabled={noCompute} onclick={ask}>
+      <Icon name="play" small />{draft ? e.runAgain() : e.run()}
+    </button>
+  {/if}
+{/snippet}
+
 <FormDialog open title={e.newChart()} action={e.add()} busy={adding} onclose={close} onsubmit={submit}>
   {#snippet notice()}
     {#if refused || (sent && wrong)}<p class="k-field-msg db-wrong" role="alert">{refused || wrong}</p>{/if}
@@ -161,17 +184,6 @@
       </select>
       <Icon name="cd" small />
     </span>
-    <!-- The run is asked for: arrow keys in the list pass queries nobody means to run. -->
-    <div>
-      <button
-        type="button"
-        class="k-btn k-btn--sm"
-        disabled={name === "" || noCompute || waiting || draft?.state === "starting"}
-        onclick={() => start(source)}
-      >
-        <Icon name="play" small />{waiting || draft?.state === "starting" ? e.running() : e.run()}
-      </button>
-    </div>
     {#if queries.data?.length === 0}<span class="help">{e.noQueriesYet()}</span>{/if}
   </div>
   {#if queries.isError}<ErrorState error={queries.error} onRetry={() => queries.refetch()} />{/if}
@@ -214,10 +226,10 @@
       </div>
     {/if}
   </div>
-  <div class="db-preview" role="group" aria-labelledby="{uid}-preview">
+  <div class="db-preview" role="group" tabindex="-1" aria-labelledby="{uid}-preview" bind:this={preview}>
     <span class="k-label" id="{uid}-preview">{e.previewLabel()}</span>
     <div class="db-flow">
-      <Tile {ws} {panel} {run} {hint} renewing={false} {now} retry={() => start(source)} flow />
+      <Tile {ws} {panel} {run} {hint} renewing={false} {now} retry={() => start(source)} flow {act} />
     </div>
   </div>
 </FormDialog>

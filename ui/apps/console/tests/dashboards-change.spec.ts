@@ -187,6 +187,28 @@ test("a chart from a saved query shows its rows first, and is on the dashboard a
   });
 });
 
+test("Run stands where the rows come, and is there again only when it failed", async ({ page }) => {
+  const overrides = editPage();
+  await open(page, overrides);
+  await button(page, "New chart from a query").click();
+  const dialog = page.getByRole("dialog", { name: "New chart" });
+  const preview = dialog.getByRole("group", { name: "Preview" });
+  const run = dialog.getByRole("button", { name: /^Run/ });
+  await expect(run).toHaveCount(0);
+  await dialog.getByLabel("Query").selectOption({ label: "Late orders by customer" });
+  await expect(preview).toContainText("Run the query to see its rows here.");
+  await expect(preview.getByRole("button")).toHaveText("Run");
+  const works = overrides[`POST ${WS}/statements`]!;
+  overrides[`POST ${WS}/statements`] = { status: 503, json: { error: { code: "unavailable", message: "busy" } } };
+  await run.press("Enter");
+  await expect(preview.getByRole("button")).toHaveText("Run again");
+  await expect(preview).toBeFocused();
+  overrides[`POST ${WS}/statements`] = works;
+  await run.click();
+  await expect(preview.getByRole("group", { name: /bar chart, 3 bars/ })).toBeVisible();
+  await expect(run).toHaveCount(0);
+});
+
 test("a query that may write is not run and cannot be a chart", async ({ page }) => {
   const sql = "WITH old AS (SELECT * FROM late) INSERT INTO kept SELECT * FROM old";
   const { stubs } = await open(page, {
@@ -252,7 +274,7 @@ for (const gone of [false, true])
   test(`a chart that needs a period is not added while another chart ${gone ? "has a query this person cannot read" : "has times of its own"}`, async ({
     page,
   }) => {
-    const own = "sqry_01jf0wnt1me500000000000000";
+    const own = "sqry_01jf0b7c4de500000000000000";
     const list = (editPage()[`GET ${WS}/saved-queries`] as { json: { items: object[] } }).json.items;
     const at = { name: "time_from", type: "timestamp" };
     const sql = "SELECT * FROM late WHERE at >= :time_from";
@@ -448,7 +470,7 @@ test("somebody else saved first: both changes are kept, and Done saves against t
 });
 
 test("a chart somebody else added meanwhile is named when a new period replaces its own times", async ({ page }) => {
-  const own = "sqry_01jf0wnt1me500000000000000";
+  const own = "sqry_01jf0b7c4de500000000000000";
   const list = (editPage()[`GET ${WS}/saved-queries`] as { json: { items: object[] } }).json.items;
   const at = { name: "time_from", type: "timestamp" };
   const sql = "SELECT * FROM late WHERE at >= :time_from";
@@ -529,6 +551,12 @@ test("without a compute named default a new chart says to choose one, and runs n
   await dialog.getByLabel("Query").selectOption({ label: "Late orders by customer" });
   await expect(dialog.getByRole("group", { name: "Preview" })).toContainText("Choose a compute to see rows here.");
   await expect(dialog.getByRole("button", { name: "Run" })).toBeDisabled();
+  // Nor is a table added: only a run says whether its query changes data.
+  for (const form of ["Table", "Bars"]) {
+    await dialog.getByLabel("Show as").selectOption({ label: form });
+    await dialog.getByRole("button", { name: "Add" }).click();
+    await expect(dialog.getByRole("alert")).toContainText("This dashboard has no compute to run the query on.");
+  }
   expect(stubs.sent.filter((s) => s.path === `${WS}/statements`)).toHaveLength(0);
 });
 

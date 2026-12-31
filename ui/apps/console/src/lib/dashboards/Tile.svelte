@@ -5,7 +5,6 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { createQuery } from "@tanstack/svelte-query";
-  import { ApiError } from "#lib/api/client.ts";
   import * as m from "#lib/i18n/gen/dashboards-panel.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -14,8 +13,9 @@
   import Icon from "#lib/ui/Icon.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import { hasRows, type Panel, type PanelRun } from "./document.ts";
+  import type { Lines } from "./flow.ts";
   import { placed } from "./placed.ts";
-  import { panelRowsQuery, panelStatementQuery } from "./queries.ts";
+  import { expired, panelRowsQuery, panelStatementQuery } from "./queries.ts";
   import { chartData, MAX_BARS, MOST, numberData, overTime } from "./rows.ts";
   import { clockText, notAllowed } from "./text.ts";
 
@@ -30,9 +30,11 @@
     corner,
     chosen = false,
     flow = false,
+    lines,
     still = false,
     fixed = false,
     hint,
+    act,
     href,
   }: {
     ws: string;
@@ -51,12 +53,16 @@
     chosen?: boolean;
     /** In a grid of widths (`.db-flow`): what one does with the panel is in a menu, and nothing stands under it. */
     flow?: boolean;
+    /** The rows it takes there, on a page that keeps the places. */
+    lines?: Lines | undefined;
     /** Its rows are only looked at: the dashboard is being arranged. */
     still?: boolean;
     /** Its query does not read the dashboard's period. */
     fixed?: boolean;
     /** Said in place of the rows while there is no run to wait for. */
     hint?: string | undefined;
+    /** What brings the rows, under what is said in their place. */
+    act?: Snippet | undefined;
     /** On another page than its dashboard: where the title leads. What one does with the panel is done there. */
     href?: string | undefined;
   } = $props();
@@ -76,9 +82,7 @@
     if (s?.state === "failed") return s.error ?? { class: "", message: "" };
     return s?.state === "cancelled" ? { class: "", message: m.cancelledBody() } : null;
   });
-  const gone = $derived(
-    rows.error instanceof ApiError && (rows.error.status === 404 || rows.error.status === 410) ? rows.error : null,
-  );
+  const gone = $derived(expired(rows.error));
   const dim = $derived(renewing || rows.isPlaceholderData);
   const at = $derived(statement.data?.finished_at ?? statement.data?.submitted_at);
   const headId = $derived(`panel-${panel.id}`);
@@ -100,7 +104,7 @@
 <section
   class={["db-panel", `db-panel--${panel.viz.type}`, chosen && "db-panel--chosen"]}
   aria-labelledby={headId}
-  {@attach placed(panel.grid)}
+  {@attach placed(panel.grid, lines)}
 >
   <header class="db-panel-head">
     <!-- eslint-disable svelte/no-navigation-without-resolve -- the caller resolves the address -->
@@ -219,6 +223,7 @@
       {#if !("missing" in d) && d.hidden > 0}<p class="db-note">{m.firstSeries({ hidden: d.hidden })}</p>{/if}
     {/if}
     {#if fixed && rows.data && !failure}<p class="db-note">{m.notByPeriod()}</p>{/if}
+    {@render act?.()}
   </div>
   {#if at && hasRows(panel) && !flow}
     <footer class="db-foot"><span>{m.asOf({ time: clockText(Date.parse(at), now, locale()) })}</span></footer>

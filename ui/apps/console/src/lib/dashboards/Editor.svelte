@@ -25,6 +25,7 @@
     hasRows,
     readDashboard,
     type DashboardObject,
+    type DashboardRun,
     type Grid,
     type Panel,
     type PanelRun,
@@ -40,7 +41,7 @@
   import PanelSettings from "./PanelSettings.svelte";
   import { problemText } from "./problem-text.ts";
   import { ranFor, valuesOf, type Versions } from "./ran.ts";
-  import { dashboardQuery, dashboardsKey, runQuery } from "./queries.ts";
+  import { dashboardQuery, dashboardsKey, runDashboard, runQuery } from "./queries.ts";
   import { noCompute } from "./text.ts";
 
   let { ws, object }: { ws: string; /** As it was when the editor opened. */ object: DashboardObject } = $props();
@@ -88,15 +89,24 @@
   const usable = createQuery(() => usableComputesQuery(ws));
   const names = $derived(usable.data?.items.map((c) => c.name) ?? []);
   const compute = $derived(computeOf(d, names));
+  const request = $derived(runBody(readChoices(new URLSearchParams(), savedD)));
   const run = createQuery(() => ({
     ...runQuery(ws, id, {
       version: saved.version,
       refresh: "off",
       enabled: savedD.panels.some(hasRows),
-      request: runBody(readChoices(new URLSearchParams(), savedD)),
+      request,
     }),
     placeholderData: (before) => before,
   }));
+  /** The panels that were run again by themselves since the whole run: what each gave, or why it has no rows. */
+  let alone = $state.raw<Readonly<Record<string, DashboardRun | { hint: string }>>>({});
+  /** Those of them that are being started. */
+  let starting = $state.raw<readonly string[]>([]);
+  function runAll() {
+    alone = {};
+    void run.refetch();
+  }
   const drafts = new Drafts(
     untrack(() => ws),
     async (name, of) => {
@@ -128,8 +138,11 @@
     // A panel the saved dashboard runs shows that run; a draft run from before the save only until it comes. With
     // another period or default it shows it until it is run with that.
     if (inSaved(p) && (sameValues || !draft)) {
-      const part = ranFor(run.data, versions, savedD, p);
+      const own = alone[p.id];
+      if (own && "hint" in own) return own;
+      const part = ranFor(own, versions, savedD, p) ?? ranFor(run.data, versions, savedD, p);
       if (part) return { run: part };
+      if (starting.includes(p.id)) return {};
       if (draft?.state !== "ran") {
         if (newer) return { hint: e.hintNewer() };
         if (run.isError)
@@ -147,8 +160,35 @@
     return { run: { panel: p.id, ...draft.run } };
   }
   function again(p: Panel) {
-    if (inSaved(p) && sameValues) void run.refetch();
+    if (inSaved(p) && sameValues) void runOne(p.id);
     else if (compute) void drafts.start(p.source, compute, d);
+  }
+  /** Runs one panel of the saved dashboard at the version read here: no other query, and no compute of a newer one. */
+  async function runOne(which: string) {
+    if (starting.includes(which)) return;
+    const { version } = saved;
+    const { [which]: before, ...others } = alone;
+    if (before && "hint" in before) alone = others;
+    starting = [...starting, which];
+    const give = (own: DashboardRun | { hint: string }) => {
+      // A save meanwhile runs all of them.
+      if (saved.version === version) alone = { ...alone, [which]: own };
+    };
+    try {
+      give(await runDashboard(ws, id, { ...request, panels: [which], version }));
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 412) {
+        give({ hint: e.hintNewer() });
+        if (!dirty) await takeTheirs();
+      } else if (noCompute(error)) give({ hint: e.hintNoCompute() });
+      else {
+        const error_class = error instanceof ApiError ? error.code : "ERROR";
+        const error_message = error instanceof Error ? error.message : String(error);
+        give({ version, panels: [{ panel: which, error_class, error_message }] });
+      }
+    } finally {
+      starting = starting.filter((one) => one !== which);
+    }
   }
 
   // ---- Changes ----
@@ -250,6 +290,7 @@
 
   function keep(next: DashboardObject) {
     saved = { doc: next.document as Raw, version: next.version };
+    alone = {};
     versions = { ...versions, [next.version]: readDashboard(next.document) };
     client.setQueryData(dashboardQuery(ws, id).queryKey, next);
   }
@@ -363,7 +404,7 @@
   </div>
 {/if}
 {#if run.isError && !noCompute(run.error)}
-  <ErrorState error={run.error} onRetry={() => run.refetch()} />
+  <ErrorState error={run.error} onRetry={runAll} />
 {/if}
 
 <span class="sr-only" id={keysId}>{e.keys()}</span>
@@ -381,7 +422,7 @@
             panel={p}
             run={shown.run}
             hint={shown.hint}
-            renewing={run.isFetching && run.data !== undefined && inSaved(p)}
+            renewing={(run.isFetching && run.data !== undefined && inSaved(p)) || starting.includes(p.id)}
             {now}
             chosen={p.id === chosen}
             {keysId}
@@ -403,7 +444,9 @@
           {panel}
           {raw}
           run={preview(panel).run}
-          running={(inSaved(panel) && sameValues && run.isFetching) || draftOf(panel)?.state === "starting"}
+          running={(inSaved(panel) && sameValues && run.isFetching) ||
+            starting.includes(panel.id) ||
+            draftOf(panel)?.state === "starting"}
           queries={queries.data}
           queriesError={queries.error}
           patch={(p, key) => change(edit.patchPanel(doc, panel.id, p), key)}

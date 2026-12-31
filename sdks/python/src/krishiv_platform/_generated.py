@@ -2194,6 +2194,7 @@ class Job(TypedDict):
     current_version: Required[int]
     definition: Required[dict[str, Any]]
     id: Required[str]
+    last_ended_run: NotRequired[Union["RunBrief", None]]
     managed_by: Required[str]
     name: Required[str]
     next_run_at: NotRequired[Union[str, None]]
@@ -3961,7 +3962,7 @@ class Run(TypedDict):
 
 
 class RunBrief(TypedDict):
-    """A run in [`Job::recent_runs`]."""
+    """A run in [`Job::recent_runs`] and [`Job::last_ended_run`]."""
 
     ended_at: NotRequired[Union[str, None]]
     id: Required[str]

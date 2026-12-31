@@ -76,7 +76,7 @@ test("a normal day has what needs the person, two charts of a dashboard, and wha
   await expect(needs.nth(0).getByRole("link", { name: "Open: Alert: late_orders" })).toHaveAttribute("href", LATE_PAGE);
   await expect(needs.nth(1).getByRole("link", { name: "Open: daily_device_stats failed" })).toHaveAttribute(
     "href",
-    "/w/acme/jobs/job_daily_device_stats/runs/run_212",
+    "/w/acme/jobs/job_daily_device_stats/runs/run_daily_device_stats_0",
   );
   // Another person's requests, not this person's own nor one that is decided.
   const decide = main(page).getByRole("link", { name: /^Decide: / });
@@ -120,16 +120,15 @@ test("the run each of the person's own failing jobs failed with needs them, the 
   // The last to end was queued long before all the others.
   const queued = (name: string) => (name === "l" ? "2026-11-20T10:00:00Z" : `2026-11-28T${at10(name) - 1}:00:00Z`);
   const failing = (name: string) => {
-    const run = { id: `run_${name}`, state: "timed_out", queued_at: queued(name), ended_at: ended(name) };
-    const later = { id: `r_${name}`, queued_at: "2026-11-28T22:00:00Z" };
-    return {
-      ...job(name, ["failed"]),
-      // Only skipped runs are left of one job's newest: it is asked for either end.
-      recent_runs:
-        name === "k"
-          ? [{ ...later, state: "skipped", ended_at: later.queued_at }]
-          : [{ ...later, state: "running" }, run],
+    const last_ended_run = { id: `run_${name}`, state: "timed_out", queued_at: queued(name), ended_at: ended(name) };
+    // Its newest runs do not have it: one of them ended before it.
+    const newest = {
+      id: `r_${name}`,
+      state: "failed",
+      queued_at: "2026-11-28T09:30:00Z",
+      ended_at: "2026-11-28T09:40:00Z",
     };
+    return { ...job(name, []), recent_runs: [newest], last_ended_run };
   };
   const stubs = await stubApi(page, {
     [at("jobs")]: {
@@ -137,16 +136,6 @@ test("the run each of the person's own failing jobs failed with needs them, the 
         if (params.get("owner") !== "me" || params.get("failing") !== "true") return { items: [] };
         if (params.get("page_token") === "two") return { items: names.slice(6).map(failing) };
         return { items: names.slice(0, 6).map(failing), next_page_token: "two" };
-      },
-    },
-    [at("runs")]: {
-      json: (params: URLSearchParams) => {
-        const id = params.get("job");
-        const state = params.get("state");
-        if (id !== "job_k" || !state) return { items: [] };
-        const ended_at = state === "timed_out" ? ended("k") : "2026-11-27T10:00:00Z";
-        const id_ = state === "timed_out" ? "run_k" : "run_k_before";
-        return { items: [fullRun(1, state, { job_id: id, job_name: "k", id: id_, ended_at })] };
       },
     },
   });
@@ -165,7 +154,7 @@ test("the run each of the person's own failing jobs failed with needs them, the 
   );
   await stubs.idle();
   const asked = stubs.sent.map((s) => new URL(s.request.url())).filter((u) => u.searchParams.has("job"));
-  expect(asked.map((u) => u.searchParams.get("job"))).toEqual(["job_k", "job_k"]);
+  expect(asked).toEqual([]);
 });
 
 test("a dashboard that changed right before its charts run is read again, and the newer one runs", async ({ page }) => {

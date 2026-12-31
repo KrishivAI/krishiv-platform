@@ -15,7 +15,7 @@
   import { choiceSearch, readChoices, runBody, type Choices } from "#lib/dashboards/choices.ts";
   import { hasRows, readDashboard } from "#lib/dashboards/document.ts";
   import { fixedPanels, savedTextsQuery } from "#lib/dashboards/fixed.ts";
-  import { fills, WIDE_COLUMNS } from "#lib/dashboards/flow.ts";
+  import { fills, flows, linesOf, WIDE_COLUMNS } from "#lib/dashboards/flow.ts";
   import Filters from "#lib/dashboards/Filters.svelte";
   import PageMenu from "#lib/dashboards/PageMenu.svelte";
   import Period from "#lib/dashboards/Period.svelte";
@@ -56,12 +56,29 @@
   }));
   /** Somebody saved between the read and the run: the rows are of a version that is not shown yet, so it is read. */
   const newer = $derived(object.data !== undefined && run.data !== undefined && run.data.version > object.data.version);
+  // Once for each run: a later one tries again, when that read failed.
+  let readAfter = "";
   $effect(() => {
-    if (newer) untrack(() => void object.refetch());
+    const answer = `${id} ${run.dataUpdatedAt}`;
+    if (!newer || answer === readAfter) return;
+    readAfter = answer;
+    untrack(() => void object.refetch());
   });
+  /** Its panels run by themselves once it is there. */
+  const unread = $derived(newer && object.isError);
+  const refresh = () => void (newer ? object.refetch() : run.refetch());
   const parts = $derived(new Map(newer ? [] : run.data?.panels.map((p) => [p.panel, p])));
   const phone = new MediaQuery("(max-width: 767px)");
   const panels = $derived(d?.panels ?? []);
+  const lines = $derived(linesOf(panels));
+  /** Panels that only follow each other may be more in a row of a very wide window; others stay where they were put. */
+  const widens = $derived(
+    flows(panels) &&
+      fills(
+        panels.map((p) => p.grid.w),
+        WIDE_COLUMNS,
+      ),
+  );
   const title = $derived(d?.title || object.data?.name || panelText.untitled());
   const refused = $derived(noCompute(run.error));
   const offer = $derived(object.data ? undefined : offerOf(object.error));
@@ -146,7 +163,7 @@
               run={run.data}
               error={run.error}
               {now}
-              retry={() => run.refetch()}
+              retry={refresh}
               back={home + search}
               onSaved={saved}
             />
@@ -189,7 +206,11 @@
           bind:this={menu}
           {title}
           change={mayChange && folded ? changeAt : undefined}
-          refresh={d.panels.some(hasRows) ? (run.isFetching ? null : () => void run.refetch()) : undefined}
+          refresh={d.panels.some(hasRows)
+            ? run.isFetching || (newer && object.isFetching)
+              ? null
+              : refresh
+            : undefined}
           history={() => open(choices, !history)}
           uncopied={(address) => (uncopied = address)}
         />
@@ -234,17 +255,10 @@
       <Empty title={m.noComputeTitle()} body={m.noComputeBody()} icon="lock" actions={toList} />
     {:else}
       {#if run.isError}<ErrorState error={run.error} onRetry={() => run.refetch()} />{/if}
-      {#if !run.isError || run.data}
+      {#if unread}<ErrorState error={object.error} onRetry={refresh} />{/if}
+      {#if (!run.isError || run.data) && !unread}
         <div class="db-wide">
-          <div
-            class={[
-              "db-flow",
-              fills(
-                d.panels.map((p) => p.grid.w),
-                WIDE_COLUMNS,
-              ) && "db-flow--18",
-            ]}
-          >
+          <div class={["db-flow", widens ? "db-flow--18" : "db-flow--placed"]}>
             {#each panels as p (`${id}/${p.id}`)}
               <Tile
                 {ws}
@@ -252,9 +266,10 @@
                 run={parts.get(p.id)}
                 renewing={run.isFetching && run.data !== undefined}
                 {now}
-                retry={() => run.refetch()}
+                retry={refresh}
                 fixed={fixed.has(p.id)}
                 flow
+                lines={lines.get(p.id)}
               />
             {/each}
           </div>

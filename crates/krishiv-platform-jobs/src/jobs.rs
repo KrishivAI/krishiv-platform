@@ -346,10 +346,11 @@ pub(crate) struct Row {
     pub(crate) version_id: Uuid,
     pub(crate) definition: String,
     pub(crate) recent_runs: String,
+    pub(crate) last_ended_run: Option<String>,
     pub(crate) next_run_us: Option<i64>,
 }
 
-/// A run of [`Row::recent_runs`], as [`ROW_SELECT`] writes it.
+/// A run of [`Row::recent_runs`] or [`Row::last_ended_run`], as [`ROW_SELECT`] writes it.
 #[derive(Deserialize)]
 struct StoredBrief {
     id: Uuid,
@@ -383,6 +384,12 @@ const ROW_SELECT: &str = "\
             FROM (SELECT r.id, r.state, r.queued_at, r.ended_at FROM runs r \
                   WHERE r.org_id = j.org_id AND r.workspace_id = j.workspace_id AND r.job_id = j.id \
                   ORDER BY r.queued_at DESC, r.id DESC LIMIT 10) b)::text AS recent_runs, \
+           (SELECT json_build_object('id', r.id, 'state', r.state, 'queued_us', \
+                       (extract(epoch FROM r.queued_at) * 1000000)::bigint, 'ended_us', \
+                       (extract(epoch FROM r.ended_at) * 1000000)::bigint)::text FROM runs r \
+            WHERE r.org_id = j.org_id AND r.workspace_id = j.workspace_id AND r.job_id = j.id \
+              AND r.ended_at IS NOT NULL AND r.state <> 'skipped' \
+            ORDER BY r.ended_at DESC, r.id DESC LIMIT 1) AS last_ended_run, \
             (SELECT (extract(epoch FROM min(t.next_fire_at)) * 1000000)::bigint FROM job_triggers t \
              WHERE t.org_id = j.org_id AND t.workspace_id = j.workspace_id AND t.job_id = j.id AND t.enabled) \
                 AS next_run_us \
@@ -414,6 +421,7 @@ pub(crate) fn row_of(r: &sqlx::postgres::PgRow) -> Result<Row, sqlx::Error> {
         version_id: r.try_get("version_id")?,
         definition: r.try_get("definition")?,
         recent_runs: r.try_get("recent_runs")?,
+        last_ended_run: r.try_get("last_ended_run")?,
         next_run_us: r.try_get("next_run_us")?,
     })
 }
@@ -441,17 +449,23 @@ pub(crate) fn principal(id: Uuid, kind: Option<&str>, name: Option<String>) -> J
 fn briefs(text: &str) -> Result<Vec<RunBrief>, ApiError> {
     let stored: Vec<StoredBrief> =
         serde_json::from_str(text).map_err(|_| internal("a job's recent runs do not parse"))?;
-    stored
-        .into_iter()
-        .map(|run| {
-            Ok(RunBrief {
-                id: RunId::from_uuid(run.id).to_string(),
-                state: run_state_text(&run.state).to_owned(),
-                queued_at: time_text(run.queued_us)?,
-                ended_at: run.ended_us.map(time_text).transpose()?,
-            })
-        })
-        .collect()
+    stored.into_iter().map(brief).collect()
+}
+
+/// [`Row::last_ended_run`] in the API's form.
+fn last_ended(text: &str) -> Result<RunBrief, ApiError> {
+    let stored = serde_json::from_str(text)
+        .map_err(|_| internal("a job's last ended run does not parse"))?;
+    brief(stored)
+}
+
+fn brief(run: StoredBrief) -> Result<RunBrief, ApiError> {
+    Ok(RunBrief {
+        id: RunId::from_uuid(run.id).to_string(),
+        state: run_state_text(&run.state).to_owned(),
+        queued_at: time_text(run.queued_us)?,
+        ended_at: run.ended_us.map(time_text).transpose()?,
+    })
 }
 
 fn run_as_not_allowed(message: &'static str, hint: &'static str) -> ApiError {
@@ -503,6 +517,7 @@ pub(crate) fn job_of(row: &Row) -> Result<Job, ApiError> {
         created_at: time_text(row.created_us)?,
         updated_at: time_text(row.updated_us)?,
         recent_runs: briefs(&row.recent_runs)?,
+        last_ended_run: row.last_ended_run.as_deref().map(last_ended).transpose()?,
         next_run_at: row.next_run_us.map(time_text).transpose()?,
         version: row.version,
     })

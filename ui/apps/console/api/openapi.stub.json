@@ -34775,6 +34775,17 @@
             "format": "int64",
             "type": "integer"
           },
+          "last_ended_run": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RunBrief",
+                "description": "Its run that ended last, a skipped one apart: the one the filters `failing` and `last_result` judge it by. It may\nbe older than `recent_runs`; null before a run ended."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "recent_runs": {
             "type": "array",
             "items": {

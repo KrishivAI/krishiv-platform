@@ -9833,6 +9833,7 @@ export interface components {
             definition: Record<string, never>;
             /** @description `job_…`. */
             id: string;
+            last_ended_run?: components["schemas"]["RunBrief"] | null;
             /** @description `console`, or the project that manages it. */
             managed_by: string;
             /** @description The name. */
@@ -12880,7 +12881,7 @@ export interface components {
             /** @description Why it waits, when it does ([`crate::model::WaitReason`]). */
             wait_reason?: string | null;
         };
-        /** @description A run in [`Job::recent_runs`]. */
+        /** @description A run in [`Job::recent_runs`] and [`Job::last_ended_run`]. */
         RunBrief: {
             /** @description When it ended. */
             ended_at?: string | null;

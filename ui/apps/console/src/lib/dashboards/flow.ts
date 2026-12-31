@@ -4,7 +4,7 @@
 // server keeps cells (x, y, w, h). A panel that is moved or made wider lays all of them out again, so that the order
 // read from the cells is the order shown; one added or removed leaves the others where somebody put them. Like
 // `edit.ts` it works on the stored document and returns a new one, and fields this console does not know stay.
-import { GRID_COLUMNS, readGrid, type Source, type Viz } from "./document.ts";
+import { GRID_COLUMNS, readGrid, type Panel, type Source, type Viz } from "./document.ts";
 import { freeName, MAX_PANELS, MAX_ROWS, overlap, panelsOf, same, SIZES, type Raw } from "./edit.ts";
 
 /** The narrowest a person can make a panel: a quarter of the page. */
@@ -18,6 +18,40 @@ export const inOrder = (doc: Raw): Raw[] =>
     .map((panel) => ({ panel, grid: readGrid(panel.grid) }))
     .sort((a, b) => a.grid.y - b.grid.y || a.grid.x - b.grid.x)
     .map(({ panel }) => panel);
+
+/** The lines of the page's grid that a panel starts and ends at. */
+export type Lines = { from: number; to: number };
+
+/**
+ * The rows the panels take on the page, where a row is as high as what it shows: one for each height at which a panel
+ * starts. So a panel stays under, beside or across from another as it was placed, and no row is empty.
+ */
+export function linesOf(panels: readonly Panel[]): Map<string, Lines> {
+  const tops = [...new Set(panels.map((p) => p.grid.y))].sort((a, b) => a - b);
+  return new Map(
+    panels.map(({ id, grid: { y, h } }) => {
+      const next = tops.findIndex((top) => top >= y + h);
+      return [id, { from: tops.indexOf(y) + 1, to: (next < 0 ? tops.length : next) + 1 }];
+    }),
+  );
+}
+
+/** Whether the panels, in the order they are read, only follow each other: then a wider grid may hold them otherwise. */
+export function flows(panels: readonly Panel[]): boolean {
+  let x = 0;
+  let row = 0;
+  const lines = linesOf(panels);
+  return panels.every(({ id, grid }) => {
+    if (row === 0 || x + grid.w > GRID_COLUMNS) {
+      x = 0;
+      row += 1;
+    }
+    const at = lines.get(id);
+    const here = grid.x === x && at?.from === row && at.to === row + 1;
+    x += grid.w;
+    return here;
+  });
+}
 
 /** The document with these panels, one after the other from the left; one that does not fit starts the next row. */
 function laidOut(doc: Raw, panels: readonly Raw[]): Raw {

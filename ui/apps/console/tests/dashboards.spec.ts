@@ -301,6 +301,47 @@ test("the arrow keys read a chart, and its rows are a table away", async ({ page
   await expect(bars.locator("[aria-live]")).toHaveText(/Germany.*18,400/);
 });
 
+test("a newer version that cannot be read is said, and Refresh reads it again", async ({ page }) => {
+  const overrides = salesPage();
+  const object = overrides[`GET ${WS}/dashboards/${SALES}`] as { json: { version: number } };
+  const run = overrides[`POST ${RUN}`] as { json: object };
+  const newer = { ...object.json, version: object.json.version + 1 };
+  overrides[`GET ${WS}/dashboards/${SALES}`] = [
+    object,
+    { status: 500, json: { error: { code: "INTERNAL", message: "no" } } },
+  ];
+  overrides[`POST ${RUN}`] = { json: { ...run.json, version: newer.version } };
+  const { stubs } = await open(page, SALES_PAGE, overrides);
+  const failed = page.getByRole("main").getByRole("alert");
+  await expect(failed).toBeVisible({ timeout: 15_000 });
+  // The page's read, then the second one with its two more tries: it does not ask without end.
+  expect(stubs.sent.filter((s) => s.path === `${WS}/dashboards/${SALES}`)).toHaveLength(4);
+  await expect(tile(page, "Orders")).toHaveCount(0);
+  overrides[`GET ${WS}/dashboards/${SALES}`] = { json: newer };
+  await choose(page, "Sales", "Refresh");
+  await expect(tile(page, "Orders")).toContainText("1,284");
+  await expect(failed).toHaveCount(0);
+});
+
+for (const mode of ["", "?change=1"])
+  test(`a panel stays where it was put${mode && ", while they are arranged too"}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const cells: Record<string, object> = {
+      orders: { x: 0, y: 0, w: 6, h: 4 },
+      revenue: { x: 0, y: 4, w: 6, h: 4 },
+      late: { x: 6, y: 8, w: 6, h: 5 },
+    };
+    const panels = DOCUMENT.panels.filter((p) => cells[p.id]).map((p) => ({ ...p, grid: cells[p.id] }));
+    await open(page, SALES_PAGE + mode, salesPage({ panels }));
+    await expect(tile(page, "Orders")).toContainText("1,284");
+    const box = async (name: string) => (await tile(page, name).boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 };
+    const [orders, revenue, late] = [await box("Orders"), await box("Revenue"), await box("Late orders")];
+    expect(revenue.x).toBe(orders.x);
+    expect(revenue.y).toBeGreaterThanOrEqual(orders.y + orders.height);
+    expect(late.x).toBeGreaterThanOrEqual(orders.x + orders.width);
+    expect(late.y).toBeGreaterThanOrEqual(revenue.y + revenue.height);
+  });
+
 test("on a phone the panels stack in the order the editor has", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const last = DOCUMENT.panels.map((p) => (p.id === "revenue" ? { ...p, grid: { x: 0, y: 20, w: 3, h: 2 } } : p));

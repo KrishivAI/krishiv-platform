@@ -62,27 +62,13 @@ export const homeRunsQuery = (ws: string, enabled: boolean) => ({
   refetchInterval: RUNS_POLL_MS,
 });
 
-const FAILED = ["failed", "timed_out"];
-/** How many jobs are asked for their failed run. */
-const JOBS_ASKED = 2 * ROWS_SHOWN;
-
 /** A failed run as a row needs it. */
 export type FailedRun = Pick<Run, "id" | "job_id" | "job_name" | "state" | "queued_at" | "ended_at">;
 
 /**
- * The run a failing job failed with, when it is one of the ten newest that a job has with it. It is not when they were
- * skipped or still run, or when one that was queued before them ended last.
- */
-function lastFailure({ id, name, recent_runs: runs = [] }: Job): FailedRun | undefined {
-  const [last] = newest(runs.filter((r) => r.ended_at && r.state !== "skipped"));
-  if (!last || !FAILED.includes(last.state)) return undefined;
-  return { ...last, state: last.state as Run["state"], job_id: id, job_name: name };
-}
-
-/**
  * The caller's jobs whose last run failed, each as that run, newest first. Home's own `failed_runs` is always empty, and
- * the run list has no filter for the caller's jobs, so each job gives its own; one whose newest runs do not have it is
- * asked for it. The job list has its own order, so all of the failing ones are read.
+ * the run list has no filter for the caller's jobs, so each job gives the run that ended last. The job list has its own
+ * order, so all of the failing ones are read.
  */
 export const failedRunsQuery = (ws: string, enabled: boolean) => ({
   queryKey: ["w", ws, "run", "list", "home", "failed"],
@@ -97,22 +83,11 @@ export const failedRunsQuery = (ws: string, enabled: boolean) => ({
       token = page.next_page_token ?? undefined;
       if (!token) break;
     }
-    const known = jobs.flatMap((job) => lastFailure(job) ?? []);
-    const runs = await Promise.all(
-      jobs
-        .filter((job) => !known.some((run) => run.job_id === job.id))
-        .slice(0, JOBS_ASKED)
-        .map(async ({ id }) => {
-          const found = await Promise.all(
-            FAILED.map(async (state) => {
-              const query = { job: id, state: state as Run["state"], page_size: 1 };
-              return body(await api.GET("/api/v1/w/{ws}/runs", { params: { path, query } })).items;
-            }),
-          );
-          return newest(found.flat()).slice(0, 1);
-        }),
+    return newest(
+      jobs.flatMap(({ id, name, last_ended_run: run }): FailedRun[] =>
+        run ? [{ ...run, state: run.state as Run["state"], job_id: id, job_name: name }] : [],
+      ),
     );
-    return newest([...known, ...runs.flat()]);
   },
   enabled,
   staleTime: 0,
@@ -273,7 +248,7 @@ export function recentRow(item: RecentItem, queries: readonly QueryRecord[]): Re
   };
 }
 
-/** Statements that are no work of the person's: those of a dashboard's charts, by their id or their text. */
+/** Statements that are no work of the person's: those of Home's own charts, by their id or their text. */
 export type Skipped = { ids: ReadonlySet<string>; texts: ReadonlySet<string> };
 
 /**
@@ -479,13 +454,12 @@ export const chartsOf = (panels: readonly Panel[]): Panel[] =>
     .slice(0, CHARTS_SHOWN);
 
 /**
- * The statements in these dashboards' panels, as their runs write them. A query's record does not say that a dashboard
- * ran it, so one the person ran with the very same text is taken for the dashboard's.
+ * The statements of the charts Home shows, as their runs write them. A query's record does not say that a dashboard ran
+ * it, so one of an earlier visit is known by its text, and one the person ran with the very same text is taken for it.
+ * Other panels are not Home's: their queries stay in "Continue", or the person's own work with that text would go.
  */
-export const boardTexts = (boards: readonly HomeBoard[]): Set<string> =>
-  new Set(
-    boards.flatMap(({ board }) => board.panels.flatMap((p) => (p.source.type === "sql" ? [p.source.sql.trim()] : []))),
-  );
+export const chartTexts = (charts: readonly Panel[]): Set<string> =>
+  new Set(charts.flatMap((p) => (p.source.type === "sql" ? [p.source.sql.trim()] : [])));
 
 /**
  * How many columns each part takes, of 12 and in a very wide window of 18, so that every row is full: "Needs you" takes
