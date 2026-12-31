@@ -85,6 +85,28 @@ export const deployStateQuery = (ws: string, pipeline: string, number: number) =
   },
 });
 
+/** The number of the version that is live, for a plan made against the engine's version `engine`: the plan names no
+ * version of the files. `null` when the engine's was not put live here. Kept as first read: the deploy of the plan makes
+ * another version live, and the plan's page still compares with the one before. */
+export const liveBeforeQuery = (ws: string, pipeline: string, engine: number) => ({
+  queryKey: [...pipelinesKey(ws), pipeline, "live-before", engine] as const,
+  staleTime: "static" as const,
+  queryFn: async (): Promise<number | null> => {
+    let token: string | null | undefined;
+    do {
+      const read: { items: PipelineVersion[]; next_page_token?: string | null } = body(
+        await api.GET("/api/v1/w/{ws}/pipelines/{pipeline}/versions", {
+          params: { path: { ws, pipeline }, query: { page_size: 50, ...(token ? { page_token: token } : {}) } },
+        }),
+      );
+      const live = read.items.find((v) => v.state === "live");
+      if (live) return live.number;
+      token = read.next_page_token;
+    } while (token);
+    return null;
+  },
+});
+
 /** What the last check found, for someone who may only read the pipeline. */
 export const changesQuery = (ws: string, pipeline: string) => ({
   queryKey: [...pipelinesKey(ws), pipeline, "plan"] as const,

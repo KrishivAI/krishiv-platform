@@ -25,6 +25,8 @@ export const updatesLabel = (): string => msg("pipelines-page", "updatesLabel", 
 export const noUpdatesTitle = (): string => msg("pipelines-page", "noUpdatesTitle", "No updates yet");
 export const noUpdatesBody = (): string => msg("pipelines-page", "noUpdatesBody", "An update brings the tables of this pipeline up to date. Every update is listed here.");
 export const showMore = (): string => msg("pipelines-page", "showMore", "Show more");
+export const moreFailed = (): string => msg("pipelines-page", "moreFailed", "The older updates could not be read");
+export const updatesStale = (): string => msg("pipelines-page", "updatesStale", "The updates could not be read again, so this page may be out of date");
 export const brokeTable = (values: { name: string | number }): string => msg("pipelines-page", "brokeTable", "{name} could not be updated", values);
 export const broke = (): string => msg("pipelines-page", "broke", "The last update failed");
 export const failedAt = (values: { time: string | number }): string => msg("pipelines-page", "failedAt", "The update of {time} failed.", values);

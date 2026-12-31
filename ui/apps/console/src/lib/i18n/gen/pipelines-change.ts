@@ -21,6 +21,7 @@ export const keep = (values: { name: string | number }): string => msg("pipeline
 export const rebuild = (values: { name: string | number }): string => msg("pipelines-change", "rebuild", "Build {name} again", values);
 export const files = (): string => msg("pipelines-change", "files", "What changed");
 export const filesSame = (): string => msg("pipelines-change", "filesSame", "The files are the same as in the live version.");
+export const filesUnknown = (): string => msg("pipelines-change", "filesUnknown", "The live version was not put live here, so its files cannot be compared.");
 export const readers = (): string => msg("pipelines-change", "readers", "Who reads this table");
 export const readersOf = (values: { name: string | number }): string => msg("pipelines-change", "readersOf", "Who reads {name}", values);
 export const readersNone = (): string => msg("pipelines-change", "readersNone", "No other table of this pipeline reads it.");

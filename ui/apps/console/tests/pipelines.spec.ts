@@ -4,7 +4,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { CAPABILITIES, NOW, stubApi, type Overrides } from "./stubs";
-import { FILES, GONE, ORDERS, PIPELINES, PLAN, VERSIONS, version } from "./stubs-pipelines";
+import { FAILED, FILES, GONE, ORDERS, PIPELINES, PLAN, RUNNING, VERSIONS, version } from "./stubs-pipelines";
 import { fitsEverywhere } from "./widths";
 
 const LIST = "/w/acme/pipelines";
@@ -138,6 +138,29 @@ test.describe("a pipeline", () => {
     ).toHaveAttribute("aria-current", /page|true/);
   });
 
+  test("tells the next update in the schedule's time zone, and marks a failed one in the list beside", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await open(page, PAGE);
+    await expect(page.getByRole("main")).toContainText("tomorrow at 06:00 Europe/Berlin");
+    await expect(page.getByRole("link", { name: /^orders_daily\s?, its last update failed$/ })).toBeVisible();
+  });
+
+  test("on a phone its tables stand in the order the data flows", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await open(page, PAGE);
+    const rows = page.getByRole("list", { name: "Datasets of this pipeline and what they read" }).getByRole("listitem");
+    await expect(rows).toHaveCount(4);
+    const names = await rows.allInnerTexts();
+    expect(names.map((text) => /orders(_raw|_new|_by_day)?/.exec(text)?.[0])).toEqual([
+      "orders",
+      "orders_raw",
+      "orders_new",
+      "orders_by_day",
+    ]);
+  });
+
   test("each of its settings views opens from beside it, and leads back", async ({ page }) => {
     await open(page, PAGE);
     for (const [name, search] of [
@@ -245,6 +268,25 @@ test.describe("a pipeline", () => {
     await expect(page.getByRole("button", { name: "Restore" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Update now" })).toHaveCount(0);
     expect(stubs.sent.filter((s) => s.method === "DELETE")).toHaveLength(1);
+  });
+
+  test("says when its updates could not be read again, or older ones not at all", async ({ page }) => {
+    await page.clock.install({ time: new Date(NOW) });
+    const down = { status: 503, json: { error: { code: "unavailable", message: "Down.", support_id: "s-1" } } };
+    const first = Array.from({ length: 6 }, (_, i) => ({ ...FAILED, id: `run_a${i}` }));
+    const overrides: Overrides = {
+      [`GET ${ONE}/updates`]: { json: { items: [{ ...RUNNING, id: "run_9" }, ...first], next_page_token: "p2" } },
+    };
+    await stubApi(page, overrides);
+    await page.goto(PAGE);
+    const main = page.getByRole("main");
+    const more = main.getByRole("button", { name: "Show more" });
+    await more.click();
+    overrides[`GET ${ONE}/updates`] = down;
+    await more.click();
+    for (let i = 0; i < 5; i += 1) await page.clock.runFor(2_000);
+    await expect(main.getByText(/could not be read/)).toBeVisible();
+    await expect(main.getByRole("list", { name: "Updates of this pipeline" }).getByRole("link")).toHaveCount(7);
   });
 
   for (const [what, path] of [
@@ -486,6 +528,18 @@ test.describe("the editor", () => {
     await expect(page).toHaveURL(new RegExp(`${PAGE}$`));
   });
 
+  test("a session that is over leads out of the editor without a question", async ({ page }) => {
+    await open(page, EDIT, {
+      [`PATCH ${ONE}`]: refusal(412, "KRISHIV_CONFLICT", "It changed."),
+      [`GET ${ONE}`]: [{ json: ORDERS }, refusal(401, "KRISHIV_UNAUTHENTICATED", "Sign in first.")],
+    });
+    await files(page).getByText("orders.sql").click();
+    await type(page, "sql/orders.sql", "-- mine");
+    await page.keyboard.press("Control+s");
+    await expect(page).toHaveURL(/\/login\?next=/);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+
   test("starts from an older version, not saved yet", async ({ page }) => {
     await open(page, `${EDIT}?from=2`);
     await expect(page.getByText("The files of version 2, not saved yet.")).toBeVisible();
@@ -569,6 +623,52 @@ test.describe("your change", () => {
       fingerprint: "fp-1",
     });
     expect(sent?.request.headers()["idempotency-key"]).toBeTruthy();
+  });
+
+  test("compares with the files that are live, whatever was saved since, also once it is live itself", async ({
+    page,
+  }) => {
+    const live = { ...version(3, "live"), files: FILES };
+    let deployed = false;
+    const { stubs, change, go } = await start(page, {
+      [`POST ${ONE}:validate`]: { json: { ...PLAN, version: 5, compared_with: 4 } },
+      [`GET ${ONE}/versions`]: {
+        json: (q: URLSearchParams) => {
+          if (deployed) return { items: [version(5, "live"), version(4, "saved"), version(2, "superseded")] };
+          return q.has("page_token")
+            ? { items: VERSIONS.slice(1) }
+            : { items: [version(5, "saved"), version(4, "saved")], next_page_token: "p2" };
+        },
+      },
+      [`GET ${ONE}/versions/5`]: { json: { ...live, number: 5 } },
+      [`GET ${ONE}/versions/4`]: { json: { ...live, number: 4, state: "saved" } },
+      [`POST ${ONE}:deploy`]: { json: version(5, "live") },
+    });
+    const diff = page.getByRole("region", { name: "Changes in sql/orders.sql" });
+    await expect(diff).toContainText("sum(amount)");
+    await change.getByRole("radio", { name: /Keep the rows of/ }).check();
+    deployed = true;
+    const read = () => stubs.sent.filter((s) => s.method === "GET" && s.path === `${ONE}/versions/5`).length;
+    const before = read();
+    await go.click();
+    await expect(change.getByText("Version 5 is live.")).toBeVisible();
+    // The deploy has what is shown read again.
+    await expect.poll(read).toBeGreaterThan(before);
+    await expect(diff).toContainText("sum(amount)");
+  });
+
+  test("says when the live version is not one of these", async ({ page }) => {
+    await start(page, { [`GET ${ONE}/versions`]: { json: { items: [version(3, "saved"), version(2, "diverged")] } } });
+    await expect(page.getByText("The live version was not put live here")).toBeVisible();
+  });
+
+  test("its address opened anew shows the files, also after a check", async ({ page }) => {
+    await open(page, `${EDIT}?change=1`, { [`POST ${ONE}:validate`]: { json: PLAN } });
+    await page.getByRole("button", { name: "Check", exact: true }).click();
+    await expect(page.getByRole("status").filter({ hasText: "No problems" })).toBeVisible();
+    await expect(files(page)).toBeVisible();
+    await see(page).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Your change");
   });
 
   test("follows a deploy until it ends", async ({ page }) => {

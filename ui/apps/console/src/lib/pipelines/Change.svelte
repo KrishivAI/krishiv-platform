@@ -28,7 +28,14 @@
   import { memberNamed, membersOf } from "./graph.ts";
   import { changedDatasets, datasetsOf, deployBody, fileChanges, problemsOf, undecided } from "./model.ts";
   import type { Decision, Pipeline, PipelinePlan, PlannedDataset } from "./model.ts";
-  import { deployPipeline, deployStateQuery, pipelinesKey, resumeDeploy, versionQuery } from "./queries.ts";
+  import {
+    deployPipeline,
+    deployStateQuery,
+    liveBeforeQuery,
+    pipelinesKey,
+    resumeDeploy,
+    versionQuery,
+  } from "./queries.ts";
   import { changeText, kindText, stateText } from "./text.ts";
 
   let {
@@ -173,11 +180,15 @@
   // ---- Beside it: the changed lines, and who reads the changed tables ------------------------------------------------
 
   const after = createQuery(() => versionQuery(ws, pipeline.id, plan.version));
-  const before = createQuery(() => ({
-    ...versionQuery(ws, pipeline.id, plan.compared_with ?? 0),
+  const was = createQuery(() => ({
+    ...liveBeforeQuery(ws, pipeline.id, plan.compared_with ?? 0),
     enabled: plan.compared_with != null,
   }));
-  const readFailed = $derived([after, before].find((q) => q.isError));
+  const before = createQuery(() => ({
+    ...versionQuery(ws, pipeline.id, was.data ?? 0),
+    enabled: was.data != null,
+  }));
+  const readFailed = $derived([after, was, before].find((q) => q.isError));
   const files = $derived(
     after.data?.files && (plan.compared_with == null || before.data?.files)
       ? fileChanges(before.data?.files ?? [], after.data.files)
@@ -202,6 +213,8 @@
 {#snippet beside()}
   {#if readFailed}
     <ErrorState read error={readFailed.error} onRetry={() => void readFailed.refetch()} />
+  {:else if was.data === null}
+    <p>{c.filesUnknown()}</p>
   {:else if !files}
     <Loading lines={4} />
   {:else}

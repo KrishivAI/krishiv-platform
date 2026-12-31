@@ -18,6 +18,8 @@
   "noUpdatesTitle": "No updates yet",
   "noUpdatesBody": "An update brings the tables of this pipeline up to date. Every update is listed here.",
   "showMore": "Show more",
+  "moreFailed": "The older updates could not be read",
+  "updatesStale": "The updates could not be read again, so this page may be out of date",
   "brokeTable": "{name} could not be updated",
   "broke": "The last update failed",
   "failedAt": "The update of {time} failed.",

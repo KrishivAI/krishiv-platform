@@ -39,7 +39,7 @@
     runs: readonly PipelineRun[];
     now: number;
     /** Reads the next page, while there is one. */
-    more: { busy: boolean; read: () => void } | undefined;
+    more: { busy: boolean; failed: unknown; read: () => void } | undefined;
   } = $props();
 
   /** How many updates the list has before "Show more". */
@@ -117,6 +117,7 @@
         />
       {/each}
     </ul>
+    {#if more?.failed}<ErrorState error={more.failed} title={m.moreFailed()} />{/if}
     {#if listed.length < runs.length || more}
       <div class="jb-more">
         <button

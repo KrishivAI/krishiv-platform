@@ -101,7 +101,8 @@ const dataset = (
 export const PLAN: Schemas["PipelinePlan"] = {
   version: 3,
   fingerprint: "fp-1",
-  compared_with: 2,
+  // A version of the engine, which counts its own.
+  compared_with: 41,
   datasets: [
     dataset("main.sales.orders_raw", "unchanged", { reads: ["main.sales.orders"] }),
     dataset("main.sales.orders_new", "added"),

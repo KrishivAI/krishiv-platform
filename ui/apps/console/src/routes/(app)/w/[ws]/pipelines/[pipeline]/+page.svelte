@@ -319,6 +319,9 @@
       {:else if runs.isError && runList.length === 0}
         <ErrorState read error={runs.error} onRetry={() => void runs.refetch()} />
       {:else}
+        {#if runs.isError && !runs.isFetchNextPageError}
+          <ErrorState error={runs.error} title={t.updatesStale()} onRetry={() => void runs.refetch()} />
+        {/if}
         <Lazy load={overview} loading={Loading}>
           {#snippet children(Overview)}
             {#key p.id}
@@ -330,7 +333,11 @@
                 runs={runList}
                 {now}
                 more={runs.hasNextPage
-                  ? { busy: runs.isFetchingNextPage, read: () => void runs.fetchNextPage() }
+                  ? {
+                      busy: runs.isFetchingNextPage,
+                      failed: runs.isFetchNextPageError ? runs.error : undefined,
+                      read: () => void runs.fetchNextPage(),
+                    }
                   : undefined}
               />
             {/key}

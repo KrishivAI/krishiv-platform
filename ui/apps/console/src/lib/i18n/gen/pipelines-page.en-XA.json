@@ -18,6 +18,8 @@
   "noUpdatesTitle": "[Ñö üpdátéš ýét ····]",
   "noUpdatesBody": "[Åñ üpdáté brîñgš thé tábléš öf thîš pîpélîñé üp tö dáté. Évérý üpdáté îš lîštéd héré. ································]",
   "showMore": "[Šhöw möré ··]",
+  "moreFailed": "[Thé öldér üpdátéš çöüld ñöt bé réád ············]",
+  "updatesStale": "[Thé üpdátéš çöüld ñöt bé réád ágáîñ, šö thîš págé máý bé öüt öf dáté ··························]",
   "brokeTable": "[{name} çöüld ñöt bé üpdátéd ·········]",
   "broke": "[Thé lášt üpdáté fáîléd ·······]",
   "failedAt": "[Thé üpdáté öf {time} fáîléd. ··········]",

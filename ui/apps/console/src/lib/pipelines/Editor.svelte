@@ -13,6 +13,7 @@
   import * as c from "#lib/i18n/gen/pipelines-change.ts";
   import * as m from "#lib/i18n/gen/pipelines-edit.ts";
   import * as p from "#lib/i18n/gen/pipelines.ts";
+  import { leavesSession } from "#lib/nav.ts";
   import "#lib/sql/sql.css";
   import SqlEditor from "#lib/sql/SqlEditor.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -290,10 +291,10 @@
   }
 
   /** "Your change" stands in place of the files, with an address of its own, so the browser's Back leads to them.
-   * An address opened without a check shows the files. */
-  const changing = $derived(plan !== undefined && page.url.searchParams.has("change"));
-  $effect(() => onchanging(changing));
+   * An address opened anew shows the files until the change is asked for. */
   let asked = $state(false);
+  const changing = $derived(asked && plan !== undefined && page.url.searchParams.has("change"));
+  $effect(() => onchanging(changing));
   let pushed = false;
   function turn(change: boolean, replaceState: boolean): void {
     const query = [...page.url.searchParams].filter(([name]) => name !== "change");
@@ -385,7 +386,7 @@
   let target: URL | null = null;
   let passing = false;
   beforeNavigate(({ willUnload, cancel, to }) => {
-    if (passing || !dirty) return;
+    if (passing || !dirty || leavesSession(to)) return;
     // Between the files and the change of this pipeline nothing is lost.
     if (!willUnload && to?.url.pathname === page.url.pathname) return;
     cancel();
