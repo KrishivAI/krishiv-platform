@@ -18,6 +18,7 @@ pub mod connectors;
 pub mod external;
 pub mod foreign;
 pub mod listing;
+mod object;
 pub mod routes;
 mod sessions;
 pub mod store;
@@ -67,6 +68,9 @@ pub enum Need {
 pub trait RightsView: Send + Sync {
     /// Whether the caller may make connections (`CREATE CONNECTION` on the workspace).
     fn may_create(&self) -> bool;
+    /// Whether the caller is in the workspace, so that they may read its operations. Being an organization admin does
+    /// not make them.
+    fn uses_workspace(&self) -> bool;
     /// The caller's right to a connection.
     fn connection(&self, id: Uuid, owner: Uuid, need: Need) -> Right;
     /// The caller's right to `READ` the secret at the end of this path, which starts at its catalog. Being an

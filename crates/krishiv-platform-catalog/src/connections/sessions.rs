@@ -23,7 +23,7 @@ use crate::context::store::{Position, Tenant};
 
 /// Some sessions of a connection that are in use, or were a moment ago.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
-pub struct ConnectionSession {
+pub(crate) struct ConnectionSession {
     /// Tells it from the others.
     pub id: String,
     /// The compute that has them; `null` for the platform's own.
@@ -38,7 +38,7 @@ pub struct ConnectionSession {
 }
 
 /// `GET /api/v1/w/{ws}/connections/{con}/sessions`.
-pub static CONNECTION_SESSIONS: RouteEntry = RouteEntry::new(
+pub(crate) static CONNECTION_SESSIONS: RouteEntry = RouteEntry::new(
     Method::Get,
     "/api/v1/w/{ws}/connections/{con}/sessions",
     MANAGER,

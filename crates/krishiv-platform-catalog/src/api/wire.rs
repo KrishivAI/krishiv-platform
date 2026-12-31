@@ -692,23 +692,24 @@ pub struct MuteAnswer {
 pub struct AlertEventItem {
     /// The event's id.
     pub id: i64,
-    /// The rule that fired; the table's own id for a table rule. `null` when it is a subject the caller may not see.
+    /// The rule that fired; the table's own id for a table rule, the alert's for an alert. `null` when it is a subject the caller may not see.
     pub rule_id: Option<String>,
-    /// The rule's name (`Late`, `Volume drop` or `Small load` for a table rule), `null` as `rule_id` is.
+    /// The rule's name (`Late`, `Volume drop` or `Small load` for a table rule, the alert's name for an alert), `null` as `rule_id` is.
     pub rule_name: Option<String>,
-    /// What was found, such as `table_late`, `table_volume_drop` or `table_small_load`.
+    /// What was found, such as `table_late`, `table_volume_drop`, `table_small_load`, or `chart` for an alert.
     pub kind: String,
     /// When (RFC 3339).
     pub fired_at: String,
     /// When it ended, `null` while it is open.
     pub resolved_at: Option<String>,
-    /// What `subject_id` names, such as `table`.
+    /// What `subject_id` names: `table`, or for an alert `alert` (its condition triggered) or `alert_run_as` (who it
+    /// runs as may not run it).
     pub subject_kind: String,
     /// What the event is about, `null` when the caller may not see it.
     pub subject_id: Option<String>,
     /// `true` when the caller may not see the subject: the event is listed without what would name it.
     pub subject_hidden: bool,
-    /// The numbers the rule compared, by kind; `null` when the caller may not read them (a table's need `READ`,
+    /// The numbers the rule compared, by kind, none for an alert; `null` when the caller may not read them (a table's need `READ`,
     /// and no row filter or column mask that applies to the caller).
     #[schema(value_type = Option<Object>)]
     pub figures: Option<serde_json::Value>,

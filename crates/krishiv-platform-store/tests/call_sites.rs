@@ -155,6 +155,12 @@ const ALLOWED: &[(&str, &str)] = &[
     ),
     // Who may read a watched volume: the dynamic texts join a constant and a constant.
     ("crates/platformd/src/job_volumes.rs", "AssertSqlSafe"),
+    // The advice on compute sizes reads `query_history` in its caller's workspace transaction: the text holds the two
+    // constant conditions `USAGE` and `MEASURED`, and every value is bound.
+    (
+        "crates/krishiv-platform-cost/src/size_advice.rs",
+        "AssertSqlSafe",
+    ),
     // The jobs event triggers: the search for triggers with an event to read, over every organization. The
     // dynamic texts join constants only.
     (
@@ -641,6 +647,26 @@ fn cross_organization_entry_points_and_unchecked_sql_are_listed() -> Result<(), 
     assert!(
         unlisted.is_empty(),
         "add these to ALLOWED, with a reason in review: {unlisted:?}"
+    );
+    Ok(())
+}
+
+/// An alert's statement runs as the alert's run-as principal, so only the evaluator, which asks first whether that
+/// principal may still run, builds one (T12 DB1-c).
+#[test]
+fn only_the_evaluator_builds_an_alert_statement() -> Result<(), Box<dyn Error>> {
+    let mut found: Vec<_> = library_files()?
+        .into_iter()
+        .filter(|(_, library)| library.contains("AlertStatement {"))
+        .map(|(relative, _)| relative)
+        .collect();
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            "crates/krishiv-platform-api/src/alert_statement.rs",
+            "crates/krishiv-platform-dashboards/src/evaluator.rs",
+        ]
     );
     Ok(())
 }

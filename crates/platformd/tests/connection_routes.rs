@@ -19,8 +19,10 @@ use krishiv_platform_catalog::api::browse::{self, mount_browse};
 use krishiv_platform_catalog::connections::Connections;
 use krishiv_platform_catalog::connections::listing::Listings;
 use krishiv_platform_catalog::connections::routes::{entries, mount_connections};
-use krishiv_platform_catalog::iceberg::commit::check::{Files, ReadError, ReadFuture};
-use krishiv_platform_store::owned;
+use krishiv_platform_catalog::iceberg::commit::route::{CommitFacts, Commits, TableFiles};
+use krishiv_platform_catalog::iceberg::commit::swap::{Committer, Recheck, TxFuture};
+use krishiv_platform_catalog::iceberg::store::TableRow;
+use krishiv_platform_store::{TenantTx, owned};
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{ConnectionId, PersonId, PlatformId, WorkspaceId};
@@ -57,12 +59,26 @@ struct World {
     listings: Listings,
 }
 
-/// A bucket with nothing in it.
+/// No table of this suite has a metadata file, so the browse routes ask for none.
 struct NoFiles;
 
-impl Files for NoFiles {
-    fn read<'a>(&'a self, _: &'a str, _: u64) -> ReadFuture<'a> {
-        Box::pin(async { Err(ReadError::Missing) })
+impl Commits for NoFiles {
+    fn recheck(&self, _: Uuid, _: &Committer) -> Arc<dyn Recheck> {
+        unreachable!("nothing is committed")
+    }
+    fn facts<'a>(
+        &'a self,
+        _: &'a mut TenantTx,
+        _: &'a Committer,
+        _: &'a TableRow,
+    ) -> TxFuture<'a, CommitFacts> {
+        unreachable!("nothing is committed")
+    }
+    fn files(&self, _: Uuid, _: &Committer, _: &TableRow) -> Arc<dyn TableFiles> {
+        unreachable!("no table has a file")
+    }
+    fn managed_root(&self, _: Uuid, _: Uuid) -> String {
+        unreachable!("no table is made")
     }
 }
 

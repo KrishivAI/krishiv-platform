@@ -110,7 +110,8 @@ pub(super) struct NewTask<'a> {
     pub(super) by: Uuid,
 }
 
-/// Makes a waiting task, unless it is a listing that is open already.
+/// Makes a waiting task, unless it is a listing that is open already. Its time begins now, not with the transaction,
+/// which may have waited for a lock.
 pub(super) async fn insert(
     conn: &mut PgConnection,
     tenant: Tenant,
@@ -127,9 +128,9 @@ pub(super) async fn insert(
     };
     sqlx::query(
         "INSERT INTO connection_tasks (org_id, workspace_id, id, connection_id, kind, options, slot, secret_id, \
-         secret_version, connection_version, deadline, created_by, catalog_id, generation) \
-         VALUES ($1, $2, $3, $4, $12, $5::text::jsonb, $6, $7, $8, $9, now() + make_interval(secs => $10), $11, \
-         $13, $14) \
+         secret_version, connection_version, created_at, deadline, created_by, catalog_id, generation) \
+         SELECT $1, $2, $3, $4, $12, $5::text::jsonb, $6, $7, $8, $9, c.now, c.now + make_interval(secs => $10), \
+                $11, $13, $14 FROM (SELECT clock_timestamp() AS now) c \
          ON CONFLICT (org_id, workspace_id, catalog_id, generation) \
              WHERE kind = 'listing' AND state IN ('queued', 'claimed') DO NOTHING",
     )
@@ -224,21 +225,27 @@ fn place(row: &sqlx::postgres::PgRow) -> Result<Place, sqlx::Error> {
     })
 }
 
-/// The tasks that wait, the oldest first, without those whose connection has no place for them. `None` on an install with
-/// more than one organization: the password of one must not go to a process that also works for another, and nothing
-/// tells yet which organization an instance works for.
+/// Whether the install has one organization at most. The password of one must not go to a process that also works for
+/// another, and nothing tells yet which organization an instance works for.
+async fn one_organization(tx: &mut CrossOrgTx) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT count(*) <= 1 FROM organizations WHERE deleted_at IS NULL")
+        .fetch_one(&mut **tx)
+        .await
+}
+
+/// The tasks that wait in a live workspace, the oldest first, without those whose connection has no place for them.
+/// `None` on an install with more than [`one_organization`].
 pub(super) async fn waiting(store: &Store) -> Result<Option<Vec<Place>>, StoreError> {
     let mut tx = store.cross_organization().await?;
-    let organizations: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM organizations WHERE deleted_at IS NULL")
-            .fetch_one(&mut *tx)
-            .await?;
-    if organizations > 1 {
+    if !one_organization(&mut tx).await? {
         tx.rollback().await?;
         return Ok(None);
     }
     let rows = sqlx::query(
         "SELECT t.org_id, t.workspace_id, t.id FROM connection_tasks t \
+         JOIN workspaces w ON w.org_id = t.org_id AND w.id = t.workspace_id \
+             AND w.deleted_at IS NULL AND w.state <> 'deleting' \
+         JOIN organizations g ON g.id = t.org_id AND g.deleted_at IS NULL AND g.state = 'active' \
          LEFT JOIN connections c ON c.org_id = t.org_id AND c.workspace_id = t.workspace_id AND c.id = t.connection_id \
          CROSS JOIN LATERAL ( \
              SELECT count(*) AS every, count(*) FILTER (WHERE o.kind = t.kind) AS same FROM connection_tasks o \
@@ -292,7 +299,7 @@ async fn busy(
 
 /// A task that has one of its connection's sessions.
 #[derive(Debug, sqlx::FromRow)]
-pub(super) struct Held {
+pub(super) struct Holding {
     pub(super) id: Uuid,
     pub(super) kind: String,
     /// In microseconds since the epoch.
@@ -304,7 +311,7 @@ pub(super) async fn held(
     conn: &mut PgConnection,
     tenant: Tenant,
     connection: Uuid,
-) -> Result<Vec<Held>, sqlx::Error> {
+) -> Result<Vec<Holding>, sqlx::Error> {
     sqlx::query_as(
         "SELECT id, kind, (extract(epoch FROM claimed_at) * 1000000)::bigint AS claimed_at \
          FROM connection_tasks WHERE org_id = $1 AND workspace_id = $2 \
@@ -369,8 +376,22 @@ pub(super) async fn claim(
         .await
         .map_err(db_failed)?;
     let Some(row) = row else {
-        end(&mut tx, at, End::Changed, None).await?;
-        commit(tx).await?;
+        // Only while it waits: another instance may have claimed it since it was looked up, and that one's resolve
+        // ends it.
+        let waits: Option<bool> = sqlx::query_scalar(
+            "SELECT true FROM connection_tasks WHERE org_id = $1 AND workspace_id = $2 AND id = $3 \
+             AND state = 'queued' FOR UPDATE",
+        )
+        .bind(tenant.org_id)
+        .bind(tenant.workspace_id)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db_failed)?;
+        if waits.is_some() {
+            end(&mut tx, at, End::Changed, None).await?;
+            commit(tx).await?;
+        }
         return Ok(None);
     };
     let most = sessions(&row.options);
@@ -406,13 +427,20 @@ pub(super) async fn claim(
     Ok(Some(kind))
 }
 
+/// Where a task is, and whether a password may be given out on this install.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Held {
+    pub(super) at: Place,
+    pub(super) one_organization: bool,
+}
+
 /// Where the task `id` is, when `instance` has it, its deadline has not passed and it is of the `kind`, if one is asked.
 pub(super) async fn held_by(
     store: &Store,
     id: Uuid,
     instance: &str,
     kind: Option<&str>,
-) -> Result<Option<Place>, StoreError> {
+) -> Result<Option<Held>, StoreError> {
     let mut tx = store.cross_organization().await?;
     let row = sqlx::query(
         "SELECT org_id, workspace_id, id FROM connection_tasks \
@@ -424,9 +452,15 @@ pub(super) async fn held_by(
     .bind(kind)
     .fetch_optional(&mut *tx)
     .await?;
+    let one_organization = one_organization(&mut tx).await?;
     tx.commit().await?;
     row.as_ref()
-        .map(place)
+        .map(|row| {
+            Ok::<_, sqlx::Error>(Held {
+                at: place(row)?,
+                one_organization,
+            })
+        })
         .transpose()
         .map_err(StoreError::from)
 }
@@ -442,11 +476,29 @@ pub(super) struct Release {
     pub(super) secret: Uuid,
     pub(super) secret_version: i64,
     pub(super) by: Uuid,
-    /// The seconds until the task's deadline.
-    pub(super) seconds: f64,
 }
 
-/// Marks the task's secret as given out. `None`: it was already, or `instance` does not have the task (any more).
+/// Whether the connection is there still, in a live workspace of a live organization.
+pub(super) async fn there(
+    conn: &mut PgConnection,
+    tenant: Tenant,
+    connection: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM connections c \
+         JOIN workspaces w ON w.org_id = c.org_id AND w.id = c.workspace_id \
+             AND w.deleted_at IS NULL AND w.state <> 'deleting' \
+         JOIN organizations g ON g.id = c.org_id AND g.deleted_at IS NULL AND g.state = 'active' \
+         WHERE c.org_id = $1 AND c.workspace_id = $2 AND c.id = $3)",
+    )
+    .bind(tenant.org_id)
+    .bind(tenant.workspace_id)
+    .bind(connection)
+    .fetch_one(&mut *conn)
+    .await
+}
+
+/// Marks the task's secret as given out, before it is opened. `None`: it was already, or `instance` does not have the task (any more).
 pub(super) async fn release(
     conn: &mut PgConnection,
     at: Place,
@@ -456,8 +508,7 @@ pub(super) async fn release(
         "UPDATE connection_tasks SET released_at = clock_timestamp() \
          WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND released_at IS NULL AND state = 'claimed' \
          AND claimed_by = $4 AND deadline > clock_timestamp() \
-         RETURNING connection_id, catalog_id, options::text AS options, slot, secret_id, secret_version, created_by, \
-         extract(epoch FROM deadline - clock_timestamp())::float8 AS seconds",
+         RETURNING connection_id, catalog_id, options::text AS options, slot, secret_id, secret_version, created_by",
     )
     .bind(at.tenant.org_id)
     .bind(at.tenant.workspace_id)
@@ -476,10 +527,30 @@ pub(super) async fn release(
             secret: row.try_get("secret_id")?,
             secret_version: row.try_get("secret_version")?,
             by: row.try_get("created_by")?,
-            seconds: row.try_get("seconds")?,
         })
     })
     .transpose()
+}
+
+/// Marks the task's value as open, and says how many seconds the task has left. `None`: `instance` does not have the
+/// task any more, so the value goes nowhere.
+pub(super) async fn opened(
+    conn: &mut PgConnection,
+    at: Place,
+    instance: &str,
+) -> Result<Option<f64>, sqlx::Error> {
+    sqlx::query_scalar(
+        "UPDATE connection_tasks SET opened_at = clock_timestamp() \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND released_at IS NOT NULL AND opened_at IS NULL \
+         AND state = 'claimed' AND claimed_by = $4 AND deadline > clock_timestamp() \
+         RETURNING extract(epoch FROM deadline - clock_timestamp())::float8",
+    )
+    .bind(at.tenant.org_id)
+    .bind(at.tenant.workspace_id)
+    .bind(at.id)
+    .bind(instance)
+    .fetch_optional(&mut *conn)
+    .await
 }
 
 /// How a task ends.
@@ -620,15 +691,15 @@ pub(super) async fn end(
     Ok(true)
 }
 
-/// Whether the task is claimed by `instance` still, and if so whether its secret was given out. The row is locked until
-/// the transaction ends.
+/// Whether the task is claimed by `instance` still, and if so whether its password was open and
+/// answered. The row is locked until the transaction ends.
 pub(super) async fn hold(
     conn: &mut PgConnection,
     at: Place,
     instance: &str,
 ) -> Result<Option<bool>, sqlx::Error> {
     sqlx::query_scalar(
-        "SELECT released_at IS NOT NULL FROM connection_tasks WHERE org_id = $1 AND workspace_id = $2 \
+        "SELECT opened_at IS NOT NULL FROM connection_tasks WHERE org_id = $1 AND workspace_id = $2 \
          AND id = $3 AND state = 'claimed' AND claimed_by = $4 AND deadline > clock_timestamp() FOR UPDATE",
     )
     .bind(at.tenant.org_id)

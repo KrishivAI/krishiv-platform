@@ -204,9 +204,8 @@ async fn a_failure_is_told_in_words_and_a_refresh_reads_again() -> TestResult {
         "catalogs/{}",
         krishiv_platform_types::CatalogId::from_uuid(b.w.catalog)
     );
-    let answer =
-        b.w.get(b.w.boss, &format!("{managed}/schemas/sales/tables"));
-    assert_eq!(answer.await?.status, 400);
+    let tables = format!("{managed}/schemas/sales/tables");
+    assert_eq!(b.w.get(b.w.boss, &tables).await?.status, 400);
     Ok(())
 }
 
@@ -224,8 +223,8 @@ async fn the_sessions_of_a_connection_are_told_to_who_manages_it() -> TestResult
     let schemas = format!("{path}/schemas");
     let look = async {
         let task = b.listing(ONE).await?;
-        let page = b.w.get(b.w.maker, &format!("{sessions}?page_size=1"));
-        let page = page.await?;
+        let first = format!("{sessions}?page_size=1");
+        let page = b.w.get(b.w.maker, &first).await?;
         assert_eq!(page.body["items"][0]["kind"], "check", "{}", page.body);
         assert_eq!(page.body["items"][0]["compute"], Value::Null);
         let token = page.body["next_page_token"].as_str().ok_or("no token")?;
@@ -283,10 +282,8 @@ async fn another_workspaces_database_is_absent() -> TestResult {
 
     // The owner of both, asking from the workspace they are not in.
     b.w.ws = away;
-    let missing =
-        b.w.get(b.w.maker, &format!("catalogs/{}/schemas", Uuid::new_v4()));
-    let missing = code(&missing.await?).0;
-    assert_eq!(missing, 404);
+    let unknown = format!("catalogs/{}/schemas", Uuid::new_v4());
+    assert_eq!(code(&b.w.get(b.w.maker, &unknown).await?).0, 404);
     for path in [
         path.clone(),
         format!("{path}/schemas"),
@@ -303,5 +300,79 @@ async fn another_workspaces_database_is_absent() -> TestResult {
     let made = b.w.register(b.w.maker, &b.path, "crm", json!({})).await?;
     assert_eq!(made.status, 400, "{}", made.body);
     assert_eq!(b.listings().await?, 0);
+    Ok(())
+}
+
+/// A listing is kept in memory only: neither the password nor a name of the customer's database is in any table of the
+/// platform's own after it.
+#[tokio::test]
+async fn nothing_of_the_database_is_stored() -> TestResult {
+    let b = bench().await?;
+    let path = b.foreign(json!({})).await?;
+    let schemas = format!("{path}/schemas");
+    let told = json!([{
+        "name": "zebra_schema", "comment": "zebra words", "tables": [{
+            "name": "zebra_table", "kind": "table", "comment": "zebra words", "primary_key": ["zebra_column"],
+            "columns": [{"name": "zebra_column", "data_type": "zebra_type", "nullable": false}],
+        }],
+    }]);
+    let (read, served) = tokio::join!(b.w.get(b.w.maker, &schemas), b.serve(told));
+    served?;
+    assert_eq!(names(&read?), ["zebra_schema"]);
+    let table = format!("{schemas}/zebra_schema/tables/zebra_table");
+    let read = b.w.get(b.w.maker, &table).await?;
+    assert_eq!(read.body["columns"][0]["name"], "zebra_column");
+
+    let mut admin = b.w.db.connect_admin().await?;
+    let tables: Vec<String> = sqlx::query_scalar(
+        "SELECT format('%I.%I', schemaname, tablename) FROM pg_tables \
+         WHERE schemaname NOT IN ('pg_catalog', 'information_schema')",
+    )
+    .fetch_all(&mut admin)
+    .await?;
+    assert!(tables.iter().any(|t| t.ends_with(".connection_tasks")));
+    // The search finds what is stored: the catalog's own database is.
+    let mut found = 0;
+    for table in &tables {
+        let holds = |text: &str| {
+            format!("SELECT count(*) FROM {table} AS held WHERE strpos(held::text, '{text}') > 0")
+        };
+        for text in ["zebra", MARK] {
+            let rows: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(holds(text)))
+                .fetch_one(&mut admin)
+                .await?;
+            assert_eq!(rows, 0, "{table} holds {text}");
+        }
+        let rows: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(holds("shop")))
+            .fetch_one(&mut admin)
+            .await?;
+        found += rows;
+    }
+    assert!(found > 0);
+    Ok(())
+}
+
+/// Who waits while somebody refreshes gets what the database holds after the refresh.
+#[tokio::test]
+async fn a_refresh_during_a_listing_is_not_answered_with_the_older_one() -> TestResult {
+    let b = bench().await?;
+    let path = b.foreign(json!({})).await?;
+    let schemas = format!("{path}/schemas");
+    let schema = |name: &str| json!([{"name": name, "tables": []}]);
+    let work = async {
+        let old = b.listing(ONE).await?;
+        assert_eq!(b.resolve(old, ONE).await?.0, StatusCode::OK);
+        let refresh = format!("{path}:refresh");
+        let fresh = b.w.send(b.w.maker, "POST", &refresh, None, None).await?;
+        assert_eq!(fresh.body["generation"], 2, "{}", fresh.body);
+        let told = b.report(old, json!({"instance": ONE, "schemas": schema("before")}));
+        assert_eq!(told.await?, StatusCode::NO_CONTENT);
+        b.serve(schema("after")).await
+    };
+    let (read, worked) = tokio::join!(b.w.get(b.w.maker, &schemas), work);
+    worked?;
+    let read = read?;
+    assert_eq!(names(&read), ["after"], "{}", read.body);
+    assert_eq!(b.listings().await?, 2);
     Ok(())
 }

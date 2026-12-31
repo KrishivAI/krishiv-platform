@@ -257,6 +257,8 @@ struct Side {
     /// A connection of the workspace, and a replication slot watched on it.
     connection: Uuid,
     slot: Uuid,
+    /// A test of the connection that waits.
+    connection_task: Uuid,
     /// A storage credential of the workspace, and the external location on it.
     storage_credential: Uuid,
     location: Uuid,
@@ -298,6 +300,7 @@ impl Side {
             self.branch,
             self.connection,
             self.slot,
+            self.connection_task,
             self.storage_credential,
             self.location,
         ] {
@@ -694,6 +697,7 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         figure,
         connection,
         slot,
+        connection_task,
         storage_credential,
         location,
         token: made.text.expose().to_owned(),
@@ -806,6 +810,7 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
             cores: [("small".to_owned(), 4)].into(),
             // One unit an hour: a side's cost is the hours it is seeded with.
             rates: [("small".to_owned(), 1)].into(),
+            steps: Vec::new(),
         },
     );
     let router = krishiv_platform_cost::mount(router, &budgets)?;
@@ -1166,7 +1171,7 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
         }
     }
     assert_eq!(tested, 25, "the workspace GETs served");
-    assert_eq!(figures, 4, "the workspace GETs of figures served");
+    assert_eq!(figures, 5, "the workspace GETs of figures served");
     // The other side's workspace as the object of the caller's own workspace's grants is an absent object.
     let absent_object = format!("?object=workspace/{absent}");
     for (me, other) in w.pairs() {

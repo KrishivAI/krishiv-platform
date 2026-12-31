@@ -3,8 +3,9 @@
 --
 -- The tasks the data plane does against a customer's database for a connection:
 -- today its test. A task names the secret and its version, never a value. The
--- value is given out once, to the instance that claimed the task, and
--- `released_at` says when.
+-- value is given out once, to the instance that claimed the task:
+-- `released_at` is when that was decided and recorded, before the value was
+-- opened, and `opened_at` when it was open and answered.
 --
 -- A row goes seven days after it was made, as its operation does.
 
@@ -33,6 +34,7 @@ CREATE TABLE connection_tasks (
     -- While queued: until when it waits. Once claimed: until when it may run.
     deadline timestamptz NOT NULL,
     released_at timestamptz,
+    opened_at timestamptz,
     ended_at timestamptz,
     created_by uuid NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
@@ -42,6 +44,7 @@ CREATE TABLE connection_tasks (
     CHECK (state <> 'claimed' OR claimed_at IS NOT NULL),
     CHECK (state <> 'queued' OR claimed_at IS NULL),
     CHECK (released_at IS NULL OR claimed_at IS NOT NULL),
+    CHECK (opened_at IS NULL OR released_at IS NOT NULL),
     CHECK ((ended_at IS NOT NULL) = (state IN ('done', 'expired')))
 );
 CREATE INDEX connection_tasks_open ON connection_tasks (deadline) WHERE state IN ('queued', 'claimed');

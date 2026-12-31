@@ -6,6 +6,8 @@
 //! - `tasks:claim` gives one waiting task to an instance, without any secret. It waits up to [`CLAIM_WAIT`] for one.
 //! - `tasks/{op}:resolve` gives that instance the address and the password, once. The release is recorded and
 //!   committed before the value is opened, so an answer that is lost costs the test and never makes a second release.
+//!   When the value is open, the task's row is asked again: one that ended meanwhile, or whose connection or workspace
+//!   is gone, gets nothing.
 //! - `tasks/{op}:finish` takes what a test found ([`super::verdict`]).
 //! - `tasks/{op}:listing` takes what a listing read, or why it could not ([`super::listing`]).
 //!
@@ -21,7 +23,7 @@ use std::time::Duration;
 use axum::body::Bytes;
 use axum::extract::Path;
 use axum::http::StatusCode;
-use axum::http::header::CONTENT_TYPE;
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use axum::response::{IntoResponse, Response};
 use krishiv_platform_api::audited::{Changed, record_for};
 use krishiv_platform_api::internal::{CallerKind, Object, Program};
@@ -32,7 +34,7 @@ use krishiv_platform_api::{
 use krishiv_platform_store::Store;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{
-    ApiError, CatalogId, ConnectionId, ErrorCode, OperationId, PlatformId,
+    ApiError, CatalogId, ConnectionId, ErrorCode, ErrorEnvelope, OperationId, PlatformId,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
@@ -44,8 +46,9 @@ use zeroize::Zeroizing;
 use super::binding::BindingKind;
 use super::check::{Manifest, Options};
 use super::listing::{self, ListingReport, Listings};
+use super::object::{FromObject, object_in, objects};
 use super::routes::{changed, object};
-use super::tasks::{self, End, Kind, Place, RUNS, TEST};
+use super::tasks::{self, End, Held, Kind, Place, RUNS, TEST};
 use super::test_route::TESTED;
 use super::verdict::{ReportedCheck, judge};
 use super::{db_failed, field, internal, store, store_failed};
@@ -61,6 +64,9 @@ const RELEASED: &str = "connection.secret_released";
 
 /// The audit action of a secret that a task may not have.
 const REFUSED: &str = "connection.release_refused";
+
+/// What the `409` of an install with several organizations means.
+const MORE_ORGANIZATIONS: &str = "The install has more than one organization.";
 
 const CALLERS: &[CallerKind] = &[CallerKind::Program {
     program: Program::Dataplane,
@@ -119,6 +125,7 @@ pub struct ExternalReport {
     /// The instance that has the task.
     pub instance: String,
     /// The checks that were made. One that is left out was not run.
+    #[serde(deserialize_with = "objects")]
     pub checks: Vec<ReportedCheck>,
 }
 
@@ -141,7 +148,8 @@ pub static CLAIM: RouteEntry = RouteEntry::internal(
     answers: &[
         Answer::json(200, "The task.", schema::<ExternalTask>),
         Answer::empty(204, "No task waits. Ask again."),
-        Answer::empty(409, "The install has more than one organization."),
+        Answer::json(400, "The instance's name cannot be used.", schema::<ErrorEnvelope>),
+        Answer::json(409, MORE_ORGANIZATIONS, schema::<ErrorEnvelope>),
     ],
 });
 
@@ -165,9 +173,21 @@ pub static RESOLVE: RouteEntry = RouteEntry::internal(
             "Where to connect, and with what.",
             schema::<ExternalTarget<'static>>,
         ),
-        Answer::empty(
+        Answer::json(
+            400,
+            "The instance's name cannot be used.",
+            schema::<ErrorEnvelope>,
+        ),
+        Answer::json(
             404,
             "The instance has no such task, or the secret was given out already.",
+            schema::<ErrorEnvelope>,
+        ),
+        Answer::json(409, MORE_ORGANIZATIONS, schema::<ErrorEnvelope>),
+        Answer::json(
+            503,
+            "The secret cannot be opened now.",
+            schema::<ErrorEnvelope>,
         ),
     ],
 });
@@ -188,12 +208,17 @@ pub static FINISH: RouteEntry = RouteEntry::internal(
     request: Some(schema::<ExternalReport>),
     answers: &[
         Answer::empty(204, "The task has ended."),
-        Answer::empty(
+        Answer::json(
             400,
             "The body is not a report, or it has an unknown check or reason, or a malformed SQLSTATE.",
+            schema::<ErrorEnvelope>,
         ),
-        Answer::empty(404, "The instance has no such task."),
-        Answer::empty(409, "The test passed, but its secret was never given out."),
+        Answer::json(404, "The instance has no such task.", schema::<ErrorEnvelope>),
+        Answer::json(
+            409,
+            "The test passed, but its secret was never given out.",
+            schema::<ErrorEnvelope>,
+        ),
     ],
 });
 
@@ -303,11 +328,7 @@ impl External {
                 return Ok(None);
             }
             let Some(waiting) = tasks::waiting(&self.store).await.map_err(store_failed)? else {
-                return Err(ApiError::new(
-                    ErrorCode::Conflict,
-                    "The install has more than one organization, and no process of the data plane may have the \
-                     passwords of all of them.",
-                ));
+                return Err(more_organizations());
             };
             let mut failed = None;
             for at in waiting {
@@ -335,12 +356,7 @@ impl External {
         }
     }
 
-    async fn held(
-        &self,
-        task: Uuid,
-        instance: &str,
-        kind: Option<&str>,
-    ) -> Result<Place, ApiError> {
+    async fn held(&self, task: Uuid, instance: &str, kind: Option<&str>) -> Result<Held, ApiError> {
         tasks::held_by(&self.store, task, instance, kind)
             .await
             .map_err(store_failed)?
@@ -355,18 +371,24 @@ impl External {
     }
 
     async fn resolve(&self, task: Uuid, instance: &str) -> Result<Zeroizing<Vec<u8>>, ApiError> {
-        let at = self.held(task, instance, None).await?;
+        let held = self.held(task, instance, None).await?;
+        // Asked again here: another organization may have come since the claim.
+        if !held.one_organization {
+            return Err(more_organizations());
+        }
+        let at = held.at;
         let mut tx = tasks::begin(&self.store, at.tenant).await?;
-        // Before the database reads its clock, so what is left is never told too long.
-        let asked = Instant::now();
         let release = tasks::release(&mut tx, at, instance)
             .await
             .map_err(db_failed)?
             .ok_or_else(ApiError::not_found)?;
+        let there = tasks::there(&mut tx, at.tenant, release.connection)
+            .await
+            .map_err(db_failed)?;
         let row = store::get(&mut tx, at.tenant, release.connection)
             .await
             .map_err(db_failed)?;
-        let Some(row) = row else {
+        let Some(row) = row.filter(|_| there) else {
             tasks::end(&mut tx, at, End::Changed, None).await?;
             tasks::commit(tx).await?;
             return Err(ApiError::not_found());
@@ -395,6 +417,7 @@ impl External {
                 ("slot", &release.slot),
                 ("secret", &secret),
                 ("secret_version", &version),
+                ("instance", instance),
             ],
             ..changed(object(Some(&connection), Some(&row.name)), &[])
         };
@@ -417,12 +440,9 @@ impl External {
                 release.secret_version,
             )
             .await;
-        let left = release.seconds - asked.elapsed().as_secs_f64();
         match opened {
-            // The deadline passed while the value was opened; the housekeeping ends the task.
-            Ok(_) if left <= 0.0 => Err(ApiError::not_found()),
-            Ok(value) => match body_of(&release.options, &value, left) {
-                Some(body) => Ok(body),
+            Ok(value) => match target_of(&release.options, &value) {
+                Some(target) => self.answer(at, instance, release.connection, target).await,
                 None => {
                     self.give_up(at, End::SecretUnavailable).await?;
                     Err(internal(
@@ -445,17 +465,50 @@ impl External {
         }
     }
 
+    /// Writes the answer with the open value when the task may have it still. Opening took time: the task may have
+    /// ended, or its connection or workspace gone, and then the value goes nowhere.
+    async fn answer(
+        &self,
+        at: Place,
+        instance: &str,
+        connection: Uuid,
+        mut target: ExternalTarget<'_>,
+    ) -> Result<Zeroizing<Vec<u8>>, ApiError> {
+        let mut tx = tasks::begin(&self.store, at.tenant).await?;
+        // Before the database reads its clock, so what is left is never told too long.
+        let asked = Instant::now();
+        let left = tasks::opened(&mut tx, at, instance)
+            .await
+            .map_err(db_failed)?
+            .ok_or_else(ApiError::not_found)?;
+        let there = tasks::there(&mut tx, at.tenant, connection)
+            .await
+            .map_err(db_failed)?;
+        if !there {
+            tasks::end(&mut tx, at, End::Changed, None).await?;
+        }
+        tasks::commit(tx).await?;
+        target.expires_in_seconds = left - asked.elapsed().as_secs_f64();
+        if !there || target.expires_in_seconds <= 0.0 {
+            return Err(ApiError::not_found());
+        }
+        body_of(&target).ok_or_else(|| internal("a task's target cannot be written as JSON".into()))
+    }
+
     async fn finish(&self, task: Uuid, report: &ExternalReport) -> Result<(), ApiError> {
-        let at = self.held(task, &report.instance, Some(Kind::TEST)).await?;
+        let at = self
+            .held(task, &report.instance, Some(Kind::TEST))
+            .await?
+            .at;
         let names = Manifest::of(TESTED).map_or(&[][..], |manifest| manifest.checks);
         let verdict = judge(names, &report.checks)?;
         let mut tx = tasks::begin(&self.store, at.tenant).await?;
-        let released = tasks::hold(&mut tx, at, &report.instance)
+        let opened = tasks::hold(&mut tx, at, &report.instance)
             .await
             .map_err(db_failed)?
             .ok_or_else(ApiError::not_found)?;
         // Nothing signed in without the password.
-        if verdict.failure.is_none() && !released {
+        if verdict.failure.is_none() && !opened {
             return Err(ApiError::new(
                 ErrorCode::Conflict,
                 "A test cannot pass before its secret was given out.",
@@ -469,24 +522,37 @@ impl External {
     async fn listed(&self, task: Uuid, report: ListingReport) -> Result<(), ApiError> {
         let at = self
             .held(task, &report.instance, Some(Kind::LISTING))
-            .await?;
+            .await?
+            .at;
         self.listings.take(at, report).await
     }
 }
 
-/// The answer that holds the password, written into one buffer that is zeroed when it is dropped. The buffer never
-/// grows: a buffer that moves leaves its old bytes behind.
-fn body_of(options: &Options, password: &[u8], seconds: f64) -> Option<Zeroizing<Vec<u8>>> {
+fn more_organizations() -> ApiError {
+    ApiError::new(
+        ErrorCode::Conflict,
+        "The install has more than one organization, and no process of the data plane may have the passwords of all \
+         of them.",
+    )
+}
+
+/// Where a task with these options connects, with no time yet. `None`: an option or the password cannot be sent.
+fn target_of<'a>(options: &'a Options, password: &'a [u8]) -> Option<ExternalTarget<'a>> {
     let text = |name: &str| options.get(name)?.as_str();
-    let target = ExternalTarget {
+    Some(ExternalTarget {
         host: text("host")?,
         port: u16::try_from(options.get("port")?.as_u64()?).ok()?,
         database: text("database")?,
         user: text("user")?,
         password: std::str::from_utf8(password).ok()?,
         tls: text("tls")?,
-        expires_in_seconds: seconds,
-    };
+        expires_in_seconds: 0.0,
+    })
+}
+
+/// The answer that holds the password, written into one buffer that is zeroed when it is dropped. The buffer never
+/// grows: a buffer that moves leaves its old bytes behind.
+fn body_of(target: &ExternalTarget<'_>) -> Option<Zeroizing<Vec<u8>>> {
     // JSON writes a byte as six at most.
     let texts = [
         target.host,
@@ -501,13 +567,13 @@ fn body_of(options: &Options, password: &[u8], seconds: f64) -> Option<Zeroizing
         .sum::<usize>()
         .checked_mul(6)?;
     let mut body = Zeroizing::new(Vec::with_capacity(room.checked_add(512)?));
-    serde_json::to_writer(&mut *body, &target).ok()?;
+    serde_json::to_writer(&mut *body, target).ok()?;
     Some(body)
 }
 
 /// The report in a body. The refusal does not repeat what was sent: it may be what the customer's server said.
 fn report_of(body: &Bytes) -> Result<ExternalReport, ApiError> {
-    serde_json::from_slice(body).map_err(|_| {
+    object_in(body).map_err(|_| {
         field(
             "body",
             "It must be a JSON object with `instance` and `checks`, and nothing else.",
@@ -548,7 +614,7 @@ where
     router
         .mount(
             &CLAIM,
-            move |ApiJson(body): ApiJson<ExternalInstance>| async move {
+            move |ApiJson(FromObject(body)): ApiJson<FromObject<ExternalInstance>>| async move {
                 let instance = instance_of(&body.instance).map_err(HttpError)?;
                 let task = claim.claim(instance).await.map_err(HttpError)?;
                 Ok::<Response, HttpError>(task.map_or_else(
@@ -559,12 +625,16 @@ where
         )?
         .mount(
             &RESOLVE,
-            move |Path(op): Path<String>, ApiJson(body): ApiJson<ExternalInstance>| async move {
+            move |Path(op): Path<String>,
+                  ApiJson(FromObject(body)): ApiJson<FromObject<ExternalInstance>>| async move {
                 let instance = instance_of(&body.instance).map_err(HttpError)?;
                 let task = task_of(&op).map_err(HttpError)?;
                 let body = resolve.resolve(task, instance).await.map_err(HttpError)?;
                 Ok::<_, HttpError>((
-                    [(CONTENT_TYPE, "application/json")],
+                    [
+                        (CONTENT_TYPE, "application/json"),
+                        (CACHE_CONTROL, "no-store"),
+                    ],
                     Bytes::from_owner(body),
                 ))
             },
@@ -609,8 +679,11 @@ mod tests {
         .collect();
         // A control character is the longest that JSON writes.
         let password = "\u{1}".repeat(4096);
-        let body = body_of(&options, password.as_bytes(), 1.0 / 3.0);
-        let body = body.unwrap_or_default();
+        let target = target_of(&options, password.as_bytes()).map(|target| ExternalTarget {
+            expires_in_seconds: 1.0 / 3.0,
+            ..target
+        });
+        let body = target.as_ref().and_then(body_of).unwrap_or_default();
         assert!(body.len() > 6 * password.len());
         // Written once, the buffer kept the room it was made with.
         let texts = 10 + 5 + 7 + 11 + password.len();
@@ -619,7 +692,7 @@ mod tests {
         assert_eq!(read["password"], password);
         assert_eq!(read["port"], 5432);
         // A password that is not text cannot be sent.
-        assert!(body_of(&options, &[0xff], 1.0).is_none());
+        assert!(target_of(&options, &[0xff]).is_none());
     }
 
     #[test]

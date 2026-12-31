@@ -229,6 +229,7 @@ impl World {
             },
             limits: RequestLimits::default(),
             jobs: JobSettings::default(),
+            compute: Default::default(),
         };
         let started = tokio::spawn(async move { start(&config).await }).await??;
         let public = started.public_addr()?;

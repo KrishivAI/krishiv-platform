@@ -156,7 +156,7 @@ pub(super) async fn schemas(
     raw: Option<&str>,
     q: PageQuery,
 ) -> Result<axum::Json<Page<SchemaItem>>, HttpError> {
-    let who = signed_in(caller.clone()).map_err(HttpError)?;
+    let who = signed_in(caller).map_err(HttpError)?;
     let workspace = workspace_of(ws).map_err(HttpError)?;
     let id = id_of(id).map_err(HttpError)?;
     let catalog = browse.one(&who, workspace, Level::Catalog, id).await;

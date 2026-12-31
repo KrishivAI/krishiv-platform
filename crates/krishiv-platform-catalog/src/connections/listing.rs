@@ -419,11 +419,11 @@ impl Listings {
             ),
         };
         let mut tx = tasks::begin(&self.store, tenant).await?;
-        let released = tasks::hold(&mut tx, at, &report.instance)
+        let opened = tasks::hold(&mut tx, at, &report.instance)
             .await
             .map_err(db_failed)?
             .ok_or_else(ApiError::not_found)?;
-        if read.is_some() && !released {
+        if read.is_some() && !opened {
             return Err(ApiError::new(
                 ErrorCode::Conflict,
                 "A listing cannot have schemas before its secret was given out.",

@@ -28,7 +28,7 @@ use crate::programs_tls::ProgramsTlsConfig;
 use crate::root_key::RootKeyFiles;
 use crate::sandbox_loop::SandboxSettings;
 use crate::sandbox_wall;
-use crate::settings_file::{JobSettings, Settings};
+use crate::settings_file::{ComputeSettings, JobSettings, Settings};
 
 /// The file holding the application role's database URL.
 pub const APP_URL_FILE: &str = "KRISHIV_DATABASE_APP_URL_FILE";
@@ -193,6 +193,8 @@ pub struct ServeConfig {
     pub admission: Admission,
     /// `[backup]` of the settings file: where backups may go.
     pub backup: BackupSettings,
+    /// `[compute]` of the settings file: the rates of the compute sizes.
+    pub compute: ComputeSettings,
     /// `[limits]` of the settings file: the request points.
     pub limits: RequestLimits,
     /// `[jobs]` of the same file.
@@ -320,6 +322,7 @@ impl ServeConfig {
                 .map(PathBuf::from),
             admission: settings.admission,
             backup: settings.backup,
+            compute: settings.compute,
             limits: settings.limits,
             jobs: settings.jobs,
             egress: Egress::from_vars(&var).map_err(|e| ServeError::Config(e.to_string()))?,
