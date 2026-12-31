@@ -123,6 +123,9 @@ A `POST` may carry `Idempotency-Key: <key>` to make a retry safe. The key is 1 t
 - A request whose change did not commit (an error, the 30-second deadline, a client that went away) frees its
   key, so a retry with the same key runs.
 - A key is kept for 24 hours. After that it is treated as new.
+- A call that needs no credential, such as a sign-in, and a call whose request carries a password, a secret's value
+  or a one-time code ignore the header, so that nothing of the request is kept. `openapi.json` lists the header on the
+  calls that take it.
 
 ## Request limits
 

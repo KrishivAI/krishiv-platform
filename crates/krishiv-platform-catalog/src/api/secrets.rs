@@ -2,14 +2,12 @@
 // Copyright 2026 Krishiv AI
 //! The shapes of the secrets' routes (catalog section 5.5 and the section 11 row; CR1-S part 2): the bodies of
 //! `GET/POST /secrets`, `POST /secrets/{id}:rotate` and `PATCH /secrets/{id}`, the rules of a secret's binding
-//! (its kind and host), and the four route entries. **No handler mounts them yet** (CR1-T writes the store and the
-//! handlers): [`entries`] is in `platformd`'s full table but not in what `serve` mounts, so the routes answer `404`
-//! and `openapi.json` leaves them out until then.
+//! (its kind and host), and the four route entries. The handlers are in [`super::browse::secrets`].
 //!
 //! **Never readable.** No body here carries a value out: [`SecretItem`] has none, and the request bodies hold it as a
 //! [`Secret`], whose `Debug` prints `<redacted>`.
-//! `POST /secrets` and `:rotate` are in identity's `REQUEST_NOT_HASHED`: the frame never keys them, so no fast
-//! hash of a body with a value sits in `idempotency_keys` (a retry after a lost answer is a `409` or a second rotate).
+//! `POST /secrets` and `:rotate` are [`RouteEntry::secret_request`]s: the frame never keys them, so no fast hash of a
+//! body with a value sits in `idempotency_keys` (a retry after a lost answer is a `409` or a second rotate).
 //!
 //! **The binding is written only with the value** (section 5.5): the kind and the host are set at the creation and
 //! at a `:rotate` with a new value, never by a `PATCH` (`400 KRISHIV_SECRET_BINDING_FIXED`), so `MANAGE`
@@ -19,6 +17,8 @@
 //! A secret is deleted with `DELETE /objects/{id}` (hard, never in the trash, catalog section 10) and read with
 //! `GET /objects/{id}`; the sandbox's `GET /internal/compute/v1/secrets/{name}:value` waits for the owner (NB-R9)
 //! and is not here.
+
+use std::net::Ipv6Addr;
 
 use krishiv_platform_api::openapi::{Answer, Doc, page_of, schema};
 use krishiv_platform_api::{Audit, Credential, Method, QueryParam, RouteEntry, VersionField};
@@ -63,8 +63,7 @@ impl SecretKind {
 pub struct Binding {
     /// The kind.
     pub kind: SecretKind,
-    /// The host of a `git_credential`, as sent: CR1-T writes it in Git's credential form (lower case, IDNA
-    /// A-labels, no user part, the port unless 443) before storing it. `None` for a `generic` secret.
+    /// The host of a `git_credential` in the one form that is stored ([`git_host`]). `None` for a `generic` secret.
     pub host: Option<String>,
 }
 
@@ -73,6 +72,8 @@ pub struct Binding {
 pub enum BindingProblem {
     /// A `git_credential` without a host, or with an empty one (`invalid_request`).
     HostMissing,
+    /// A host that is none, or that is written with more than a host and a port (`invalid_request`).
+    HostInvalid,
     /// A host on a `generic` secret (`invalid_request`).
     HostNotAllowed,
     /// The value is empty (`invalid_request`).
@@ -88,7 +89,9 @@ impl BindingProblem {
     #[must_use]
     pub const fn code(self) -> &'static str {
         match self {
-            Self::HostMissing | Self::HostNotAllowed | Self::ValueEmpty => "invalid_request",
+            Self::HostMissing | Self::HostInvalid | Self::HostNotAllowed | Self::ValueEmpty => {
+                "invalid_request"
+            }
             Self::ValueTooLarge => SECRET_TOO_LARGE,
             Self::Fixed => SECRET_BINDING_FIXED,
         }
@@ -99,7 +102,11 @@ impl BindingProblem {
     pub const fn status(self) -> u16 {
         match self {
             Self::ValueTooLarge => 413,
-            Self::HostMissing | Self::HostNotAllowed | Self::ValueEmpty | Self::Fixed => 400,
+            Self::HostMissing
+            | Self::HostInvalid
+            | Self::HostNotAllowed
+            | Self::ValueEmpty
+            | Self::Fixed => 400,
         }
     }
 }
@@ -111,11 +118,64 @@ fn bound(kind: SecretKind, host: Option<&str>) -> Result<Binding, BindingProblem
             Err(BindingProblem::HostMissing)
         }
         (SecretKind::Generic, Some(_)) => Err(BindingProblem::HostNotAllowed),
-        (kind, host) => Ok(Binding {
+        (SecretKind::GitCredential, Some(host)) => Ok(Binding {
             kind,
-            host: host.map(str::to_owned),
+            host: Some(git_host(host).ok_or(BindingProblem::HostInvalid)?),
         }),
+        (SecretKind::Generic, None) => Ok(Binding { kind, host: None }),
     }
+}
+
+/// A Git host in the one form that is stored, which is how a repository's address writes it: lower case, an
+/// international name in its `xn--` form, no dot at the end, an IPv6 address in brackets, and the port only when it is
+/// not 443. `None` when `text` is no such host: it has a scheme, a user or a path, or a letter outside ASCII, which is
+/// refused and not turned into a name the sender did not see.
+#[must_use]
+pub fn git_host(text: &str) -> Option<String> {
+    let (host, port) = match text.strip_prefix('[') {
+        Some(rest) => {
+            let (address, after) = rest.split_once(']')?;
+            let address: Ipv6Addr = address.parse().ok()?;
+            let port = match after {
+                "" => None,
+                after => Some(after.strip_prefix(':')?),
+            };
+            (format!("[{address}]"), port)
+        }
+        None => {
+            let (host, port) = match text.split_once(':') {
+                Some((host, port)) => (host, Some(port)),
+                None => (text, None),
+            };
+            let name = host.strip_suffix('.').unwrap_or(host);
+            let label = |label: &str| {
+                !label.is_empty()
+                    && label.len() <= 63
+                    && !label.starts_with('-')
+                    && !label.ends_with('-')
+                    && label
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            };
+            if name.len() > 253 || !name.split('.').all(label) {
+                return None;
+            }
+            (name.to_ascii_lowercase(), port)
+        }
+    };
+    let port = match port {
+        // `parse` alone would take a sign.
+        Some(port) if port.bytes().all(|b| b.is_ascii_digit()) => {
+            port.parse::<u16>().ok().filter(|port| *port > 0)?
+        }
+        Some(_) => return None,
+        None => 443,
+    };
+    Some(if port == 443 {
+        host
+    } else {
+        format!("{host}:{port}")
+    })
 }
 
 fn value_fits(value: &Secret) -> Result<(), BindingProblem> {
@@ -132,7 +192,7 @@ fn value_fits(value: &Secret) -> Result<(), BindingProblem> {
 /// `GET /secrets` item and the answer of the writes: a secret's facts, **never its value**.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct SecretItem {
-    /// The secret's id (`sec_`, an object's).
+    /// The secret's id, an object's.
     pub id: String,
     /// The schema's id.
     pub schema_id: String,
@@ -173,9 +233,11 @@ pub struct SecretCreate {
     #[serde(default)]
     pub kind: SecretKind,
     /// A `git_credential`'s host (`example.com`, `example.com:8088`); required for that kind, refused for the other.
+    /// No scheme, user or path; an international name in its `xn--` form. It is kept in lower case, without port 443.
     #[serde(default)]
     pub host: Option<String>,
     /// The value. Never in an answer, a log line or an audit record.
+    #[serde(deserialize_with = "unnamed")]
     pub value: Secret,
     /// A comment.
     #[serde(default)]
@@ -198,11 +260,12 @@ impl SecretCreate {
 #[serde(deny_unknown_fields)]
 pub struct SecretRotate {
     /// The new value.
+    #[serde(deserialize_with = "unnamed")]
     pub value: Secret,
     /// A new kind; left out, the current one.
     #[serde(default)]
     pub kind: Option<SecretKind>,
-    /// A new host; left out, the current one when the kind stays `git_credential`.
+    /// A new host, written as at the creation; left out, the current one when the kind stays `git_credential`.
     #[serde(default)]
     pub host: Option<String>,
 }
@@ -251,13 +314,20 @@ impl SecretPatch {
     /// # Errors
     /// [`BindingProblem::Fixed`] when the body names `kind` or `host`, whatever else it holds.
     pub fn read(body: &serde_json::Value) -> Result<Option<Self>, BindingProblem> {
-        if let Some(fields) = body.as_object()
-            && Self::FIXED.iter().any(|f| fields.contains_key(*f))
-        {
+        // A list would be read as the fields in their order.
+        let Some(fields) = body.as_object() else {
+            return Ok(None);
+        };
+        if Self::FIXED.iter().any(|f| fields.contains_key(*f)) {
             return Err(BindingProblem::Fixed);
         }
         Ok(serde_json::from_value(body.clone()).ok())
     }
+}
+
+/// Reads a value with an error that does not repeat it, as serde's own does with a number.
+fn unnamed<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Secret, D::Error> {
+    Secret::deserialize(deserializer).map_err(|_| serde::de::Error::custom("`value` is not a text"))
 }
 
 fn present<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
@@ -278,15 +348,23 @@ const WS_USE: Credential = Credential::Needs {
 const NOT_VISIBLE: Answer = Answer::empty(404, "No such secret, or the caller cannot see it.");
 const BINDING_400: Answer = Answer::empty(
     400,
-    "`invalid_request`: a `git_credential` without a host (or with an empty one), a host on a `generic` secret, or \
-     an empty value.",
+    "`invalid_request`: a `git_credential` without a host or with one that is not a host and a port, a host on a \
+     `generic` secret, or an empty value.",
+);
+const NO_KEY_503: Answer = Answer::empty(
+    503,
+    "`KRISHIV_SECRET_KEY_UNAVAILABLE`: the install has no root key, or it does not answer. \
+     `KRISHIV_SECRET_KEY_REFUSED`: the organization's root key refused. Nothing was changed.",
 );
 
 const TOO_LARGE_413: Answer =
     Answer::empty(413, "`KRISHIV_SECRET_TOO_LARGE`: the value is past 64 KiB.");
 
 const SECRETS_QUERY: &[QueryParam] = &[
-    QueryParam::optional("schema", "Only the secrets of this schema id."),
+    QueryParam::optional(
+        "schema",
+        "Only the secrets of this schema id; one the caller cannot see has none.",
+    ),
     QueryParam::one_of(
         "kind",
         "Only secrets of this kind.",
@@ -323,9 +401,11 @@ pub static SECRET_CREATE: RouteEntry = RouteEntry::new(
     Audit::Action("secret.create"),
 )
 .phase(2)
+.secret_request()
 .doc(Doc {
     operation_id: "create_secret",
-    summary: "Creates a secret with its first value, kind and host. Needs `CREATE SECRET` and `USE` on the schema.",
+    summary: "Creates a secret with its first value, kind and host. Needs `CREATE SECRET` and `USE` on the schema. \
+              `Idempotency-Key` is ignored, so that nothing of the value is kept: a repeat is `409`.",
     request: Some(schema::<SecretCreate>),
     answers: &[
         Answer::json(201, "The secret, without its value.", schema::<SecretItem>),
@@ -336,7 +416,8 @@ pub static SECRET_CREATE: RouteEntry = RouteEntry::new(
             "`permission_denied`: no `CREATE SECRET` on the schema. `quota_exceeded`: objects per schema.",
         ),
         Answer::empty(404, "No such schema, or the caller cannot see it."),
-        Answer::empty(409, "`conflict`: a live securable has the name."),
+        Answer::empty(409, "`conflict`: a live secret of the schema has the name."),
+        NO_KEY_503,
     ],
 });
 
@@ -348,10 +429,12 @@ pub static SECRET_ROTATE: RouteEntry = RouteEntry::new(
     Audit::Action("secret.rotate"),
 )
 .phase(2)
+.secret_request()
 .doc(Doc {
     operation_id: "rotate_secret",
     summary: "Replaces the value, and with it only, the kind or host; the older versions are deleted. Needs \
-              `MANAGE` on the secret or ownership. Takes no `If-Match`: a rotate replaces whatever value is current.",
+              `MANAGE` on the secret or ownership. Takes no `If-Match`: a rotate replaces whatever value is current. \
+              `Idempotency-Key` is ignored, so that nothing of the value is kept.",
     request: Some(schema::<SecretRotate>),
     answers: &[
         Answer::json(
@@ -366,6 +449,7 @@ pub static SECRET_ROTATE: RouteEntry = RouteEntry::new(
             "The caller sees the secret but has neither `MANAGE` on it nor owns it.",
         ),
         NOT_VISIBLE,
+        NO_KEY_503,
     ],
 });
 
@@ -403,8 +487,7 @@ pub static SECRET_PATCH: RouteEntry = RouteEntry::new(
     ],
 });
 
-/// The secrets' entries. Not mounted yet: `platformd` lists them in its full table only, so they answer `404` and
-/// stay out of `openapi.json` until CR1-T mounts them.
+/// The secrets' entries, mounted by [`super::browse::mount_browse`].
 #[must_use]
 pub fn entries() -> Vec<&'static RouteEntry> {
     vec![&SECRETS, &SECRET_CREATE, &SECRET_ROTATE, &SECRET_PATCH]
@@ -419,7 +502,7 @@ mod tests {
 
     use super::{
         Binding, BindingProblem, SECRET_BINDING_FIXED, SECRET_TOO_LARGE, SecretCreate, SecretItem,
-        SecretKind, SecretPatch, SecretRotate, VALUE_MAX_BYTES, entries,
+        SecretKind, SecretPatch, SecretRotate, VALUE_MAX_BYTES, entries, git_host,
     };
 
     fn create(body: serde_json::Value) -> Result<SecretCreate, serde_json::Error> {
@@ -603,5 +686,75 @@ mod tests {
         );
         assert_eq!(schemas["Secret"]["format"], "password");
         Ok(())
+    }
+
+    #[test]
+    fn a_host_is_kept_in_one_form() {
+        for (sent, kept) in [
+            ("example.com", "example.com"),
+            ("Example.COM", "example.com"),
+            ("example.com.", "example.com"),
+            ("example.com:443", "example.com"),
+            ("example.com:0443", "example.com"),
+            ("example.com:8443", "example.com:8443"),
+            ("xn--bcher-kva.example", "xn--bcher-kva.example"),
+            ("git_server:80", "git_server:80"),
+            ("10.0.0.7:3000", "10.0.0.7:3000"),
+            ("[2001:DB8:0::1]", "[2001:db8::1]"),
+            ("[::1]:8443", "[::1]:8443"),
+            ("[::1]:443", "[::1]"),
+        ] {
+            assert_eq!(git_host(sent).as_deref(), Some(kept), "{sent}");
+            assert_eq!(git_host(kept).as_deref(), Some(kept), "{kept} again");
+        }
+    }
+
+    #[test]
+    fn what_is_more_or_less_than_a_host_is_refused() {
+        let long = format!("{}.example", "a".repeat(64));
+        let longer = ["a".repeat(60).as_str(); 5].join(".");
+        for sent in [
+            "https://example.com",
+            "me@example.com",
+            "example.com/repo",
+            "example.com?x",
+            "example.com ",
+            " example.com",
+            "example.com\n",
+            "bücher.example",
+            "example..com",
+            ".example.com",
+            "example.com..",
+            ".",
+            "-a.example",
+            "a-.example",
+            "example.com:",
+            "example.com:0",
+            "example.com:+80",
+            "example.com:65536",
+            "example.com:80:80",
+            ":443",
+            "::1",
+            "[::1",
+            "[::1]443",
+            "[::1]:",
+            "[fe80::1%eth0]",
+            "[example.com]",
+            long.as_str(),
+            longer.as_str(),
+        ] {
+            assert_eq!(git_host(sent), None, "{sent:?}");
+        }
+    }
+
+    #[test]
+    fn a_value_of_a_wrong_type_is_not_repeated() {
+        let sent = r#"{"value": 90210777}"#;
+        let refused = serde_json::from_str::<SecretRotate>(sent)
+            .err()
+            .map(|error| error.to_string())
+            .unwrap_or_default();
+        assert!(refused.contains("`value` is not a text"), "{refused}");
+        assert!(!refused.contains("90210777"), "{refused}");
     }
 }
