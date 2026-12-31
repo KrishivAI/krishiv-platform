@@ -501,6 +501,16 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
              VALUES ($1, $2, $4, 'dev', 'dev', 'table', $5, $3, now() + interval '1 day')",
             vec![branch, table],
         ),
+        // So `GET .../secrets` has a row of its own to show.
+        (
+            "WITH made AS (INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, \
+                                                owner_id, created_by) \
+                           VALUES ($1, $2, gen_random_uuid(), $4, 'secret', 'secret', 'pg', 'pg', $3, $3) \
+                           RETURNING id) \
+             INSERT INTO secrets (org_id, workspace_id, object_id, secret_kind, current_version, created_by) \
+             SELECT $1, $2, id, 'generic', 1, $3 FROM made",
+            vec![schema],
+        ),
         // So `GET .../access-requests` has a row of its own to show.
         (
             "INSERT INTO access_requests (org_id, workspace_id, id, requester_id, object_type, object_id, verbs) \
@@ -1157,7 +1167,7 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
             }
         }
     }
-    assert_eq!(tested, 25, "the workspace GETs served");
+    assert_eq!(tested, 26, "the workspace GETs served");
     assert_eq!(figures, 4, "the workspace GETs of figures served");
     // The other side's workspace as the object of the caller's own workspace's grants is an absent object.
     let absent_object = format!("?object=workspace/{absent}");

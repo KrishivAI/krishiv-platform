@@ -56,10 +56,7 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
         "/api/v1/org/system/backups",
         Class::NotInSuite("backups: the install's state, no organization's object"),
     ),
-    (
-        "/api/v1/w/{ws}/secrets",
-        Class::NotServed("secrets, CR1-T: the store and the handlers of the secrets' routes"),
-    ),
+    ("/api/v1/w/{ws}/secrets", Class::Workspace),
     ("/api/v1/w/{ws}/usage", Class::Workspace),
 ];
 

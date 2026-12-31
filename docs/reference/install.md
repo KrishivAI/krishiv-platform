@@ -154,7 +154,8 @@ modes. When `platformd` refuses the root key for its mode, mount the volume in a
 owner, and run `chmod 0400 /var/lib/krishiv/root.key`. The directory `/var/lib/krishiv/authority` needs mode `0700`
 and the files in it `0600`.
 
-An install from before the root key has no file yet and starts without one. Make it with
+An install from before the root key has no file yet and starts without one. Until it has one, creating a secret or
+replacing its value answers `503`. Make it with
 `./krishiv admin root-key add /var/lib/krishiv/root.key`, then restart `platformd`.
 
 To replace the root key:

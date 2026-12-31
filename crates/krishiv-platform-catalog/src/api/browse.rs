@@ -90,6 +90,8 @@ pub struct BrowseRoutes {
     files: Arc<dyn Commits>,
     clock: Arc<dyn Clock>,
     trash: Trash,
+    /// Where the values of secrets are kept; without it a secret is neither made nor rotated.
+    vault: Option<Arc<dyn secrets::SecretVault>>,
     /// Who may read the workspace's alerts; without it only an alert's creator sees its events' subject.
     holds: Option<Arc<dyn HoldsCheck>>,
 }
@@ -201,8 +203,9 @@ macro_rules! objects {
     };
 }
 
-// Declared here: it uses the macro above.
+// Declared here: they use the macros above.
 pub mod agent;
+pub mod secrets;
 
 /// The live objects with one of the ids `$1`.
 const OBJECTS_BY_IDS: &str = objects!("AND o.id = ANY($1)");
@@ -490,6 +493,7 @@ impl BrowseRoutes {
             files,
             clock: Arc::new(SystemClock),
             trash: Trash::default(),
+            vault: None,
             holds: None,
         }
     }
@@ -1422,7 +1426,7 @@ fn tagged<T: serde::Serialize>(version: i64, body: T) -> Response {
 /// The entries [`mount_browse`] mounts.
 #[must_use]
 pub fn entries() -> Vec<&'static RouteEntry> {
-    vec![
+    let mut entries = vec![
         &routes::CATALOGS,
         &routes::CATALOG,
         &routes::SCHEMAS,
@@ -1451,11 +1455,13 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &routes::VOLUME_CREATE,
         &routes::OBJECT_DELETE,
         &routes::OBJECT_RENAME,
-    ]
+    ];
+    entries.extend(super::secrets::entries());
+    entries
 }
 
-/// Mounts the reads of live securables, the lookup, a table's commits and the writes of live securables on
-/// `router`. The router needs the access check and, for the requests' keys, the idempotency
+/// Mounts the reads of live securables, the lookup, a table's commits, the writes of live securables and the
+/// secrets' routes on `router`. The router needs the access check and, for the requests' keys, the idempotency
 /// middleware.
 ///
 /// # Errors
@@ -1470,7 +1476,8 @@ where
     let router = mount_lists(router, browse)?;
     let router = mount_items(router, browse)?;
     let router = mount_writes(router, browse)?;
-    maintenance::mount(router, browse)
+    let router = maintenance::mount(router, browse)?;
+    secrets::mount(router, browse)
 }
 
 type Who = Option<Extension<Caller>>;
