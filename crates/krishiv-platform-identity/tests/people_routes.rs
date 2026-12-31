@@ -2256,6 +2256,9 @@ async fn a_rename_during_a_link_is_refused_after_it() -> TestResult {
     Ok(())
 }
 
+const OPEN_CODES: &str =
+    "SELECT count(*) FROM invitations WHERE org_id = $1 AND principal_id = $2 AND used_at IS NULL";
+
 #[tokio::test]
 async fn a_new_address_voids_the_code_sent_to_the_earlier_one() -> TestResult {
     let w = World::new().await?;
@@ -2269,5 +2272,17 @@ async fn a_new_address_voids_the_code_sent_to_the_earlier_one() -> TestResult {
     assert_eq!(changed, ("Bo".to_owned(), true));
     tx.commit().await?;
     assert_eq!(read(&w, &code).await?.status, StatusCode::NOT_FOUND);
+
+    // An active person's reset code too.
+    let cy = principal(&w, "person", "active", "cy").await?;
+    let path = format!("{BASE}/{}:reset-credentials", PersonId::from_uuid(cy));
+    let reset = w.call(&write, "POST", &path, None, None).await?;
+    assert_eq!(reset.status, StatusCode::OK, "{}", reset.body);
+    assert_eq!(w.count(None, OPEN_CODES, cy).await?, 1);
+    let mut tx = w.db.store.organization(w.org).await?;
+    let changed = person::change_address(&mut tx, w.org, cy, "cy.li@example.com").await??;
+    assert_eq!(changed, ("cy".to_owned(), true));
+    tx.commit().await?;
+    assert_eq!(w.count(None, OPEN_CODES, cy).await?, 0);
     Ok(())
 }

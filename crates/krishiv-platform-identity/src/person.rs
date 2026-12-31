@@ -225,8 +225,8 @@ pub async fn rename(
 }
 
 /// Gives a person another address, which they sign in with from then on; the answer is their name and whether a row
-/// was written. The code of a `pending` person's invitation is void after it, as it went to the earlier address. A
-/// deactivated person may get an address someone has: the reactivation checks it.
+/// was written. An open code of theirs, an invitation's or a reset's, is void after it, as it went to the earlier
+/// address. A deactivated person may get an address someone has: the reactivation checks it.
 ///
 /// # Errors
 /// The database.
@@ -245,7 +245,7 @@ pub async fn change_address(
             }));
         }
     };
-    let Some((state, name, _)) = locked(conn, org_id, id).await? else {
+    let Some((_, name, _)) = locked(conn, org_id, id).await? else {
         return Ok(Err(Refused::NotFound));
     };
     let (same, taken): (bool, bool) = sqlx::query_as(
@@ -285,9 +285,7 @@ pub async fn change_address(
         }
         other => other?,
     };
-    if state == "pending" {
-        crate::invitation::void(conn, org_id, id).await?;
-    }
+    crate::invitation::void(conn, org_id, id).await?;
     Ok(Ok((name, true)))
 }
 

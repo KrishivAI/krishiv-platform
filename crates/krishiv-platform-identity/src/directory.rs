@@ -25,7 +25,9 @@
 //!
 //! **Locks.** The principal's row is held before its link is read, so a link and a change of the same principal wait
 //! for each other. The link is read in a statement of its own, which sees what committed during the wait. A function
-//! that also needs the admin bindings takes them first, as [`crate::person`] does.
+//! that also needs the admin bindings takes them first, as [`crate::person`] does. So a transaction that makes several
+//! changes calls [`Directory::deactivate_person`] and [`Directory::reactivate_person`] before the others, or each in a
+//! transaction of its own; otherwise it can deadlock with an admin's change.
 
 use krishiv_platform_api::audited::{Changed, Recorder};
 use krishiv_platform_api::{Caller, HttpError, IfMatch, RouteEntry};

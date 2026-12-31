@@ -24,8 +24,9 @@ suspended state. Deactivating a person refuses every verb at once and ends their
 admin cannot be deactivated or lose the role (`409 last_admin`).
 
 A build of the platform can have a plug-in that takes people and teams from a directory. Their names, a team's members
-and the reactivation of a person are then changed in the directory: the routes below answer
-`409 KRISHIV_MANAGED_BY_DIRECTORY`. An admin can still deactivate such a person. The standard build has no such plug-in.
+and deletion, and the reactivation of a person are then changed in the directory: the routes below answer
+`409 KRISHIV_MANAGED_BY_DIRECTORY`, also when such a person changes their own name. An admin can still deactivate the
+person. The standard build has no such plug-in.
 
 | Routes | What they do |
 |---|---|

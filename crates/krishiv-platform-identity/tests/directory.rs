@@ -7,10 +7,13 @@
 use std::error::Error;
 use std::time::Duration;
 
-use krishiv_platform_api::Caller;
 use krishiv_platform_api::audited::Recorder;
-use krishiv_platform_identity::directory::{Answered, By, Directory, Refused};
+use krishiv_platform_api::{Caller, HttpError};
+use krishiv_platform_identity::directory::{
+    Answered, By, DIRECTORY_LINK_TAKEN, Directory, Refused,
+};
 use krishiv_platform_identity::org::NewPerson;
+use krishiv_platform_identity::people_routes::{DEACTIVATE_SELF, LAST_ADMIN};
 use krishiv_platform_identity::setup::{SetupRequest, redeem};
 use krishiv_platform_identity::{person, team};
 use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
@@ -568,4 +571,24 @@ async fn a_name_that_is_no_plugins_is_refused() -> TestResult {
     }
     assert!(Directory::new(&db.store, "test").is_err());
     Ok(())
+}
+
+#[test]
+fn a_refusal_becomes_the_answer_of_a_plugins_route() {
+    for (refused, status, class) in [
+        (Refused::NotLinked, 404, None),
+        (Refused::Linked, 409, Some(DIRECTORY_LINK_TAKEN)),
+        (Refused::ExternalIdTaken, 409, Some(DIRECTORY_LINK_TAKEN)),
+        (Refused::Yourself, 400, Some(DEACTIVATE_SELF)),
+        (
+            Refused::Person(person::Refused::LastAdmin),
+            409,
+            Some(LAST_ADMIN),
+        ),
+        (Refused::Team(team::Refused::NotFound), 404, None),
+    ] {
+        let answer = HttpError::from(refused).0;
+        assert_eq!((answer.status(), answer.class()), (status, class));
+    }
+    assert_eq!(HttpError::from(Refused::ExternalId).0.status(), 400);
 }
