@@ -1,0 +1,14 @@
+{
+  "formForEachHelp": "The items, the number at once and the step run for each are set through the API. Saving here keeps them.",
+  "formRunJobHelp": "The id or name of the job to run; this step ends as that job's run does.",
+  "formTriggerKept": "This is kept as saved; it cannot be changed here.",
+  "formIngestKept": "This step's source and tables are kept as saved.",
+  "formExpressionHelp": "True or false, as params.mode == 'full'.",
+  "formFileHelp": "A path, as jobs/aggregate.py.",
+  "formManualOnly": "Runs only when someone starts it.",
+  "formParameterValue": "Value of parameter {n}",
+  "formParameterName": "Name of parameter {n}",
+  "formRemoveStatement": "Remove statement {n}",
+  "formRemoveParameter": "Remove parameter {n}",
+  "formOverlapOf": "If the last run of schedule {n} is still going"
+}

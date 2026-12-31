@@ -48,15 +48,15 @@
   const jobName = $derived(page.params.job ?? "");
   const runId = $derived(page.params.run ?? "");
   const client = useQueryClient();
-  const busy = (r: Run | undefined) => r !== undefined && runStateView(r.state).busy;
+  const busy = (r: Run | null | undefined) => !!r && runStateView(r.state).busy;
   const run = createQuery(() => ({
     ...runQuery(ws, runId),
-    refetchInterval: (q: { state: { data?: Run } }) => (busy(q.state.data) ? LIVE_POLL_MS : false),
+    refetchInterval: (q: { state: { data?: Run | null } }) => (busy(q.state.data) ? LIVE_POLL_MS : false),
   }));
-  // Once the server says there is no such run (any more), nothing of what was read before stays: not in the head, nor in
-  // the sections beside the page.
+  // Once the server says there is no such run (any more), nothing of what was read before stays (`runQuery`): not in the
+  // head, nor in the sections beside the page.
   const missing = $derived(run.error instanceof ApiError && run.error.status === 404);
-  const r = $derived(missing ? undefined : run.data);
+  const r = $derived(run.data ?? undefined);
   const tasks = createQuery(() => ({
     ...runTasksQuery(ws, runId, r),
     refetchInterval: () => (busy(run.data) ? LIVE_POLL_MS : false),
@@ -145,7 +145,7 @@
       const of = JSON.stringify([ws, run.id]);
       if (againAsked?.of !== of) {
         const job = await client.fetchQuery({ ...jobQuery(ws, run.job_id), staleTime: 0 });
-        const declared = job.definition.parameters ?? {};
+        const declared = job?.definition.parameters ?? {};
         const parameters = Object.fromEntries(
           Object.entries(run.parameters).filter(([name]) => Object.hasOwn(declared, name)),
         );
@@ -274,9 +274,11 @@
         <a class="k-btn" href={resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: jobName })}>{r?.job_name ?? jobName}</a>
       {/snippet}
     </Empty>
-  {:else if run.isError}
+  {:else if run.isError && !r}
     <ErrorState read error={run.error} onRetry={() => run.refetch()} />
   {:else if r}
+    <!-- A refresh that failed says so and keeps the page: a repair may be open in it. -->
+    {#if run.isError}<ErrorState read error={run.error} onRetry={() => run.refetch()} />{/if}
     <div role="status" tabindex="-1" bind:this={statusLine}>
       {#if said?.what === "cancel"}
         <p class="k-callout">{m.cancelAsked()}</p>
@@ -320,7 +322,7 @@
             <Rerun
               {ws}
               run={r}
-              attempts={tasks.data}
+              attempts={tasks.isPlaceholderData ? undefined : tasks.data}
               bind:asked={repairAsked}
               bind:repairable
               onrepaired={(done) => say({ run: done.id, what: "repair", pass: done.repair_pass })}

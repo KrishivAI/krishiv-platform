@@ -188,8 +188,9 @@ export const stepFailed = (values: { task: string | number }): string => msg("jo
 export const endedAfter = (values: { state: string | number; took: string | number }): string => msg("jobs", "endedAfter", "{state} after {took}", values);
 export const setStarts = (): string => msg("jobs", "setStarts", "Starts");
 export const setByHand = (): string => msg("jobs", "setByHand", "When someone starts it");
-export const setFile = (): string => msg("jobs", "setFile", "When a file arrives");
-export const setJob = (): string => msg("jobs", "setJob", "When another job ends");
+export const setFile = (values: { path: string | number }): string => msg("jobs", "setFile", "When a file arrives in {path}", values);
+export const setFileLike = (values: { path: string | number; glob: string | number }): string => msg("jobs", "setFileLike", "When a file arrives in {path}, matching {glob}", values);
+export const setJob = (values: { job: string | number; states: string | number }): string => msg("jobs", "setJob", "When {job} ends: {states}", values);
 export const setSchedule = (values: { repeat: string | number; zone: string | number }): string => msg("jobs", "setSchedule", "{repeat} {zone}", values);
 export const setRunsOn = (): string => msg("jobs", "setRunsOn", "Runs on");
 export const setOverlap = (): string => msg("jobs", "setOverlap", "If a run is still going");

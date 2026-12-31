@@ -2,18 +2,24 @@
 // Copyright 2026 Krishiv AI
 // A job's settings in words, for the section beside its page.
 import * as m from "#lib/i18n/gen/jobs.ts";
-import type { TaskDef, Trigger } from "./model.ts";
+import { runStateView, type TaskDef, type Trigger } from "./model.ts";
 import { repeatText } from "./schedule-text.ts";
 
-/** "Every weekday, 06:00 UTC", a line for each schedule. */
+/** What the server sends for the two kinds of trigger the API's schema does not name. */
+type EventTrigger = { kind: string; path?: string; glob?: string | null; job?: string; states?: readonly string[] };
+
+/** "Every weekday, 06:00 UTC", a line for each trigger; an event's says which file or job, so that two can be told
+ *  apart. */
 export function startsText(triggers: readonly Trigger[], locale: string): string[] {
   if (triggers.length === 0) return [m.setByHand()];
   return triggers.map((t) => {
     if (t.kind === "cron") return m.setSchedule({ repeat: repeatText(t.expression, locale), zone: t.time_zone });
-    // The API's schema names only `cron`; the server has two more, and a newer release's kind is shown as sent.
-    const kind: string = t.kind;
-    if (kind === "file_arrived") return m.setFile();
-    return kind === "job_finished" ? m.setJob() : kind;
+    const { kind, path = "", glob, job = "", states = ["succeeded"] } = t as EventTrigger;
+    if (kind === "file_arrived") return glob ? m.setFileLike({ path, glob }) : m.setFile({ path });
+    // A newer release's kind is shown as sent.
+    if (kind !== "job_finished") return kind;
+    const words = states.map((state) => runStateView(state).word);
+    return m.setJob({ job, states: new Intl.ListFormat(locale, { type: "disjunction" }).format(words) });
   });
 }
 
@@ -32,10 +38,12 @@ export function overlapText(triggers: readonly Trigger[]): string | undefined {
 }
 
 /** How often a failed step is tried again. One that runs for each item of a list has none of its own: what it runs for
- *  an item is tried again. */
-export function retryText(tasks: readonly { retries?: TaskDef["retries"]; task?: unknown }[]): string {
+ *  an item is tried again. A condition has none at all, so it does not count. */
+export function retryText(tasks: readonly { kind?: string; retries?: TaskDef["retries"]; task?: unknown }[]): string {
   const counts = new Set(
-    tasks.map((t) => (t.task as { retries?: number } | null | undefined)?.retries ?? t.retries ?? 0),
+    tasks
+      .filter((t) => t.kind !== "condition")
+      .map((t) => (t.task as { retries?: number } | null | undefined)?.retries ?? t.retries ?? 0),
   );
   if (counts.size > 1) return m.setRetryVaries();
   const [count = 0] = counts;

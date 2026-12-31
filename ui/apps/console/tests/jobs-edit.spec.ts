@@ -164,6 +164,123 @@ const EDIT: Overrides = {
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs": { json: { items: [] } },
 };
 
+const JOB_PATH = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs";
+
+test("a job that a file starts: its trigger shows as saved and is sent back unchanged", async ({ page }) => {
+  const event = { kind: "file_arrived", path: "/Volumes/main/sales/in", glob: "*.csv", min_interval_seconds: 60 };
+  const saved = { ...DAILY, definition: { ...DAILY.definition, triggers: [event] } };
+  const stubs = await open(page, "/w/acme/jobs/daily_device_stats/edit", {
+    ...EDIT,
+    [`GET ${JOB_PATH}/daily_device_stats`]: { json: saved },
+    [`PATCH ${JOB_PATH}/job_daily_device_stats`]: { json: { ...saved, version: 8 } },
+  });
+  const settings = fields(page, "Settings");
+  await expect(settings).toContainText("When a file arrives in /Volumes/main/sales/in, matching *.csv");
+  await expect(settings).toContainText("This is kept as saved; it cannot be changed here.");
+  await expect(settings.getByLabel("Repeats")).toHaveCount(0);
+  await expect(page.getByRole("main").getByRole("listitem").filter({ hasText: "Settings" })).toContainText(
+    "On an event",
+  );
+  await card(page, "extract").click();
+  await tries(page, "2");
+  await save(page).click();
+  await expect(page).toHaveURL(/\/w\/acme\/jobs\/job_daily_device_stats$/);
+  const sent = stubs.sent.find((s) => s.method === "PATCH")?.request.postDataJSON() as {
+    definition: { triggers: unknown };
+  };
+  expect(sent.definition.triggers).toEqual([event]);
+});
+
+test("of two file triggers the one to remove can be told from the other", async ({ page }) => {
+  const at = (path: string) => ({ kind: "file_arrived", path, min_interval_seconds: 60 });
+  const [sales, returns] = [at("/Volumes/main/sales/in"), at("/Volumes/main/returns/in")];
+  const saved = { ...DAILY, definition: { ...DAILY.definition, triggers: [sales, returns] } };
+  const stubs = await open(page, "/w/acme/jobs/daily_device_stats/edit", {
+    ...EDIT,
+    [`GET ${JOB_PATH}/daily_device_stats`]: { json: saved },
+    [`PATCH ${JOB_PATH}/job_daily_device_stats`]: { json: { ...saved, version: 8 } },
+  });
+  const one = fields(page, "Settings")
+    .getByRole("group", { name: /^Schedule/ })
+    .filter({ hasText: "/Volumes/main/sales/in" });
+  await one.getByRole("button", { name: /^Remove/ }).click();
+  await save(page).click();
+  await expect(page).toHaveURL(/\/w\/acme\/jobs\/job_daily_device_stats$/);
+  const sent = stubs.sent.find((s) => s.method === "PATCH")?.request.postDataJSON() as {
+    definition: { triggers: unknown };
+  };
+  expect(sent.definition.triggers).toEqual([returns]);
+});
+
+test("a job that may no longer be read leaves nothing in the form, and what was typed is there when it can be again", async ({
+  page,
+}) => {
+  await open(page, "/w/acme/jobs/daily_device_stats/edit", {
+    ...EDIT,
+    [`GET ${JOB_PATH}/daily_device_stats`]: [
+      { json: DAILY },
+      { status: 404, json: { error: { code: "not_found", message: "Not found." } } },
+      { status: 503, json: { error: { code: "unavailable", message: "Try again." } } },
+      { json: DAILY },
+    ],
+  });
+  const name = fields(page, "Settings").getByLabel("Name", { exact: true });
+  await name.fill("typed_name");
+  let later = Date.parse(NOW);
+  const readAgain = async () => {
+    await page.clock.setFixedTime(new Date((later += 600_000)));
+    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  };
+  await readAgain();
+  await expect(page.getByRole("heading", { level: 1, name: "No such job" })).toBeVisible();
+  await expect(name).toHaveCount(0);
+  await readAgain();
+  await expect(page.getByRole("main").getByText("Try again.")).toBeVisible();
+  await expect(name).toHaveCount(0);
+  await readAgain();
+  await expect(name).toHaveValue("typed_name");
+});
+
+test("a step that runs nothing itself has no tries and no time limit", async ({ page }) => {
+  const tasks = [
+    { key: "extract", kind: "sql", statements: ["SELECT 1"] },
+    { key: "enough", kind: "condition", expression: "1 > 0", after: ["extract"] },
+    { key: "regions", kind: "for_each", items: ["eu"], task: { kind: "sql", statements: ["SELECT 1"] } },
+  ];
+  await open(page, "/w/acme/jobs/daily_device_stats/edit", {
+    ...EDIT,
+    [`GET ${JOB_PATH}/daily_device_stats`]: { json: { ...DAILY, definition: { ...DAILY.definition, tasks } } },
+  });
+  for (const [key, count] of [
+    ["extract", 1],
+    ["enough", 0],
+    ["regions", 0],
+  ] as const) {
+    await card(page, key).click();
+    await expect(fields(page, key).getByLabel("Name", { exact: true })).toBeVisible();
+    await expect(fields(page, key).getByLabel("If it fails")).toHaveCount(count);
+    await expect(fields(page, key).getByLabel("Stop it after")).toHaveCount(count);
+  }
+});
+
+test("a refresh that fails keeps the form and what is typed in it", async ({ page }) => {
+  const stubs = await open(page, "/w/acme/jobs/daily_device_stats/edit", {
+    ...EDIT,
+    [`GET ${JOB_PATH}/daily_device_stats`]: [
+      { json: DAILY },
+      { status: 503, json: { error: { code: "unavailable", message: "Try again." } } },
+    ],
+  });
+  const name = page.getByLabel("Name", { exact: true });
+  await name.fill("typed_name");
+  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 600_000));
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  const reads = () => stubs.sent.filter((s) => s.method === "GET" && s.path === `${JOB_PATH}/daily_device_stats`);
+  await expect.poll(() => reads().length).toBeGreaterThan(1);
+  await stubs.settled();
+  await expect(name).toHaveValue("typed_name");
+});
+
 test("every refusal of a save is read: at the type, the compute and the schedules, and one no field has", async ({
   page,
 }) => {
