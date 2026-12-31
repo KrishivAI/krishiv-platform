@@ -14,6 +14,7 @@
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
+  import * as ml from "#lib/i18n/gen/jobs-list.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import {
     firstFires,
@@ -111,7 +112,9 @@
   function nextText(job: Job): string {
     const next = nextRun(job, soonest.get(job.id), fires.data?.complete ?? false);
     if (next.kind === "at") return m.nextAt({ time: shortText(next.at, now, loc) });
-    return next.kind === "far" ? m.nextFar() : "";
+    if (next.kind === "far") return m.nextFar();
+    // The fires could not be read, or their list stops before this job's first one.
+    return next.kind === "unknown" && !fires.isPending ? ml.nextUnknown() : "";
   }
 </script>
 

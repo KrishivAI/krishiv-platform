@@ -10,14 +10,21 @@ import type { Job, Run } from "./model.ts";
 /** A read whose 404 also takes away what was read before: its data is then `null`, and stays so through a later answer
  *  that is no read (a 503) until one succeeds. Not when a newer read took its place meanwhile. */
 const orGone =
-  <T>(read: () => Promise<T>) =>
+  <T extends { id: string }>(ws: string, at: string, read: () => Promise<T>) =>
   async (of: { client: QueryClient; queryKey: readonly unknown[]; signal: AbortSignal }): Promise<T | null> => {
     try {
       return await read();
     } catch (error) {
       // `signal` is looked at only here: a read that has looked at it stops when its page is left.
-      if (error instanceof ApiError && error.status === 404 && !of.signal.aborted)
-        of.client.setQueryData(of.queryKey, null);
+      if (error instanceof ApiError && error.status === 404 && !of.signal.aborted) {
+        const { client } = of;
+        const id = client.getQueryData<T | null>(of.queryKey)?.id;
+        client.setQueryData(of.queryKey, null);
+        // Nor do the lists read before show it. When that part cannot be loaded, the job lists are read anew.
+        import("#lib/jobs/unlist.ts")
+          .then((m) => m.unlist(client, ws, at, id))
+          .catch(() => client.resetQueries({ queryKey: jobKeys.jobs(ws) }));
+      }
       throw error;
     }
   };
@@ -64,12 +71,16 @@ export async function readSaved(client: QueryClient, ws: string, id: string): Pr
 
 export const jobQuery = (ws: string, job: string) => ({
   queryKey: jobKeys.job(ws, job),
-  queryFn: orGone<Job>(async () => body(await api.GET("/api/v1/w/{ws}/jobs/{job}", { params: { path: { ws, job } } }))),
+  queryFn: orGone<Job>(ws, job, async () =>
+    body(await api.GET("/api/v1/w/{ws}/jobs/{job}", { params: { path: { ws, job } } })),
+  ),
   retry: false,
 });
 
 export const runQuery = (ws: string, run: string) => ({
   queryKey: jobKeys.run(ws, run),
-  queryFn: orGone<Run>(async () => body(await api.GET("/api/v1/w/{ws}/runs/{run}", { params: { path: { ws, run } } }))),
+  queryFn: orGone<Run>(ws, run, async () =>
+    body(await api.GET("/api/v1/w/{ws}/runs/{run}", { params: { path: { ws, run } } })),
+  ),
   retry: false,
 });
