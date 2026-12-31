@@ -364,7 +364,7 @@
       }
       const token = saver?.token ?? meta.version_token;
       if (token === undefined) return; // no head to restore over: `editable` hid the button
-      await restoreVersion(ws, meta.volume, meta.path, v.version, token);
+      await restoreVersion(ws, meta.volume_id, meta.path, v.version, token);
       viewing = undefined;
       versionsOpen = false;
       await reload();
@@ -866,7 +866,7 @@
       <Versions
         bind:this={versionsPanel}
         {ws}
-        vol={meta.volume}
+        vol={meta.volume_id}
         path={meta.path}
         onOpen={(v) => void openVersion(v)}
         onClose={() => {

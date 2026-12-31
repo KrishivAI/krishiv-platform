@@ -27,6 +27,7 @@ use krishiv_platform_kernel_relay::{
     NotebookFiles, OpenedFile, OutputStore, ReadVersion, ServiceConfig, StoreError, StoreFuture,
     StoredEntry, StoredObject, Ticket, TicketKeys, VersionName, WriteCondition, Writer, service,
 };
+use krishiv_platform_types::{FileId, PlatformId as _};
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
 
@@ -113,6 +114,7 @@ impl NotebookFiles for Files {
                 place: FilePlace {
                     file_id: FILE.into(),
                     volume: "main.work.files".into(),
+                    volume_id: "vol_1".into(),
                     path: "a.ipynb".into(),
                     written_by: None,
                     written_at: None,
@@ -272,6 +274,11 @@ impl Relay {
     }
 }
 
+/// [`FILE`] as the console writes it in a path.
+fn file_id() -> String {
+    FileId::from_uuid(FILE.parse().expect("a uuid")).to_string()
+}
+
 struct Call {
     method: &'static str,
     path: String,
@@ -289,7 +296,7 @@ impl Call {
     fn with(method: &'static str, rest: &str, ticket: &str) -> Self {
         Self {
             method,
-            path: format!("{FILE}{rest}"),
+            path: format!("{}{rest}", file_id()),
             headers: vec![("authorization", format!("Bearer {ticket}"))],
             body: Body::empty(),
         }

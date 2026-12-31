@@ -36,7 +36,7 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, timeout};
 
-use common::{FILE, KID, changed, claims, key, listed, token};
+use common::{FILE, KID, changed, claims, file_id, key, listed, token};
 
 /// The bytes of the largest notebook.
 const LARGEST: usize = 64 * 1024 * 1024;
@@ -75,6 +75,7 @@ impl NotebookFiles for Memory {
             Ok(OpenedFile {
                 place: FilePlace {
                     file_id: FILE.to_owned(),
+                    volume_id: "vol_1".to_owned(),
                     volume: "main.default.files".to_owned(),
                     path: "a.ipynb".to_owned(),
                     written_by: None,
@@ -246,15 +247,17 @@ fn ticket(n: u8, edit: bool) -> String {
 
 fn get(n: u8, connection: &str) -> String {
     format!(
-        "GET /k/notebooks/{FILE} HTTP/1.1\r\nhost: r\r\nconnection: {connection}\r\nauthorization: Bearer {}\r\n\r\n",
+        "GET /k/notebooks/{} HTTP/1.1\r\nhost: r\r\nconnection: {connection}\r\nauthorization: Bearer {}\r\n\r\n",
+        file_id(),
         ticket(n, false)
     )
 }
 
 fn put(n: u8, length: usize) -> String {
     format!(
-        "PUT /k/notebooks/{FILE} HTTP/1.1\r\nhost: r\r\nconnection: close\r\nif-match: \"t1\"\r\n\
+        "PUT /k/notebooks/{} HTTP/1.1\r\nhost: r\r\nconnection: close\r\nif-match: \"t1\"\r\n\
          content-type: application/json\r\ncontent-length: {length}\r\nauthorization: Bearer {}\r\n\r\n",
+        file_id(),
         ticket(n, true)
     )
 }
@@ -267,7 +270,10 @@ async fn a_notebook_is_read_through_the_program() {
     assert!(answer.contains("SELECT 1"), "{answer}");
     let refused = ask(
         program.relay,
-        &format!("GET /k/notebooks/{FILE} HTTP/1.1\r\nhost: r\r\nconnection: close\r\n\r\n"),
+        &format!(
+            "GET /k/notebooks/{} HTTP/1.1\r\nhost: r\r\nconnection: close\r\n\r\n",
+            file_id()
+        ),
     )
     .await;
     assert!(refused.starts_with("HTTP/1.1 401"), "{refused}");

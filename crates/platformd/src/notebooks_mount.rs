@@ -110,21 +110,27 @@ impl<B: StorageBackend + 'static> Contents for VolumeContents<B> {
             .map_err(database)?;
             tx.commit().await.map_err(|e| failure(&e))?;
             let path = found.ok_or_else(ApiError::not_found)?;
-            self.files
+            let read = self
+                .files
                 .download(*caller, workspace, file.volume, &path, seconds, recorder)
-                .await
-                .map(|read| ContentsRead {
-                    url: read.url,
-                    size: read.file.size,
-                    version: read.file.version.to_string(),
-                    modified_at: read.file.modified_at,
-                    modified_by: read.file.modified_by.and_then(|who| {
-                        Some(NotebookWriter {
-                            id: who.id.to_string(),
-                            name: who.name?,
-                        })
-                    }),
-                })
+                .await?;
+            // Another file may have taken the path since it was looked up.
+            if read.file.file_id.as_uuid() != file.id {
+                return Err(ApiError::not_found());
+            }
+            Ok(ContentsRead {
+                url: read.url,
+                path: read.file.path,
+                size: read.file.size,
+                version: read.file.version.to_string(),
+                modified_at: read.file.modified_at,
+                modified_by: read.file.modified_by.and_then(|who| {
+                    Some(NotebookWriter {
+                        id: who.id.to_string(),
+                        name: who.name?,
+                    })
+                }),
+            })
         })
     }
 }

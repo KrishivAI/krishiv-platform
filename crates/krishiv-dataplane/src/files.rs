@@ -56,6 +56,7 @@ const STORAGE_TIMEOUT: Duration = Duration::from_secs(60);
 struct Authorized {
     url: String,
     volume: String,
+    volume_id: String,
     path: String,
     size: u64,
     version: String,
@@ -182,12 +183,8 @@ impl PlatformdFiles {
             return Err(FilesError::NotFound);
         };
         let file = FileId::from_uuid(file).to_string();
-        let found: Authorized = self
-            .ask(
-                AUTHORIZE_PATH,
-                &json!({ "file_id": file, "verb": "read", "ticket": ticket.presented.reveal() }),
-            )
-            .await?;
+        let read = json!({ "file_id": file, "verb": "read", "ticket": ticket.presented.reveal() });
+        let found: Authorized = self.ask(AUTHORIZE_PATH, &read).await?;
         let size = usize::try_from(found.size).unwrap_or(usize::MAX);
         if size > limit.min(MAX_OPENED_BYTES) {
             return Err(FilesError::TooLarge { bytes: size });
@@ -204,10 +201,17 @@ impl PlatformdFiles {
                 &Cause::new("the storage answered status ").number(answer.status.as_u16().into()),
             ));
         }
+        // A URL may name the file's path, which a later save writes over. So the version is asked again: the bytes are
+        // the token's version only while it is still the current one.
+        let after: Authorized = self.ask(AUTHORIZE_PATH, &read).await?;
+        if after.version != found.version {
+            return Err(unavailable(&Cause::new("saved again while it was read")));
+        }
         Ok(OpenedFile {
             place: FilePlace {
                 file_id: file,
                 volume: found.volume,
+                volume_id: found.volume_id,
                 path: found.path,
                 written_by: found.modified_by.map(|by| Writer {
                     id: by.id,

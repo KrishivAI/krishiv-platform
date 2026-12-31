@@ -29,7 +29,7 @@ use sha2::{Digest as _, Sha256};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream, UnixListener};
 
-use common::{claims, keys, token};
+use common::{changed, claims, keys, token};
 
 const NOTEBOOK: &str = "{\"cells\":[]}";
 
@@ -161,14 +161,27 @@ async fn in_turn(name: &str, answers: Vec<(&'static str, Value)>, stored: &'stat
 fn found(size: usize) -> Value {
     json!({
         "url": "http://bucket.example/o?sig=secret",
-        "volume": "main.default.files", "path": "a.ipynb", "size": size, "version": "v7",
+        "volume": "main.default.files", "volume_id": "vol_1", "path": "a.ipynb", "size": size, "version": "v7",
         "modified_at": "2026-12-30T00:00:00Z", "modified_by": {"id": "p1", "name": "Ann"},
     })
 }
 
 fn ticket() -> (String, Ticket) {
     let now = SystemTime::now();
-    let text = token(&claims(now));
+    presented(now, &claims(now))
+}
+
+/// The ticket of a person who has the notebook open to edit, the only one a save comes with.
+fn editing() -> (String, Ticket) {
+    let now = SystemTime::now();
+    presented(
+        now,
+        &changed(claims(now), &json!({"right": "edit", "generation": 3})),
+    )
+}
+
+fn presented(now: SystemTime, claims: &Value) -> (String, Ticket) {
+    let text = token(claims);
     let ticket = keys().verify(&text, now).expect("a ticket");
     (text, ticket)
 }
@@ -239,6 +252,17 @@ async fn bytes_of_another_length_are_not_given_the_version() {
 }
 
 #[tokio::test]
+async fn bytes_read_while_another_save_lands_are_not_given_the_version() {
+    let mut later = found(NOTEBOOK.len());
+    later["version"] = json!("v8");
+    let answers = vec![("200 OK", found(NOTEBOOK.len())), ("200 OK", later)];
+    let world = in_turn("overwritten", answers, NOTEBOOK).await;
+    let (_, ticket) = ticket();
+    let refused = world.files.open(&ticket, &VersionName::Head, 1024).await;
+    assert_eq!(refused.expect_err("overwritten"), FilesError::Unavailable);
+}
+
+#[tokio::test]
 async fn an_earlier_version_is_not_read_yet() {
     let world = world("earlier", "200 OK", found(1), NOTEBOOK).await;
     let (_, ticket) = ticket();
@@ -251,9 +275,10 @@ async fn an_earlier_version_is_not_read_yet() {
 }
 
 fn upload() -> Value {
+    let digest = STANDARD.encode(Sha256::digest(NOTEBOOK));
     json!({
         "url": "http://bucket.example/s?sig=secret",
-        "headers": [["content-length", "12"], ["if-none-match", "*"], ["x-amz-checksum-sha256", "c3Vt"]],
+        "headers": [["content-length", "12"], ["if-none-match", "*"], ["x-amz-checksum-sha256", digest]],
         "handle_id": "h1",
     })
 }
@@ -266,7 +291,7 @@ fn sent(request: &str) -> Value {
 async fn a_save_is_authorized_uploaded_and_committed() {
     let answers = vec![("200 OK", upload()), ("200 OK", json!({ "version": "v8" }))];
     let world = in_turn("save", answers, "").await;
-    let (text, ticket) = ticket();
+    let (text, ticket) = editing();
     let token = world
         .files
         .save(&ticket, "v7", NOTEBOOK.as_bytes().to_vec())
@@ -295,7 +320,13 @@ async fn a_save_is_authorized_uploaded_and_committed() {
     let lower = put.to_ascii_lowercase();
     assert!(lower.starts_with("put /s?sig=secret "), "{put}");
     assert!(lower.contains("if-none-match: *"), "{put}");
-    assert!(lower.contains("x-amz-checksum-sha256: c3vt"), "{put}");
+    assert!(
+        put.to_ascii_lowercase().contains(&format!(
+            "x-amz-checksum-sha256: {}",
+            digest.to_ascii_lowercase()
+        )),
+        "{put}"
+    );
     assert_eq!(lower.matches("content-length:").count(), 1, "{put}");
     assert!(put.ends_with(NOTEBOOK), "{put}");
     assert!(!lower.contains("authorization") && !put.contains(&text));
@@ -326,7 +357,7 @@ async fn a_refused_save_uploads_nothing() {
         ("readonly", "403 Forbidden", json!({}), FilesError::NotFound),
     ] {
         let world = world(name, status, body, "").await;
-        let (_, ticket) = ticket();
+        let (_, ticket) = editing();
         let refused = world.files.save(&ticket, "v7", b"{}".to_vec()).await;
         assert_eq!(refused.expect_err(name), expected, "{name}");
         assert!(world.asked.lock().unwrap().storage.is_empty(), "{name}");
@@ -343,7 +374,7 @@ async fn a_save_that_is_not_committed_has_no_version() {
         ),
     ];
     let world = in_turn("lost", answers, "").await;
-    let (_, ticket) = ticket();
+    let (_, ticket) = editing();
     let refused = world.files.save(&ticket, "v7", b"{}".to_vec()).await;
     assert_eq!(
         refused.expect_err("lost"),

@@ -583,11 +583,16 @@
           "volume": {
             "description": "The volume's full name, `<catalog>.<schema>.<volume>`.",
             "type": "string"
+          },
+          "volume_id": {
+            "description": "The volume's id.",
+            "type": "string"
           }
         },
         "required": [
           "url",
           "volume",
+          "volume_id",
           "path",
           "size",
           "version",
