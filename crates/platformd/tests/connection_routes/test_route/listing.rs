@@ -172,7 +172,7 @@ async fn one_read_of_the_database_answers_everyone_with_what_they_may_see() -> T
     assert_eq!(b.listings().await?, 1);
 
     // A catalog that shows some schemas shows them to its owner too, and needs no other read for that.
-    let options = json!({"options": {"database": "shop", "schemas": ["axb"]}});
+    let options = json!({"options": {"schemas": ["axb"]}});
     let changed = w.patch(w.maker, &path, options).await?;
     assert_eq!(changed.status, 200, "{}", changed.body);
     assert_eq!(names(&w.get(w.maker, &schemas).await?), ["axb"]);
@@ -206,11 +206,7 @@ async fn a_failure_is_told_in_words_and_a_refresh_reads_again() -> TestResult {
     assert_eq!(b.listings().await?, 2);
 
     // A managed catalog has no tables by name.
-    let managed = format!(
-        "catalogs/{}",
-        krishiv_platform_types::CatalogId::from_uuid(b.w.catalog)
-    );
-    let tables = format!("{managed}/schemas/sales/tables");
+    let tables = format!("catalogs/{}/schemas/sales/tables", b.w.catalog);
     assert_eq!(b.w.get(b.w.boss, &tables).await?.status, 400);
     Ok(())
 }

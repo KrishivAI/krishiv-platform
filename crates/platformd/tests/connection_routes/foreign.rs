@@ -261,7 +261,7 @@ async fn grants_are_on_the_names_of_schemas_and_tables() -> TestResult {
     for (object, verbs) in [
         (format!("foreign_catalog/{id}"), &["USE"][..]),
         (format!("schema/{id}/a%2Fb"), &["USE"]),
-        (format!("table/{id}/a%2Fb/100%25"), &["SELECT"]),
+        (format!("table/{id}/a%2Fb/100%25"), &["READ"]),
     ] {
         let refused = w.give(w.other, &object, verbs).await?;
         assert!(
@@ -277,7 +277,7 @@ async fn grants_are_on_the_names_of_schemas_and_tables() -> TestResult {
             format!("schema/{id}/{hidden}"),
             format!("table/{id}/{hidden}/t"),
         ] {
-            let refused = w.give(w.maker, &object, &["USE"]).await?;
+            let refused = w.give(w.maker, &object, &["READ"]).await?;
             assert_eq!(refused.status, 400, "{object}: {}", refused.body);
         }
     }
@@ -289,7 +289,7 @@ async fn grants_are_on_the_names_of_schemas_and_tables() -> TestResult {
         format!("schema/{}/a", w.catalog),
         format!("schema/{}/a", Uuid::new_v4()),
     ] {
-        let absent = w.give(w.admin, &object, &["USE"]).await?;
+        let absent = w.give(w.admin, &object, &["READ"]).await?;
         assert_eq!(absent.status, 404, "{object}: {}", absent.body);
     }
 

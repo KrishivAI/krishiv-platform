@@ -3099,7 +3099,12 @@ export const CRM = {
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/catalogs/cat_crm": { json: FOREIGN },
   // As the server lists them: the id of a schema or a table is its name.
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/catalogs/cat_crm/schemas": {
-    json: { items: [{ id: "public", name: "public" }, { id: "sales", name: "sales" }] },
+    json: {
+      items: [
+        { id: "public", name: "public" },
+        { id: "sales", name: "sales" },
+      ],
+    },
   },
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/catalogs/cat_crm/schemas/sales/tables": {
     json: {

@@ -5194,6 +5194,8 @@ export interface components {
     };
     /** @description A table of a registered database, as the database lists it now. */
     ForeignTable: {
+      /** @description Its name: an external table has no other id. */
+      id: string;
       name: string;
       /** @description table or view; open value. */
       kind: string;
@@ -5210,6 +5212,8 @@ export interface components {
     };
     /** @description One table with its columns. No column value and no value statistic is in it. */
     ForeignTableDetail: {
+      /** @description Its name: an external table has no other id. */
+      id: string;
       name: string;
       /** @description table or view; open value. */
       kind: string;

@@ -75,15 +75,11 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/w/{ws}/catalogs/{cat}/schemas", Class::Securable),
     (
         "/api/v1/w/{ws}/catalogs/{cat}/schemas/{sch}/tables",
-        Class::NotInSuite(
-            "`connection_routes`' `another_workspaces_database_is_absent`: this suite has no data plane to list a database",
-        ),
+        Class::ForeignDatabase,
     ),
     (
         "/api/v1/w/{ws}/catalogs/{cat}/schemas/{sch}/tables/{tbl}",
-        Class::NotInSuite(
-            "`connection_routes`' `another_workspaces_database_is_absent`: this suite has no data plane to list a database",
-        ),
+        Class::ForeignDatabase,
     ),
     ("/api/v1/w/{ws}/schemas/{sch}", Class::Securable),
     ("/api/v1/w/{ws}/schemas/{sch}/objects", Class::Securable),
@@ -104,9 +100,7 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/w/{ws}/connections/{con}", Class::Securable),
     (
         "/api/v1/w/{ws}/connections/{con}/sessions",
-        Class::NotInSuite(
-            "`connection_routes`' `another_workspaces_database_is_absent`: this suite has no data plane to hold a session",
-        ),
+        Class::Securable,
     ),
     ("/api/v1/w/{ws}/connectors", Class::WorkspaceFigures),
     (
@@ -283,7 +277,7 @@ async fn the_other_organizations_securables_are_absent() -> TestResult {
         .map(|e| e.path)
         .filter(|p| classes().any(|(q, c)| p == q && *c == Class::Securable))
         .collect();
-    assert_eq!(paths.len(), 15, "the securables' GETs served");
+    assert_eq!(paths.len(), 16, "the securables' GETs served");
     let uri = |path: &str,
                ws: &str,
                [
@@ -388,6 +382,47 @@ async fn the_other_organizations_securables_are_absent() -> TestResult {
             (&answer["comment"], &answer["version"]),
             (&Value::Null, &json!(1))
         );
+    }
+    Ok(())
+}
+
+/// The tables a database shows by name are told from its catalog: the caller's own catalog is found (this suite's is a
+/// managed one, which has no such tables, so the answer is a `400`), and the other organization's is absent by its id in
+/// either workspace, with the body an absent id gets. `connection_routes`' `another_workspaces_database_is_absent` asks
+/// for a real database's.
+#[tokio::test]
+async fn the_other_organizations_databases_are_absent() -> TestResult {
+    let w = world().await?;
+    let paths: Vec<&str> = public_gets()
+        .iter()
+        .map(|e| e.path)
+        .filter(|p| classes().any(|(q, c)| p == q && *c == Class::ForeignDatabase))
+        .collect();
+    assert_eq!(paths.len(), 2, "the databases' GETs served");
+    let uri = |path: &str, ws: &str, catalog: Uuid| {
+        path.replace("{ws}", ws)
+            .replace("{cat}", &catalog.to_string())
+            .replace("{sch}", "sales")
+            .replace("{tbl}", "orders")
+    };
+    for (me, other) in w.pairs() {
+        for path in &paths {
+            let own = uri(path, &me.ws_id(), me.catalog);
+            let (status, answer) = w.send(me, "GET", &own, None).await?;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "GET {own}: {answer}");
+            assert!(leaks(&answer, other).is_empty(), "GET {own}: {answer}");
+
+            let none = uri(path, &me.ws_id(), Uuid::new_v4());
+            let (status, gone) = w.send(me, "GET", &none, None).await?;
+            assert_eq!(status, StatusCode::NOT_FOUND, "GET {none}: {gone}");
+            for ws in [me.ws_id(), other.ws_id()] {
+                let uri = uri(path, &ws, other.catalog);
+                let (status, answer) = w.send(me, "GET", &uri, None).await?;
+                assert_eq!(status, StatusCode::NOT_FOUND, "GET {uri}: {answer}");
+                assert_eq!(error_shape(&answer), error_shape(&gone), "GET {uri}");
+                assert!(leaks(&answer, other).is_empty(), "GET {uri}: {answer}");
+            }
+        }
     }
     Ok(())
 }
