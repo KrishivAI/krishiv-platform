@@ -105,7 +105,7 @@
   // Run now (the same key until it is done, `retry-key.ts`) and Pause or Resume; each says what failed.
   type Verb = "run" | "pause" | "resume";
   /** What is sent, and for which job: the page can show another one before the answer comes. */
-  type Sent = { verb: Verb; ws: string; name: string; id: string; changed: Record<string, string> };
+  type Sent = { verb: Verb; ws: string; name: string; id: string; changed: Record<string, string>; shown?: string };
   let failed = $state<{ verb: Verb; error: unknown } | undefined>();
   let queued = $state<string | undefined>();
   // The parameters' values for one run, while Run now asks for them.
@@ -131,7 +131,7 @@
       const changed = Object.entries(given ?? {}).filter(([k, v]) => v !== defaults[k]);
       asked = { of: values, changed: Object.fromEntries(changed) };
     }
-    act.mutate({ verb, ws, name, id: of.id, changed: asked.changed });
+    act.mutate({ verb, ws, name, id: of.id, changed: asked.changed, shown: values });
   }
   function runNow(of: Job) {
     const defaults = of.definition.parameters ?? {};
@@ -140,7 +140,7 @@
   }
   const runKey = retryKey();
   const act = createMutation(() => ({
-    mutationFn: async ({ verb, changed, ...of }: Sent): Promise<{ run?: Run; job?: Job }> => {
+    mutationFn: async ({ verb, changed, shown, ...of }: Sent): Promise<{ run?: Run; job?: Job }> => {
       const params = { params: { path: { ws: of.ws, job: of.name } } };
       if (verb === "run") {
         return {
@@ -148,7 +148,9 @@
             await api.POST("/api/v1/w/{ws}/jobs/{job}:run", {
               ...params,
               body: Object.keys(changed).length > 0 ? { parameters: changed } : {},
-              headers: runKey.headers([of.ws, of.id, changed]),
+              // The values as the person saw them: with others the run is another one, also when nothing of them is
+              // sent because they are the job's own by now.
+              headers: runKey.headers([shown, changed]),
             }),
           ),
         };

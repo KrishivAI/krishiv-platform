@@ -6,13 +6,14 @@
   import { resolve } from "$app/paths";
   import { createInfiniteQuery } from "@tanstack/svelte-query";
   import * as m from "#lib/i18n/gen/jobs.ts";
+  import { whileMoving } from "#lib/jobs/moving.ts";
   import { jobsQuery } from "#lib/jobs/queries.ts";
   import { isFailing } from "#lib/jobs/row.ts";
   import Icon from "#lib/ui/Icon.svelte";
 
   let { ws, current }: { ws: string; /** The open job's id or name. */ current: string } = $props();
 
-  const list = createInfiniteQuery(() => jobsQuery(ws));
+  const list = createInfiniteQuery(() => ({ ...jobsQuery(ws), refetchInterval: whileMoving }));
   const jobs = $derived(list.data?.pages.flatMap((p) => p.items) ?? []);
 </script>
 

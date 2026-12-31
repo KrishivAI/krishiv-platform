@@ -24,6 +24,7 @@
     type Job,
     type JobFilters,
   } from "#lib/jobs/model.ts";
+  import { whileMoving } from "#lib/jobs/moving.ts";
   import { jobFiresQuery, jobsQuery } from "#lib/jobs/queries.ts";
   import { jobIcon, jobLine } from "#lib/jobs/row.ts";
   import RunBars from "#lib/jobs/RunBars.svelte";
@@ -43,6 +44,7 @@
   const filters = $derived(parseJobFilters(page.url.searchParams));
   const list = createInfiniteQuery(() => ({
     ...jobsQuery(ws, filters),
+    refetchInterval: whileMoving,
     // The rows stay while others of the same workspace are read.
     placeholderData: (before, query) => (query?.queryKey[1] === ws ? before : undefined),
   }));

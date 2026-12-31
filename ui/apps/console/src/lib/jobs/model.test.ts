@@ -7,6 +7,7 @@ import {
   waitReasonText,
   type Attempt,
   definitionText,
+  stepOf,
   firstFires,
   type JobFire,
   nextRun,
@@ -24,6 +25,7 @@ import {
   type Job,
   type Run,
 } from "./model.ts";
+import { isMoving } from "./moving.ts";
 
 const job = (id: string, states: string[], extra: Partial<Job> = {}): Job => ({
   id,
@@ -39,6 +41,22 @@ const job = (id: string, states: string[], extra: Partial<Job> = {}): Job => ({
   version: 1,
   recent_runs: states.map((state, i) => ({ id: `${id}-r${i}`, state, queued_at: "2026-12-11T10:00:00Z" })),
   ...extra,
+});
+
+describe("the step an attempt belongs to", () => {
+  it("is the step itself, or the one whose item it is", () => {
+    expect(stepOf("extract")).toBe("extract");
+    expect(stepOf("each.0")).toBe("each");
+    expect(stepOf("load_2.12")).toBe("load_2");
+  });
+});
+
+describe("a job whose row still changes", () => {
+  it("has a run that has not ended", () => {
+    for (const state of RUN_STATES)
+      expect(isMoving(job("a", ["succeeded", state])), state).toBe(runStateView(state).busy);
+    expect(isMoving(job("a", []))).toBe(false);
+  });
 });
 
 describe("run states", () => {

@@ -2180,7 +2180,9 @@ const recentRun = (job: string, i: number, state: string) => ({
 const ASHA_P = { kind: "person", id: "usr_asha", name: "Asha Rao" };
 const PRIYA_P = { kind: "person", id: "usr_priya", name: "Priya Shah" };
 
-/** A job as the server's `GET …/jobs` and `GET …/jobs/{job}` answer it, with `recent_runs` the console proposes. */
+const NOT_A_RESULT = ["queued", "waiting", "running", "cancelling", "skipped"];
+
+/** A job as the server's `GET …/jobs` and `GET …/jobs/{job}` answer it; its runs ended in the order they were queued. */
 export const job = (name: string, states: string[], extra: Record<string, unknown> = {}) => ({
   id: `job_${name}`,
   name,
@@ -2197,6 +2199,7 @@ export const job = (name: string, states: string[], extra: Record<string, unknow
   updated_at: "2026-11-27T10:00:00Z",
   version: 7,
   recent_runs: states.map((s, i) => recentRun(name, i, s)),
+  last_result: states.find((s) => !NOT_A_RESULT.includes(s)) ?? null,
   ...extra,
 });
 
@@ -2216,7 +2219,7 @@ const computeOf = (definition: object) => ("compute" in definition ? definition.
 export const jobsFor = (params: URLSearchParams) => ({
   items: JOBS.items
     .filter((j) => j.name.toLowerCase().startsWith((params.get("q") ?? "").toLowerCase()))
-    .filter((j) => params.get("failing") !== "true" || ["failed", "timed_out"].includes(j.recent_runs[0]?.state ?? ""))
+    .filter((j) => params.get("failing") !== "true" || ["failed", "timed_out"].includes(j.last_result ?? ""))
     .filter((j) => params.get("owner") !== "me" || j.owner.id === ASHA_P.id)
     .filter((j) => !params.get("compute") || computeOf(j.definition) === params.get("compute")),
 });

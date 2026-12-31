@@ -11,7 +11,8 @@ const PAGE_SIZE = 50;
 export type JobPage = { items: Job[]; next_page_token?: string | null };
 
 /** The job list, a page at a time: names that start with `q`, only the failing jobs (the last run failed or timed out),
- *  only the jobs set to run on exactly `compute`, or only the person's own. */
+ *  only the jobs set to run on exactly `compute`, or only the person's own. A page that shows the last runs reads it again with
+ *  `whileMoving`. */
 export const jobsQuery = (
   ws: string,
   { q, failing, compute, mine }: JobFilters = { q: "", failing: false, compute: "", mine: false },

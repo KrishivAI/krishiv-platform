@@ -126,8 +126,11 @@
     </h2>
     <p>
       {broke
-        ? m.failedInStep({ time: atText(last.queued_at, now, loc), task: broke.task_key })
-        : m.failedAt({ state: lastView.word, time: atText(last.queued_at, now, loc) })}
+        ? m.failedInStep({
+            time: atText(broke.ended_at ?? last.ended_at ?? last.queued_at, now, loc),
+            task: broke.task_key,
+          })
+        : m.failedAt({ state: lastView.word, time: atText(last.ended_at ?? last.queued_at, now, loc) })}
     </p>
     <div class="acts"><a class="k-btn" href={href(last.id)}>{m.seeRun()}</a></div>
   </section>

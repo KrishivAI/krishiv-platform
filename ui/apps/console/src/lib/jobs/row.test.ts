@@ -5,8 +5,10 @@ import type { Job } from "./model.ts";
 import { isFailing, jobIcon, jobLine } from "./row.ts";
 
 const NOW = Date.parse("2026-11-27T10:00:00Z");
+const NOT_A_RESULT = ["queued", "waiting", "running", "cancelling", "skipped"];
 const job = (...states: string[]) =>
   ({
+    last_result: states.find((s) => !NOT_A_RESULT.includes(s)) ?? null,
     paused: false,
     managed_by: "console",
     recent_runs: states.map((state, i) => ({ id: `run_${i}`, state, queued_at: "2026-11-27T08:00:00Z" })),
@@ -25,6 +27,14 @@ describe("a job as a row", () => {
     for (const since of ["succeeded", "cancelled"]) expect(isFailing(job(since, "failed")), since).toBe(false);
     expect(jobIcon(job("running", "succeeded", "failed"))).toEqual({ icon: "check" });
     expect(isFailing(job("running"))).toBe(false);
+  });
+  it("goes by the run that ended last, not by the one queued last", () => {
+    const late: Job = { ...job("succeeded", "failed"), last_result: "failed" };
+    expect(isFailing(late)).toBe(true);
+    expect(jobLine(late, NOW, "en")).toMatch(/ · The last finished run failed$/);
+    const good: Job = { ...job("failed", "succeeded"), last_result: "succeeded" };
+    expect(isFailing(good)).toBe(false);
+    expect(jobIcon(good)).toEqual({ icon: "check" });
   });
   it("names the failed run itself without saying it twice", () => {
     expect(jobLine(job("failed"), NOW, "en")).not.toMatch(/finished/);

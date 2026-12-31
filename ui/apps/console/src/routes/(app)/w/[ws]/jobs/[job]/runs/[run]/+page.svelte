@@ -22,7 +22,7 @@
   import * as m from "#lib/i18n/gen/jobs.ts";
   import * as runText from "#lib/i18n/gen/jobs-run.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
-  import { firstFailure, runStateView, runTook, waitReasonText, type Run } from "#lib/jobs/model.ts";
+  import { firstFailure, runStateView, runTook, stepOf, waitReasonText, type Run } from "#lib/jobs/model.ts";
   import { jobQuery, runQuery, runTasksQuery } from "#lib/jobs/queries.ts";
   import { LIVE_POLL_MS } from "#lib/queries/live.ts";
   import { atText, longText, nameText } from "#lib/jobs/when.ts";
@@ -100,7 +100,7 @@
   /** The statement goes with the version it is counted in: another version may have others. */
   const editSearch = $derived.by(() => {
     if (!failure) return "";
-    const at: Record<string, string> = { step: failure.task_key };
+    const at: Record<string, string> = { step: stepOf(failure.task_key) };
     if (statement) Object.assign(at, { version: r?.job_version, statement });
     return `?${new URLSearchParams(at)}`;
   });
