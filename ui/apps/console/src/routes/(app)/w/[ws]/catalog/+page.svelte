@@ -17,6 +17,7 @@
   import { catalogsQuery } from "#lib/catalog/queries.ts";
   import { connectionsQuery } from "#lib/catalog/external.ts";
   import { FOREIGN_CATALOGS_SERVED, TABLE_LOADS_SERVED } from "#lib/catalog/served.ts";
+  import DataHead from "#lib/frame/DataHead.svelte";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/catalog.ts";
   import * as x from "#lib/i18n/gen/external.ts";
@@ -30,7 +31,6 @@
   import More from "#lib/states/More.svelte";
   import FilterRow from "#lib/ui/FilterRow.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
-  import PageHead from "#lib/ui/PageHead.svelte";
 
   const ws = $derived(page.params.ws ?? "");
   const catalogs = createInfiniteQuery(() => catalogsQuery(ws));
@@ -102,7 +102,7 @@
 
 <svelte:head><title>{m.explorerTitle()} · {inWorkspace(ws)}{f.productName()}</title></svelte:head>
 <div class="k-page">
-  <PageHead title={m.explorerTitle()}>
+  <DataHead {ws} current="catalog">
     {#snippet actions()}
       {#if canLoad}
         <a class="k-btn k-btn--primary" href={resolve("/(app)/w/[ws]/catalog/[...path]", { ws, path: "__new-table" })}>
@@ -134,7 +134,7 @@
         {/snippet}
       </MoreMenu>
     {/snippet}
-  </PageHead>
+  </DataHead>
 
   {#if phone.current}
     <div class="find">
