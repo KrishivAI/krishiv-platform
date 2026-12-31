@@ -54,3 +54,23 @@ CREATE INDEX connection_tasks_connection ON connection_tasks (org_id, workspace_
 CREATE INDEX connection_tasks_age ON connection_tasks (created_at);
 
 SELECT tenancy_apply('connection_tasks', 'workspace');
+
+-- A password goes to the data plane only while the install has one organization. The transaction that hands one out
+-- holds this lock shared from that question to its commit, and one that makes another organization live takes it
+-- alone, so neither commits between the other's question and commit.
+CREATE FUNCTION organizations_come_alone()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = pg_catalog, public, pg_temp
+AS $fn$
+BEGIN
+    PERFORM pg_advisory_xact_lock(hashtextextended('organizations_live', 0));
+    RETURN NEW;
+END
+$fn$;
+REVOKE EXECUTE ON FUNCTION organizations_come_alone() FROM PUBLIC;
+CREATE TRIGGER organizations_come_alone BEFORE INSERT ON organizations
+    FOR EACH ROW EXECUTE FUNCTION organizations_come_alone();
+CREATE TRIGGER organizations_come_back_alone BEFORE UPDATE ON organizations
+    FOR EACH ROW WHEN (OLD.deleted_at IS NOT NULL AND NEW.deleted_at IS NULL)
+    EXECUTE FUNCTION organizations_come_alone();
