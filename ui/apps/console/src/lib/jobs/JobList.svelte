@@ -4,7 +4,6 @@
      says that the last run failed. -->
 <script lang="ts">
   import { resolve } from "$app/paths";
-  import { untrack } from "svelte";
   import { createInfiniteQuery, createQuery } from "@tanstack/svelte-query";
   import { WORKSPACE_PAGES } from "#lib/frame/menu.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
@@ -12,6 +11,7 @@
   import { whileMoving } from "#lib/jobs/moving.ts";
   import { jobQuery } from "#lib/jobs/one.ts";
   import { jobsQuery } from "#lib/jobs/queries.ts";
+  import { nameKey } from "#lib/jobs/unlist.ts";
   import { isFailing } from "#lib/jobs/row.ts";
   import { pipelinesQuery } from "#lib/pipelines/queries.ts";
   import Icon from "#lib/ui/Icon.svelte";
@@ -32,16 +32,11 @@
   } = $props();
 
   const list = createInfiniteQuery(() => ({ ...jobsQuery(ws), refetchInterval: whileMoving }));
-  // Only looked at, never asked for here: the page reads the job. One that may no longer be read (or is gone) leaves the
-  // list at once, and the list is read again.
+  // Only looked at, never asked for here: the page reads the job. One that may no longer be read (or is gone) is
+  // taken out of what was read of every list (`jobQuery`), and not shown while it is open even if one still has it.
   const shown = createQuery(() => ({ ...jobQuery(ws, current), enabled: false }));
   const gone = $derived(shown.data === null);
-  $effect(() => {
-    if (gone) void untrack(() => list.refetch());
-  });
-  /** The key the server finds a name by (`names.rs`): an address in other capitals opens the same job. */
-  const keyOf = (name: string) => name.normalize("NFC").toLowerCase().normalize("NFC");
-  const isOpen = (job: { id: string; name: string }) => job.id === current || keyOf(job.name) === keyOf(current);
+  const isOpen = (job: { id: string; name: string }) => job.id === current || nameKey(job.name) === nameKey(current);
   const jobs = $derived((list.data?.pages.flatMap((p) => p.items) ?? []).filter((job) => !gone || !isOpen(job)));
   const flows = createInfiniteQuery(() => ({
     ...pipelinesQuery(ws, { mine: false, deleted: false, q: "" }),

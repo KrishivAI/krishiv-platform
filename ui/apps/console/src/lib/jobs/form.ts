@@ -19,7 +19,7 @@ export const MAX_RETRIES = 10;
 /** A retry's first wait when none is given (the server's `default_backoff`). */
 export const DEFAULT_BACKOFF = 30;
 const MAX_NAME_CHARS = 128;
-export const TASK_KINDS = ["sql", "python", "condition", "run_job", "for_each", "ingest"] as const;
+export const TASK_KINDS = ["sql", "python", "condition", "run_job", "for_each", "ingest", "container"] as const;
 export type TaskKind = (typeof TASK_KINDS)[number];
 export const OVERLAPS = ["skip", "queue", "replace"] as const;
 export type Overlap = (typeof OVERLAPS)[number];
@@ -46,7 +46,7 @@ export type TaskValues = {
   /** What the saved task says that the form does not show: sent back as it came. */
   saved?: Pick<
     TaskDefinition,
-    "run_if" | "parameters" | "items" | "concurrency" | "task" | "capture_result" | "ingest"
+    "run_if" | "parameters" | "items" | "concurrency" | "task" | "capture_result" | "ingest" | "image" | "command"
   >;
 };
 export type TriggerValues = {
@@ -64,6 +64,8 @@ export type JobFormValues = {
   parameters: ParameterValues[];
   timeoutMin: string;
   compute: string;
+  /** What the saved definition says that the form does not show: sent back as it came. */
+  saved?: object;
 };
 /** Problems by JSON pointer. */
 export type Problems = Record<string, string>;
@@ -113,12 +115,23 @@ function ownFields(
   t: TaskValues,
 ): Pick<
   TaskDefinition,
-  "statements" | "file" | "expression" | "job" | "parameters" | "items" | "concurrency" | "task" | "ingest"
+  | "statements"
+  | "file"
+  | "expression"
+  | "job"
+  | "parameters"
+  | "items"
+  | "concurrency"
+  | "task"
+  | "ingest"
+  | "image"
+  | "command"
 > {
   if (t.kind === "sql") return { statements: t.statements.map((s) => s.trim()).filter((s) => s !== "") };
   if (t.kind === "python") return { file: t.file.trim() };
   if (t.kind === "condition") return { expression: t.expression.trim() };
   if (t.kind === "ingest") return { ingest: t.saved?.ingest };
+  if (t.kind === "container") return { image: t.saved?.image, command: t.saved?.command };
   if (t.kind === "run_job")
     return { job: t.job.trim(), ...(t.saved?.parameters ? { parameters: t.saved.parameters } : {}) };
   const { items, concurrency, task } = t.saved ?? {};
@@ -136,6 +149,7 @@ export function definitionOf(v: JobFormValues): JobDefinition {
   const parameters: Record<string, string> = {};
   for (const p of v.parameters) if (p.name.trim() !== "") parameters[p.name.trim()] = p.value;
   return {
+    ...v.saved,
     tasks: v.tasks.map((t) => ({
       key: t.key.trim(),
       kind: t.kind,
@@ -264,7 +278,7 @@ export function unclaimed(p: Problems, v: JobFormValues): [pointer: string, prob
     for (const f of ["key", "kind", "retries", "retry_backoff_seconds", "timeout_seconds"]) own.add(`${at}/${f}`);
     lists.push(`${at}/after`);
     if (t.kind === "sql") lists.push(`${at}/statements`);
-    else if (t.kind !== "for_each" && t.kind !== "ingest")
+    else if (t.kind !== "for_each" && t.kind !== "ingest" && t.kind !== "container")
       own.add(`${at}/${t.kind === "python" ? "file" : t.kind === "condition" ? "expression" : "job"}`);
   });
   v.triggers.forEach((_, i) => {

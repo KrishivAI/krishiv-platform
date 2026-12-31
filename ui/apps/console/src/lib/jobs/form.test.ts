@@ -292,6 +292,28 @@ describe("task list edits", () => {
     expect(patchOf(v, saved)).toEqual({});
     expect(definitionOf(v).tasks[1]).toMatchObject({ job: "nightly", parameters: { day: "today" } });
   });
+  it("send back what the form does not show of the definition, such as when the job pauses itself", () => {
+    for (const pause_after_failures of [0, 20]) {
+      const saved = { ...JOB, definition: { ...JOB.definition, pause_after_failures } };
+      const v = jobForm(saved);
+      expect(patchOf(v, saved)).toEqual({});
+      v.timeoutMin = "5";
+      expect(patchOf(v, saved).definition).toMatchObject({ pause_after_failures, timeout_seconds: 300 });
+    }
+  });
+  it("send back a container task as it was saved", () => {
+    const saved = structuredClone(JOB);
+    const container = { image: "registry.example/tool@sha256:00", command: ["tool", "--day", "today"] };
+    saved.definition.tasks[1] = { key: "export", kind: "container", after: ["extract"], ...container };
+    const v = jobForm(saved);
+    v.tasks[0]!.retries = "2";
+    expect(check(v)).toEqual({});
+    expect(patchOf(v, saved).definition?.tasks[1]).toMatchObject({ kind: "container", ...container });
+    const p = { "/definition/tasks/1/image": "pin the image by its digest" };
+    expect(unclaimed(p, v)).toEqual(Object.entries(p));
+    v.tasks[1]!.kind = "sql";
+    expect(definitionOf(v).tasks[1]).not.toHaveProperty("image");
+  });
   it("drop a removed task from every after list", () => {
     const v = form();
     removeTask(v, 0);

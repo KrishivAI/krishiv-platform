@@ -425,7 +425,7 @@ test("another job that has the name by now is changed from its own definition, n
     [`PATCH ${JOB_PATH}/job_replacement`]: { json: { ...other, name: "newer_name", version: 2 } },
   });
   const name = fields(page, "Settings").getByLabel("Name", { exact: true });
-  await name.fill("typed_name");
+  await expect(name).toHaveValue("daily_device_stats");
   let later = Date.parse(NOW);
   const readAgain = async () => {
     await page.clock.setFixedTime(new Date((later += 600_000)));
@@ -440,6 +440,46 @@ test("another job that has the name by now is changed from its own definition, n
   await expect
     .poll(() => stubs.sent.filter((s) => s.method === "PATCH").map((s) => [s.path, s.request.postDataJSON()]))
     .toEqual([[`${JOB_PATH}/job_replacement`, { name: "newer_name" }]]);
+});
+
+test("another job has the name while the form has changes: they stay, and are saved to their own job", async ({
+  page,
+}) => {
+  const other = { ...DAILY, id: "job_replacement", description: "The new one", version: 1, current_version: 1 };
+  const stubs = await open(page, "/w/acme/jobs/daily_device_stats/edit", {
+    ...EDIT,
+    [`GET ${JOB_PATH}/daily_device_stats`]: [{ json: DAILY }, { json: other }],
+    [`PATCH ${JOB_PATH}/${DAILY.id}`]: { json: { ...DAILY, name: "typed_name", version: 8 } },
+  });
+  const name = fields(page, "Settings").getByLabel("Name", { exact: true });
+  await name.fill("typed_name");
+  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 600_000));
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect(page).toHaveURL(/\/jobs\/job_daily_device_stats\/edit$/);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(name).toHaveValue("typed_name");
+  // Leaving still asks, and Stay keeps it.
+  const ask = page.getByRole("dialog", { name: "Leave without saving?" });
+  await page.getByRole("link", { name: "Activity" }).click();
+  await ask.getByRole("button", { name: "Stay" }).click();
+  await save(page).click();
+  await expect
+    .poll(() => stubs.sent.filter((s) => s.method === "PATCH").map((s) => [s.path, s.request.postDataJSON()]))
+    .toEqual([[`${JOB_PATH}/${DAILY.id}`, { name: "typed_name" }]]);
+});
+
+test("a container step is shown as kept", async ({ page }) => {
+  const tasks = [
+    { key: "export", kind: "container", image: "registry.example/tool@sha256:00", command: ["tool"] },
+    { key: "report", kind: "sql", statements: ["SELECT 1"], after: ["export"] },
+  ];
+  await open(page, "/w/acme/jobs/daily_device_stats/edit", {
+    ...EDIT,
+    [`GET ${JOB_PATH}/daily_device_stats`]: { json: { ...DAILY, definition: { ...DAILY.definition, tasks } } },
+  });
+  await expect(card(page, "export")).toContainText("Container");
+  await card(page, "export").click();
+  await expect(page.getByText("This step's image and command are kept as saved.")).toBeVisible();
 });
 
 test("a step that runs nothing itself has no tries and no time limit", async ({ page }) => {
