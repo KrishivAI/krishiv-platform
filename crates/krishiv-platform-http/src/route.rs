@@ -229,6 +229,8 @@ pub struct RouteEntry {
     /// The largest request body, in bytes ([`crate::BODY_LIMIT`] unless the route says otherwise). Both
     /// the extractors and the idempotency middleware's buffering read it.
     pub body_limit: usize,
+    /// The request body carries a secret, so the frame never keys the route ([`RouteEntry::secret_request`]).
+    pub secret_request: bool,
     /// The query parameters the handler reads besides a list's paging ones, written into the documents (a query a
     /// handler reads and the document lacks is unreachable from every generated client).
     pub query: &'static [QueryParam],
@@ -293,6 +295,7 @@ impl RouteEntry {
             doc: None,
             list_order: None,
             body_limit: crate::respond::BODY_LIMIT,
+            secret_request: false,
             query: &[],
             text_query: &[],
             callers: &[],
@@ -437,6 +440,15 @@ impl RouteEntry {
     #[must_use]
     pub const fn body_limit(mut self, bytes: usize) -> Self {
         self.body_limit = bytes;
+        self
+    }
+
+    /// Marks a `POST` whose request body carries a secret (a password, a secret's value, a one-time code). The frame
+    /// ignores its `Idempotency-Key`: a key keeps a plain SHA-256 of the body for 24 hours, from which a short secret
+    /// is guessed. The documents offer no key on it.
+    #[must_use]
+    pub const fn secret_request(mut self) -> Self {
+        self.secret_request = true;
         self
     }
 

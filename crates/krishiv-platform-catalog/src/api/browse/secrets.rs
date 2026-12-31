@@ -17,7 +17,6 @@ use axum::extract::{Path, RawQuery};
 use axum::http::StatusCode;
 use axum::response::Response;
 use krishiv_platform_api::audited::Recorder;
-use krishiv_platform_api::idempotency::IdempotentRequest;
 use krishiv_platform_api::operation_routes::{signed_in, workspace_of};
 use krishiv_platform_api::{
     ApiJson, ApiQuery, ApiRouter, Caller, HttpError, IfMatch, MountError, page, time_text,
@@ -696,7 +695,6 @@ where
             move |caller: Who,
                   recorder: Recorder,
                   Path(ws): Path<String>,
-                  IdempotentRequest(reservation): IdempotentRequest,
                   ApiJson(body): ApiJson<SecretCreate>| async move {
                 let caller = signed_in(caller).map_err(HttpError)?;
                 let workspace = workspace_of(&ws).map_err(HttpError)?;
@@ -709,7 +707,7 @@ where
                         id,
                         entry: &SECRET_CREATE,
                         recorder: &recorder,
-                        reservation: reservation.as_ref(),
+                        reservation: None,
                     };
                     let done = create.create_secret(&write, &body).await;
                     create
@@ -724,7 +722,6 @@ where
             move |caller: Who,
                   recorder: Recorder,
                   Path((ws, id)): Path<(String, String)>,
-                  IdempotentRequest(reservation): IdempotentRequest,
                   ApiJson(body): ApiJson<SecretRotate>| async move {
                 let caller = signed_in(caller).map_err(HttpError)?;
                 let workspace = workspace_of(&ws).map_err(HttpError)?;
@@ -736,7 +733,7 @@ where
                         id,
                         entry: &SECRET_ROTATE,
                         recorder: &recorder,
-                        reservation: reservation.as_ref(),
+                        reservation: None,
                     };
                     let done = rotate.rotate_secret(&write, &body).await;
                     rotate

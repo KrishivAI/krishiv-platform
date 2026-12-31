@@ -5200,7 +5200,7 @@ export interface paths {
         /** The secrets the caller may see, by dotted name then id; no value in any item. */
         get: operations["list_secrets"];
         put?: never;
-        /** Creates a secret with its first value, kind and host. Needs `CREATE SECRET` and `USE` on the schema. */
+        /** Creates a secret with its first value, kind and host. Needs `CREATE SECRET` and `USE` on the schema. `Idempotency-Key` is ignored, so that nothing of the value is kept: a repeat is `409`. */
         post: operations["create_secret"];
         delete?: never;
         options?: never;
@@ -5234,7 +5234,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Replaces the value, and with it only, the kind or host; the older versions are deleted. Needs `MANAGE` on the secret or ownership. Takes no `If-Match`: a rotate replaces whatever value is current. */
+        /** Replaces the value, and with it only, the kind or host; the older versions are deleted. Needs `MANAGE` on the secret or ownership. Takes no `If-Match`: a rotate replaces whatever value is current. `Idempotency-Key` is ignored, so that nothing of the value is kept. */
         post: operations["rotate_secret"];
         delete?: never;
         options?: never;
@@ -15794,8 +15794,6 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
-                "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
             };
@@ -15910,8 +15908,6 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
-                "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
             };
@@ -32798,8 +32794,6 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
-                "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
             };
@@ -32982,8 +32976,6 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
-                "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
             };

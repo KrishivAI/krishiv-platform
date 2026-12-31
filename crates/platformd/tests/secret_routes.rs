@@ -5,6 +5,7 @@
 
 use std::error::Error;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use axum::body::{Body, to_bytes};
 use axum::http::Request;
@@ -13,20 +14,23 @@ use krishiv_platform_access::cache::Cache;
 use krishiv_platform_access::check::DecisionCheck;
 use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteTable};
+use krishiv_platform_catalog::api::browse::secrets::{SecretOf, SecretVault, VaultError, VaultKey};
 use krishiv_platform_catalog::api::browse::{entries, mount_browse};
+use krishiv_platform_catalog::api::secrets::Binding as Asked;
 use krishiv_platform_catalog::iceberg::commit::check::{Files, ReadError, ReadFuture};
 use krishiv_platform_catalog::iceberg::commit::route::{
     CommitFacts, Commits, TableFiles, WriteError, WriteFuture,
 };
 use krishiv_platform_catalog::iceberg::commit::swap::{Committer, Recheck, TxFuture};
 use krishiv_platform_catalog::iceberg::store::TableRow;
+use krishiv_platform_catalog::trash::BoxFuture;
 use krishiv_platform_secrets::Binding;
 use krishiv_platform_secrets::file_root::create_root_key_file;
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::clock::SystemClock;
-use krishiv_platform_types::{PlatformId, WorkspaceId};
+use krishiv_platform_types::{PlatformId, Secret, WorkspaceId};
 use platformd::root_key::{RootKeyFiles, RootKeys};
 use platformd::secret_vault::RootVault;
 use platformd::trash::browse_routes;
@@ -73,6 +77,55 @@ impl Commits for NoFiles {
     }
 }
 
+/// A vault whose first `stale` keys were replaced before their write, or one that refuses.
+struct Turned {
+    vault: RootVault,
+    stale: AtomicUsize,
+    refuses: bool,
+}
+
+/// A key that was replaced since it was taken: it writes nothing.
+struct Old;
+
+impl SecretVault for Turned {
+    fn ready(&self, organization: Uuid) -> BoxFuture<'_, Result<Box<dyn VaultKey>, VaultError>> {
+        Box::pin(async move {
+            if self.refuses {
+                return Err(VaultError::Refused);
+            }
+            let left = self
+                .stale
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
+            match left {
+                Ok(_) => Ok(Box::new(Old) as Box<dyn VaultKey>),
+                Err(_) => self.vault.ready(organization).await,
+            }
+        })
+    }
+}
+
+impl VaultKey for Old {
+    fn insert<'a>(
+        &'a self,
+        _: &'a mut TenantTx,
+        _: SecretOf,
+        _: &'a Asked,
+        _: &'a Secret,
+    ) -> BoxFuture<'a, Result<bool, VaultError>> {
+        Box::pin(async { Ok(false) })
+    }
+
+    fn rotate<'a>(
+        &'a self,
+        _: &'a mut TenantTx,
+        _: SecretOf,
+        _: &'a Asked,
+        _: &'a Secret,
+    ) -> BoxFuture<'a, Result<bool, VaultError>> {
+        Box::pin(async { Ok(false) })
+    }
+}
+
 /// A workspace whose default catalog `main` with the schema `sales` is `boss`'s; `reader` is a plain member.
 struct World {
     db: TestDb,
@@ -84,6 +137,8 @@ struct World {
     schema: Uuid,
     /// The install's root keys, in a file of `_dir`; `None` for an install without one.
     keys: Option<Arc<RootKeys>>,
+    /// In place of the vault over `keys`.
+    vault: Option<Arc<Turned>>,
     _dir: TempDir,
 }
 
@@ -135,6 +190,7 @@ async fn world() -> Result<World, Box<dyn Error>> {
     let keys = RootKeys::new(db.store.clone(), files, Arc::new(Metrics::new()));
     let w = World {
         keys: Some(Arc::new(keys)),
+        vault: None,
         _dir: dir,
         db,
         org,
@@ -236,19 +292,6 @@ impl World {
         Ok(id)
     }
 
-    /// A statement on the organization `$1`, the workspace `$2` and `id` `$3`.
-    async fn run(&self, sql: &str, id: Uuid) -> TestResult {
-        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
-        sqlx::query(sqlx::AssertSqlSafe(sql.to_owned()))
-            .bind(self.org)
-            .bind(self.ws)
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
-        tx.commit().await?;
-        Ok(())
-    }
-
     async fn grant(&self, to: Uuid, verb: &str, on: &str, id: Uuid) -> TestResult {
         let mut tx = self.db.store.workspace(self.org, self.ws).await?;
         sqlx::query(
@@ -289,10 +332,23 @@ impl World {
             }))
             .idempotency(Idempotency::new(store.clone(), Arc::new(SystemClock)));
         let mut browse = browse_routes(store, Arc::new(NoFiles));
-        if let Some(keys) = &self.keys {
+        if let Some(vault) = &self.vault {
+            browse = browse.with_vault(Arc::clone(vault) as Arc<dyn SecretVault>);
+        } else if let Some(keys) = &self.keys {
             browse = browse.with_vault(Arc::new(RootVault(Arc::clone(keys))));
         }
         Ok(mount_browse(router, &browse)?.finish((), FrameConfig::default())?)
+    }
+
+    /// From now on the first `stale` keys that a call takes were replaced before its write; or each is refused.
+    fn turn(&mut self, stale: usize, refuses: bool) -> TestResult {
+        let keys = self.keys.as_ref().ok_or("no root key")?;
+        self.vault = Some(Arc::new(Turned {
+            vault: RootVault(Arc::clone(keys)),
+            stale: AtomicUsize::new(stale),
+            refuses,
+        }));
+        Ok(())
     }
 
     /// `POST /secrets` of a generic secret `name` in `sales` with `value`.
@@ -389,18 +445,6 @@ impl World {
             None => request.body(Body::empty())?,
         };
         self.send(who, request).await
-    }
-
-    /// The workspace role `role` for `who`.
-    async fn role(&self, who: Uuid, role: &str) -> TestResult {
-        self.run(
-            &format!(
-                "INSERT INTO role_bindings (org_id, workspace_id, principal_id, role, bound_by) \
-                 VALUES ($1, $2, $3, '{role}', $3)"
-            ),
-            who,
-        )
-        .await
     }
 
     /// `CREATE` of `kind` for `to` on the securable `id` of type `on`.
@@ -817,5 +861,169 @@ async fn without_a_root_key_a_write_says_so_only_to_who_may_do_it() -> TestResul
         .write(w.boss, "PATCH", &path, Some("\"1\""), Some(&body))
         .await?;
     assert_eq!(status, 200);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_idempotency_key_keeps_nothing_of_a_value() -> TestResult {
+    let w = world().await?;
+    let ws = WorkspaceId::from_uuid(w.ws);
+    let send = |path: String, body: Value| {
+        let w = &w;
+        async move {
+            let request = Request::post(format!("/api/v1/w/{ws}/{path}"))
+                .header("idempotency-key", "again")
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))?;
+            w.send(w.boss, request).await
+        }
+    };
+    let body = json!({"schema_id": w.schema, "name": "a", "kind": "generic", "value": "hunter2"});
+    let (status, _, made) = send("secrets".to_owned(), body.clone()).await?;
+    assert_eq!(status, 201, "{made}");
+    // The repeat runs as a call of its own, and so does another call under the same key.
+    let (status, _, said) = send("secrets".to_owned(), body).await?;
+    assert_eq!(
+        (status, &said["error"]["code"]),
+        (409, &json!("conflict")),
+        "{said}"
+    );
+    let id = id_in(&made)?;
+    for version in [2, 3] {
+        let body = json!({"value": "hunter3"});
+        let (status, _, said) = send(format!("secrets/{id}:rotate"), body).await?;
+        assert_eq!(
+            (status, &said["current_version"]),
+            (200, &json!(version)),
+            "{said}"
+        );
+    }
+    let mut tx = w.db.store.organization(w.org).await?;
+    let written: i64 = sqlx::query_scalar("SELECT count(*) FROM idempotency_keys")
+        .fetch_one(&mut *tx)
+        .await?;
+    assert_eq!(written, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_key_replaced_before_the_write_is_taken_again() -> TestResult {
+    let mut w = world().await?;
+    w.turn(1, false)?;
+    let id = w.made("a", "v").await?;
+    assert_eq!(w.value(id, &Binding::Generic).await?, "v");
+    w.turn(2, false)?;
+    let (status, _, body) = w.rotate(w.boss, id, json!({"value": "w"})).await?;
+    assert_eq!(
+        (status, &body["current_version"], &body["version"]),
+        (200, &json!(2), &json!(2)),
+        "{body}"
+    );
+    assert_eq!(w.value(id, &Binding::Generic).await?, "w");
+    // The tries that wrote nothing left nothing.
+    let traces = [
+        "secret.create allowed",
+        "secret.rotate allowed",
+        "object.created 1",
+        "object.altered 2",
+    ];
+    assert_eq!(w.traces().await?, traces);
+
+    // One that is always replaced ends the call, and nothing is changed.
+    w.turn(usize::MAX, false)?;
+    let (status, _, body) = w.rotate(w.boss, id, json!({"value": "x"})).await?;
+    assert!(status >= 409, "{status} {body}");
+    w.turn(0, true)?;
+    let (status, _, body) = w.rotate(w.boss, id, json!({"value": "x"})).await?;
+    assert_eq!(
+        (status, &body["error"]["class"]),
+        (503, &json!("KRISHIV_SECRET_KEY_REFUSED")),
+        "{body}"
+    );
+    assert_eq!(w.value(id, &Binding::Generic).await?, "w");
+    assert_eq!(w.traces().await?[2..], traces[2..]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn rotates_at_once_are_one_after_the_other_and_a_drop_ends_them() -> TestResult {
+    let w = world().await?;
+    let id = w.made("a", "v").await?;
+    let (one, two) = tokio::join!(
+        w.rotate(w.boss, id, json!({"value": "one"})),
+        w.rotate(w.boss, id, json!({"value": "two"})),
+    );
+    let (one, two) = (one?, two?);
+    assert_eq!((one.0, two.0), (200, 200), "{} {}", one.2, two.2);
+    let version = |answer: &Answer| answer.2["current_version"].as_i64();
+    let (last, mut versions) = if version(&one) > version(&two) {
+        ("one", [version(&two), version(&one)])
+    } else {
+        ("two", [version(&one), version(&two)])
+    };
+    versions.sort_unstable();
+    assert_eq!(versions, [Some(2), Some(3)]);
+    assert_eq!(w.value(id, &Binding::Generic).await?, last);
+
+    let path = format!("objects/{id}");
+    let (dropped, turned) = tokio::join!(
+        w.write(w.boss, "DELETE", &path, None, None),
+        w.rotate(w.boss, id, json!({"value": "late"})),
+    );
+    let (dropped, turned) = (dropped?, turned?);
+    assert!(
+        (200..300).contains(&dropped.0),
+        "{} {}",
+        dropped.0,
+        dropped.2
+    );
+    assert!([200, 404].contains(&turned.0), "{} {}", turned.0, turned.2);
+    assert!(w.value(id, &Binding::Generic).await.is_err());
+    assert_eq!(names(&w.ok(w.boss, "secrets").await?), [""; 0]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_secret_of_another_workspace_is_absent() -> TestResult {
+    let mut w = world().await?;
+    let (id, home, other) = (w.made("a", "v").await?, w.ws, Uuid::new_v4());
+    let mut tx = w.db.store.organization(w.org).await?;
+    sqlx::query("INSERT INTO endpoint_labels (region, label) VALUES ('local', $1::text)")
+        .bind(other)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region) \
+         SELECT org_id, $2, 'b', 'b', $2::text, region FROM workspaces WHERE id = $1",
+    )
+    .bind(home)
+    .bind(other)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let mut tx = w.db.store.workspace(w.org, other).await?;
+    sqlx::query(
+        "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ($1, $2, $3, $3)",
+    )
+    .bind(w.org)
+    .bind(other)
+    .bind(w.boss)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    w.ws = other;
+    let (status, ..) = w.rotate(w.boss, id, json!({"value": "w"})).await?;
+    assert_eq!(status, 404);
+    let path = format!("secrets/{id}");
+    let body = json!({"comment": "x"});
+    let (status, ..) = w
+        .write(w.boss, "PATCH", &path, Some("\"1\""), Some(&body))
+        .await?;
+    assert_eq!(status, 404);
+    // Nor does a schema of the other workspace take one.
+    let (status, ..) = w.make(w.boss, "b", "v").await?;
+    assert_eq!(status, 404);
+    w.ws = home;
+    assert_eq!(w.value(id, &Binding::Generic).await?, "v");
     Ok(())
 }

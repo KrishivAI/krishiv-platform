@@ -6,8 +6,8 @@
 //!
 //! **Never readable.** No body here carries a value out: [`SecretItem`] has none, and the request bodies hold it as a
 //! [`Secret`], whose `Debug` prints `<redacted>`.
-//! `POST /secrets` and `:rotate` are in identity's `REQUEST_NOT_HASHED`: the frame never keys them, so no fast
-//! hash of a body with a value sits in `idempotency_keys` (a retry after a lost answer is a `409` or a second rotate).
+//! `POST /secrets` and `:rotate` are [`RouteEntry::secret_request`]s: the frame never keys them, so no fast hash of a
+//! body with a value sits in `idempotency_keys` (a retry after a lost answer is a `409` or a second rotate).
 //!
 //! **The binding is written only with the value** (section 5.5): the kind and the host are set at the creation and
 //! at a `:rotate` with a new value, never by a `PATCH` (`400 KRISHIV_SECRET_BINDING_FIXED`), so `MANAGE`
@@ -401,9 +401,11 @@ pub static SECRET_CREATE: RouteEntry = RouteEntry::new(
     Audit::Action("secret.create"),
 )
 .phase(2)
+.secret_request()
 .doc(Doc {
     operation_id: "create_secret",
-    summary: "Creates a secret with its first value, kind and host. Needs `CREATE SECRET` and `USE` on the schema.",
+    summary: "Creates a secret with its first value, kind and host. Needs `CREATE SECRET` and `USE` on the schema. \
+              `Idempotency-Key` is ignored, so that nothing of the value is kept: a repeat is `409`.",
     request: Some(schema::<SecretCreate>),
     answers: &[
         Answer::json(201, "The secret, without its value.", schema::<SecretItem>),
@@ -427,10 +429,12 @@ pub static SECRET_ROTATE: RouteEntry = RouteEntry::new(
     Audit::Action("secret.rotate"),
 )
 .phase(2)
+.secret_request()
 .doc(Doc {
     operation_id: "rotate_secret",
     summary: "Replaces the value, and with it only, the kind or host; the older versions are deleted. Needs \
-              `MANAGE` on the secret or ownership. Takes no `If-Match`: a rotate replaces whatever value is current.",
+              `MANAGE` on the secret or ownership. Takes no `If-Match`: a rotate replaces whatever value is current. \
+              `Idempotency-Key` is ignored, so that nothing of the value is kept.",
     request: Some(schema::<SecretRotate>),
     answers: &[
         Answer::json(

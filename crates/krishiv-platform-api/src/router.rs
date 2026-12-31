@@ -358,6 +358,7 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
     /// Reserves and commits `Idempotency-Key` on every `POST` with a [`crate::Caller`] mounted after this call,
     /// through `keys` ([`crate::idempotency`]), **inside** the entry's access check: a request is decided before
     /// its key is reserved or replayed, so a caller who lost the grant gets the refusal, not the stored answer.
+    /// A [`RouteEntry::secret_request`] entry is left out: its header is ignored.
     /// Call it before the mounts, as [`ApiRouter::access`]; after a `POST` was mounted, [`ApiRouter::finish`]
     /// refuses the router ([`MountError::KeysAfterMount`]). Without it the header is ignored (a listener with no
     /// store).
@@ -438,8 +439,10 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
         if entry.stability == Stability::Preview {
             single = single.layer(axum::middleware::map_response(mark_preview));
         }
-        // The key's reservation is inside the access check (layered first, so it runs after the decision).
+        // The key's reservation is inside the access check (layered first, so it runs after the decision). A route
+        // whose body carries a secret has none: the reservation would keep a fast hash of it.
         if entry.method == Method::Post
+            && !entry.secret_request
             && let Some(keys) = &self.idempotency
         {
             single = single.route_layer(axum::middleware::from_fn_with_state(

@@ -24027,18 +24027,6 @@
         "operationId": "change_my_password",
         "parameters": [
           {
-            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": false,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "pattern": "^[!-~]{1,255}$",
-              "type": "string"
-            }
-          },
-          {
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
@@ -24248,18 +24236,6 @@
       "post": {
         "operationId": "add_totp_finish",
         "parameters": [
-          {
-            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": false,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "pattern": "^[!-~]{1,255}$",
-              "type": "string"
-            }
-          },
           {
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
@@ -58197,18 +58173,6 @@
             }
           },
           {
-            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": false,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "pattern": "^[!-~]{1,255}$",
-              "type": "string"
-            }
-          },
-          {
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
@@ -58340,7 +58304,7 @@
             }
           }
         },
-        "summary": "Creates a secret with its first value, kind and host. Needs `CREATE SECRET` and `USE` on the schema.",
+        "summary": "Creates a secret with its first value, kind and host. Needs `CREATE SECRET` and `USE` on the schema. `Idempotency-Key` is ignored, so that nothing of the value is kept: a repeat is `409`.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -58523,18 +58487,6 @@
             }
           },
           {
-            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": false,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "pattern": "^[!-~]{1,255}$",
-              "type": "string"
-            }
-          },
-          {
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
@@ -58654,7 +58606,7 @@
             }
           }
         },
-        "summary": "Replaces the value, and with it only, the kind or host; the older versions are deleted. Needs `MANAGE` on the secret or ownership. Takes no `If-Match`: a rotate replaces whatever value is current.",
+        "summary": "Replaces the value, and with it only, the kind or host; the older versions are deleted. Needs `MANAGE` on the secret or ownership. Takes no `If-Match`: a rotate replaces whatever value is current. `Idempotency-Key` is ignored, so that nothing of the value is kept.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
