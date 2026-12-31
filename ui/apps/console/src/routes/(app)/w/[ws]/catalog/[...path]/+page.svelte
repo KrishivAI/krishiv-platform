@@ -28,7 +28,7 @@
   const segments = $derived(addressParts(page.url.pathname));
   const name = $derived(addressName(segments));
   // No catalog's name starts with "__", so these addresses are the workspace's branches, Recently deleted and
-  // the Load data page.
+  // the Add data page.
   const branches = $derived(page.params.path === "__branches");
   const deleted = $derived(page.params.path === "__deleted");
   const newTable = $derived(page.params.path === "__new-table");
@@ -96,7 +96,7 @@
   // Loaded when first shown.
   const branchesPage = () => import("#lib/catalog/BranchesPage.svelte");
   const deletedPage = () => import("#lib/catalog/DeletedPage.svelte");
-  const newTablePage = () => import("#lib/catalog/NewTablePage.svelte");
+  const addData = () => import("#lib/data/AddData.svelte");
   const folderView = () => import("#lib/catalog/FolderView.svelte");
   const objectView = () => import("#lib/catalog/ObjectView.svelte");
   const certifyForm = () => import("#lib/catalog/CertifyForm.svelte");
@@ -125,9 +125,9 @@
     {/snippet}
   </Lazy>
 {:else if newTable}
-  <Lazy load={newTablePage} loading={Loading}>
-    {#snippet children(NewTablePage)}
-      {#key ws}<NewTablePage {ws} />{/key}
+  <Lazy load={addData} loading={Loading}>
+    {#snippet children(AddData)}
+      {#key ws}<AddData {ws} />{/key}
     {/snippet}
   </Lazy>
 {:else}

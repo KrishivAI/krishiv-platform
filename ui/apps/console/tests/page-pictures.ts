@@ -3,7 +3,7 @@
 // U6 visual change: every page at 4 widths x 2 themes against the committed pictures in tests/screens/ (a
 // difference over 0.2% fails). Runs only in the pinned Playwright image (scripts/e2e-container.sh), so fonts
 // are the same on every machine. A new page is added to its area's own `screens-<area>.spec.ts`.
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { stubApi, type Overrides } from "./stubs";
 
 // Before the heading check the test waits for the page's reads, so a slow runner cannot catch a page still loading
@@ -20,13 +20,15 @@ type Screen = {
   part?: string;
   reads?: string[];
   overrides?: Overrides;
+  /** What to do on the page before `ready` and the picture. */
+  act?: (page: Page) => Promise<void>;
 };
 const inFrame = (path: string) => /^\/(w\/|me(\/|$)|org\/)/.test(path);
 
 export function pagePictures(pages: Screen[]): void {
   test.skip(!process.env.KRISHIV_SCREENSHOTS, "screenshots run in the pinned container: scripts/e2e-container.sh");
 
-  for (const { name, path, ready, at, part, reads = [], overrides } of pages) {
+  for (const { name, path, ready, at, part, reads = [], overrides, act } of pages) {
     for (const theme of ["light", "dark"] as const) {
       for (const width of [390, 768, 1024, 1440]) {
         test.describe(`${name} ${theme} ${width}`, () => {
@@ -38,6 +40,7 @@ export function pagePictures(pages: Screen[]): void {
             await page.goto(path);
             await Promise.all(answered);
             if (inFrame(path)) await stubs.settled();
+            await act?.(page);
             await expect(page.getByRole("heading", { level: 1 })).toHaveText(ready);
             if (part) await expect(page.locator(part)).toBeVisible();
             await stubs.idle();

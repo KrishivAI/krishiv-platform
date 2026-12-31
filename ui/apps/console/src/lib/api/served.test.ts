@@ -185,7 +185,7 @@ describe("the routes the console calls", () => {
     expect(FOREIGN_CATALOGS_SERVED).toBe("connection" in fields);
   });
 
-  it("lead to Load data exactly when the server loads one", () => {
+  it("lead to Add data exactly when the server loads one", () => {
     const routes = ["POST /w/{}/table-loads", "GET /w/{}/table-loads/{}/preview"];
     expect(routes.filter((c) => !called.has(c))).toEqual([]);
     expect(TABLE_LOADS_SERVED).toBe(routes.every((c) => served.has(c)));
