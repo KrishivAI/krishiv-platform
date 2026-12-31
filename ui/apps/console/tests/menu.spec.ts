@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The menu and what a person makes from anywhere: the entries of a full report, the requests that wait, the pages
-// behind Activity, the palette's "New ..." commands, the list of keys, and the menu at every screen size, light and dark.
+// behind Data and Activity, the palette's "New ..." commands, the list of keys, and the menu at every screen size, light and dark.
 import { expect, test, type Page } from "@playwright/test";
 import { CAPABILITIES, lookedUp, type Overrides, runningClock, stubApi } from "./stubs";
 import { fitsEverywhere } from "./widths";
@@ -67,6 +67,35 @@ test("Activity opens its first page, and the entry stays marked on each of its t
     await expect(tabs.getByRole("link", { name })).toHaveAttribute("aria-current", "page");
     await expect(menu(page).getByRole("link", { name: "Activity" })).toHaveAttribute("aria-current", "page");
   }
+});
+
+test("Data has the catalog and the files as tabs, and stays marked on both", async ({ page }) => {
+  await open(page);
+  await menu(page).getByRole("link", { name: "Data" }).click();
+  await expect(page).toHaveURL(/\/w\/acme\/catalog$/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Data");
+  const tabs = page.getByRole("navigation", { name: "Data", exact: true });
+  await expect(tabs.getByRole("link")).toHaveText(["Catalog", "Files"]);
+  for (const [name, path] of [
+    ["Files", "files"],
+    ["Catalog", "catalog"],
+  ] as const) {
+    await tabs.getByRole("link", { name }).click();
+    await expect(page).toHaveURL(new RegExp(`/w/acme/${path}/?$`));
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Data");
+    await expect(tabs.getByRole("link", { name })).toHaveAttribute("aria-current", "page");
+    await expect(menu(page).getByRole("link", { name: "Data" })).toHaveAttribute("aria-current", "page");
+  }
+});
+
+test("a person who may open only the files sees them under their own name, without tabs", async ({ page }) => {
+  await open(page, "/w/acme/files", {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
+      json: { ...CAPABILITIES, pages: ["home", "files"] },
+    },
+  });
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Files");
+  await expect(page.getByRole("navigation", { name: "Data", exact: true })).toHaveCount(0);
 });
 
 test("the palette has a command for each thing the person may make, but a compute", async ({ page }) => {

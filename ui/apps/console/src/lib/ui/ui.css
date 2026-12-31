@@ -847,13 +847,13 @@ code {
   }
 }
 @media (max-width: 767px) {
-  .k-page-tabs {
+  .k-tabs.k-page-tabs {
     gap: var(--space-4);
   }
 }
 /* The narrowest phones (360 px): tabs stand closer, so a page's tabs stay in one row. */
 @media (max-width: 389px) {
-  .k-page-tabs {
+  .k-tabs.k-page-tabs {
     gap: var(--space-3);
   }
 }
