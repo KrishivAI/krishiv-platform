@@ -189,7 +189,7 @@ test("a list of two pages shows every compute: the list and the picker", async (
 });
 
 test("a compute that the server made for one run stands apart", async ({ page }) => {
-  const made = { ...BI, id: "cmp-7", name: `job-${"0a".repeat(16)}`, kind: "job" };
+  const made = { ...BI, id: "cmp-7", name: `job-0190a1b2c3d47abc8${"0a".repeat(7)}1`, kind: "job" };
   await open(page, "/w/acme/computes", only(...COMPUTES.items, made));
   const part = page.getByRole("region", { name: "Made for a run" });
   await expect(part.getByRole("listitem")).toHaveCount(1);
@@ -271,8 +271,9 @@ test.describe("Change", () => {
   });
 
   test("a change by someone else in between keeps what was picked and says theirs", async ({ page }) => {
+    const patch = { status: 412, json: ERROR("conflict") as unknown };
     const { stubs, dialog } = await change(page, {
-      [`PATCH ${AT}`]: { status: 412, json: ERROR("conflict") },
+      [`PATCH ${AT}`]: patch,
       [`GET ${AT}`]: { json: { ...ETL, idle_timeout: 3600, generation: 9 } },
     });
     await dialog.getByLabel("Stops when idle for").selectOption({ label: "Never" });
@@ -280,7 +281,9 @@ test.describe("Change", () => {
     await expect(dialog).toContainText("Someone else changed this just now to: 1 hour. Check yours, then save again.");
     await expect(dialog.getByLabel("Stops when idle for")).toBeFocused();
     await expect(dialog.getByRole("option", { name: "Never" })).toHaveJSProperty("selected", true);
+    Object.assign(patch, { status: 200, json: { ...ETL, idle_timeout: null, generation: 10 } });
     await dialog.getByRole("button", { name: "Save" }).click();
+    await expect(dialog).toHaveCount(0);
     await expect.poll(() => stubs.sent.filter((s) => s.method === "PATCH").length).toBe(2);
     expect(stubs.sent.filter((s) => s.method === "PATCH")[1]?.request.headers()["if-match"]).toBe('"9"');
   });
