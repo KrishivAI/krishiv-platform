@@ -506,8 +506,8 @@ test("leaving the SQL page while a new query's first save is on its way, and com
   await fs.editor.click();
   await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.insertText("SELECT 42");
-  await nav(page).getByRole("link", { name: "Computes" }).click(); // the new query's first save starts now
-  await expect(page).toHaveURL(/\/w\/acme\/computes$/);
+  await nav(page).getByRole("link", { name: "Activity" }).click(); // the new query's first save starts now
+  await expect(page).toHaveURL(/\/w\/acme\/queries$/);
   await expect.poll(() => fs.puts.length).toBe(1);
   await nav(page).getByRole("link", { name: "SQL" }).click();
   // The returning editor waits for that save, which is still held.
@@ -532,8 +532,8 @@ test("coming back on a file's address while a new query's first save is on its w
   await fs.editor.click();
   await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.insertText("SELECT 42");
-  await nav(page).getByRole("link", { name: "Computes" }).click(); // the new query's first save starts now
-  await expect(page).toHaveURL(/\/w\/acme\/computes$/);
+  await nav(page).getByRole("link", { name: "Activity" }).click(); // the new query's first save starts now
+  await expect(page).toHaveURL(/\/w\/acme\/queries$/);
   await page.evaluate(() => history.go(-2)); // back to a.sql, past the new query's address
   await expect(page).toHaveURL(/\/w\/acme\/sql\/a\.sql$/);
   await expect(fs.editor).toContainText("SELECT 'a'");
@@ -684,8 +684,8 @@ test("a server without files (the ticket route answers 404): no Couldn't save, a
     dialogs++;
     void d.dismiss();
   });
-  await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Computes" }).click();
-  await expect(page).toHaveURL(/\/w\/acme\/computes$/);
+  await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Activity" }).click();
+  await expect(page).toHaveURL(/\/w\/acme\/queries$/);
   expect(dialogs).toBe(0);
 });
 

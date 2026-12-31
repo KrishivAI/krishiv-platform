@@ -3,7 +3,7 @@
 <!-- How a job signs in under one rule: the audience it must ask for, and an example to paste. Neither is secret. -->
 <script lang="ts">
   import { createQuery } from "@tanstack/svelte-query";
-  import { organizationQuery } from "#lib/frame/admin.ts";
+  import { organizationQuery } from "#lib/frame/organization.ts";
   import * as m from "#lib/i18n/gen/trustrules.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";

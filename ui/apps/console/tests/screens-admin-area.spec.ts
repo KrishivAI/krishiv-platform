@@ -19,10 +19,10 @@ const MEMBER = who(false, "approvals");
 test.skip(!process.env.KRISHIV_SCREENSHOTS, "screenshots run in the pinned container: scripts/e2e-container.sh");
 
 for (const { name, path, menu, last, overrides } of [
-  { name: "admin-area-home", path: "/w/acme", menu: "Workspace", last: "Admin", overrides: ADMIN },
-  { name: "admin-area-access", path: "/w/acme/access", menu: "Admin", last: "Feature flags", overrides: ADMIN },
-  { name: "admin-area-people", path: "/org/people", menu: "Admin", last: "Feature flags", overrides: ADMIN },
-  { name: "admin-area-member", path: "/w/acme", menu: "Workspace", last: "Computes", overrides: MEMBER },
+  { name: "admin-area-home", path: "/w/acme", menu: "Workspace", last: "Settings", overrides: ADMIN },
+  { name: "admin-area-access", path: "/w/acme/access", menu: "Settings", last: "Feature flags", overrides: ADMIN },
+  { name: "admin-area-people", path: "/org/people", menu: "Settings", last: "Feature flags", overrides: ADMIN },
+  { name: "admin-area-member", path: "/w/acme", menu: "Workspace", last: "Activity", overrides: MEMBER },
 ])
   for (const theme of ["light", "dark"] as const)
     for (const width of [360, 1440])
@@ -33,9 +33,14 @@ for (const { name, path, menu, last, overrides } of [
           const stubs = await stubApi(page, overrides);
           await page.goto(path);
           await stubs.idle();
-          if (width < 768) await page.getByRole("button", { name: "Open menu" }).click();
-          const area = page.getByRole("navigation", { name: menu, exact: true });
-          await expect(area.getByRole("link", { name: last, exact: true })).toBeVisible();
+          if (width < 768) {
+            await page.getByRole("button", { name: "More", exact: true }).click();
+            await expect(page.getByRole("heading", { level: 1, name: "More" })).toBeVisible();
+          } else {
+            const area = page.getByRole("navigation", { name: menu, exact: true });
+            // The name goes on with the number of requests that wait, once it is read.
+            await expect(area.getByRole("link", { name: new RegExp(`^${last}`) })).toBeVisible();
+          }
           await stubs.idle();
           await expect(page).toHaveScreenshot(`${name}-${theme}-${width}.png`, { maxDiffPixelRatio: 0.002 });
         });

@@ -405,6 +405,30 @@ pub trait StorageBackend: Send + Sync {
         expires_secs: u32,
     ) -> impl Future<Output = Result<PartUrl, StorageError>> + Send;
 
+    /// A pre-signed URL that writes one new object of `size` bytes with the SHA-256 `checksum_sha256` (base64) at the
+    /// staging key `key`: one `PutObject` that fails when the key is there, signed with a key cut for `request` (mode
+    /// `write` on `key` alone) and valid `expires_secs` (at most [`MAX_PART_URL_SECS`]). The size, the checksum and
+    /// the create-only condition are signed, so the store takes no other bytes and no second write.
+    /// [`StorageError::Unsupported`] on a store with no URL of its own, this default's answer;
+    /// [`StorageError::NoPublicAddress`] as in [`StorageBackend::part_url`].
+    fn put_url(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+        size: u64,
+        checksum_sha256: &str,
+        expires_secs: u32,
+    ) -> impl Future<Output = Result<PartUrl, StorageError>> + Send {
+        let _ = (size, checksum_sha256, expires_secs);
+        let answer = check_upload(request, key).and_then(|()| {
+            Err(StorageError::Unsupported {
+                what: "a PUT URL (a folder has no HTTP endpoint)",
+                key: key.to_string(),
+            })
+        });
+        async move { answer }
+    }
+
     /// Whether [`StorageBackend::read_url`] can give a URL for `key` at all, without cutting a key or sending a request:
     /// for a caller with something to wait for before it asks for the URL. `Ok` does not promise a URL:
     /// [`StorageBackend::read_url`] may still refuse the key. A backend that overrides one of the two overrides both.

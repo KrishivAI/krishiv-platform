@@ -140,6 +140,34 @@ async fn a_part_url_takes_only_the_signed_bytes() -> Result<(), Error> {
     ensure(over.is_err(), format!("a URL past 15 minutes: {over:?}"))
 }
 
+/// A `PUT` URL, cut by the `sts` backend for one staging key, takes the bytes whose size and SHA-256 it signs,
+/// once.
+#[tokio::test]
+async fn a_put_url_takes_the_signed_bytes_once() -> Result<(), Error> {
+    use krishiv_platform_ext::storage::{AccessMode, Prefix, checksum};
+    let minio = Minio::new().await?;
+    let backend = minio.sts_backend()?;
+    let staging = "o/o1/w/w1/v/v1/.staging/h4";
+    let (write, key) = (
+        staging_request(AccessMode::Write, staging)?,
+        Prefix::key(staging)?,
+    );
+    let body = b"put bytes";
+    let sha = checksum::full_sha256(body);
+    let url = backend.put_url(&write, &key, 9, &sha, 300).await?;
+    let (other, _) = put_to(&url, b"PUT BYTES").await?;
+    ensure(
+        other == 400,
+        format!("other bytes of its size on the URL: {other}"),
+    )?;
+    let (ok, _) = put_to(&url, body).await?;
+    ensure(ok == 200, format!("the signed bytes on the URL: {ok}"))?;
+    let (again, _) = put_to(&url, body).await?;
+    ensure(again == 412, format!("a second PUT on the URL: {again}"))?;
+    let got = backend.read(&key, 100).await?;
+    ensure(got == body, format!("the object: {got:?}"))
+}
+
 /// Test 11 on both S3 backends (the `sts` one asks MinIO for every mode a caller may have).
 #[tokio::test]
 async fn test_11_modes_are_bound_to_their_callers() -> Result<(), Error> {
