@@ -128,7 +128,7 @@
       ),
     onSuccess: (done: Run, s: SentRepair) => {
       repairKey.done();
-      keepAnswer(client, jobKeys.run(s.ws, s.run), done);
+      void keepAnswer(client, jobKeys.run(s.ws, s.run), done);
       stale(done, s);
       if (!here(s)) return;
       open = undefined;

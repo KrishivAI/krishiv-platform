@@ -128,7 +128,7 @@
     onMutate: () => (lastSaid = undefined),
     onSuccess: (done: Run, of: Of) => {
       if (of.run.id === runId) lastSaid = { run: runId, what: "cancel" };
-      keepAnswer(client, jobKeys.run(of.ws, of.run.id), done);
+      void keepAnswer(client, jobKeys.run(of.ws, of.run.id), done);
     },
     onSettled: (_: Run | undefined, __: Error | null, of: Of) => {
       void client.invalidateQueries({ queryKey: jobKeys.runTasks(of.ws, of.run.id) });
