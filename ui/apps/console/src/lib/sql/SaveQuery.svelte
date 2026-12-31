@@ -9,12 +9,13 @@
   import Field from "#lib/ui/Field.svelte";
   import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
-  import { createSavedQuery, titleOf, type CreateKeys } from "./saved-query.ts";
+  import { createSavedQuery, titleOf, type CreateKeys, type Like } from "./saved-query.ts";
 
   let {
     ws,
     sql,
     title,
+    like,
     onclose,
     onsaved,
   }: {
@@ -22,6 +23,8 @@
     sql: string;
     /** What the name field starts with. */
     title: string;
+    /** What the new query declares besides its text and title. */
+    like?: Like;
     onclose: () => void;
     /** The new query's name. */
     onsaved: (name: string, title: string) => void | Promise<void>;
@@ -35,9 +38,9 @@
   const keys: CreateKeys = new Map();
 
   /** As it was when it was sent: the answer may come after this window has gone. */
-  type Sent = { ws: string; name: string; sql: string; onsaved: typeof onsaved };
+  type Sent = { ws: string; name: string; sql: string; like?: Like; onsaved: typeof onsaved };
   const save = createMutation(() => ({
-    mutationFn: (sent: Sent) => createSavedQuery(sent.ws, sent.name, sent.sql, keys),
+    mutationFn: (sent: Sent) => createSavedQuery(sent.ws, sent.name, sent.sql, keys, sent.like),
     onSuccess: (q: Awaited<ReturnType<typeof createSavedQuery>>, sent: Sent) => {
       void client.invalidateQueries({ queryKey: ["w", sent.ws, "saved-query"] });
       void sent.onsaved(q.name, titleOf(q));
@@ -55,7 +58,7 @@
   function submit() {
     const name = typed.trim();
     wrong = name === "" ? m.nameNeeded() : [...name].length > 128 ? m.nameLong() : "";
-    if (!wrong) save.mutate({ ws, name, sql, onsaved });
+    if (!wrong) save.mutate({ ws, name, sql, like, onsaved });
   }
 </script>
 

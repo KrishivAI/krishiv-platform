@@ -324,6 +324,125 @@ test("a saved query is scheduled: the job has its text and the page says when it
   await expect(actions(page).getByRole("button", { name: "Schedule" })).toHaveCount(0);
 });
 
+const WITH_VALUES = "SELECT * FROM market.trades WHERE region = :region AND quantity > :least";
+/** A query with a default for one parameter and none for the other. */
+const withValues = (): Json => {
+  const q = saved(NAME, TITLE, WITH_VALUES);
+  const parameters = [
+    { name: "region", type: "string", default: "EU" },
+    { name: "least", type: "long" },
+  ];
+  return { ...q, document: { ...(q.document as Json), parameters } };
+};
+
+for (const width of [390, 1440])
+  test(`a query with parameters runs and is scheduled with their values, at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    const stubs = await stubApi(page, { ...SCHEDULING });
+    const calls = await statements(page, {});
+    await savedQueries(page, { [NAME]: withValues() });
+    await page.goto(`/w/acme/sql/query:${NAME}`);
+    const values = page.getByRole("group", { name: "Values" });
+    const least = values.getByRole("textbox", { name: "least" });
+    await expect(values.getByRole("textbox", { name: "region" })).toHaveValue("EU");
+    if (width === 390) expect((await least.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+
+    // One has no value: the run waits for it.
+    const run = actions(page).getByRole("button", { name: "Run", exact: true });
+    await run.click();
+    await expect(values.getByText("Give a whole number.")).toBeVisible();
+    await expect(least).toBeFocused();
+    expect(calls).toEqual([]);
+    await least.fill("100");
+    await expect(values.getByText("Give a whole number.")).toHaveCount(0);
+    await run.click();
+    await expect(page.getByRole("region", { name: "Result rows" })).toBeVisible();
+    expect(calls[0]?.body?.parameters).toEqual({
+      region: { value: "EU", type: "STRING" },
+      least: { value: "100", type: "BIGINT" },
+    });
+
+    if (width === 390) return;
+    await actions(page).getByRole("button", { name: "Schedule" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByText("Every run uses these values: region = EU, least = 100")).toBeVisible();
+    await dialog.getByRole("combobox", { name: "Table" }).fill(TABLE);
+    await dialog.getByRole("button", { name: "Schedule" }).click();
+    await expect(dialog).toHaveCount(0);
+    const sent = stubs.sent.find((s) => s.path === `${WS}/jobs` && s.method === "POST")?.request.postDataJSON() as {
+      definition: { parameters: Json; tasks: { statements: string[] }[] };
+    };
+    expect(sent.definition.parameters).toEqual({ region: "EU", least: "100" });
+    expect(sent.definition.tasks[0]?.statements[0]).toContain("quantity > CAST(:least AS BIGINT)");
+  });
+
+for (const width of [390, 1440])
+  test(`a query that may only be read is not edited; its copy is, at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await stubApi(page);
+    const calls = await statements(page, {});
+    const writes = await savedQueries(page, { [NAME]: { ...withValues(), privileges: ["READ"] } });
+    await page.goto(`/w/acme/sql/query:${NAME}`);
+    await expect(state(page)).toContainText("Read only");
+    const editor = page.getByRole("textbox", { name: "SQL statement" });
+    await expect(editor).toContainText("market.trades");
+    await expect(editor).toHaveAttribute("aria-readonly", "true");
+    await page.getByRole("textbox", { name: "least" }).fill("5");
+    const copy = state(page).getByRole("button", { name: "Copy to edit" });
+    if (width === 390) expect((await copy.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+    for (const text of [heading(page), copy])
+      expect(await text.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+    await copy.click();
+
+    await expect(heading(page)).toHaveText("New query");
+    await expect(editor).toContainText("market.trades");
+    await expect(editor).not.toContainText("SELECT 1");
+    await expect(page.getByRole("textbox", { name: "least" })).toHaveValue("5");
+    await expect(editor).toBeFocused();
+    await page.keyboard.insertText(" ");
+    await actions(page).getByRole("button", { name: "Run", exact: true }).click();
+    await expect.poll(() => calls.length).toBeGreaterThan(0);
+    expect(calls[0]?.body?.parameters).toMatchObject({ least: { value: "5", type: "BIGINT" } });
+    expect(writes).toEqual([]);
+
+    // Saved under its own name, it declares them too.
+    await page.getByRole("button", { name: "Save", exact: true }).first().click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("textbox", { name: "Name" }).fill("Mine");
+    await dialog.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(heading(page)).toHaveText("Mine");
+    expect((writes[0]?.body.document as Json).parameters).toEqual((withValues().document as Json).parameters);
+  });
+
+test("a copy made after a conflict does not take the job of the query along", async ({ page }) => {
+  await stubApi(page, { ...SCHEDULING });
+  await statements(page, {});
+  await savedQueries(page, { [NAME]: saved(NAME, TITLE, SQL) });
+  await page.route(
+    (url) => url.pathname.startsWith(`${WS}/saved-queries/`),
+    (route) =>
+      route.request().method() === "PATCH"
+        ? route.fulfill({ status: 412, json: { error: { code: "conflict", message: "changed" } } })
+        : route.fallback(),
+  );
+  await page.goto(`/w/acme/sql/query:${NAME}`);
+  await actions(page).getByRole("button", { name: "Schedule" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("combobox", { name: "Table" }).fill(TABLE);
+  await dialog.getByRole("button", { name: "Schedule" }).click();
+  const link = state(page).getByRole("link", { name: "Monday to Friday, 06:30" });
+  await expect(link).toBeVisible();
+  await typeSql(page, "SELECT 'mine'");
+  await page.getByRole("button", { name: "Save mine as a copy" }).click();
+  await expect(heading(page)).toHaveText(`${TITLE} (copy)`);
+  await expect(actions(page).getByRole("button", { name: "Schedule" })).toBeVisible();
+  await expect(link).toHaveCount(0);
+  await followLink(page, `/w/acme/sql/query:${NAME}`);
+  await expect(link).toBeVisible();
+});
+
 test("the job is what the window said when Schedule was pressed", async ({ page }) => {
   const { held, open: answer } = gate();
   const stubs = await stubApi(page, { ...SCHEDULING });

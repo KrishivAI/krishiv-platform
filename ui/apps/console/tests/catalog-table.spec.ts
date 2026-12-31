@@ -88,6 +88,14 @@ test.describe("Catalog explorer and object pages", () => {
     expect(patch?.request.postDataJSON()).toEqual({ comment: "Orders, one row each." });
   });
 
+  test("comment: Edit comment chosen again keeps what was typed", async ({ page }) => {
+    await open(page, ORDER_PAGE, LOOKUP);
+    await fromMenu(page, "Edit comment");
+    await page.getByLabel("Comment").fill("Half a sen");
+    await fromMenu(page, "Edit comment");
+    await expect(page.getByLabel("Comment")).toHaveValue("Half a sen");
+  });
+
   test("comment: a 412 shows 'Changed since you opened it' and Reload reads the object again", async ({ page }) => {
     const stubs = await open(page, ORDER_PAGE, {
       ...LOOKUP,

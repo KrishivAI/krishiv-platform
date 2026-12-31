@@ -31,6 +31,20 @@ describe("statementsIn", () => {
     expect(statementsIn("SELECT $a$;'$a$; SELECT 2")).toEqual(["SELECT $a$;'$a$", "SELECT 2"]);
     expect(statementsIn("SELECT r'\\'; SELECT 2")).toEqual(["SELECT r'\\'", "SELECT 2"]);
   });
+  it.each([
+    "BEGIN SELECT 1; SELECT 2; END",
+    "my_script: BEGIN SELECT 1; BEGIN SELECT 2; END; SELECT 3; END my_script",
+    "BEGIN IF x THEN SELECT 1; ELSE BEGIN SELECT 2; END; END IF; SELECT 3; END",
+    "BEGIN SELECT CASE WHEN a THEN 1 END; WHILE x DO SELECT 1; END WHILE; END",
+    "BEGIN DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN SELECT 1; END; SELECT 2; END",
+    "BEGIN SELECT begin, end FROM t; SELECT 2; END",
+    "BEGIN END",
+  ])("keeps a script whole after another statement and before one: %s", (script) => {
+    expect(statementsIn(`USE main.sales; ${script}; SELECT 9`)).toEqual(["USE main.sales", script, "SELECT 9"]);
+  });
+  it("reads begin and end as names outside a script", () => {
+    expect(statementsIn("SELECT begin FROM t; SELECT CASE WHEN a THEN begin END; SELECT 3")).toHaveLength(3);
+  });
   it("drops what holds only a comment, and keeps a script whole", () => {
     expect(statementsIn("SELECT 1; -- the end")).toEqual(["SELECT 1"]);
     expect(statementsIn("")).toEqual([]);

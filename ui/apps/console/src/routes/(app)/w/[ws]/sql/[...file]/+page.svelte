@@ -27,6 +27,8 @@
   // (workspace, the tab's old path, its file), so a later page that holds the tabs in memory does not write the
   // old name back over the remembered one.
   const tabRenames: ((w: string, from: string, to: string) => void)[] = [];
+  // The values given to each saved query's parameters, by workspace and tab, while the console is open.
+  const givenValues: Record<string, QueryValues> = {};
 </script>
 
 <script lang="ts">
@@ -76,7 +78,7 @@
     runText,
     type ResultView,
   } from "#lib/sql/model.ts";
-  import { drafts, onDraftAdded, startDraft, starterOf, startText } from "#lib/sql/drafts.ts";
+  import { drafts, draftValues, onDraftAdded, startDraft, starterOf, startText } from "#lib/sql/drafts.ts";
   import { readFile, writeFile } from "#lib/sql/files.ts";
   import { cancelStatement, resultQuery, runStatement, statementQuery } from "#lib/sql/queries.ts";
   import { Autosave, encodePath, pathProblem, tabName, type SaveIo, type SaveState } from "#lib/sql/saved.ts";
@@ -84,6 +86,7 @@
   import { closeTab, DRAFT, openTab, parseTabs, pushClosed, renameTab, reopen, storeTabs } from "#lib/sql/tabs.ts";
   import { capabilitiesQuery, workspaceIdQuery } from "#lib/session.ts";
   import { rememberSqlJobs, rememberSqlTabs, sqlJobs, sqlTabs } from "#lib/prefs.ts";
+  import type { Bound, QueryValues } from "#lib/sql/query-values.svelte.ts";
   import CatalogTree from "#lib/catalog/CatalogTree.svelte";
   import type { QueryRecord } from "#lib/queries/model.ts";
   import { nameOfTitle, savedQueryIo, savedQueryName, savedQueryPath, titleOf } from "#lib/sql/saved-query.ts";
@@ -174,6 +177,14 @@
   let missing = $state(false);
   let openError = $state<unknown>();
   const offer = $derived(offerOf(openError));
+  // The saved query is another person's, and this one may only read it.
+  let locked = $state(false);
+  // The values of the parameters the open query declares, and the parameters its text reads now.
+  let values = $state.raw<QueryValues>();
+  const valued = $derived.by(() => {
+    void docVersion;
+    return values?.used(editor?.read().doc ?? "") ?? [];
+  });
   let save: Autosave | undefined;
   let openedKey: string | undefined;
   let openToken = 0;
@@ -202,13 +213,31 @@
 
   // "Save" and "Schedule": the window that shows, with the query and its text as they were when it opened. Its answer
   // may come after the window was cancelled, or while another query or workspace shows.
-  type Asked = { what: "save" | "schedule"; ws: string; sql: string; from: string; autosave: Autosave | undefined };
+  type Asked = {
+    what: "save" | "schedule";
+    ws: string;
+    sql: string;
+    from: string;
+    autosave: Autosave | undefined;
+    /** What a saved query declares with the text, and what a job binds. */
+    like?: { parameters: ReturnType<QueryValues["declared"]> };
+    parameters?: { name: string; value: string }[];
+  };
   let asking = $state.raw<Asked>();
   // The ones without an answer, also when their window was cancelled: a query that gets another path meanwhile goes on
   // under that one.
   let asks: Asked[] = [];
   function ask(what: Asked["what"]): void {
-    asking = { what, ws, sql: editor?.read().doc ?? "", from: file, autosave: save };
+    const sql = editor?.read().doc ?? "";
+    if (what === "schedule" && lacksValue(sql)) return;
+    asking = {
+      what,
+      ws,
+      sql,
+      from: file,
+      autosave: save,
+      ...(what === "schedule" ? values?.forJob(sql) : values && { like: { parameters: values.declared(sql) } }),
+    };
     asks.push(asking);
   }
   function answered(asked: Asked): void {
@@ -241,11 +270,13 @@
     if (!shows || editor?.read().doc !== asked.sql) return;
     titles[path] = title;
     if (ranFile === from && !reopened) ranFile = path;
+    if (values) givenValues[`${w}\n${path}`] = values;
     setJobs(moveJob(jobs, from, path));
     for (const other of asks) if (other.ws === w && other.from === from) other.from = path;
     if (from === DRAFT) {
       a?.dispose();
       delete drafts[w];
+      delete draftValues[w];
       if (a && draftSaves[w] === a) delete draftSaves[w];
     }
     if (from === DRAFT || /^Untitled( \d+)?\.sql$/.test(from)) setTabs(w, renameTab(tabs, from, path), path);
@@ -341,11 +372,16 @@
         if (at === DRAFT) {
           delete drafts[w];
           if (draftSaves[w] === a) delete draftSaves[w];
+          for (const asked of asks) if (asked.autosave === a) asked.from = path;
+          // The job made of it follows. A copy takes none along: the job runs the text of the query it was made from.
+          changeJobs(w, (held) => moveJob(held, DRAFT, path));
+        } else if (savedQueryName(path) !== undefined) {
+          // The title `savedQueryIo` gives a copy.
+          titles[path] = `${nameOf(at)} (copy)`;
         }
-        for (const asked of asks) if (asked.autosave === a) asked.from = path;
-        // The job made of it follows.
-        const was = at;
-        changeJobs(w, (held) => moveJob(held, was, path));
+        const known = at === DRAFT ? draftValues[w] : givenValues[`${w}\n${at}`];
+        if (known) givenValues[`${w}\n${path}`] = at === DRAFT ? known : known.with();
+        if (at === DRAFT) delete draftValues[w];
         // Another workspace shows (or none): only its remembered tabs learn the name.
         if (gone || w !== ws) {
           const r = parseTabs(sqlTabs(w));
@@ -415,6 +451,8 @@
     openError = undefined;
     stuck = undefined;
     saveState = again ? again.state : "idle";
+    locked = false;
+    values = f === DRAFT ? draftValues[w] : undefined;
     if (f === "") {
       opening = false;
       const text = drafts[w] ?? starter();
@@ -430,8 +468,13 @@
     opening = true;
     editor.replace("");
     try {
-      const r = query === undefined ? await readFile(w, f) : await readQuery(w, f, query, target);
+      const r =
+        query === undefined
+          ? { ...(await readFile(w, f)), changeable: true, values: undefined }
+          : await readQuery(w, f, query, target);
       if (token !== openToken) return;
+      locked = !r.changeable;
+      values = r.values;
       save.opened(f, r.text, r.token);
       editor.replace(r.text);
       if (place) {
@@ -451,11 +494,44 @@
 
   /** Reads a saved query afresh: the text shown is the one its next save goes over. */
   async function readQuery(w: string, path: string, name: string, target: { io?: SaveIo }) {
-    const { savedQueryQuery, sqlOf } = await loadPart(() => import("#lib/dashboards/saved.ts"));
+    const [{ savedQueryQuery, sqlOf }, { readQuery: readText }] = await Promise.all([
+      loadPart(() => import("#lib/dashboards/saved.ts")),
+      loadPart(() => import("#lib/alerts/query.ts")),
+    ]);
     const found = await client.fetchQuery({ ...savedQueryQuery(w, name), staleTime: 0 });
     target.io = savedQueryIo(w, found);
     titles[path] = titleOf(found);
-    return { text: sqlOf(found), token: String(found.version) };
+    const { parameters } = readText(found.document);
+    const key = `${w}\n${path}`;
+    let values: QueryValues | undefined;
+    if (parameters.length > 0) {
+      const part = await loadPart(() => import("#lib/sql/query-values.svelte.ts"));
+      values = new part.QueryValues(parameters, givenValues[key]?.typed);
+      givenValues[key] = values;
+    } else delete givenValues[key];
+    return {
+      text: sqlOf(found),
+      token: String(found.version),
+      changeable: found.privileges.includes("WRITE"),
+      values,
+    };
+  }
+
+  /** Whether the text reads a parameter that has no value: then its field says so and takes the focus. */
+  function lacksValue(text: string): boolean {
+    const name = values?.missing(text);
+    if (name === undefined) return false;
+    void tick().then(() => document.getElementById(`sqlx-value-${name}`)?.focus());
+    return true;
+  }
+
+  /** The text of a query this person may not change goes into the new query, with its values. */
+  async function copyToEdit(): Promise<void> {
+    const [w, own] = [ws, values];
+    startDraft(w, editor?.read().doc ?? "", starter());
+    if (own) draftValues[w] = own.with(draftValues[w]);
+    await go(w, DRAFT);
+    editor?.focus();
   }
 
   $effect(() => {
@@ -489,7 +565,7 @@
 
   function edited(text: string) {
     docVersion++;
-    if (opening || missing || openError !== undefined) return;
+    if (opening || missing || locked || openError !== undefined) return;
     if (!save?.path) drafts[ws] = text;
     save?.change(text);
   }
@@ -609,6 +685,7 @@
     again?: boolean;
     /** `docVersion` of the editor text it was read from. */
     version?: number;
+    parameters?: Bound;
   };
   // The statement the last run sent: "Run again" on an expired result sends it, not the editor's text as it is now.
   let lastRun = $state.raw<Pending>();
@@ -770,7 +847,9 @@
         tag: queryTag,
         from: selection ? { line: r.selectionLine, column: r.selectionColumn } : { line: 0, column: 0 },
         version: docVersion,
+        parameters: values?.bound(text),
       };
+      if (!noCompute && !busy && lacksValue(text)) return;
       if (!compute) {
         if (!noCompute && canRun(text, "", busy)) early = read;
         return;
@@ -854,7 +933,7 @@
     cancelling = false;
     cancelQueued = undefined;
     try {
-      const st = await runStatement(ws, p.text, p.compute, { tag: p.tag });
+      const st = await runStatement(ws, p.text, p.compute, { tag: p.tag, parameters: p.parameters });
       if (token !== runToken) return;
       client.setQueryData(keys.statement(ws, st.id), st);
       runId = st.id;
@@ -930,6 +1009,7 @@
       <QueryHistory
         {ws}
         {busy}
+        turn={() => runToken}
         onshow={(id, record) => {
           drawer?.close();
           showLast(id, record);
@@ -1060,6 +1140,9 @@
         <span class="sqlx-saved" role="status" aria-live="polite">
           {#if fileBlocked}
             <!-- Said below, where the result would be. -->
+          {:else if locked}
+            {q.readOnly()}
+            <button class="k-btn k-btn--sm" onclick={() => void copyToEdit()}>{q.copyToEdit()}</button>
           {:else if saveState === "saving"}
             {m.saving()}
           {:else if saveState === "failed"}
@@ -1108,6 +1191,12 @@
           <span id="sqlx-tag-h" class="muted">{m.queryTagHint()}</span>
         </div>
       {/if}
+      {#if values && valued.length > 0}
+        {@const open = values}
+        <Lazy load={() => import("#lib/sql/QueryValues.svelte")}>
+          {#snippet children(QueryValueFields)}<QueryValueFields values={open} shown={valued} />{/snippet}
+        </Lazy>
+      {/if}
       {#if stuck || saveState === "conflict"}
         <Lazy load={() => import("#lib/sql/SaveProblem.svelte")}>
           {#snippet children(SaveProblem)}
@@ -1134,7 +1223,7 @@
           grow
           initial={drafts[ws] ?? starter()}
           label={m.editorLabel()}
-          readOnly={noCompute || opening || missing || openError !== undefined}
+          readOnly={noCompute || opening || missing || locked || openError !== undefined}
           onRun={() => void run()}
           onChange={edited}
           onSelection={(has) => (hasSelection = has)}
@@ -1313,6 +1402,7 @@
         ws={asked.ws}
         sql={asked.sql}
         title={file === DRAFT ? "" : nameOf(file).replace(/\.sql$/i, "")}
+        like={asked.like}
         onclose={() => (asking = undefined)}
         onsaved={savedAs.bind(undefined, asked)}
       />
@@ -1326,6 +1416,7 @@
         ws={asked.ws}
         sql={asked.sql}
         name={file === DRAFT ? "" : nameOfTitle(nameOf(file).replace(/\.sql$/i, ""))}
+        parameters={asked.parameters}
         onclose={() => (asking = undefined)}
         onscheduled={scheduled.bind(undefined, asked)}
       />
