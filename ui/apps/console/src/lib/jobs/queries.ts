@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// The Jobs pages' reads: the job list a page at a time.
-import type { QueryClient } from "@tanstack/svelte-query";
-import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
+// The Jobs pages' reads: the lists a page at a time. One job or run on its own is in `one.ts`.
+import { api, body, ifMatch } from "#lib/api/client.ts";
 import { jobKeys, moves } from "#lib/jobs/keys.ts";
 import type { LogOf } from "./log.ts";
 import type { Attempt, Job, JobFilters, JobFire, JobVersion, Run } from "./model.ts";
@@ -42,34 +41,6 @@ export const jobsQuery = (
 export type VersionPage = { items: JobVersion[]; next_page_token?: string | null };
 export type RunPage = { items: Run[]; next_page_token?: string | null };
 
-/** A read whose 404 also takes away what was read before: its data is then `null`, and stays so through a later answer
- *  that is no read (a 503) until one succeeds. */
-const orGone =
-  <T>(read: () => Promise<T>) =>
-  async (of: { client: QueryClient; queryKey: readonly unknown[] }): Promise<T | null> => {
-    try {
-      return await read();
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 404) of.client.setQueryData(of.queryKey, null);
-      throw error;
-    }
-  };
-
-/** The answer to an action on a job or run, put where it is read. Not after a read that said it is gone (`orGone`): the
- *  action was before that. Nor over another one that has its name by now. It is no read: what was due to be read again stays due. */
-export const keepAnswer = <T extends { id: string }>(client: QueryClient, key: readonly unknown[], done: T) =>
-  client.setQueryData(
-    key,
-    (now: T | null | undefined) => (now === null || (now && now.id !== done.id) ? undefined : done),
-    { updatedAt: client.getQueryState(key)?.dataUpdatedAt },
-  );
-
-export const jobQuery = (ws: string, job: string) => ({
-  queryKey: jobKeys.job(ws, job),
-  queryFn: orGone<Job>(async () => body(await api.GET("/api/v1/w/{ws}/jobs/{job}", { params: { path: { ws, job } } }))),
-  retry: false,
-});
-
 /** A job's runs (`job` is its id: the server takes no name here), newest first, a page at a time; read again while one of them still moves. */
 export const jobRunsQuery = (ws: string, job: string) => ({
   queryKey: jobKeys.jobRuns(ws, job),
@@ -100,12 +71,6 @@ export const jobVersionsQuery = (ws: string, job: string, enabled: boolean) => (
   initialPageParam: undefined as string | undefined,
   getNextPageParam: (last: VersionPage) => last.next_page_token ?? undefined,
   enabled,
-});
-
-export const runQuery = (ws: string, run: string) => ({
-  queryKey: jobKeys.run(ws, run),
-  queryFn: orGone<Run>(async () => body(await api.GET("/api/v1/w/{ws}/runs/{run}", { params: { path: { ws, run } } }))),
-  retry: false,
 });
 
 /** All of a run's attempts: the newest repair pass comes last, so a cut list would miss what failed now. The run and its

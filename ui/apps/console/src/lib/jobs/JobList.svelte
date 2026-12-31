@@ -8,7 +8,8 @@
   import { createInfiniteQuery, createQuery } from "@tanstack/svelte-query";
   import * as m from "#lib/i18n/gen/jobs.ts";
   import { whileMoving } from "#lib/jobs/moving.ts";
-  import { jobQuery, jobsQuery } from "#lib/jobs/queries.ts";
+  import { jobQuery } from "#lib/jobs/one.ts";
+  import { jobsQuery } from "#lib/jobs/queries.ts";
   import { isFailing } from "#lib/jobs/row.ts";
   import Icon from "#lib/ui/Icon.svelte";
 

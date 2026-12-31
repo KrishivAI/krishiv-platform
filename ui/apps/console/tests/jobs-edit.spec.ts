@@ -313,6 +313,57 @@ test("a job renamed on its page by name: the old name is read again and shows no
   await expect(fields(page, "Settings").getByLabel("Name", { exact: true })).toHaveValue("daily_device_stats");
 });
 
+test("a job whose reading again after the save fails: its page shows that, and nothing from before the save", async ({
+  page,
+}) => {
+  const DOWN = { status: 503, json: { error: { code: "unavailable", message: "Try again." } } };
+  const renamed = { ...DAILY, name: "newer_name", version: 8 };
+  await open(page, `/w/acme/jobs/${DAILY.id}/edit`, {
+    ...EDIT,
+    [`GET ${JOB_PATH}/${DAILY.id}`]: [{ json: DAILY }, { json: renamed }],
+    [`PATCH ${JOB_PATH}/${DAILY.id}`]: { json: renamed },
+  });
+  let down = true;
+  await page.route(`**${JOB_PATH}/${DAILY.id}`, (route) =>
+    down && route.request().method() === "GET" ? route.fulfill(DOWN) : route.fallback(),
+  );
+  await fields(page, "Settings").getByLabel("Name", { exact: true }).fill("newer_name");
+  await save(page).click();
+  await expect(page).toHaveURL(/\/jobs\/job_daily_device_stats$/);
+  const main = page.getByRole("main");
+  await expect(main.getByText("Try again.")).toBeVisible();
+  await expect(main.getByRole("button", { name: "Run now" })).toHaveCount(0);
+  await expect(main.getByText("daily_device_stats", { exact: true })).toHaveCount(0);
+  down = false;
+  await main.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("newer_name");
+});
+
+test("a job opened by its name and renamed: that name is read again, and another job has it by now", async ({
+  page,
+}) => {
+  const renamed = { ...DAILY, name: "newer_name", version: 8 };
+  const other = { ...DAILY, id: "job_replacement", description: "The new one", paused: true, version: 1 };
+  await open(page, "/w/acme/jobs/daily_device_stats", {
+    ...EDIT,
+    [`GET ${JOB_PATH}/daily_device_stats`]: [{ json: DAILY }, { json: other }],
+    [`GET ${JOB_PATH}/${DAILY.id}`]: [{ json: DAILY }, { json: renamed }],
+    [`PATCH ${JOB_PATH}/${DAILY.id}`]: { json: renamed },
+  });
+  await page.getByRole("link", { name: "Change", exact: true }).click();
+  await fields(page, "Settings").getByLabel("Name", { exact: true }).fill("newer_name");
+  await save(page).click();
+  await expect(page).toHaveURL(/\/jobs\/job_daily_device_stats$/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("newer_name");
+  await page.goBack();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/jobs\/daily_device_stats$/);
+  await expect(page.getByRole("link", { name: "Change", exact: true })).toHaveAttribute(
+    "href",
+    "/w/acme/jobs/job_replacement/edit",
+  );
+});
+
 test("another job that has the name by now is changed from its own definition, not from the one that is gone", async ({
   page,
 }) => {

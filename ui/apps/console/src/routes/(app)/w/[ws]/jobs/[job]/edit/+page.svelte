@@ -26,7 +26,7 @@
   import JobForm from "#lib/jobs/JobForm.svelte";
   import { isManaged } from "#lib/jobs/managed.ts";
   import type { Job } from "#lib/jobs/model.ts";
-  import { jobQuery } from "#lib/jobs/queries.ts";
+  import { forgetOthers, jobQuery, readSaved } from "#lib/jobs/one.ts";
   import { jobForm, patchOf } from "#lib/jobs/saved.ts";
   import { jobKeys } from "#lib/jobs/keys.ts";
   import { meQuery } from "#lib/session.ts";
@@ -61,13 +61,12 @@
   let asking = $state<Save | undefined>();
   let askOpen = $state(false);
 
-  /** `at`: the key the page read the job by, which holds the address's name or id. */
-  type Save = { v: JobFormValues; before: Job; at: readonly unknown[]; asMe?: boolean };
+  type Save = { v: JobFormValues; before: Job; asMe?: boolean };
   let saved = $state(false);
   let left = false;
   onDestroy(() => (left = true));
   const save = createMutation(() => ({
-    mutationFn: async ({ v, before, at, asMe = false }: Save): Promise<Job> => {
+    mutationFn: async ({ v, before, asMe = false }: Save): Promise<Job> => {
       conflict = undefined;
       const patch = patchOf(v, before);
       if (Object.keys(patch).length === 0) return before;
@@ -87,7 +86,7 @@
           error.status === 403 &&
           error.code === "KRISHIV_JOB_RUN_AS_NOT_ALLOWED"
         ) {
-          asking = { v, before, at };
+          asking = { v, before };
           askOpen = true;
         }
         if (error instanceof ApiError && error.status === 412) {
@@ -100,19 +99,16 @@
         throw error;
       }
     },
-    onSuccess: async (j: Job, { at }: Save) => {
+    onSuccess: async (j: Job) => {
       // The job's page shows what a read begun after the save says, never the save's own answer: the job may no longer
       // be read by now. When no read says it is there, nothing leads to it.
-      const read = jobQuery(ws, j.id);
       await client.invalidateQueries({ queryKey: jobKeys.jobs(ws) });
-      await client.cancelQueries({ queryKey: read.queryKey });
-      const now = await client.fetchQuery({ ...read, staleTime: 0 }).catch(() => undefined);
-      if (!left && base?.id === j.id && (now || client.getQueryData(at) !== null)) {
+      const now = await readSaved(client, ws, j.id);
+      if (!left && base?.id === j.id && (now || client.getQueryData(jobKeys.job(ws, name)) !== null)) {
         saved = true;
         await goto(resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: j.id }));
       }
-      // The name this page was opened by may be another job's from now on.
-      client.removeQueries({ queryKey: at, type: "inactive" });
+      void forgetOthers(client, ws, j.id, j.id);
     },
   }));
 
@@ -177,7 +173,7 @@
     readonly={isManaged(before)}
     error={conflict !== undefined || askOpen ? null : save.error}
     {notes}
-    onsubmit={async () => values && save.mutateAsync({ v: $state.snapshot(values), before, at: jobKeys.job(ws, name) })}
+    onsubmit={async () => values && save.mutateAsync({ v: $state.snapshot(values), before })}
   />
 {:else}
   <div class="k-page">
