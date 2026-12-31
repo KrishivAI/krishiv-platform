@@ -230,8 +230,10 @@ test("a job's runs: the first five, then all of them", async ({ page }) => {
 test("Pause and Resume answer with the job; a refused pause says so", async ({ page }) => {
   const overrides: Overrides = {
     ...DETAIL,
-    "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/daily_device_stats:pause": { json: { ...DAILY, paused: true } },
-    "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/daily_device_stats:resume": { json: DAILY },
+    "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_daily_device_stats:pause": {
+      json: { ...DAILY, paused: true },
+    },
+    "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_daily_device_stats:resume": { json: DAILY },
   };
   // stubApi reads this object on each call, so a later answer is set by changing it.
   await page.clock.setFixedTime(new Date(NOW));
@@ -246,7 +248,7 @@ test("Pause and Resume answer with the job; a refused pause says so", async ({ p
   await page.getByRole("menuitem", { name: "Resume" }).click();
   await expect(paused).toBeHidden();
 
-  overrides["POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/daily_device_stats:pause"] = {
+  overrides["POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_daily_device_stats:pause"] = {
     status: 403,
     json: { error: { code: "permission_denied", message: "You cannot pause this job.", support_id: "req_1" } },
   };
@@ -519,12 +521,69 @@ for (const [what, path, read] of [
       ],
     });
     await expect(page.locator(".jb-set")).toBeVisible();
+    const beside = page.getByRole("navigation", { name: "List of jobs" });
+    if (what === "job") await expect(beside).toContainText("daily_device_stats");
     await page.clock.setFixedTime(new Date(Date.parse(NOW) + 600_000));
     await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
     await expect(page.getByRole("heading", { level: 1, name: `No such ${what}` })).toBeVisible();
     await expect(page.locator(".jb-set")).toHaveCount(0);
+    if (what === "job") {
+      await expect(beside).toContainText("orders_rollup");
+      await expect(beside).not.toContainText("daily_device_stats");
+    }
   });
 }
+
+const UNAVAILABLE = { status: 503, json: { error: { code: "unavailable", message: "Try again." } } };
+
+test("a job opened by its name: values for a run stay when a refresh fails, and the run goes to its id", async ({
+  page,
+}) => {
+  const withDay = { ...DAILY, definition: { ...DAILY.definition, parameters: { day: "today" } } };
+  const stubs = await open(page, "/w/acme/jobs/daily_device_stats", {
+    ...DETAIL,
+    [`GET ${WS}/jobs/daily_device_stats`]: [{ json: withDay }, UNAVAILABLE],
+    [`POST ${WS}/jobs/job_daily_device_stats:run`]: { status: 202, json: fullRun(215, "queued", { ended_at: null }) },
+  });
+  await page.getByRole("button", { name: "Run now" }).click();
+  await page.getByLabel("day", { exact: true }).fill("2026-11-20");
+  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 600_000));
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByRole("main").getByText("Try again.")).toBeVisible();
+  await expect(page.getByLabel("day", { exact: true })).toHaveValue("2026-11-20");
+  await page.getByRole("button", { name: "Start the run" }).click();
+  await expect
+    .poll(() => posted(stubs, "/jobs/job_daily_device_stats:run"))
+    .toEqual([{ parameters: { day: "2026-11-20" } }]);
+});
+
+test("a run that just ended: Repair waits for its last attempts", async ({ page }) => {
+  let answer = () => {};
+  const last = new Promise<void>((done) => (answer = done));
+  const overrides: Overrides = {
+    [`GET ${WS}/runs/run_212`]: [
+      { json: fullRun(212, "running", { ended_at: null }) },
+      { json: fullRun(212, "failed") },
+    ],
+  };
+  await page.clock.setFixedTime(new Date(NOW));
+  await stubApi(page, overrides);
+  let reads = 0;
+  await page.route(`**${WS}/runs/run_212/tasks*`, async (route) => {
+    if (++reads > 1) await last;
+    await route.fulfill({ json: RUN_212_TASKS });
+  });
+  await page.goto(RUN_PAGE);
+  await expect(page.getByRole("heading", { name: "Steps" })).toBeVisible();
+  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 600_000));
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect.poll(() => reads).toBe(2);
+  await page.getByRole("button", { name: "Repair", exact: true }).click();
+  const go = page.getByRole("dialog", { name: "Repair this run" }).getByRole("button", { name: "Repair", exact: true });
+  await expect(go).toBeDisabled();
+  answer();
+  await expect(go).toBeEnabled();
+});
 
 test("a run repaired with a newer version shows only the steps the job has now", async ({ page }) => {
   const [first] = RUN_212_TASKS.items;

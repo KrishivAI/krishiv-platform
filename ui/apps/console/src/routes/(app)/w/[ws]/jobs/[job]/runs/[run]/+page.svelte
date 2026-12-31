@@ -274,9 +274,11 @@
         <a class="k-btn" href={resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: jobName })}>{r?.job_name ?? jobName}</a>
       {/snippet}
     </Empty>
-  {:else if run.isError}
+  {:else if run.isError && !r}
     <ErrorState read error={run.error} onRetry={() => run.refetch()} />
   {:else if r}
+    <!-- A refresh that failed says so and keeps the page: a repair may be open in it. -->
+    {#if run.isError}<ErrorState read error={run.error} onRetry={() => run.refetch()} />{/if}
     <div role="status" tabindex="-1" bind:this={statusLine}>
       {#if said?.what === "cancel"}
         <p class="k-callout">{m.cancelAsked()}</p>
@@ -320,7 +322,7 @@
             <Rerun
               {ws}
               run={r}
-              attempts={tasks.data}
+              attempts={tasks.isPlaceholderData ? undefined : tasks.data}
               bind:asked={repairAsked}
               bind:repairable
               onrepaired={(done) => say({ run: done.id, what: "repair", pass: done.repair_pass })}

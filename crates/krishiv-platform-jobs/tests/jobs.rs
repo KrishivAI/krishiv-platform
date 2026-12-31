@@ -1401,7 +1401,7 @@ async fn failing_lists_the_jobs_whose_latest_ended_run_failed() -> Result<(), Bo
     }));
     created(&owner, &jobs, sql_job("e")).await?;
     let new = send(&owner, "GET", &format!("{jobs}/e"), None, None).await?;
-    assert_eq!(new.body["last_result"], Value::Null);
+    assert_eq!(new.body.get("last_result"), Some(&Value::Null));
     Ok(())
 }
 

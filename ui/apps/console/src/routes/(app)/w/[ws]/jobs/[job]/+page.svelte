@@ -132,7 +132,7 @@
   const runKey = retryKey();
   const act = createMutation(() => ({
     mutationFn: async ({ verb, parameters, ...of }: Sent): Promise<{ run?: Run; job?: Job }> => {
-      const params = { params: { path: { ws: of.ws, job: of.name } } };
+      const params = { params: { path: { ws: of.ws, job: of.id } } };
       if (verb === "run") {
         return {
           run: body(
@@ -272,9 +272,11 @@
         <a class="k-btn" href={resolve("/(app)/w/[ws]/jobs", { ws })}>{m.backToList()}</a>
       {/snippet}
     </Empty>
-  {:else if job.isError}
+  {:else if job.isError && !j}
     <ErrorState read error={job.error} onRetry={() => job.refetch()} />
   {:else if j}
+    <!-- A refresh that failed says so and keeps the page: values for a run may be typed in it. -->
+    {#if job.isError}<ErrorState read error={job.error} onRetry={() => job.refetch()} />{/if}
     {#if given}
       {@const defaults = given}
       <Lazy load={runValues}>

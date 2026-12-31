@@ -12,6 +12,7 @@ export const kindPython = (): string => msg("jobs-edit", "kindPython", "Python")
 export const kindCondition = (): string => msg("jobs-edit", "kindCondition", "Condition");
 export const kindIngest = (): string => msg("jobs-edit", "kindIngest", "Ingest");
 export const formIngestKept = (): string => msg("jobs-edit", "formIngestKept", "This step's source and tables are kept as saved.");
+export const formTriggerKept = (): string => msg("jobs-edit", "formTriggerKept", "This is kept as saved; it cannot be changed here.");
 export const kindRunJob = (): string => msg("jobs-edit", "kindRunJob", "Run a job");
 export const kindForEach = (): string => msg("jobs-edit", "kindForEach", "For each");
 export const formForEachHelp = (): string => msg("jobs-edit", "formForEachHelp", "The items, the number at once and the step run for each are set through the API. Saving here keeps them.");
@@ -77,6 +78,7 @@ export const formRemoveParameter = (values: { n: string | number }): string => m
 export const formAddParameter = (): string => msg("jobs-edit", "formAddParameter", "Add a parameter");
 export const formRunAs = (): string => msg("jobs-edit", "formRunAs", "Runs execute as you, the job's creator.");
 export const summaryManual = (): string => msg("jobs-edit", "summaryManual", "By hand only");
+export const summaryEvent = (): string => msg("jobs-edit", "summaryEvent", "On an event");
 export const summaryDay = (values: { day: string | number }): string => msg("jobs-edit", "summaryDay", "day {day}", values);
 export const summaryMinute = (values: { minute: string | number }): string => msg("jobs-edit", "summaryMinute", "minute {minute}", values);
 export const formSaving = (): string => msg("jobs-edit", "formSaving", "Saving…");
