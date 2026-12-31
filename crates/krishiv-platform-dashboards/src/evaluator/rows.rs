@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use super::{KRISHIV_ALERT_QUERY_INVALID, KRISHIV_ALERT_RUN_AS_REFUSED};
 use crate::alert::Alert;
+use crate::alert_events::{self, Subject};
 use crate::alert_store::AlertCopy;
 use crate::judge::{self, Finding, Rows, Standing, State};
 
@@ -219,6 +220,10 @@ pub(super) async fn claim(
     .bind(due.at_micros)
     .fetch_optional(&mut **tx)
     .await?;
+    if late.is_some() {
+        // Its run-as principal may run it.
+        alert_events::close(tx, at, due.alert_id, Subject::RunAs).await?;
+    }
     Ok(late.map(|micros| Duration::from_micros(u64::try_from(micros).unwrap_or(0))))
 }
 
@@ -383,6 +388,11 @@ pub(super) async fn record(
         class: class.as_deref(),
     };
     keep(tx, at, claim.alert_id, &evaluation, after).await?;
+    if after.state == State::Triggered {
+        alert_events::open(tx, at, claim.alert_id, Subject::Condition).await?;
+    } else if !after.firing {
+        alert_events::close(tx, at, claim.alert_id, Subject::Condition).await?;
+    }
     Ok(Some(after.state))
 }
 
@@ -443,6 +453,9 @@ pub(super) async fn refuse(
         class: Some(refusal.class),
     };
     keep(tx, at, due.alert_id, &evaluation, after).await?;
+    if refusal.class == KRISHIV_ALERT_RUN_AS_REFUSED {
+        alert_events::open(tx, at, due.alert_id, Subject::RunAs).await?;
+    }
     // The period from the stored document, which may be one that does not read.
     sqlx::query(
         "UPDATE alert_states s \
