@@ -53,7 +53,10 @@
     ...runQuery(ws, runId),
     refetchInterval: (q: { state: { data?: Run } }) => (busy(q.state.data) ? LIVE_POLL_MS : false),
   }));
-  const r = $derived(run.data);
+  // Once the server says there is no such run (any more), nothing of what was read before stays: not in the head, nor in
+  // the sections beside the page.
+  const missing = $derived(run.error instanceof ApiError && run.error.status === 404);
+  const r = $derived(missing ? undefined : run.data);
   const tasks = createQuery(() => ({
     ...runTasksQuery(ws, runId),
     refetchInterval: () => (busy(run.data) ? LIVE_POLL_MS : false),
@@ -69,7 +72,6 @@
   const failure = $derived(
     r && !busy(r) && runStateView(r.state).tone === "err" ? firstFailure(attempts, r.repair_pass) : undefined,
   );
-  const missing = $derived(run.error instanceof ApiError && run.error.status === 404);
 
   const loc = $derived(locale());
   let now = $state(Date.now());
@@ -138,25 +140,39 @@
     },
   }));
   // The job as it is now, with the values this run had for the parameters the job still declares: the server refuses any
-  // other, such as the `run.date` of a backfill. The same key until it is done (`retry-key.ts`).
+  // other, such as the `run.date` of a backfill. The same key until it is done (`retry-key.ts`), and the same values: the
+  // first try may have started the run, whatever the job declares by now.
   const againKey = retryKey();
+  let againAsked: { of: string; parameters: Record<string, string> } | undefined;
   const again = createMutation(() => ({
     mutationFn: async ({ ws, run }: Of) => {
-      const declared = (await client.fetchQuery(jobQuery(ws, run.job_id))).definition.parameters ?? {};
-      const parameters = Object.fromEntries(
-        Object.entries(run.parameters).filter(([name]) => Object.hasOwn(declared, name)),
-      );
-      return body(
-        await api.POST("/api/v1/w/{ws}/jobs/{job}:run", {
-          params: { path: { ws, job: run.job_id } },
-          body: Object.keys(parameters).length > 0 ? { parameters } : {},
-          headers: againKey.headers([ws, run.id, parameters]),
-        }),
-      );
+      const of = JSON.stringify([ws, run.id]);
+      if (againAsked?.of !== of) {
+        const declared = (await client.fetchQuery(jobQuery(ws, run.job_id))).definition.parameters ?? {};
+        const parameters = Object.fromEntries(
+          Object.entries(run.parameters).filter(([name]) => Object.hasOwn(declared, name)),
+        );
+        againAsked = { of, parameters };
+      }
+      const { parameters } = againAsked;
+      try {
+        return body(
+          await api.POST("/api/v1/w/{ws}/jobs/{job}:run", {
+            params: { path: { ws, job: run.job_id } },
+            body: Object.keys(parameters).length > 0 ? { parameters } : {},
+            headers: againKey.headers([ws, run.id, parameters]),
+          }),
+        );
+      } catch (error) {
+        // The values themselves were refused, so no run came of them: the next try reads the job again.
+        if (error instanceof ApiError && (error.status === 400 || error.status === 422)) againAsked = undefined;
+        throw error;
+      }
     },
     onMutate: () => (lastSaid = undefined),
     onSuccess: (next: Run, of: Of) => {
       againKey.done();
+      againAsked = undefined;
       void say({ run: of.run.id, what: "again", started: next.id });
     },
     onSettled: (_: Run | undefined, __: Error | null, of: Of) => {
@@ -330,7 +346,7 @@
             <p class="jb-quiet">{m.noAttempts()}</p>
           {:else}
             {#key r.id}
-              <RunSteps {ws} run={r} {attempts} over={!busy(r)} {now} {time} />
+              <RunSteps {ws} run={r} {attempts} explained={failure} over={!busy(r)} {now} {time} />
             {/key}
           {/if}
         {/snippet}

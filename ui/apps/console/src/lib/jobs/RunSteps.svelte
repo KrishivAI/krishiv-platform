@@ -34,13 +34,15 @@
     ws: string;
     run: Run;
     attempts: readonly Attempt[];
+    /** The attempt whose error the top of the page explains: its class is there. */
+    explained: Attempt | undefined;
     /** The run has ended: a task without an attempt will not run. */
     over: boolean;
     now: number;
     /** A time as the page writes it. */
     time: (iso: string | null | undefined) => string;
   };
-  let { ws, run, attempts, over, now, time }: Props = $props();
+  let { ws, run, attempts, explained, over, now, time }: Props = $props();
 
   const log = () => import("./RunLog.svelte");
   const output = () => import("./RunOutput.svelte");
@@ -141,6 +143,9 @@
                 {#if a.repair_pass > 0}<span>{m.runRepairPass({ n: a.repair_pass })}</span>{/if}
                 {#if a.replayed}<span>{m.attemptReplayed()}</span>{/if}
               </p>
+            {/if}
+            {#if a.error_class && a !== explained}
+              <p class="jb-quiet"><span>{t.supportClass()}</span><code class="jb-error">{a.error_class}</code></p>
             {/if}
             {#if a.query_ids.length > 0}
               <p>

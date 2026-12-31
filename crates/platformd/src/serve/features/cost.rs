@@ -9,13 +9,12 @@ use krishiv_platform_api::usage::{Usage, mount_usage};
 use krishiv_platform_api::{ApiRouter, RouteEntry};
 use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_cost::budgets::Budgets;
-use krishiv_platform_cost::watch::Sizes;
 use krishiv_platform_store::Store;
 use krishiv_platform_types::clock::SystemClock;
 
 use crate::mounts::PublicState;
 use crate::serve::ServeError;
-use crate::serve::sizes::{size_cores, size_rates};
+use crate::serve::sizes::{cost_sizes, size_rates};
 
 /// The cost tag keys' and budgets' entries; the usage route's is the frame's.
 pub(in crate::serve) fn entries() -> Vec<&'static RouteEntry> {
@@ -43,10 +42,7 @@ pub(in crate::serve) fn mount(
         store.clone(),
         Arc::new(SystemClock),
         Arc::new(RoleCheck::new(store.clone())),
-        Sizes {
-            cores: size_cores(sizes),
-            rates: size_rates(sizes),
-        },
+        cost_sizes(sizes),
     )
     .currency(sizes.currency());
     let router = krishiv_platform_cost::mount(router, &budgets)?;

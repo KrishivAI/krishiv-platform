@@ -21,6 +21,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_budget", [404, 404, 404, 200]),
     ("get_budget_status", [404, 404, 404, 200]),
     ("get_cost_tags", [200, 200, 200, 200]),
+    ("get_size_advice", [403, 403, 404, 200]),
     ("get_usage_forecast", [403, 403, 404, 200]),
     ("list_budgets", [200, 200, 404, 200]),
     ("update_budget", [403, 403, 404, 412]),
