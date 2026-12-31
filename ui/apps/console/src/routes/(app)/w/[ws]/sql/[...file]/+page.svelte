@@ -736,7 +736,7 @@
     cancelling = false;
     cancelQueued = undefined;
     try {
-      const st = await runStatement(ws, p.text, p.compute, undefined, p.tag);
+      const st = await runStatement(ws, p.text, p.compute, { tag: p.tag });
       if (token !== runToken) return;
       client.setQueryData(keys.statement(ws, st.id), st);
       runId = st.id;

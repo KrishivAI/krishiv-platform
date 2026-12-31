@@ -207,6 +207,28 @@ test("what is missing is listed, and leads to its field", async ({ page }) => {
   expect(saves()).toHaveLength(0);
 });
 
+test("a new dashboard whose answer was lost is asked for again, not made twice", async ({ page }) => {
+  const overrides = editPage({ title: "Weekly sales", panels: [], variables: [] });
+  await open(page, overrides, "/w/acme/dashboards");
+  const tries: { name: string; key: string | undefined }[] = [];
+  await page.route(`**${WS}/dashboards`, (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const { name, document } = route.request().postDataJSON() as { name: string; document: object };
+    tries.push({ name, key: route.request().headers()["idempotency-key"] });
+    return tries.length === 1 ? route.abort() : route.fulfill({ status: 201, json: { ...held(1, document), name } });
+  });
+  await page.getByRole("main").getByRole("button", { name: "New", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "New dashboard" });
+  await dialog.getByLabel("Name").fill("Weekly sales");
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(page).toHaveURL(`${SALES_PAGE}?change=1`);
+  expect(tries).toHaveLength(2);
+  expect(tries[0]?.key).toBeTruthy();
+  expect(tries[1]).toEqual(tries[0]);
+});
+
 test("a filter of listed values is added and taken away", async ({ page }) => {
   const { saves } = await open(page);
   await settings(page).getByRole("button", { name: "Add a filter" }).click();

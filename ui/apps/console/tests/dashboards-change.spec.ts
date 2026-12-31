@@ -184,9 +184,10 @@ test("a query that may write is not run and cannot be a chart", async ({ page })
 
 test("nothing can be moved while it is being saved", async ({ page }) => {
   let answer = () => {};
+  const gate = new Promise<void>((go) => (answer = go));
   await open(page);
   await page.route(`**${ONE}`, async (route) => {
-    if (route.request().method() === "PATCH") await new Promise<void>((go) => (answer = go));
+    if (route.request().method() === "PATCH") await gate;
     return route.fallback();
   });
   await button(page, "Remove: About").click();
@@ -210,13 +211,43 @@ test("a chart that reads the period gives a new dashboard its period", async ({ 
   await dialog.getByRole("button", { name: "Run" }).click();
   await expect(dialog.getByRole("group", { name: /bar chart, 3 bars/ })).toBeVisible();
   const ran = stubs.sent.find((s) => s.path === `${WS}/statements` && s.request.method() === "POST");
-  const { text } = ran?.request.postDataJSON() as { text: string };
-  const [from = "", to = ""] = [...text.matchAll(/CAST\('([^']+)' AS TIMESTAMP\)/g)].map((m) => m[1]);
-  expect(Date.parse(to) - Date.parse(from)).toBe(7 * 86_400_000);
+  type Ran = { text: string; parameters: Record<string, { value: string; type: string }> };
+  const { text, parameters: values } = ran?.request.postDataJSON() as Ran;
+  expect(text).toBe(sql);
+  expect(values.time_from?.type).toBe("TIMESTAMP");
+  expect(Date.parse(values.time_to?.value ?? "") - Date.parse(values.time_from?.value ?? "")).toBe(7 * 86_400_000);
   await dialog.getByRole("button", { name: "Add" }).click();
   await button(page, "Done").click();
   await expect(page.getByRole("combobox", { name: "Period" })).toHaveValue("last_7d");
   expect(sent[0]?.document).toMatchObject({ time_range: "last_7d" });
+});
+
+test("a filter's value is sent beside the query's text, whatever is in it", async ({ page }) => {
+  const sql = "-- by shop\nSELECT * FROM late WHERE shop = :shop";
+  const shop = { name: "shop", label: "Shop", kind: { type: "text" }, default: "O'Brien" };
+  const document = { version: 1, title: "Late", sql, parameters: [{ name: "shop", type: "string" }] };
+  const { stubs } = await open(page, {
+    ...editPage({ panels: [], variables: [shop], time_range: null }),
+    [`GET ${WS}/saved-queries/${LATE}`]: { json: { ...held(1, document), id: LATE } },
+  });
+  await button(page, "New chart from a query").click();
+  const dialog = page.getByRole("dialog", { name: "New chart" });
+  await dialog.getByLabel("Query").selectOption({ label: "Late orders by customer" });
+  await dialog.getByRole("button", { name: "Run" }).click();
+  await expect(dialog.getByRole("group", { name: /bar chart, 3 bars/ })).toBeVisible();
+  const ran = stubs.sent.find((s) => s.path === `${WS}/statements` && s.request.method() === "POST");
+  expect(ran?.request.postDataJSON()).toMatchObject({
+    text: sql,
+    parameters: { shop: { value: "O'Brien", type: "STRING" } },
+  });
+});
+
+test("saved charts that cannot be run say so while the dashboard is changed", async ({ page }) => {
+  const fails = { status: 500, json: { error: { code: "internal", message: "x" } } };
+  await open(page, { ...editPage(), [`POST ${ONE}:run`]: fails });
+  await expect(page.getByRole("main").getByRole("alert")).toHaveCount(1, { timeout: 15_000 });
+  await expect(page.locator(".db-flow--change").getByText("The rows could not be read.").first()).toBeVisible();
+  await expect(button(page, "Try again")).toBeVisible();
 });
 
 test("which number a new chart shows is asked when its query has several", async ({ page }) => {

@@ -19,7 +19,7 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
-  import { readsPeriod, withValues } from "./bind.ts";
+  import { needsPeriod, withValues } from "./bind.ts";
   import { problems } from "./check.ts";
   import type { Choices } from "./choices.ts";
   import {
@@ -42,6 +42,7 @@
   import NewText from "./NewText.svelte";
   import { problemText } from "./problem-text.ts";
   import { dashboardQuery } from "./queries.ts";
+  import { noCompute } from "./text.ts";
   import Tile from "./Tile.svelte";
 
   let {
@@ -49,6 +50,7 @@
     object,
     choices,
     parts,
+    error,
     now,
     retry,
     back,
@@ -61,6 +63,8 @@
     choices: Choices;
     /** The runs of the saved panels. */
     parts: ReadonlyMap<string, PanelRun>;
+    /** Why they could not be run. */
+    error: unknown;
     now: number;
     retry: () => void;
     /** The page to come back to. */
@@ -97,11 +101,13 @@
   const compute = $derived(computeOf(d, usable.data?.items.map((c) => c.name) ?? []));
   /** The period a dashboard starts with, once a chart that reads one is added to it. */
   const FIRST_PERIOD = "last_7d";
+  /** The dashboard's period once it has a panel of this query: the preview runs with what is then saved. */
+  const periodWith = (document: unknown) => d.time_range ?? (needsPeriod(document, d) ? FIRST_PERIOD : null);
   const drafts = new Drafts(
     untrack(() => ws),
     async (name) => {
       const { document } = await client.fetchQuery(savedQueryQuery(ws, name));
-      return withValues(document, { ...d, time_range: d.time_range ?? FIRST_PERIOD }, choices, Date.now());
+      return withValues(document, { ...d, time_range: periodWith(document) }, choices, Date.now());
     },
   );
   const draftOf = (source: Source) => (compute ? drafts.of(source, compute) : undefined);
@@ -121,6 +127,13 @@
     if (part) return part;
     const draft = draftOf(p.source);
     return draft?.state === "ran" ? { panel: p.id, ...draft.run } : undefined;
+  }
+  /** What a panel says in place of its rows when none can come. */
+  function hintOf(p: Panel): string | undefined {
+    if (!hasRows(p) || runOf(p)) return undefined;
+    if (!compute && !usable.isPending) return e.hintNoCompute();
+    if (!error || draftOf(p.source)) return undefined;
+    return noCompute(error) ? e.hintNoCompute() : e.hintFailed();
   }
 
   // ---- Arranging ----
@@ -162,8 +175,8 @@
     );
     if (!made) return noRoom();
     adding = null;
-    const first = d.time_range === null && readsPeriod(document, d);
-    change(first ? { ...made.doc, time_range: FIRST_PERIOD } : made.doc);
+    const period = periodWith(document);
+    change(period === d.time_range ? made.doc : { ...made.doc, time_range: period });
     void shown(made.id);
     return "";
   }
@@ -348,6 +361,7 @@
     </ul>
   </div>
 {/if}
+{#if error && !noCompute(error)}<ErrorState {error} onRetry={retry} />{/if}
 <span class="sr-only" aria-live="polite">{said}</span>
 
 <!-- What is changed while it is being saved would be lost with the answer. -->
@@ -418,7 +432,7 @@
           {ws}
           panel={p}
           run={runOf(p)}
-          hint={hasRows(p) && !runOf(p) && !compute && !usable.isPending ? e.hintNoCompute() : undefined}
+          hint={hintOf(p)}
           renewing={false}
           {now}
           retry={() => (parts.has(p.id) ? retry() : start(p.source))}

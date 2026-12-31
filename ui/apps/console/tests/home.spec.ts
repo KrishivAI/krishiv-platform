@@ -4,9 +4,9 @@
 // first day before there is a table; and a person who can open no data.
 import { expect, test, type Page } from "@playwright/test";
 import { LATE_PAGE } from "./alerts-stubs";
-import { SALES_PAGE } from "./dashboards-stubs";
+import { DASHBOARDS, SALES, SALES_PAGE } from "./dashboards-stubs";
 import { BUSY_HOME, FIRST_DAY, INVITED } from "./home-stubs";
-import { ACCESS_REQUESTS_PAGE, fullRun, HOME, job, NOW, stubApi, WORKSPACE } from "./stubs";
+import { ACCESS_REQUESTS_PAGE, CATALOGS, fullRun, HOME, job, NOW, stubApi, WORKSPACE } from "./stubs";
 
 type Stubs = Awaited<ReturnType<typeof stubApi>>;
 
@@ -291,4 +291,60 @@ test("tables that cannot be looked for are an error, not a first day", async ({ 
   await expect(main(page).getByRole("alert")).toHaveCount(1, { timeout: 15_000 });
   await expect(rows(page, "Continue").first()).toBeVisible();
   await expect(main(page).getByRole("heading", { name: "There is no data yet" })).toHaveCount(0);
+});
+
+test("requests that cannot be read are an error, not a quiet day", async ({ page }) => {
+  await stubApi(page, { ...BUSY_HOME, [at("access-requests")]: FAILS });
+  await page.goto("/w/acme");
+  // The read is repeated twice first.
+  await expect(main(page).getByRole("alert")).toHaveCount(1, { timeout: 15_000 });
+  await expect(rows(page, "Needs you").first()).toBeVisible();
+});
+
+test("sample data that is only partly there is still offered", async ({ page }) => {
+  const [main_] = CATALOGS.items;
+  const samples = { ...main_, id: "cat_samples", name: "samples" };
+  const tpch = {
+    id: "sch_tpch",
+    catalog_id: "cat_samples",
+    name: "tpch",
+    personal_of: null,
+    comment: null,
+    version: 1,
+  };
+  const table = (name: string) => ({ id: `obj_${name}`, name, kind: "table" });
+  const has = (...names: string[]) => ({ [at("schemas/sch_tpch/objects")]: { json: { items: names.map(table) } } });
+  const begun = {
+    ...FIRST_DAY,
+    [at("catalogs")]: { json: { items: [samples] } },
+    [at("catalogs/cat_samples/schemas")]: { json: { items: [tpch] } },
+  };
+  await stubApi(page, { ...begun, ...has("region", "orders") });
+  await page.goto("/w/acme");
+  await expect(main(page).getByRole("button", { name: "Use sample data" })).toBeVisible();
+  await stubApi(page, { ...begun, ...has("region", "orders", "lineitem") });
+  await page.reload();
+  await expect(main(page).getByText("Nothing needs you, and nothing is running.")).toBeVisible();
+  await expect(main(page).getByRole("heading", { name: "There is no data yet" })).toHaveCount(0);
+});
+
+test("the charts are of the dashboard changed last, not of the first by name", async ({ page }) => {
+  const row = (n: number) => ({
+    ...DASHBOARDS.items[0],
+    id: `dash_old_${n}`,
+    name: `a_${n}`,
+    title: `Old ${n}`,
+    updated_at: "2026-01-01T00:00:00Z",
+  });
+  const last = { ...DASHBOARDS.items.find((one) => one.id === SALES), updated_at: "2026-11-28T17:00:00Z" };
+  await stubApi(page, {
+    ...BUSY_HOME,
+    [at("dashboards")]: {
+      json: (params: URLSearchParams) =>
+        params.get("page_token") ? { items: [last] } : { items: [1, 2, 3, 4].map(row), next_page_token: "more" },
+    },
+    ...Object.fromEntries([1, 2, 3, 4].map((n) => [at(`dashboards/dash_old_${n}`), FAILS])),
+  });
+  await page.goto("/w/acme");
+  await expect(main(page).locator(".db-panel").first()).toBeVisible();
 });

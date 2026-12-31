@@ -11,7 +11,7 @@
   import Icon from "#lib/ui/Icon.svelte";
   import type { Grid, Panel, PanelRun, Source, Viz } from "./document.ts";
   import { savedQueryQuery, sqlOf, type SavedQuerySummary } from "./edit-queries.ts";
-  import { filledIn, vizAs, type Form, type PanelPatch, type Raw } from "./edit.ts";
+  import { filledIn, showable, vizAs, type Form, type PanelPatch, type Raw } from "./edit.ts";
   import { panelRowsQuery, panelStatementQuery } from "./queries.ts";
   import { MAX_SERIES, MOST } from "./rows.ts";
 
@@ -58,7 +58,7 @@
   const most = $derived(MOST[panel.viz.type]);
   const rows = createQuery(() => panelRowsQuery(ws, id, most, done && most > 0));
   /** While the SQL is edited the columns of its last run stay to choose from. */
-  const columns = $derived(rows.data?.columns);
+  const columns = $derived(rows.data && showable(rows.data.columns));
   const numbers = $derived(columns?.filter((c) => isNumeric(c.type)).map((c) => c.name) ?? []);
 
   $effect(() => {

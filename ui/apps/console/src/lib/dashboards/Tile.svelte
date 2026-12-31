@@ -16,7 +16,7 @@
   import { hasRows, type Panel, type PanelRun } from "./document.ts";
   import { placed } from "./placed.ts";
   import { panelRowsQuery, panelStatementQuery } from "./queries.ts";
-  import { chartData, isTime, MAX_BARS, MOST, numberData } from "./rows.ts";
+  import { chartData, MAX_BARS, MOST, numberData, overTime } from "./rows.ts";
   import { clockText, notAllowed } from "./text.ts";
 
   let {
@@ -190,7 +190,7 @@
         rows.data,
         panel.viz.x,
         panel.viz.y,
-        panel.viz.type === "line" || isTime(rows.data.columns, panel.viz.x),
+        panel.viz.type === "line" || overTime(rows.data, panel.viz.x),
       )}
       {#if "missing" in d}
         {@render note(m.failedTitle(), m.noColumn({ column: d.missing }))}

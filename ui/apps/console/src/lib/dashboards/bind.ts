@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// A saved query with the dashboard's values in it, to look at before the panel is saved. A dashboard's run binds
-// them on the server (`values.rs`), but a statement of its own takes none, so for the preview each `:name` becomes a
-// literal of the parameter's type. The rules follow the server's; what it would refuse stays as it is, and the query
-// is then not run here.
+// The dashboard's values for a saved query, to look at its rows before the panel is saved. A dashboard's run gives them
+// to its queries on the server (`values.rs`); the preview is a statement of its own, which takes the same values beside
+// its text, never in it. The rules follow the server's; a query it would refuse is not run here.
 import { readRange, type Choices } from "./choices.ts";
 import type { Dashboard } from "./document.ts";
 
@@ -21,58 +20,92 @@ export function instantsOf(range: string | null, now: number): { from: string; t
   return Number.isFinite(from.getTime()) ? { from: from.toISOString(), to: new Date(now).toISOString() } : null;
 }
 
-const quoted = (text: string) => `'${text.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`;
+/** A parameter's value as a statement takes it. */
+export type Value = { value: string | number | boolean | null; type: string };
+/** A text to run, and the values of the names it reads. */
+export type Bound = { text: string; parameters: Record<string, Value> };
 
-const TYPES: Readonly<Record<string, { sql: string; accepts: RegExp }>> = {
-  string: { sql: "STRING", accepts: /^[^]*$/ },
-  long: { sql: "BIGINT", accepts: /^[+-]?\d{1,19}$/ },
-  double: { sql: "DOUBLE", accepts: /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/ },
-  boolean: { sql: "BOOLEAN", accepts: /^(true|false)$/ },
-  date: { sql: "DATE", accepts: /^\d{4}-\d{2}-\d{2}$/ },
-  timestamp: { sql: "TIMESTAMP", accepts: /^\d{4}-\d{2}-\d{2}T[\d:.]+(Z|[+-]\d{2}:\d{2})$/ },
+const same = (text: string) => text;
+const TYPES: Readonly<Record<string, { sql: string; accepts: RegExp; read: (text: string) => Value["value"] }>> = {
+  string: { sql: "STRING", accepts: /^[^]*$/, read: same },
+  // As text: a number here would lose the digits after the sixteenth.
+  long: { sql: "BIGINT", accepts: /^[+-]?\d{1,19}$/, read: same },
+  double: { sql: "DOUBLE", accepts: /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/, read: Number },
+  boolean: { sql: "BOOLEAN", accepts: /^(true|false)$/, read: (text) => text === "true" },
+  date: { sql: "DATE", accepts: /^\d{4}-\d{2}-\d{2}$/, read: same },
+  timestamp: {
+    sql: "TIMESTAMP",
+    accepts: /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/,
+    read: same,
+  },
 };
 
-/** The parameter's value as SQL; null when nothing gives it one or it is not of its type. */
-function literal(p: Fields, d: Dashboard, c: Choices, now: number): string | null {
+/** The parameter's value; null when nothing gives it one or it is not of its type. */
+function valueOf(p: Fields, d: Dashboard, c: Choices, now: number): Value | null {
   const type = TYPES[String(p.type)];
   if (!type) return null;
   const name = String(p.name);
-  const as = (text: string) => (type.accepts.test(text) ? `CAST(${quoted(text)} AS ${type.sql})` : null);
+  const as = (text: string): Value | null => {
+    if (!type.accepts.test(text)) return null;
+    const value = type.read(text);
+    return value === Infinity || value === -Infinity ? null : { value, type: type.sql };
+  };
   const variable = d.variables.find((v) => v.name === name);
   if (variable) {
     const value = (Object.hasOwn(c.variables, name) ? c.variables[name] : undefined) ?? variable.default;
     if (value !== null) return as(value);
-    if (variable.kind.type !== "text") return `CAST(NULL AS ${type.sql})`;
+    if (variable.kind.type !== "text") return { value: null, type: type.sql };
   }
-  const at = name === "time_from" || name === "time_to" ? instantsOf(c.range ?? d.time_range, now) : null;
+  const at = isPeriod(name) ? instantsOf(c.range ?? d.time_range, now) : null;
   if (at) {
     const instant = name === "time_from" ? at.from : at.to;
     return p.type === "timestamp" ? as(instant) : p.type === "date" ? as(instant.slice(0, 10)) : null;
   }
   if (typeof p.default === "string") return as(p.default);
-  return variable && p.type === "string" ? "''" : null;
+  return variable && p.type === "string" ? as("") : null;
 }
+
+const isPeriod = (name: string) => name === "time_from" || name === "time_to";
 
 const PARTS = /'(?:[^'\\]|\\[^])*'|"(?:[^"\\]|\\[^])*"|`[^`]*`|--[^\n]*|\/\*[^]*?\*\/|(?<![:\w]):([A-Za-z_]\w*)/g;
 
-/** Whether a saved query reads the dashboard's period: `:time_from` or `:time_to`, which no filter of its own gives. */
+/** The names a text reads values by (`:region`), those in its texts and comments left out. */
+export const namesIn = (sql: string): Set<string> =>
+  new Set([...sql.matchAll(PARTS)].flatMap(([, name]) => (name === undefined ? [] : [name])));
+
+const declared = (document: unknown): Fields[] => {
+  const { parameters } = fields(document);
+  return (Array.isArray(parameters) ? parameters : []).map(fields);
+};
+
+/** A period's end that no filter of its own gives. */
+const fromPeriod = (name: string, d: Dashboard) => isPeriod(name) && !d.variables.some((v) => v.name === name);
+
+/** Whether a saved query reads the dashboard's period: its rows change with it. */
 export function readsPeriod(document: unknown, d: Dashboard): boolean {
   const { sql } = fields(document);
-  if (typeof sql !== "string") return false;
-  return [...sql.matchAll(PARTS)].some(
-    ([, name]) => (name === "time_from" || name === "time_to") && !d.variables.some((v) => v.name === name),
-  );
+  return typeof sql === "string" && [...namesIn(sql)].some((name) => fromPeriod(name, d));
 }
 
 /**
- * The text of a saved query's document with its parameters' values in place. Null when a declared parameter has no
- * value of its type, read or not: the server's run refuses that. A name that is not declared stays `:name`.
+ * Whether a saved query cannot do without the dashboard's period: it reads it, or declares an end of it without a value
+ * of its own, which the server wants whether it is read or not.
  */
-export function withValues(document: unknown, d: Dashboard, c: Choices, now: number): string | null {
-  const { sql, parameters } = fields(document);
-  if (typeof sql !== "string") return "";
-  const known = (Array.isArray(parameters) ? parameters : []).map(fields);
-  const values = new Map(known.map((p) => [String(p.name), literal(p, d, c, now)]));
-  if ([...values.values()].includes(null)) return null;
-  return sql.replace(PARTS, (whole: string, name: string | undefined) => values.get(name ?? "") ?? whole);
+export const needsPeriod = (document: unknown, d: Dashboard): boolean =>
+  readsPeriod(document, d) ||
+  declared(document).some((p) => typeof p.default !== "string" && fromPeriod(String(p.name), d));
+
+/**
+ * The text of a saved query's document, as it is saved, with its parameters' values. Null when a declared parameter has
+ * no value of its type, read or not: the server's run refuses that. A name that is not declared gets no value.
+ */
+export function withValues(document: unknown, d: Dashboard, c: Choices, now: number): Bound | null {
+  const { sql } = fields(document);
+  const parameters: [string, Value][] = [];
+  for (const p of declared(document)) {
+    const value = valueOf(p, d, c, now);
+    if (!value) return null;
+    parameters.push([String(p.name), value]);
+  }
+  return { text: typeof sql === "string" ? sql : "", parameters: Object.fromEntries(parameters) };
 }

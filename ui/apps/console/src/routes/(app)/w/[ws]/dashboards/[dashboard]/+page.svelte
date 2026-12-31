@@ -138,6 +138,7 @@
               object={object.data}
               {choices}
               {parts}
+              error={run.error}
               {now}
               retry={() => run.refetch()}
               back={home + search}

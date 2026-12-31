@@ -5,7 +5,7 @@
 // Every function returns a new document; nothing is changed in place.
 import { isNumeric } from "#lib/sql/cells.ts";
 import { GRID_COLUMNS, readGrid, readViz, type Grid, type Source, type Viz } from "./document.ts";
-import type { Column } from "./rows.ts";
+import { columnIndex, type Column } from "./rows.ts";
 
 export type Raw = Readonly<Record<string, unknown>>;
 
@@ -148,12 +148,6 @@ export const removeVariable = (doc: Raw, i: number): Raw => ({
   variables: variablesOf(doc).filter((_, at) => at !== i),
 });
 
-/** Whether a query reads a value by name (`:region`): one that does cannot run before it is saved. */
-export const readsParameters = (sql: string): boolean =>
-  /(?<![:\w]):[A-Za-z_]\w*/.test(
-    sql.replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`[^`]*`|--[^\n]*|\/\*[\s\S]*?\*\//g, " "),
-  );
-
 /** The first free place for a panel of this size, from the top; the row after the last is always free. */
 export function freeSpot(panels: readonly Raw[], size: { w: number; h: number }): Grid {
   const held = panels.map((p) => readGrid(p.grid));
@@ -180,12 +174,20 @@ export function addPanel(doc: Raw, panel: { title: string; source: Source; viz: 
 export type Form = "number" | "line" | "bar" | "table";
 
 /**
+ * The columns a panel can show. It names a column, and a name finds its first: of two with one name (a join gives
+ * them) the second cannot be shown.
+ */
+export const showable = (columns: readonly Column[]): Column[] =>
+  columns.filter((c, i) => columnIndex(columns, c.name) === i);
+
+/**
  * A panel's fields for another form. What both forms have is carried over (a number's value is a chart's first
  * series); what is missing is guessed from the result's columns: the first that is not a number across, the first
  * number up that is not an id.
  */
-export function vizAs(form: Form, from: Viz, columns: readonly Column[]): Viz {
+export function vizAs(form: Form, from: Viz, all: readonly Column[]): Viz {
   if (form === "table") return { type: "table" };
+  const columns = showable(all);
   const numbers = columns.filter((c) => isNumeric(c.type));
   const number = (numbers.find((c) => !/(^|_)id$/i.test(c.name)) ?? numbers[0])?.name ?? "";
   const up = from.type === "number" ? [from.value] : from.type === "line" || from.type === "bar" ? from.y : [];

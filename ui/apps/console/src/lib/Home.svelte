@@ -183,9 +183,9 @@
   });
   const next = $derived(nextFires(fires.data?.fires ?? [], clock));
 
-  // One message for the page: a part that could not be read must not look as if it had nothing. The charts, the next
-  // runs and the requests are extras: their own pages say what is wrong with them.
-  const unread = $derived([home, me, alerts, live, running, failed, holds].filter((q) => q.isError));
+  // One message for the page: a part that could not be read must not look as if it had nothing. The charts and
+  // the next runs are extras: their own pages say what is wrong with them.
+  const unread = $derived([home, me, alerts, live, running, failed, holds, requests].filter((q) => q.isError));
   // Nothing is said to be missing before every list that is read has answered; one that is not read stays idle.
   const reading = $derived(
     [home, caps, me, alerts, live, running, failed, holds, requests, fires, boards, queries].some((q) => q.isLoading) ||

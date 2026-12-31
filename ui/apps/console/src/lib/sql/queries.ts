@@ -19,14 +19,14 @@ export async function runStatement(
   ws: string,
   text: string,
   compute: string,
-  key?: string,
-  tag?: string,
+  { key, tag, parameters }: { key?: string; tag?: string | undefined; parameters?: Record<string, unknown> } = {},
 ): Promise<Statement> {
   const query_tag = tag?.trim();
+  const named = parameters && Object.keys(parameters).length > 0;
   return body(
     await api.POST("/api/v1/w/{ws}/statements", {
       params: { path: { ws } },
-      body: { text, compute, wait_timeout: 0, ...(query_tag ? { query_tag } : {}) },
+      body: { text, compute, wait_timeout: 0, ...(query_tag ? { query_tag } : {}), ...(named ? { parameters } : {}) },
       ...(key === undefined ? {} : { headers: { "Idempotency-Key": key } }),
     }),
   );

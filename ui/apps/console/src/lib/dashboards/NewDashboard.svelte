@@ -23,8 +23,10 @@
 
   /** Counts the times the dialog opened: a creation sent before it was closed and opened again does not close it. */
   let opened = 0;
+  /** The keys of tries without an answer: they outlive the window, which may be closed and opened again. */
+  const held = new Map<string, string>();
   const create = createMutation(() => ({
-    mutationFn: (o: { title: string; opened: number }) => createNamed(ws, o.title),
+    mutationFn: (o: { title: string; opened: number }) => createNamed(ws, o.title, held),
     onSuccess: async (made, o) => {
       client.setQueryData(dashboardQuery(ws, made.id).queryKey, made);
       void client.invalidateQueries({ queryKey: dashboardsKey(ws), refetchType: "none" });

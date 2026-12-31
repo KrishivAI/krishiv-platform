@@ -32,7 +32,7 @@
     type Viz,
   } from "./document.ts";
   import { Drafts } from "./drafts.svelte.ts";
-  import { savedQueriesQuery, savedQueryQuery, saveDashboard, sqlOf } from "./edit-queries.ts";
+  import { savedQueriesQuery, savedQueryQuery, saveDashboard } from "./edit-queries.ts";
   import * as edit from "./edit.ts";
   import type { Raw } from "./edit.ts";
   import EditTile from "./EditTile.svelte";
@@ -100,8 +100,7 @@
     untrack(() => ws),
     async (name) => {
       const query = await client.fetchQuery(savedQueryQuery(ws, name));
-      const complete = withValues(query.document, d, readChoices(new URLSearchParams(), d), Date.now()) !== null;
-      return complete ? sqlOf(query) : null;
+      return withValues(query.document, d, readChoices(new URLSearchParams(), d), Date.now());
     },
   );
 

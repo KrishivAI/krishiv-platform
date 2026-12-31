@@ -10,11 +10,11 @@ import {
   patchPanel,
   patchVariable,
   place,
-  readsParameters,
   removePanel,
   removeVariable,
   same,
   variablesOf,
+  showable,
   vizAs,
   type Raw,
 } from "./edit.ts";
@@ -121,6 +121,16 @@ describe("another form", () => {
       y: ["order_id"],
     });
     expect(vizAs("bar", { type: "table" }, numbers)).toEqual({ type: "bar", x: "order_id", y: ["amount"] });
+  });
+  it("shows no column whose name finds another one", () => {
+    const joined = [
+      { name: "id", type: "string", nullable: false },
+      { name: "id", type: "bigint", nullable: false },
+      { name: "Total", type: "bigint", nullable: false },
+      { name: "total", type: "bigint", nullable: false },
+    ];
+    expect(showable(joined)).toEqual([joined[0], joined[2], joined[3]]);
+    expect(vizAs("number", { type: "table" }, joined.slice(0, 2))).toEqual({ type: "number", value: "" });
   });
 });
 
@@ -240,19 +250,5 @@ describe("filters", () => {
       default: null,
     });
     expect(variablesOf(removeVariable(d, 0)).map((v) => v.name)).toEqual(["region"]);
-  });
-});
-
-describe("readsParameters", () => {
-  it("finds a value read by name, and nothing in a cast, a text or a comment", () => {
-    expect(readsParameters("SELECT * FROM t WHERE at >= :time_from")).toBe(true);
-    for (const sql of [
-      "SELECT a::int FROM t",
-      "SELECT ':x'",
-      "SELECT 1 -- :x",
-      "SELECT /* :x */ `:y`",
-      "SELECT m[1:2]",
-    ])
-      expect(readsParameters(sql), sql).toBe(false);
   });
 });

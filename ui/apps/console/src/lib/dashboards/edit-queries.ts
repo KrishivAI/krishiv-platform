@@ -15,19 +15,32 @@ type Sent = paths["/api/v1/w/{ws}/dashboards"]["post"]["requestBody"]["content"]
 /** The editor keeps the document as it was read, fields it does not know included, so that a save loses nothing. */
 const sent = (doc: Raw) => doc as unknown as Sent;
 
-export const createDashboard = async (ws: string, name: string, doc: Raw): Promise<DashboardObject> =>
-  body(await api.POST("/api/v1/w/{ws}/dashboards", { params: { path: { ws } }, body: { name, document: sent(doc) } }));
+export const createDashboard = async (ws: string, name: string, doc: Raw, key?: string): Promise<DashboardObject> =>
+  body(
+    await api.POST("/api/v1/w/{ws}/dashboards", {
+      params: { path: { ws } },
+      body: { name, document: sent(doc) },
+      ...(key === undefined ? {} : { headers: { "Idempotency-Key": key } }),
+    }),
+  );
 
 /** How many names are tried for a new dashboard before the server's refusal is shown. */
 const TRIES = 20;
 
 /** Creates an empty dashboard from its title. The server also wants a name of its own kind: where the one made from
- * the title is taken, the next one is tried. */
-export async function createNamed(ws: string, title: string): Promise<DashboardObject> {
+ * the title is taken, the next one is tried. `held` keeps each try's key until one succeeds: when no answer came, the
+ * dashboard may have been made, and the same try again then gets that one and not a second. */
+export async function createNamed(ws: string, title: string, held: Map<string, string>): Promise<DashboardObject> {
   const base = nameOf(title).slice(0, 60) || "dashboard";
   for (let n = 1; ; n += 1) {
+    const name = n === 1 ? base : `${base}_${n}`;
+    const of = JSON.stringify([ws, name, title]);
+    const key = held.get(of) ?? crypto.randomUUID();
+    held.set(of, key);
     try {
-      return await createDashboard(ws, n === 1 ? base : `${base}_${n}`, blankDocument(title));
+      const made = await createDashboard(ws, name, blankDocument(title), key);
+      held.clear();
+      return made;
     } catch (error) {
       if (n >= TRIES || !(error instanceof ApiError && error.status === 409)) throw error;
     }

@@ -341,6 +341,8 @@ export type Holds = "none" | "empty" | "some";
 const TABLES: ReadonlySet<string> = new Set(["table", "view", "metric_view", "materialized_view", "streaming_table"]);
 const MOST_CATALOGS = 5;
 const MOST_SCHEMAS = 10;
+/** The sample data's place, and the last table an install makes: before that one, what is there is no start yet. */
+const SAMPLE = { catalog: "samples", schema: "tpch", last: "lineitem" };
 
 /**
  * Whether the person can open a table. No read says so, so the catalogs are walked until the first one; where there is
@@ -362,11 +364,14 @@ export const holdsQuery = (ws: string) => ({
       ),
     );
     const schemas = levels.flatMap((l) => l.items);
+    const samples = own.find((c) => c.name === SAMPLE.catalog)?.id;
     if (schemas.length > MOST_SCHEMAS || levels.some((l) => l.next_page_token)) return "some";
     for (const s of schemas) {
       const path = { ws, sch: s.id };
       const objects = body(await api.GET("/api/v1/w/{ws}/schemas/{sch}/objects", { params: { path, query } }));
-      if (objects.next_page_token || objects.items.some((o) => TABLES.has(o.kind))) return "some";
+      const tables = objects.items.filter((o) => TABLES.has(o.kind));
+      const begun = s.catalog_id === samples && s.name === SAMPLE.schema && !tables.some((o) => o.name === SAMPLE.last);
+      if (objects.next_page_token || (tables.length > 0 && !begun)) return "some";
     }
     return schemas.length > 0 ? "empty" : "none";
   },
@@ -379,17 +384,26 @@ export const holdsQuery = (ws: string) => ({
 /** A dashboard as Home needs it: up to two of its charts. */
 export type HomeBoard = { id: string; version: number; board: Dashboard; charts: Panel[] };
 const BOARDS_READ = 3;
+const MOST_PAGES = 5;
 export const CHARTS_SHOWN = 2;
 
 /** The dashboards changed last; Home shows the charts of the first that has any. */
 export const homeBoardsQuery = (ws: string, enabled: boolean) => ({
   queryKey: [...dashboardsKey(ws), "home"],
   queryFn: async (): Promise<HomeBoard[]> => {
-    const list = body(
-      await api.GET("/api/v1/w/{ws}/dashboards", { params: { path: { ws }, query: { page_size: BOARDS_READ } } }),
-    );
+    // The list is by name and has no other order, so the whole of it is read.
+    const all: components["schemas"]["ObjectSummary"][] = [];
+    let token: string | undefined;
+    for (let i = 0; i < MOST_PAGES; i += 1) {
+      const query = { page_size: 1_000, ...(token ? { page_token: token } : {}) };
+      const page = body(await api.GET("/api/v1/w/{ws}/dashboards", { params: { path: { ws }, query } }));
+      all.push(...page.items);
+      token = page.next_page_token ?? undefined;
+      if (!token) break;
+    }
+    all.sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
     const read = await Promise.allSettled(
-      list.items.slice(0, BOARDS_READ).map(async ({ id }) => {
+      all.slice(0, BOARDS_READ).map(async ({ id }) => {
         const path = { ws, dashboard: id };
         const object = body(await api.GET("/api/v1/w/{ws}/dashboards/{dashboard}", { params: { path } }));
         const board = readDashboard(object.document);
@@ -411,7 +425,10 @@ export const chartsOf = (panels: readonly Panel[]): Panel[] =>
     .sort((a, b) => a.grid.y - b.grid.y || a.grid.x - b.grid.x)
     .slice(0, CHARTS_SHOWN);
 
-/** The statements in these dashboards' panels, as their runs write them. */
+/**
+ * The statements in these dashboards' panels, as their runs write them. A query's record does not say that a dashboard
+ * ran it, so one the person ran with the very same text is taken for the dashboard's.
+ */
 export const boardTexts = (boards: readonly HomeBoard[]): Set<string> =>
   new Set(
     boards.flatMap(({ board }) => board.panels.flatMap((p) => (p.source.type === "sql" ? [p.source.sql.trim()] : []))),

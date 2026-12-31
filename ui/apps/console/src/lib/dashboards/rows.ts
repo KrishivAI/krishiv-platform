@@ -65,9 +65,14 @@ export function change(now: number, before: number): { way: "up" | "down" | "sam
   return { way: by > 0 ? "up" : by < 0 ? "down" : "same", share: before === 0 ? null : by / Math.abs(before), by };
 }
 
-/** Whether a column holds dates or times: bars over it stand upright in its order. */
-export const isTime = (columns: readonly Column[], name: string): boolean =>
-  /^(date|timestamp)/i.test(columns[columnIndex(columns, name)]?.type ?? "");
+/**
+ * Whether bars over a column stand upright in the order of time: it holds dates or times, and every row has one. A row
+ * without has no place there, so with one the bars are named, and it is the bar `NULL`.
+ */
+export function overTime(r: Rows, name: string): boolean {
+  const at = columnIndex(r.columns, name);
+  return /^(date|timestamp)/i.test(r.columns[at]?.type ?? "") && r.rows.every((row) => wallTime(row[at]) !== null);
+}
 
 export type Axis = "time" | "number" | "name";
 export type Series = { name: string; values: (number | null)[] };

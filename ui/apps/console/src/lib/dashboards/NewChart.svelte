@@ -11,7 +11,7 @@
   import type { Panel, Source, Viz } from "./document.ts";
   import type { Draft } from "./drafts.svelte.ts";
   import { savedQueriesQuery, savedQueryQuery } from "./edit-queries.ts";
-  import { SIZES, vizAs, type Form } from "./edit.ts";
+  import { showable, SIZES, vizAs, type Form } from "./edit.ts";
   import { isNumeric } from "#lib/sql/cells.ts";
   import { panelRowsQuery, panelStatementQuery } from "./queries.ts";
   import { MOST } from "./rows.ts";
@@ -66,7 +66,11 @@
   const viz = $derived(
     vizAs(form, number === null ? { type: "table" } : { type: "number", value: number }, columns ?? []),
   );
-  const numbers = $derived((columns ?? []).filter((c) => isNumeric(c.type)).map((c) => c.name));
+  const numbers = $derived(
+    showable(columns ?? [])
+      .filter((c) => isNumeric(c.type))
+      .map((c) => c.name),
+  );
   const shown = $derived(viz.type === "number" ? viz.value : viz.type === "bar" || viz.type === "line" ? viz.y[0] : "");
   const drawn = $derived(
     viz.type === "table" ||

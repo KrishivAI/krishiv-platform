@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
-import { instantsOf, readsPeriod, withValues } from "./bind.ts";
+import { instantsOf, namesIn, needsPeriod, readsPeriod, withValues } from "./bind.ts";
 import { readDashboard } from "./document.ts";
-import { readsParameters } from "./edit.ts";
 
 const NOW = Date.parse("2026-12-30T12:00:00Z");
 const d = readDashboard({
@@ -30,7 +29,7 @@ describe("instantsOf", () => {
   });
 });
 
-describe("readsPeriod", () => {
+describe("readsPeriod and needsPeriod", () => {
   it("knows a query that reads either end, not one whose filter has that name or that only writes it", () => {
     expect(readsPeriod(query("at >= :time_from"), d)).toBe(true);
     expect(readsPeriod(query("day < :time_to"), d)).toBe(true);
@@ -41,19 +40,47 @@ describe("readsPeriod", () => {
     );
     expect(readsPeriod(null, d)).toBe(false);
   });
+
+  it("counts an end that is declared without a value, read or not", () => {
+    const from = { name: "time_from", type: "timestamp" };
+    expect(needsPeriod(query("SELECT 1", from), d)).toBe(true);
+    expect(readsPeriod(query("SELECT 1", from), d)).toBe(false);
+    expect(needsPeriod(query("SELECT 1", { ...from, default: "2026-12-01T00:00:00Z" }), d)).toBe(false);
+    expect(needsPeriod(query("SELECT 1", { name: "least", type: "long" }), d)).toBe(false);
+  });
+});
+
+describe("namesIn", () => {
+  it("finds a value read by name, and nothing in a cast, a text or a comment", () => {
+    expect([...namesIn("a >= :time_from AND b = :region AND c = :region")]).toEqual(["time_from", "region"]);
+    for (const sql of [
+      "SELECT a::int FROM t",
+      "SELECT ':x', 'it\\'s :x'",
+      "SELECT 1 -- :x",
+      "SELECT /* :x */ `:y`",
+      "SELECT m[1:2]",
+    ])
+      expect([...namesIn(sql)], sql).toEqual([]);
+  });
 });
 
 describe("withValues", () => {
-  it("puts the period in as a timestamp or a day, the chosen one before the dashboard's", () => {
+  it("gives the period as a timestamp or a day, the chosen one before the dashboard's, and leaves the text", () => {
     const q = query(
       "WHERE at >= :time_from AND day < :time_to",
       { name: "time_from", type: "timestamp" },
       { name: "time_to", type: "date" },
     );
-    expect(withValues(q, d, none, NOW)).toBe(
-      "WHERE at >= CAST('2026-12-23T12:00:00.000Z' AS TIMESTAMP) AND day < CAST('2026-12-30' AS DATE)",
+    expect(withValues(q, d, none, NOW)).toEqual({
+      text: q.sql,
+      parameters: {
+        time_from: { value: "2026-12-23T12:00:00.000Z", type: "TIMESTAMP" },
+        time_to: { value: "2026-12-30", type: "DATE" },
+      },
+    });
+    expect(withValues(q, d, { range: "last_24h", variables: {} }, NOW)?.parameters.time_from?.value).toBe(
+      "2026-12-29T12:00:00.000Z",
     );
-    expect(withValues(q, d, { range: "last_24h", variables: {} }, NOW)).toContain("'2026-12-29T12:00:00.000Z'");
   });
 
   it("reads a variable as the server does: its value, NULL for all, the empty text", () => {
@@ -62,25 +89,34 @@ describe("withValues", () => {
       { name: "region", type: "string" },
       { name: "shop", type: "string" },
     );
-    expect(withValues(q, d, none, NOW)).toBe("region = CAST(NULL AS STRING) AND shop = ''");
-    expect(withValues(q, d, { range: null, variables: { region: "EU" } }, NOW)).toContain("CAST('EU' AS STRING)");
+    expect(withValues(q, d, none, NOW)?.parameters).toEqual({
+      region: { value: null, type: "STRING" },
+      shop: { value: "", type: "STRING" },
+    });
+    const chosen = { range: null, variables: { region: "EU", shop: "O'Brien\\" } };
+    expect(withValues(q, d, chosen, NOW)?.parameters).toEqual({
+      region: { value: "EU", type: "STRING" },
+      shop: { value: "O'Brien\\", type: "STRING" },
+    });
   });
 
-  it("keeps a value inside its literal", () => {
-    const q = query("shop = :shop", { name: "shop", type: "string" });
-    expect(withValues(q, d, { range: null, variables: { shop: "a' OR 1=1 --\\" } }, NOW)).toBe(
-      "shop = CAST('a\\' OR 1=1 --\\\\' AS STRING)",
-    );
+  it("sends each type as a statement takes it", () => {
+    const value = (type: string, text: string) =>
+      withValues(query("x = :x", { name: "x", type, default: text }), d, none, NOW)?.parameters.x;
+    expect(value("long", "9007199254740993")).toEqual({ value: "9007199254740993", type: "BIGINT" });
+    expect(value("double", "+1.5e2")).toEqual({ value: 150, type: "DOUBLE" });
+    expect(value("double", "1e999")).toBeUndefined();
+    expect(value("boolean", "false")).toEqual({ value: false, type: "BOOLEAN" });
+    for (const at of ["2026-12-01 09:30:00Z", "2026-12-01T09:30+01:00", "2026-12-01T09:30:00.5Z"])
+      expect(value("timestamp", at)).toEqual({ value: at, type: "TIMESTAMP" });
+    for (const at of ["2026-12-01", "2026-12-01T09:30:00", "2026-12-01T:::Z"])
+      expect(value("timestamp", at), at).toBeUndefined();
   });
 
-  it("leaves text, comments and `::` alone, and a name that is not declared", () => {
-    const at = { name: "time_from", type: "timestamp" };
-    const same = "SELECT ':time_from', a::time_from -- :time_from";
-    expect(withValues(query(same, at), d, none, NOW)).toBe(same);
+  it("gives a name that is not declared no value", () => {
     const least = { name: "least", type: "long", default: "5" };
     const open = withValues(query("n > :least AND m > :most", least), d, none, NOW);
-    expect(open).toBe("n > CAST('5' AS BIGINT) AND m > :most");
-    expect(readsParameters(open ?? "")).toBe(true);
+    expect(Object.keys(open?.parameters ?? {})).toEqual(["least"]);
   });
 
   it("is null when a declared parameter has no value of its type, also one the text does not read", () => {
