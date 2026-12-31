@@ -11,6 +11,7 @@ export const KIND_LABEL: Record<TaskKind, () => string> = {
   run_job: em.kindRunJob,
   for_each: em.kindForEach,
   ingest: em.kindIngest,
+  container: em.kindContainer,
 };
 export const KIND_ICON: Record<TaskKind, IconName> = {
   sql: "code",
@@ -19,4 +20,5 @@ export const KIND_ICON: Record<TaskKind, IconName> = {
   run_job: "jobs",
   for_each: "layers",
   ingest: "db",
+  container: "cpu",
 };

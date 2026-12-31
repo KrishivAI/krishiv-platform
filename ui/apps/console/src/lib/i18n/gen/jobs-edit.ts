@@ -11,6 +11,7 @@ export const crumb = (): string => msg("jobs-edit", "crumb", "Jobs");
 export const kindPython = (): string => msg("jobs-edit", "kindPython", "Python");
 export const kindCondition = (): string => msg("jobs-edit", "kindCondition", "Condition");
 export const kindIngest = (): string => msg("jobs-edit", "kindIngest", "Ingest");
+export const kindContainer = (): string => msg("jobs-edit", "kindContainer", "Container");
 export const kindRunJob = (): string => msg("jobs-edit", "kindRunJob", "Run a job");
 export const kindForEach = (): string => msg("jobs-edit", "kindForEach", "For each");
 export const kindSql = (): string => msg("jobs-edit", "kindSql", "SQL");

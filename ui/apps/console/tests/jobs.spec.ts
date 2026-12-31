@@ -105,6 +105,19 @@ test("a schedule with no fire in the 31 days the server lists says so", async ({
   );
 });
 
+test("a job whose next run is not among the fires read still says that it has a schedule", async ({ page }) => {
+  const jobs = [job("late", ["succeeded"]), job("by_hand", ["succeeded"])];
+  jobs[1]!.definition = { ...jobs[1]!.definition, triggers: [] };
+  await open(page, "/w/acme/jobs", {
+    [`GET ${WS}/jobs`]: { json: { items: jobs } },
+    [`GET ${WS}/jobs/fires`]: { json: { from_used: NOW, items: [], next_page_token: "p2" } },
+  });
+  const row = (name: string) => page.getByRole("listitem").filter({ hasText: name });
+  await expect(row("late")).toContainText("On a schedule");
+  await expect(row("by_hand")).toBeVisible();
+  await expect(row("by_hand")).not.toContainText("On a schedule");
+});
+
 test("a server that sends no recent runs: the list does not claim there were none", async ({ page }) => {
   const unknown = { ...job("nightly", ["succeeded"]), recent_runs: undefined };
   await open(page, "/w/acme/jobs", {
@@ -615,6 +628,28 @@ test("a job opened in other capitals leaves the list too when it is gone and the
   await page.clock.setFixedTime(new Date(Date.parse(NOW) + 600_000));
   await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
   await expect(page.getByRole("heading", { level: 1, name: "No such job" })).toBeVisible();
+  await expect(beside).toContainText("orders_rollup");
+  await expect(beside).not.toContainText("daily_device_stats");
+});
+
+test("a job that is gone stays out of the list beside the next one while the list cannot be read", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page, "/w/acme/jobs/job_daily_device_stats", {
+    ...DETAIL,
+    [`GET ${WS}/jobs`]: [{ json: JOBS }, UNAVAILABLE],
+    [`GET ${WS}/jobs/job_daily_device_stats`]: [
+      { json: DAILY },
+      { status: 404, json: { error: { code: "not_found", message: "Not found." } } },
+    ],
+    [`GET ${WS}/jobs/job_orders_rollup`]: { json: job("orders_rollup", ["succeeded"]) },
+  });
+  const beside = page.getByRole("navigation", { name: "List of jobs" });
+  await expect(beside).toContainText("daily_device_stats");
+  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 600_000));
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByRole("heading", { level: 1, name: "No such job" })).toBeVisible();
+  await beside.getByRole("link", { name: "orders_rollup" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "orders_rollup" })).toBeVisible();
   await expect(beside).toContainText("orders_rollup");
   await expect(beside).not.toContainText("daily_device_stats");
 });
