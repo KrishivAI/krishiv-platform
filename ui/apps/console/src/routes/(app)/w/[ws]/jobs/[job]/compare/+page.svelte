@@ -43,12 +43,12 @@
   const job = createQuery(() => jobQuery(ws, jobName));
   const runs = createInfiniteQuery(() => ({
     ...jobRunsQuery(ws, job.data?.id ?? ""),
-    enabled: job.data !== undefined,
+    enabled: !!job.data,
   }));
   const listed = $derived(runs.data?.pages.flatMap((p) => p.items) ?? []);
   const busy = (r: Run) => runStateView(r.state).busy;
   const chosen = $derived(a !== undefined && b !== undefined && a !== b);
-  const polled = (q: { state: { data?: Run } }) => (q.state.data && busy(q.state.data) ? LIVE_POLL_MS : false);
+  const polled = (q: { state: { data?: Run | null } }) => (q.state.data && busy(q.state.data) ? LIVE_POLL_MS : false);
   const runOf = (id: () => string | undefined) =>
     createQuery(() => ({ ...runQuery(ws, id() ?? ""), enabled: chosen, refetchInterval: polled }));
   const runA = runOf(() => a);
@@ -64,11 +64,11 @@
     });
   const tasksA = tasksOf(
     () => a,
-    () => runA.data,
+    () => runA.data ?? undefined,
   );
   const tasksB = tasksOf(
     () => b,
-    () => runB.data,
+    () => runB.data ?? undefined,
   );
   // The definitions are read only when they can differ; the job of a run may since be deleted, its versions with it.
   const apart = $derived(chosen && runA.data && runB.data ? !sameVersion(runA.data, runB.data) : false);
@@ -77,8 +77,8 @@
       const r = run();
       return jobVersionQuery(ws, r?.job_id ?? "", r?.job_version ?? 0, apart && r?.job_version != null);
     });
-  const definitionA = definitionOf(() => runA.data);
-  const definitionB = definitionOf(() => runB.data);
+  const definitionA = definitionOf(() => runA.data ?? undefined);
+  const definitionB = definitionOf(() => runB.data ?? undefined);
 
   const reads = $derived([
     runA,
@@ -88,7 +88,7 @@
     ...(apart && runA.data?.job_version != null ? [definitionA] : []),
     ...(apart && runB.data?.job_version != null ? [definitionB] : []),
   ]);
-  const failed = $derived(reads.find((q) => q.isError && q.data === undefined));
+  const failed = $derived(reads.find((q) => q.isError && !q.data));
   const c = $derived.by(() => {
     if (!chosen || reads.some((q) => q.data === undefined)) return undefined;
     if (!runA.data || !runB.data || !tasksA.data || !tasksB.data) return undefined;

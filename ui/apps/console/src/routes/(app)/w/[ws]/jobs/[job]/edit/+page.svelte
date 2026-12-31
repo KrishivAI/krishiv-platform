@@ -85,8 +85,8 @@
           askOpen = true;
         }
         if (error instanceof ApiError && error.status === 412) {
-          const fresh = await jobQuery(ws, before.id).queryFn();
-          client.setQueryData(jobKeys.job(ws, fresh.id), fresh);
+          const fresh = await client.fetchQuery({ ...jobQuery(ws, before.id), staleTime: 0 });
+          if (!fresh) throw error;
           // The next Save sends this person's form against the version now current.
           base = fresh;
           conflict = fresh.current_version;
@@ -104,8 +104,11 @@
   }));
 
   const missing = $derived(job.error instanceof ApiError && job.error.status === 404);
+  // What was read before does not show once the job may no longer be read (`jobQuery`); what is typed is kept for when
+  // it can be again.
+  const held = $derived(job.data === null ? undefined : base);
   // The address holds the id: the name shows once the job is read.
-  const shown = $derived(base?.name ?? name);
+  const shown = $derived(held?.name ?? name);
   const path = $derived(resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: name }));
   // The form itself and not the patch, which has no place for what is half typed, such as a parameter without a name.
   const changed = $derived(
@@ -140,8 +143,8 @@
 {/snippet}
 
 <!-- A refresh that failed keeps the form and what is typed in it. -->
-{#if values && base && !missing}
-  {@const before = base}
+{#if values && held}
+  {@const before = held}
   <JobForm
     bind:values
     {ws}
@@ -179,7 +182,7 @@
   </div>
 {/if}
 
-{#if asking}
+{#if asking && held}
   {@const ask = asking}
   <Lazy load={runAsMe} loading={Loading}>
     {#snippet children(RunAsMe)}

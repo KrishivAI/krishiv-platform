@@ -19,7 +19,16 @@ const cron = (overlap?: string) =>
 
 test("when a job starts", () => {
   expect(startsText([], "en")).toEqual(["When someone starts it"]);
-  expect(startsText([FILE, OTHER], "en")).toEqual(["When a file arrives", "When another job ends"]);
+  expect(startsText([FILE, OTHER], "en")).toEqual([
+    "When a file arrives in /Volumes/main/sales/in",
+    "When job_x ends: Succeeded",
+  ]);
+  const csv = { ...FILE, glob: "*.csv" } as Trigger;
+  const either = { ...OTHER, states: ["failed", "timed_out"] } as unknown as Trigger;
+  expect(startsText([csv, either], "en")).toEqual([
+    "When a file arrives in /Volumes/main/sales/in, matching *.csv",
+    "When job_x ends: Failed or Timed out",
+  ]);
   expect(startsText([cron()], "en")).toEqual(["Every day, 06:00 UTC"]);
 });
 

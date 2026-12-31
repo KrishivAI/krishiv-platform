@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The Jobs pages' reads: the job list a page at a time.
-import { api, body, ifMatch } from "#lib/api/client.ts";
+import type { QueryClient } from "@tanstack/svelte-query";
+import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
 import { jobKeys, moves } from "#lib/jobs/keys.ts";
 import type { LogOf } from "./log.ts";
 import type { Attempt, Job, JobFilters, JobFire, JobVersion, Run } from "./model.ts";
@@ -41,10 +42,22 @@ export const jobsQuery = (
 export type VersionPage = { items: JobVersion[]; next_page_token?: string | null };
 export type RunPage = { items: Run[]; next_page_token?: string | null };
 
+/** A read whose 404 also takes away what was read before: its data is then `null`, and stays so through a later answer
+ *  that is no read (a 503) until one succeeds. */
+const orGone =
+  <T>(read: () => Promise<T>) =>
+  async (of: { client: QueryClient; queryKey: readonly unknown[] }): Promise<T | null> => {
+    try {
+      return await read();
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) of.client.setQueryData(of.queryKey, null);
+      throw error;
+    }
+  };
+
 export const jobQuery = (ws: string, job: string) => ({
   queryKey: jobKeys.job(ws, job),
-  queryFn: async (): Promise<Job> =>
-    body(await api.GET("/api/v1/w/{ws}/jobs/{job}", { params: { path: { ws, job } } })),
+  queryFn: orGone<Job>(async () => body(await api.GET("/api/v1/w/{ws}/jobs/{job}", { params: { path: { ws, job } } }))),
   retry: false,
 });
 
@@ -82,8 +95,7 @@ export const jobVersionsQuery = (ws: string, job: string, enabled: boolean) => (
 
 export const runQuery = (ws: string, run: string) => ({
   queryKey: jobKeys.run(ws, run),
-  queryFn: async (): Promise<Run> =>
-    body(await api.GET("/api/v1/w/{ws}/runs/{run}", { params: { path: { ws, run } } })),
+  queryFn: orGone<Run>(async () => body(await api.GET("/api/v1/w/{ws}/runs/{run}", { params: { path: { ws, run } } }))),
   retry: false,
 });
 
