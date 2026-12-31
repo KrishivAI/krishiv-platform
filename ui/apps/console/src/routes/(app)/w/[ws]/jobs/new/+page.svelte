@@ -13,18 +13,18 @@
   import { onDestroy, untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
-  import { api, body } from "#lib/api/client.ts";
   import { newJobCompute } from "#lib/computes/only.ts";
   import { usableComputesQuery } from "#lib/computes/queries.ts";
-  import { addressOf, savingTo, usableComputesNow } from "#lib/computes/saving.ts";
+  import { savingTo } from "#lib/computes/saving.ts";
   import { showSection } from "#lib/frame/sections.svelte.ts";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
-  import { definitionOf, emptyJobForm, emptyTrigger, type JobFormValues } from "#lib/jobs/form.ts";
+  import { emptyJobForm, emptyTrigger, type JobFormValues } from "#lib/jobs/form.ts";
   import JobForm from "#lib/jobs/JobForm.svelte";
   import { jobKeys } from "#lib/jobs/keys.ts";
   import { followOwnZone } from "#lib/jobs/own-zone.svelte.ts";
+  import { loadPart } from "#lib/nav.ts";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import { ownZone } from "#lib/zones.ts";
@@ -60,20 +60,16 @@
 
   let saved = $state(false);
   let left = false;
-  $effect(() => void idIn(ws).catch(() => undefined)); // The save asks again.
+  const saver = () => loadPart(() => import("#lib/jobs/create.ts"));
+  // Both are asked for again by the save.
+  $effect(() => void idIn(ws).catch(() => undefined));
+  $effect(() => void saver().catch(() => undefined));
   onDestroy(() => (left = true));
   const create = createMutation(() => ({
     // `to` is the workspace of the click: another one may be open once the computes are read.
     mutationFn: async ({ to, v }: { to: string; v: JobFormValues }) => {
       const id = await idIn(to);
-      const compute = v.compute || newJobCompute(await usableComputesNow(client, to, id));
-      const job = body(
-        await api.POST("/api/v1/w/{ws}/jobs", {
-          params: { path: { ws: id } },
-          body: { name: v.name.trim(), definition: definitionOf({ ...v, compute }) },
-        }),
-      );
-      return { job, at: await addressOf(to, id) };
+      return (await saver()).createJob(client, to, id, v);
     },
     onSuccess: async ({ job, at }, { to }) => {
       await client.invalidateQueries({ queryKey: jobKeys.jobs(to) });
@@ -97,7 +93,7 @@
   <p role="status" class="sub">{note}</p>
   {#if from}
     {#await import("#lib/jobs/FromFile.svelte") then file}
-      <file.default {ws} {from} bind:values bind:start bind:note />
+      <file.default {ws} {idIn} {from} bind:values bind:start bind:note />
     {:catch}
       <p role="alert" class="k-callout k-callout--warn">{frame.errorBody()}</p>
     {/await}

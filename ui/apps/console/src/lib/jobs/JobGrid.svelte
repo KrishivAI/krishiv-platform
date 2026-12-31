@@ -36,7 +36,7 @@
   // Read again while the run goes on, and after its end until no attempt is left open in what was read.
   const reads = createQueries(() => ({
     queries: runs.map((r) => ({
-      ...runTasksQuery(ws, r.id),
+      ...runTasksQuery(ws, r.id, r),
       refetchInterval: (query: { state: { data?: Attempt[] | undefined } }) =>
         runStateView(r.state).busy || query.state.data?.some((a) => attemptStateView(a.state).busy)
           ? LIVE_POLL_MS

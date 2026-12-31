@@ -734,6 +734,34 @@ test("a job's page shows what broke the last repair, also when it ended between 
   await expect(page.getByRole("region", { name: "Division by zero in amount / units." })).toHaveCount(0);
 });
 
+test("attempts asked for before a repair and answered after it are not taken for the repair's", async ({ page }) => {
+  await page.clock.install({ time: new Date(NOW) });
+  const [, broke] = RUN_212_TASKS.items;
+  const older = fullRun(211, "running", { ended_at: null });
+  const overrides: Overrides = {
+    [`GET ${WS}/runs`]: { json: { items: [fullRun(212, "failed"), older] } },
+    [`GET ${WS}/runs/run_212/tasks`]: {
+      json: { items: [broke, { ...broke, id: "att_r", repair_pass: 1, attempt: 1 }] },
+    },
+  };
+  await stubApi(page, overrides);
+  let answer = () => {};
+  const held = new Promise<void>((done) => (answer = done));
+  let asked = 0;
+  await page.route(`**${WS}/runs/run_212/tasks*`, async (route) => {
+    asked += 1;
+    if (asked > 1) return route.fallback();
+    await held;
+    await route.fulfill({ json: { items: [broke] } });
+  });
+  await page.goto("/w/acme/jobs/job_daily_device_stats");
+  await expect.poll(() => asked).toBe(1);
+  overrides[`GET ${WS}/runs`] = { json: { items: [fullRun(212, "failed", { repair_pass: 1 }), older] } };
+  await page.clock.runFor(6_000);
+  answer();
+  await expect(page.getByRole("region", { name: "The table main.ops.readings does not exist." })).toBeVisible();
+});
+
 test("Change this step of a failed item opens the step it is an item of", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const each = {

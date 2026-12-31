@@ -5,7 +5,6 @@
 <script lang="ts">
   import { resolve } from "$app/paths";
   import { createQuery } from "@tanstack/svelte-query";
-  import { untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import * as m from "#lib/i18n/gen/jobs.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
@@ -62,22 +61,12 @@
   const last = $derived(runs[0]);
   const lastView = $derived(last && runStateView(last.state));
   const attempts = createQuery(() => ({
-    ...runTasksQuery(ws, last?.id ?? ""),
+    ...runTasksQuery(ws, last?.id ?? "", last),
     enabled: last !== undefined,
     // Again until no attempt is left open in what was read, as the run may end between two reads.
     refetchInterval: (q: { state: { data?: Attempt[] | undefined } }) =>
       lastView?.busy || q.state.data?.some((a) => attemptStateView(a.state).busy) ? LIVE_POLL_MS : (false as const),
   }));
-
-  // The run and its attempts are read apart, so they are read once more when the run has ended, or ended again after a
-  // repair. The first time a read that is on its way will do.
-  const ended = $derived(last && !lastView?.busy ? `${last.id} ${last.repair_pass}` : undefined);
-  let known = false;
-  $effect(() => {
-    if (!ended) return;
-    untrack(() => void attempts.refetch({ cancelRefetch: known }));
-    known = true;
-  });
 
   // Of the run's newest repair: what broke before that is not the news, also while the attempts of it are read.
   const broke = $derived(

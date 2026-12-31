@@ -25,7 +25,7 @@ import {
   type Job,
   type Run,
 } from "./model.ts";
-import { isMoving } from "./moving.ts";
+import { isMoving, whileMoving } from "./moving.ts";
 
 const job = (id: string, states: string[], extra: Partial<Job> = {}): Job => ({
   id,
@@ -56,6 +56,15 @@ describe("a job whose row still changes", () => {
     for (const state of RUN_STATES)
       expect(isMoving(job("a", ["succeeded", state])), state).toBe(runStateView(state).busy);
     expect(isMoving(job("a", []))).toBe(false);
+  });
+
+  it("is read again soon while one moves, slowly while an older one than those named may, else not", () => {
+    const every = (...jobs: Job[]) => whileMoving({ state: { data: { pages: [{ items: jobs }] } } });
+    const ended = Array<string>(9).fill("succeeded");
+    expect(every(job("a", ended), job("b", ["running"]))).toBe(5_000);
+    expect(every(job("a", ended), job("b", [...ended, "failed"]))).toBe(30_000);
+    expect(every(job("a", ended))).toBe(false);
+    expect(whileMoving({ state: {} })).toBe(false);
   });
 });
 

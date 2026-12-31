@@ -7,7 +7,7 @@
   import { createInfiniteQuery } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
   import { addressOf } from "#lib/catalog/address.ts";
-  import { connectionsQuery } from "#lib/catalog/external.ts";
+  import { connectionsQuery } from "#lib/catalog/connections.ts";
   import { catalogsQuery, type CatalogObject } from "#lib/catalog/queries.ts";
   import * as m from "#lib/i18n/gen/data.ts";
   import * as x from "#lib/i18n/gen/external.ts";
