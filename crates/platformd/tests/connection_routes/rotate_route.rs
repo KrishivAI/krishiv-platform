@@ -207,6 +207,31 @@ async fn a_rotation_that_does_not_pass_leaves_the_old_password() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_pass_before_the_new_password_is_open_keeps_nothing() -> TestResult {
+    let mut b = bench().await?;
+    let slow = Slow(RootConnectionSecrets::new(Some(Arc::clone(&b.keys))));
+    b.external = External::new(b.w.db.store.clone(), Arc::new(slow)).with_wait(Duration::ZERO);
+    let id = b.rotating().await?;
+    assert_eq!(b.claim(ONE).await?, Some(id));
+    let early = async {
+        until_released(&b, id).await?;
+        let status = b.finish(id, ONE, all_passed()).await?;
+        Ok::<_, Box<dyn Error>>((status, b.versions().await?))
+    };
+    let (told, early) = tokio::join!(b.resolve(id, ONE), early);
+    assert_eq!(early?, (StatusCode::CONFLICT, vec![1, 2]));
+    assert_eq!(told?.1["password"], NEW);
+    assert_eq!(b.value().await?, MARK);
+    assert_eq!(
+        b.finish(id, ONE, all_passed()).await?,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(b.value().await?, NEW);
+    assert_eq!(b.versions().await?, [2]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_direct_rotation_of_the_secret_wins() -> TestResult {
     let b = bench().await?;
     for (step, text) in ["third", "fourth", "fifth"].into_iter().enumerate() {
