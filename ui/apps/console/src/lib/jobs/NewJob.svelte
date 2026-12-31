@@ -4,8 +4,9 @@
      saved with `POST …/jobs` as a job of one step; several steps and a pipeline have pages of their own. -->
 <script lang="ts">
   import { onDestroy } from "svelte";
-  import { goto } from "$app/navigation";
+  import { beforeNavigate, goto, type BeforeNavigate } from "$app/navigation";
   import { resolve } from "$app/paths";
+  import { page } from "$app/state";
   import { createMutation, useQueryClient } from "@tanstack/svelte-query";
   import { api, ApiError, body } from "#lib/api/client.ts";
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
@@ -20,6 +21,7 @@
   import { triesFrom, triesOf, triesOptions } from "./fails.ts";
   import { check, definitionOf, emptyJobForm, emptyTrigger, serverProblems, unclaimed, type Problems } from "./form.ts";
   import { jobKeys } from "./keys.ts";
+  import Leave from "./Leave.svelte";
   import ScheduleFields from "./ScheduleFields.svelte";
 
   let {
@@ -46,6 +48,31 @@
   const task = $derived(values.tasks[0]);
   const trigger = $derived(values.triggers[0]);
 
+  // What is typed stays between the two windows. Closing them, or going elsewhere, asks first; also while it is saved,
+  // which can fail. The browser closes a window at Escape by itself: it opens again for someone who stays.
+  const typed = $derived(JSON.stringify(values) !== JSON.stringify(empty()));
+  let shown = $state(true);
+  let asking = $state(false);
+  let leaving = $state.raw<BeforeNavigate>();
+  let passing = false;
+  $effect(() => {
+    if (!asking && !passing) shown = true;
+  });
+  function close() {
+    if (!typed) return onview(undefined);
+    leaving = undefined;
+    asking = true;
+  }
+  beforeNavigate((move) => {
+    const to = move.to?.url;
+    const windows = to?.pathname === page.url.pathname && to.searchParams.has("new");
+    if (passing || !typed || windows) return;
+    move.cancel();
+    if (move.willUnload || !to) return;
+    leaving = move;
+    asking = true;
+  });
+
   // Back and Escape work while the job is saved. Its page then opens only for someone who still waits for it here.
   let left = false;
   onDestroy(() => (left = true));
@@ -68,6 +95,7 @@
         tried = false;
         return;
       }
+      passing = true;
       await goto(resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: job.id }));
     },
   }));
@@ -90,7 +118,7 @@
 </script>
 
 {#if view === "job"}
-  <FormDialog open title={m.title()} onclose={() => onview(undefined)}>
+  <FormDialog bind:open={shown} title={m.title()} onclose={close}>
     <p class="sub">{m.ask()}</p>
     <ul class="k-list">
       <ListRow icon="code" name={m.query()} line={m.queryLine()} onselect={() => onview("query")} />
@@ -107,13 +135,13 @@
   </FormDialog>
 {:else}
   <FormDialog
-    open
+    bind:open={shown}
     title={m.title()}
     action={create.isPending ? m.creating() : m.create()}
     busy={create.isPending}
     onsubmit={send}
     onback={() => onview("job")}
-    onclose={() => onview(undefined)}
+    onclose={close}
   >
     {#if task && trigger}
       <fieldset class="jb-window stack" disabled={create.isPending}>
@@ -200,3 +228,12 @@
     {/snippet}
   </FormDialog>
 {/if}
+
+<Leave
+  bind:open={asking}
+  {leaving}
+  onleave={() => {
+    passing = true;
+    if (!leaving) onview(undefined);
+  }}
+/>

@@ -89,6 +89,12 @@ export function lastRun(job: Job): RunBrief | undefined {
   return job.recent_runs?.[0];
 }
 
+/** The step of the definition that an attempt belongs to: an item of a "for each" step runs as `<step>.<n>`, and no
+ *  step's own key has a dot. */
+export function stepOf(taskKey: string): string {
+  return taskKey.replace(/\.\d+$/, "");
+}
+
 /** Who a principal is in words: its display name, else its id (the server sends no name yet). */
 export function principalText(p: JobPrincipal): string {
   return p.name ?? p.id;

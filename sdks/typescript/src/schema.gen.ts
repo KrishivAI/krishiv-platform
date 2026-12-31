@@ -9833,6 +9833,11 @@ export interface components {
             definition: Record<string, never>;
             /** @description `job_…`. */
             id: string;
+            /**
+             * @description The state its latest ended run ended in, skipped ones aside: the run that ended last, which need not be the one
+             *     queued last nor one of `recent_runs`. Null when none has ended. `failing=` and `last_result=` go by it.
+             */
+            last_result?: string | null;
             /** @description `console`, or the project that manages it. */
             managed_by: string;
             /** @description The name. */

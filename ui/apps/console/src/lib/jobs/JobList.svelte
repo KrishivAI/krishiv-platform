@@ -8,6 +8,7 @@
   import { WORKSPACE_PAGES } from "#lib/frame/menu.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
   import * as l from "#lib/i18n/gen/pipelines-page.ts";
+  import { whileMoving } from "#lib/jobs/moving.ts";
   import { jobsQuery } from "#lib/jobs/queries.ts";
   import { isFailing } from "#lib/jobs/row.ts";
   import { pipelinesQuery } from "#lib/pipelines/queries.ts";
@@ -25,7 +26,7 @@
     pipelines?: boolean;
   } = $props();
 
-  const list = createInfiniteQuery(() => jobsQuery(ws));
+  const list = createInfiniteQuery(() => ({ ...jobsQuery(ws), refetchInterval: whileMoving }));
   const jobs = $derived(list.data?.pages.flatMap((p) => p.items) ?? []);
   const flows = createInfiniteQuery(() => ({
     ...pipelinesQuery(ws, { mine: false, deleted: false, q: "" }),

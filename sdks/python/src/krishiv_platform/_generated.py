@@ -2194,6 +2194,7 @@ class Job(TypedDict):
     current_version: Required[int]
     definition: Required[dict[str, Any]]
     id: Required[str]
+    last_result: NotRequired[Union[str, None]]
     managed_by: Required[str]
     name: Required[str]
     next_run_at: NotRequired[Union[str, None]]
