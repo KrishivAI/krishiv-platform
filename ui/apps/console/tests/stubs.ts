@@ -2217,7 +2217,7 @@ export const jobsFor = (params: URLSearchParams) => ({
   items: JOBS.items
     .filter((j) => j.name.toLowerCase().startsWith((params.get("q") ?? "").toLowerCase()))
     .filter((j) => params.get("failing") !== "true" || ["failed", "timed_out"].includes(j.recent_runs[0]?.state ?? ""))
-    .filter((j) => params.get("owner") !== "me" || j.owner.name === ME.name)
+    .filter((j) => params.get("owner") !== "me" || j.owner.id === ASHA_P.id)
     .filter((j) => !params.get("compute") || computeOf(j.definition) === params.get("compute")),
 });
 
@@ -2359,13 +2359,16 @@ export const logFor = (params: URLSearchParams) => {
   const last =
     attempt === 1
       ? { message: "The table main.ops.readings does not exist.", error_class: "TABLE_OR_VIEW_NOT_FOUND" }
-      : { message: "Division by zero in amount / units.", error_class: "DIVIDE_BY_ZERO", query_id: "q_8a02" };
+      : { message: "Division by zero in amount / units.", error_class: "DIVIDE_BY_ZERO" };
+  const [first, second] = attempt === 1 ? ["q_7f3a90", "q_7f3a91"] : ["q_8a01", "q_8a02"];
   const items = [
-    line(1, { message: "Statement 1 started", statement: 1, sql: "SELECT 1" }),
-    line(2, { message: "Statement 1 finished: 1 row", statement: 1 }),
-    line(3, { ...last, level: "error", statement: 2, sql: "SELECT 2" }),
+    line(1, { message: "the statement starts", statement: 1, sql: "SELECT 1", query_id: first }),
+    line(2, { message: "the statement finished", statement: 1, query_id: first }),
+    line(3, { message: "the statement starts", statement: 2, sql: "SELECT 2", query_id: second }),
+    // As the server closes a log: the error names no statement.
+    line(4, { ...last, level: "error" }),
   ].filter((l) => l.offset > after);
-  return { items, next_after: 300, repair_pass: 0, attempt, ended: true };
+  return { items, next_after: 400, repair_pass: 0, attempt, ended: true };
 };
 
 export const JOB_RUNS = {

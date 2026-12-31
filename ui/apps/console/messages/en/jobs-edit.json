@@ -129,8 +129,9 @@
   "formFails": "If it fails",
   "failsStop": "Do not try again",
   "failsOnce": "Try once more, after 1 minute",
-  "failsThrice": "Try 3 times more, 1 minute apart",
+  "failsThrice": "Try 3 times more, after 1, 2 and 4 minutes",
   "formStopAfter": "Stop it after",
   "stopNever": "No limit",
+  "stopUsual": "The usual limit, 1 hour",
   "choiceOwn": "Other…"
 }

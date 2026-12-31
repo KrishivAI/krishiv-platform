@@ -550,6 +550,30 @@ test("leaving asks only when something was changed, and Stay keeps what was type
   await expect(page).toHaveURL(/\/w\/acme\/catalog/);
 });
 
+test("leaving while a save runs asks, and its answer does not lead away from the page chosen", async ({ page }) => {
+  await open(page, "/w/acme/jobs/new");
+  let answer = () => {};
+  const held = new Promise<void>((done) => (answer = done));
+  await page.route("**/api/v1/w/*/jobs", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    await held;
+    await route.fulfill({ status: 201, json: CREATED });
+  });
+  await page.getByLabel("Name", { exact: true }).fill("nightly_stats");
+  await page.getByRole("button", { name: "Add a step" }).click();
+  await page.getByLabel("Statement 1").fill("SELECT 1");
+  await save(page).click();
+  await page.getByRole("navigation").getByRole("link", { name: "Data", exact: true }).first().click();
+  const ask = page.getByRole("dialog", { name: "Leave without saving?" });
+  await ask.getByRole("button", { name: "Leave" }).click();
+  await expect(page).toHaveURL(/\/w\/acme\/catalog/);
+  const answered = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/jobs"));
+  answer();
+  await answered;
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect(page).toHaveURL(/\/w\/acme\/catalog/);
+});
+
 test("what happens while the last run is going is under More options, and is sent", async ({ page }) => {
   const stubs = await open(page, "/w/acme/jobs/daily_device_stats/edit", {
     ...EDIT,

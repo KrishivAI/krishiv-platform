@@ -10,7 +10,7 @@
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
-  import { untrack } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import { createMutation, useQueryClient } from "@tanstack/svelte-query";
   import { api, body } from "#lib/api/client.ts";
@@ -21,25 +21,26 @@
   import { definitionOf, emptyJobForm, emptyTrigger, type JobFormValues } from "#lib/jobs/form.ts";
   import JobForm from "#lib/jobs/JobForm.svelte";
   import { jobKeys } from "#lib/jobs/keys.ts";
+  import { followOwnZone } from "#lib/jobs/own-zone.svelte.ts";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
-  import { zoneName } from "#lib/zones.ts";
+  import { ownZone } from "#lib/zones.ts";
 
   const ws = $derived(page.params.ws ?? "");
   const client = useQueryClient();
   const list = $derived(resolve("/(app)/w/[ws]/jobs", { ws }));
   const from = $derived(page.url.searchParams.get("file"));
   // As a job mostly is: with a schedule, and its steps still to add. A file is the first step.
-  const zone = zoneName(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
   const empty = emptyJobForm();
   const first: JobFormValues = {
     ...empty,
     tasks: untrack(() => from) ? empty.tasks : [],
-    triggers: [emptyTrigger(zone)],
+    triggers: [emptyTrigger(ownZone())],
   };
   let values = $state(structuredClone(first));
   /** The form before the person typed in it: with what the file filled in. */
   let start = $state(first);
+  followOwnZone(() => [...start.triggers, ...values.triggers]);
   const changed = $derived(JSON.stringify(values) !== JSON.stringify(start));
   let note = $state("");
 
@@ -49,6 +50,9 @@
   const beside = new MediaQuery("(min-width: 1200px)", true);
   showSection("left", () => (beside.current ? { label: em.crumb(), body: jobs } : undefined));
 
+  let saved = $state(false);
+  let left = false;
+  onDestroy(() => (left = true));
   const create = createMutation(() => ({
     mutationFn: async (v: JobFormValues) =>
       body(
@@ -59,6 +63,8 @@
       ),
     onSuccess: async (job: { id: string }) => {
       await client.invalidateQueries({ queryKey: jobKeys.jobs(ws) });
+      if (left) return;
+      saved = true;
       await goto(resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: job.id }));
     },
   }));
@@ -93,6 +99,7 @@
   {...from ? { notes: file, start: { step: "main", statement: 1 } } : {}}
   {changed}
   busy={create.isPending}
+  {saved}
   error={create.error}
   onsubmit={() => create.mutateAsync($state.snapshot(values))}
 />

@@ -13,6 +13,7 @@
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
+  import { onDestroy } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
@@ -56,6 +57,9 @@
   let askOpen = $state(false);
 
   type Save = { v: JobFormValues; before: Job; asMe?: boolean };
+  let saved = $state(false);
+  let left = false;
+  onDestroy(() => (left = true));
   const save = createMutation(() => ({
     mutationFn: async ({ v, before, asMe = false }: Save): Promise<Job> => {
       conflict = undefined;
@@ -92,6 +96,8 @@
     onSuccess: async (j: Job) => {
       client.setQueryData(jobKeys.job(ws, j.id), j);
       await client.invalidateQueries({ queryKey: jobKeys.jobs(ws) });
+      if (left) return;
+      saved = true;
       await goto(resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: j.id }));
     },
   }));
@@ -147,6 +153,7 @@
     }}
     {changed}
     busy={save.isPending}
+    {saved}
     readonly={isManaged(before)}
     error={conflict !== undefined || askOpen ? null : save.error}
     {notes}

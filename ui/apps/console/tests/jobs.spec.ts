@@ -316,7 +316,7 @@ test("a failed run: the error and what to do first, then its steps, then what th
   await expect(last.getByRole("link", { name: "Query 2" })).toHaveAttribute("href", "/w/acme/queries/q_8a02");
   await expect(task.getByRole("listitem").last()).toContainText("Attempt 1, failed after 1 minute");
   const log = page.getByRole("region", { name: "Log of extract" });
-  await expect(log.getByRole("listitem")).toHaveCount(3);
+  await expect(log.getByRole("listitem")).toHaveCount(4);
   await expect(log).toContainText("Division by zero in amount / units. [DIVIDE_BY_ZERO]");
 
   // The attempt before it: its log, kept in the address.
@@ -436,7 +436,13 @@ test("a run whose tasks all ran: the timeline has one line for each", async ({ p
 test("Run again starts the job with the values this run had, and links to the new run", async ({ page }) => {
   const parameters = { day: "2026-11-27" };
   const stubs = await open(page, "/w/acme/jobs/daily_device_stats/runs/run_211", {
-    [`GET ${WS}/runs/run_211`]: { json: fullRun(211, "succeeded", { parameters }) },
+    // A run of a backfill: its `run.date` is no parameter of the job, and the server would refuse it.
+    [`GET ${WS}/runs/run_211`]: {
+      json: fullRun(211, "succeeded", { parameters: { ...parameters, "run.date": "2026-11-27", dropped: "1" } }),
+    },
+    [`GET ${WS}/jobs/job_daily_device_stats`]: {
+      json: { ...DAILY, definition: { ...DAILY.definition, parameters: { day: "today", region: "eu" } } },
+    },
     [`POST ${WS}/jobs/job_daily_device_stats:run`]: [
       { status: 503, json: { error: { code: "unavailable", message: "Try again." } } },
       { status: 202, json: fullRun(215, "queued", { parameters, ended_at: null }) },
@@ -452,6 +458,113 @@ test("Run again starts the job with the values this run had, and links to the ne
   await expect(page.getByText("The run could not start again")).toHaveCount(0);
   const posts = stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith("/jobs/job_daily_device_stats:run"));
   expect(posts.map((s) => s.request.postDataJSON())).toEqual([{ parameters }, { parameters }]);
+  // No answer came to the first: it may have started a run, so the second is the same write.
+  const keys = posts.map((s) => s.request.headers()["idempotency-key"]);
+  expect(keys[0]).toBeTruthy();
+  expect(keys[1]).toBe(keys[0]);
+});
+
+test("Run now again after an answer that did not come sends the same key; the run after it has its own", async ({
+  page,
+}) => {
+  const stubs = await open(page, "/w/acme/jobs/job_daily_device_stats", {
+    [`POST ${WS}/jobs/job_daily_device_stats:run`]: [
+      { status: 503, json: { error: { code: "unavailable", message: "Try again." } } },
+      { status: 202, json: fullRun(215, "queued", { ended_at: null }) },
+      { status: 202, json: fullRun(216, "queued", { ended_at: null }) },
+    ],
+  });
+  const keys = () =>
+    stubs.sent
+      .filter((s) => s.method === "POST" && s.path.endsWith("/jobs/job_daily_device_stats:run"))
+      .map((s) => s.request.headers()["idempotency-key"]);
+  const go = page.getByRole("button", { name: "Run now" });
+  const link = page.getByRole("link", { name: "Open the new run" });
+  await go.click();
+  await expect(page.getByText("The run could not start")).toBeVisible();
+  await go.click();
+  await expect(link).toHaveAttribute("href", /\/runs\/run_215$/);
+  await go.click();
+  await expect(link).toHaveAttribute("href", /\/runs\/run_216$/);
+  expect(keys()).toHaveLength(3);
+  expect(keys()[1]).toBe(keys()[0]);
+  expect(keys()[2]).not.toBe(keys()[0]);
+});
+
+test("another job chosen beside it: neither the parameters asked nor a late answer goes with it", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const definition = { ...DAILY.definition, parameters: { day: "today" } };
+  const orders = { ...DAILY, id: "job_orders_rollup", name: "orders_rollup", definition };
+  await open(page, "/w/acme/jobs/job_daily_device_stats", {
+    [`GET ${WS}/jobs/job_daily_device_stats`]: { json: { ...DAILY, definition } },
+    [`GET ${WS}/jobs/job_orders_rollup`]: { json: orders },
+  });
+  let answer = () => {};
+  const held = new Promise<void>((done) => (answer = done));
+  await page.route("**/jobs/job_daily_device_stats:run", async (route) => {
+    await held;
+    await route.fulfill({ status: 202, json: fullRun(215, "queued", { ended_at: null }) });
+  });
+  const others = page.getByRole("complementary", { name: "Jobs" });
+  const form = page.getByRole("form", { name: "Parameters of this run" });
+  await page.getByRole("button", { name: "Run now" }).click();
+  await form.getByRole("button", { name: "Start the run" }).click();
+  await others.getByRole("link", { name: "orders_rollup" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("orders_rollup");
+  await expect(form).toHaveCount(0);
+  const answered = page.waitForResponse("**/jobs/job_daily_device_stats:run");
+  answer();
+  await answered;
+  // The list is read again once the answer is dealt with.
+  await expect(page.getByRole("button", { name: "Run now" })).toBeEnabled();
+  await expect(page.getByText("A new run is queued.")).toHaveCount(0);
+});
+
+test("a cancel answered after another run was opened changes nothing there", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const running = fullRun(213, "running", { ended_at: null });
+  await open(page, "/w/acme/jobs/daily_device_stats/runs/run_213", {
+    [`GET ${WS}/runs/run_213`]: { json: running },
+    [`GET ${WS}/runs/run_213/tasks`]: { json: { items: [] } },
+  });
+  let answer = () => {};
+  const held = new Promise<void>((done) => (answer = done));
+  await page.route("**/runs/run_213:cancel", async (route) => {
+    await held;
+    await route.fulfill({ json: { ...running, state: "cancelling" } });
+  });
+  await page.getByRole("button", { name: "Cancel run" }).click();
+  await page.getByRole("navigation", { name: "Runs of this job" }).getByRole("link").first().click();
+  await expect(page).toHaveURL(/\/runs\/run_212$/);
+  const repair = page.getByRole("button", { name: "Repair", exact: true });
+  await expect(repair).toBeVisible();
+  const answered = page.waitForResponse("**/runs/run_213:cancel");
+  answer();
+  await answered;
+  // The list of runs is read again once the answer is dealt with.
+  await expect(page.getByRole("navigation", { name: "Runs of this job" }).getByRole("link").first()).toBeVisible();
+  await expect(repair).toBeVisible();
+  await expect(page.getByRole("button", { name: "Cancel run" })).toHaveCount(0);
+  await expect(page.getByText("Cancel asked")).toHaveCount(0);
+});
+
+test("a job that a file starts says so, not that someone has to", async ({ page }) => {
+  const triggers = [{ kind: "file_arrived", path: "/Volumes/main/ops/in", min_interval_seconds: 60 }];
+  await open(page, "/w/acme/jobs/job_daily_device_stats", {
+    [`GET ${WS}/jobs/job_daily_device_stats`]: { json: { ...DAILY, definition: { ...DAILY.definition, triggers } } },
+    [`GET ${WS}/jobs/fires`]: { json: { items: [] } },
+  });
+  await expect(page.getByText("No schedule: the job runs when a file arrives.")).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "Settings" })).toContainText("When a file arrives");
+});
+
+test("steps of a run of an older version are not shown as the job's steps now", async ({ page }) => {
+  await open(page, "/w/acme/jobs/daily_device_stats", {
+    [`GET ${WS}/jobs/daily_device_stats`]: { json: { ...DAILY, current_version: 4 } },
+  });
+  const steps = page.getByRole("region", { name: "Steps", exact: true });
+  await expect(steps).toContainText("extract");
+  await expect(steps).not.toContainText("Did not run");
 });
 
 test("jobs on one compute: the filter is in the address and sent to the server", async ({ page }) => {
@@ -561,7 +674,7 @@ test("rows another principal's attempt kept are refused in words", async ({ page
 test("the run page with its graph and log fits every screen size, light and dark", async ({ page }) => {
   test.setTimeout(120_000);
   await open(page, "/w/acme/jobs/daily_device_stats/runs/run_212?task=extract");
-  await expect(page.getByRole("region", { name: "Log of extract" }).getByRole("listitem")).toHaveCount(3);
+  await expect(page.getByRole("region", { name: "Log of extract" }).getByRole("listitem")).toHaveCount(4);
   await fitsEverywhere(page, page.getByRole("main"));
 });
 
@@ -574,7 +687,7 @@ test("a run whose log cannot be read says so and tries again; the rest of the pa
   await expect(page.getByRole("region", { name: "Step extract", exact: true })).toBeVisible();
   delete overrides[key];
   await again.click();
-  await expect(page.getByRole("region", { name: "Log of extract" }).getByRole("listitem")).toHaveCount(3);
+  await expect(page.getByRole("region", { name: "Log of extract" }).getByRole("listitem")).toHaveCount(4);
 });
 
 test("the log of a task that still runs: its pages, then the lines the server sends", async ({ page }) => {

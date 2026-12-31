@@ -130,7 +130,8 @@ export const formSchedules = (values: { count: number }): string => plural("jobs
 export const formFails = (): string => msg("jobs-edit", "formFails", "If it fails");
 export const failsStop = (): string => msg("jobs-edit", "failsStop", "Do not try again");
 export const failsOnce = (): string => msg("jobs-edit", "failsOnce", "Try once more, after 1 minute");
-export const failsThrice = (): string => msg("jobs-edit", "failsThrice", "Try 3 times more, 1 minute apart");
+export const failsThrice = (): string => msg("jobs-edit", "failsThrice", "Try 3 times more, after 1, 2 and 4 minutes");
 export const formStopAfter = (): string => msg("jobs-edit", "formStopAfter", "Stop it after");
 export const stopNever = (): string => msg("jobs-edit", "stopNever", "No limit");
+export const stopUsual = (): string => msg("jobs-edit", "stopUsual", "The usual limit, 1 hour");
 export const choiceOwn = (): string => msg("jobs-edit", "choiceOwn", "Other…");

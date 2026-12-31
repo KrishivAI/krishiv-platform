@@ -129,8 +129,9 @@
   "formFails": "[Îf ît fáîlš ···]",
   "failsStop": "[Dö ñöt trý ágáîñ ·····]",
   "failsOnce": "[Trý öñçé möré, áftér 1 mîñüté ··········]",
-  "failsThrice": "[Trý 3 tîméš möré, 1 mîñüté ápárt ···········]",
+  "failsThrice": "[Trý 3 tîméš möré, áftér 1, 2 áñd 4 mîñütéš ···············]",
   "formStopAfter": "[Štöp ît áftér ····]",
   "stopNever": "[Ñö lîmît ··]",
+  "stopUsual": "[Thé üšüál lîmît, 1 höür ········]",
   "choiceOwn": "[Öthér… ·]"
 }

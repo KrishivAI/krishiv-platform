@@ -17,7 +17,7 @@
     type TaskValues,
   } from "#lib/jobs/form.ts";
   import { limitOptions, triesFrom, triesOf, triesOptions } from "#lib/jobs/fails.ts";
-  import { zoneChoices, zoneName } from "#lib/zones.ts";
+  import { ownZone, zoneChoices } from "#lib/zones.ts";
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import Choice from "./Choice.svelte";
@@ -81,7 +81,7 @@
       values.triggers.map((t) => t.timeZone),
     ),
   );
-  const here = zoneName(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
+  const here = $derived(ownZone());
 
   /** The `aria-describedby` of a field: its problem, then its help. */
   const described = (key: string, pointer: string, help = false) =>
@@ -276,7 +276,7 @@
         id="{id}-limit"
         label={em.formStopAfter()}
         value={task.timeoutMin.trim()}
-        options={limitOptions(locale())}
+        options={limitOptions(locale(), task.kind)}
         problem={!!invalid(`${at}/timeout_seconds`)}
         onchoose={(v) => (task.timeoutMin = v)}
       >

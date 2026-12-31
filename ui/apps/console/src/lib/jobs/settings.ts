@@ -8,20 +8,27 @@ import { repeatText } from "./schedule-text.ts";
 /** "Every weekday, 06:00 UTC", a line for each schedule. */
 export function startsText(triggers: readonly Trigger[], locale: string): string[] {
   if (triggers.length === 0) return [m.setByHand()];
-  return triggers.map((t) =>
-    t.kind === "cron" ? m.setSchedule({ repeat: repeatText(t.expression, locale), zone: t.time_zone }) : t.kind,
-  );
+  return triggers.map((t) => {
+    if (t.kind === "cron") return m.setSchedule({ repeat: repeatText(t.expression, locale), zone: t.time_zone });
+    // The API's schema names only `cron`; the server has two more, and a newer release's kind is shown as sent.
+    const kind: string = t.kind;
+    if (kind === "file_arrived") return m.setFile();
+    return kind === "job_finished" ? m.setJob() : kind;
+  });
 }
 
-/** What a schedule does when the run before it still goes on; none without a schedule, or for a newer release's word. */
+/** What a schedule does when the run before it still goes on; none without a schedule, or for a newer release's word.
+ * Each schedule has its own answer. */
 export function overlapText(triggers: readonly Trigger[]): string | undefined {
-  const cron = triggers.find((t) => t.kind === "cron");
+  const answers = new Set(triggers.filter((t) => t.kind === "cron").map((t) => t.overlap ?? "skip"));
+  if (answers.size > 1) return m.setOverlapVaries();
+  const [answer = ""] = answers;
   const words: Record<string, () => string> = {
     skip: m.setOverlapSkip,
     queue: m.setOverlapQueue,
     replace: m.setOverlapReplace,
   };
-  return words[cron?.overlap ?? ""]?.();
+  return words[answer]?.();
 }
 
 export function retryText(tasks: readonly Pick<TaskDef, "retries">[]): string {
