@@ -85,7 +85,7 @@ test("a new workspace says what to do, with one button and no tree", async ({ pa
     [`GET ${W}/schemas/sch_shared/objects`]: { json: { items: [] } },
     // The volume everybody has of their own is no reason to show the tree.
     [`GET ${W}/schemas/sch_asha/objects`]: {
-      json: { items: [{ ...volume, id: "vol_mine", full_name: "acme.asha.files" }] },
+      json: { items: [{ ...volume, id: "vol_mine", name: "files", full_name: "acme.asha.files" }] },
     },
   });
   await expect(page.getByRole("heading", { name: "No tables yet" })).toBeVisible();
@@ -93,6 +93,21 @@ test("a new workspace says what to do, with one button and no tree", async ({ pa
   await expect(page.getByRole("link", { name: "Add data" })).toHaveCount(1);
   await expect(page.getByRole("tree")).toHaveCount(0);
   await axe(page);
+});
+
+test("a volume somebody made in a schema of their own keeps the tree in reach", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const row = { owner: "usr_asha", created_at: "2026-11-02T09:00:00Z", version: 1, comment: null };
+  const [volume] = (FILES_PAGE[`GET ${W}/schemas/sch_ops/objects`] as { json: { items: object[] } }).json.items;
+  const mine = { id: "sch_asha", catalog_id: "cat_main", name: "asha", personal_of: "usr_asha", ...row };
+  const made = (name: string) => ({ ...volume, id: `vol_${name}`, name, full_name: `acme.asha.${name}` });
+  await open(page, LIST, {
+    [`GET ${W}/catalogs`]: { json: { items: [{ id: "cat_main", name: "acme", kind: "managed", ...row }] } },
+    [`GET ${W}/catalogs/cat_main/schemas`]: { json: { items: [mine] } },
+    [`GET ${W}/schemas/sch_asha/objects`]: { json: { items: [made("files"), made("photos")] } },
+  });
+  await expect(page.getByRole("heading", { name: "No tables yet" })).toBeVisible();
+  await expect(page.getByRole("tree").getByRole("link", { name: "acme" })).toBeVisible();
 });
 
 test("without tables, what else there is stays in reach by the tree and the search", async ({ page }) => {

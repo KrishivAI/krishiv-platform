@@ -16,14 +16,14 @@
   import { cancelQuery, encodePath, openMasked } from "#lib/queries/again.ts";
   import { LIVE_POLL_MS } from "#lib/queries/live.ts";
   import { stateView, summaryOf } from "#lib/queries/model.ts";
-  import { detailOf, ranOn, type QueryRecord } from "#lib/queries/record.ts";
+  import { detailOf, ranInSearch, ranOn, type QueryRecord } from "#lib/queries/record.ts";
   import { keys } from "#lib/query.ts";
   import { meQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Details from "#lib/frame/RowDetails.svelte";
-  import { readOne, type OneQuery } from "./one-query.ts";
+  import { readOne } from "./one-query.ts";
   import { queryWho } from "./rows.ts";
   import { sqlParts } from "./sql-parts.ts";
 
@@ -32,24 +32,17 @@
 
   const client = useQueryClient();
   const goesOn = (s: string | undefined) => s === "queued" || s === "running";
-  /** The record as the list beside has it. */
-  function listed(): QueryRecord | undefined {
-    type Listed = QueryRecord[] | { pages: { items: QueryRecord[] }[] };
-    return client
-      .getQueriesData<Listed>({ queryKey: [...keys.queryAll(ws), "list"] })
-      .flatMap(([, d]) => (!d ? [] : Array.isArray(d) ? d : d.pages.flatMap((p) => p.items)))
-      .filter((x) => x.id === id)
-      .toSorted((a, b) => Number(a.phase === "live") - Number(b.phase === "live"))[0];
-  }
   const record = createQuery(() => ({
     queryKey: [...keys.queryAll(ws), "row", id] as const,
-    queryFn: () => readOne(ws, id, listed()),
-    refetchInterval: (q: { state: { data?: OneQuery } }) => (goesOn(q.state.data?.record.state) ? LIVE_POLL_MS : false),
+    queryFn: () => readOne(ws, id),
+    refetchInterval: (q: { state: { data?: QueryRecord } }) => (goesOn(q.state.data?.state) ? LIVE_POLL_MS : false),
     retry: false,
   }));
   const computes = createQuery(() => computesQuery(ws));
   const me = createQuery(() => meQuery());
-  const r = $derived(record.data?.record);
+  // It may be read no longer: then its text, read before, is not shown either.
+  const gone = $derived(record.error instanceof ApiError && record.error.status === 404);
+  const r = $derived(gone ? undefined : record.data);
   const live = $derived(goesOn(r?.state));
   const q = $derived(r ? detailOf(r, ranOn(computes.data?.items ?? [], r)?.name) : undefined);
 
@@ -93,7 +86,6 @@
     mutationFn: () => openMasked(ws, r?.statement_text),
     onSuccess: (path: string) => goto(resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: encodePath(path) })),
   }));
-  const gone = $derived(record.error instanceof ApiError && record.error.status === 404);
 </script>
 
 {#snippet actions()}
@@ -139,10 +131,16 @@
     {#if stop.isError}<ErrorState error={stop.error} title={m.stopFailed()} />{/if}
     {#if stop.data === false}<p role="status">{m.stopLate()}</p>{/if}
     {#if again.isError}<ErrorState error={again.error} title={m.openFailed()} />{/if}
-    <!-- The page of a query is found by the engine's id, which may be another query's too. -->
-    {#if record.data?.byId}
-      <p><a href={resolve("/(app)/w/[ws]/queries/[id]", { ws, id: q.id })}>{m.allDetails()}</a></p>
-    {/if}
+    <p>
+      <!-- eslint-disable svelte/no-navigation-without-resolve -- a resolved path with a query string -->
+      <a
+        href={resolve("/(app)/w/[ws]/queries/[id]", { ws, id: q.id }) +
+          ranInSearch({ compute: r?.compute_id, session: q.session })}
+      >
+        {m.allDetails()}
+      </a>
+      <!-- eslint-enable svelte/no-navigation-without-resolve -->
+    </p>
   {:else if gone}
     <Empty title={m.gone()} body={m.goneBody()} />
   {:else if record.isError}

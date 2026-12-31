@@ -24,7 +24,7 @@
   import { LIVE_POLL_MS, startedText } from "#lib/queries/live.ts";
   import { sourceText } from "#lib/queries/words.ts";
   import { heat, hottest, profileRows, shareText, titleOf } from "#lib/queries/profile.ts";
-  import { openAgain } from "#lib/queries/again.ts";
+  import { openMasked } from "#lib/queries/again.ts";
   import { detailOf, ranOn, readRecord, type QueryRecord } from "#lib/queries/record.ts";
   import { computesQuery } from "#lib/computes/queries.ts";
   import { keys } from "#lib/query.ts";
@@ -45,12 +45,17 @@
 
   const ws = $derived(page.params.ws ?? "");
   const id = $derived(page.params.id ?? "");
-  // The server reads a query by the engine's id alone: the running or queued one, else the newest that ended.
+  // The engine's id is unique within a session only. A link that knows the compute and the session says them; without
+  // them the server takes the running or queued one, else the newest that ended.
+  const at = $derived({
+    compute: page.url.searchParams.get("compute") ?? "",
+    session: page.url.searchParams.get("session") ?? "",
+  });
   const live = (s: string | undefined) => s === "queued" || s === "running";
 
   const record = createQuery(() => ({
-    queryKey: keys.query(ws, id),
-    queryFn: () => readRecord(ws, id),
+    queryKey: keys.query(ws, id, at),
+    queryFn: () => readRecord(ws, id, at),
     // A query still queued or running is read again until it finishes (no `query.state` event in phase 1).
     refetchInterval: (q: { state: { data?: QueryRecord } }) => (live(q.state.data?.state) ? LIVE_POLL_MS : false),
     retry: false,
@@ -115,7 +120,7 @@
 
   const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
   const again = createMutation(() => ({
-    mutationFn: () => openAgain(ws, { id }),
+    mutationFn: () => openMasked(ws, record.data?.statement_text),
     onSuccess: (path: string) => goto(resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: encodePath(path) })),
   }));
 </script>
