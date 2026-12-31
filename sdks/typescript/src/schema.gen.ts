@@ -7972,7 +7972,7 @@ export interface components {
             submitted_at?: string | null;
             /**
              * @description Its text, which the engine may have cut, with every literal as `?`; absent when the engine has none. A text
-             *     whose literals cannot be told apart is `?` as a whole.
+             *     whose literals cannot be told apart, or that takes a value without quotes (`SET key=value`), is `?` as a whole.
              */
             text?: string | null;
         };

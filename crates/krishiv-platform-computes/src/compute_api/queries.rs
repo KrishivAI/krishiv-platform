@@ -21,6 +21,9 @@
 //! session is refused. Between that reading and the engine's own lookup one round trip remains in which the id could
 //! still pass to another session; only an engine that takes the session closes it. A query that the engine says it does
 //! not have although it lists it is refused too, so no answer says that a running query was cancelled.
+//!
+//! When the engine does not answer the cancel, the queries are read again: one that is gone is answered as cancelled.
+//! Else the cancel fails, and its `failed` record names the session and the query, as the engine may still have done it.
 
 use std::collections::{HashMap, HashSet};
 
@@ -30,7 +33,7 @@ use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, RawQuery, State};
 use axum::response::{IntoResponse, Response};
 use jiff::Timestamp;
-use krishiv_platform_api::audited::{Attempt, Recorder};
+use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
 use krishiv_platform_api::idempotency::{IdempotentRequest, Reservation, StoredAnswer};
 use krishiv_platform_api::operation::{self, Outcome, ResourceRef, Scope};
 use krishiv_platform_api::operation_routes::no_fields;
@@ -45,7 +48,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::act::answer;
-use super::audit::{attempted, record};
+use super::audit::{attempted, others, record};
 use super::engine_views::{AdminMember, Ready, asked, client, ready};
 use super::read::{no_store, workspace};
 use super::sessions::{SessionPrincipal, at, principals};
@@ -77,7 +80,7 @@ pub struct ComputeQuery {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub statement_class: Option<String>,
     /// Its text, which the engine may have cut, with every literal as `?`; absent when the engine has none. A text
-    /// whose literals cannot be told apart is `?` as a whole.
+    /// whose literals cannot be told apart, or that takes a value without quotes (`SET key=value`), is `?` as a whole.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
     /// When it was submitted.
@@ -202,15 +205,13 @@ pub(super) async fn list(
         None => None,
         Some(token) => {
             let key = page::decode(token, &filters, now).map_err(HttpError)?;
-            let word = |at: usize| key.get(at).and_then(Value::as_str).map(str::to_owned);
-            Some(
-                key.first()
-                    .and_then(Value::as_i64)
-                    .zip(word(1))
-                    .zip(word(2))
-                    // Another list's token.
-                    .ok_or_else(|| HttpError(page::no_longer_valid()))?,
-            )
+            let word = |of: &Value| of.as_str().map(str::to_owned);
+            let after = match key.as_slice() {
+                [submitted, session, id] => submitted.as_i64().zip(word(session)).zip(word(id)),
+                // Another list's token.
+                _ => None,
+            };
+            Some(after.ok_or_else(|| HttpError(page::no_longer_valid()))?)
         }
     };
     let compute = ready(&api, &caller, workspace_id, &name, "sessions", true).await?;
@@ -374,7 +375,7 @@ async fn holder(
         .ok_or_else(|| HttpError(ApiError::not_found()))?;
     if !known(query, everybodys, caller.principal_id) {
         // Answers as one that is not there; the refusal has its audit record.
-        return Err(HttpError(ApiError::hidden()));
+        return Err(others(compute.compute_id));
     }
     place.alone(everybodys, caller.principal_id)?;
     let member = compute
@@ -410,7 +411,13 @@ async fn end(
         .end(
             recorder,
             &super::CANCEL_QUERY,
-            &attempted(Some(&id), None),
+            &Changed {
+                details: &[
+                    ("session", on.named.session.as_str()),
+                    ("query", on.named.query.as_str()),
+                ],
+                ..attempted(Some(&id), None)
+            },
             made,
         )
         .await
@@ -468,9 +475,14 @@ async fn end_in(
         return Ok(answer);
     }
     now.alone(on.everybodys, caller.principal_id)?;
-    let cancelled = asked(admin.cancel_query(&named.query, &operation_id))
-        .await
-        .map_err(|e| e.answer())?;
+    let cancelled = match asked(admin.cancel_query(&named.query, &operation_id)).await {
+        Ok(cancelled) => cancelled,
+        // The engine may have done it and its answer was lost: a query that is gone needs no second try.
+        Err(unread) => match place().await {
+            Ok(now) if now.found.is_none() => true,
+            _ => return Err(unread.answer()),
+        },
+    };
     // Not there to cancel: it ended by itself, or the engine looked at another session's query with this id.
     if !cancelled && place().await?.found.is_some() {
         return Err(conflict(NOT_ALONE));

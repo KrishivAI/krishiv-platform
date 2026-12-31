@@ -5139,7 +5139,7 @@
             ]
           },
           "text": {
-            "description": "Its text, which the engine may have cut, with every literal as `?`; absent when the engine has none. A text\nwhose literals cannot be told apart is `?` as a whole.",
+            "description": "Its text, which the engine may have cut, with every literal as `?`; absent when the engine has none. A text\nwhose literals cannot be told apart, or that takes a value without quotes (`SET key=value`), is `?` as a whole.",
             "type": [
               "string",
               "null"

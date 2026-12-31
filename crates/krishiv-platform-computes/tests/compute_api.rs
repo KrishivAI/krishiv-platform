@@ -3938,6 +3938,7 @@ mod engine_views {
         assert_eq!(audit(&w).await?.0, [] as [Value; 0]);
         assert_eq!(w.post(&close("theirs")).await?.0, StatusCode::NOT_FOUND);
         assert_eq!(state("theirs").as_deref(), Some("open"));
+        assert_eq!(lacked(&w).await?, [compute_manage(id)]);
         assert_eq!(
             audit(&w).await?.0,
             [json!([
@@ -3959,6 +3960,25 @@ mod engine_views {
         assert!(status.is_success(), "{status}: {body}");
         assert_eq!(state("theirs").as_deref(), Some("killed"));
         Ok(())
+    }
+
+    /// The compute and the privilege of each refusal's record.
+    async fn lacked(w: &World) -> Result<Vec<(String, String)>, Box<dyn Error>> {
+        let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+        let rows = sqlx::query_as(
+            "SELECT object_id, privilege FROM audit_records \
+             WHERE org_id = $1 AND workspace_id = $2 AND outcome = 'denied' ORDER BY at",
+        )
+        .bind(w.org)
+        .bind(w.ws)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.rollback().await?;
+        Ok(rows)
+    }
+
+    fn compute_manage(id: Uuid) -> (String, String) {
+        (ComputeId::from_uuid(id).to_string(), "MANAGE".to_owned())
     }
 
     /// A query of `session`, running, as the fake engine lists it.
@@ -4012,7 +4032,8 @@ mod engine_views {
                 "permission_denied"
             ])]
         );
-        assert_eq!(records[0]["object"][0], "compute", "{records:?}");
+        assert_eq!(records.len(), 1, "{records:?}");
+        assert_eq!(lacked(&w).await?, [compute_manage(id)]);
         // Nor is a query of another session than the one named; one that is not there leaves no record.
         let (status, ..) = w.post(&cancel("s2", "mine")).await?;
         assert_eq!(status, StatusCode::NOT_FOUND);
@@ -4260,13 +4281,60 @@ mod engine_views {
         Ok(())
     }
 
+    /// The engine's answer to the cancel is lost.
+    #[tokio::test]
+    async fn a_cancel_without_an_answer_is_looked_up_and_its_record_names_the_query() -> TestResult
+    {
+        let w = World::new().await?;
+        let (_, fake) = running(&w).await?;
+        let cancel = format!("{}/etl/sessions/s1/queries/q:cancel", w.base());
+        {
+            let mut state = fake.lock();
+            state.cancel_unanswered = true;
+            query(&mut state, "q", "s1", w.principal);
+        }
+        // The query is gone, so the engine did it.
+        let (status, _, body) = w.post(&cancel).await?;
+        assert!(status.is_success(), "{status}: {body}");
+        assert_eq!(w.operation_state(&op_id(&body)?).await?, "succeeded");
+
+        // It is still listed: nobody can say.
+        {
+            let mut state = fake.lock();
+            query(&mut state, "q", "s1", w.principal);
+            state.admin_queries = vec![listed("s1")];
+        }
+        let (status, _, body) = w.post(&cancel).await?;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+        let (short, records) = audit(&w).await?;
+        assert_eq!(
+            short,
+            [
+                json!(["compute.query_cancel", "allowed", null]),
+                json!(["compute.query_cancel", "failed", "unavailable"]),
+            ]
+        );
+        assert_eq!(
+            records[1]["details"],
+            json!({ "session": "s1", "query": "q" })
+        );
+        Ok(())
+    }
+
     #[tokio::test]
     async fn another_lists_page_token_is_refused() -> TestResult {
         let w = World::new().await?;
         let (_id, _fake) = running(&w).await?;
         let filters = page::filters_of(None);
-        let token = page::encode(vec![json!("a name")], &filters, jiff::Timestamp::now());
-        for list in ["queries", "sessions"] {
+        let session = vec![json!(1), json!("s1")];
+        let query = vec![json!(1), json!("s1"), json!("q1")];
+        for (list, key) in [
+            ("queries", vec![json!("a name")]),
+            ("queries", session),
+            ("sessions", vec![json!("a name")]),
+            ("sessions", query),
+        ] {
+            let token = page::encode(key, &filters, jiff::Timestamp::now());
             let uri = format!("{}/etl/{list}?page_token={}", w.base(), token.as_str());
             let (status, _, body) = w.read(&uri).await?;
             assert_eq!(status, StatusCode::BAD_REQUEST, "{list}: {body}");

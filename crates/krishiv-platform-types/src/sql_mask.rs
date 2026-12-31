@@ -2,9 +2,11 @@
 // Copyright 2026 Krishiv AI
 //! The literals of an SQL text, hidden from a reader who may not see row values.
 //!
-//! This is not a SQL parser. It hides every quoted string (a double-quoted name too), every number and every comment.
-//! Where it cannot tell where a literal ends (a backslash, a `$`, an unclosed quote, name or comment) it hides the
-//! whole statement, because the text is as its author wrote it, perhaps cut short, and dialects read those differently.
+//! This is not a SQL parser. It hides every quoted string (a double-quoted name too), every number, `TRUE` and `FALSE`,
+//! and every comment. Where it cannot tell where a literal ends (a backslash, a `$`, an unclosed quote, name or comment)
+//! it hides the whole text, because it is as its author wrote it, perhaps cut short, and dialects read those
+//! differently. It also hides the whole text when a statement in it takes a value without quotes (`SET key=value`,
+//! `ADD JAR path`), as such a value has no form to know it by.
 
 fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
@@ -16,13 +18,35 @@ pub fn mask_literals(sql: &str) -> String {
     try_mask(sql).unwrap_or_else(|| "?".to_owned())
 }
 
-/// `None` when the end of a literal is in doubt.
+/// The words before a statement that `EXPLAIN` explains.
+const EXPLAIN: [&str; 6] = [
+    "EXPLAIN",
+    "EXTENDED",
+    "FORMATTED",
+    "CODEGEN",
+    "COST",
+    "ANALYZE",
+];
+
+/// The statements that take a value without quotes, and the script that can hold them.
+const RAW: [&str; 7] = ["SET", "RESET", "ADD", "LIST", "REFRESH", "SOURCE", "BEGIN"];
+
+/// The statements in which `SET` assigns an expression or a property, whose literals have a form.
+const ASSIGNS: [&str; 3] = ["UPDATE", "MERGE", "ALTER"];
+
+fn is_one(word: &str, of: &[&str]) -> bool {
+    of.iter().any(|one| one.eq_ignore_ascii_case(word))
+}
+
+/// `None` when the end of a literal is in doubt, or a value may have no quotes.
 fn try_mask(sql: &str) -> Option<String> {
     if sql.contains('\\') || sql.contains('$') {
         return None;
     }
     let mut out = String::with_capacity(sql.len());
     let mut chars = sql.chars().peekable();
+    // The first word of the statement, but for `EXPLAIN`: whether `SET` assigns in it.
+    let mut assigns: Option<bool> = None;
     while let Some(c) = chars.next() {
         match c {
             '\'' | '"' => {
@@ -78,10 +102,25 @@ fn try_mask(sql: &str) -> Option<String> {
                 out.push('?');
             }
             c if is_word(c) => {
-                out.push(c);
+                let mut word = String::from(c);
                 while let Some(next) = chars.next_if(|&next| is_word(next)) {
-                    out.push(next);
+                    word.push(next);
                 }
+                match assigns {
+                    None if is_one(&word, &RAW) => return None,
+                    None if !is_one(&word, &EXPLAIN) => assigns = Some(is_one(&word, &ASSIGNS)),
+                    Some(false) if word.eq_ignore_ascii_case("SET") => return None,
+                    _ => {}
+                }
+                if is_one(&word, &["TRUE", "FALSE"]) {
+                    out.push('?');
+                } else {
+                    out.push_str(&word);
+                }
+            }
+            ';' => {
+                assigns = None;
+                out.push(c);
             }
             other => out.push(other),
         }
@@ -121,6 +160,41 @@ mod tests {
             ("SELECT 'Ann', 'open", "?"),
             ("SELECT `x, 'Ann', 42 FROM t", "?"),
             ("SELECT 1 /* Ann", "?"),
+            (
+                "SELECT true, a IS NOT False, trued FROM t",
+                "SELECT ?, a IS NOT ?, trued FROM t",
+            ),
+        ] {
+            assert_eq!(mask_literals(sql), masked, "{sql}");
+        }
+    }
+
+    #[test]
+    fn a_statement_with_a_value_without_quotes_is_hidden() {
+        for sql in [
+            "SET fs.s3a.secret.key=abc123",
+            " /* x */ set\n k = abc",
+            "SELECT 1; SET k=abc",
+            "UPDATE t SET a = 1; SET k=abc",
+            "BEGIN SET k = abc; END",
+            "IF a THEN SET k = abc",
+            "(SET k=abc)",
+            "ADD JAR s3://key:secret@bucket/a.jar",
+            "EXPLAIN EXTENDED REFRESH s3://key:secret@bucket/a",
+            "RESET k",
+        ] {
+            assert_eq!(mask_literals(sql), "?", "{sql}");
+        }
+        for (sql, masked) in [
+            ("UPDATE t SET a = 1, b = 'x'", "UPDATE t SET a = ?, b = ?"),
+            (
+                "EXPLAIN MERGE INTO t USING s ON t.a = s.a WHEN MATCHED THEN UPDATE SET b = true",
+                "EXPLAIN MERGE INTO t USING s ON t.a = s.a WHEN MATCHED THEN UPDATE SET b = ?",
+            ),
+            (
+                "alter table t set tblproperties ('k' = 'abc');",
+                "alter table t set tblproperties (? = ?);",
+            ),
         ] {
             assert_eq!(mask_literals(sql), masked, "{sql}");
         }

@@ -20,7 +20,7 @@ use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, RawQuery, State};
 use axum::response::{IntoResponse, Response};
 use jiff::Timestamp;
-use krishiv_platform_api::audited::{Attempt, Recorder};
+use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
 use krishiv_platform_api::idempotency::{IdempotentRequest, Reservation, StoredAnswer};
 use krishiv_platform_api::operation::{self, Outcome, ResourceRef, Scope};
 use krishiv_platform_api::operation_routes::no_fields;
@@ -35,7 +35,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::act::{answer, find};
-use super::audit::{attempted, record};
+use super::audit::{attempted, others, record};
 use super::engine_views::{AdminMember, Ready, asked, client, ready};
 use super::read::{no_store, workspace};
 use super::wire::{ComputePrincipal, Privilege};
@@ -229,14 +229,12 @@ pub(super) async fn list(
         None => None,
         Some(token) => {
             let key = page::decode(token, &filters, now).map_err(HttpError)?;
-            let opened_at = key.first().and_then(serde_json::Value::as_i64);
-            let id = key.get(1).and_then(serde_json::Value::as_str);
-            Some(
-                opened_at
-                    .zip(id.map(str::to_owned))
-                    // Another list's token.
-                    .ok_or_else(|| HttpError(page::no_longer_valid()))?,
-            )
+            let after = match key.as_slice() {
+                [opened_at, id] => opened_at.as_i64().zip(id.as_str().map(str::to_owned)),
+                // Another list's token.
+                _ => None,
+            };
+            Some(after.ok_or_else(|| HttpError(page::no_longer_valid()))?)
         }
     };
     let compute = ready(&api, &caller, workspace_id, &name, "sessions", true).await?;
@@ -339,7 +337,7 @@ async fn holder(
         .ok_or_else(|| HttpError(ApiError::not_found()))?;
     if !found.known(&compute, caller) {
         // Answers as one that is not there; the refusal has its audit record.
-        return Err(HttpError(ApiError::hidden()));
+        return Err(others(compute.compute_id));
     }
     let member = compute
         .members
@@ -405,7 +403,10 @@ async fn end(
         .end(
             recorder,
             &super::CLOSE_SESSION,
-            &attempted(Some(&id), None),
+            &Changed {
+                details: &[("session", on.1)],
+                ..attempted(Some(&id), None)
+            },
             made,
         )
         .await

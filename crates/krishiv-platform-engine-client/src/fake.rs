@@ -198,6 +198,8 @@ pub struct State {
     pub admin_queries: Vec<AdminQuery>,
     /// Called before each answer of `ListQueries`, with how many it has answered: what changes between two lists.
     pub before_queries: Option<fn(&mut State, usize)>,
+    /// `CancelQuery` cancels, and its answer is lost.
+    pub cancel_unanswered: bool,
     /// How many `ListQueries` it has answered.
     pub queries_answered: usize,
     /// The groups `ListResourceGroups` lists, in this order.
@@ -1177,9 +1179,13 @@ impl UnaryService<CancelQueryRequest> for CancelSvc {
     fn call(&mut self, request: Request<CancelQueryRequest>) -> Self::Future {
         let id = &request.get_ref().query_id;
         let mut state = self.0.lock();
+        let unanswered = state.cancel_unanswered;
         let answer = match state.ops.get_mut(id) {
             Some(op) if op.state == OPERATION_STATE_RUNNING => {
                 op.state = OPERATION_STATE_CANCELLED;
+                if unanswered {
+                    return Box::pin(async { Err(Status::unavailable("the answer is lost")) });
+                }
                 Ok(Response::new(CancelQueryResponse {}))
             }
             _ => Err(engine_error(
