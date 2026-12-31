@@ -384,6 +384,10 @@
     align-items: start;
     gap: var(--space-6) var(--space-8);
   }
+  /* A row measures its own column: beside each other, neither is wide enough for the line to stand beside the name. */
+  .l-lists > :global(section) {
+    container-type: inline-size;
+  }
   .l-lists > section {
     display: grid;
     gap: var(--space-3);

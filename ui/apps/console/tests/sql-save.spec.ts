@@ -111,6 +111,17 @@ test("a new query is saved under a name, opens as that query and saves its edits
   await expect(state(page)).toHaveText("Saved");
 });
 
+test("on a phone Save stands beside the name", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await stubApi(page);
+  await statements(page, {});
+  await savedQueries(page, {});
+  await page.goto("/w/acme/sql");
+  await expect(heading(page)).toHaveText("New query");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("dialog").getByRole("textbox", { name: "Name" })).toBeVisible();
+});
+
 test("a saved query is scheduled: the job has its text and the page says when it runs", async ({ page }) => {
   const stubs = await stubApi(page, { ...SCHEDULING });
   await statements(page, {});
@@ -238,6 +249,8 @@ for (const width of [390, 1440, 3440]) {
         expect(await dialog.evaluate((d) => d.scrollWidth - d.clientWidth)).toBeLessThanOrEqual(0);
         for (const label of await dialog.locator(".sch-rows label").all())
           expect((await label.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+        // The buttons stay in sight; what does not fit scrolls above them.
+        await expect(dialog.getByRole("button", { name: "Schedule" })).toBeInViewport({ ratio: 1 });
         await page.screenshot({ path: info.outputPath(`schedule-${width}-${colorScheme}.png`) });
       });
     });

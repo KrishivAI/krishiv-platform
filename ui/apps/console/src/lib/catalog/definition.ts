@@ -16,13 +16,12 @@ const text = (v: unknown): string | undefined => (typeof v === "string" && v !==
 /** The fields the Definition tab shows, by kind; the Details tab leaves them out. */
 const SHOWN: Record<string, readonly string[]> = {
   view: ["security", "dialects"],
-  table: ["size_bytes"],
   function: ["language", "security", "signature", "body"],
 };
 /** Whether the kind has a Definition tab of this sort. */
-export const isDefined = (kind: string): boolean => kind === "view" || kind === "function";
+export const isDefined = (kind: string): boolean => Object.hasOwn(SHOWN, kind);
 export const withoutShown = (kind: string, details: Details): Record<string, unknown> => {
-  const shown = Object.hasOwn(SHOWN, kind) ? (SHOWN[kind] ?? []) : [];
+  const shown = isDefined(kind) ? (SHOWN[kind] ?? []) : [];
   return Object.fromEntries(Object.entries(details ?? {}).filter(([k]) => !shown.includes(k)));
 };
 

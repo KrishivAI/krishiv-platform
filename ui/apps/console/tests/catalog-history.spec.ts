@@ -67,7 +67,9 @@ test.describe("Catalog explorer and object pages", () => {
     [`GET ${TABLE_API}/stats`]: stats,
   });
 
-  test("History: when the data last changed, rows, size, the trend, and what each commit changed", async ({ page }) => {
+  test("History: the trend of the rows, what each commit changed, and rows and size in the details", async ({
+    page,
+  }) => {
     const items = [stat(12, { operation: "replace", added_records: 0, deleted_records: 0 }), stat(11)];
     const [compacted, ...before] = COMMITS.items;
     await open(page, `${ORDER_PAGE}?tab=history`, {
@@ -75,10 +77,7 @@ test.describe("Catalog explorer and object pages", () => {
       [`GET ${TABLE_API}/commits`]: { json: { items: [{ ...compacted, operation: "replace" }, ...before] } },
     });
     const facts = page.getByRole("region", { name: "Rows over time" });
-    await expect(facts.locator("dt")).toHaveText(["Last data change"]);
-    // The compaction is newer and brought no data.
     const commits = commitsOf(page);
-    await expect(commits.nth(1)).toContainText(await facts.locator("dd").first().innerText());
     await expect(facts.locator(".db-plot svg")).toBeVisible();
     await expect(facts.getByText("A gap is a commit")).toHaveCount(0);
     await expect(commits.nth(1)).toContainText("1,500 rows written");
@@ -216,7 +215,6 @@ test.describe("Catalog explorer and object pages", () => {
       historyWith({ json: { items: [compaction], next_page_token: "s2" } }),
     );
     const facts = page.getByRole("region", { name: "Rows over time" });
-    await expect(facts.locator("dd").first()).toHaveText("None in the statistics read so far");
     // The commit without a row in the statistics is listed, with no counts.
     const second = commitsOf(page).nth(1);
     await expect(second).toContainText("Table changed");
@@ -237,7 +235,6 @@ test.describe("Catalog explorer and object pages", () => {
     fail = false;
     await facts.getByRole("button", { name: "Try again" }).click();
     await expect(second).toContainText("88 rows written");
-    await expect(facts.locator("dd").first()).toHaveText("None in the recorded statistics");
     await expect(facts.getByRole("button")).toHaveCount(0);
   });
 

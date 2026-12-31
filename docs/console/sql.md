@@ -38,7 +38,20 @@ theirs. For now only an admin can save queries; everyone's text is still kept in
 ### Schedule a query
 
 **Schedule** makes a job that runs the text you see. Give it a name, choose when it runs, and the window shows the next
-times before you confirm. The page then says when the query runs. Later changes to the text do not change the job.
+times before you confirm. Later changes to the text do not change the job.
+
+If the last statement gives rows, the window also asks what each run does with them:
+
+| Choice | What each run does |
+|---|---|
+| Replace a table | Replaces the rows of the table with the new ones |
+| Add to a table | Adds the new rows to the table |
+| Only check | Keeps no rows. The run fails when the query gives any, so you hear about it |
+
+The table must exist already. Give its full name: catalog, schema and table.
+
+The page then says when the query runs, with a link to the job. Only the browser you scheduled it in remembers this:
+other people find the job under **Jobs**.
 
 ## Choose a compute
 

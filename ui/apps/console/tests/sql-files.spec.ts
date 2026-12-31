@@ -746,11 +746,12 @@ test("Schedule makes a job with the file's name and the text as typed, before it
   await page.getByRole("toolbar", { name: "Query actions" }).getByRole("button", { name: "Schedule" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("textbox", { name: "Name" })).toHaveValue("late_devices");
+  await dialog.getByRole("radio", { name: "Only check" }).check();
   await dialog.getByRole("button", { name: "Schedule" }).click();
   await expect(dialog).toHaveCount(0);
   expect(jobs).toHaveLength(1);
   expect(jobs[0]?.name).toBe("late_devices");
-  expect(JSON.stringify(jobs[0])).toContain('"SELECT 1 + 1"');
+  expect(JSON.stringify(jobs[0])).toContain("SELECT 1 + 1\\n");
   write();
   await expect.poll(() => fs.puts.map((p) => p.text)).toEqual(["SELECT 1 + 1"]);
 });

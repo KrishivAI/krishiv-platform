@@ -481,7 +481,7 @@
       {#if plain}<div aria-busy={owner.isLoading}><Facts items={facts} /></div>{/if}
       <Lazy load={detailsView} loading={Loading}>
         {#snippet children(DetailsView)}
-          <DetailsView object={o} {dateText} />
+          <DetailsView object={o} measured={plain && last?.total_bytes != null} {dateText} />
         {/snippet}
       </Lazy>
     {:else if tab === "history"}

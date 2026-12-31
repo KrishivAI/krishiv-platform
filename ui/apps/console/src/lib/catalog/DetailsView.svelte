@@ -12,7 +12,13 @@
   import { withoutDefinition } from "./metricview.ts";
   import type { ObjectItem } from "./objects.ts";
 
-  let { object, dateText }: { object: ObjectItem; dateText: (iso: string) => string } = $props();
+  interface Props {
+    object: ObjectItem;
+    /** Whether the page shows the size its last commit measured: the catalog's is then left out. */
+    measured: boolean;
+    dateText: (iso: string) => string;
+  }
+  let { object, measured, dateText }: Props = $props();
 
   const NAMES: Record<string, () => string> = {
     format: d.detFormat,
@@ -35,7 +41,7 @@
       object.kind === "metric_view" ? withoutDefinition(object.details) : withoutShown(object.kind, object.details),
       (n) => dataBytes(n, locale()),
       (v) => (v ? d.yes() : d.no()),
-    ),
+    ).filter((row) => !measured || row.key !== "size_bytes"),
   );
 </script>
 

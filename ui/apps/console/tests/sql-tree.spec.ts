@@ -135,7 +135,9 @@ test("the tree names kinds in words, explains a masked column, and Insert puts a
   );
   const tree = page.getByRole("tree");
   const row = (name: string) => tree.locator(".k-tree-item").filter({ has: page.getByText(name, { exact: true }) });
-  await row("main").click();
+  // The first catalog is open; which of its schemas to open is the person's choice.
+  await expect(row("ops")).toBeVisible();
+  await expect(row("order")).toHaveCount(0);
   await row("ops").click();
   await expect(tree.getByText("Empty, or nothing you can see.")).toBeVisible();
   await row("ops").click();
@@ -177,12 +179,12 @@ test("Show more is a row of the catalog tree: the arrow keys reach it and Enter 
           : { items: [schema("east")], next_page_token: "p2" },
       }),
   );
+  await page.reload();
   const tree = page.getByRole("tree");
   const main = tree.getByRole("treeitem", { name: /^main/ }).first();
-  await main.focus();
-  await page.keyboard.press("ArrowRight");
   const more = tree.getByRole("treeitem", { name: "Show more" });
   await expect(more).toHaveAttribute("aria-level", "2");
+  await main.focus();
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
   await expect(more).toBeFocused();
@@ -207,9 +209,8 @@ test("the focus stays in the catalog tree when Try again reads the page that fai
       return route.fulfill({ json: { items: [schema("west")] } });
     },
   );
+  await page.reload();
   const tree = page.getByRole("tree");
-  await tree.getByRole("treeitem", { name: /^main/ }).first().focus();
-  await page.keyboard.press("ArrowRight");
   await tree.getByRole("button", { name: "Show more" }).click();
   const retry = tree.getByRole("treeitem", { name: /Try again/ });
   await expect(retry).toBeFocused();
@@ -217,4 +218,22 @@ test("the focus stays in the catalog tree when Try again reads the page that fai
   await page.keyboard.press("Enter");
   await expect(tree.getByRole("treeitem", { name: /^west/ })).toBeVisible();
   await expect(tree.getByRole("treeitem", { name: /^east/ })).toBeFocused();
+});
+
+test("the tree opens the way to the tables where there is one way, and what is closed stays closed", async ({
+  page,
+}) => {
+  const [sales] = (SCHEMAS.cat_main as { items: Json[] }).items;
+  await open(page, {}, { [`GET ${WS}/catalogs/cat_main/schemas`]: { json: { items: [sales] } } });
+  const tree = page.getByRole("tree");
+  const item = (name: RegExp) => tree.getByRole("treeitem", { name }).first();
+  await expect(item(/^order/)).toBeVisible();
+  await expect(item(/^samples/)).toHaveAttribute("aria-expanded", "false");
+  await item(/^sales/).focus();
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
+  await expect(item(/^main/)).toHaveAttribute("aria-expanded", "false");
+  await page.keyboard.press("ArrowRight");
+  await expect(item(/^sales/)).toHaveAttribute("aria-expanded", "false");
 });
