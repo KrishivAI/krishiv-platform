@@ -37,8 +37,6 @@ struct Script {
     injected: &'static str,
     /// The reply to a line that starts with the key, in place of the usual one; an empty one is no reply at all.
     replies: HashMap<&'static str, &'static str>,
-    /// How long the server takes before it answers a message.
-    slow_message: Duration,
 }
 
 /// What the server saw: each line, marked with whether it came over TLS.
@@ -148,9 +146,6 @@ async fn talk<S: AsyncRead + AsyncWrite + Unpin>(
                 .write_all(format!("{reply}{}", script.injected).as_bytes())
                 .await?;
             return Ok(true);
-        }
-        if key == "." {
-            tokio::time::sleep(script.slow_message).await;
         }
         stream.write_all(reply.as_bytes()).await?;
     }
@@ -451,16 +446,14 @@ async fn a_server_that_says_nothing_is_a_timeout_and_a_silent_goodbye_is_not() -
     Ok(())
 }
 
-/// The goodbye has its own time: a message accepted just before the deadline was sent.
+/// The goodbye has its own time: with one longer than the whole deadline, an accepted message still was sent.
 #[tokio::test]
-async fn a_message_accepted_late_is_sent_though_the_goodbye_is_silent() -> TestResult {
-    let script = Script {
-        slow_message: Duration::from_millis(1600),
-        ..reply("QUIT", "")
-    };
-    let stand = stand(script).await?;
+async fn the_wait_for_the_goodbye_is_not_in_the_deadline() -> TestResult {
+    let stand = stand(reply("QUIT", "")).await?;
     stand
         .sender
+        .clone()
+        .with_goodbye(Duration::from_millis(2500))
         .send(&server(Encryption::Starttls), &mail())
         .await?;
     assert!(stand.saw("QUIT"));

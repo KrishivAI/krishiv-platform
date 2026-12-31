@@ -101,6 +101,7 @@ pub struct Sender {
     dial: Arc<dyn Dial>,
     trust: Trust,
     deadline: Duration,
+    goodbye: Duration,
 }
 
 impl Sender {
@@ -131,7 +132,14 @@ impl Sender {
             dial,
             trust,
             deadline,
+            goodbye: GOODBYE,
         }
+    }
+
+    /// The same sender, which waits this long for the answer to its goodbye: a test's own time.
+    #[must_use]
+    pub fn with_goodbye(self, goodbye: Duration) -> Self {
+        Self { goodbye, ..self }
     }
 
     /// Whether the operator named `host` as a private host, the only ones reached in clear text.
@@ -160,7 +168,7 @@ impl Sender {
             .await
             .unwrap_or_else(|_| Err(Reason::Timeout.into()))?;
         // Accepted: how the goodbye goes, and whether it is in time, changes nothing.
-        let _ = tokio::time::timeout(GOODBYE, connection.quit()).await;
+        let _ = tokio::time::timeout(self.goodbye, connection.quit()).await;
         Ok(())
     }
 

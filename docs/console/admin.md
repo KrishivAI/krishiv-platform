@@ -38,8 +38,9 @@ The platform can also email these links, and those of **Reset sign-in**, through
 The console has no page for the mail server yet. It is set with
 [`PUT /api/v1/org/mail`](../reference/api/index.md), which takes an admin's browser session and no token:
 
-- **Host and port** of the server, port 25, 465, 587 or 2525. A server on your company network must be one of the
-  hosts the operator allows, see [`KRISHIV_EGRESS_PRIVATE_HOSTS`](../reference/settings.md).
+- **Host and port** of the server, port 25, 465, 587 or 2525. An IPv6 address goes in brackets: `[2001:db8::1]`. A server on
+  your company network must be one of the hosts the operator allows, see
+  [`KRISHIV_EGRESS_PRIVATE_HOSTS`](../reference/settings.md).
 - **Encryption**: `tls` or `starttls`. The server's certificate is checked. `none` is only for a server that the
   operator allows, that has a private address and that asks for no password.
 - **User name and password**, if the server asks for them. The password is stored encrypted and never shown again. If
