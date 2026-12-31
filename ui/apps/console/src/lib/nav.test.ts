@@ -3,7 +3,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   enrolHref,
-  leavesSession,
   loadPart,
   loginHref,
   openingOr,
@@ -60,19 +59,6 @@ describe("loginHref", () => {
   it("says that the person was signed out, with and without a page to come back to", () => {
     expect(loginHref("/w/a", true)).toBe("/login?next=%2Fw%2Fa&session=out");
     expect(loginHref("/", true)).toBe("/login?session=out");
-  });
-});
-
-describe("leavesSession", () => {
-  const to = (id: string | null) => ({ route: { id } });
-  it("is true for the pages before sign-in", () => {
-    expect(leavesSession(to("/(public)/login"))).toBe(true);
-    expect(leavesSession(to("/(public)/enrol"))).toBe(true);
-  });
-  it("is false for the console's pages, for an unknown one and for a page that is closed", () => {
-    expect(leavesSession(to("/(app)/w/[ws]/jobs"))).toBe(false);
-    expect(leavesSession(to(null))).toBe(false);
-    expect(leavesSession(null)).toBe(false);
   });
 });
 

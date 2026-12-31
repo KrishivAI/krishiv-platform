@@ -28,9 +28,10 @@
 
   let other = $state(false);
   const own = $derived(other || problem || !options.some(([v]) => v === value));
-  // It stays while the problem is corrected.
+  // They stay until a usual answer is chosen: also while the problem is corrected, and while what is typed there happens
+  // to be a usual value (an empty time limit is one).
   $effect.pre(() => {
-    if (problem) other = true;
+    if (own) other = true;
   });
 </script>
 

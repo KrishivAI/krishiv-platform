@@ -15,7 +15,7 @@
   import CatalogRow from "#lib/catalog/CatalogRow.svelte";
   import { isOwner } from "#lib/catalog/owner.ts";
   import { catalogsQuery } from "#lib/catalog/queries.ts";
-  import { connectionsQuery } from "#lib/catalog/external.ts";
+  import { connectionsQuery } from "#lib/catalog/connections.ts";
   import { FOREIGN_CATALOGS_SERVED, TABLE_LOADS_SERVED } from "#lib/catalog/served.ts";
   import DataHead from "#lib/frame/DataHead.svelte";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
