@@ -104,8 +104,9 @@ pin, `.github/scripts/sample-bundle.sh`), which the dry run builds too.
 ## The rehearsal
 
 `release-rehearsal.yml` runs the building half of `release.yml` without a tag: every Sunday on `main`, by hand
-(`gh workflow run release-rehearsal.yml --ref main`), and on a pull request that changes the build or the images. It
-runs the same scripts: `release-binaries.sh` for the eight binaries (the log has the time and the disk space left after
+(`gh workflow run release-rehearsal.yml --ref main`), and on a pull request that changes `release.yml`, its scripts, the
+images, the samples or the engine version. A change to the code, the console or `Cargo.lock` does not start it: the
+Sunday run or one by hand shows that. It takes the build images from `release.yml` and runs the same scripts: `release-binaries.sh` for the eight binaries (the log has the time and the disk space left after
 each part), the sample bundle, every image and the strict Trivy scans, and it starts the arm64 postgres image on an
 arm64 machine. The images go to a registry inside the job, so nothing is published. A failed Sunday run opens the issue
 "release rehearsal: failing on main".
@@ -124,8 +125,9 @@ calls the same workflow, so while it fails on `main`, every tag fails too, befor
    its version (`0.2.0-rc.1`, a `-dev` one) skips them, so it is a rehearsal and no go. The journeys are
    J1 to J10, whose steps the maintainers keep outside this repository, and those of
    `crates/platformd/tests/journeys/README.md`.
-3. The newest `release-rehearsal` and nightly `security-scans` runs on `main` passed:
-   `gh run list --workflow release-rehearsal.yml --branch main --limit 1`, and the same with `security-scans.yml`.
+3. `release-rehearsal` and `security-scans` passed on the commit to tag. `gh run list --workflow release-rehearsal.yml
+   --commit <commit>` shows the runs, and the same with `security-scans.yml`; without one, start it by hand on `main`
+   while the commit is its newest.
 4. The engine image of `engine-version.toml` is on GHCR with its attestation:
    `gh attestation verify oci://ghcr.io/krishivai/krishiv:<engine version> -R KrishivAI/krishiv-engine --bundle-from-oci`.
    Without it `images` stops the tag run. The `krishiv` GHCR package must grant read to krishiv-platform's Actions

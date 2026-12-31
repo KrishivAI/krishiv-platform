@@ -32,9 +32,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
   VERSION: 0.0.0-rehearsal
-  TRIVY_SEVERITY: HIGH,CRITICAL
-  TRIVY_IGNORE_UNFIXED: "true"
-  TRIVY_EXIT_CODE: "1"
 jobs:
   images:
     runs-on: ubuntu-latest
@@ -58,8 +55,9 @@ jobs:
         run: |
           binaries=true
           if [ "$GITHUB_EVENT_NAME" = pull_request ] && git diff --quiet HEAD^1 HEAD -- \
-            .github/workflows/release-rehearsal.yml .github/scripts/release-binaries.sh .github/scripts/sample-bundle.sh \
-            deploy/samples deploy/images/platformd-image.sh deploy/images/program-image.sh deploy/images/engine-files.sh; then
+            .github/workflows/release.yml .github/workflows/release-rehearsal.yml \
+            .github/scripts/release-binaries.sh .github/scripts/sample-bundle.sh deploy/samples \
+            deploy/images/platformd-image.sh deploy/images/program-image.sh deploy/images/engine-files.sh; then
             binaries=false
           fi
           echo "binaries=$binaries" >> "$GITHUB_OUTPUT"
@@ -67,7 +65,8 @@ jobs:
         run: |
           crane="$(.github/scripts/ci-tool.sh crane)"
           trivy="$(.github/scripts/ci-tool.sh trivy)"
-          "$crane" registry serve --address 127.0.0.1:5000 > "$RUNNER_TEMP/registry.log" 2>&1 &
+          mkdir "$RUNNER_TEMP/registry"
+          "$crane" registry serve --address 127.0.0.1:5000 --disk "$RUNNER_TEMP/registry" > "$RUNNER_TEMP/registry.log" 2>&1 &
           {
             echo "CRANE=$crane"
             echo "TRIVY=$trivy"
@@ -92,10 +91,15 @@ jobs:
           .github/scripts/postgres-push.sh "$RUNNER_TEMP/postgres" 127.0.0.1:5000/postgres "$VERSION" "$GITHUB_SHA" \
             >> "$RUNNER_TEMP/images"
       - name: Trivy on the images
+        # On this step only, as in release.yml: the third-party scan must see the findings without a fix too.
+        env:
+          TRIVY_SEVERITY: HIGH,CRITICAL
+          TRIVY_IGNORE_UNFIXED: "true"
+          TRIVY_EXIT_CODE: "1"
         run: |
           [ "$(wc -l < "$RUNNER_TEMP/images")" = 2 ] || { echo "::error::not two images"; exit 1; }
           while read -r image; do
-            for arch in amd64 arm64; do "$TRIVY" image --platform "linux/$arch" --scanners vuln,secret "$image"; done
+            for arch in amd64 arm64; do "$TRIVY" image --platform "linux/$arch" --scanners vuln,secret "$image" < /dev/null; done
           done < "$RUNNER_TEMP/images"
       - name: the postgres image for arm64, as a file `docker load` takes
         run: |
@@ -135,7 +139,8 @@ jobs:
 
   binaries:
     needs: images
-    if: needs.images.outputs.binaries == 'true'
+    # Also after a failure in `images`, so that one run shows both.
+    if: ${{ !cancelled() && needs.images.outputs.binaries == 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -149,10 +154,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: the build images release.yml pins
+        run: |
+          for name in NODE_IMAGE IMAGE; do
+            pin=$(sed -n "s/^ *$name: \([^ ]*@sha256:[0-9a-f]*\)\( .*\)\{0,1\}$/\1/p" .github/workflows/release.yml | sort -u)
+            [ "$(grep -c . <<< "$pin")" = 1 ] || { echo "::error::release.yml does not have one $name pin: $pin"; exit 1; }
+            echo "$name=$pin" >> "$GITHUB_ENV"
+          done
       - name: build the console and the binaries (as release.yml)
-        env:
-          NODE_IMAGE: node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214
-          IMAGE: rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d
         run: |
           timeout 150m .github/scripts/release-binaries.sh "$RUNNER_TEMP/rel"
           for pair in x86_64:amd64 aarch64:arm64; do
@@ -163,15 +172,14 @@ jobs:
           done
           rm -rf "$RUNNER_TEMP/rel"
       - name: the sample bundle
-        env:
-          IMAGE: rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d
         run: .github/scripts/sample-bundle.sh "$RUNNER_TEMP/samples"
       - name: every image made from the binaries
         run: |
           CRANE="$(.github/scripts/ci-tool.sh crane)"
           SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
           export CRANE SOURCE_DATE_EPOCH
-          "$CRANE" registry serve --address 127.0.0.1:5000 > "$RUNNER_TEMP/registry.log" 2>&1 &
+          mkdir "$RUNNER_TEMP/registry"
+          "$CRANE" registry serve --address 127.0.0.1:5000 --disk "$RUNNER_TEMP/registry" > "$RUNNER_TEMP/registry.log" 2>&1 &
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' engine-version.toml)
           digest=$("$CRANE" digest "ghcr.io/krishivai/krishiv:$version")
           engine="ghcr.io/krishivai/krishiv@$digest"
@@ -185,11 +193,14 @@ jobs:
       - name: Trivy on the images
         env:
           TRIVY_CACHE_DIR: ${{ runner.temp }}/trivy
+          TRIVY_SEVERITY: HIGH,CRITICAL
+          TRIVY_IGNORE_UNFIXED: "true"
+          TRIVY_EXIT_CODE: "1"
         run: |
           trivy="$(.github/scripts/ci-tool.sh trivy)"
           [ "$(wc -l < "$RUNNER_TEMP/images")" = 6 ] || { echo "::error::not six images"; exit 1; }
           while read -r image; do
-            for arch in amd64 arm64; do "$trivy" image --platform "linux/$arch" --scanners vuln,secret "$image"; done
+            for arch in amd64 arm64; do "$trivy" image --platform "linux/$arch" --scanners vuln,secret "$image" < /dev/null; done
           done < "$RUNNER_TEMP/images"
 
   report:
