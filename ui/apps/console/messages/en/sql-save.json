@@ -29,6 +29,7 @@
   "showRows": "Rows",
   "history": "History",
   "historyNone": "You ran no query in the last week.",
+  "historyMore": "Show more",
   "historyFailed": "The history did not load.",
   "cancelledRun": "Cancelled",
   "rowsTitle": "What happens with the rows",

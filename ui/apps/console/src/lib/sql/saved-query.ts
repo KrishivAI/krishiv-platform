@@ -41,19 +41,49 @@ export function nameOfTitle(title: string, n = 1): string {
   return ((words || "query").slice(0, 64 - end.length).replace(/_+$/, "") || "query") + end;
 }
 
-/** Saves `sql` as a new query; a name already taken gets a number. */
-export async function createSavedQuery(ws: string, title: string, sql: string): Promise<SavedQueryObject> {
+/**
+ * The key of one Save's create whose answer did not come. The next try begins with that name, not with the first one:
+ * a name that was taken may be free by then, and the query that was perhaps made would be made once more under it. Sent
+ * again with the key it had, the server gives the query it made instead of making another.
+ */
+export type CreateKeys = Map<string, string>;
+
+/**
+ * Saves `sql` as a new query; a name already taken gets a number. `keys` lives as long as the Save may be tried
+ * again; `like` is the document whose other fields (parameters, compute, description) the new one takes over.
+ */
+export async function createSavedQuery(
+  ws: string,
+  title: string,
+  sql: string,
+  keys: CreateKeys,
+  like?: SavedQueryObject["document"],
+): Promise<SavedQueryObject> {
+  const document = { version: DOCUMENT_VERSION, ...like, title: title.trim(), sql } as unknown as Sent;
   let taken: unknown;
-  for (let n = 1; n <= NAME_TRIES; n++) {
+  const numbered = (n: number) => {
+    const write = { name: nameOfTitle(title, n), document };
+    return { write, of: JSON.stringify([ws, write]) };
+  };
+  let first = 1;
+  for (let n = 1; n <= NAME_TRIES; n++) if (keys.has(numbered(n).of)) first = n;
+  for (let n = first; n <= NAME_TRIES; n++) {
+    const { write, of } = numbered(n);
+    const key = keys.get(of) ?? crypto.randomUUID();
+    keys.set(of, key);
     try {
-      return body(
+      const made = body(
         await api.POST("/api/v1/w/{ws}/saved-queries", {
           params: { path: { ws } },
-          body: { name: nameOfTitle(title, n), document: { version: DOCUMENT_VERSION, title: title.trim(), sql } },
+          headers: { "Idempotency-Key": key },
+          body: write,
         }),
       );
+      keys.clear();
+      return made;
     } catch (e) {
       if (!(e instanceof ApiError) || e.errorClass !== "KRISHIV_OBJECT_NAME_TAKEN") throw e;
+      keys.delete(of);
       taken = e;
     }
   }
@@ -68,15 +98,17 @@ export function titleOf(q: SavedQueryObject): string {
 
 /**
  * Writes the open query `q`. The document goes back as it was read, fields this console does not know included, with
- * only its text changed. A write without a token is the copy a conflict asks for: a new query beside this one.
+ * only its text changed. A write without a token is the copy a conflict asks for: a new query beside this one, the
+ * same but for its text and title.
  */
 export function savedQueryIo(ws: string, q: SavedQueryObject): SaveIo {
   let held = q;
+  const keys: CreateKeys = new Map();
   return {
     async write(_path: string, sql: string, token: string | undefined): Promise<Written> {
       held =
         token === undefined
-          ? await createSavedQuery(ws, `${titleOf(held)} (copy)`, sql)
+          ? await createSavedQuery(ws, `${titleOf(held)} (copy)`, sql, keys, held.document)
           : body(
               await api.PATCH("/api/v1/w/{ws}/saved-queries/{saved_query}", {
                 params: { path: { ws, saved_query: held.id }, header: ifMatch(Number(token)) },

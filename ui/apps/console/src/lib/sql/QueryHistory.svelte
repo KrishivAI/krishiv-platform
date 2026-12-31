@@ -4,7 +4,7 @@
      while it is kept; when it is not, the row offers the text, which opens as a new file (the record's text is masked,
      so it is never run from here). Loaded when it is first opened. -->
 <script lang="ts">
-  import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
+  import { createInfiniteQuery, createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
   import { durationText } from "#lib/format.ts";
   import * as s from "#lib/i18n/gen/sql-save.ts";
@@ -32,7 +32,15 @@
 
   const client = useQueryClient();
   const me = createQuery(() => meQuery());
-  const recent = createQuery(() => recentQuery(ws, me.data?.id));
+  const recent = createInfiniteQuery(() => recentQuery(ws, me.data?.id));
+
+  let list: HTMLElement;
+  async function more(): Promise<void> {
+    if (recent.isFetchingNextPage) return;
+    const read = await recent.fetchNextPage();
+    // The button goes with the last page, and must not take the focus along.
+    if (!read.hasNextPage) list.focus();
+  }
 
   // The statement is read before the panel turns to it: it may have expired since the list was read.
   const show = createMutation(() => ({
@@ -65,13 +73,13 @@
   };
 </script>
 
-<div class="sqlx-hist" tabindex="-1" {@attach (el: HTMLElement) => el.focus()}>
-  {#if recent.isError || me.isError}
+<div class="sqlx-hist" tabindex="-1" bind:this={list} {@attach (el: HTMLElement) => el.focus()}>
+  {#if me.isError || (recent.isError && !recent.isFetchNextPageError)}
     <p class="sqlx-qs-n">
       <span role="alert">{s.historyFailed()}</span>
       <button type="button" class="k-btn k-btn--sm" onclick={() => void recent.refetch()}>{s.queriesRetry()}</button>
     </p>
-  {:else if recent.data?.length === 0}
+  {:else if recent.data?.length === 0 && !recent.hasNextPage}
     <p class="sqlx-qs-n">{s.historyNone()}</p>
   {/if}
   <ul>
@@ -93,4 +101,12 @@
       </li>
     {/each}
   </ul>
+  {#if recent.hasNextPage}
+    <p class="sqlx-qs-n">
+      {#if recent.isFetchNextPageError}<span role="alert">{s.historyFailed()}</span>{/if}
+      <button type="button" class="k-btn k-btn--sm" onclick={() => void more()}>
+        {s.historyMore()}
+      </button>
+    </p>
+  {/if}
 </div>

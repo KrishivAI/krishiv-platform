@@ -125,11 +125,12 @@ back. **Details for support** holds the error class and the support id.
 
 On a phone the same menu has **Choose the compute**, which shows the choice again after a run.
 
-**History**, in the menu with three dots, lists the queries you ran in the last week.
+**History**, in the menu with three dots, lists the queries you ran in the last week, the newest first. **Show more**
+lists older ones.
 
-A query goes on when you leave the page. When you come back, the results area offers your last query of the past 24
-hours: **Show its result** while the result is kept, or **Open its text**, which opens it as a new file. The text has
-its values masked, so put the values back before you run it.
+A query goes on when you leave the page. When you come back, click it in the history: its result shows while it is
+kept. When it is not, or when the query failed or was cancelled, **Open its text** opens the text as a new file. The
+text has its values masked, so put the values back before you run it.
 
 ## Share a result
 

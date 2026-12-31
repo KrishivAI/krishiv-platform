@@ -36,6 +36,7 @@ export const onCompute = (values: { result: string | number; compute: string | n
 export const showRows = (): string => msg("sql-save", "showRows", "Rows");
 export const history = (): string => msg("sql-save", "history", "History");
 export const historyNone = (): string => msg("sql-save", "historyNone", "You ran no query in the last week.");
+export const historyMore = (): string => msg("sql-save", "historyMore", "Show more");
 export const historyFailed = (): string => msg("sql-save", "historyFailed", "The history did not load.");
 export const cancelledRun = (): string => msg("sql-save", "cancelledRun", "Cancelled");
 export const rowsTitle = (): string => msg("sql-save", "rowsTitle", "What happens with the rows");

@@ -240,6 +240,7 @@
     answered(asked);
     if (!shows || editor?.read().doc !== asked.sql) return;
     titles[path] = title;
+    if (ranFile === from && !reopened) ranFile = path;
     setJobs(moveJob(jobs, from, path));
     for (const other of asks) if (other.ws === w && other.from === from) other.from = path;
     if (from === DRAFT) {
@@ -387,6 +388,7 @@
       await prior.flush();
       if (token !== openToken || gone) return;
       opening = false;
+      if (prior.path && w === ws && ranFile === DRAFT && !reopened) ranFile = prior.path;
       if (prior.path && given !== undefined && w === ws) {
         // The earlier new query is a file now, and the table asked for starts the next one.
         setTabs(w, openTab(renameTab(tabs, DRAFT, prior.path), DRAFT), DRAFT);
@@ -584,6 +586,8 @@
   let runId = $state<string>();
   let ranFrom = $state({ line: 0, column: 0 });
   let ranText = $state("");
+  // The file the shown run was sent from, which its downloads are named after; "" for one of the history.
+  let ranFile = $state(DRAFT);
   let ranAgain = $state(false);
   let submitting = $state(false);
   let cancelling = $state(false);
@@ -743,6 +747,7 @@
   const failedAt = $derived(engineAt ? editorPosition(engineAt, ranFrom, ranText) : null);
   // The position is in the editor's text only while that is the text the run read: not after an edit, another
   // file or a run again (the details stay; the mark and "Go to line" do not).
+  const downloadFile = $derived(savedQueryName(ranFile) === undefined ? ranFile : nameOf(ranFile));
   const inEditor = $derived(!ranAgain && ranVersion !== undefined && ranVersion === docVersion);
   $effect(() => {
     if (!s || s.state !== "failed" || markedFor === s.id) return;
@@ -807,6 +812,7 @@
     callError = undefined;
     lastRun = undefined;
     ranText = "";
+    ranFile = DRAFT;
     ranVersion = undefined;
     ranAgain = true;
     lastVisible = -1;
@@ -840,6 +846,7 @@
     lastRun = p;
     ranFrom = p.from;
     ranText = p.text;
+    if (!p.again) ranFile = file;
     ranAgain = p.again === true;
     ranVersion = p.again ? undefined : p.version;
     // A cancel of the last statement still on its way says nothing about this one.
@@ -1152,7 +1159,7 @@
             <ErrorState read error={openError} onRetry={() => void open(ws, file, true)} />
           {:else if opening}
             <p class="sqlx-ok" role="status" aria-live="polite">{m.opening({ name: tabName(file) })}</p>
-          {:else if noCompute}
+          {:else if noCompute && !reopened}
             <Empty icon="cpu" title={m.noComputeTitle()} body={m.noComputeBody()} />
           {:else if stopped && runError}
             {@const compute = stopped}
@@ -1196,8 +1203,9 @@
                 />
               {/snippet}
             </Lazy>
+            {#if reopened}<div class="sqlx-strip">{@render runAgain()}</div>{/if}
           {:else if s?.state === "cancelled" && held.rows.length === 0}
-            {@render goneState("cancelled")}
+            {@render goneState("cancelled", reopened ? runAgain : undefined)}
           {:else if s && command}
             <div class="sqlx-strip"><span role="status">{m.commandDone({ time })}</span></div>
           {:else if problem === "expired"}
@@ -1221,6 +1229,7 @@
               {@const statement = s}
               <div class="sqlx-strip">
                 <span role="status" aria-live="polite">{doneLine}</span>
+                {#if reopened && s.state === "cancelled"}{@render runAgain()}{/if}
                 {#await loadPart(() => import("#lib/sql/ResultActions.svelte")) then { default: ResultActions }}
                   <ResultActions
                     {ws}
@@ -1228,7 +1237,7 @@
                     {statement}
                     {columns}
                     download={downloadId}
-                    file={isSaved ? nameOf(file) : file}
+                    file={downloadFile}
                     bind:view
                   />
                 {:catch}{/await}
@@ -1251,11 +1260,7 @@
                       {m.truncatedRunning()}
                     {:else if downloadId}
                       {#await loadPart(() => import("#lib/sql/Downloads.svelte")) then { default: Downloads }}
-                        <Downloads
-                          workspace={workspaceId.data}
-                          statement={downloadId}
-                          file={isSaved ? nameOf(file) : file}
-                        />
+                        <Downloads workspace={workspaceId.data} statement={downloadId} file={downloadFile} />
                       {:catch}{/await}
                     {/if}
                   </p>

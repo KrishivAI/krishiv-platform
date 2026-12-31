@@ -4,7 +4,7 @@
 // the version read, and a schedule makes a job of its text. The list beside the editor holds the saved queries.
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { gate, statement, statements, typeSql, WS, type Json } from "./sql-page";
-import { CAPABILITIES, followLink, NOW, stubApi } from "./stubs";
+import { CAPABILITIES, followLink, NOW, queryRow, stubApi } from "./stubs";
 
 const NAME = "volume_by_symbol";
 const TITLE = "Volume by symbol";
@@ -171,6 +171,26 @@ test("a save answered while another query shows leaves that one open", async ({ 
   await expect(page.getByRole("textbox", { name: "SQL statement" })).toContainText("GROUP BY symbol");
 });
 
+test("a download is named after the query it came from, not after the open one", async ({ page }) => {
+  const past = queryRow({ query_id: "q_past", state: "finished", statement_text: "SELECT 7", statement_id: "st-1" });
+  await stubApi(page, { [`GET ${WS}/queries`]: { json: { items: [past], next_page_token: null } } });
+  await statements(page, {});
+  await savedQueries(page, { [NAME]: saved(NAME, TITLE, SQL) });
+  await page.goto(`/w/acme/sql/query:${NAME}`);
+  await expect(heading(page)).toHaveText(TITLE);
+  await actions(page).getByRole("button", { name: "Run", exact: true }).click();
+  const csv = page.getByRole("link", { name: "CSV", exact: true });
+  await expect(csv).toHaveAttribute("download", `${TITLE}.csv`);
+  // Another query is opened: the panel still has this one's rows.
+  await followLink(page, "/w/acme/sql");
+  await expect(heading(page)).toHaveText("New query");
+  await expect(csv).toHaveAttribute("download", `${TITLE}.csv`);
+  await page.getByRole("button", { name: "More actions: New query" }).click();
+  await page.getByRole("menuitem", { name: "History" }).click();
+  await page.getByRole("complementary", { name: "History" }).getByRole("button", { name: "SELECT 7" }).click();
+  await expect(csv).toHaveAttribute("download", "result.csv");
+});
+
 test("a name that is taken gets a number", async ({ page }) => {
   await stubApi(page);
   await statements(page, {});
@@ -198,6 +218,32 @@ test("notebooks of My files open by their file id; query files are not listed wh
   await page.goto("/w/acme/sql");
   await expect(page.getByRole("link", { name: "Late orders" })).toHaveAttribute("href", "/w/acme/notebooks/fil_7");
   await expect(page.getByRole("link", { name: "old.sql" })).toHaveCount(0);
+});
+
+test("more files of My files than one page are read when asked", async ({ page }) => {
+  const file = (path: string, file_id: string) => ({ path, file_id, size: 10, version: "v", modified_at: NOW });
+  await stubApi(page, {
+    [`GET ${WS}/lookup?name=me.files&kind=volume`]: {
+      json: { items: [{ id: "vol_mine", kind: "volume", full_name: "users.asha.files" }] },
+    },
+  });
+  await page.route(
+    (url) => url.pathname === `${WS}/volumes/vol_mine/files`,
+    (route) =>
+      route.fulfill({
+        json: new URL(route.request().url()).searchParams.get("page_token")
+          ? { files: [file("Late orders.ipynb", "fil_7")], folders: [] }
+          : { files: [file("notes.txt", "fil_8")], folders: [], next_page_token: "p2" },
+      }),
+  );
+  await statements(page, {});
+  await savedQueries(page, {});
+  await page.goto("/w/acme/sql");
+  const list = page.getByRole("region", { name: "Queries and notebooks" });
+  const more = list.getByRole("button", { name: "Show more" });
+  await more.click();
+  await expect(list.getByRole("link", { name: "Late orders" })).toBeVisible();
+  await expect(more).toHaveCount(0);
 });
 
 test("on a phone the compute can be chosen after a run too", async ({ page }) => {
@@ -309,6 +355,39 @@ test("the job is what the window said when Schedule was pressed", async ({ page 
   const sent = stubs.sent.find((s) => s.path === `${WS}/jobs` && s.method === "POST")?.request.postDataJSON() as Json;
   expect(sent.name).toBe(NAME);
   expect(JSON.stringify(sent)).toContain("INSERT OVERWRITE");
+});
+
+test("the table changed while the job is being made does not let Schedule make a second one", async ({ page }) => {
+  const { held, open: answer } = gate();
+  const stubs = await stubApi(page, { ...SCHEDULING });
+  await statements(page, {});
+  await savedQueries(page, { [NAME]: saved(NAME, TITLE, SQL) });
+  let made = 0;
+  await page.route(
+    (url) => url.pathname === `${WS}/jobs`,
+    async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      made++;
+      await held;
+      return route.fallback();
+    },
+  );
+  await page.goto(`/w/acme/sql/query:${NAME}`);
+  await actions(page).getByRole("button", { name: "Schedule" }).click();
+  const dialog = page.getByRole("dialog");
+  const go = dialog.locator("footer .k-btn--primary");
+  await dialog.getByRole("combobox", { name: "Table" }).fill(TABLE);
+  await go.click();
+  await expect.poll(() => made).toBe(1);
+  await expect(go).toBeDisabled();
+  await dialog.getByRole("combobox", { name: "Table" }).evaluate((el: HTMLInputElement) => {
+    el.value = "main.sales.other";
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await expect(go).toBeDisabled();
+  answer();
+  await expect(dialog).toHaveCount(0);
+  expect(stubs.sent.filter((s) => s.path === `${WS}/jobs` && s.method === "POST")).toHaveLength(1);
 });
 
 test("a job name that is taken is said at the name", async ({ page }) => {

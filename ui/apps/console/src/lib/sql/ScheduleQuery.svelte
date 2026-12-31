@@ -121,7 +121,7 @@
       ? undefined
       : tried && !wholeName(table)
         ? m.tableNeeded()
-        : create.error instanceof NoSuchTable
+        : create.error instanceof NoSuchTable && create.variables?.table === table.trim()
           ? m.tableMissing()
           : undefined,
   );
@@ -194,7 +194,7 @@
           <input
             class="k-input"
             {...at}
-            bind:value={() => table, (v) => ((table = v), create.reset())}
+            bind:value={table}
             list="{id}-tables"
             autocomplete="off"
             autocapitalize="off"
