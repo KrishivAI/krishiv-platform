@@ -3,7 +3,8 @@
 //! `POST /api/v1/w/{ws}/connections/{con}:test`: whether a connection can reach and read its database, as it is saved
 //! or with changes that are not saved. The data plane does the test ([`super::external`]); the answer is an operation.
 //!
-//! The saved connection needs `USE`. Changes need `MANAGE`, and `READ` on the secret when they send it to another
+//! The saved connection needs `USE`, and the caller to be in the workspace, whose operations only its members read.
+//! Changes need `MANAGE`, and `READ` on the secret when they send it to another
 //! place, as saving them would. A test tells which addresses answer in the platform's network, so a workspace has
 //! [`PER_MINUTE`] of them a minute.
 
@@ -19,7 +20,9 @@ use krishiv_platform_api::operation::{self, Operation, ResourceRef, Scope};
 use krishiv_platform_api::operation_routes::{signed_in, workspace_of};
 use krishiv_platform_api::{ApiRouter, Audit, Caller, HttpError, Method, MountError, RouteEntry};
 use krishiv_platform_store::TenantTx;
-use krishiv_platform_types::{ApiError, ConnectionId, ErrorCode, PlatformId, WorkspaceId};
+use krishiv_platform_types::{
+    ApiError, ConnectionId, ErrorCode, ErrorEnvelope, PlatformId, WorkspaceId,
+};
 use serde::Deserialize;
 use serde_json::Value;
 use utoipa::ToSchema;
@@ -27,6 +30,7 @@ use uuid::Uuid;
 
 use super::binding::BindingKind;
 use super::check::{self, Checked, SecretNames};
+use super::object::object_in;
 use super::routes::{
     Asked, ConnectionOptions, USER, allowed, changed, connection_of, manifest_of, object,
     put_secrets, reads_all, secrets,
@@ -71,7 +75,7 @@ pub static TEST_CONNECTION: RouteEntry = RouteEntry::new(
 .doc(Doc {
     operation_id: "test_connection",
     summary: "Tests whether the connection reaches its database, signs in and may read, from the platform's data \
-              plane. It needs `USE` on the connection. A body tests changes that are not saved, which needs `MANAGE`, \
+              plane. It needs `USE` on the connection and on the workspace. A body tests changes that are not saved, which needs `MANAGE`, \
               and `READ` on the secret when they send it to another place. `read.replica_host` is not tested. The \
               operation's `progress` has `checked_from` and `checks`: each with `name`, `result` (`passed`, `failed` \
               or `not_run`) and, when it failed, `reason`, `message`, `fix` and perhaps `sqlstate`. A workspace may begin 10 \
@@ -79,9 +83,21 @@ pub static TEST_CONNECTION: RouteEntry = RouteEntry::new(
     request: Some(schema::<TestConnection>),
     answers: &[
         Answer::json(202, "The test's operation.", schema::<Operation>),
-        Answer::empty(400, "This kind of connection has no test yet, or a change cannot be used."),
-        Answer::empty(409, "The connection has no secret to sign in with, or its secret is gone."),
-        Answer::empty(429, "Too many tests; `Retry-After` says when the next one may begin."),
+        Answer::json(
+            400,
+            "This kind of connection has no test yet, or a change cannot be used.",
+            schema::<ErrorEnvelope>,
+        ),
+        Answer::json(
+            409,
+            "The connection has no secret to sign in with, or its secret is gone.",
+            schema::<ErrorEnvelope>,
+        ),
+        Answer::json(
+            429,
+            "Too many tests; `Retry-After` says when the next one may begin.",
+            schema::<ErrorEnvelope>,
+        ),
     ],
 });
 
@@ -91,7 +107,7 @@ fn asked_changes(body: &Bytes) -> Result<TestConnection, ApiError> {
     if body.iter().all(u8::is_ascii_whitespace) {
         return Ok(TestConnection::default());
     }
-    serde_json::from_slice(body).map_err(|_| {
+    object_in(body).map_err(|_| {
         field(
             "body",
             "It must be a JSON object with `options`, `secret_refs`, both or neither.",
@@ -154,6 +170,13 @@ impl Connections {
                 ));
             }
             Right::Allowed => {}
+        }
+        // An organization admin manages every connection, and reads the operations of a workspace only from inside.
+        if !view.uses_workspace() {
+            return Err(ApiError::new(
+                ErrorCode::PermissionDenied,
+                "The result of a test is read in the workspace, so this needs USE on the workspace. Join it first.",
+            ));
         }
         let changes = item.options.is_some() || item.secret_refs.is_some();
         if changes {
@@ -311,7 +334,13 @@ mod tests {
             asked_changes(&Bytes::from_static(b"{}")).ok(),
             Some(TestConnection::default())
         );
-        for body in ["{\"password\":\"hunter2\"}", "\"hunter2\"", "hunter2"] {
+        for body in [
+            "{\"password\":\"hunter2\"}",
+            "\"hunter2\"",
+            "hunter2",
+            "[]",
+            "[{\"host\": \"hunter2\"}]",
+        ] {
             let refusal = asked_changes(&Bytes::copy_from_slice(body.as_bytes()));
             assert!(
                 matches!(&refusal, Err(e) if e.code() == ErrorCode::InvalidRequest

@@ -119,6 +119,10 @@ impl RightsView for View {
         self.right(&self.full, [], Verb::Create(Kind::Connection)) == Right::Allowed
     }
 
+    fn uses_workspace(&self) -> bool {
+        self.right(&self.data, [], Verb::Use) == Right::Allowed
+    }
+
     fn connection(&self, id: Uuid, owner: Uuid, need: Need) -> Right {
         let verb = match need {
             Need::Use => Verb::Use,

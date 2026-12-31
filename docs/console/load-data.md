@@ -265,7 +265,7 @@ who manage it also see the user, the read limits and which secrets it uses.
 | `port` | 5432 | The server's port |
 | `database` | required | One database, as PostgreSQL names it |
 | `user` | required | The database user |
-| `tls` | `verify-full` | How the server's certificate is checked: `verify-full` or `verify-ca`. A connection without TLS is not possible |
+| `tls` | `verify-full` | How the server's certificate is checked: `verify-full`, or `verify-ca`, which does not check the host name. `verify-ca` needs a certificate authority of your own, which a connection cannot have yet. A connection without TLS is not possible |
 | `read.replica_host` | none | A replica to read from in place of `host` |
 | `read.max_sessions` | 4 | The most sessions that the workspace opens at once, 1 to 64 |
 | `read.statement_timeout_seconds` | 300 | After how many seconds the server ends a statement, at most 86,400 |
@@ -330,7 +330,8 @@ If you do not see a connection that others use, ask its owner for `USE`.
 
 `POST /api/v1/w/{ws}/connections/{con}:test` asks the platform's data plane to sign in to the database and look at what
 the user may read. No table is read. A test without a body uses the connection as it is saved. To try changes before you
-save them, send them in the body, as `options` and `secret_refs`; nothing of the body is saved. The server in
+save them, send them in the body, as `options` and `secret_refs`; nothing of the body is saved. The result is read in
+the workspace, so an organization admin who is not in the workspace joins it first. The server in
 `read.replica_host` is not tested, so a test that succeeds says nothing about it.
 
 The answer is an operation. Ask for it until it has ended; its `progress` then lists each check with its result and,
