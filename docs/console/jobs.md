@@ -52,7 +52,9 @@ parameter `item`, which is the item's name.
 
 **Compute, time limit and parameters** holds the settings of the whole job:
 
-- **Compute** is `auto`, `shared:<name>` for a compute of the workspace, or `job:<size>` for one made for each run.
+- **Compute** is `auto`, `shared:<name>` for a compute of the workspace, or `job:<size>` for one made for each run. If
+  there is only one compute that you may use, a new job runs on it and there is nothing to choose. A saved job that
+  runs elsewhere stays there until you choose **Run on** that compute.
 - **Time limit of a run** counts for all tasks together.
 - **Parameters** have a name and a default. A statement reads one as `:name`. The value is bound as a string, never
   pasted into the text.

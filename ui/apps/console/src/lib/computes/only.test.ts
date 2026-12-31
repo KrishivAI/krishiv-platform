@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+import { describe, expect, it } from "vitest";
+import { boardCompute, newJobCompute, onlyCompute } from "./only";
+
+const compute = (name: string, kind = "shared", privileges = ["USE", "RUN"]) => ({ name, kind, privileges });
+
+describe("the only compute", () => {
+  it("is the one compute a person may use", () => {
+    expect(onlyCompute([compute("etl")])?.name).toBe("etl");
+  });
+  it.each([[undefined], [[]], [[compute("etl"), compute("bi")]]])("is none for %j", (usable) => {
+    expect(onlyCompute(usable)).toBeUndefined();
+  });
+  it("does not count the computes made for runs and pipelines", () => {
+    const made = [compute("run-1", "job"), compute("p-1", "pipeline")];
+    expect(onlyCompute([...made, compute("etl")])?.name).toBe("etl");
+    expect(onlyCompute(made)).toBeUndefined();
+  });
+});
+
+describe("a new job", () => {
+  it("runs on the only compute", () => {
+    expect(newJobCompute([compute("etl")])).toBe("shared:etl");
+  });
+  it("is automatic with none, with several, and without RUN on the only one", () => {
+    expect(newJobCompute(undefined)).toBe("auto");
+    expect(newJobCompute([])).toBe("auto");
+    expect(newJobCompute([compute("etl"), compute("bi")])).toBe("auto");
+    expect(newJobCompute([compute("etl", "shared", ["USE"])])).toBe("auto");
+  });
+});
+
+it("stores a dashboard's compute by name, and the one named default as null", () => {
+  expect(boardCompute("etl")).toBe("etl");
+  expect(boardCompute("default")).toBeNull();
+});

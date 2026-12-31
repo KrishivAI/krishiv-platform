@@ -8,6 +8,7 @@ register("computes", { "en-XA": () => import("./computes.en-XA.json") });
 
 export const title = (): string => msg("computes", "title", "Computes");
 export const newCompute = (): string => msg("computes", "newCompute", "New compute");
+export const secondCompute = (): string => msg("computes", "secondCompute", "Use a second compute to keep jobs away from people's queries.");
 export const filterName = (): string => msg("computes", "filterName", "Filter by name");
 export const filterNameLabel = (): string => msg("computes", "filterNameLabel", "Filter computes by name");
 export const filterState = (): string => msg("computes", "filterState", "State");

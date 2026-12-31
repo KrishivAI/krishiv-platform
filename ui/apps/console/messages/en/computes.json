@@ -1,6 +1,7 @@
 {
   "title": "Computes",
   "newCompute": "New compute",
+  "secondCompute": "Use a second compute to keep jobs away from people's queries.",
   "filterName": "Filter by name",
   "filterNameLabel": "Filter computes by name",
   "filterState": "State",

@@ -12,8 +12,10 @@
   import { page } from "$app/state";
   import { untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
-  import { createMutation, useQueryClient } from "@tanstack/svelte-query";
+  import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, body } from "#lib/api/client.ts";
+  import { newJobCompute } from "#lib/computes/only.ts";
+  import { usableComputesQuery } from "#lib/computes/queries.ts";
   import { showSection } from "#lib/frame/sections.svelte.ts";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
@@ -40,7 +42,11 @@
   let values = $state(structuredClone(first));
   /** The form before the person typed in it: with what the file filled in. */
   let start = $state(first);
-  const changed = $derived(JSON.stringify(values) !== JSON.stringify(start));
+  // The only compute is filled in by the form, not by the person.
+  const computes = createQuery(() => usableComputesQuery(ws));
+  const own = $derived(newJobCompute(computes.data?.items));
+  const withCompute = (v: JobFormValues) => JSON.stringify({ ...v, compute: v.compute || own });
+  const changed = $derived(withCompute(values) !== withCompute(start));
   let note = $state("");
 
   const jobList = () => import("#lib/jobs/JobList.svelte");
@@ -50,13 +56,19 @@
   showSection("left", () => (beside.current ? { label: em.crumb(), body: jobs } : undefined));
 
   const create = createMutation(() => ({
-    mutationFn: async (v: JobFormValues) =>
-      body(
+    mutationFn: async (v: JobFormValues) => {
+      // Sent before the computes were read: they are waited for, so that the job does not run elsewhere unseen.
+      const usable = v.compute
+        ? undefined
+        : await client.ensureQueryData(usableComputesQuery(ws)).catch(() => undefined);
+      const compute = v.compute || newJobCompute(usable?.items);
+      return body(
         await api.POST("/api/v1/w/{ws}/jobs", {
           params: { path: { ws } },
-          body: { name: v.name.trim(), definition: definitionOf(v) },
+          body: { name: v.name.trim(), definition: definitionOf({ ...v, compute }) },
         }),
-      ),
+      );
+    },
     onSuccess: async (job: { id: string }) => {
       await client.invalidateQueries({ queryKey: jobKeys.jobs(ws) });
       await goto(resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: job.id }));

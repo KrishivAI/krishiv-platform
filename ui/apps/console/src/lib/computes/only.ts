@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+// With exactly one compute that a person may use there is nothing to choose: the forms use it and show no list.
+import type { Compute } from "./model.ts";
+
+type Usable = Pick<Compute, "name" | "kind" | "privileges">;
+
+/** A compute to choose: not one that the server made for a run or a pipeline. */
+export const toChoose = (c: Pick<Compute, "kind">): boolean => c.kind !== "job" && c.kind !== "pipeline";
+
+/** The one compute, or undefined with none or several to choose. */
+export function onlyCompute<C extends Pick<Usable, "kind">>(usable: readonly C[] | undefined): C | undefined {
+  const own = usable?.filter(toChoose) ?? [];
+  return own.length === 1 ? own[0] : undefined;
+}
+
+/**
+ * Where a new job runs until the person chooses: on the only compute, else `auto`. The server's `auto` makes a compute
+ * for each run and never takes a shared one. A run needs `RUN` on the compute it names.
+ */
+export function newJobCompute(usable: readonly Usable[] | undefined): string {
+  const only = onlyCompute(usable);
+  return only?.privileges.includes("RUN") ? `shared:${only.name}` : "auto";
+}
+
+/** What a dashboard on this compute stores: null is the compute named `default`, any other is stored by its name. */
+export const boardCompute = (name: string): string | null => (name === "default" ? null : name);

@@ -6,6 +6,8 @@
   import { resolve } from "$app/paths";
   import { createMutation, useQueryClient } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
+  import { boardCompute, onlyCompute } from "#lib/computes/only.ts";
+  import { usableComputesQuery } from "#lib/computes/queries.ts";
   import * as e from "#lib/i18n/gen/dashboards-edit.ts";
   import * as m from "#lib/i18n/gen/dashboards.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -28,8 +30,13 @@
   /** Counts the times the dialog opened: a creation sent before it was closed and opened again does not close it. */
   let opened = 0;
   const create = createMutation(() => ({
-    mutationFn: (o: { name: string; title: string; opened: number }) =>
-      createDashboard(ws, o.name, blankDocument(o.title)),
+    mutationFn: async (o: { name: string; title: string; opened: number }) => {
+      // Without a compute the server runs a dashboard on the one named `default`, which may not be the one there is.
+      const usable = await client.ensureQueryData(usableComputesQuery(ws)).catch(() => undefined);
+      const only = onlyCompute(usable?.items);
+      const compute = only ? boardCompute(only.name) : null;
+      return createDashboard(ws, o.name, { ...blankDocument(o.title), ...(compute ? { compute } : {}) });
+    },
     onSuccess: async (made, o) => {
       client.setQueryData(dashboardQuery(ws, made.id).queryKey, made);
       void client.invalidateQueries({ queryKey: dashboardsKey(ws), refetchType: "none" });

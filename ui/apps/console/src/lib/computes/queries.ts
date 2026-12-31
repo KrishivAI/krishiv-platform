@@ -4,6 +4,7 @@
 // stream refreshes them all.
 import { ApiError, api, body } from "#lib/api/client.ts";
 import { frameKeys as keys } from "#lib/frame-query.ts";
+import { toChoose } from "./only.ts";
 
 /** The sessions tab polls every 10 s while the page is visible. */
 export const SESSIONS_POLL_MS = 10_000;
@@ -53,10 +54,10 @@ export const computesQuery = (ws: string) => ({
   queryFn: () => allComputes(ws, false),
 });
 
-/** The frame's compute picker: the computes the person may `USE`. */
+/** What a person can choose: the computes they may `USE`, without those made for a run or a pipeline. */
 export const usableComputesQuery = (ws: string) => ({
   queryKey: keys.usableComputes(ws),
-  queryFn: () => allComputes(ws, true),
+  queryFn: async () => ({ items: (await allComputes(ws, true)).items.filter(toChoose) }),
 });
 
 /**

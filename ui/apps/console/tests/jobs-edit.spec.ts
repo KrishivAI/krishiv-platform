@@ -4,7 +4,7 @@
 // test "create a two-task job with a daily schedule; the next-five-times preview matches the time zone", the
 // server's problems at their fields, and an edit that sends only what changed with `If-Match`.
 import { expect, test, type Page } from "@playwright/test";
-import { CAPABILITIES_CREATE_JOB, DAILY, job, JOBS, NOW, stubApi, type Overrides } from "./stubs";
+import { CAPABILITIES_CREATE_JOB, COMPUTES, DAILY, job, JOBS, NOW, stubApi, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 async function open(page: Page, path: string, overrides: Overrides = {}) {
@@ -553,4 +553,64 @@ test("what happens while the last run is going is under More options, and is sen
   const patch = stubs.sent.find((s) => s.method === "PATCH");
   const sent = patch?.request.postDataJSON() as { definition: { triggers: { overlap: string }[] } };
   expect(sent.definition.triggers.map((t) => t.overlap)).toEqual(["queue"]);
+});
+
+/** One compute to choose, beside one that the server made for a run. */
+const ONE_COMPUTE: Overrides = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes": {
+    json: {
+      items: COMPUTES.items.flatMap((c) =>
+        c.name === "etl-m" ? [c] : c.name === "bi" ? [{ ...c, name: "run-7", kind: "job" }] : [],
+      ),
+    },
+  },
+};
+const POST_JOB: Overrides = {
+  "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs": { status: 201, json: CREATED },
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_nightly_stats": { json: CREATED },
+};
+
+test("with one compute a new job runs on it, and nothing asks which", async ({ page }) => {
+  const stubs = await open(page, "/w/acme/jobs?new=query", { ...ONE_COMPUTE, ...POST_JOB });
+  const dialog = page.getByRole("dialog", { name: "New job" });
+  const runsOn = dialog.getByRole("group", { name: "Runs on" });
+  await expect(runsOn).toHaveText("Runs on etl-m");
+  await expect(runsOn.getByRole("combobox")).toHaveCount(0);
+  await expect(runsOn.getByRole("button")).toHaveCount(0);
+  await fitsEverywhere(page, dialog, { modal: true });
+  await dialog.getByLabel("Query", { exact: true }).fill("SELECT 1");
+  await dialog.getByLabel("Name", { exact: true }).fill("nightly_stats");
+  await dialog.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(page).toHaveURL(/\/jobs\/job_nightly_stats$/);
+  const post = stubs.sent.find((s) => s.method === "POST" && s.path.endsWith("/jobs"));
+  expect(post?.request.postDataJSON()).toMatchObject({ definition: { compute: "shared:etl-m" } });
+});
+
+test("with one compute the job editor fills it in, which is no change to ask about", async ({ page }) => {
+  await open(page, "/w/acme/jobs/new", ONE_COMPUTE);
+  await expect(page.getByRole("group", { name: "Runs on" })).toHaveText("Runs on etl-m");
+  await page.getByRole("link", { name: "Cancel", exact: true }).click();
+  await expect(page).toHaveURL(/\/w\/acme\/jobs$/);
+});
+
+test("with one compute a saved job keeps where it runs until the person moves it", async ({ page }) => {
+  const saved = { ...DAILY, definition: { ...DAILY.definition, compute: "job:S" } };
+  const stubs = await open(page, "/w/acme/jobs/daily_device_stats/edit", {
+    ...EDIT,
+    ...ONE_COMPUTE,
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/daily_device_stats": { json: saved },
+    "PATCH /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_daily_device_stats": {
+      json: { ...saved, current_version: 4, version: 8 },
+    },
+  });
+  const runsOn = page.getByRole("group", { name: "Runs on" });
+  await expect(runsOn.getByText("S, made for each run")).toBeVisible();
+  await expect(page.getByText("Your change is not saved yet")).toHaveCount(0);
+  await runsOn.getByRole("button", { name: "Run on etl-m" }).press("Enter");
+  await expect(runsOn).toHaveText("Runs on etl-m");
+  await expect(runsOn.getByText("etl-m")).toBeFocused();
+  await save(page).click();
+  await expect(page).toHaveURL(/\/jobs\/job_daily_device_stats$/);
+  const patch = stubs.sent.find((s) => s.method === "PATCH");
+  expect(patch?.request.postDataJSON()).toMatchObject({ definition: { compute: "shared:etl-m" } });
 });

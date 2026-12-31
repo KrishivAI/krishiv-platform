@@ -28,7 +28,7 @@ export function computeChoices(
 
 /** A saved compute in words: "Automatic", the compute's name, or "small, made for each run". */
 export function computeText(value: string): string {
-  if (value === "auto") return em.computeAuto();
+  if (value === "auto" || value === "") return em.computeAuto();
   if (value.startsWith("shared:")) return value.slice("shared:".length);
   if (value.startsWith("job:")) return em.computePerRun({ size: value.slice("job:".length) });
   return value;

@@ -9,6 +9,8 @@
   import { api, ApiError, body } from "#lib/api/client.ts";
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
   import * as m from "#lib/i18n/gen/jobs-new.ts";
+  import { newJobCompute } from "#lib/computes/only.ts";
+  import { usableComputesQuery } from "#lib/computes/queries.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import FormDialog from "#lib/ui/FormDialog.svelte";
   import ListRow from "#lib/ui/ListRow.svelte";
@@ -46,6 +48,11 @@
   const create = createMutation(() => ({
     mutationFn: async () => {
       const sent = $state.snapshot(values);
+      // Sent before the computes were read: they are waited for, so that the job does not run elsewhere unseen.
+      if (sent.compute === "") {
+        const usable = await client.ensureQueryData(usableComputesQuery(ws)).catch(() => undefined);
+        sent.compute = newJobCompute(usable?.items);
+      }
       return body(
         await api.POST("/api/v1/w/{ws}/jobs", {
           params: { path: { ws } },

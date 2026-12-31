@@ -28,6 +28,11 @@ version and this month's use. You can filter by name, state and kind. A compute 
 Creating one needs `CREATE COMPUTE` on the workspace, which the roles operator and admin have. You own what you create.
 A new compute is stopped until you start it.
 
+One compute is enough to start with. While there is only one that you may use, the console uses it without asking: the
+job form and a dashboard's settings name it and show no list to choose from. Use a second compute to keep jobs away
+from people's queries. You create it here, on **Computes**, and nowhere else in the console. As soon as there are two,
+the pages let you choose.
+
 Choose **New compute** on the list. The name, the size and the idle stop come first. The other settings are in the
 section **Engine, limits and where it runs**, which is closed at first and says in its title line what is set in it. It
 opens by itself when a setting in it needs correcting. Some settings have a help button next to them. **What it costs**

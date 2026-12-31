@@ -5,7 +5,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { NOT_LOADED, refuseNewChunks } from "./chunks";
 import { ALL_RIGHTS, DOCUMENT, editPage, MEERA, SALES, SALES_PAGE, WS } from "./dashboards-stubs";
-import { NOW, stubApi, type Overrides } from "./stubs";
+import { COMPUTES, NOW, stubApi, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 const ONE = `${WS}/dashboards/${SALES}`;
@@ -320,4 +320,39 @@ test("a phone is sent to the view", async ({ page }) => {
   await expect(page.getByText("Editing needs a wider screen")).toBeVisible();
   await page.getByRole("link", { name: "Open the dashboard" }).click();
   await expect(page).toHaveURL(SALES_PAGE);
+});
+
+/** The workspace has this one compute. */
+const only = (name: string): Overrides => ({
+  [`GET ${WS}/computes`]: { json: { items: COMPUTES.items.filter((c) => c.name === name) } },
+});
+
+test("with one compute the settings show it without a list, and another saved one can be moved to it", async ({
+  page,
+}) => {
+  const { saves } = await open(page, { ...editPage({ compute: "gone" }), ...only("bi") });
+  const compute = settings(page).getByRole("group", { name: "Compute" });
+  await expect(compute.getByText("gone", { exact: true })).toBeVisible();
+  await expect(settings(page).getByRole("combobox", { name: "Compute" })).toHaveCount(0);
+  await compute.getByRole("button", { name: "Run on bi" }).click();
+  await expect(compute).toHaveText("Compute bi");
+  await save(page).click();
+  await expect.poll(() => saves().length).toBe(1);
+  expect(saves()[0]?.document).toMatchObject({ compute: "bi" });
+});
+
+test("a new dashboard names the only compute, unless the server takes it by itself", async ({ page }) => {
+  for (const [name, stored] of [
+    ["bi", "bi"],
+    ["default", undefined],
+  ] as const) {
+    const { stubs } = await open(page, { ...editPage(), ...only(name) }, "/w/acme/dashboards");
+    await page.getByRole("button", { name: "New dashboard" }).click();
+    await page.getByRole("dialog").getByLabel("Title").fill("Weekly sales");
+    await page.getByRole("dialog").getByRole("button", { name: "Create dashboard" }).click();
+    const sent = () => stubs.sent.find((s) => s.path === `${WS}/dashboards` && s.request.method() === "POST");
+    await expect.poll(sent).toBeDefined();
+    const { document } = sent()?.request.postDataJSON() as { document: { compute?: string } };
+    expect(document.compute).toBe(stored);
+  }
 });

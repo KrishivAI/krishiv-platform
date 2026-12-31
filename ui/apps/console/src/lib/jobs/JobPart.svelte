@@ -123,7 +123,7 @@
         to.at === "statement"
           ? `#${CSS.escape(`${id}-s${to.statement - 1}`)}`
           : to.at === "problem"
-            ? "[aria-invalid=true]"
+            ? "[aria-invalid=true], [data-problem]"
             : "input",
       );
       if (field) {

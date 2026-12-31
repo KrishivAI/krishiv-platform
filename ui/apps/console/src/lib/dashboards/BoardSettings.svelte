@@ -4,6 +4,8 @@
 <script lang="ts">
   import * as e from "#lib/i18n/gen/dashboards-edit.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
+  import { boardCompute } from "#lib/computes/only.ts";
+  import OnlyCompute from "#lib/computes/OnlyCompute.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import { PRESETS } from "./choices.ts";
   import { variablePlaces, type Dashboard, type Refresh, type Variable } from "./document.ts";
@@ -92,13 +94,24 @@
       oninput={(event) => change({ ...doc, title: event.currentTarget.value }, "title")}
     />
   </div>
-  {@render choice(
-    e.computeLabel(),
-    "compute",
-    d.compute ?? "",
-    [["", e.computeDefault()], ...withNow(computes, d.compute).map((name) => [name, name] as const)],
-    (name) => change({ ...doc, compute: name || null }),
-  )}
+  {#if computes.length === 1 && computes[0] !== undefined}
+    {@const only = computes[0]}
+    {@const own = boardCompute(only)}
+    <OnlyCompute
+      id="{uid}-compute"
+      label={e.computeLabel()}
+      text={d.compute === own ? only : (d.compute ?? e.computeDefault())}
+      move={d.compute === own ? undefined : { name: only, onmove: () => change({ ...doc, compute: own }) }}
+    />
+  {:else}
+    {@render choice(
+      e.computeLabel(),
+      "compute",
+      d.compute ?? "",
+      [["", e.computeDefault()], ...withNow(computes, d.compute).map((name) => [name, name] as const)],
+      (name) => change({ ...doc, compute: name || null }),
+    )}
+  {/if}
   {@render choice(
     e.rangeLabel(),
     "range",
