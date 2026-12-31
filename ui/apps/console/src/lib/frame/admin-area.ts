@@ -78,8 +78,11 @@ export interface AdminPage extends Omit<AdminOf, "ws"> {
 }
 
 /** The menu of the settings, on a page of a workspace or of the organization. */
-export const adminEntries = ({ ws, ...at }: AdminPage): readonly MenuEntry[] =>
-  ws === undefined ? orgEntries(at.several) : adminMenu({ ws, ...at });
+export const adminEntries = ({ ws, ...at }: AdminPage): readonly MenuEntry[] => {
+  if (ws !== undefined) return adminMenu({ ws, ...at });
+  // Also a person without any workspace, who may open none of the organization's pages.
+  return at.org ? orgEntries(at.several) : [];
+};
 
 /** The name of an entry of `adminMenu`. "Settings" is the name of them all, so its first page is "General" here. */
 export const adminLabel = (id: string): string => {

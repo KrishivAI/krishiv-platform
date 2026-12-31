@@ -12,6 +12,10 @@
 
   let { side, of, app }: { side: Side; of: SectionOf; app: HTMLElement | undefined } = $props();
 
+  // The window may have changed on a page without a section, where nobody listens.
+  $effect.pre(() => {
+    layout.window = innerWidth;
+  });
   const width = $derived(layout.width[side]);
   const property = $derived(side === "left" ? "--l" : "--r");
   // Through the CSSOM: the policy of the page allows no inline style.

@@ -62,6 +62,20 @@ test("the arrow keys move the border, close the section and open it", async ({ p
   await expect(border(page)).toHaveAttribute("aria-valuenow", "160");
 });
 
+test("a window resized on a page without a section has its new width when a section comes back", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page);
+  const most = await border(page).getAttribute("aria-valuemax");
+  await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Home" }).click();
+  await expect(page.getByRole("separator")).toHaveCount(0);
+  await page.setViewportSize({ width: 1000, height: 900 });
+  await page.goBack();
+  await expect(border(page)).not.toHaveAttribute("aria-valuemax", most ?? "");
+  const now = await border(page).getAttribute("aria-valuemax");
+  await page.reload();
+  await expect(border(page)).toHaveAttribute("aria-valuemax", now ?? "");
+});
+
 test("a page without a section has no border and no button for one", async ({ page }) => {
   await open(page);
   await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Home" }).click();
