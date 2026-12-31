@@ -654,7 +654,7 @@ test("a cancel answered after another run was opened changes nothing there", asy
 });
 
 test("a job that a file starts says so, not that someone has to", async ({ page }) => {
-  const triggers = [{ kind: "file_arrived", path: "/Volumes/main/ops/in", min_interval_seconds: 60 }];
+  const triggers = [{ kind: "file_arrived", path: "/Volumes/main/sales/in", min_interval_seconds: 60 }];
   await open(page, "/w/acme/jobs/job_daily_device_stats", {
     [`GET ${WS}/jobs/job_daily_device_stats`]: { json: { ...DAILY, definition: { ...DAILY.definition, triggers } } },
     [`GET ${WS}/jobs/fires`]: { json: { items: [] } },
