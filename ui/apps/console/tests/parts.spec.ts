@@ -178,3 +178,43 @@ test("on a phone a page's first tab starts under its title, and its menu's icon 
   expect(edges.button).toBeGreaterThanOrEqual(44);
   expect(edges.sideways).toBe(0);
 });
+
+test("a page's tabs stand closer on a phone, and closer still on the narrowest", async ({ page }) => {
+  await open(page, "/w/acme/catalog/main/raw/landing", VOLUME_PAGE);
+  const tabs = page.locator(".k-page-tabs");
+  for (const [width, gap] of [
+    [768, "24px"],
+    [390, "16px"],
+    [360, "12px"],
+  ] as const) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(tabs).toHaveCSS("column-gap", gap);
+  }
+});
+
+// No page of this console has such a section yet, so the test puts the frame's own markup (`Section.svelte`) on one.
+test("on a phone a section that goes under the page is readable also while the layout has it closed", async ({
+  page,
+}) => {
+  await open(page, "/w/acme/catalog/main/raw/landing", VOLUME_PAGE);
+  await page.locator(".k-page").evaluate((el) => {
+    el.insertAdjacentHTML(
+      "afterend",
+      `<aside class="k-section k-section--right shut k-section--phone" aria-label="Details">
+        <div class="k-section-in"><div class="k-section-head"><h2>Details</h2></div><p>Runs at 09:00</p></div>
+      </aside>`,
+    );
+  });
+  const text = page.getByText("Runs at 09:00");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(text).toBeHidden();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(text).toBeVisible();
+  const box = await text.boundingBox();
+  expect(box?.height).toBeGreaterThan(0);
+  expect(box?.x).toBeGreaterThanOrEqual(0);
+  expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(390);
+  // It takes its own place under the page and is not cut off.
+  const section = page.getByRole("complementary", { name: "Details" });
+  expect(await section.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
+});

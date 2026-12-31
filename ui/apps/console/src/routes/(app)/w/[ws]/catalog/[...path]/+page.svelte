@@ -371,10 +371,4 @@
       background: var(--bg);
     }
   }
-  /* The narrowest phones: all five tabs in one row, none cut. */
-  @media (max-width: 389px) {
-    .o-plain :global(.k-tabs) {
-      gap: var(--space-3);
-    }
-  }
 </style>

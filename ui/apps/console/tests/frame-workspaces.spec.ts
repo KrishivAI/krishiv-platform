@@ -133,7 +133,7 @@ test.describe("one workspace or several", () => {
       await expect(page.getByRole("heading", { level: 1 })).toHaveText("Not found");
     }
     await page.goto("/w/acme/catalog");
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Catalog");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Data");
     await stubs.idle();
     await expect(page).toHaveTitle("Catalog · Krishiv Console");
     await expect(page.getByRole("banner")).toContainText("Acme Data");
