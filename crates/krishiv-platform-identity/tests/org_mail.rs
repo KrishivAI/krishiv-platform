@@ -184,11 +184,18 @@ struct World {
 struct Answer {
     status: StatusCode,
     etag: Option<String>,
+    /// Whether it is the answer to a retry.
+    replayed: bool,
     body: Value,
 }
 
 impl World {
     async fn new(mailer: Mailer) -> Result<Self, Box<dyn Error>> {
+        Self::within(mailer, FrameConfig::default().deadline).await
+    }
+
+    /// As [`World::new`], with `deadline` for every request.
+    async fn within(mailer: Mailer, deadline: Duration) -> Result<Self, Box<dyn Error>> {
         let db = TestDb::new().await?;
         let mut tx = db.store.cross_organization().await?;
         let identity = init_identity(&mut tx, Uuid::new_v4(), Some("eu-1"), None).await?;
@@ -262,6 +269,7 @@ impl World {
             api,
             FrameConfig {
                 allowed_origins: vec![HeaderValue::from_static(CONSOLE)],
+                deadline,
                 ..FrameConfig::default()
             },
         )?;
@@ -328,6 +336,7 @@ impl World {
             .get(header::ETAG)
             .map(|v| v.to_str().map(str::to_owned))
             .transpose()?;
+        let replayed = response.headers().contains_key("idempotency-replayed");
         let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await?;
         let text = String::from_utf8(bytes.to_vec())?;
         // Whatever a call answers, it holds neither the mail password nor the mail server's words.
@@ -337,7 +346,12 @@ impl World {
         } else {
             serde_json::from_str(&text)?
         };
-        Ok(Answer { status, etag, body })
+        Ok(Answer {
+            status,
+            etag,
+            replayed,
+            body,
+        })
     }
 
     /// One request of Asha's console session.
@@ -659,8 +673,12 @@ async fn a_reset_is_emailed_only_to_the_address_the_admin_gives() -> TestResult 
             assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
             assert_eq!(fields(&refused), ["email_to"]);
         }
-        // An array is no request without an address.
-        for body in [json!([]), json!(["bo@example.com"])] {
+        // An array is no request without an address, and neither is `null`.
+        for body in [
+            json!([]),
+            json!(["bo@example.com"]),
+            json!({ "email_to": null }),
+        ] {
             let refused = w.call("POST", &uri, None, Some(body)).await?;
             assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
         }
@@ -690,6 +708,123 @@ async fn a_reset_is_emailed_only_to_the_address_the_admin_gives() -> TestResult 
     }
     assert_eq!(w.recipients(), ["RCPT TO:<bo@example.com>"; 3]);
     assert!(w.audit().await?.contains("requested"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_retried_invitation_or_reset_keeps_the_first_link() -> TestResult {
+    let w = World::new(Mailer::Limit(50)).await?;
+    w.put(0, relay()).await?;
+    let added = w.invite("bo", "example.com").await?;
+    let person = added.body["person"]["id"].as_str().unwrap_or_default();
+    let to = json!({"email_to": "bo@example.com"});
+    let cases = [
+        ("reinvite", None, 1),
+        ("reset-second-step", None, 0),
+        ("reset-second-step", Some(to.clone()), 1),
+        ("reset-credentials", Some(to), 1),
+    ];
+    for (at, (verb, body, emails)) in cases.into_iter().enumerate() {
+        if at == 1 {
+            w.sql("UPDATE principals SET state = 'active' WHERE org_id = $1 AND name = 'bo'")
+                .await?;
+            w.sql(
+                "INSERT INTO credentials (org_id, id, principal_id, kind, secret) \
+                 SELECT org_id, gen_random_uuid(), id, 'password', 'x' FROM principals \
+                 WHERE org_id = $1 AND name = 'bo'",
+            )
+            .await?;
+        }
+        let uri = format!("{PEOPLE}/{person}:{verb}");
+        let name = format!("key-{at}");
+        let post = async || {
+            let key = (HeaderName::from_static("idempotency-key"), name.as_str());
+            w.send(&w.session, "POST", &uri, Some(key), body.clone())
+                .await
+        };
+        let taken = w.taken();
+        let first = post().await?;
+        assert_eq!(first.status, StatusCode::OK, "{verb}: {}", first.body);
+        assert!(!first.replayed);
+        let again = post().await?;
+        assert_eq!(again.status, StatusCode::CONFLICT, "{verb}: {}", again.body);
+        assert!(again.replayed);
+        assert_eq!(
+            again.body.pointer("/error/class"),
+            Some(&json!("KRISHIV_ANSWER_SHOWN_ONCE"))
+        );
+        assert_eq!(w.taken(), taken + emails, "{verb}");
+        let code = first.body["code"].as_str().unwrap_or_default();
+        let link = format!("/api/v1/auth/invitations/{code}");
+        let page = w.call_as("", "GET", &link, None, None).await?;
+        assert_eq!(page.status, StatusCode::OK, "{verb}: {}", page.body);
+    }
+    // No link is kept with a key.
+    let kept = "SELECT count(*) FROM idempotency_keys WHERE org_id = $1";
+    assert_eq!(w.number(kept).await?, 4);
+    let bare = "SELECT count(*) FROM idempotency_keys WHERE org_id = $1 AND answer IS NULL AND state = 'done'";
+    assert_eq!(w.number(bare).await?, 4);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_slow_change_and_a_slow_mail_server_still_answer_with_the_link() -> TestResult {
+    // The change takes 2.5 seconds and the mail server would take 5 more: together more than the request has.
+    let w = World::within(Mailer::Limit(50), Duration::from_secs(6)).await?;
+    w.put(0, relay()).await?;
+    let mut people = Vec::new();
+    for name in ["bo", "cy"] {
+        let added = w.invite(name, "example.com").await?;
+        people.push(
+            added.body["person"]["id"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+        );
+    }
+    let [bo, cy] = people.as_slice() else {
+        return Err("two people".into());
+    };
+    w.sql(
+        "UPDATE principals SET email = replace(lower(name), ' ', '.') || '@slow.example', \
+         email_key = replace(lower(name), ' ', '.') || '@slow.example' WHERE org_id = $1",
+    )
+    .await?;
+    w.sql("UPDATE principals SET state = 'active' WHERE org_id = $1 AND name = 'cy'")
+        .await?;
+    let reinvite = format!("{PEOPLE}/{bo}:reinvite");
+    let reset = format!("{PEOPLE}/{cy}:reset-credentials");
+    let to = json!({"email_to": "cy@slow.example"});
+    let slowly = async |held| {
+        tokio::time::sleep(Duration::from_millis(2500)).await;
+        w.between(held, 2, None).await
+    };
+    // Two at a time: the test's store has four connections.
+    let held = w.roles_held().await?;
+    let (added, again, released) = tokio::join!(
+        w.invite("di", "slow.example"),
+        w.call("POST", &reinvite, None, None),
+        slowly(held),
+    );
+    released?;
+    let held = w.roles_held().await?;
+    let (reset, test, released) = tokio::join!(
+        w.call("POST", &reset, None, Some(to)),
+        w.call("POST", TEST, None, None),
+        slowly(held),
+    );
+    released?;
+    let late = json!({"outcome": "failed", "reason": "timeout"});
+    let (added, again, reset, test) = (added?, again?, reset?, test?);
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    assert_eq!(email(&added), late);
+    assert!(added.body["invitation"]["url"].is_string());
+    for answer in [&again, &reset] {
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+        assert_eq!(email(answer), late);
+        assert!(answer.body["url"].is_string());
+    }
+    assert_eq!((test.status, test.body), (StatusCode::OK, late));
     Ok(())
 }
 
@@ -821,6 +956,11 @@ async fn a_server_that_is_not_accepted_names_its_field() -> TestResult {
         let answer = w.put(0, body).await?;
         assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{field}");
         assert_eq!(fields(&answer), [field], "{}", answer.body);
+    }
+    // `null` is no way to leave a sign-in out: the server would be used without one.
+    for field in ["username", "password"] {
+        let answer = w.put(0, with(signed(), field, Value::Null)).await?;
+        assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{field}");
     }
     assert_eq!(w.call("GET", MAIL, None, None).await?.status, 404);
     Ok(())

@@ -25,7 +25,9 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::idempotency::{self, IdempotentRequest, Reservation, StoredAnswer};
-use krishiv_platform_api::{ApiJson, ApiRouter, ETag, HttpError, IfMatch, MountError, RouteEntry};
+use krishiv_platform_api::{
+    AnswerBy, ApiJson, ApiRouter, ETag, HttpError, IfMatch, MountError, RouteEntry,
+};
 use krishiv_platform_mail::Server;
 use krishiv_platform_store::StoreError;
 use krishiv_platform_store::records::audit::Object;
@@ -351,6 +353,7 @@ async fn test(
     recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     IdempotentRequest(reservation): IdempotentRequest,
+    due: AnswerBy,
     headers: HeaderMap,
 ) -> Result<ApiJson<EmailResult>, HttpError> {
     let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
@@ -410,7 +413,7 @@ async fn test(
     if let Some(stopped) = stopped {
         return Ok(ApiJson(stopped));
     }
-    let result = mailer.deliver(org_id, row, &letter).await;
+    let result = mailer.deliver(org_id, row, &letter, due).await;
     if let Some(reservation) = &reservation
         && let Err(error) = keep(&api, org_id, reservation, result).await
     {

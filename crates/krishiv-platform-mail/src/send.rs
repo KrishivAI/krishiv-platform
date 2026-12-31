@@ -232,7 +232,11 @@ impl Sender {
                 connection
                     .starttls(parameters, &hello)
                     .await
-                    .map_err(|_| Reason::Tls)?;
+                    .map_err(|error| Failure {
+                        reason: Reason::Tls,
+                        code: step(&error, Reason::Tls).code,
+                        maybe_taken: false,
+                    })?;
                 connection
             }
         };

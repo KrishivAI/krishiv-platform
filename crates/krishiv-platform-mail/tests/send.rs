@@ -278,23 +278,30 @@ async fn a_mail_goes_over_tls_and_over_starttls() -> TestResult {
 #[tokio::test]
 async fn nothing_is_sent_in_clear_text_when_starttls_fails() -> TestResult {
     let scripts = [
-        Script {
-            no_starttls: true,
-            ..Script::default()
-        },
-        reply("STARTTLS", "454 not now\r\n"),
-        Script {
-            injected: "250 AUTH PLAIN\r\n",
-            ..Script::default()
-        },
+        (
+            Script {
+                no_starttls: true,
+                ..Script::default()
+            },
+            None,
+        ),
+        (reply("STARTTLS", "454 not now\r\n"), Some(454)),
+        (
+            Script {
+                injected: "250 AUTH PLAIN\r\n",
+                ..Script::default()
+            },
+            None,
+        ),
     ];
-    for script in scripts {
+    for (script, code) in scripts {
         let stand = stand(script.clone()).await?;
         let sent = stand
             .sender
             .send(&server(Encryption::Starttls), &mail())
             .await;
-        assert_eq!(sent.map_err(|f| f.reason), Err(Reason::Tls), "{script:?}");
+        let failure = sent.err().map(|f| (f.reason, f.code));
+        assert_eq!(failure, Some((Reason::Tls, code)), "{script:?}");
         assert!(!stand.saw("AUTH") && !stand.saw("MAIL"), "{script:?}");
     }
     Ok(())
