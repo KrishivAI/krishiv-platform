@@ -247,22 +247,26 @@ async fn a_result_that_comes_after_its_runs_logs_were_deleted_is_not_kept() -> T
     ));
     let work = LogRetention::over(&db.store, files, 30);
 
-    // While a result is on its way the deletion passes the run over, and takes it the next time.
-    let on_its_way = logs.kept_run(&old).await?;
-    assert!(on_its_way.is_some());
-    removal(&db, &work).await?;
-    assert!(!marked(&db, &old).await?);
-    drop(on_its_way);
+    let mut tx = db.store.cross_organization().await?;
+    let read_before = work.due(&mut tx, Timestamp::now(), None).await?;
+    tx.commit().await?;
+    assert_eq!(read_before.len(), 1);
     logs.keep(sandbox, &by, &name, b"{}".to_vec()).await?;
-    assert!(stored.exists());
-    // The dropped lock goes when its connection is back in the pool.
-    for _ in 0..50 {
-        removal(&db, &work).await?;
-        if marked(&db, &old).await? {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+    // The write may land after its caller gave up on it, so the deletion waits an hour from its beginning.
+    removal(&db, &work).await?;
+    for run in &read_before {
+        work.remove(run).await?;
     }
+    assert!(!marked(&db, &old).await?);
+    assert!(stored.exists());
+    let mut conn = db.connect_admin().await?;
+    sqlx::query(
+        "UPDATE runs SET logs_late_at = logs_late_at - interval '61 minutes' WHERE id = $1",
+    )
+    .bind(old.attempt.run_id)
+    .execute(&mut conn)
+    .await?;
+    removal(&db, &work).await?;
     assert!(marked(&db, &old).await?);
     assert!(!stored.exists());
 

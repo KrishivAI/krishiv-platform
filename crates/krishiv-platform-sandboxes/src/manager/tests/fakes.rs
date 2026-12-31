@@ -435,6 +435,10 @@ impl Agent for FakeAgent {
 pub(super) struct FakeIdentities(pub World);
 
 impl Identities for FakeIdentities {
+    fn check<'a>(&'a self, _: &'a Row) -> SeamFuture<'a, (), IdentityError> {
+        Box::pin(async move { self.0.state().identity.clone().map_or(Ok(()), Err) })
+    }
+
     fn files<'a>(
         &'a self,
         _: &'a Row,

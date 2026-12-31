@@ -68,6 +68,25 @@ async fn the_files_are_in_before_the_command_starts_each_of_them_once() -> TestR
     Ok(())
 }
 
+/// The owner can lose the access while the sandbox is made.
+#[tokio::test]
+async fn no_file_goes_in_for_an_owner_who_may_no_longer_run_it() -> TestResult {
+    let bench = Bench::new().await?;
+    let manager = bench.manager();
+    bench.world.state().identity = Some(IdentityError::Refused);
+    let mut request = bench.task();
+    request.files = files(&["a"])?;
+    let key = request.key();
+    manager.create(request).await?;
+    bench.until(&manager, key, SandboxState::Stopping).await?;
+    assert_eq!(bench.world.said(), ["bootstrap"]);
+    assert!(bench.world.state().home.is_empty());
+    bench.advance(61);
+    pass(&manager).await?;
+    assert_eq!(manager.get(key).await?.stop, Some(StopReason::Admin));
+    Ok(())
+}
+
 #[tokio::test]
 async fn what_a_task_left_is_kept_before_its_sandbox_goes() -> TestResult {
     let bench = Bench::new().await?;

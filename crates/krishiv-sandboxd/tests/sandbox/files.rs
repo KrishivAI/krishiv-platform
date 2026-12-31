@@ -11,21 +11,18 @@ use krishiv_sandbox_protocol::{
 
 use rustix::process::{Pid, Signal, kill_process};
 
-use crate::support::{Sandbox, refused, runs, until};
+use crate::support::{CONTROL, Sandbox, refused, runs, until};
 
 fn put(sandbox: &Sandbox, path: &str, size: u64, pieces: &[&[u8]]) -> Option<DataReply> {
-    let mut connection = sandbox.data();
-    let path = path.to_owned();
-    connection.send(&DataRequest::Put(PutFile {
-        path,
+    sandbox.data().put(file(path, size), pieces)
+}
+
+fn file(path: &str, size: u64) -> PutFile {
+    PutFile {
+        path: path.to_owned(),
         size,
         mode: 0o640,
-    }));
-    for piece in pieces {
-        connection.send(&DataRequest::Chunk(Bytes(piece.to_vec())));
     }
-    connection.send(&DataRequest::End);
-    connection.next()
 }
 
 fn get(sandbox: &Sandbox, path: &str, max_size: u64) -> Result<Vec<u8>, RefusalCode> {
@@ -244,19 +241,26 @@ fn a_folder_is_listed_by_its_absolute_path_only() {
 #[test]
 fn a_file_goes_in_before_the_identity_and_nothing_comes_out() {
     let sandbox = Sandbox::start(|_| ());
-    assert_eq!(
+    let mut first = sandbox.first_control();
+    let early = |path: &str| {
+        let mut connection = sandbox.connect();
+        let reply = connection.open_data_with(Some(CONTROL));
+        assert!(matches!(reply, DataReply::Opened(_)), "{reply:?}");
+        connection.put(file(path, 3), &[b"new"])
+    };
+    // Only who shows the control credential.
+    refused(
         put(&sandbox, "in/data", 3, &[b"new"]),
-        Some(DataReply::Done)
+        RefusalCode::NotReady,
     );
+    assert!(!sandbox.path("home/in").exists());
+    assert_eq!(early("in/data"), Some(DataReply::Done));
     assert_eq!(get(&sandbox, "in/data", 3), Err(RefusalCode::NotReady));
     // Only into the home.
     let absolute = sandbox.text("home/more");
-    refused(
-        put(&sandbox, &absolute, 3, &[b"new"]),
-        RefusalCode::NotReady,
-    );
+    refused(early(&absolute), RefusalCode::NotReady);
     assert!(!sandbox.path("home/more").exists());
-    sandbox.first_control().give_identity();
+    first.give_identity();
     assert_eq!(get(&sandbox, "in/data", 3), Ok(b"new".to_vec()));
 }
 

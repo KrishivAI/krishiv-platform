@@ -44,8 +44,8 @@ pub trait Agents: Send + Sync + 'static {
         credential: Credential,
     ) -> SeamFuture<'a, Box<dyn Agent>, AgentError>;
 
-    /// Writes one file into the home of `sandbox`, over the data channel at `channel`. One try; the same file may be
-    /// written again.
+    /// Writes one file into the home of `sandbox`, over the data channel at `channel`. A control connection was opened
+    /// before: the agent wants the credential of that one. One try; the same file may be written again.
     fn put_file<'a>(
         &'a self,
         channel: &'a Endpoint,
@@ -101,6 +101,9 @@ pub struct IdentityFiles {
 
 /// Makes identity files.
 pub trait Identities: Send + Sync + 'static {
+    /// Whether the owner of `sandbox` may still run it. Asked before the owner's files go in.
+    fn check<'a>(&'a self, sandbox: &'a Row) -> SeamFuture<'a, (), IdentityError>;
+
     /// The files of `sandbox` for now. The owner's access is checked here, every time.
     ///
     /// An ingest gets `trust.pem` and an `endpoints.json` with an empty list at most. The manager gives it no files at

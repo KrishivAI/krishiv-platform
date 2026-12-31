@@ -19,8 +19,8 @@ use std::time::Duration;
 
 use krishiv_sandbox_protocol::{
     AgentConfig, ChannelFrame as _, ControlReply, ControlRequest, Credential, DataReply,
-    DataRequest, End, Endpoints, FileName, IdentityFile, Open, PutIdentity, Refusal, RefusalCode,
-    SandboxLimits, Sensitive, Status, UserState, VERSION,
+    DataRequest, End, Endpoints, FileName, IdentityFile, Open, OpenData, PutIdentity, Refusal,
+    RefusalCode, SandboxLimits, Sensitive, Status, UserState, VERSION,
 };
 use rustix::process::DumpableBehavior;
 use sha2::{Digest as _, Sha256};
@@ -173,7 +173,7 @@ async fn connection(agent: Arc<Agent>, caller: Caller, opening: OwnedSemaphorePe
         }
         Ok(Ok(kind)) if DataRequest::KINDS.contains(&kind) => {
             if access.data {
-                data::serve(&agent, &mut reader, writer, opening, access.control).await;
+                data::serve(&agent, &mut reader, writer, opening, access.proves).await;
             } else {
                 let reply = DataReply::Refused(wrong_caller());
                 let _ = writer.send(&reply).await;
@@ -313,6 +313,23 @@ impl Agent {
         let version = version(open.version)?;
         *held = next;
         Ok(version)
+    }
+
+    /// Checks the first frame of a data connection and answers the version to speak. `proves`: the caller must show the
+    /// control credential. One that is shown must be right in any case.
+    pub(crate) fn admit_data(&self, open: &OpenData, proves: bool) -> Result<u16, Refusal> {
+        let valid = match (&open.control, *lock(&self.held)) {
+            (Some(control), Held::Control(expected)) => same(&hash(control), &expected),
+            (Some(_), Held::Bootstrap(_)) => false,
+            (None, _) => !proves,
+        };
+        if !valid || open.sandbox != self.config.sandbox {
+            return Err(refusal(
+                RefusalCode::NotAllowed,
+                "the caller may not open this sandbox's data channel",
+            ));
+        }
+        version(open.version)
     }
 
     pub(crate) fn set_deadline(&self, at_ms: i64) {

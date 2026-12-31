@@ -254,9 +254,15 @@ async fn without_a_yes_for_the_owner_no_token_is_made() {
     ] {
         let fake = fake(Err(error.clone()), 15);
         let answer = maker(&fake).files(&row(&run(), "docker"), NOW).await;
-        assert_eq!(answer.err(), Some(error));
+        assert_eq!(answer.err().as_ref(), Some(&error));
+        let checked = maker(&fake).check(&row(&run(), "docker")).await;
+        assert_eq!(checked, Err(error));
         assert_eq!(fake.tokens.load(Ordering::Relaxed), 0);
     }
+    let fake = fake(Ok(()), 15);
+    let checked = maker(&fake).check(&row(&run(), "docker")).await;
+    assert_eq!(checked, Ok(()));
+    assert_eq!(fake.tokens.load(Ordering::Relaxed), 0);
 }
 
 #[tokio::test]

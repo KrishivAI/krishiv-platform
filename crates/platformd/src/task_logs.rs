@@ -22,11 +22,10 @@ use krishiv_platform_ext::storage::{ObjectEntry, Prefix, S3Store, StorageBackend
 use krishiv_platform_jobs::scheduler::{AttemptKey, Holder};
 use krishiv_platform_jobs::task_log::{Chunk, LogFuture, LogKey, LogStore, LogStoreError, Wrote};
 use krishiv_platform_sandboxes::seams::{Results, ResultsUnavailable, SeamFuture};
-use krishiv_platform_store::{Store, StoreError, TenantTx};
+use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_types::PlatformId as _;
 use krishiv_platform_types::log::Cause;
 use krishiv_sandbox_protocol::FileName;
-use uuid::Uuid;
 
 use crate::log_text::log_error;
 use crate::s3_transport::StoreTransport;
@@ -266,17 +265,14 @@ impl LogStore for VolumeLogs {
     }
 }
 
-/// A run whose logs are not deleted, while this lives.
-struct KeptRun {
-    _lock: Option<TenantTx>,
-}
-
 impl VolumeLogs {
-    /// Keeps [`retention`] from the run of `key`; `None` when its logs are deleted already, or the run is.
+    /// Keeps [`retention`] from the run of `key` for the next hour; `false` when its logs are deleted already, or the
+    /// run is.
     ///
-    /// Nothing deletes the logs of a run that goes on or ended just now (`[jobs] log_retention_days` is at least 1), so
-    /// only an older one is locked: the write of a large file holds up neither the scheduler nor a connection then.
-    async fn kept_run(&self, key: &LogKey) -> Result<Option<KeptRun>, StoreError> {
+    /// A mark and not a lock: a write that was given up on can still reach the store later, and what it leaves there
+    /// must be found by a deletion that comes after it. Nothing deletes the logs of a run that goes on or ended just
+    /// now (`[jobs] log_retention_days` is at least 1), so only an older one is marked.
+    async fn keep_run(&self, key: &LogKey) -> Result<bool, StoreError> {
         let Holder {
             org_id,
             workspace_id,
@@ -292,21 +288,23 @@ impl VolumeLogs {
         .fetch_optional(&mut *tx)
         .await?;
         match old {
-            None => return Ok(None),
-            Some(false) => return Ok(Some(KeptRun { _lock: None })),
+            None => return Ok(false),
+            Some(false) => return Ok(true),
             Some(true) => {}
         }
-        // Conflicts with the deletion's own lock. Read again under it: the deletion may have been first.
-        let locked: Option<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM runs WHERE org_id = $1 AND workspace_id = $2 AND id = $3 \
-               AND logs_removed_at IS NULL FOR SHARE",
+        // Waits for a deletion that goes on, and then finds the logs deleted.
+        let marked = sqlx::query(
+            "UPDATE runs SET logs_late_at = clock_timestamp() \
+             WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND logs_removed_at IS NULL",
         )
         .bind(org_id)
         .bind(workspace_id)
         .bind(key.attempt.run_id)
-        .fetch_optional(&mut *tx)
-        .await?;
-        Ok(locked.map(|_| KeptRun { _lock: Some(tx) }))
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        tx.commit().await?;
+        Ok(marked > 0)
     }
 }
 
@@ -328,12 +326,14 @@ impl Results for VolumeLogs {
                 .await
                 .map_err(|_| unavailable("its volume was not found out"))?
                 .ok_or_else(|| unavailable("the workspace has no volume for it"))?;
-            // Held until the file is there: the deletion of old logs waits for it.
-            let _run = self
-                .kept_run(&key)
+            // Before the write: the deletion of old logs then comes after it, however late it lands.
+            let there = self
+                .keep_run(&key)
                 .await
-                .map_err(|_| unavailable("its run was not found out"))?
-                .ok_or_else(|| unavailable("the logs of its run are deleted"))?;
+                .map_err(|_| unavailable("its run was not found out"))?;
+            if !there {
+                return Err(unavailable("the logs of its run are deleted"));
+            }
             let path = format!("{folder}{RESULT}{}", name.as_str());
             match self.put(&path, content).await {
                 Ok(()) | Err(StorageError::AlreadyExists { .. }) => Ok(()),

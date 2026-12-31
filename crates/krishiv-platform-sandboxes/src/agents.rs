@@ -95,7 +95,8 @@ impl ControlChannels {
 }
 
 impl ControlChannels {
-    /// Opens a data channel. It takes no credential: who may connect is all there is.
+    /// Opens a data channel, with the credential the first control connection set: an agent takes the manager's
+    /// certificate for no data without it.
     async fn data(&self, channel: &Endpoint, sandbox: SandboxId) -> Result<Data, AgentError> {
         let mut data = Data {
             stream: self.open(channel, sandbox).await?,
@@ -104,6 +105,7 @@ impl ControlChannels {
         let open = OpenData {
             version: VERSION,
             sandbox: sandbox.to_string(),
+            control: Some(self.key.credential(sandbox)),
         };
         data.send(&DataRequest::Open(open)).await?;
         match data.next().await? {

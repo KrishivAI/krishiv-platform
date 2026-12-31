@@ -140,13 +140,18 @@ pub struct Open {
     pub credential: Credential,
 }
 
-/// The first frame of a data connection. The caller is known by its certificate, so it carries no credential.
+/// The first frame of a data connection.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpenData {
     /// [`crate::VERSION`] of the sender.
     pub version: u16,
     /// The sandbox the sender means (`sbx_...`).
     pub sandbox: String,
+    /// The credential set by the first control connection. The manager shows it: its certificate alone opens no data
+    /// channel, and only with it may a file go in before the identity. Whoever has the data channel's own role has
+    /// none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control: Option<Sensitive>,
 }
 
 /// The answer to [`Open`] and [`OpenData`].

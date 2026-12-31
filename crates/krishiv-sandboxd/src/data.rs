@@ -20,13 +20,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use krishiv_sandbox_protocol::{
-    Bytes, DataReply, DataRequest, Exec, OpenData, Opened, Refusal, RefusalCode, check_argv,
-    check_env,
+    Bytes, DataReply, DataRequest, Exec, Opened, Refusal, RefusalCode, check_argv, check_env,
 };
 use tokio::net::unix::pipe;
 use tokio::sync::OwnedSemaphorePermit;
 
-use crate::agent::{Agent, FIRST_FRAME, version};
+use crate::agent::{Agent, FIRST_FRAME};
 use crate::channel::{ChannelError, Reader, Writer, refusal};
 use crate::files;
 use crate::listen::Incoming;
@@ -66,15 +65,15 @@ impl From<ChannelError> for Failed {
     }
 }
 
-/// Answers one connection. `manager`: the caller may use the control channel too.
+/// Answers one connection. `proves`: the caller must show the control credential.
 pub(crate) async fn serve(
     agent: &Arc<Agent>,
     reader: &mut Reader<Incoming>,
     writer: Writer,
     opening: OwnedSemaphorePermit,
-    manager: bool,
+    proves: bool,
 ) {
-    let refused = match operation(agent, reader, &writer, opening, manager).await {
+    let refused = match operation(agent, reader, &writer, opening, proves).await {
         Ok(()) | Err(Failed::Gone) => return,
         Err(Failed::Refused(r)) => r,
     };
@@ -86,11 +85,11 @@ async fn operation(
     reader: &mut Reader<Incoming>,
     writer: &Writer,
     opening: OwnedSemaphorePermit,
-    manager: bool,
+    proves: bool,
 ) -> Result<(), Failed> {
     let open = tokio::time::timeout(FIRST_FRAME, reader.next()).await;
-    let version = match open.map_err(|_| Failed::Gone)?? {
-        DataRequest::Open(open) => admit(agent, &open)?,
+    let (version, manager) = match open.map_err(|_| Failed::Gone)?? {
+        DataRequest::Open(open) => (agent.admit_data(&open, proves)?, open.control.is_some()),
         _ => {
             return Err(refusal(RefusalCode::NotAllowed, "the connection is not open").into());
         }
@@ -100,8 +99,8 @@ async fn operation(
     let request = tokio::time::timeout(REQUEST, reader.next()).await;
     let request = request
         .map_err(|_| refusal(RefusalCode::Timeout, "no operation was asked for in time"))??;
-    // A task's files have to be there before its command starts, and the identity starts it: the manager puts them into
-    // the home. A session's ingress, and any other place, wait for the identity.
+    // A task's files have to be there before its command starts, and the identity starts it: the manager, which shows the
+    // control credential, puts them into the home. A session's ingress, and any other place, wait for the identity.
     let early = manager && matches!(&request, DataRequest::Put(put) if !put.path.starts_with('/'));
     // Counts as activity until this function returns.
     let _operation = agent.begin(early)?;
@@ -114,18 +113,6 @@ async fn operation(
             Err(refusal(RefusalCode::Invalid, "an operation must come first").into())
         }
     }
-}
-
-/// The data channel has no credential of its own: the socket's peer check or the caller's certificate let in the
-/// platform only.
-fn admit(agent: &Agent, open: &OpenData) -> Result<u16, Refusal> {
-    if open.sandbox != agent.config().sandbox {
-        return Err(refusal(
-            RefusalCode::NotAllowed,
-            "this is not the sandbox asked for",
-        ));
-    }
-    version(open.version)
 }
 
 async fn run(
