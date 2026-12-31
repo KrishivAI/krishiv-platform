@@ -202,6 +202,7 @@
           {
             ids: chartIds,
             shapes: chartShapes(board?.charts ?? [], texts.data),
+            compute,
           },
         ),
   );

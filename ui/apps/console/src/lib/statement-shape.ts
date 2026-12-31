@@ -3,12 +3,13 @@
 // A statement as the query history can be compared with it. The history masks what it keeps: comments go, each string
 // and number becomes `?`, and one space stands between any two parts. The same is done here to both texts, and a
 // masked text stays as it is.
+import { BLOCK_COMMENT } from "./sql-comment.ts";
 
 /** What is masked, dropped or passed over, as the engine's lexer splits a text. Names in backticks and words are here
  * so that nothing within them is taken for a string or a number. */
 const PARTS = new RegExp(
   [
-    String.raw`(?<comment>--[^\n]*|/\*(?!\+)[^]*?(?:\*/|$))`,
+    String.raw`(?<comment>--[^\n]*|${BLOCK_COMMENT})`,
     // `r'…'` has no escapes; a string that does not end goes to the end of the text.
     String.raw`(?<value>r'[^']*(?:'|$)|r"[^"]*(?:"|$)` +
       String.raw`|'[^'\\]*(?:\\[^][^'\\]*)*(?:'|\\?$)|"[^"\\]*(?:\\[^][^"\\]*)*(?:"|\\?$)` +

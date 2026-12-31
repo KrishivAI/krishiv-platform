@@ -250,7 +250,12 @@ export function recentRow(item: RecentItem, queries: readonly QueryRecord[]): Re
 }
 
 /** Statements that are no work of the person's: those of Home's own charts, by their id or their shape. */
-export type Skipped = { ids: ReadonlySet<string>; shapes: ReadonlySet<string> };
+export type Skipped = { ids: ReadonlySet<string>; shapes: ReadonlySet<string>; compute: string | undefined };
+
+/** Whether a dashboard's run may have sent it: it goes to the dashboard's compute, has no tag, and counts as sent from
+ * the console. */
+const ranAsChart = (q: QueryRecord, { compute }: Skipped): boolean =>
+  compute !== undefined && q.compute_name === compute && q.source === "sql_editor" && !q.query_tag;
 
 /**
  * What the person last worked on, newest first: Home's own answer, then their earlier queries. The same text run again
@@ -274,9 +279,10 @@ export function continueRows(
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
     .filter((item) => {
       if (skipped.ids.has(item.id)) return false;
-      const text = item.kind === "query" ? byId.get(item.id)?.statement_text?.trim() : undefined;
+      const record = item.kind === "query" ? byId.get(item.id) : undefined;
+      const text = record?.statement_text?.trim();
       if (!text) return item.kind !== "query" || queries.length === 0;
-      if (texts.has(text) || isOneOf(text, skipped.shapes)) return false;
+      if (texts.has(text) || (record && ranAsChart(record, skipped) && isOneOf(text, skipped.shapes))) return false;
       texts.add(text);
       return true;
     })
@@ -472,8 +478,8 @@ export const chartsOf = (panels: readonly Panel[]): Panel[] =>
 
 /**
  * The statements of the charts Home shows, by their shapes. A query's record does not say that a dashboard ran it and
- * has its text without the values, so one of an earlier visit is known by what is left, and one the person ran that
- * differs in its values at most is taken for it.
+ * has its text without the values, so one of an earlier visit is known by what is left. One the person ran in the
+ * console on the dashboard's compute that differs in its values at most is taken for it.
  * Other panels are not Home's: their queries stay in "Continue", or the person's own work with that text would go.
  * `saved`: the documents of the saved queries the charts name, those that could be read.
  */

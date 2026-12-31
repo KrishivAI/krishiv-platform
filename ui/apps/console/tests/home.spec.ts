@@ -120,8 +120,9 @@ test("a chart's own statement is no work to continue, also when its query is a s
   const sql = "-- Yesterday's\nSELECT d.device_id FROM samples.fleet.readings d WHERE d.state='late' AND d.n>10";
   const statement_text = "SELECT d . device_id FROM samples . fleet . readings d WHERE d . state = ? AND d . n > ?";
   const ended = { state: "finished", submitted_at: "2026-11-28T17:20:00Z", ended_at: "2026-11-28T17:20:02Z" };
-  const chart = queryRow({ ...ended, query_id: "q_c1", statement_id: "stmt_c1", statement_text });
-  const own = queryRow({ ...ended, query_id: "q_c2", statement_id: "stmt_c2", statement_text: "SELECT mine" });
+  const on = { compute_name: "default" };
+  const chart = queryRow({ ...ended, ...on, query_id: "q_c1", statement_id: "stmt_c1", statement_text });
+  const own = queryRow({ ...ended, ...on, query_id: "q_c2", statement_id: "stmt_c2", statement_text: "SELECT mine" });
   const panels = DOCUMENT.panels.map((p) =>
     p.id === "by_day" ? { ...p, source: { type: "saved_query", name: saved.name } } : p,
   );
