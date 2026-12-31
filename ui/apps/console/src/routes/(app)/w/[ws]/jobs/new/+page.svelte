@@ -56,18 +56,19 @@
   showSection("left", () => (beside.current ? { label: em.crumb(), body: jobs } : undefined));
 
   const create = createMutation(() => ({
-    mutationFn: async (v: JobFormValues) => {
-      const compute = v.compute || newJobCompute(await usableComputesNow(client, ws));
+    // `to` is the workspace of the click: another one may be open once the computes are read.
+    mutationFn: async ({ to, v }: { to: string; v: JobFormValues }) => {
+      const compute = v.compute || newJobCompute(await usableComputesNow(client, to));
       return body(
         await api.POST("/api/v1/w/{ws}/jobs", {
-          params: { path: { ws } },
+          params: { path: { ws: to } },
           body: { name: v.name.trim(), definition: definitionOf({ ...v, compute }) },
         }),
       );
     },
-    onSuccess: async (job: { id: string }) => {
-      await client.invalidateQueries({ queryKey: jobKeys.jobs(ws) });
-      await goto(resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: job.id }));
+    onSuccess: async (job: { id: string }, { to }) => {
+      await client.invalidateQueries({ queryKey: jobKeys.jobs(to) });
+      if (to === ws) await goto(resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: job.id }));
     },
   }));
 </script>
@@ -103,5 +104,5 @@
   {changed}
   busy={create.isPending}
   error={create.error}
-  onsubmit={() => create.mutateAsync($state.snapshot(values))}
+  onsubmit={() => create.mutateAsync({ to: ws, v: $state.snapshot(values) })}
 />

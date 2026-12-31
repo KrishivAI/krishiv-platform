@@ -5,7 +5,7 @@
      job shows what it has. An empty value is a new job where nobody chose: it shows where that job will run. -->
 <script lang="ts">
   import { createQuery } from "@tanstack/svelte-query";
-  import { newJobCompute, onlyCompute } from "#lib/computes/only.ts";
+  import { newJobCompute, onlyCompute, sameCompute } from "#lib/computes/only.ts";
   import OnlyCompute from "#lib/computes/OnlyCompute.svelte";
   import { usableComputesQuery } from "#lib/computes/queries.ts";
   import { computeSizesQuery } from "#lib/computes/sizes.ts";
@@ -36,7 +36,9 @@
     label={em.formCompute()}
     text={value === "" && computes.isPending ? "\u00a0" : computeText(now)}
     {problem}
-    move={only && own !== "auto" && now !== own ? { name: only.name, onmove: () => onchange(own) } : undefined}
+    move={only && own !== "auto" && !sameCompute(now, own)
+      ? { name: only.name, onmove: () => onchange(own) }
+      : undefined}
   />
 {:else}
   <div class="k-field" class:k-field--error={problem}>

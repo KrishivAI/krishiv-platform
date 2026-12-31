@@ -5,7 +5,7 @@
 // server's problems at their fields, and an edit that sends only what changed with `If-Match`.
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
-import { CAPABILITIES_CREATE_JOB, COMPUTES, DAILY, job, JOBS, NOW, stubApi, type Overrides } from "./stubs";
+import { CAPABILITIES_CREATE_JOB, COMPUTES, DAILY, job, followLink, JOBS, NOW, stubApi, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 async function open(page: Page, path: string, overrides: Overrides = {}) {
@@ -710,5 +710,81 @@ test("the button that moves a job to a compute with the longest name fits", asyn
   });
   const runsOn = page.getByRole("group", { name: "Runs on" });
   await expect(runsOn.getByRole("button", { name: `Run on ${name}` })).toBeVisible();
+  // The settings stand in the right section, closed below 1200 px until the person opens it: closed and opened here.
+  const section = page.getByRole("button", { name: "Right section" });
+  await section.click();
+  await expect(runsOn).toBeHidden();
+  await section.click();
   await fitsEverywhere(page, runsOn);
 });
+
+test("a saved job that names the compute in another case runs on it already: nothing to move", async ({ page }) => {
+  const saved = { ...DAILY, definition: { ...DAILY.definition, compute: "shared:ETL-M" } };
+  await open(page, "/w/acme/jobs/daily_device_stats/edit", {
+    ...EDIT,
+    ...ONE_COMPUTE,
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/daily_device_stats": { json: saved },
+  });
+  const runsOn = page.getByRole("group", { name: "Runs on" });
+  await expect(runsOn).toHaveText("Runs on ETL-M");
+  await expect(runsOn.getByRole("button")).toHaveCount(0);
+});
+
+/** Holds each read of the computes from now on; `free(i)` answers the i-th with the list as it was when it was asked. */
+async function holdComputes(page: Page, list: { json: unknown }) {
+  const free: (() => void)[] = [];
+  await page.route(
+    (url) => url.pathname === COMPUTES_PATH,
+    async (route) => {
+      const json = list.json;
+      await new Promise<void>((done) => free.push(done));
+      await route.fulfill({ json: json as object });
+    },
+  );
+  return free;
+}
+
+test("a save does not take the answer of a read of the computes that was already on its way", async ({ page }) => {
+  const list = only("etl-m");
+  const stubs = await open(page, "/w/acme/jobs?new=query", { ...POST_JOB, [`GET ${COMPUTES_PATH}`]: list });
+  const dialog = page.getByRole("dialog", { name: "New job" });
+  await expect(dialog.getByRole("group", { name: "Runs on" })).toHaveText("Runs on etl-m");
+  await dialog.getByLabel("Query", { exact: true }).fill("SELECT 1");
+  await dialog.getByLabel("Name", { exact: true }).fill("nightly_stats");
+  const free = await holdComputes(page, list);
+  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect.poll(() => free.length).toBe(1);
+  list.json = only("bi").json;
+  await dialog.getByRole("button", { name: "Create", exact: true }).click();
+  await expect.poll(() => free.length).toBe(2);
+  for (const answer of free) answer();
+  await expect(page).toHaveURL(/\/jobs\/job_nightly_stats$/);
+  const post = stubs.sent.find((s) => s.method === "POST" && s.path.endsWith("/jobs"));
+  expect(post?.request.postDataJSON()).toMatchObject({ definition: { compute: "shared:bi" } });
+});
+
+for (const from of ["/w/acme/jobs?new=query", "/w/acme/jobs/new"])
+  test(`a job saved at ${from} stays in its workspace when another one is opened meanwhile`, async ({ page }) => {
+    const list = only("etl-m");
+    const stubs = await open(page, from, { ...POST_JOB, [`GET ${COMPUTES_PATH}`]: list });
+    if (from.endsWith("new")) {
+      await fields(page, "Settings").getByLabel("Name", { exact: true }).fill("nightly_stats");
+      await page.getByRole("button", { name: "Add a step" }).click();
+      await page.getByLabel("Statement 1").fill("SELECT 1");
+    } else {
+      const dialog = page.getByRole("dialog", { name: "New job" });
+      await dialog.getByLabel("Query", { exact: true }).fill("SELECT 1");
+      await dialog.getByLabel("Name", { exact: true }).fill("nightly_stats");
+    }
+    const free = await holdComputes(page, list);
+    await (from.endsWith("new") ? save(page) : page.getByRole("button", { name: "Create", exact: true })).click();
+    await expect.poll(() => free.length).toBe(1);
+    // The browser's Back, or a second click: the form asks nothing while it is sending.
+    await followLink(page, "/w/beta");
+    free[0]!();
+    const posts = () => stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith("/jobs")).map((s) => s.path);
+    await expect.poll(posts).toEqual(["/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs"]);
+    await stubs.settled();
+    await expect(page).toHaveURL(/\/w\/beta$/);
+  });

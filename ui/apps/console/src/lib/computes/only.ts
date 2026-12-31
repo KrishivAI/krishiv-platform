@@ -23,8 +23,11 @@ export function newJobCompute(usable: readonly Usable[] | undefined): string {
   return only?.privileges.includes("RUN") ? `shared:${only.name}` : "auto";
 }
 
+/** Whether two compute names, or two `shared:<name>`, are the same one: the server finds a name in any case. */
+export const sameCompute = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
+
 /** What a dashboard on this compute stores: null is the compute named `default`, any other is stored by its name. */
-export const boardCompute = (name: string): string | null => (name === "default" ? null : name);
+export const boardCompute = (name: string): string | null => (sameCompute(name, "default") ? null : name);
 
 /** Whether a dashboard that stores this runs on the compute of that name: `default` may also be stored by its name. */
-export const boardRunsOn = (stored: string | null, name: string): boolean => (stored ?? "default") === name;
+export const boardRunsOn = (stored: string | null, name: string): boolean => sameCompute(stored ?? "default", name);

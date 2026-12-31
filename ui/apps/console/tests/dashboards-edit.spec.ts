@@ -389,3 +389,25 @@ test("a new dashboard names the compute there is now, not one that was read befo
   await expect.poll(sent).toBeDefined();
   expect(sent()?.request.postDataJSON()).toMatchObject({ document: { compute: "etl-m" } });
 });
+
+test("a new dashboard stays in its workspace when another one is opened while it is made", async ({ page }) => {
+  const { stubs } = await open(page, { ...editPage(), ...only("bi") }, "/w/acme/dashboards");
+  let free: (() => void) | undefined;
+  await page.route(
+    (url) => url.pathname === `${WS}/computes`,
+    async (route) => {
+      await new Promise<void>((done) => (free = done));
+      await route.fallback();
+    },
+  );
+  await page.getByRole("button", { name: "New dashboard" }).click();
+  await page.getByRole("dialog").getByLabel("Title").fill("Weekly sales");
+  await page.getByRole("dialog").getByRole("button", { name: "Create dashboard" }).click();
+  await expect.poll(() => free !== undefined).toBe(true);
+  await followLink(page, "/w/beta");
+  free?.();
+  const posts = () => stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith("/dashboards"));
+  await expect.poll(() => posts().map((s) => s.path)).toEqual([`${WS}/dashboards`]);
+  await stubs.settled();
+  await expect(page).toHaveURL(/\/w\/beta$/);
+});

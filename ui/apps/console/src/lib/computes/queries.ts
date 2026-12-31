@@ -62,11 +62,15 @@ export const usableComputesQuery = (ws: string) => ({
 });
 
 /**
- * The same list for a save, always read anew: a compute deleted a moment ago is not saved. A failed read fails the save.
+ * The same list for a save, always read anew: a compute deleted a moment ago is not saved. Not with `fetchQuery`, which
+ * would take the answer of a read that was already on its way. A failed read fails the save.
  * After a 404 the workspace's name may be another workspace's, and the save would go there.
  */
 export async function usableComputesNow(client: QueryClient, ws: string) {
-  return (await client.fetchQuery({ ...usableComputesQuery(ws), staleTime: 0 })).items;
+  const { queryKey, queryFn } = usableComputesQuery(ws);
+  const now = await queryFn();
+  client.setQueryData(queryKey, now);
+  return now.items;
 }
 
 /**

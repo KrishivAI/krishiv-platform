@@ -5,6 +5,7 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
+  import { page } from "$app/state";
   import { createMutation, useQueryClient } from "@tanstack/svelte-query";
   import { api, ApiError, body } from "#lib/api/client.ts";
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
@@ -46,19 +47,21 @@
   const trigger = $derived(values.triggers[0]);
 
   const create = createMutation(() => ({
-    mutationFn: async () => {
+    // `to` is the workspace of the click: another one may be open once the computes are read. This window is gone then,
+    // and its own `ws` stays the old one: the address tells.
+    mutationFn: async (to: string) => {
       const sent = $state.snapshot(values);
-      if (sent.compute === "") sent.compute = newJobCompute(await usableComputesNow(client, ws));
+      if (sent.compute === "") sent.compute = newJobCompute(await usableComputesNow(client, to));
       return body(
         await api.POST("/api/v1/w/{ws}/jobs", {
-          params: { path: { ws } },
+          params: { path: { ws: to } },
           body: { name: sent.name.trim(), definition: definitionOf(sent) },
         }),
       );
     },
-    onSuccess: async (job: { id: string }) => {
-      await client.invalidateQueries({ queryKey: jobKeys.jobs(ws) });
-      await goto(resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: job.id }));
+    onSuccess: async (job: { id: string }, to) => {
+      await client.invalidateQueries({ queryKey: jobKeys.jobs(to) });
+      if (to === page.params.ws) await goto(resolve("/(app)/w/[ws]/jobs/[job]", { ws: to, job: job.id }));
     },
   }));
 
@@ -75,7 +78,7 @@
 
   function send() {
     tried = true;
-    if (Object.keys(check(values)).length === 0) create.mutate();
+    if (Object.keys(check(values)).length === 0) create.mutate(ws);
   }
 </script>
 
