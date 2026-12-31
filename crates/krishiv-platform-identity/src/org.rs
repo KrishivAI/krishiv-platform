@@ -241,6 +241,18 @@ pub struct NewPerson {
     pub email: String,
 }
 
+/// `POST /api/v1/org/people/{person}:reset-credentials` and `:reset-second-step`; the body is optional.
+#[derive(Debug, Clone, Default, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ResetSignIn {
+    /// Emails the link to this address, which must be the person's own. Whoever reads that mailbox can take over the
+    /// account, and the platform does not check whose it is: give it only when you know it is theirs. Absent: no
+    /// email, only the link of the answer.
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub email_to: Option<String>,
+}
+
 /// A one-use code shown once to the admin: an invitation or a reset.
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct OneUseCode {
@@ -265,6 +277,8 @@ pub enum EmailOutcome {
     Failed,
     /// The organization has no mail server.
     NotConfigured,
+    /// The request did not ask for one: a reset is emailed only to an address that the admin gives.
+    NotRequested,
 }
 
 impl EmailOutcome {
@@ -275,6 +289,7 @@ impl EmailOutcome {
             Self::Sent => "sent",
             Self::Failed => "failed",
             Self::NotConfigured => "not_configured",
+            Self::NotRequested => "not_requested",
         }
     }
 }
@@ -342,6 +357,16 @@ impl EmailResult {
     pub const fn not_configured() -> Self {
         Self {
             outcome: EmailOutcome::NotConfigured,
+            reason: None,
+            smtp_code: None,
+        }
+    }
+
+    /// Nobody asked for it.
+    #[must_use]
+    pub const fn not_requested() -> Self {
+        Self {
+            outcome: EmailOutcome::NotRequested,
             reason: None,
             smtp_code: None,
         }
@@ -653,6 +678,13 @@ macro_rules! entry {
         pub static $name: RouteEntry =
             RouteEntry::new(Method::$method, $path, ORG_ADMIN, $audit).phase(1).doc($doc);
     };
+    ($(#[$meta:meta])* $name:ident, $method:ident, $path:literal, $audit:expr, $doc:expr, optional_body) => {
+        $(#[$meta])*
+        pub static $name: RouteEntry = RouteEntry::new(Method::$method, $path, ORG_ADMIN, $audit)
+            .phase(1)
+            .optional_body()
+            .doc($doc);
+    };
     ($(#[$meta:meta])* $name:ident, $method:ident, $path:literal, $audit:expr, $doc:expr, versioned) => {
         $(#[$meta])*
         pub static $name: RouteEntry = RouteEntry::new(Method::$method, $path, ORG_ADMIN, $audit)
@@ -790,11 +822,12 @@ entry!(
         "reset_person_second_step",
         "Deletes a person's passkeys, authenticator app and recovery codes, keeps their password, API tokens and \
          MCP token ids, ends their sessions, and makes a reset code, shown once, that is redeemed together with \
-         the password. To cut off the tokens too, use `:reset-credentials`. A console session only: a token is \
-         `403 session_required`.",
-        None,
+         the password. To cut off the tokens too, use `:reset-credentials`. The body is optional: with `email_to` \
+         the link is emailed too. A console session only: a token is `403 session_required`.",
+        Some(schema::<ResetSignIn>),
         &[Answer::json(200, "The reset code.", schema::<OneUseCode>)]
-    )
+    ),
+    optional_body
 );
 entry!(
     /// `POST /api/v1/org/people/{person}:reset-credentials`.
@@ -804,11 +837,13 @@ entry!(
     Audit::Action("person.reset_credentials"),
     doc(
         "reset_person_credentials",
-        "Deletes a person's credentials, ends their sessions and tokens, and makes a reset code, shown once. \
-         A console session only: a token is `403 session_required`.",
-        None,
+        "Deletes a person's credentials, ends their sessions and tokens, and makes a reset code, shown once. The \
+         body is optional: with `email_to` the link is emailed too. A console session only: a token is \
+         `403 session_required`.",
+        Some(schema::<ResetSignIn>),
         &[Answer::json(200, "The reset code.", schema::<OneUseCode>)]
-    )
+    ),
+    optional_body
 );
 entry!(
     /// `POST /api/v1/org/people/{person}:reinvite`.
@@ -1259,7 +1294,9 @@ entry!(
     Audit::Action("org_mail.test"),
     doc(
         "test_org_mail",
-        "Sends a test email to the caller's own address; a console session only.",
+        "Sends a test email to the caller's own address; a console session only. A retry with the same \
+         `Idempotency-Key` sends no second one: while the first is under way, or when its end was lost, it is \
+         answered `failed` with `timeout`.",
         None,
         &[Answer::json(
             200,

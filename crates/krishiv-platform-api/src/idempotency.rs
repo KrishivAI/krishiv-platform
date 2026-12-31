@@ -425,6 +425,33 @@ pub async fn store_answer(
     Ok(())
 }
 
+/// Puts `body` in place of the body that [`store_answer`] stored under this reservation. For work that cannot be taken
+/// back and is not the database's (an email): the change commits first with an answer that says the end is not known,
+/// so a retry never repeats the work, and this gives the retry the end once there is one. Nothing when the key is no
+/// longer this request's.
+///
+/// # Errors
+/// `500 internal` when the store refuses.
+pub async fn replace_answer(
+    tx: &mut TenantTx,
+    reservation: &Reservation,
+    body: &serde_json::Value,
+) -> Result<(), ApiError> {
+    sqlx::query(
+        "UPDATE idempotency_keys SET answer = $5::text::jsonb \
+         WHERE org_id = $1 AND principal_id = $2 AND key = $3 AND reservation_id = $4 AND state = 'done'",
+    )
+    .bind(reservation.org_id)
+    .bind(reservation.principal_id)
+    .bind(&reservation.key)
+    .bind(reservation.reservation_id)
+    .bind(body.to_string())
+    .execute(&mut **tx)
+    .await
+    .map(|_| ())
+    .map_err(sql_error)
+}
+
 /// What [`idempotency`] hashes: the method, the path with its query, and the body.
 fn request_bytes(method: &Method, path: &str, body: &[u8]) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(method.as_str().len() + path.len() + body.len() + 2);

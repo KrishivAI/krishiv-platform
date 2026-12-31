@@ -34,7 +34,7 @@ If a link is lost or has ended, choose **Resend**. The new link replaces the old
 
 ### Invitations by email
 
-The platform can also email these links, and those of **Reset sign-in**, through your organization's own mail server.
+The platform can also email these links through your organization's own mail server.
 The console has no page for the mail server yet. It is set with
 [`PUT /api/v1/org/mail`](../reference/api/index.md), which takes an admin's browser session and no token:
 
@@ -52,6 +52,12 @@ The console has no page for the mail server yet. It is set with
 The answer to an invitation says whether the email was sent. *Sent* means that your mail server accepted it, not that
 it arrived. If it was not sent, the answer says why, and the person is still invited: send them the link yourself. After
 `timeout` the email can still arrive; it has the same link. An organization sends at most 50 emails a day, unless the operator [sets another number](../reference/install.md).
+
+**A reset link is emailed only when you ask for it.** Whoever reads the mailbox can take over the account, and the
+platform does not check that a stored address still belongs to the person. So the console gives you the link and
+sends no email. To email it, name the person's address in the request, once you know it is theirs:
+`POST /api/v1/org/people/{person}:reset-credentials` or `:reset-second-step` with `{"email_to": "ana@example.com"}`.
+Any address other than the one stored for the person is refused and nothing is reset.
 
 ### Suspend and restore
 

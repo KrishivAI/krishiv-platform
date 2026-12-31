@@ -257,6 +257,24 @@ pub async fn active(
     })
 }
 
+/// The address of the person `id`; the caller holds their row ([`active`]).
+///
+/// # Errors
+/// The database.
+pub(crate) async fn address(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    id: Uuid,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT email FROM principals WHERE org_id = $1 AND id = $2 AND kind = 'person'",
+    )
+    .bind(org_id)
+    .bind(id)
+    .fetch_one(conn)
+    .await
+}
+
 /// The name of the person `id` in any state, read without a lock (`GET .../owned`, which must not wait behind a
 /// running deactivate); [`Refused::NotFound`] for none.
 ///
@@ -481,6 +499,35 @@ async fn is_admin(
     .bind(person)
     .fetch_one(conn)
     .await
+}
+
+/// Whether `person` is an active organization admin, held so until the transaction ends: a role change or a
+/// deactivation that committed first is seen, and one that comes later waits. The role is locked before the person,
+/// as [`lock_admin_bindings`] says.
+///
+/// # Errors
+/// The database.
+pub(crate) async fn holds_admin(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    person: Uuid,
+) -> Result<bool, sqlx::Error> {
+    let bound: Option<i32> = sqlx::query_scalar(
+        "SELECT 1 FROM org_role_bindings \
+         WHERE org_id = $1 AND principal_id = $2 AND role = 'org_admin' FOR SHARE",
+    )
+    .bind(org_id)
+    .bind(person)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let state: Option<String> = sqlx::query_scalar(
+        "SELECT state FROM principals WHERE org_id = $1 AND id = $2 AND kind = 'person' FOR SHARE",
+    )
+    .bind(org_id)
+    .bind(person)
+    .fetch_optional(conn)
+    .await?;
+    Ok(bound.is_some() && state.as_deref() == Some("active"))
 }
 
 /// Whether deactivating `person` would leave the organization with no active admin. The caller holds

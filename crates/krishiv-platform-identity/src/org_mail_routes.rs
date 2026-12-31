@@ -24,6 +24,7 @@ use axum::http::header::IF_MATCH;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use krishiv_platform_api::audited::Recorder;
+use krishiv_platform_api::idempotency::{self, IdempotentRequest, Reservation, StoredAnswer};
 use krishiv_platform_api::{ApiJson, ApiRouter, ETag, HttpError, IfMatch, MountError, RouteEntry};
 use krishiv_platform_mail::Server;
 use krishiv_platform_store::StoreError;
@@ -34,9 +35,10 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::authn::Signed;
-use crate::org::{self, EmailResult, MailServer, NewMailServer};
+use crate::org::{self, EmailReason, EmailResult, MailServer, NewMailServer};
 use crate::org_mail::{self, OrgMailer, PasswordOf, Row};
 use crate::own::{Context, open, session_only, signed};
+use crate::person;
 use crate::routes::{AuthApi, commit, internal, store_failure};
 
 /// The entries this module mounts.
@@ -143,6 +145,25 @@ async fn locked(conn: &mut PgConnection, org_id: Uuid) -> Result<i64, sqlx::Erro
         .await
 }
 
+/// Refuses a caller who is no longer an active organization admin: the access check ran before this transaction, and
+/// whoever sets the server gets the links that are sent through it. `403`, as the access check answers it.
+async fn still_admin(conn: &mut PgConnection, context: &Context) -> Result<(), HttpError> {
+    let caller = &context.signed;
+    if person::holds_admin(conn, caller.org_id, caller.principal_id)
+        .await
+        .map_err(db)?
+    {
+        return Ok(());
+    }
+    Err(HttpError(
+        ApiError::new(
+            ErrorCode::PermissionDenied,
+            "Only an organization admin can do this.",
+        )
+        .with_hint("Ask an organization admin."),
+    ))
+}
+
 fn matches(if_match: &IfMatch, version: i64) -> Result<(), HttpError> {
     if_match
         .check(u64::try_from(version).unwrap_or_default())
@@ -239,6 +260,7 @@ async fn put(
     let mut attempt = context.attempt(&api).await?;
     let made = async {
         let tx = attempt.tx();
+        still_admin(tx, &context).await?;
         matches(&if_match, locked(tx, org_id).await.map_err(db)?)?;
         let sealed = if keeps {
             let stored = org_mail::read(tx, org_id).await.map_err(db)?;
@@ -307,6 +329,7 @@ async fn delete(
     let mut attempt = context.attempt(&api).await?;
     let made = async {
         let tx = attempt.tx();
+        still_admin(tx, &context).await?;
         let version = locked(tx, org_id).await.map_err(db)?;
         let row = org_mail::read(tx, org_id)
             .await
@@ -334,69 +357,100 @@ async fn delete(
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
-/// `POST /api/v1/org/mail:test`.
+/// The answer of a test, as a retry with its key gets it.
+fn stored(result: EmailResult) -> Result<serde_json::Value, HttpError> {
+    serde_json::to_value(result).map_err(|_| internal("the result of an email is not JSON"))
+}
+
+/// `POST /api/v1/org/mail:test`. An email cannot be taken back, so what must be true of it is committed first: the
+/// email of the day, its record, and under an `Idempotency-Key` the answer that its end is not known. A client that
+/// goes away leaves no email without its record, and a retry sends no second one.
 async fn test(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
     recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    IdempotentRequest(reservation): IdempotentRequest,
     headers: HeaderMap,
 ) -> Result<ApiJson<EmailResult>, HttpError> {
     let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     session_only(&context.signed)?;
     let mailer = mailer(&api)?;
     let org_id = context.signed.org_id;
-    let mut tx = open(&api, org_id).await?;
-    let (organization, address): (String, Option<String>) = sqlx::query_as(
-        "SELECT o.name, p.email FROM principals p JOIN organizations o ON o.id = p.org_id \
-         WHERE p.org_id = $1 AND p.id = $2",
-    )
-    .bind(org_id)
-    .bind(context.signed.principal_id)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(db)?;
-    let row = org_mail::read(&mut tx, org_id).await.map_err(db)?;
-    commit(tx).await?;
-    let row = row.ok_or_else(|| HttpError(ApiError::not_found()))?;
-    let address = address.ok_or_else(|| internal("a signed-in person has no address"))?;
-    // Before the change's transaction opens: the server may take as long as the sender's deadline.
-    let result = mailer
-        .send_through(
-            api.store(),
-            org_id,
-            row.clone(),
-            &org_mail::test_letter(&organization, address),
-        )
-        .await;
-    let port = row.port.to_string();
-    let mut details = vec![
-        ("host", row.host.as_str()),
-        ("port", port.as_str()),
-        ("encryption", row.encryption.as_str()),
-        ("from_address", row.from_address.as_str()),
-        ("outcome", result.outcome.as_str()),
-    ];
-    if let Some(username) = &row.username {
-        details.push(("username", username));
-    }
+    let unknown = EmailResult::failed(EmailReason::Timeout);
     let mut attempt = context.attempt(&api).await?;
-    let made = context
-        .record(
-            attempt.tx(),
-            &org::MAIL_TEST,
-            object(Some(&row.host)),
-            &details,
+    let made = async {
+        let tx = attempt.tx();
+        still_admin(tx, &context).await?;
+        let (organization, address): (String, Option<String>) = sqlx::query_as(
+            "SELECT o.name, p.email FROM principals p JOIN organizations o ON o.id = p.org_id \
+             WHERE p.org_id = $1 AND p.id = $2",
         )
-        .await;
-    context
-        .end(
-            attempt,
-            &org::MAIL_TEST,
-            object(Some(&row.host)),
-            &details,
-            made,
-        )
+        .bind(org_id)
+        .bind(context.signed.principal_id)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(db)?;
+        let address = address.ok_or_else(|| internal("a signed-in person has no address"))?;
+        let (row, stopped) = match mailer.reserve(tx, org_id).await.map_err(db)? {
+            Ok(row) => (row, None),
+            Err(stopped) => {
+                let row = org_mail::read(tx, org_id).await.map_err(db)?;
+                let row = row.ok_or_else(|| HttpError(ApiError::not_found()))?;
+                (row, Some(stopped))
+            }
+        };
+        let port = row.port.to_string();
+        let mut details = vec![
+            ("host", row.host.as_str()),
+            ("port", port.as_str()),
+            ("encryption", row.encryption.as_str()),
+            ("from_address", row.from_address.as_str()),
+            (
+                "outcome",
+                stopped.map_or("attempted", |s| s.outcome.as_str()),
+            ),
+        ];
+        if let Some(username) = &row.username {
+            details.push(("username", username));
+        }
+        context
+            .record(tx, &org::MAIL_TEST, object(Some(&row.host)), &details)
+            .await?;
+        let answer = StoredAnswer::new(StatusCode::OK, stored(stopped.unwrap_or(unknown))?);
+        idempotency::store_answer(tx, reservation.as_ref(), &answer)
+            .await
+            .map_err(HttpError)?;
+        Ok((row, stopped, org_mail::test_letter(&organization, address)))
+    }
+    .await;
+    let (row, stopped, letter) = context
+        .end(attempt, &org::MAIL_TEST, object(None), &[], made)
         .await?;
+    if let Some(stopped) = stopped {
+        return Ok(ApiJson(stopped));
+    }
+    let result = mailer.deliver(org_id, row, &letter).await;
+    if let Some(reservation) = &reservation
+        && let Err(error) = keep(&api, org_id, reservation, result).await
+    {
+        // The email is out: its result is answered, and a retry gets the answer that the end is not known.
+        let cause = error.0.cause().map_or("no cause", Cause::as_str);
+        tracing::warn!(%cause, "the result of a test email was not kept for a retry");
+    }
     Ok(ApiJson(result))
+}
+
+/// Gives a retry the `result` of the test that `reservation` stands for.
+async fn keep(
+    api: &AuthApi,
+    org_id: Uuid,
+    reservation: &Reservation,
+    result: EmailResult,
+) -> Result<(), HttpError> {
+    let mut tx = open(api, org_id).await?;
+    idempotency::replace_answer(&mut tx, reservation, &stored(result)?)
+        .await
+        .map_err(HttpError)?;
+    commit(tx).await
 }
