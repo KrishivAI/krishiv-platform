@@ -1,12 +1,8 @@
 {
-  "title": "[Ådmîñ · {organization} ·······]",
-  "backToWorkspace": "[Báçk tö {ws} ···]",
   "overview": "[Övérvîéw ··]",
-  "titleWorkspace": "[Ådmîñ · {ws} ···]",
   "sideWorkspace": "[Wörkšpáçé ··]",
   "sideInstallation": "[Îñštállátîöñ ···]",
   "sides": "[Whát thé págé îš áböüt ·······]",
-  "backToOnlyWorkspace": "[Báçk tö thé wörkšpáçé ·······]",
   "people": "[Péöplé ·]",
   "teams": "[Téámš ·]",
   "servicePrincipals": "[Šérvîçé prîñçîpálš ······]",
@@ -17,5 +13,6 @@
   "quotas": "[Qüötáš ·]",
   "flags": "[Féátüré flágš ····]",
   "audit": "[Åüdît ·]",
-  "system": "[Šýštém héálth ····]"
+  "system": "[Šýštém héálth ····]",
+  "general": "[Géñérál ·]"
 }
