@@ -117,15 +117,6 @@ dialog.k-palette::backdrop {
 }
 
 /* Overrides of the copied components that U6's gate needs. */
-/* The closed drawer is hidden, not only moved off-screen: its links must not take Tab focus while closed. */
-@media (max-width: 767px) {
-  .k-app:not([data-nav="open"]) .k-nav {
-    visibility: hidden;
-    transition:
-      transform var(--dur-2) var(--ease),
-      visibility 0s linear var(--dur-2);
-  }
-}
 /* The initials are drawn, not text: the button's name is the person's full name (WCAG 2.5.3 label in name). */
 .k-avatar::before {
   content: attr(data-initials);

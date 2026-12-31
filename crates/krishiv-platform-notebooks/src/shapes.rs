@@ -356,6 +356,8 @@ pub struct NotebookFileRead {
     pub url: String,
     /// The volume's full name, `<catalog>.<schema>.<volume>`.
     pub volume: String,
+    /// The volume's id.
+    pub volume_id: String,
     /// The path in the volume.
     pub path: String,
     /// The version's size in bytes.

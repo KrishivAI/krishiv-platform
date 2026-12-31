@@ -261,6 +261,7 @@ impl Contents for Fakes {
         Box::pin(async {
             Ok(ContentsRead {
                 url: "https://bucket.example/notebook".to_owned(),
+                path: "a.ipynb".to_owned(),
                 size: 17,
                 version: "v1".to_owned(),
                 modified_at: "2026-12-30T00:00:00Z".to_owned(),

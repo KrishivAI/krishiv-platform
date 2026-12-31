@@ -52,6 +52,21 @@ pub struct Sizes {
     pub cores: BTreeMap<String, i32>,
     /// The cost of an hour of each size that has one, in the smallest unit of the currency.
     pub rates: BTreeMap<String, u64>,
+    /// The sizes in the order of the list, which the advice on a compute's size steps through.
+    pub steps: Vec<SizeStep>,
+}
+
+/// One size of the operator's list, as the advice on a compute's size reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SizeStep {
+    /// Its name.
+    pub name: String,
+    /// The cores of a machine.
+    pub cores: u32,
+    /// The memory of a machine.
+    pub memory_bytes: u64,
+    /// Whether a compute may be changed to it.
+    pub available: bool,
 }
 
 /// Where a budget is.
@@ -758,6 +773,7 @@ mod tests {
         let sizes = Sizes {
             cores: [("S".to_owned(), 8)].into(),
             rates: [("S".to_owned(), 100)].into(),
+            steps: Vec::new(),
         };
         add_up(rows, in_cost, &sizes, day("2026-12-01"))
     }

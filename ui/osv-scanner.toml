@@ -1,0 +1,19 @@
+# osv-scanner reads this beside ui/pnpm-lock.yaml (the root osv-scanner.toml covers the root lock file only).
+
+[[IgnoredVulns]]
+# minimatch < 11.0.25: a crafted glob pattern blocks the event loop (medium, denial of service). minimatch 11 is in the
+# lock file only through eslint and typescript-eslint, devDependencies of apps/console: it reads the patterns of our own
+# lint configuration and is in no build. The fix needs minimatch 11.0.25 and @isaacs/nonrecursive-glob-match 1.1.13, both
+# released 2026-12-25 and held back by the 7-day cooldown (pnpm-workspace.yaml) until 2027-01-01 21:30 UTC. Then raise
+# the minimatch@11 override and remove this file.
+id = "GHSA-p9q2-3w37-w9wr"
+effectiveUntil = 2027-01-04T00:00:00Z
+reason = "minimatch 11 is a lint-only devDependency that reads our own patterns; the fix is in the release cooldown until 2027-01-01"
+
+[[IgnoredVulns]]
+# minimatch < 11.0.23 and @isaacs/nonrecursive-glob-match < 1.1.11: cached patterns can hold too much memory (moderate).
+# Same use as above: lint-only, in no build. The fixes were released 2026-12-25 and leave the 7-day cooldown on
+# 2027-01-01 00:36 UTC. Then raise the minimatch@11 override and remove this file.
+id = "GHSA-69rp-mmxg-f33g"
+effectiveUntil = 2027-01-04T00:00:00Z
+reason = "minimatch 11 is a lint-only devDependency that reads our own patterns; the fix is in the release cooldown until 2027-01-01"

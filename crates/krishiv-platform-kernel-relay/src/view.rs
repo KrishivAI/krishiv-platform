@@ -15,6 +15,8 @@ pub struct FilePlace {
     pub file_id: String,
     /// The volume's full name.
     pub volume: String,
+    /// The volume's id: what the catalog's file routes take.
+    pub volume_id: String,
     /// The path in the volume.
     pub path: String,
     /// Who wrote the version, when the catalog knows.
@@ -60,6 +62,8 @@ pub struct NotebookView {
     pub file_id: String,
     /// The volume's full name.
     pub volume: String,
+    /// The volume's id.
+    pub volume_id: String,
     /// The path in the volume.
     pub path: String,
     /// The token of the current version; absent for an earlier one.
@@ -121,6 +125,7 @@ impl NotebookView {
         Ok(Self {
             file_id: place.file_id,
             volume: place.volume,
+            volume_id: place.volume_id,
             path: place.path,
             read_only: version_token.is_none() || document.read_only().is_some(),
             version_token,
@@ -161,6 +166,7 @@ mod tests {
         FilePlace {
             file_id: "f1".into(),
             volume: "main.default.files".into(),
+            volume_id: "vol_1".into(),
             path: "a/b.ipynb".into(),
             written_by: Some(Writer {
                 id: "u1".into(),

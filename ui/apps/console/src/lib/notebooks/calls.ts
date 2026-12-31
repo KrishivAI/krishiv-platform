@@ -67,6 +67,8 @@ export async function requestTicket(
 export type RelayNotebook = {
   file_id: string;
   volume: string;
+  /** What the catalog's file routes take. */
+  volume_id: string;
   path: string;
   /** Sent back as `If-Match` by the next save; absent for an earlier version, which nothing may save over. */
   version_token?: string;

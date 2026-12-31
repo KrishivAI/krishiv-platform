@@ -9,7 +9,7 @@
   import { page } from "$app/state";
   import { createInfiniteQuery, createQuery, keepPreviousData } from "@tanstack/svelte-query";
   import { readAlert, type AlertObject } from "#lib/alerts/document.ts";
-  import NotScheduled from "#lib/alerts/NotScheduled.svelte";
+  import NotNotified from "#lib/alerts/NotNotified.svelte";
   import { alertsQuery } from "#lib/alerts/queries.ts";
   import { alertView } from "#lib/alerts/state.ts";
   import { conditionText } from "#lib/alerts/text.ts";
@@ -88,7 +88,7 @@
     help={m.rules()}
     actions={canCreate ? create : undefined}
   />
-  <div class="notice"><NotScheduled /></div>
+  <div class="notice"><NotNotified /></div>
   <LazyTable
     label={m.listLabel()}
     id="activity-alerts"

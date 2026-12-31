@@ -28,7 +28,7 @@ test("the organization's own records, read once and never by itself", async ({ p
     if (path.endsWith("/events")) streams.push(path);
   });
   const { stubs, reads } = await open(page);
-  await expect(page).toHaveTitle("Audit · Admin · Krishiv Console");
+  await expect(page).toHaveTitle("Audit · Settings · Krishiv Console");
   await expect(rows(page)).toHaveCount(ORG_AUDIT.length + 1);
   await expect(rows(page).filter({ hasText: "team.member_add" })).toContainText("data-eng");
   await expect(rows(page).filter({ hasText: "session.sign_in" })).toContainText("No signed-in person");

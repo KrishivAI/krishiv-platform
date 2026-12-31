@@ -2095,6 +2095,7 @@ export const NOTEBOOK_SESSION = {
 export const relayNotebook = (token = "v1") => ({
   file_id: NB_FILE,
   volume: "me.files",
+  volume_id: "vol_notebooks",
   path: "reports/late devices.ipynb",
   version_token: token,
   size: 900,
@@ -2104,7 +2105,7 @@ export const relayNotebook = (token = "v1") => ({
 /** The notebook's kept versions (catalog `list_file_versions`), newest first: the head, Bea's earlier save and a write
  * from outside the platform. Volume and path go as one segment each. */
 export const NB_VERSIONS_PATH =
-  "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/volumes/me.files/files/reports%2Flate%20devices.ipynb/versions";
+  "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/volumes/vol_notebooks/files/reports%2Flate%20devices.ipynb/versions";
 export const NB_VERSIONS = {
   versions: [
     {
@@ -2146,8 +2147,8 @@ export type Sent = { method: string; path: string; request: Request };
 
 export type Stubs = {
   sent: Sent[];
-  /** The frame's reads have been answered (me, workspaces, version; in a workspace also its capabilities and the
-   * compute picker's list), and the fonts loaded. */
+  /** The frame's reads have been answered (me, workspaces, version; in a workspace also its capabilities), and the
+   * fonts loaded. */
   settled: () => Promise<void>;
   /** No API request has been open for 500 ms, no loading skeleton (`aria-busy`) is on the page, and the fonts
    * loaded. */
@@ -2432,11 +2433,7 @@ const FRAME_READS = ["/api/v1/me", "/api/v1/org/workspaces"];
  * it may never ask. */
 const ADMIN_READ = "/api/v1/org";
 /** A workspace page's frame also reads the capabilities and the compute picker's list (`?usable=1`). */
-const WORKSPACE_READS = [
-  "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities",
-  "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes?usable=1",
-];
-const PICKER_READ = WORKSPACE_READS[1];
+const WORKSPACE_READS = ["/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities"];
 
 /** Follows a link inside the open page, as a link on the page would: the router moves, the page is not reloaded. */
 export async function followLink(page: Page, href: string): Promise<void> {
@@ -2472,7 +2469,6 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
     (!onAdminPage() || oneWorkspace || answered.has(ADMIN_READ));
   const answer = (url: URL) => {
     answered.add(url.pathname);
-    if (url.searchParams.get("usable") === "1") answered.add(PICKER_READ);
     if (ready()) for (const w of waiters.splice(0)) w();
   };
 

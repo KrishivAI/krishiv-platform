@@ -178,7 +178,7 @@ impl Notebooks {
             .contents
             .read_url(&caller, workspace, facts, URL_SECONDS, &recorder.by(caller))
             .await?;
-        let (volume, path) = place(&facts.path).ok_or_else(|| {
+        let volume = volume_name(&facts.path, &read.path).ok_or_else(|| {
             ApiError::new(
                 ErrorCode::Internal,
                 "This did not finish. Try again. If it keeps happening, send the support id to your admin.",
@@ -187,7 +187,8 @@ impl Notebooks {
         Ok(NotebookFileRead {
             url: read.url,
             volume,
-            path,
+            volume_id: VolumeId::from_uuid(facts.volume).to_string(),
+            path: read.path,
             size: read.size,
             version: read.version,
             modified_at: read.modified_at,
@@ -390,12 +391,14 @@ fn not_editing() -> ApiError {
     .with_class("KRISHIV_NOTEBOOK_BEING_EDITED", None)
 }
 
-/// The volume's full name and the path in it, of `/Volumes/<catalog>/<schema>/<volume>/<path>`.
-fn place(full: &str) -> Option<(String, String)> {
-    let mut parts = full.strip_prefix("/Volumes/")?.splitn(4, '/');
-    let (catalog, schema, volume) = (parts.next()?, parts.next()?, parts.next()?);
-    let path = parts.next()?;
-    Some((format!("{catalog}.{schema}.{volume}"), path.to_owned()))
+/// The volume's full name, of `/Volumes/<catalog>/<schema>/<volume>/<path>` and that path. A name may hold `/`, so
+/// the path is taken off the end.
+fn volume_name(full: &str, path: &str) -> Option<String> {
+    let volume = full
+        .strip_prefix("/Volumes/")?
+        .strip_suffix(path)?
+        .strip_suffix('/')?;
+    Some(volume.splitn(3, '/').collect::<Vec<_>>().join("."))
 }
 
 /// The entries [`mount`] mounts.

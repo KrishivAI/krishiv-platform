@@ -10,7 +10,7 @@
   import AlertForm, { type AlertSave } from "#lib/alerts/AlertForm.svelte";
   import { readAlert, type AlertObject } from "#lib/alerts/document.ts";
   import { valuesOf, type AlertValues } from "#lib/alerts/form.ts";
-  import NotScheduled from "#lib/alerts/NotScheduled.svelte";
+  import NotNotified from "#lib/alerts/NotNotified.svelte";
   import { alertKey, alertQuery, alertsKey, saveAlert } from "#lib/alerts/queries.ts";
   import { ApiError } from "#lib/api/client.ts";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
@@ -89,7 +89,7 @@
     {@const at = base}
     <div class="k-page-head"><h1>{e.editTitle({ title })}</h1></div>
     <div class="al-stack">
-      <NotScheduled />
+      <NotNotified />
       {#if conflict !== undefined}
         <p class="k-callout k-callout--warn" role="alert">{e.staleBody({ version: conflict })}</p>
       {/if}

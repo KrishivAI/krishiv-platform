@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- The top of a page that shares its menu entry with others (Activity, Requests), or that has views (Access):
-     the entry's name, then the pages as tabs. A person who may open only one of them sees that page under its own
+<!-- The top of a page that shares its menu entry with others (Activity, and the two kinds of requests under it), or
+     that has views (Access): the entry's name, then the pages as tabs. A person who may open only one of them sees that page under its own
      name, without tabs. -->
 <script lang="ts">
   /* eslint-disable svelte/no-navigation-without-resolve -- the menu's paths go through consolePath (nav.ts), which applies the base as resolve() does */
@@ -11,7 +11,7 @@
   import { waitingQuery } from "./waits.ts";
   import { isNotServed } from "#lib/frame/absence.ts";
   import { menuLabel } from "#lib/frame/labels.ts";
-  import { shownMenu, workspaceBase } from "#lib/frame/menu.ts";
+  import { isRequests, shownMenu, workspaceBase } from "#lib/frame/menu.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
   import { consolePath } from "#lib/nav.ts";
   import { capabilitiesQuery } from "#lib/session.ts";
@@ -43,21 +43,25 @@
   // Never a second try of a failed read from here: a page that waits for the same report would take this head away
   // while it is asked again, bring it back when it fails, and so ask without end.
   const caps = createQuery(() => ({ ...capabilitiesQuery(ws), retryOnMount: false }));
-  const pages = $derived(
-    (
-      shownMenu(isNotServed(caps.error) ? undefined : (caps.data?.menu ?? [])).find(
-        (e) => e.id === (entry === "access" ? "admin" : entry),
-      )?.pages ?? []
-    ).filter((p) => entry !== "access" || p.id === "access"),
+  const shown = $derived(
+    shownMenu(isNotServed(caps.error) ? undefined : (caps.data?.menu ?? [])).find(
+      (e) => e.id === (entry === "access" ? "admin" : "activity"),
+    )?.pages ?? [],
   );
+  const pages = $derived(
+    shown.filter((p) => (entry === "access" ? p.id === "access" : isRequests(p.id) === (entry === "requests"))),
+  );
+  // Activity has the requests as one tab, which leads to the first of the pair.
+  const inbox = $derived(entry === "activity" ? shown.find((p) => isRequests(p.id)) : undefined);
+  const above = $derived(entry === "requests" ? shown.find((p) => !isRequests(p.id)) : undefined);
   const waiting = createQuery(() => ({
     ...waitingQuery(ws),
     enabled: entry === "requests" && pages.some((p) => p.id === "approvals"),
   }));
   const VIEW = { people: f.viewPeople, groups: f.viewGroups, requests: f.viewRequests, reach: f.viewReach };
   type Tab = { id: string; href: string; label: string; count: number | string };
-  const tabs = $derived(
-    pages.flatMap((p): Tab[] => {
+  const tabs = $derived([
+    ...pages.flatMap((p): Tab[] => {
       const href = consolePath(workspaceBase(ws)) + p.path;
       if (p.id === "requests") return [{ id: p.id, href, label: VIEW.requests(), count: counts.requests ?? 0 }];
       if (p.id !== "access")
@@ -70,7 +74,10 @@
         count: counts[t] ?? 0,
       }));
     }),
-  );
+    ...(inbox
+      ? [{ id: "inbox", href: consolePath(workspaceBase(ws)) + inbox.path, label: menuLabel("requests"), count: 0 }]
+      : []),
+  ]);
   // Until the report is read the entry's name stands: most people see more than one page. A page opened by its
   // address that the report does not name stands alone too.
   const alone = $derived(!caps.isPending && (tabs.length < 2 || !tabs.some((t) => t.id === current)));
@@ -86,6 +93,7 @@
 
 <PageHead
   title={alone ? title : menuLabel(entry)}
+  back={above && { href: consolePath(workspaceBase(ws)) + above.path, label: menuLabel("activity") }}
   {lead}
   {help}
   {actions}

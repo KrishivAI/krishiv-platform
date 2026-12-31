@@ -65,6 +65,8 @@ pub trait Files: Send + Sync + 'static {
 pub struct ContentsRead {
     /// Reads the bytes with no credentials.
     pub url: String,
+    /// The path in the volume.
+    pub path: String,
     /// The bytes of the version.
     pub size: u64,
     /// The version's token.

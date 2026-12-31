@@ -31,6 +31,7 @@
 //! **Not here yet:** the limits are counted in the action's transaction, not locked (two creates at the 1,000th job can
 //! both pass).
 
+use krishiv_platform_types::Currency;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -281,6 +282,8 @@ pub struct Jobs {
     pub(crate) metrics: Arc<Metrics>,
     /// The operator's cost of an hour of each size that has one.
     pub(crate) rates: Arc<BTreeMap<String, u64>>,
+    /// What the rates are in.
+    pub(crate) currency: Option<Currency>,
     grants: Option<Arc<dyn JobGrants>>,
 }
 
@@ -663,6 +666,7 @@ impl Jobs {
             volumes: Arc::new(NoVolumes),
             metrics,
             rates: Arc::default(),
+            currency: None,
             grants: None,
         }
     }
@@ -671,6 +675,13 @@ impl Jobs {
     #[must_use]
     pub fn rates(mut self, rates: BTreeMap<String, u64>) -> Self {
         self.rates = Arc::new(rates);
+        self
+    }
+
+    /// With the currency those rates are in, which the run reads name.
+    #[must_use]
+    pub fn currency(mut self, currency: Option<Currency>) -> Self {
+        self.currency = currency;
         self
     }
 

@@ -11,11 +11,10 @@ use std::sync::atomic::Ordering;
 use krishiv_platform_api::serve::{serve_tcp, serve_unix};
 use krishiv_platform_catalog::branches::expiry::BranchExpiry;
 use krishiv_platform_catalog::trash::{HARD_KINDS, ROWS_ONLY_KINDS};
-use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_computes::statement_api::{BudgetStops, EngineReattach};
 use krishiv_platform_computes::statements::statements_work;
 use krishiv_platform_computes::{router_stream::ChangesRemoval, wake_route};
-use krishiv_platform_cost::watch::{BudgetWatch, Sizes};
+use krishiv_platform_cost::watch::BudgetWatch;
 use krishiv_platform_identity::agent_sweep::{Held, removal_work};
 use krishiv_platform_identity::authority::StatementsCertificate;
 use krishiv_platform_records::alert_eval::AlertChecks;
@@ -35,7 +34,7 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 use super::reports::{log_alert_failure, log_diagnoses_failure, memory_of_size};
-use super::sizes::{size_cores, size_rates};
+use super::sizes::{cost_sizes, size_cores};
 use super::{ServeError, Started, log};
 use crate::compute_loop::{self, SignerReaders};
 use crate::log_text::log_error;
@@ -123,7 +122,7 @@ impl Started {
         // The diagnoses of failed and cancelled queries (OP-1 piece 6), with the size list the computes run at.
         let diagnoses = Diagnoses::new(
             self.store.clone(),
-            memory_of_size(SizeList::open_default()),
+            memory_of_size(self.sizes.clone()),
             Arc::clone(&counters),
             Arc::new(log_diagnoses_failure),
         );
@@ -138,17 +137,14 @@ impl Started {
         .chain([Arc::new(diagnoses) as _, Arc::new(alerts) as _])
         .chain(krishiv_platform_api::housekeeping::api_work())
         .chain([
-            Arc::new(UsageSplit::new(self.store.clone(), size_cores())) as _,
+            Arc::new(UsageSplit::new(self.store.clone(), size_cores(&self.sizes))) as _,
             Arc::new(UsageLate::new(self.store.clone(), counters.clone())) as _,
             Arc::new(UsageExpire::default()) as _,
             Arc::new(ReportExpire::default()) as _,
             Arc::new(AuditDigests::new(self.store.clone())) as _,
             Arc::new(BudgetWatch::new(
                 self.store.clone(),
-                Sizes {
-                    cores: size_cores(),
-                    rates: size_rates(),
-                },
+                cost_sizes(&self.sizes),
             )) as _,
         ])
         .chain(krishiv_platform_notebooks::housekeeping::notebook_work(
@@ -376,6 +372,7 @@ impl Started {
                 keys: Some(self.keys),
             };
             let admission = self.admission;
+            let sizes = self.sizes;
             let ingest = self.ingest;
             let metrics = Arc::clone(&self.ready.metrics);
             let setup = match (self.computes, self.authority.clone()) {
@@ -403,6 +400,7 @@ impl Started {
                         storage_folder,
                         readers,
                         admission,
+                        sizes,
                         metrics,
                         ingest,
                         listener_names,

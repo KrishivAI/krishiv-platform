@@ -127,6 +127,7 @@ impl Fixture {
         let sizes = Sizes {
             cores: [("S".to_owned(), 4)].into(),
             rates: [("S".to_owned(), 10)].into(),
+            steps: Vec::new(),
         };
         let resource = Budgets::new(self.db.store.clone(), clock.clone(), Arc::new(Gate), sizes);
         let table =
@@ -211,7 +212,8 @@ async fn it_says_what_a_budget_of_the_workspace_says() -> TestResult {
         f.forecast("2026-12-10").await?,
         json!({
             "month": "2026-12", "spent": 350, "expected": 980, "pace_days": 7, "reason": null,
-            "cost_missing_sizes": []
+            "cost_missing_sizes": [],
+            "currency": null
         })
     );
     for today in ["2026-12-03", "2026-12-04", "2026-12-10", "2026-12-31"] {
@@ -267,7 +269,8 @@ async fn a_size_without_a_rate_is_named_and_leaves_no_amount() -> TestResult {
             body,
             json!({
                 "month": "2026-12", "spent": null, "expected": null, "pace_days": null, "reason": "no_rate",
-                "cost_missing_sizes": ["XL"]
+                "cost_missing_sizes": ["XL"],
+                "currency": null
             })
         );
     }
