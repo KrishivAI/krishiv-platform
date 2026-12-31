@@ -6,8 +6,6 @@ import { msg, plural, register } from "../runtime.svelte";
 
 register("pipelines-runs", { "en-XA": () => import("./pipelines-runs.en-XA.json") });
 
-export const tabRuns = (): string => msg("pipelines-runs", "tabRuns", "Runs");
-export const run = (): string => msg("pipelines-runs", "run", "Run");
 export const runAgain = (): string => msg("pipelines-runs", "runAgain", "Run again");
 export const runFailed = (): string => msg("pipelines-runs", "runFailed", "The run could not be started");
 export const stop = (): string => msg("pipelines-runs", "stop", "Stop");
@@ -15,24 +13,12 @@ export const stopFailed = (): string => msg("pipelines-runs", "stopFailed", "The
 export const stopAsked = (): string => msg("pipelines-runs", "stopAsked", "Stop is asked for. The run ends after the dataset it is at; what it has written stays.");
 export const stopped = (): string => msg("pipelines-runs", "stopped", "The run was cancelled before it started.");
 export const stopNothing = (): string => msg("pipelines-runs", "stopNothing", "The run had already ended.");
-export const runsLabel = (): string => msg("pipelines-runs", "runsLabel", "Runs of this pipeline");
-export const noRunsTitle = (): string => msg("pipelines-runs", "noRunsTitle", "No runs yet");
-export const noRunsBody = (): string => msg("pipelines-runs", "noRunsBody", "A run brings the tables of this pipeline up to date. Every run is listed here.");
-export const noRunsDeploy = (): string => msg("pipelines-runs", "noRunsDeploy", "Deploy a version first. Then you can run this pipeline.");
-export const colRun = (): string => msg("pipelines-runs", "colRun", "Run");
 export const colState = (): string => msg("pipelines-runs", "colState", "State");
-export const colDuration = (): string => msg("pipelines-runs", "colDuration", "Duration");
-export const colStartedBy = (): string => msg("pipelines-runs", "colStartedBy", "Started by");
-export const colDatasets = (): string => msg("pipelines-runs", "colDatasets", "Datasets");
 export const colDataset = (): string => msg("pipelines-runs", "colDataset", "Dataset");
 export const colMethod = (): string => msg("pipelines-runs", "colMethod", "Method");
 export const colReason = (): string => msg("pipelines-runs", "colReason", "Reason");
-export const allDatasets = (): string => msg("pipelines-runs", "allDatasets", "All");
-export const hiddenDatasets = (): string => msg("pipelines-runs", "hiddenDatasets", "Some you cannot see");
-export const datasetCount = (values: { n: string | number }): string => msg("pipelines-runs", "datasetCount", "{n} chosen", values);
 export const none = (): string => msg("pipelines-runs", "none", "–");
 export const notStarted = (): string => msg("pipelines-runs", "notStarted", "Not started");
-export const lastRun = (): string => msg("pipelines-runs", "lastRun", "Last run");
 export const title = (values: { time: string | number }): string => msg("pipelines-runs", "title", "Run of {time}", values);
 export const titleLoading = (): string => msg("pipelines-runs", "titleLoading", "Run");
 export const factStarted = (): string => msg("pipelines-runs", "factStarted", "Started");

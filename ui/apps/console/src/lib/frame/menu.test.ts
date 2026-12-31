@@ -78,6 +78,8 @@ describe("the workspace menu", () => {
     for (const page of ["catalog/main", "files"])
       expect(currentEntry(`/w/acme/${page}`, base, WORKSPACE_MENU), page).toBe("data");
     expect(currentEntry("/w/acme/projects", base, WORKSPACE_MENU)).toBe("jobs");
+    // Pipelines have no entry of their own yet, and are still found under Jobs.
+    expect(currentEntry("/w/acme/pipelines/p1", base, shownMenu(["home", "jobs"]))).toBe("jobs");
     expect(currentEntry("/w/acme/sqlx", base, WORKSPACE_MENU)).toBeUndefined();
     expect(currentEntry("/w/other/sql", base, WORKSPACE_MENU)).toBeUndefined();
     expect(currentEntry("/w/acmeco/sql", base, WORKSPACE_MENU)).toBeUndefined();

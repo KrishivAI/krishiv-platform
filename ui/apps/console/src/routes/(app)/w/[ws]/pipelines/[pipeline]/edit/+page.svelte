@@ -8,6 +8,7 @@
   import { ApiError } from "#lib/api/client.ts";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
+  import * as c from "#lib/i18n/gen/pipelines-change.ts";
   import * as m from "#lib/i18n/gen/pipelines-edit.ts";
   import * as p from "#lib/i18n/gen/pipelines.ts";
   import Editor from "#lib/pipelines/Editor.svelte";
@@ -48,21 +49,28 @@
     if (start?.id === id || !ready || !pipeline.data || !current.data) return;
     start = { id, pipeline: pipeline.data, version: current.data };
   });
+  /** The person looks at what a check would change, not at the files. */
+  let changing = $state(false);
 </script>
 
-<svelte:head><title>{pipeline.data?.name ?? m.title()} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
+<svelte:head>
+  <title
+    >{changing ? `${c.title()} · ` : ""}{pipeline.data?.name ?? m.title()} · {inWorkspace(
+      ws,
+    )}{frame.productName()}</title
+  >
+</svelte:head>
 {#if start?.id === id && start.version.files}
-  <div class="k-page k-page--full">
-    {#key id}
-      <Editor
-        {ws}
-        pipeline={start.pipeline}
-        files={start.version.files}
-        from={from !== undefined && earlier.data?.files ? { number: from, files: earlier.data.files } : undefined}
-        me={me.data?.id}
-      />
-    {/key}
-  </div>
+  {#key id}
+    <Editor
+      {ws}
+      pipeline={start.pipeline}
+      files={start.version.files}
+      from={from !== undefined && earlier.data?.files ? { number: from, files: earlier.data.files } : undefined}
+      me={me.data?.id}
+      onchanging={(now) => (changing = now)}
+    />
+  {/key}
 {:else}
   <div class="k-page">
     {#if missing}

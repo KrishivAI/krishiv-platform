@@ -1,0 +1,55 @@
+{
+  "allPipelines": "[Åll pîpélîñéš ····]",
+  "change": "[Çháñgé ·]",
+  "seeFiles": "[Šéé thé fîléš ····]",
+  "updateNow": "[Üpdáté ñöw ··]",
+  "updateFailed": "[Thé üpdáté çöüld ñöt bé štártéd ···········]",
+  "updateQueued": "[Å ñéw üpdáté îš qüéüéd. ········]",
+  "openUpdate": "[Öpéñ thé ñéw üpdáté ······]",
+  "leadUpdated": "[Lášt üpdátéd {time}. ······]",
+  "leadBusy": "[Béîñg üpdátéd ñöw. ······]",
+  "leadNext": "[Ñéxt üpdáté {time}. ······]",
+  "leadNotLive": "[Ñöt lîvé ýét. Öpéñ “Çháñgé” áñd püt ît lîvé, théñ ît çáñ bé üpdátéd. ··························]",
+  "leadNotLiveRead": "[Ñöt lîvé ýét. ····]",
+  "tables": "[Tábléš ·]",
+  "lastUpdates": "[Lášt üpdátéš ···]",
+  "updatesLabel": "[Üpdátéš öf thîš pîpélîñé ········]",
+  "noUpdatesTitle": "[Ñö üpdátéš ýét ····]",
+  "noUpdatesBody": "[Åñ üpdáté brîñgš thé tábléš öf thîš pîpélîñé üp tö dáté. Évérý üpdáté îš lîštéd héré. ································]",
+  "showMore": "[Šhöw möré ··]",
+  "brokeTable": "[{name} çöüld ñöt bé üpdátéd ·········]",
+  "broke": "[Thé lášt üpdáté fáîléd ·······]",
+  "failedAt": "[Thé üpdáté öf {time} fáîléd. ··········]",
+  "seeUpdate": "[Šéé thé üpdáté ····]",
+  "endedAfter": "[{state} áftér {took} ······]",
+  "chosen": {
+    "one": "[{count} táblé öñlý ······]",
+    "other": "[{count} tábléš öñlý ······]"
+  },
+  "chosenHidden": "[Šömé tábléš öñlý ·····]",
+  "startedBy": "[štártéd bý {name} ·····]",
+  "setUpdates": "[Üpdátéš ·]",
+  "setByHand": "[Whéñ šöméöñé štártš ît ·······]",
+  "setLag": "[Öftéñ éñöügh tö bé át möšt {lag} béhîñd ··············]",
+  "setOther": "[Bý áñöthér trîggér ({kind}) ·········]",
+  "setLive": "[Lîvé véršîöñ ···]",
+  "setLiveNone": "[Ñöñé ýét ··]",
+  "setVersion": "[Véršîöñ {number} ·····]",
+  "setSaved": "[Véršîöñ {number} îš šávéd áñd ñöt lîvé ··············]",
+  "setFiles": "[Fîléš ·]",
+  "files": {
+    "one": "[{count} fîlé ···]",
+    "other": "[{count} fîléš ····]"
+  },
+  "sqlFiles": {
+    "one": "[{count} ŠQL fîlé ·····]",
+    "other": "[{count} ŠQL fîléš ·····]"
+  },
+  "otherFiles": {
+    "one": "[áñd {count} öthér fîlé ·······]",
+    "other": "[áñd {count} öthér fîléš ········]"
+  },
+  "seeSchedule": "[Whéñ ît üpdátéš ····]",
+  "seeVersions": "[Véršîöñš ··]",
+  "seeSettings": "[Ñámé, štörágé áñd délété ········]"
+}

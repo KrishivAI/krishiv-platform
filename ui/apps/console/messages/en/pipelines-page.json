@@ -1,0 +1,55 @@
+{
+  "allPipelines": "All pipelines",
+  "change": "Change",
+  "seeFiles": "See the files",
+  "updateNow": "Update now",
+  "updateFailed": "The update could not be started",
+  "updateQueued": "A new update is queued.",
+  "openUpdate": "Open the new update",
+  "leadUpdated": "Last updated {time}.",
+  "leadBusy": "Being updated now.",
+  "leadNext": "Next update {time}.",
+  "leadNotLive": "Not live yet. Open “Change” and put it live, then it can be updated.",
+  "leadNotLiveRead": "Not live yet.",
+  "tables": "Tables",
+  "lastUpdates": "Last updates",
+  "updatesLabel": "Updates of this pipeline",
+  "noUpdatesTitle": "No updates yet",
+  "noUpdatesBody": "An update brings the tables of this pipeline up to date. Every update is listed here.",
+  "showMore": "Show more",
+  "brokeTable": "{name} could not be updated",
+  "broke": "The last update failed",
+  "failedAt": "The update of {time} failed.",
+  "seeUpdate": "See the update",
+  "endedAfter": "{state} after {took}",
+  "chosen": {
+    "one": "{count} table only",
+    "other": "{count} tables only"
+  },
+  "chosenHidden": "Some tables only",
+  "startedBy": "started by {name}",
+  "setUpdates": "Updates",
+  "setByHand": "When someone starts it",
+  "setLag": "Often enough to be at most {lag} behind",
+  "setOther": "By another trigger ({kind})",
+  "setLive": "Live version",
+  "setLiveNone": "None yet",
+  "setVersion": "Version {number}",
+  "setSaved": "Version {number} is saved and not live",
+  "setFiles": "Files",
+  "files": {
+    "one": "{count} file",
+    "other": "{count} files"
+  },
+  "sqlFiles": {
+    "one": "{count} SQL file",
+    "other": "{count} SQL files"
+  },
+  "otherFiles": {
+    "one": "and {count} other file",
+    "other": "and {count} other files"
+  },
+  "seeSchedule": "When it updates",
+  "seeVersions": "Versions",
+  "seeSettings": "Name, storage and delete"
+}

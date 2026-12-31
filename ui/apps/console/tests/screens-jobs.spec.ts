@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 // The pictures of the jobs and run pages: see `page-pictures.ts`.
 import { CAPABILITIES_CREATE_JOB, COMPARE_PAGE, COMPUTES, NOW } from "./stubs";
-import { PIPELINES, RUNNING } from "./stubs-pipelines";
+import { PIPELINES, PLAN, RUNNING } from "./stubs-pipelines";
 import { pagePictures } from "./page-pictures";
 
 const CAN_CREATE = {
@@ -35,11 +35,10 @@ pagePictures([
       },
     },
   },
-  { name: "pipeline-runs", path: "/w/acme/pipelines/pl_orders?tab=runs", ready: "orders_daily", at: NOW },
   {
     name: "pipeline-schedule",
     path: "/w/acme/pipelines/pl_orders?tab=schedule",
-    ready: "orders_daily",
+    ready: "When it updates",
     at: NOW,
     reads: ["/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/fires/preview"],
   },
@@ -51,15 +50,29 @@ pagePictures([
   },
   { name: "pipeline-run-graph", path: "/w/acme/pipelines/pl_orders/runs/run_3?tab=graph", ready: /^Run of/, at: NOW },
   { name: "pipeline-run-events", path: "/w/acme/pipelines/pl_orders/runs/run_3?tab=events", ready: /^Run of/, at: NOW },
-  { name: "pipeline-versions", path: "/w/acme/pipelines/pl_orders?tab=versions", ready: "orders_daily", at: NOW },
-  { name: "pipeline-version", path: "/w/acme/pipelines/pl_orders?version=3", ready: "orders_daily", at: NOW },
-  { name: "pipeline-settings", path: "/w/acme/pipelines/pl_orders?tab=settings", ready: "orders_daily", at: NOW },
+  { name: "pipeline-versions", path: "/w/acme/pipelines/pl_orders?tab=versions", ready: "Versions", at: NOW },
+  { name: "pipeline-version", path: "/w/acme/pipelines/pl_orders?version=3", ready: "Versions", at: NOW },
+  {
+    name: "pipeline-settings",
+    path: "/w/acme/pipelines/pl_orders?tab=settings",
+    ready: "Name, storage and delete",
+    at: NOW,
+  },
   {
     name: "pipeline-edit",
     path: "/w/acme/pipelines/pl_orders/edit",
     ready: "orders_daily",
     at: NOW,
     part: ".cm-content",
+  },
+  {
+    name: "pipeline-change",
+    path: "/w/acme/pipelines/pl_orders/edit?change=1",
+    ready: "orders_daily",
+    at: NOW,
+    overrides: { [`POST ${PIPELINES}/pl_orders:validate`]: { json: PLAN } },
+    then: (page) => page.getByRole("button", { name: "See your change" }).click(),
+    part: ".k-page:not(.pe) > .said",
   },
   { name: "job", path: "/w/acme/jobs/daily_device_stats", ready: "daily_device_stats", at: NOW },
   { name: "run", path: "/w/acme/jobs/daily_device_stats/runs/run_212", ready: "Yesterday, 02:00", at: NOW },

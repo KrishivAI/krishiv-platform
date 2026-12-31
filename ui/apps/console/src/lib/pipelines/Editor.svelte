@@ -6,9 +6,11 @@
   import { onDestroy, tick, untrack } from "svelte";
   import { beforeNavigate, goto } from "$app/navigation";
   import { resolve } from "$app/paths";
+  import { page } from "$app/state";
   import { useQueryClient } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
+  import * as c from "#lib/i18n/gen/pipelines-change.ts";
   import * as m from "#lib/i18n/gen/pipelines-edit.ts";
   import * as p from "#lib/i18n/gen/pipelines.ts";
   import "#lib/sql/sql.css";
@@ -45,6 +47,7 @@
     files,
     from,
     me,
+    onchanging,
   }: {
     ws: string;
     pipeline: Pipeline;
@@ -53,6 +56,8 @@
     /** An earlier version to start from, unsaved. */
     from?: { number: number; files: readonly PipelineFile[] } | undefined;
     me: string | undefined;
+    /** Whether what a check would change is shown in place of the files. */
+    onchanging: (now: boolean) => void;
   } = $props();
 
   const uid = $props.id();
@@ -284,14 +289,33 @@
     }
   }
 
-  let deployOpen = $state(false);
-  let deployAsked = $state(false);
-  async function deploy(): Promise<void> {
-    if (await check()) deployOpen = deployAsked = true;
+  /** "Your change" stands in place of the files, with an address of its own, so the browser's Back leads to them.
+   * An address opened without a check shows the files. */
+  const changing = $derived(plan !== undefined && page.url.searchParams.has("change"));
+  $effect(() => onchanging(changing));
+  let asked = $state(false);
+  let pushed = false;
+  function turn(change: boolean, replaceState: boolean): void {
+    const query = [...page.url.searchParams].filter(([name]) => name !== "change");
+    if (change) query.push(["change", "1"]);
+    const to = `?${new URLSearchParams(query).toString()}`;
+    // eslint-disable-next-line svelte/no-navigation-without-resolve -- this page's own address, with another query
+    void goto(query.length > 0 ? to : page.url.pathname, { replaceState });
   }
-  /** Checks again for the open dialog; what a failed check says is on the page behind it. */
+  async function review(): Promise<void> {
+    if (!(await check())) return;
+    asked = true;
+    if (page.url.searchParams.has("change")) return;
+    pushed = true;
+    turn(true, false);
+  }
+  function backToFiles(): void {
+    if (pushed) history.back();
+    else turn(false, true);
+  }
+  /** Checks again for the change that is shown; what a failed check says is on the page of the files. */
   async function recheck(): Promise<void> {
-    if (!(await check())) deployOpen = false;
+    if (!(await check())) backToFiles();
   }
 
   // ---- Datasets ----------------------------------------------------------------------------------------------------
@@ -345,6 +369,7 @@
   }
 
   function key(event: KeyboardEvent): void {
+    if (changing) return;
     if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "s") {
       event.preventDefault();
       if (document.querySelector("dialog[open]")) return;
@@ -361,6 +386,8 @@
   let passing = false;
   beforeNavigate(({ willUnload, cancel, to }) => {
     if (passing || !dirty) return;
+    // Between the files and the change of this pipeline nothing is lost.
+    if (!willUnload && to?.url.pathname === page.url.pathname) return;
     cancel();
     if (willUnload || !to) return;
     target = to.url;
@@ -379,7 +406,7 @@
 
 <svelte:window onkeydown={key} />
 
-<div class="pe" data-side={side} data-below={below ? "" : undefined}>
+<div class="k-page k-page--full pe" hidden={changing} data-side={side} data-below={below ? "" : undefined}>
   <div class="head">
     <PageHead title={base.name} back={{ href: back, label: m.backToPipeline() }}>
       {#snippet badge()}
@@ -392,7 +419,7 @@
           <button class="k-btn" disabled={!dirty || busy} aria-keyshortcuts="Control+S" onclick={() => void save()}>
             {saving ? m.saving() : m.save()}
           </button>
-          <button class="k-btn k-btn--primary" disabled={busy} onclick={() => void deploy()}>{m.deploy()}</button>
+          <button class="k-btn k-btn--primary" disabled={busy} onclick={() => void review()}>{c.see()}</button>
         {/if}
         <MoreMenu name={base.name}>
           {#snippet items(done: () => void)}
@@ -649,24 +676,28 @@
   <p>{m.leaveBody()}</p>
 </Confirm>
 
-{#if deployAsked && plan}
-  {#await import("./DeployDialog.svelte") then { default: DeployDialog }}
-    <DeployDialog
+{#if asked && plan}
+  {#await import("./Change.svelte") then { default: Change }}
+    <Change
       {ws}
       pipeline={base}
       {plan}
       {checking}
       owner={principalText(base.run_as, me)}
-      bind:open={deployOpen}
+      shown={changing}
+      onback={backToFiles}
       onrecheck={() => void recheck()}
       onended={() => void follow()}
     />
   {:catch error}
-    <ErrorState {error} onRetry={() => location.reload()} />
+    <div class="k-page"><ErrorState {error} onRetry={() => location.reload()} /></div>
   {/await}
 {/if}
 
 <style>
+  .pe[hidden] {
+    display: none;
+  }
   .pe {
     display: grid;
     grid-template: "head" auto "mid" minmax(260px, 1fr) "problems" auto / minmax(0, 1fr);

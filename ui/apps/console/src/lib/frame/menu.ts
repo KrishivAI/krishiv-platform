@@ -57,7 +57,8 @@ export const WORKSPACE_MENU: readonly MenuEntry[] = [
       { id: "jobs", path: "/jobs" },
       { id: "pipelines", path: "/pipelines" },
     ],
-    under: ["/projects"],
+    // Also where "pipelines" has no entry of its own yet: its pages are still found under Jobs.
+    under: ["/projects", "/pipelines"],
   },
   { id: "dashboards", icon: "dash", path: "/dashboards" },
   // Before Settings, whose pages share the address `/access`: what waits for a person's answer is not a setting.

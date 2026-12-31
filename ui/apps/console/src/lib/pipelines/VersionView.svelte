@@ -158,5 +158,6 @@
   }
   .k-diff .sr-only {
     display: inline;
+    padding: 0;
   }
 </style>

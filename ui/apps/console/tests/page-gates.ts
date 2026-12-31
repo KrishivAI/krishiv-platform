@@ -15,6 +15,7 @@ import { NOW, stubApi, WORKSPACE, type Overrides } from "./stubs";
 // `longReady`: the heading under the pseudo-locale when it is data (a compute's name), not a message.
 // `part`: a lazily loaded part of the page (`Lazy`), as a selector of its heading: its chunk is no stubbed call, so
 // `stubs.idle()` alone may come before it shows.
+// `then`: what the person does to reach a view that no address opens; `part` is then in that view.
 type GatedPage = {
   path: string;
   ready: string | RegExp;
@@ -22,6 +23,7 @@ type GatedPage = {
   controls: number;
   part?: string;
   overrides?: Overrides;
+  then?: (page: Page) => Promise<void>;
 };
 const WIDTHS = [390, 768, 1024, 1440];
 // The other supported screens, from the narrowest phone to 32:9. Colours and names do not change with the size, so axe
@@ -49,6 +51,7 @@ async function open(
   ready: string | RegExp,
   overrides?: Overrides,
   part?: string,
+  then?: (page: Page) => Promise<void>,
 ): Promise<string[]> {
   const problems: string[] = [];
   page.on("console", (m) => {
@@ -65,6 +68,7 @@ async function open(
   const stubs = await stubApi(page, overrides);
   await page.goto(path);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(ready);
+  if (then) await then(page);
   if (part) await expect(page.locator(part)).toBeVisible();
   await stubs.idle();
   return problems;
@@ -217,7 +221,7 @@ async function violations(page: Page, found: Violation[]): Promise<string[]> {
 }
 
 export function pageGates(pages: GatedPage[]): void {
-  for (const { path, ready, longReady, controls, part, overrides } of pages) {
+  for (const { path, ready, longReady, controls, part, overrides, then } of pages) {
     for (const theme of THEMES) {
       // Loaded once as a phone and once as a desktop (some pages choose what is open when they load), then resized.
       for (const sizes of [[PHONE], SCREENS]) {
@@ -225,7 +229,7 @@ export function pageGates(pages: GatedPage[]): void {
         test.describe(`${path} ${theme} screens from ${first[0]}`, () => {
           test.use({ viewport: { width: first[0], height: first[1] }, colorScheme: theme });
           test("nothing off-screen, clipped or overlapping; the page fills its area", async ({ page }) => {
-            const problems = await open(page, path, ready, overrides, part);
+            const problems = await open(page, path, ready, overrides, part, then);
             for (const [width, height] of sizes) {
               await page.setViewportSize({ width, height });
               // Two frames: the resize's own layout, then what a resize listener changed.
@@ -246,7 +250,7 @@ export function pageGates(pages: GatedPage[]): void {
           test.use({ viewport: { width, height: 900 }, colorScheme: theme });
 
           test("layout, accessibility and policy", async ({ page }) => {
-            const problems = await open(page, path, ready, overrides, part);
+            const problems = await open(page, path, ready, overrides, part, then);
             expect(await layoutProblems(page)).toEqual([]);
             const axe = await new AxeBuilder({ page })
               .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22a", "wcag22aa"])
@@ -297,7 +301,7 @@ export function pageGates(pages: GatedPage[]): void {
       test.describe(`${path} long text ${width}`, () => {
         test.use({ viewport: { width, height: 900 }, locale: "en-XA" });
         test("the pseudo-locale fits: no clipping, overlap or sideways scroll", async ({ page }) => {
-          const problems = await open(page, path, longReady ?? PSEUDO, overrides, part);
+          const problems = await open(page, path, longReady ?? PSEUDO, overrides, part, then);
           expect(await layoutProblems(page)).toEqual([]);
           expect(problems).toEqual([]);
         });
@@ -305,7 +309,7 @@ export function pageGates(pages: GatedPage[]): void {
     }
 
     test(`${path} keyboard: every control in order, visibly, then out of the page`, async ({ page }) => {
-      await open(page, path, ready, overrides, part);
+      await open(page, path, ready, overrides, part, then);
       let focusable: string[] = [];
       // What a list loads late (the settings a person may open) is there before the count is right.
       await expect(async () => {
@@ -318,12 +322,12 @@ export function pageGates(pages: GatedPage[]): void {
           return (
             els
               .filter((e) => (e.shadowRoot || e.tabIndex >= 0) && !e.hasAttribute("disabled") && e.checkVisibility())
-              // A radio group is one stop: its checked radio (arrow keys move inside it).
-              .filter(
-                (e) =>
-                  !(e instanceof HTMLInputElement && e.type === "radio" && e.name && !e.checked) ||
-                  !document.querySelector(`input[type=radio][name="${e.name}"]:checked`),
-              )
+              // A radio group is one stop: its checked radio, or the first while none is (arrow keys move inside it).
+              .filter((e) => {
+                if (!(e instanceof HTMLInputElement && e.type === "radio" && e.name)) return true;
+                const group = `input[type=radio][name="${e.name}"]`;
+                return e === (document.querySelector(`${group}:checked`) ?? document.querySelector(group));
+              })
               .map((e, i) => {
                 e.dataset.kbIndex = String(i);
                 return `${e.tagName.toLowerCase()} ${e.ariaLabel ?? e.textContent.trim().slice(0, 40)}`;
@@ -408,7 +412,7 @@ export function pageGates(pages: GatedPage[]): void {
             return animate.apply(this, args);
           };
         });
-        await open(page, path, ready, overrides, part);
+        await open(page, path, ready, overrides, part, then);
         const started = await page.evaluate(() => [
           ...(window as unknown as { __started: string[] }).__started,
           ...document.getAnimations().map((a) => `running ${a.constructor.name}`),
@@ -425,7 +429,7 @@ export function pageGates(pages: GatedPage[]): void {
       // A page without the top bar (sign-in, an invitation) reads no list.
       let listed = false;
       page.on("response", (r) => (listed ||= new URL(r.url()).pathname === "/api/v1/org/workspaces"));
-      await open(page, path, ready, { ...overrides, ...ONE_WORKSPACE }, part);
+      await open(page, path, ready, { ...overrides, ...ONE_WORKSPACE }, part, then);
       if ((await page.getByRole("banner").count()) > 0) await expect.poll(() => listed).toBe(true);
       const said = await page.evaluate(() => [
         document.title,

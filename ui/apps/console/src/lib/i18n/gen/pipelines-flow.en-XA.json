@@ -1,7 +1,6 @@
 {
   "tabGraph": "[Gráph ·]",
   "tabEvents": "[Évéñtš ·]",
-  "tabSchedule": "[Šçhédülé ··]",
   "tabDatasets": "[Dátášétš ··]",
   "runViews": "[Vîéwš öf thîš rüñ ·····]",
   "graphLabel": "[Dátášétš öf thîš pîpélîñé áñd whát théý réád ················]",
@@ -49,10 +48,6 @@
   "awaitingOwnerNote": "[Thîš pîpélîñé háš á ñéw öwñér. Ñöthîñg štártš á rüñ üñtîl thé öwñér réšüméš ît. ······························]",
   "pauseFailed": "[Thé pîpélîñé çöüld ñöt bé páüšéd ···········]",
   "resumeFailed": "[Thé pîpélîñé çöüld ñöt bé réšüméd ············]",
-  "nextRun": "[Ñéxt rüñ ··]",
-  "nextRunNone": "[Ñöñé pláññéd ···]",
-  "nextRunPaused": "[Ñöñé whîlé páüšéd ·····]",
-  "nextRunLag": "[Bý tárgét lág ····]",
   "scheduleIntro": "[Éáçh rüñ brîñgš áll dátášétš üp tö dáté, wîth thé rîghtš öf thé öwñér. ··························]",
   "scheduleNotDeployed": "[Ñöthîñg štártš á rüñ béföré á véršîöñ îš déplöýéd. ··················]",
   "scheduleNone": "[Öñlý péöplé štárt thîš pîpélîñé. ···········]",

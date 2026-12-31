@@ -1,19 +1,37 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- The jobs of the workspace in the section beside a job, the open one marked; a red dot says that the last run
-     failed. -->
+<!-- The jobs of the workspace, and its pipelines, in the section beside one of them, the open one marked; a red dot
+     says that the last run failed. -->
 <script lang="ts">
   import { resolve } from "$app/paths";
   import { createInfiniteQuery } from "@tanstack/svelte-query";
+  import { WORKSPACE_PAGES } from "#lib/frame/menu.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
+  import * as l from "#lib/i18n/gen/pipelines-page.ts";
   import { jobsQuery } from "#lib/jobs/queries.ts";
   import { isFailing } from "#lib/jobs/row.ts";
+  import { pipelinesQuery } from "#lib/pipelines/queries.ts";
   import Icon from "#lib/ui/Icon.svelte";
 
-  let { ws, current }: { ws: string; /** The open job's id or name. */ current: string } = $props();
+  let {
+    ws,
+    current,
+    pipelines = WORKSPACE_PAGES.has("pipelines"),
+  }: {
+    ws: string;
+    /** The open job's id or name, or the open pipeline's id. */
+    current: string;
+    /** Also the pipelines: beside a pipeline, and everywhere once the menu has them. */
+    pipelines?: boolean;
+  } = $props();
 
   const list = createInfiniteQuery(() => jobsQuery(ws));
   const jobs = $derived(list.data?.pages.flatMap((p) => p.items) ?? []);
+  const flows = createInfiniteQuery(() => ({
+    ...pipelinesQuery(ws, { mine: false, deleted: false, q: "" }),
+    enabled: pipelines,
+  }));
+  const pipes = $derived(pipelines ? (flows.data?.pages.flatMap((p) => p.items) ?? []) : []);
 </script>
 
 <nav class="k-links jb-side" aria-label={m.listLabel()}>
@@ -30,8 +48,22 @@
         </a>
       </li>
     {/each}
+    {#each pipes as pipeline (pipeline.id)}
+      <li>
+        <a
+          href={resolve("/(app)/w/[ws]/pipelines/[pipeline]", { ws, pipeline: pipeline.id })}
+          aria-current={pipeline.id === current ? "page" : undefined}
+        >
+          <Icon name="pipe" />
+          <span class="jb-side-name">{pipeline.name}</span>
+        </a>
+      </li>
+    {/each}
   </ul>
   {#if list.isError || list.hasNextPage}
     <a href={resolve("/(app)/w/[ws]/jobs", { ws })}>{m.backToList()}</a>
+  {/if}
+  {#if pipelines && (flows.isError || flows.hasNextPage)}
+    <a href={resolve("/(app)/w/[ws]/pipelines", { ws })}>{l.allPipelines()}</a>
   {/if}
 </nav>

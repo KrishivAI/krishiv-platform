@@ -121,19 +121,43 @@ test.describe("the list", () => {
 });
 
 test.describe("a pipeline", () => {
-  test("shows its facts and the version that runs", async ({ page }) => {
-    await open(page, `${PAGE}?tab=versions`);
-    await expect(page.getByRole("heading", { level: 1, name: "orders_daily" })).toBeVisible();
+  const settings = (page: Page) => page.getByRole("complementary", { name: "Settings" });
+
+  test("shows its tables, its updates and its settings, under Jobs in the menu", async ({ page }) => {
+    await open(page, PAGE);
     const main = page.getByRole("main");
-    await expect(main.getByText("Deployed version")).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "orders_daily" })).toBeVisible();
+    await expect(main.getByRole("heading", { name: "Tables", exact: true })).toBeVisible();
+    await expect(main.getByRole("list", { name: "Updates of this pipeline" }).getByRole("link")).not.toHaveCount(0);
+    await expect(settings(page)).toContainText("Version 2");
+    await expect(settings(page)).toContainText("Version 3 is saved and not live");
+    await expect(settings(page)).toContainText("At most 2 hours behind", { ignoreCase: true });
+    await expect(page.getByRole("link", { name: "Change", exact: true })).toHaveAttribute("href", EDIT);
+    await expect(
+      page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Jobs", exact: true }),
+    ).toHaveAttribute("aria-current", /page|true/);
+  });
+
+  test("each of its settings views opens from beside it, and leads back", async ({ page }) => {
+    await open(page, PAGE);
+    for (const [name, search] of [
+      ["When it updates", "schedule"],
+      ["Versions", "versions"],
+      ["Name, storage and delete", "settings"],
+    ] as const) {
+      await settings(page).getByRole("link", { name, exact: true }).click();
+      await expect(page).toHaveURL(new RegExp(`tab=${search}$`));
+      await expect(page.getByRole("heading", { level: 1, name, exact: true })).toBeVisible();
+      await page.getByRole("main").getByRole("link", { name: "orders_daily" }).first().click();
+      await expect(page).toHaveURL(new RegExp(`${PAGE}$`));
+    }
+  });
+
+  test("the versions say which one is live", async ({ page }) => {
+    await open(page, `${PAGE}?tab=versions`);
+    const main = page.getByRole("main");
     await expect(main.getByText("Deployed", { exact: true })).toBeVisible();
     await expect(main.getByText("Replaced", { exact: true })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Versions", exact: true })).toHaveAttribute("aria-current", "page");
-    await main
-      .getByRole("button", { name: /^More actions/ })
-      .first()
-      .click();
-    await expect(page.getByRole("menuitem", { name: "Edit", exact: true })).toHaveAttribute("href", EDIT);
   });
 
   test("a version shows its files, and what changed since the one before", async ({ page }) => {
@@ -164,15 +188,17 @@ test.describe("a pipeline", () => {
     await open(page, `${LIST}/pl_none`, {
       [`GET ${PIPELINES}/pl_none`]: refusal(404, "KRISHIV_NOT_FOUND", "Not found."),
     });
-    await expect(page.getByText("No such pipeline")).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "No such pipeline" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Update now" })).toHaveCount(0);
   });
 
   test("one that a project manages can only be read", async ({ page }) => {
     await open(page, `${LIST}/pl_devices`);
     await expect(page.getByText("Managed by a project")).toBeVisible();
-    await expect(page.getByRole("link", { name: "Open editor" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Run", exact: true })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Edit", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "See the files" })).toHaveAttribute("href", `${LIST}/pl_devices/edit`);
+    await expect(page.getByRole("button", { name: "Update now" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Change", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("main").getByRole("button", { name: /^More actions/ })).toHaveCount(0);
     await expect(page.getByText("prj_devices")).toBeVisible();
   });
 
@@ -202,7 +228,7 @@ test.describe("a pipeline", () => {
     await fitsEverywhere(page, page.getByRole("main"));
   });
 
-  test("a deleted pipeline offers Restore in place of Run", async ({ page }) => {
+  test("a deleted pipeline offers Restore in place of Update now", async ({ page }) => {
     const stubs = await open(page, PAGE, {
       [`DELETE ${ONE}`]: { status: 204 },
       [`GET ${ONE}`]: [{ json: ORDERS }, { json: { ...ORDERS, deleted_at: NOW } }],
@@ -217,14 +243,13 @@ test.describe("a pipeline", () => {
     await expect(dialog).toContainText("Its tables and their data stay");
     await dialog.getByRole("button", { name: /^Delete/ }).click();
     await expect(page.getByRole("button", { name: "Restore" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Run", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Update now" })).toHaveCount(0);
     expect(stubs.sent.filter((s) => s.method === "DELETE")).toHaveLength(1);
   });
 
   for (const [what, path] of [
-    ["the graph", PAGE],
+    ["its page", PAGE],
     ["a dataset", `${PAGE}?dataset=main.sales.orders_by_day`],
-    ["the runs", `${PAGE}?tab=runs`],
     ["the schedule", `${PAGE}?tab=schedule`],
     ["the versions", `${PAGE}?tab=versions`],
     ["a version", `${PAGE}?version=3`],
@@ -471,7 +496,7 @@ test.describe("the editor", () => {
     await open(page, `${LIST}/pl_devices/edit`);
     await expect(page.getByText("Read only", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Deploy", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "See your change" })).toHaveCount(0);
     await page.keyboard.press("Control+s");
     await expect(page.getByRole("status").filter({ hasText: "Read only" })).toBeVisible();
   });
@@ -517,26 +542,27 @@ test.describe("the editor", () => {
   });
 });
 
-test.describe("the deploy", () => {
+test.describe("your change", () => {
+  const see = (page: Page) => page.getByRole("button", { name: "See your change" });
   const start = async (page: Page, overrides: Overrides = {}) => {
     const stubs = await open(page, EDIT, { [`POST ${ONE}:validate`]: { json: PLAN }, ...overrides });
-    await page.getByRole("button", { name: "Deploy", exact: true }).click();
-    const dialog = page.getByRole("dialog", { name: "Deploy orders_daily" });
-    await expect(dialog).toBeVisible();
-    return { stubs, dialog, go: dialog.getByRole("button", { name: "Deploy", exact: true }) };
+    await see(page).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Your change");
+    const change = page.getByRole("main");
+    return { stubs, change, go: change.getByRole("button", { name: "Put live", exact: true }) };
   };
 
   test("waits for a choice, none made for the person, and sends it with the plan", async ({ page }) => {
-    const { stubs, dialog, go } = await start(page, { [`POST ${ONE}:deploy`]: { json: version(3, "live") } });
-    await expect(dialog.getByRole("radio", { checked: true })).toHaveCount(0);
-    await expect(dialog.getByText("Datasets that still need a choice: 1")).toBeVisible();
+    const { stubs, change, go } = await start(page, { [`POST ${ONE}:deploy`]: { json: version(3, "live") } });
+    await expect(change.getByRole("radio", { checked: true })).toHaveCount(0);
+    await expect(change.getByText("1 table still needs a choice below.")).toBeVisible();
     await expect(go).toBeDisabled();
-    await dialog
-      .getByRole("radiogroup", { name: "What happens to the data of main.sales.orders_by_day" })
-      .getByRole("radio", { name: /Keep the data/ })
+    await change
+      .getByRole("radiogroup", { name: "What happens to the rows of main.sales.orders_by_day" })
+      .getByRole("radio", { name: /Keep the rows of/ })
       .check();
     await go.click();
-    await expect(dialog.getByText("Version 3 is live.")).toBeVisible();
+    await expect(change.getByText("Version 3 is live.")).toBeVisible();
     const sent = stubs.sent.find((s) => s.path.endsWith(":deploy"));
     expect(sent?.request.postDataJSON()).toEqual({
       decisions: { "main.sales.orders_by_day": "keep" },
@@ -546,29 +572,29 @@ test.describe("the deploy", () => {
   });
 
   test("follows a deploy until it ends", async ({ page }) => {
-    const { dialog, go } = await start(page, {
+    const { change, go } = await start(page, {
       [`POST ${ONE}:deploy`]: { json: version(3, "pending") },
       [`GET ${ONE}/versions`]: [
         { json: { items: [version(3, "pending"), ...VERSIONS.slice(1)] } },
         { json: { items: [version(3, "failed"), ...VERSIONS.slice(1)] } },
       ],
     });
-    await dialog.getByRole("radio", { name: /Rebuild from the start/ }).check();
+    await change.getByRole("radio", { name: /Build .* again/ }).check();
     await go.click();
-    await expect(dialog.getByText("The deploy ended. State: Deploy failed.")).toBeVisible({ timeout: 10_000 });
+    await expect(change.getByText("It did not go live. State: Deploy failed.")).toBeVisible({ timeout: 10_000 });
   });
 
   test("a check that is out of date is made again, and the choice with it", async ({ page }) => {
-    const { dialog, go } = await start(page, {
+    const { change, go } = await start(page, {
       [`POST ${ONE}:validate`]: [{ json: PLAN }, { json: { ...PLAN, fingerprint: "fp-2" } }],
       [`POST ${ONE}:deploy`]: refusal(409, "KRISHIV_PIPELINE_STATE_DECISION_REQUIRED", "The plan changed."),
     });
-    await dialog.getByRole("radio", { name: /Keep the data/ }).check();
+    await change.getByRole("radio", { name: /Keep the rows of/ }).check();
     await go.click();
-    await expect(dialog.getByRole("alert")).toContainText("The pipeline changed after this check");
-    await dialog.getByRole("button", { name: "Check again" }).click();
-    await expect(dialog.getByRole("alert")).toHaveCount(0);
-    await expect(dialog.getByRole("radio", { checked: true })).toHaveCount(0);
+    await expect(change.getByRole("alert")).toContainText("The pipeline changed after this check");
+    await change.getByRole("button", { name: "Check again" }).click();
+    await expect(change.getByRole("alert")).toHaveCount(0);
+    await expect(change.getByRole("radio", { checked: true })).toHaveCount(0);
     await expect(go).toBeDisabled();
   });
 
@@ -578,7 +604,7 @@ test.describe("the deploy", () => {
     stubs.sent.filter((s) => s.path.endsWith(":deploy")).map((s) => s.request);
 
   test("a version saved after the check is not deployed unseen", async ({ page }) => {
-    const { stubs, dialog, go } = await start(page, {
+    const { stubs, change, go } = await start(page, {
       [`POST ${ONE}:validate`]: [{ json: CLEAR }, { json: { ...CLEAR, fingerprint: "fp-2" } }],
       [`POST ${ONE}:deploy`]: [
         refusal(409, "KRISHIV_PLAN_STALE", "The pipeline changed since this plan was made."),
@@ -586,19 +612,19 @@ test.describe("the deploy", () => {
       ],
     });
     await go.click();
-    await expect(dialog.getByRole("alert")).toContainText("The pipeline changed after this check");
+    await expect(change.getByRole("alert")).toContainText("The pipeline changed after this check");
     await expect(go).toHaveCount(0);
-    await dialog.getByRole("button", { name: "Check again" }).click();
+    await change.getByRole("button", { name: "Check again" }).click();
     await go.click();
-    await expect(dialog.getByText("Version 3 is live.")).toBeVisible();
+    await expect(change.getByText("Version 3 is live.")).toBeVisible();
     expect(deploys(stubs).map((r) => r.postDataJSON() as unknown)).toEqual([
       { fingerprint: "fp-1" },
       { fingerprint: "fp-2" },
     ]);
   });
 
-  test("a check that fails from the dialog closes it, so its problem shows", async ({ page }) => {
-    const { dialog, go } = await start(page, {
+  test("a check that fails from here leads back to the files, so its problem shows", async ({ page }) => {
+    const { change, go } = await start(page, {
       [`POST ${ONE}:validate`]: [
         { json: CLEAR },
         refusal(422, "KRISHIV_PIPELINE_GRAPH_INVALID", "The files have a problem.", {
@@ -608,13 +634,13 @@ test.describe("the deploy", () => {
       [`POST ${ONE}:deploy`]: refusal(409, "KRISHIV_PLAN_STALE", "The pipeline changed."),
     });
     await go.click();
-    await dialog.getByRole("button", { name: "Check again" }).click();
-    await expect(dialog).toBeHidden();
+    await change.getByRole("button", { name: "Check again" }).click();
+    await expect(page).toHaveURL(/\/edit$/);
     await expect(page.getByRole("button", { name: /The column amount does not exist/ })).toBeVisible();
   });
 
   test("another deploy in progress can be waited for", async ({ page }) => {
-    const { dialog, go } = await start(page, {
+    const { change, go } = await start(page, {
       [`POST ${ONE}:validate`]: { json: CLEAR },
       [`POST ${ONE}:deploy`]: [
         refusal(409, "KRISHIV_PIPELINE_DEPLOY_RUNNING", "A deploy runs."),
@@ -622,9 +648,9 @@ test.describe("the deploy", () => {
       ],
     });
     await go.click();
-    await expect(dialog.getByRole("alert")).toContainText("Another deploy of this pipeline is in progress.");
-    await dialog.getByRole("button", { name: "Try again" }).click();
-    await expect(dialog.getByText("Version 3 is live.")).toBeVisible();
+    await expect(change.getByRole("alert")).toContainText("Another change of this pipeline is going live.");
+    await change.getByRole("button", { name: "Try again" }).click();
+    await expect(change.getByText("Version 3 is live.")).toBeVisible();
   });
 
   for (const [what, status, name, message, details] of [
@@ -640,24 +666,24 @@ test.describe("the deploy", () => {
     ["a flow it cannot run", 422, "KRISHIV_PIPELINE_FLOW_UNSUPPORTED", "The flow of x is not supported.", {}],
   ] as const) {
     test(`${what} is said, and the same deploy is not offered again`, async ({ page }) => {
-      const { dialog, go } = await start(page, {
+      const { change, go } = await start(page, {
         [`POST ${ONE}:validate`]: { json: CLEAR },
         [`POST ${ONE}:deploy`]: refusal(status, name, message, details),
       });
       await go.click();
-      await expect(dialog.getByRole("alert")).toContainText(message);
+      await expect(change.getByRole("alert")).toContainText(message);
       await expect(go).toHaveCount(0);
       if ("datasets" in details)
-        await expect(dialog.getByRole("list", { name: "Tables in the way" })).toHaveText(/main\.sales\.x/);
-      await dialog.getByRole("button", { name: "Cancel" }).click();
-      await page.getByRole("button", { name: "Deploy", exact: true }).click();
+        await expect(change.getByRole("list", { name: "Tables in the way" })).toHaveText(/main\.sales\.x/);
+      await change.getByRole("button", { name: "Back to the files" }).click();
+      await see(page).click();
       await expect(go).toBeEnabled();
-      await expect(dialog.getByRole("alert")).toHaveCount(0);
+      await expect(change.getByRole("alert")).toHaveCount(0);
     });
   }
 
   test("a try after a lost answer is the same deploy, and a later one is another", async ({ page }) => {
-    const { stubs, dialog, go } = await start(page, { [`POST ${ONE}:validate`]: { json: CLEAR } });
+    const { stubs, change, go } = await start(page, { [`POST ${ONE}:validate`]: { json: CLEAR } });
     let calls = 0;
     await page.route(`**${ONE}:deploy`, async (route) => {
       calls += 1;
@@ -669,13 +695,13 @@ test.describe("the deploy", () => {
       if (r.url().endsWith(":deploy")) keys.push(r.headers()["idempotency-key"]);
     });
     await go.click();
-    await expect(dialog.getByRole("alert")).toBeVisible();
+    await expect(change.getByRole("alert")).toBeVisible();
     await go.click();
-    await expect(dialog.getByText("Version 3 is live.")).toBeVisible();
-    await dialog.getByRole("button", { name: "Close" }).click();
-    await page.getByRole("button", { name: "Deploy", exact: true }).click();
+    await expect(change.getByText("Version 3 is live.")).toBeVisible();
+    await change.getByRole("button", { name: "Back to the files" }).click();
+    await see(page).click();
     await go.click();
-    await expect(dialog.getByText("Version 3 is live.")).toBeVisible();
+    await expect(change.getByText("Version 3 is live.")).toBeVisible();
     expect(keys).toHaveLength(3);
     expect(keys[0]).toBeTruthy();
     expect(keys[1]).toBe(keys[0]);
@@ -684,44 +710,44 @@ test.describe("the deploy", () => {
   });
 
   test("goes over changes made in the engine only when told to", async ({ page }) => {
-    const { stubs, dialog, go } = await start(page, {
+    const { stubs, change, go } = await start(page, {
       [`POST ${ONE}:deploy`]: [
         refusal(409, "KRISHIV_PIPELINE_VERSION_DIVERGED", "The engine holds other files."),
         { json: version(3, "live") },
       ],
     });
-    await dialog.getByRole("radio", { name: /Keep the data/ }).check();
+    await change.getByRole("radio", { name: /Keep the rows of/ }).check();
     await go.click();
     await expect(go).toBeDisabled();
-    await dialog.getByRole("checkbox", { name: "Deploy over those changes" }).check();
+    await change.getByRole("checkbox", { name: "Go over those changes" }).check();
     await go.click();
-    await expect(dialog.getByText("Version 3 is live.")).toBeVisible();
+    await expect(change.getByText("Version 3 is live.")).toBeVisible();
     const last = stubs.sent.filter((s) => s.path.endsWith(":deploy")).at(-1);
     expect(last?.request.postDataJSON()).toMatchObject({ accept_diverged: true });
   });
 
   test("a deploy that stopped half-way is resumed", async ({ page }) => {
-    const { stubs, dialog, go } = await start(page, {
+    const { stubs, change, go } = await start(page, {
       [`POST ${ONE}:deploy`]: refusal(409, "KRISHIV_PIPELINE_DEPLOY_INTERRUPTED", "A deploy stopped."),
       [`POST ${ONE}:resume-deploy`]: { json: version(3, "live") },
     });
-    await dialog.getByRole("radio", { name: /Keep the data/ }).check();
+    await change.getByRole("radio", { name: /Keep the rows of/ }).check();
     await go.click();
-    await dialog.getByRole("button", { name: "Resume" }).click();
-    await expect(dialog.getByText("Version 3 is live.")).toBeVisible();
+    await change.getByRole("button", { name: "Resume" }).click();
+    await expect(change.getByText("Version 3 is live.")).toBeVisible();
     expect(stubs.sent.filter((s) => s.path.endsWith(":resume-deploy"))).toHaveLength(1);
   });
 
   test("a stopped deploy that ended meanwhile asks for a new check", async ({ page }) => {
-    const { dialog, go } = await start(page, {
+    const { change, go } = await start(page, {
       [`POST ${ONE}:validate`]: { json: CLEAR },
       [`POST ${ONE}:deploy`]: refusal(409, "KRISHIV_PIPELINE_DEPLOY_INTERRUPTED", "A deploy stopped."),
       [`POST ${ONE}:resume-deploy`]: refusal(409, "KRISHIV_PIPELINE_NO_OPEN_DEPLOY", "No deploy is open."),
     });
     await go.click();
-    await dialog.getByRole("button", { name: "Resume" }).click();
-    await expect(dialog.getByRole("alert")).toContainText("The earlier deploy has ended meanwhile.");
-    await dialog.getByRole("button", { name: "Check again" }).click();
+    await change.getByRole("button", { name: "Resume" }).click();
+    await expect(change.getByRole("alert")).toContainText("The earlier change has ended meanwhile.");
+    await change.getByRole("button", { name: "Check again" }).click();
     await expect(go).toBeEnabled();
   });
 
@@ -733,13 +759,38 @@ test.describe("the deploy", () => {
         "This server cannot deploy pipelines yet.",
       ),
     });
-    await page.getByRole("button", { name: "Deploy", exact: true }).click();
+    await see(page).click();
     await expect(page.getByText("This server cannot deploy pipelines yet.")).toBeVisible();
-    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page).toHaveURL(/\/edit$/);
+  });
+
+  test("says what happens to each table, and shows the changed lines and who reads them", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const { change } = await start(page);
+    await expect(page).toHaveTitle(/^Your change/);
+    const tables = change.getByRole("region", { name: "What happens to the tables" });
+    await expect(tables.getByRole("listitem")).toHaveCount(PLAN.datasets.length);
+    await expect(tables.getByRole("listitem").last()).toContainText("Stays as it is");
+    const beside = page.getByRole("complementary").last();
+    await expect(beside.locator(".k-diff").first()).toBeVisible();
+    await expect(beside.getByRole("heading", { name: "Who reads this table" })).toBeVisible();
+  });
+
+  test("the browser's Back leads to the files as they were left, Forward to the change", async ({ page }) => {
+    const { change } = await start(page);
+    await change.getByRole("radio", { name: /Keep the rows of/ }).check();
+    await page.goBack();
+    await expect(page).toHaveURL(/\/edit$/);
+    await expect(see(page)).toBeVisible();
+    await page.goForward();
+    await expect(change.getByRole("radio", { name: /Keep the rows of/ })).toBeChecked();
+    // Without a check there is no change to show: the files.
+    await page.reload();
+    await expect(see(page)).toBeVisible();
   });
 
   test("fits every size", async ({ page }) => {
-    const { dialog } = await start(page);
-    await fitsEverywhere(page, dialog, { modal: true });
+    const { change } = await start(page);
+    await fitsEverywhere(page, change);
   });
 });
