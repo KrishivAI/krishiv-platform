@@ -98,10 +98,12 @@
   let checked = $state(false);
   /** The new charts, by name, that cannot be saved with their query as it is now, and why. */
   let lacking = $state.raw<readonly { title: string; problem: string }[]>([]);
-  /** The saved query, by its mark, whose rows each new chart's columns were chosen from or found in, by panel. */
+  /** The run whose rows each new chart's columns were chosen from or found in, by panel; `ranAs` names it. */
   let fits: Readonly<Record<string, string>> = {};
   /** Why a removed panel could not come back. */
   let full = $state("");
+  /** The stored charts and filters, by id, that the person was told show other rows with a period that is new. */
+  let told: readonly string[] = [];
 
   const d = $derived(readDashboard(doc));
   const lines = $derived(flow.linesOf(d.panels));
@@ -146,6 +148,9 @@
   const start = (source: Source) => {
     if (compute) void drafts.start(source, compute, d);
   };
+  /** One run of a saved query: its state (`mark`), and the compute and the values it got. */
+  const ranAs = (source: Source, mark: string) =>
+    compute ? JSON.stringify([drafts.keyOf(source, compute, d), mark]) : undefined;
   /** The query chosen before the computes were known. */
   let waiting = $state.raw<Source | null>(null);
   $effect(() => {
@@ -239,24 +244,29 @@
     panels: readonly Panel[],
     variables: Dashboard["variables"] = [],
     of: Dashboard = d,
-  ): Promise<string[]> {
+  ): Promise<{ id: string; name: string }[]> {
     const reads = [
-      ...panels.flatMap((p) => (p.source.type === "saved_query" ? [{ name: nameOf(p), query: p.source.name }] : [])),
-      ...variables.flatMap((v) => (v.kind.type === "query" ? [{ name: v.label, query: v.kind.saved_query }] : [])),
+      ...panels.flatMap((p) =>
+        p.source.type === "saved_query" ? [{ id: p.id, name: nameOf(p), query: p.source.name }] : [],
+      ),
+      ...variables.flatMap((v) =>
+        v.kind.type === "query" ? [{ id: `v.${v.name}`, name: v.label, query: v.kind.saved_query }] : [],
+      ),
     ];
     const found = await Promise.all(
-      reads.map(async ({ name, query }) => {
+      reads.map(async ({ id, name, query }) => {
         try {
           // As it is now: somebody may have given it times of its own since it was read here.
           const { document } = await client.fetchQuery({ ...savedQueryQuery(ws, query), staleTime: 0 });
-          return ownPeriod(document, of) ? [name] : [];
+          return ownPeriod(document, of) ? [{ id, name }] : [];
         } catch {
-          return [name];
+          return [{ id, name }];
         }
       }),
     );
     return found.flat();
   }
+  const namesOf = (found: readonly { name: string }[]) => found.map((one) => one.name).join(", ");
   /**
    * Adds it and closes its window, or says why it cannot. `document`: the saved query the panel reads. `still`: whether
    * the window that asks is still open once the other charts' queries are read.
@@ -267,9 +277,9 @@
     still: () => boolean = () => true,
   ): Promise<string> {
     if (d.time_range === null && needsPeriod(document, d)) {
-      const names = await ownTimes(d.panels, d.variables);
+      const own = await ownTimes(d.panels, d.variables);
       if (!still()) return "";
-      if (names.length > 0) return e.periodChanges({ names: names.join(", ") });
+      if (own.length > 0) return e.periodChanges({ names: namesOf(own) });
     }
     const made = flow.appendNew(
       doc,
@@ -279,7 +289,8 @@
     if (!made) return noRoom();
     adding = null;
     const draft = draftOf(panel.source);
-    if (draft?.state === "ran" && draft.saved !== undefined) fits = { ...fits, [made.id]: draft.saved };
+    const ran = draft?.state === "ran" && draft.saved !== undefined ? ranAs(panel.source, draft.saved) : undefined;
+    if (ran !== undefined) fits = { ...fits, [made.id]: ran };
     const period = periodWith(document, d);
     if (savedD.time_range === null && needsPeriod(document, d)) wantPeriod = [...wantPeriod, panel.source];
     change(period === d.time_range ? made.doc : { ...made.doc, time_range: period });
@@ -289,11 +300,11 @@
   async function putBack(p: Panel) {
     // Its own times were in use before a new chart brought the period.
     if (savedD.time_range === null && d.time_range !== null) {
-      const names = await ownTimes([p]);
+      const own = await ownTimes([p]);
       // Pressed twice, or saved, while its query was read.
       if (saving || !removed.some((one) => one.id === p.id)) return;
-      if (names.length > 0 && d.time_range !== null) {
-        full = e.periodChanges({ names: names.join(", ") });
+      if (own.length > 0 && d.time_range !== null) {
+        full = e.periodChanges({ names: namesOf(own) });
         return;
       }
     }
@@ -364,6 +375,7 @@
     failed = null;
     clashes = null;
     retimed = [];
+    told = [];
   }
 
   // ---- Saving ----
@@ -372,7 +384,7 @@
     versions = { ...versions, [next.version]: readDashboard(next.document) };
     client.setQueryData(dashboardQuery(ws, id).queryKey, next);
   }
-  /** Why a chart cannot be saved with its query as `mark` names it, which is not the one its columns were chosen from. */
+  /** Why a chart cannot be saved with its query as `mark` names it: its columns were chosen from another run's rows. */
   async function misfit(p: Panel, mark: string): Promise<string> {
     if (!compute) return usable.isPending ? e.problemWait() : e.problemNoCompute();
     const draft = draftOf(p.source);
@@ -406,9 +418,9 @@
   /**
    * Read again right before the save. A filter or the period may have gone with somebody else's version after the chart
    * was added; it is checked with what is saved, as whoever opens the dashboard gets it, not with the period and the
-   * values chosen on the page. And the query itself may
-   * have changed: the chart's columns were chosen from the rows of the older one, so it runs again to be looked at, and is
-   * saved once its new rows are there and have those columns.
+   * values chosen on the page. And the query itself may have changed, or the compute: the chart's columns were chosen from
+   * the rows of an older run, so it runs again to be looked at, and is saved once its new rows are there and have those
+   * columns.
    */
   async function lackingNow(): Promise<{ title: string; problem: string }[]> {
     const found = await Promise.all(
@@ -423,10 +435,11 @@
             return [{ title: nameOf(p), problem }];
           }
           const mark = savedMark(query);
-          if (fits[p.id] === mark) return [];
+          const ran = ranAs(p.source, mark);
+          if (ran !== undefined && fits[p.id] === ran) return [];
           const problem = await misfit(p, mark);
           if (problem) return [{ title: nameOf(p), problem }];
-          fits = { ...fits, [p.id]: mark };
+          if (ran !== undefined) fits = { ...fits, [p.id]: ran };
           return [];
         } catch {
           // Whether it still fits is not known, and the server does not look.
@@ -435,6 +448,15 @@
       }),
     );
     return found.flat();
+  }
+  /**
+   * The stored charts and filters whose rows the period that is new here would change. They were compared when a chart
+   * brought it; somebody may have given a query times of its own since, and that is no newer version of the dashboard.
+   */
+  async function retimedNow(): Promise<{ title: string; problem: string }[]> {
+    if (savedD.time_range !== null || d.time_range === null) return [];
+    const own = await ownTimes(d.panels.filter(stored), d.variables);
+    return own.filter((one) => !told.includes(one.id)).map(({ name }) => ({ title: name, problem: e.problemTimes() }));
   }
   async function done() {
     if (saving) return;
@@ -448,7 +470,7 @@
       if (checked) return;
       saving = true;
       try {
-        lacking = await lackingNow();
+        lacking = (await Promise.all([lackingNow(), retimedNow()])).flat();
         if (lacking.length > 0) {
           // As a save that fails: the person stays with it.
           target = null;
@@ -478,7 +500,7 @@
    * What only one side added while the other gave the dashboard its first period: nobody has compared the two, so those
    * with times of their own are named.
    */
-  async function retimedBy(theirs: Dashboard, both: Dashboard): Promise<string[]> {
+  async function retimedBy(theirs: Dashboard, both: Dashboard): Promise<{ id: string; name: string }[]> {
     const without = [d, theirs].find((side) => side.time_range === null);
     if (savedD.time_range !== null || both.time_range === null || !without) return [];
     const panels = without.panels.filter(
@@ -494,7 +516,9 @@
     try {
       const theirs = await client.fetchQuery({ ...dashboardQuery(ws, id), staleTime: 0 });
       const both = merge(saved.doc, doc, theirs.document as Raw);
-      retimed = await retimedBy(readDashboard(theirs.document), readDashboard(both.doc));
+      const own = await retimedBy(readDashboard(theirs.document), readDashboard(both.doc));
+      retimed = own.map((one) => one.name);
+      told = [...told, ...own.map((one) => one.id)];
       doc = both.doc;
       clashes = both.clashes.map((c) => c.name);
       keep(theirs);

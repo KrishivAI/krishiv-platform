@@ -39,8 +39,8 @@ export class Drafts {
     this.#values = values;
   }
 
-  /** An SQL text is run without values. */
-  #keyOf(source: Source, compute: string, d: Dashboard): string {
+  /** What a run is kept by. An SQL text is run without values. */
+  keyOf(source: Source, compute: string, d: Dashboard): string {
     return JSON.stringify([source, compute, source.type === "saved_query" ? this.#values(d) : ""]);
   }
 
@@ -49,7 +49,7 @@ export class Drafts {
   }
 
   of(source: Source, compute: string, d: Dashboard): Draft | undefined {
-    return this.#held[this.#keyOf(source, compute, d)];
+    return this.#held[this.keyOf(source, compute, d)];
   }
 
   /** Whether the person ran this query here: another compute or other values may then run it again. */
@@ -59,7 +59,7 @@ export class Drafts {
 
   async start(source: Source, compute: string, d: Dashboard): Promise<void> {
     if (source.type !== "saved_query" && source.type !== "sql") return;
-    const key = this.#keyOf(source, compute, d);
+    const key = this.keyOf(source, compute, d);
     if (this.#held[key]?.state === "starting") return;
     this.#asked[JSON.stringify(source)] = true;
     this.#keep(key, { state: "starting" });

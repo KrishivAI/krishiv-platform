@@ -94,7 +94,14 @@
   let now = $state(Date.now());
 
   const client = useQueryClient();
-  const texts = createQuery(() => savedTextsQuery(ws, d && d.time_range !== null ? d.panels : [], client));
+  const texts = createQuery(() =>
+    savedTextsQuery(
+      ws,
+      d && d.time_range !== null ? d.panels : [],
+      client,
+      Math.max(run.dataUpdatedAt, run.errorUpdatedAt),
+    ),
+  );
   /** The charts that stay as they are when another period is chosen: each says so. */
   const fixed = $derived(d && d.time_range !== null ? fixedPanels(d, texts.data ?? new Map()) : new Set<string>());
   const history = $derived(page.url.searchParams.has("history"));

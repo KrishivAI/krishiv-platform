@@ -3,7 +3,7 @@
 // The dashboard's values for a saved query, to look at its rows before the panel is saved. A dashboard's run gives them
 // to its queries on the server (`values.rs`); the preview is a statement of its own, which takes the same values beside
 // its text, never in it. The rules follow the server's; a query it would refuse is not run here.
-import { readRange, utcOf, type Choices } from "./choices.ts";
+import { isDay, isTime, readRange, utcOf, type Choices } from "./choices.ts";
 import type { Dashboard } from "./document.ts";
 
 type Fields = Record<string, unknown>;
@@ -26,16 +26,21 @@ export type Value = { value: string | number | boolean | null; type: string };
 export type Bound = { text: string; parameters: Record<string, Value> };
 
 const same = (text: string) => text;
-const TYPES: Readonly<Record<string, { sql: string; accepts: RegExp; read: (text: string) => Value["value"] }>> = {
+/** What a `BIGINT` holds. */
+const isLong = (text: string) => BigInt.asIntN(64, BigInt(text)) === BigInt(text);
+/** `accepts`: the form of a value; `holds`: whether one of that form is a value, as the server finds when it reads it. */
+type Type = { sql: string; accepts: RegExp; holds?: (text: string) => boolean; read: (text: string) => Value["value"] };
+const TYPES: Readonly<Record<string, Type>> = {
   string: { sql: "STRING", accepts: /^[^]*$/, read: same },
   // As text: a number here would lose the digits after the sixteenth.
-  long: { sql: "BIGINT", accepts: /^[+-]?\d{1,19}$/, read: same },
+  long: { sql: "BIGINT", accepts: /^[+-]?\d{1,19}$/, holds: isLong, read: same },
   double: { sql: "DOUBLE", accepts: /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/, read: Number },
   boolean: { sql: "BOOLEAN", accepts: /^(true|false)$/, read: (text) => text === "true" },
-  date: { sql: "DATE", accepts: /^\d{4}-\d{2}-\d{2}$/, read: same },
+  date: { sql: "DATE", accepts: /^\d{4}-\d{2}-\d{2}$/, holds: isDay, read: same },
   timestamp: {
     sql: "TIMESTAMP",
     accepts: /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/,
+    holds: isTime,
     // The server's run cuts a finer time to microseconds; a statement of its own is refused for one.
     read: (text) => text.replace(/(\.\d{6})\d+/, "$1"),
   },
@@ -47,7 +52,7 @@ function valueOf(p: Fields, d: Dashboard, c: Choices, now: number): Value | null
   if (!type) return null;
   const name = String(p.name);
   const as = (text: string): Value | null => {
-    if (!type.accepts.test(text)) return null;
+    if (!type.accepts.test(text) || type.holds?.(text) === false) return null;
     const value = type.read(text);
     return value === Infinity || value === -Infinity ? null : { value, type: type.sql };
   };

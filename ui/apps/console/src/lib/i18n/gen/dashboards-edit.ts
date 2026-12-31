@@ -105,9 +105,9 @@ export const problemChosen = (): string => msg("dashboards-edit", "problemChosen
 export const problemColumn = (values: { column: string | number }): string => msg("dashboards-edit", "problemColumn", "somebody changed its query, and it has no column “{column}” any more. Remove the chart and add it again", values);
 export const problemLacks = (): string => msg("dashboards-edit", "problemLacks", "it reads a value this dashboard does not have. Remove the chart, or add a filter with that name");
 export const problemName = (): string => msg("dashboards-edit", "problemName", "a name is a small letter, then small letters, digits or _ (at most 64)");
-export const problemNoCompute = (): string => msg("dashboards-edit", "problemNoCompute", "somebody changed its query, and no compute can run it. Remove the chart, or choose a compute under “Filters, SQL and compute”");
+export const problemNoCompute = (): string => msg("dashboards-edit", "problemNoCompute", "it has to run again, and no compute can run it. Remove the chart, or choose a compute under “Filters, SQL and compute”");
 export const problemNoNumber = (values: { column: string | number }): string => msg("dashboards-edit", "problemNoNumber", "somebody changed its query, and its column “{column}” holds no numbers any more. Remove the chart and add it again", values);
-export const problemNotRead = (): string => msg("dashboards-edit", "problemNotRead", "somebody changed its query, and its new rows could not be read. It runs again: press Done when they are there, or remove the chart");
+export const problemNotRead = (): string => msg("dashboards-edit", "problemNotRead", "its new rows could not be read. It runs again: press Done when they are there, or remove the chart");
 export const problemOnly = (values: { problem: string | number }): string => msg("dashboards-edit", "problemOnly", "The dashboard: {problem}", values);
 export const problemPanels = (): string => msg("dashboards-edit", "problemPanels", "a dashboard has at most 48 charts");
 export const problemPlace = (): string => msg("dashboards-edit", "problemPlace", "it does not fit on the dashboard");
@@ -117,10 +117,11 @@ export const problemReserved = (): string => msg("dashboards-edit", "problemRese
 export const problemSeries = (): string => msg("dashboards-edit", "problemSeries", "choose at least one column to show");
 export const problemSql = (): string => msg("dashboards-edit", "problemSql", "write the SQL (at most 1 MiB)");
 export const problemTaken = (): string => msg("dashboards-edit", "problemTaken", "another filter has this name");
+export const problemTimes = (): string => msg("dashboards-edit", "problemTimes", "a new chart brings a period, and with it this one shows other rows than with its own times. Remove the new chart, or set the dashboard’s period first, under “Filters, SQL and compute”");
 export const problemTitle = (): string => msg("dashboards-edit", "problemTitle", "give the dashboard a title");
 export const problemUnread = (): string => msg("dashboards-edit", "problemUnread", "its query could not be read. Press Done again, or remove the chart");
 export const problemValue = (): string => msg("dashboards-edit", "problemValue", "choose the column with the number");
-export const problemWait = (): string => msg("dashboards-edit", "problemWait", "somebody changed its query, and its new rows are still being read. Press Done when they are there");
+export const problemWait = (): string => msg("dashboards-edit", "problemWait", "its new rows are still being read. Press Done when they are there");
 export const problemValues = (): string => msg("dashboards-edit", "problemValues", "give the list at least one value");
 export const problemVariables = (): string => msg("dashboards-edit", "problemVariables", "a dashboard has at most 16 filters");
 export const problemsTitle = (): string => msg("dashboards-edit", "problemsTitle", "Not saved yet. First:");

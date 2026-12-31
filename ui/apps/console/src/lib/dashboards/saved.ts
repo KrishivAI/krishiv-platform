@@ -34,18 +34,26 @@ export const sqlOf = (q: Schemas["SavedQueryObject"]): string => {
   return typeof sql === "string" ? sql : "";
 };
 
-/** The documents of the saved queries the panels name; one the reader may not see is left out. */
-export function savedTextsQuery(ws: string, panels: readonly Panel[], client: QueryClient) {
+/**
+ * The documents of the saved queries the panels name; one the reader may not see is left out. `ran`: when the panels ran
+ * last, 0 before. A run takes the queries as they are then, so they are read again with each; until they are there, the
+ * ones before count.
+ */
+export function savedTextsQuery(ws: string, panels: readonly Panel[], client: QueryClient, ran: number) {
   const names = [...new Set(panels.flatMap((p) => (p.source.type === "saved_query" ? [p.source.name] : [])))].sort();
   return {
-    queryKey: ["w", ws, "saved-query", "texts", names] as const,
+    queryKey: ["w", ws, "saved-query", "texts", names, ran] as const,
     queryFn: async () => {
-      const read = await Promise.allSettled(names.map((name) => client.fetchQuery(savedQueryQuery(ws, name))));
+      const read = await Promise.allSettled(
+        names.map((name) => client.fetchQuery({ ...savedQueryQuery(ws, name), staleTime: 0 })),
+      );
       return new Map<string, unknown>(
         read.flatMap((r, i) => (r.status === "fulfilled" ? [[names[i] ?? "", r.value.document] as const] : [])),
       );
     },
-    enabled: names.length > 0,
-    staleTime: 60_000,
+    enabled: names.length > 0 && ran > 0,
+    staleTime: Infinity,
+    placeholderData: (before: Map<string, unknown> | undefined, query?: { queryKey: readonly unknown[] }) =>
+      query?.queryKey[1] === ws ? before : undefined,
   };
 }

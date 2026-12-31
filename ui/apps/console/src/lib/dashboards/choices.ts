@@ -15,6 +15,34 @@ const MINUTES = { m: 1, h: 60, d: 1_440, w: 10_080 } as const;
 const LONGEST = 3_660 * MINUTES.d;
 const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
 
+/** The last instant that the server's calendar has. */
+const LAST_INSTANT = Date.parse("9999-12-30T22:00:00.999Z");
+
+/** Whether the calendar has this day (`2026-02-30` is none), and the server reads it. `Date` goes on to March. */
+export function isDay(text: string): boolean {
+  const [year = NaN, month = NaN, day = NaN] = text.split("-").map(Number);
+  const at = new Date(0);
+  at.setUTCFullYear(year, month - 1, day);
+  return at.getUTCMonth() === month - 1 && at.getUTCDate() === day && at.getTime() <= LAST_INSTANT;
+}
+
+/** Whether an instant of the right form (day, time and zone) is one: its day, its time of day and its distance from UTC. */
+export function isTime(text: string): boolean {
+  const parts = /^(.{10}).(\d\d):(\d\d)(?::(\d\d))?.*?(?:Z|([+-])(\d\d):(\d\d))$/.exec(text);
+  if (!parts) return false;
+  const [hour = 0, minute = 0, second = 0] = parts.slice(2, 5).map((n) => Number(n ?? 0));
+  const [far = 0, further = 0] = parts.slice(6, 8).map((n) => Number(n ?? 0));
+  // A leap second is read as the one before it.
+  if (hour > 23 || minute > 59 || second > 60 || far > 25 || further > 59) return false;
+  const day = parts[1] ?? "";
+  if (!isDay(day) && day !== "9999-12-31") return false;
+  const [year = 0, month = 0, date = 0] = day.split("-").map(Number);
+  const at = new Date(0);
+  at.setUTCFullYear(year, month - 1, date);
+  const minutes = hour * 60 + minute - (parts[5] === "-" ? -1 : 1) * (far * 60 + further);
+  return at.getTime() + minutes * 60_000 + Math.min(second, 59) * 1_000 <= LAST_INSTANT;
+}
+
 export type Unit = "m" | "h" | "d" | "w";
 export type Range = { last: number; unit: Unit } | { from: string; to: string };
 
@@ -28,7 +56,7 @@ export function readRange(text: string | null): Range | null {
     return minutes >= 1 && minutes <= LONGEST ? range : null;
   }
   const [from = "", to = "", ...rest] = text.split("/");
-  const good = (t: string) => INSTANT.test(t) && Number.isFinite(Date.parse(t));
+  const good = (t: string) => INSTANT.test(t) && isTime(t) && Number.isFinite(Date.parse(t));
   const before = () => Date.parse(from) - Date.parse(to) || Number(micros(from)) - Number(micros(to));
   return rest.length === 0 && good(from) && good(to) && before() < 0 ? { from, to } : null;
 }
