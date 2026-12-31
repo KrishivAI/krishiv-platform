@@ -75,7 +75,7 @@ pub static TEST_CONNECTION: RouteEntry = RouteEntry::new(
 .doc(Doc {
     operation_id: "test_connection",
     summary: "Tests whether the connection reaches its database, signs in and may read, from the platform's data \
-              plane. It needs `USE` on the connection and on the workspace. A body tests changes that are not saved, which needs `MANAGE`, \
+              plane. It needs `USE` on the connection, and the caller must be in the workspace. A body tests changes that are not saved, which needs `MANAGE`, \
               and `READ` on the secret when they send it to another place. `read.replica_host` is not tested. The \
               operation's `progress` has `checked_from` and `checks`: each with `name`, `result` (`passed`, `failed` \
               or `not_run`) and, when it failed, `reason`, `message`, `fix` and perhaps `sqlstate`. A workspace may begin 10 \
@@ -175,7 +175,7 @@ impl Connections {
         if !view.uses_workspace() {
             return Err(ApiError::new(
                 ErrorCode::PermissionDenied,
-                "The result of a test is read in the workspace, so this needs USE on the workspace. Join it first.",
+                "The result of a test is read in the workspace, so you must be a member of it, or hold a role there. A grant is not enough.",
             ));
         }
         let changes = item.options.is_some() || item.secret_refs.is_some();

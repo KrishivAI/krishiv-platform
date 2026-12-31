@@ -233,6 +233,14 @@ async fn one_organization(tx: &mut CrossOrgTx) -> Result<bool, sqlx::Error> {
         .await
 }
 
+/// [`one_organization`], in a transaction of its own.
+pub(super) async fn one_organization_now(store: &Store) -> Result<bool, StoreError> {
+    let mut tx = store.cross_organization().await?;
+    let one = one_organization(&mut tx).await?;
+    tx.commit().await?;
+    Ok(one)
+}
+
 /// The tasks that wait in a live workspace, the oldest first, without those whose connection has no place for them.
 /// `None` on an install with more than [`one_organization`].
 pub(super) async fn waiting(store: &Store) -> Result<Option<Vec<Place>>, StoreError> {

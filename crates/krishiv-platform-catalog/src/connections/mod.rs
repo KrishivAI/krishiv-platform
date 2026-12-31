@@ -68,8 +68,8 @@ pub enum Need {
 pub trait RightsView: Send + Sync {
     /// Whether the caller may make connections (`CREATE CONNECTION` on the workspace).
     fn may_create(&self) -> bool;
-    /// Whether the caller is in the workspace, so that they may read its operations. Being an organization admin does
-    /// not make them.
+    /// Whether the caller may read the workspace's operations: a member, or the holder of a role there, themselves or
+    /// through a team. Being an organization admin does not make them, nor does a grant of `USE` on the workspace.
     fn uses_workspace(&self) -> bool;
     /// The caller's right to a connection.
     fn connection(&self, id: Uuid, owner: Uuid, need: Need) -> Right;

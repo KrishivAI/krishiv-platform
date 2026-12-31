@@ -61,7 +61,8 @@ const ALLOWED: &[(&str, &str)] = &[
         ".cross_organization()",
     ),
     // A data plane that asks for a connection's task names no organization: the oldest waiting tasks, and the task an
-    // instance has claimed, are found by id in every organization. Each is then read and ended in its own workspace.
+    // instance has claimed, are found by id in every organization, and whether there is one organization only is
+    // counted. Each task is then read and ended in its own workspace.
     (
         "crates/krishiv-platform-catalog/src/connections/tasks.rs",
         ".cross_organization()",

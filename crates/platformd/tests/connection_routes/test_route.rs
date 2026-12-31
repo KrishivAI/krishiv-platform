@@ -970,7 +970,70 @@ async fn what_happens_while_the_password_opens_decides_who_gets_it() -> TestResu
     let (status, body) = told?;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
     assert!(!body.to_string().contains(MARK));
-    b.assert_failed(id, "KRISHIV_CONNECTION_CHANGED").await
+    b.assert_failed(id, "KRISHIV_CONNECTION_CHANGED").await?;
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_organization_that_comes_while_the_password_opens_keeps_it_back() -> TestResult {
+    let mut b = bench().await?;
+    let slow = Slow(RootConnectionSecrets::new(Some(Arc::clone(&b.keys))));
+    b.external = External::new(b.w.db.store.clone(), Arc::new(slow)).with_wait(Duration::ZERO);
+    let id = b.begun().await?;
+    assert_eq!(b.claim(ONE).await?, Some(id));
+    let come = async {
+        until_released(&b, id).await?;
+        b.edit(
+            "INSERT INTO organizations (id, name, name_key) VALUES ($1, 'p', 'p')",
+            Uuid::new_v4(),
+        )
+        .await
+    };
+    let (told, come) = tokio::join!(b.resolve(id, ONE), come);
+    come?;
+    let (status, body) = told?;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(!body.to_string().contains(MARK));
+    // Nobody has the password, so no test passes with it.
+    assert_eq!(b.finish(id, ONE, all_passed()).await?, StatusCode::CONFLICT);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_wait_for_the_tasks_row_is_not_taken_off_twice() -> TestResult {
+    let mut b = bench().await?;
+    let slow = Slow(RootConnectionSecrets::new(Some(Arc::clone(&b.keys))));
+    b.external = External::new(b.w.db.store.clone(), Arc::new(slow)).with_wait(Duration::ZERO);
+    let id = b.begun().await?;
+    assert_eq!(b.claim(ONE).await?, Some(id));
+    let mut held = b.w.db.connect_admin().await?;
+    let hold = async {
+        until_released(&b, id).await?;
+        sqlx::query("BEGIN").execute(&mut held).await?;
+        sqlx::query("SELECT 1 FROM connection_tasks WHERE id = $1 FOR UPDATE")
+            .bind(id)
+            .execute(&mut held)
+            .await?;
+        b.w.until_one_waits().await?;
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        sqlx::query("COMMIT").execute(&mut held).await?;
+        TestResult::Ok(())
+    };
+    let (told, hold) = tokio::join!(b.resolve(id, ONE), hold);
+    hold?;
+    let (status, target) = told?;
+    assert_eq!(status, StatusCode::OK);
+    let told = target["expires_in_seconds"].as_f64().unwrap_or_default();
+    // Asked later than the answer was made, so never more than was left then.
+    let left: f64 = sqlx::query_scalar(
+        "SELECT extract(epoch FROM deadline - clock_timestamp())::float8 FROM connection_tasks WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_one(&mut held)
+    .await?;
+    assert!(told <= 22.0 && told > left - 2.0, "{told} of {left}");
+    Ok(())
 }
 
 #[tokio::test]
@@ -1052,6 +1115,12 @@ async fn an_organization_admin_tests_only_from_inside_the_workspace() -> TestRes
     let told = b.test(admin, None).await?.answer;
     assert_eq!(code(&told), (403, "permission_denied"), "{}", told.body);
     let all = "SELECT count(*) FROM connection_tasks WHERE kind = $1";
+    assert_eq!(b.w.count(all, "test").await?, 0);
+
+    // A grant on the workspace does not let them read its operations either.
+    b.w.grant(admin, "USE", "", "workspace", b.w.ws).await?;
+    let told = b.test(admin, None).await?.answer;
+    assert_eq!(code(&told), (403, "permission_denied"), "{}", told.body);
     assert_eq!(b.w.count(all, "test").await?, 0);
 
     b.edit(
