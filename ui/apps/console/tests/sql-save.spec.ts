@@ -35,7 +35,8 @@ async function savedQueries(page: Page, held: Record<string, Json>, until?: Prom
     async (route: Route) => {
       const req = route.request();
       const path = new URL(req.url()).pathname;
-      const name = decodeURIComponent(path.slice(list.length + 1)).replace(/^sqry_/, "");
+      const id = decodeURIComponent(path.slice(list.length + 1));
+      const name = Object.keys(held).find((key) => held[key]?.id === id) ?? id;
       if (req.method() === "GET") {
         if (path === list) return route.fulfill({ json: { items: Object.values(held) } });
         const one = held[name];
