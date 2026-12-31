@@ -58,6 +58,14 @@ it("says what a schema gives: all of it, also what comes later", () => {
   expect(getsText(TRADES, "view").text).toBe("Read main.market.trades");
 });
 
+it("says that SQL can read a table, and that a dashboard is opened", () => {
+  const line = (kind: string) => getsText({ kind, name: "x" }, "view").line;
+  for (const kind of ["table", "streaming_table", "view", "metric_view", "materialized_view"])
+    expect(line(kind)).toBe("Query it in SQL, notebooks and dashboards");
+  for (const kind of ["dashboard", "notebook", "saved_query", "file", "job", "volume"])
+    expect(line(kind)).toBe("Open it, without changing it");
+});
+
 it("gives the data and opens what holds it, the outermost first, all until the same moment", async () => {
   await give("view", 7, true);
   const expires_at = "2027-01-07T09:00:00.000Z";

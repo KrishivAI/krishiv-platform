@@ -28,6 +28,7 @@ export const getChange = (values: { name: string | number }): string => msg("giv
 export const getUse = (values: { name: string | number }): string => msg("give", "getUse", "Use {name}", values);
 export const getManage = (values: { name: string | number }): string => msg("give", "getManage", "Manage {name}", values);
 export const toRead = (): string => msg("give", "toRead", "Query it in SQL, notebooks and dashboards");
+export const toOpen = (): string => msg("give", "toOpen", "Open it, without changing it");
 export const toRun = (): string => msg("give", "toRun", "On a compute they can use, as themselves");
 export const toChange = (): string => msg("give", "toChange", "Read it, and add, change and delete what is in it");
 export const toUse = (): string => msg("give", "toUse", "Work with it, without reading its data");

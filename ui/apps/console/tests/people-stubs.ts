@@ -19,3 +19,27 @@ export const asks = (): Overrides => {
     },
   };
 };
+
+/** Priya asks to read a table, and says why; the caller can open what holds it. */
+export const asksTable = (): Overrides => {
+  const { json } = asks()[`GET ${REQUESTS}`] as { json: { items: object[] } };
+  const lookup = `GET /api/v1/w/${WORKSPACE.id}/lookup`;
+  const held = (id: string, kind: string, full_name: string) => ({ json: { items: [{ id, kind, full_name }] } });
+  return {
+    ...ONE_WORKSPACE,
+    [`GET ${REQUESTS}`]: {
+      json: {
+        items: json.items.map((r) => ({
+          ...r,
+          object: "table/tbl_trades",
+          name: "main.market.trades",
+          message: "I am building the daily report for the desk.",
+        })),
+      },
+    },
+    [`${lookup}?name=main.market&kind=schema`]: held("sch_market", "schema", "main.market"),
+    [`${lookup}?name=main`]: held("cat_main", "catalog", "main"),
+    [`GET /api/v1/w/${WORKSPACE.id}/grants`]: { json: { items: [] } },
+    [`POST /api/v1/w/${WORKSPACE.id}/access:explain`]: { json: { allowed: true, chain: [] } },
+  };
+};

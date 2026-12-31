@@ -4,7 +4,7 @@
 // sends one request per address and shows each link once, with what did not work named. The rest is on a person's page.
 import { expect, test, type Page } from "@playwright/test";
 import { ALL_WORKSPACES, nextPoll, NOW, PEOPLE, runningClock, stubApi, ONE_WORKSPACE, type Overrides } from "./stubs";
-import { asks, REQUESTS } from "./people-stubs";
+import { asks, asksTable, REQUESTS } from "./people-stubs";
 import { fitsEverywhere } from "./widths";
 
 async function open(page: Page, overrides: Overrides = {}) {
@@ -233,10 +233,22 @@ test("whoever asks for access says so in their row, and Decide declines it from 
   const dialog = page.getByRole("dialog", { name: "Priya Shah asks for access" });
   await fitsEverywhere(page, dialog, { modal: true });
   await expect(dialog.getByLabel("Data")).toHaveValue("Sales overview");
+  await expect(dialog.getByText("Open it, without changing it")).toBeVisible();
   await dialog.getByRole("button", { name: "Decline" }).click();
   await expect(page.getByRole("status")).toHaveText("Priya Shah was not given Sales overview.");
   await expect(row).toContainText("needs a new sign-in");
   expect(posts(stubs, `${REQUESTS}/arq_2:decline`)).toHaveLength(1);
+});
+
+test("a request for a table shows the reason, and what is opened with it", async ({ page }) => {
+  await open(page, asksTable());
+  await rows(page).last().getByRole("button", { name: "Decide about the request of Priya Shah" }).click();
+  const dialog = page.getByRole("dialog", { name: "Priya Shah asks for access" });
+  await expect(dialog).toContainText("I am building the daily report for the desk.");
+  await expect(dialog.getByRole("list", { name: "What they get" }).getByRole("listitem")).toHaveText([
+    /Read main\.market\.trades\s*Query it in SQL, notebooks and dashboards/,
+    /Open main and main\.market\s*Needed to reach it/,
+  ]);
 });
 
 test("with several workspaces a request says which one it is about", async ({ page }) => {

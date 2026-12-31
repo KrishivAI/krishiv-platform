@@ -43,6 +43,8 @@ export async function findData(client: QueryClient, ws: string, q: string) {
 
 /** Kinds whose data is everything in them. */
 const HOLDERS = ["catalog", "foreign_catalog", "schema"];
+/** Kinds that a query reads. */
+const QUERIED = ["table", "streaming_table", "view", "metric_view", "materialized_view"];
 
 /** The first line of what they get: the thing, in the verb chosen, and what it is good for. */
 export function getsText({ kind, name }: Pick<Target, "kind" | "name">, level: Level): { text: string; line: string } {
@@ -50,7 +52,7 @@ export function getsText({ kind, name }: Pick<Target, "kind" | "name">, level: L
   if (level === "view")
     return all
       ? { text: m.getReadAll({ name }), line: m.alsoLater() }
-      : { text: m.getRead({ name }), line: m.toRead() };
+      : { text: m.getRead({ name }), line: QUERIED.includes(kind) ? m.toRead() : m.toOpen() };
   if (level === "run") return { text: m.getRun({ name }), line: m.toRun() };
   if (level === "edit") return { text: m.getChange({ name }), line: m.toChange() };
   if (level === "manage") return { text: m.getManage({ name }), line: all ? m.toManageAll() : m.toManage() };
