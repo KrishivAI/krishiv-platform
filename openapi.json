@@ -5260,6 +5260,82 @@
         ],
         "type": "object"
       },
+      "ComputeSizeAdvice": {
+        "description": "The advice on one compute.",
+        "properties": {
+          "advised_size": {
+            "description": "The size to change to.",
+            "type": "string"
+          },
+          "compute_id": {
+            "description": "The compute.",
+            "type": "string"
+          },
+          "compute_name": {
+            "description": "Its name.",
+            "type": "string"
+          },
+          "concurrency_lowered_to": {
+            "description": "The number of queries at a time that Auto last lowered the compute to in the window, for want of memory; null\nwhen it did not. A larger size can run more at a time again.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "direction": {
+            "$ref": "#/components/schemas/SizeDirection",
+            "description": "Whether that is larger or smaller."
+          },
+          "extra_cost": {
+            "description": "What the larger size costs more in 30 days with the same running time, in the smallest unit of the currency.\nNull without a rate for both sizes, and for a smaller size.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "figures": {
+            "$ref": "#/components/schemas/SizeFigures",
+            "description": "The figures behind it."
+          },
+          "reason": {
+            "$ref": "#/components/schemas/SizeReason",
+            "description": "Why."
+          },
+          "running_seconds": {
+            "description": "How long the compute ran in the window, in seconds.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "saving": {
+            "description": "The most that the smaller size saves in 30 days like the window, in the smallest unit of the currency. A smaller\ncompute can run longer for the same work. Null without a rate for both sizes, and for a larger size.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "size": {
+            "description": "Its size.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "compute_id",
+          "compute_name",
+          "size",
+          "advised_size",
+          "direction",
+          "reason",
+          "figures",
+          "running_seconds"
+        ],
+        "type": "object"
+      },
       "ComputeSizeList": {
         "description": "The install's sizes.",
         "properties": {
@@ -7797,7 +7873,8 @@
             "enum": [
               "sent",
               "failed",
-              "not_configured"
+              "not_configured",
+              "not_requested"
             ],
             "type": "string"
           },
@@ -17173,6 +17250,17 @@
         ],
         "type": "object"
       },
+      "ResetSignIn": {
+        "additionalProperties": false,
+        "description": "`POST /api/v1/org/people/{person}:reset-credentials` and `:reset-second-step`; the body is optional.",
+        "properties": {
+          "email_to": {
+            "description": "Emails the link to this address, which must be the person's own. Whoever reads that mailbox can take over the\naccount, and the platform does not check whose it is: give it only when you know it is theirs. Absent: no\nemail, only the link of the answer.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "ResolveGitConflict": {
         "additionalProperties": false,
         "description": "The settling of one conflict.",
@@ -19163,6 +19251,128 @@
           }
         ],
         "description": "Where a sign-in stands after a call; an open value.",
+        "x-krishiv-open": true
+      },
+      "SizeAdvice": {
+        "description": "The computes of a workspace that have advice.",
+        "properties": {
+          "currency": {
+            "description": "What the amounts are in, as three capital letters; null when the operator set no currency.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "from": {
+            "description": "The first day looked at, in UTC.",
+            "type": "string"
+          },
+          "items": {
+            "description": "One item for each compute with advice, by name. A compute that is not here has no advice, which does not say\nthat its size is right.",
+            "items": {
+              "$ref": "#/components/schemas/ComputeSizeAdvice"
+            },
+            "type": "array"
+          },
+          "to": {
+            "description": "The last day looked at, in UTC.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "items"
+        ],
+        "type": "object"
+      },
+      "SizeDirection": {
+        "anyOf": [
+          {
+            "enum": [
+              "larger",
+              "smaller"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "Which way the advised size is.",
+        "x-krishiv-open": true
+      },
+      "SizeFigures": {
+        "description": "The figures behind an advice.",
+        "properties": {
+          "busiest_minute_cpu_ms": {
+            "description": "The CPU time of a member's busiest minute, in milliseconds of 60,000 for each core. Only with the advice to go\nsmaller.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "days_short_of_memory": {
+            "description": "The days on which a query spilled or was aborted out of memory.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "days_with_queries": {
+            "description": "The days of the window with queries.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "out_of_memory_aborts": {
+            "description": "The queries that were aborted out of memory.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "peak_memory_bytes": {
+            "description": "The most memory that queries running together on a member could have used: the sum of their peaks. Only with\nthe advice to go smaller.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "queries": {
+            "description": "The queries with figures that ended in the window.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "spilled_queries": {
+            "description": "The queries that spilled.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "queries",
+          "days_with_queries",
+          "days_short_of_memory",
+          "spilled_queries",
+          "out_of_memory_aborts"
+        ],
+        "type": "object"
+      },
+      "SizeReason": {
+        "anyOf": [
+          {
+            "enum": [
+              "out_of_memory",
+              "spill",
+              "low_use"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "Why a size is advised.",
         "x-krishiv-open": true
       },
       "SourceService": {
@@ -27944,7 +28154,7 @@
             }
           }
         },
-        "summary": "Sends a test email to the caller's own address; a console session only.",
+        "summary": "Sends a test email to the caller's own address; a console session only. A retry with the same `Idempotency-Key` sends no second one: while the first is under way, or when its end was lost, it is answered `failed` with `timeout`.",
         "x-krishiv-needs": {
           "resource_kind": "organization",
           "verb": "manage"
@@ -29395,7 +29605,7 @@
             }
           }
         },
-        "summary": "Makes a new invitation for a `pending` person and voids the earlier one; another state is `409 person_not_pending`. A console session only: a token is `403 session_required`.",
+        "summary": "Makes a new invitation for a `pending` person and voids the earlier one; another state is `409 person_not_pending`. The link is emailed as an add's is, except to a person who was deactivated before: `email` is then `not_requested`, and the admin gives them the link. A console session only: a token is `403 session_required`.",
         "x-krishiv-needs": {
           "resource_kind": "organization",
           "verb": "manage"
@@ -29437,6 +29647,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetSignIn"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
@@ -29477,7 +29697,7 @@
             }
           }
         },
-        "summary": "Deletes a person's credentials, ends their sessions and tokens, and makes a reset code, shown once. A console session only: a token is `403 session_required`.",
+        "summary": "Deletes a person's credentials, ends their sessions and tokens, and makes a reset code, shown once. The body is optional: with `email_to` the link is emailed too. A console session only: a token is `403 session_required`.",
         "x-krishiv-needs": {
           "resource_kind": "organization",
           "verb": "manage"
@@ -29519,6 +29739,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetSignIn"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
@@ -29559,7 +29789,7 @@
             }
           }
         },
-        "summary": "Deletes a person's passkeys, authenticator app and recovery codes, keeps their password, API tokens and MCP token ids, ends their sessions, and makes a reset code, shown once, that is redeemed together with the password. To cut off the tokens too, use `:reset-credentials`. A console session only: a token is `403 session_required`.",
+        "summary": "Deletes a person's passkeys, authenticator app and recovery codes, keeps their password, API tokens and MCP token ids, ends their sessions, and makes a reset code, shown once, that is redeemed together with the password. To cut off the tokens too, use `:reset-credentials`. The body is optional: with `email_to` the link is emailed too. A console session only: a token is `403 session_required`.",
         "x-krishiv-needs": {
           "resource_kind": "organization",
           "verb": "manage"
@@ -61689,6 +61919,67 @@
           }
         },
         "summary": "What a workspace's present month has cost and is expected to cost.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/usage/size-advice": {
+      "get": {
+        "operationId": "get_size_advice",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SizeAdvice"
+                }
+              }
+            },
+            "description": "The advice.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Which computes of a workspace look too small or too large for their queries.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "manage"

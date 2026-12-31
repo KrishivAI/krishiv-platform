@@ -3,7 +3,7 @@
 //! The emails of the alerts' events (table `alert_mails`): one to each of the alert's people when an event opens, and
 //! one when it closes to those who were told that it opened. An evaluation that changes nothing sends nothing.
 //!
-//! The rows are written in the transaction that opens or closes the event ([`opened`], [`closed`]), so an email is
+//! The rows are written in the transaction that opens or closes the event (`opened`, `closed`), so an email is
 //! never of an event that did not happen. [`AlertMails`] sends them afterwards: each copy of `platformd` runs it, and
 //! an email belongs to the copy that claimed it until the claim ends. An email is sent **at least once**: a copy that
 //! stops between the mail server's answer and the row's write sends it again.

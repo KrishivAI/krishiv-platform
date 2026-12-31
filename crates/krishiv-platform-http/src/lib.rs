@@ -22,7 +22,7 @@ pub use caller::{
     Caller, CallerClient, CallerService, CallerSession, CallerToken, CapScope, Restricted,
     TOKEN_SCOPE, TokenCap,
 };
-pub use extract::{ApiForm, ApiJson, ApiQuery, ETag, IfMatch};
+pub use extract::{ApiForm, ApiJson, ApiQuery, ETag, IfMatch, OptionalJson};
 /// The program's metrics, which [`FrameConfig::metrics`] counts every answer into.
 pub use krishiv_platform_telemetry::metrics::Metrics;
 pub use respond::{
@@ -33,6 +33,6 @@ pub use respond::{
 pub use route::{
     Audit, AuditedQuery, Credential, DEFAULT_SQL_STATEMENTS, Listener, Method, OwnErrors,
     PathShape, QueryKind, QueryParam, RouteEntry, RouteProblem, RouteTable, SECOND_FACTOR_REQUIRED,
-    STATE_CHANGING_GETS, Stability, Stage, TextParam, VersionField,
+    SESSION_REQUIRED, STATE_CHANGING_GETS, Stability, Stage, TextParam, VersionField,
 };
 pub use trace::{KeptBudget, TraceContext};

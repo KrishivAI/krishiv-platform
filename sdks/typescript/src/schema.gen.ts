@@ -1051,7 +1051,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Sends a test email to the caller's own address; a console session only. */
+        /** Sends a test email to the caller's own address; a console session only. A retry with the same `Idempotency-Key` sends no second one: while the first is under way, or when its end was lost, it is answered `failed` with `timeout`. */
         post: operations["test_org_mail"];
         delete?: never;
         options?: never;
@@ -1277,7 +1277,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Makes a new invitation for a `pending` person and voids the earlier one; another state is `409 person_not_pending`. A console session only: a token is `403 session_required`. */
+        /** Makes a new invitation for a `pending` person and voids the earlier one; another state is `409 person_not_pending`. The link is emailed as an add's is, except to a person who was deactivated before: `email` is then `not_requested`, and the admin gives them the link. A console session only: a token is `403 session_required`. */
         post: operations["reinvite_person"];
         delete?: never;
         options?: never;
@@ -1294,7 +1294,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Deletes a person's credentials, ends their sessions and tokens, and makes a reset code, shown once. A console session only: a token is `403 session_required`. */
+        /** Deletes a person's credentials, ends their sessions and tokens, and makes a reset code, shown once. The body is optional: with `email_to` the link is emailed too. A console session only: a token is `403 session_required`. */
         post: operations["reset_person_credentials"];
         delete?: never;
         options?: never;
@@ -1311,7 +1311,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Deletes a person's passkeys, authenticator app and recovery codes, keeps their password, API tokens and MCP token ids, ends their sessions, and makes a reset code, shown once, that is redeemed together with the password. To cut off the tokens too, use `:reset-credentials`. A console session only: a token is `403 session_required`. */
+        /** Deletes a person's passkeys, authenticator app and recovery codes, keeps their password, API tokens and MCP token ids, ends their sessions, and makes a reset code, shown once, that is redeemed together with the password. To cut off the tokens too, use `:reset-credentials`. The body is optional: with `email_to` the link is emailed too. A console session only: a token is `403 session_required`. */
         post: operations["reset_person_second_step"];
         delete?: never;
         options?: never;
@@ -5645,6 +5645,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/usage/size-advice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Which computes of a workspace look too small or too large for their queries. */
+        get: operations["get_size_advice"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/volumes/{vol}/files": {
         parameters: {
             query?: never;
@@ -8006,6 +8023,46 @@ export interface components {
             /** @description The name a compute's `size` carries. */
             name: string;
         };
+        /** @description The advice on one compute. */
+        ComputeSizeAdvice: {
+            /** @description The size to change to. */
+            advised_size: string;
+            /** @description The compute. */
+            compute_id: string;
+            /** @description Its name. */
+            compute_name: string;
+            /**
+             * Format: int64
+             * @description The number of queries at a time that Auto last lowered the compute to in the window, for want of memory; null
+             *     when it did not. A larger size can run more at a time again.
+             */
+            concurrency_lowered_to?: number | null;
+            /** @description Whether that is larger or smaller. */
+            direction: components["schemas"]["SizeDirection"];
+            /**
+             * Format: int64
+             * @description What the larger size costs more in 30 days with the same running time, in the smallest unit of the currency.
+             *     Null without a rate for both sizes, and for a smaller size.
+             */
+            extra_cost?: number | null;
+            /** @description The figures behind it. */
+            figures: components["schemas"]["SizeFigures"];
+            /** @description Why. */
+            reason: components["schemas"]["SizeReason"];
+            /**
+             * Format: int64
+             * @description How long the compute ran in the window, in seconds.
+             */
+            running_seconds: number;
+            /**
+             * Format: int64
+             * @description The most that the smaller size saves in 30 days like the window, in the smallest unit of the currency. A smaller
+             *     compute can run longer for the same work. Null without a rate for both sizes, and for a larger size.
+             */
+            saving?: number | null;
+            /** @description Its size. */
+            size: string;
+        };
         /** @description The install's sizes. */
         ComputeSizeList: {
             /** @description In the admin's order. */
@@ -9064,7 +9121,7 @@ export interface components {
             idle_timeout?: number | null;
         };
         /** @description What happened to an email. */
-        EmailOutcome: ("sent" | "failed" | "not_configured") | string;
+        EmailOutcome: ("sent" | "failed" | "not_configured" | "not_requested") | string;
         /** @description Why an email was not sent. */
         EmailReason: ("unresolved" | "address_refused" | "connect" | "tls" | "sign_in" | "sender_refused" | "recipient_refused" | "message_refused" | "timeout" | "daily_limit" | "settings_refused" | "settings_unreadable" | "protocol") | string;
         /** @description The result of an email; it holds nothing the mail server said but its number. */
@@ -12619,6 +12676,15 @@ export interface components {
              */
             taken_today: number;
         };
+        /** @description `POST /api/v1/org/people/{person}:reset-credentials` and `:reset-second-step`; the body is optional. */
+        ResetSignIn: {
+            /**
+             * @description Emails the link to this address, which must be the person's own. Whoever reads that mailbox can take over the
+             *     account, and the platform does not check whose it is: give it only when you know it is theirs. Absent: no
+             *     email, only the link of the answer.
+             */
+            email_to?: string;
+        };
         /** @description The settling of one conflict. */
         ResolveGitConflict: {
             /** @description The file, exactly as the conflict lists it. */
@@ -13452,6 +13518,64 @@ export interface components {
         };
         /** @description Where a sign-in stands after a call; an open value. */
         SignInState: ("signed_in" | "second_step" | "enrol") | string;
+        /** @description The computes of a workspace that have advice. */
+        SizeAdvice: {
+            /** @description What the amounts are in, as three capital letters; null when the operator set no currency. */
+            currency?: string | null;
+            /** @description The first day looked at, in UTC. */
+            from: string;
+            /**
+             * @description One item for each compute with advice, by name. A compute that is not here has no advice, which does not say
+             *     that its size is right.
+             */
+            items: components["schemas"]["ComputeSizeAdvice"][];
+            /** @description The last day looked at, in UTC. */
+            to: string;
+        };
+        /** @description Which way the advised size is. */
+        SizeDirection: ("larger" | "smaller") | string;
+        /** @description The figures behind an advice. */
+        SizeFigures: {
+            /**
+             * Format: int64
+             * @description The CPU time of a member's busiest minute, in milliseconds of 60,000 for each core. Only with the advice to go
+             *     smaller.
+             */
+            busiest_minute_cpu_ms?: number | null;
+            /**
+             * Format: int64
+             * @description The days on which a query spilled or was aborted out of memory.
+             */
+            days_short_of_memory: number;
+            /**
+             * Format: int64
+             * @description The days of the window with queries.
+             */
+            days_with_queries: number;
+            /**
+             * Format: int64
+             * @description The queries that were aborted out of memory.
+             */
+            out_of_memory_aborts: number;
+            /**
+             * Format: int64
+             * @description The most memory that queries running together on a member could have used: the sum of their peaks. Only with
+             *     the advice to go smaller.
+             */
+            peak_memory_bytes?: number | null;
+            /**
+             * Format: int64
+             * @description The queries with figures that ended in the window.
+             */
+            queries: number;
+            /**
+             * Format: int64
+             * @description The queries that spilled.
+             */
+            spilled_queries: number;
+        };
+        /** @description Why a size is advised. */
+        SizeReason: ("out_of_memory" | "spill" | "low_use") | string;
         /**
          * @description Where the source runs.
          * @enum {string}
@@ -18569,7 +18693,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ResetSignIn"];
+            };
+        };
         responses: {
             /** @description The reset code. */
             200: {
@@ -18610,7 +18738,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ResetSignIn"];
+            };
+        };
         responses: {
             /** @description The reset code. */
             200: {
@@ -34567,6 +34699,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UsageForecast"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_size_advice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The advice. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SizeAdvice"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */

@@ -3,13 +3,16 @@
 //! The organization's mail server (table `org_mail`) and the emails it sends: an invitation and a reset, which carry
 //! the same one-use link the admin sees, and the admin's test. `krishiv-platform-mail` speaks to the server.
 //!
+//! **A reset is emailed only when the admin asks**, to the address they give: its link replaces the credentials of an
+//! account in use, and nothing proves that a stored address is still, or ever was, the person's.
+//!
 //! **An email never decides anything.** It is sent after the change is committed; whatever happens to it, the change
 //! stays and the answer has the link. [`EmailResult`] says what happened, never in the server's words.
 //!
 //! **The password** is sealed by the install's secrets store ([`PasswordSealer`]) for one organization, host, port and
 //! user name, so a password that was set for one server is never shown to another.
 //!
-//! **The day's limit** ([`OrgMailer::new`]) counts every email handed to the sender, sent or not, by UTC day in the
+//! **The day's limit** ([`OrgMailer::new`]) counts every email that is taken on, sent or not, by UTC day in the
 //! organization's row.
 
 use std::fmt;
@@ -119,6 +122,14 @@ impl Row {
     }
 }
 
+/// The columns of a [`Row`].
+macro_rules! columns {
+    () => {
+        "host, port, encryption, username, password, from_address, from_name, version, \
+         to_char(set_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS set_at"
+    };
+}
+
 /// The organization's mail server; `None` when none is set.
 ///
 /// # Errors
@@ -127,45 +138,47 @@ pub(crate) async fn read(
     conn: &mut PgConnection,
     org_id: Uuid,
 ) -> Result<Option<Row>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT host, port, encryption, username, password, from_address, from_name, version, \
-                to_char(set_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS set_at \
-         FROM org_mail WHERE org_id = $1 AND host IS NOT NULL",
-    )
+    sqlx::query_as(concat!(
+        "SELECT ",
+        columns!(),
+        " FROM org_mail WHERE org_id = $1 AND host IS NOT NULL"
+    ))
     .bind(org_id)
     .fetch_optional(conn)
     .await
 }
 
-/// Counts one email of today; when it may not be sent, why: the day's `limit` is reached, or the server was deleted
-/// since it was read.
-async fn count(
+/// Takes one email of today and gives the server to send it through, both in one statement: a server that is set
+/// or deleted meanwhile is never the one before. Else why nothing may be sent: the day's `limit` is reached, or there is
+/// no server.
+async fn reserve(
     conn: &mut PgConnection,
     org_id: Uuid,
     limit: u32,
-) -> Result<Option<EmailResult>, sqlx::Error> {
-    let counted = sqlx::query(
+) -> Result<Result<Row, EmailResult>, sqlx::Error> {
+    let row: Option<Row> = sqlx::query_as(concat!(
         "UPDATE org_mail SET \
              day_count = CASE WHEN count_day = d.today THEN day_count + 1 ELSE 1 END, count_day = d.today \
          FROM (SELECT (clock_timestamp() AT TIME ZONE 'UTC')::date AS today) d \
          WHERE org_id = $1 AND host IS NOT NULL \
-           AND (CASE WHEN count_day = d.today THEN day_count ELSE 0 END) < $2",
-    )
+           AND (CASE WHEN count_day = d.today THEN day_count ELSE 0 END) < $2 \
+         RETURNING ",
+        columns!()
+    ))
     .bind(org_id)
     .bind(i64::from(limit))
-    .execute(&mut *conn)
+    .fetch_optional(&mut *conn)
     .await?;
-    if counted.rows_affected() == 1 {
-        return Ok(None);
-    }
-    Ok(Some(if read(conn, org_id).await?.is_some() {
-        EmailResult::failed(EmailReason::DailyLimit)
-    } else {
-        EmailResult::not_configured()
-    }))
+    Ok(match row {
+        Some(row) => Ok(row),
+        None if read(conn, org_id).await?.is_some() => {
+            Err(EmailResult::failed(EmailReason::DailyLimit))
+        }
+        None => Err(EmailResult::not_configured()),
+    })
 }
 
-/// Takes back one email of today that [`count`] counted.
+/// Takes back one email of today that [`reserve`] counted.
 async fn uncount(store: &Store, org_id: Uuid) -> Result<(), StoreError> {
     let mut tx = store.organization(org_id).await?;
     sqlx::query(
@@ -216,60 +229,56 @@ impl OrgMailer {
     pub async fn send(&self, store: &Store, org_id: Uuid, mail: &Mail) -> EmailResult {
         in_time(async {
             let mut tx = store.organization(org_id).await?;
-            let row = read(&mut tx, org_id).await?;
+            let reserved = self.reserve(&mut tx, org_id).await?;
             tx.commit().await?;
-            match row {
-                Some(row) => self.try_send(store, org_id, row, mail).await,
-                None => Ok(EmailResult::not_configured()),
+            let row = match reserved {
+                Ok(row) => row,
+                Err(stopped) => return Ok(stopped),
+            };
+            let (result, maybe_taken) = self.speak(org_id, row, mail).await;
+            if self.for_alerts
+                && !maybe_taken
+                && let Err(error) = uncount(store, org_id).await
+            {
+                // One email less today.
+                tracing::warn!(cause = %krishiv_platform_api::store_cause(&error), "an email that was not sent stays counted");
             }
+            Ok(result)
         })
         .await
     }
 
-    /// As [`OrgMailer::send`], through the server that the caller has read: whoever records the server records the
-    /// one that was used.
-    pub(crate) async fn send_through(
+    /// Takes one email of the day in the caller's transaction, which it commits before [`OrgMailer::deliver`]; else
+    /// why nothing may be sent.
+    pub(crate) async fn reserve(
         &self,
-        store: &Store,
+        conn: &mut PgConnection,
         org_id: Uuid,
-        row: Row,
-        mail: &Mail,
-    ) -> EmailResult {
-        in_time(self.try_send(store, org_id, row, mail)).await
+    ) -> Result<Result<Row, EmailResult>, sqlx::Error> {
+        reserve(conn, org_id, self.limit).await
     }
 
-    async fn try_send(
-        &self,
-        store: &Store,
-        org_id: Uuid,
-        row: Row,
-        mail: &Mail,
-    ) -> Result<EmailResult, StoreError> {
+    /// Sends `mail` through the server that [`OrgMailer::reserve`] gave: whoever records the server records the one
+    /// that is used.
+    pub(crate) async fn deliver(&self, org_id: Uuid, row: Row, mail: &Mail) -> EmailResult {
+        in_time(async { Ok(self.speak(org_id, row, mail).await.0) }).await
+    }
+
+    /// What happened to `mail`, and whether the server may have taken it.
+    async fn speak(&self, org_id: Uuid, row: Row, mail: &Mail) -> (EmailResult, bool) {
         let Some(server) = self.opened(org_id, row).await else {
-            return Ok(EmailResult::failed(EmailReason::SettingsUnreadable));
+            return (EmailResult::failed(EmailReason::SettingsUnreadable), false);
         };
-        let mut tx = store.organization(org_id).await?;
-        let stopped = count(&mut tx, org_id, self.limit).await?;
-        tx.commit().await?;
-        if let Some(result) = stopped {
-            return Ok(result);
-        }
-        Ok(match self.sender.send(&server, mail).await {
-            Ok(()) => EmailResult::sent(),
-            Err(failure) => {
-                if self.for_alerts
-                    && !failure.maybe_taken
-                    && let Err(error) = uncount(store, org_id).await
-                {
-                    // One email less today.
-                    tracing::warn!(cause = %krishiv_platform_api::store_cause(&error), "an email that was not sent stays counted");
-                }
+        match self.sender.send(&server, mail).await {
+            Ok(()) => (EmailResult::sent(), true),
+            Err(failure) => (
                 EmailResult {
                     smtp_code: failure.code,
                     ..EmailResult::failed(failure.reason.into())
-                }
-            }
-        })
+                },
+                failure.maybe_taken,
+            ),
+        }
     }
 
     /// The row as a server with its password opened; `None` when it cannot be read.
@@ -340,6 +349,17 @@ async fn in_time(sending: impl Future<Output = Result<EmailResult, StoreError>>)
 /// Who a letter is about: the organization's name, the inviter's name, the person's name and address.
 type Names = (String, String, String, String);
 
+/// What a one-use link is sent for.
+pub(crate) enum Letter {
+    /// An invitation, to the address the admin gave when they added the person.
+    Invitation,
+    /// A reset, to the address the admin gave with it.
+    Reset {
+        /// That address.
+        to: String,
+    },
+}
+
 /// Sends `code` to its person, by the admin `by`, and puts what happened in it. Called after the code's transaction
 /// is committed; never fails.
 pub(crate) async fn send_code(
@@ -348,18 +368,24 @@ pub(crate) async fn send_code(
     org_id: Uuid,
     person: Uuid,
     by: Uuid,
-    purpose: InvitationPurpose,
+    what: Letter,
     code: &mut OneUseCode,
 ) {
     let Some(mailer) = mailer else { return };
     // One deadline for the names and the email: the answer with the link waits for both.
     let sent = tokio::time::timeout(DEADLINE, async {
         match names(store, org_id, person, by).await {
-            Ok(Some(names)) => Some(
-                mailer
-                    .send(store, org_id, &letter(purpose, &names, code))
-                    .await,
-            ),
+            Ok(Some(mut names)) => {
+                let purpose = match what {
+                    Letter::Invitation => InvitationPurpose::Invite,
+                    Letter::Reset { to } => {
+                        names.3 = to;
+                        InvitationPurpose::Reset
+                    }
+                };
+                let mail = letter(purpose, &names, code);
+                Some(mailer.send(store, org_id, &mail).await)
+            }
             Ok(None) => None,
             Err(error) => {
                 log_unread(&error);

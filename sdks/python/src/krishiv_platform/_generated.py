@@ -1127,6 +1127,22 @@ class ComputeSize(TypedDict):
     name: Required[str]
 
 
+class ComputeSizeAdvice(TypedDict):
+    """The advice on one compute."""
+
+    advised_size: Required[str]
+    compute_id: Required[str]
+    compute_name: Required[str]
+    concurrency_lowered_to: NotRequired[Union[int, None]]
+    direction: Required["SizeDirection"]
+    extra_cost: NotRequired[Union[int, None]]
+    figures: Required["SizeFigures"]
+    reason: Required["SizeReason"]
+    running_seconds: Required[int]
+    saving: NotRequired[Union[int, None]]
+    size: Required[str]
+
+
 class ComputeSizeList(TypedDict):
     """The install's sizes."""
 
@@ -3813,6 +3829,12 @@ class ReportsSeen(TypedDict):
     taken_today: Required[int]
 
 
+class ResetSignIn(TypedDict):
+    """`POST /api/v1/org/people/{person}:reset-credentials` and `:reset-second-step`; the body is optional."""
+
+    email_to: NotRequired[str]
+
+
 class ResolveGitConflict(TypedDict):
     """The settling of one conflict."""
 
@@ -4269,6 +4291,29 @@ class SignInMethods(TypedDict):
     oidc: Required[list["OidcChoice"]]
     passkey: Required[bool]
     password: Required[bool]
+
+
+SizeAdvice = TypedDict(
+    "SizeAdvice",
+    {
+        "currency": "NotRequired[Union[str, None]]",
+        "from": "Required[str]",
+        "items": "Required[list[\"ComputeSizeAdvice\"]]",
+        "to": "Required[str]",
+    },
+)
+
+
+class SizeFigures(TypedDict):
+    """The figures behind an advice."""
+
+    busiest_minute_cpu_ms: NotRequired[Union[int, None]]
+    days_short_of_memory: Required[int]
+    days_with_queries: Required[int]
+    out_of_memory_aborts: Required[int]
+    peak_memory_bytes: NotRequired[Union[int, None]]
+    queries: Required[int]
+    spilled_queries: Required[int]
 
 
 class StartBackfill(TypedDict):
@@ -5055,7 +5100,7 @@ Decision: TypeAlias = Union[Literal["keep", "full_refresh"], str]
 
 Edition: TypeAlias = Union[Literal["open", "enterprise", "cloud"], str]
 
-EmailOutcome: TypeAlias = Union[Literal["sent", "failed", "not_configured"], str]
+EmailOutcome: TypeAlias = Union[Literal["sent", "failed", "not_configured", "not_requested"], str]
 
 EmailReason: TypeAlias = Union[Literal["unresolved", "address_refused", "connect", "tls", "sign_in", "sender_refused", "recipient_refused", "message_refused", "timeout", "daily_limit", "settings_refused", "settings_unreadable", "protocol"], str]
 
@@ -5218,6 +5263,10 @@ SessionId: TypeAlias = str
 SetupLinkKind: TypeAlias = Union[Literal["setup", "recover"], str]
 
 SignInState: TypeAlias = Union[Literal["signed_in", "second_step", "enrol"], str]
+
+SizeDirection: TypeAlias = Union[Literal["larger", "smaller"], str]
+
+SizeReason: TypeAlias = Union[Literal["out_of_memory", "spill", "low_use"], str]
 
 SourceService: TypeAlias = Literal["self_managed", "amazon_rds", "other"]
 
@@ -5405,6 +5454,7 @@ __all__ = [
     "ComputeSession",
     "ComputeSessionList",
     "ComputeSize",
+    "ComputeSizeAdvice",
     "ComputeSizeList",
     "ComputeToken",
     "ComputeView",
@@ -5777,6 +5827,7 @@ __all__ = [
     "ReportTokens",
     "ReportedByCompute",
     "ReportsSeen",
+    "ResetSignIn",
     "ResolveGitConflict",
     "ResourceBody",
     "ResourceGroup",
@@ -5833,6 +5884,10 @@ __all__ = [
     "SignIn",
     "SignInMethods",
     "SignInState",
+    "SizeAdvice",
+    "SizeDirection",
+    "SizeFigures",
+    "SizeReason",
     "SourceService",
     "Standing",
     "StartBackfill",
@@ -6152,6 +6207,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_service_principal": ("GET", "/api/v1/org/service-principals/{service_principal}"),
     "get_setup_link": ("GET", "/api/v1/auth/setup/{code}"),
     "get_sign_in_methods": ("GET", "/api/v1/auth/methods"),
+    "get_size_advice": ("GET", "/api/v1/w/{ws}/usage/size-advice"),
     "get_statement": ("GET", "/api/v1/w/{ws}/statements/{statement}"),
     "get_statement_result": ("GET", "/api/v1/w/{ws}/statements/{statement}/result"),
     "get_storage_credential": ("GET", "/api/v1/w/{ws}/storage-credentials/{scr}"),

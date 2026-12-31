@@ -21,8 +21,13 @@
 //! or a patch of no field, writes nothing and no record. A change that is allowed and then refused or fails leaves
 //! one record with the outcome `failed` (`krishiv_platform_api::audited::Attempt`); an unknown person leaves none.
 //!
-//! **The email.** Where the organization has a mail server, an add, a reinvite and a reset send their link to the
-//! person after the commit ([`crate::org_mail`]); the answer says what happened and always has the link.
+//! **The email.** Where the organization has a mail server, an add and a reinvite send their link to the person after
+//! the commit ([`crate::org_mail`]), and a reset does when the admin gives the person's address with it
+//! ([`ResetSignIn`]); the answer says what happened and always has the link. A reinvite of a person who was
+//! deactivated before sends none.
+//!
+//! **The role and the session again.** An add, a reinvite and a reset look in their transaction whether the caller is
+//! still an admin with a live session (`still_admin`): the access check ran before the body was read.
 //!
 //! **The answers.** A person with its `ETag` (the version; `If-Match` on `PATCH`, `412` on another). An add is
 //! `201` with `Location` and the person with the invitation's code ([`AddedPerson`]); a reinvite `200` with the new
@@ -42,7 +47,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::{
-    ApiJson, ApiQuery, ApiRouter, ETag, HttpError, IfMatch, MountError, RouteEntry,
+    ApiJson, ApiQuery, ApiRouter, ETag, HttpError, IfMatch, MountError, OptionalJson, RouteEntry,
 };
 use krishiv_platform_store::records::audit::Object;
 use krishiv_platform_store::{StoreError, TenantTx};
@@ -59,12 +64,13 @@ use crate::authn::Signed;
 use crate::invitation;
 use crate::oidc_sign_in::bodiless;
 use crate::org::{
-    self, AddedPerson, Deactivate, NewPerson, OneUseCode, OwnedObject, Person, PersonPatch,
+    self, AddedPerson, Deactivate, EmailResult, NewPerson, OneUseCode, OwnedObject, Person,
+    PersonPatch, ResetSignIn,
 };
-use crate::org_mail;
+use crate::org_mail::{self, Letter};
 use crate::own::{
     Context, ListQuery, Paging, asked_name, may_change, next_token, open, paging, session_only,
-    signed,
+    signed, still_admin,
 };
 use crate::people::{self, After};
 use crate::person::{self, Refused};
@@ -394,6 +400,7 @@ async fn add(
     let mut attempt = context.attempt(&api).await?;
     let made = async {
         let tx = attempt.tx();
+        still_admin(tx, &context, None).await?;
         let added = person::add(tx, org_id, &body)
             .await
             .map_err(db)?
@@ -428,7 +435,7 @@ async fn add(
         org_id,
         added.id.as_uuid(),
         context.signed.principal_id,
-        InvitationPurpose::Invite,
+        Letter::Invitation,
         &mut invitation,
     )
     .await;
@@ -488,7 +495,9 @@ async fn update(
     answer(StatusCode::OK, reread(&api, org_id, id).await?)
 }
 
-/// `POST /api/v1/org/people/{person}:reinvite`: a new code for a `pending` person; the earlier one is void.
+/// `POST /api/v1/org/people/{person}:reinvite`: a new code for a `pending` person; the earlier one is void. A person
+/// who was deactivated before ([`person::was_deactivated`]) gets no email: the link may open an account that was in use,
+/// so it goes only to the admin, as a reset's does.
 async fn reinvite(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
@@ -506,10 +515,12 @@ async fn reinvite(
     let mut attempt = context.attempt(&api).await?;
     let made = async {
         let tx = attempt.tx();
+        still_admin(tx, &context, Some(id)).await?;
         let name = person::pending(tx, org_id, id)
             .await
             .map_err(db)?
             .map_err(refusal)?;
+        let was_deactivated = person::was_deactivated(tx, org_id, id).await.map_err(db)?;
         let code = invitation::issue(
             tx,
             org_id,
@@ -522,7 +533,7 @@ async fn reinvite(
         .await
         .map_err(db)?;
         record(&context, tx, &org::PERSON_REINVITE, id, &name, &[]).await?;
-        Ok(code)
+        Ok((code, was_deactivated))
     }
     .await;
     let object = Object {
@@ -530,16 +541,20 @@ async fn reinvite(
         id: Some(&person),
         name: None,
     };
-    let mut code = context
+    let (mut code, was_deactivated) = context
         .end(attempt, &org::PERSON_REINVITE, object, &[], made)
         .await?;
+    if was_deactivated {
+        code.email = EmailResult::not_requested();
+        return Ok(ApiJson(code));
+    }
     org_mail::send_code(
         api.mailer(),
         api.store(),
         org_id,
         id,
         context.signed.principal_id,
-        InvitationPurpose::Invite,
+        Letter::Invitation,
         &mut code,
     )
     .await;
@@ -554,11 +569,11 @@ async fn reset(
     signed_in: Option<Extension<Signed>>,
     recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
-    headers: HeaderMap,
     path: Result<Path<String>, PathRejection>,
+    request: Request,
 ) -> Result<ApiJson<OneUseCode>, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
-    reset_sign_in(&api, context, path, Reset::All).await
+    let context = Context::new(signed(signed_in)?, request.headers(), peer, recorder);
+    reset_sign_in(&api, context, path, request, Reset::All).await
 }
 
 /// `POST /api/v1/org/people/{person}:reset-second-step`: the same, but the password and the tokens stay
@@ -568,11 +583,11 @@ async fn reset_second(
     signed_in: Option<Extension<Signed>>,
     recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
-    headers: HeaderMap,
     path: Result<Path<String>, PathRejection>,
+    request: Request,
 ) -> Result<ApiJson<OneUseCode>, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
-    reset_sign_in(&api, context, path, Reset::SecondStep).await
+    let context = Context::new(signed(signed_in)?, request.headers(), peer, recorder);
+    reset_sign_in(&api, context, path, request, Reset::SecondStep).await
 }
 
 /// What a reset removes.
@@ -582,10 +597,48 @@ enum Reset {
     SecondStep,
 }
 
+/// The person's own address when the admin gave it to email the link to, `None` when no email was asked for; another
+/// address is `400`. A stored address is nobody's proof: it may be mistyped or given to someone else since, and the
+/// link replaces the person's credentials. So the platform emails it only where the admin says.
+async fn address_to_email(
+    tx: &mut TenantTx,
+    org_id: Uuid,
+    id: Uuid,
+    asked: &ResetSignIn,
+) -> Result<Option<String>, HttpError> {
+    let Some(given) = &asked.email_to else {
+        return Ok(None);
+    };
+    let own = person::address(tx, org_id, id).await.map_err(db)?;
+    own.filter(|own| same_address(own, given.trim()))
+        .map(Some)
+        .ok_or_else(|| {
+            HttpError(ApiError::invalid_fields(
+                "The link is emailed only to the person's own address.",
+                vec![FieldProblem {
+                    field: "email_to".to_owned(),
+                    problem: "is not the address of this person".to_owned(),
+                }],
+            ))
+        })
+}
+
+/// Whether two addresses are one mailbox: the domain in any case, the part before it exactly, because a mail server
+/// may give `Ana@` and `ana@` to two people.
+fn same_address(one: &str, other: &str) -> bool {
+    match (one.rsplit_once('@'), other.rsplit_once('@')) {
+        (Some((name, domain)), Some((other_name, other_domain))) => {
+            name == other_name && domain.eq_ignore_ascii_case(other_domain)
+        }
+        _ => false,
+    }
+}
+
 async fn reset_sign_in(
     api: &AuthApi,
     context: Context,
     path: Result<Path<String>, PathRejection>,
+    request: Request,
     what: Reset,
 ) -> Result<ApiJson<OneUseCode>, HttpError> {
     let entry = match what {
@@ -594,12 +647,14 @@ async fn reset_sign_in(
     };
     session_only(&context.signed)?;
     let id = person_id(path)?;
+    let OptionalJson(asked) = OptionalJson::<ResetSignIn>::from_request(request, &()).await?;
     let org_id = context.signed.org_id;
     let code = invitation::generate(org_id)?;
     let person = PersonId::from_uuid(id).to_string();
     let mut attempt = context.attempt(api).await?;
     let made = async {
         let tx = attempt.tx();
+        still_admin(tx, &context, Some(id)).await?;
         if id == context.signed.principal_id {
             return Err(HttpError(
                 ApiError::new(
@@ -628,6 +683,7 @@ async fn reset_sign_in(
             .await
             .map_err(db)?
             .map_err(refusal)?;
+        let to = address_to_email(tx, org_id, id, &asked).await?;
         match what {
             Reset::All => person::reset(tx, org_id, id).await.map_err(db)?,
             Reset::SecondStep => {
@@ -660,8 +716,12 @@ async fn reset_sign_in(
         )
         .await
         .map_err(db)?;
-        record(&context, tx, entry, id, &name, &[]).await?;
-        Ok(code)
+        let details: &[(&str, &str)] = match to {
+            Some(_) => &[("email", "requested")],
+            None => &[],
+        };
+        record(&context, tx, entry, id, &name, details).await?;
+        Ok((code, to))
     }
     .await;
     let object = Object {
@@ -669,14 +729,18 @@ async fn reset_sign_in(
         id: Some(&person),
         name: None,
     };
-    let mut code = context.end(attempt, entry, object, &[], made).await?;
+    let (mut code, to) = context.end(attempt, entry, object, &[], made).await?;
+    let Some(to) = to else {
+        code.email = EmailResult::not_requested();
+        return Ok(ApiJson(code));
+    };
     org_mail::send_code(
         api.mailer(),
         api.store(),
         org_id,
         id,
         context.signed.principal_id,
-        InvitationPurpose::Reset,
+        Letter::Reset { to },
         &mut code,
     )
     .await;

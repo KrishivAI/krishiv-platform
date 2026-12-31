@@ -175,7 +175,7 @@ pub(super) async fn settle(
     let overtaken = sqlx::query(concat!(
         "UPDATE alert_mails m SET state = 'skipped', reason = 'overtaken', lease = NULL \
          WHERE m.org_id = $1 AND m.workspace_id = $2 AND m.state = 'pending' AND m.next_at <= now() AND ",
-        other_event!(">", "n.change = 'opened'")
+        other_event!(">", "n.change = 'opened' AND n.state IN ('pending', 'sent')")
     ))
     .bind(at.0)
     .bind(at.1)

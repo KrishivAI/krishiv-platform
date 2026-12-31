@@ -382,6 +382,37 @@ async fn what_waits_about_an_older_event_is_skipped_when_the_alert_triggers_agai
 }
 
 #[tokio::test]
+async fn a_newer_opening_that_nobody_got_overtakes_nothing() -> TestResult {
+    let m = Mails::new().await?;
+    let id = m.ws.due("few_orders", &alert()).await;
+    m.ws.evaluate(id, rows(Some(3))).await;
+    m.send().await;
+    m.ws.evaluate(id, rows(Some(30))).await;
+    m.out.answer([UNREACHED]);
+    m.send().await;
+    // The alert triggers again, and the server refuses that email for good.
+    m.ws.evaluate(id, rows(Some(3))).await;
+    m.out.answer([Delivery::Failed {
+        reason: "message_refused",
+        again: false,
+    }]);
+    m.send().await;
+    m.out.taken();
+    m.later().await;
+    m.send().await;
+    assert_eq!(m.out.taken(), [to("ana", "Alert few_orders is over")]);
+    assert_eq!(
+        m.rows(id).await,
+        [
+            row("opened", "sent", None, 1),
+            row("resolved", "sent", None, 2),
+            row("opened", "failed", Some("message_refused"), 1)
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_email_waits_while_one_of_an_older_event_is_sent() -> TestResult {
     let m = Mails::new().await?;
     let id = m.ws.due("few_orders", &alert()).await;

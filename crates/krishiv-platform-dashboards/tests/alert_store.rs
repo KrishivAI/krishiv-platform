@@ -146,6 +146,26 @@ impl Ws {
         Ok(())
     }
 
+    /// A person of another organization.
+    async fn person_elsewhere(&self) -> Result<Uuid, Box<dyn Error>> {
+        let (org, person) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut tx = self.db.store.organization(org).await?;
+        sqlx::query("INSERT INTO organizations (id, name, name_key) VALUES ($1, 'other', 'other')")
+            .bind(org)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
+             VALUES ($1, $2, 'person', 'eve', 'eve', 'eve@example.com', 'eve@example.com')",
+        )
+        .bind(org)
+        .bind(person)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(person)
+    }
+
     /// `n` more people of the organization, named `p01` and so on.
     async fn people(&self, n: i32) -> Result<Vec<Uuid>, Box<dyn Error>> {
         let mut tx = self.db.store.organization(self.at.0).await?;
@@ -401,8 +421,9 @@ async fn an_alert_writes_to_twenty_people_of_the_workspace_at_most() -> TestResu
         refused(&[ws.ana, ws.ana]).await,
         Some(AlertError::RecipientTwice)
     ));
-    // Someone of the organization only, a service principal, and nobody at all.
-    for other in [*stranger, ws.ben, Uuid::new_v4()] {
+    let foreign = ws.person_elsewhere().await?;
+    // Someone of the organization only, a service principal, a person of another organization, and nobody at all.
+    for other in [*stranger, ws.ben, foreign, Uuid::new_v4()] {
         assert!(matches!(
             refused(&[ws.ana, other]).await,
             Some(AlertError::NoRecipient)
