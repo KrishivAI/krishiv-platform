@@ -18,6 +18,7 @@
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { atText } from "#lib/jobs/when.ts";
   import { encodePath, openText } from "#lib/queries/again.ts";
+  import { sameSession } from "#lib/person.ts";
   import { may } from "#lib/rights.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -46,8 +47,9 @@
   );
   const rows = createMutation(() => ({
     mutationFn: async (o: { query: string; version: number }) => {
+      const mine = sameSession();
       const version = await client.fetchQuery(queryVersionQuery(ws, o.query, o.version));
-      return openText(ws, `${readQuery(version.document).sql}\n`);
+      return openText(ws, `${readQuery(version.document).sql}\n`, mine);
     },
     onSuccess: (path: string) => goto(resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: encodePath(path) })),
   }));

@@ -26,3 +26,21 @@
 - Fixed: a time without seconds or with a space for the `T` is taken as a parameter's value, "Copy to edit" starts with
   that query's own defaults, and a copy made after a conflict keeps the values given to it. A query that you may only
   read links to its job.
+- Fixed: when another person signs in after a session ended, the text and values typed before are gone. A saved edit is
+  the text a dashboard uses at once. "Copy to edit" adds a query whose text is only a part of yours, and does not take
+  over the schedule of the query before. A query that you may only read offers the line of a division by zero, not a
+  correction. A statement without rows says its cost again.
+- Fixed: when another person signs in in another tab, or after the console could not learn who is signed in, the open
+  page starts afresh with nothing of the last one. A late answer of a save does not put an older text back, and a job
+  made for the new query stays with that query when another one takes its place.
+- Fixed: the open queries and the schedules a browser remembers are kept for each person, so the next one to sign in
+  there does not see them. A query that later gets the name of another one takes neither its schedule nor its values, and
+  a whole number that does not fit in 64 bits is asked for again.
+- Fixed: a save or a schedule that is still on its way sends nothing more once another person has signed in in another
+  tab. A schedule answered late stays with the query it was asked for, also when another query has its name by then or
+  the page was left and opened again, and a browser that stores nothing no longer forgets the schedule before. A text of
+  History opens alone in a new query that nobody typed in, and History stays when a later check of who is signed in fails.
+- Fixed: a waiting edit, and a text opened from Queries or History, no longer reach the person who signed in in another
+  tab. A late answer of a save does not take the place of a later query with the same name. The field of a variant
+  (`` `v`:amount ``) is not asked for as a value, "Now" in a table's History stands at the version the table really has
+  now, and a value's name stays beside its field.

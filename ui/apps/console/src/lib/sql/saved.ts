@@ -5,6 +5,7 @@
 // KRISHIV_FILE_CHANGED`: the tab stops saving and says "Changed since you opened it"; nothing is written over
 // another's change without the person's word. No browser framework here, so the controller is tested with plain
 // timers.
+import { samePerson, sameSession } from "#lib/person.ts";
 
 /** The volume of My files. */
 export const MY_FILES = "me.files";
@@ -103,13 +104,20 @@ const realTimers: Timers = {
  * Creates `text` at the first free `name(n)`, n from 1 to `UNTITLED_TRIES` ("Untitled.sql", "Untitled 2.sql", …): a
  * name already taken answers "changed" and the next is tried.
  */
-export async function createFree(io: SaveIo, name: (n: number) => string, text: string): Promise<Written> {
+export async function createFree(
+  io: SaveIo,
+  name: (n: number) => string,
+  text: string,
+  mine = sameSession(),
+): Promise<Written> {
   let last: unknown;
+  await mine();
   for (let n = 1; n <= UNTITLED_TRIES; n++) {
     try {
       return await io.write(name(n), text, undefined);
     } catch (e) {
       if (!isChanged(e)) throw e;
+      await mine(e);
       last = e;
     }
   }
@@ -136,6 +144,8 @@ export class Autosave {
   /** The last write got no clear answer: the server may hold its text, not `#saved`. */
   #unsure = false;
   #epoch = 0;
+  /** Whose text this is: it is not written in the name of the next one. */
+  #same = samePerson();
   #disposed = false;
 
   constructor(options: {
@@ -193,9 +203,10 @@ export class Autosave {
   /** Writes now if anything is unsaved (leaving the page, a run, the person's retry). */
   async flush(): Promise<void> {
     this.#cancelTimer();
-    if (this.#disposed) return;
-    if (this.#state === "conflict" || this.#state === "unserved") return;
+    if (this.#stopped()) return;
     while (this.#writing) await this.#writing;
+    // The write waited for may have ended in a conflict, and the typing may have been dropped meanwhile.
+    if (this.#stopped()) return;
     if (this.#text === this.#saved && !this.#unsure) return;
     const epoch = this.#epoch;
     const p = this.#write(this.#text, epoch);
@@ -206,6 +217,11 @@ export class Autosave {
       if (this.#writing === p) this.#writing = undefined;
     }
     this.#rearm(epoch);
+  }
+
+  /** Nothing is written any more: the typing was dropped, or the person decides first. */
+  #stopped(): boolean {
+    return this.#disposed || this.#state === "conflict" || this.#state === "unserved";
   }
 
   /** After a write: typing that arrived meanwhile is saved `AUTOSAVE_IDLE_MS` from now (one timer only). */
@@ -263,10 +279,12 @@ export class Autosave {
 
   async #write(text: string, epoch: number): Promise<void> {
     this.#set("saving");
+    const [path, token] = [this.#path, this.#token];
+    let sent = false;
     try {
-      const w = this.#path
-        ? await this.#io.write(this.#path, text, this.#token)
-        : await createFree(this.#io, untitledName, text);
+      if (path) await this.#same();
+      sent = true;
+      const w = path ? await this.#io.write(path, text, token) : await createFree(this.#io, untitledName, text);
       if (epoch !== this.#epoch) return;
       this.#done(w, text);
     } catch (e) {
@@ -279,8 +297,8 @@ export class Autosave {
         this.#set("conflict", e);
         return;
       }
-      if (this.#path && !refused(e)) this.#unsure = true;
-      // Refused, and undone since: what is stored is what shows.
+      if (this.#path && sent && !refused(e)) this.#unsure = true;
+      // Refused or not sent, and undone since: what is stored is what shows.
       if (this.#path && !this.#unsure && this.#text === this.#saved) this.#set("saved");
       else this.#set("failed", e);
     }

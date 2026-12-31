@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api/client";
 import { makeQueryClient, needsSecondFactor, refreshedBy } from "./frame-query";
 import { keys } from "./query";
+import { sameSession } from "./person.ts";
 
 const err = (status: number, code: string) => new ApiError(status, { code, message: "x", support_id: "s-1" });
 const errWithClass = (status: number, code: string, cls: string) =>
@@ -43,6 +44,18 @@ describe("makeQueryClient", () => {
       .catch(() => {});
     expect(onUnauthenticated).toHaveBeenCalledOnce();
     expect(onSecondFactor).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads who is signed in anew for work of more than one request", async () => {
+    const client = makeQueryClient();
+    let id = "asha";
+    await client.fetchQuery({ queryKey: keys.me(), queryFn: () => Promise.resolve({ id }) });
+    const same = sameSession();
+    await same();
+    // Another tab of the browser signed in as somebody else.
+    id = "ben";
+    await expect(same()).rejects.toThrow("The session ended.");
+    expect(client.getQueryData(keys.me())).toEqual({ id: "ben" });
   });
 });
 

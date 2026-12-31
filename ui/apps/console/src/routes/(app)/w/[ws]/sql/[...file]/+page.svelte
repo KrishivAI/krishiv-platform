@@ -27,13 +27,22 @@
   // (workspace, the tab's old path, its file), so a later page that holds the tabs in memory does not write the
   // old name back over the remembered one.
   const tabRenames: ((w: string, from: string, to: string) => void)[] = [];
-  // The values given to each saved query's parameters, by workspace and tab, while the console is open.
-  const givenValues: Record<string, QueryValues> = {};
+  // The ids of the saved queries read or made here, by workspace and path: a name may be another query's later. Of every
+  // page, so an answer that comes after its page is gone knows that too.
+  const ids: Record<string, string> = {};
+  // Typing of the person before is not written for the one who signed in after them.
+  onOtherPerson(() => {
+    for (const w in draftSaves) {
+      draftSaves[w]?.dispose();
+      delete draftSaves[w];
+    }
+    for (const path in ids) delete ids[path];
+  });
 </script>
 
 <script lang="ts">
   import "#lib/sql/sql.css";
-  import { tick, untrack } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import { beforeNavigate, goto } from "$app/navigation";
   import { resolve } from "$app/paths";
@@ -60,6 +69,7 @@
   import { keys } from "#lib/query.ts";
   import {
     canRun,
+    costText,
     durationText,
     editorPosition,
     elapsedMs,
@@ -78,19 +88,33 @@
     runText,
     type ResultView,
   } from "#lib/sql/model.ts";
-  import { drafts, draftValues, onDraftAdded, startDraft, starterOf, startText } from "#lib/sql/drafts.ts";
+  import {
+    drafts,
+    draftTurn,
+    changeJobsMade,
+    draftValues,
+    endDraft,
+    givenValues,
+    jobsMade,
+    onDraftAdded,
+    onJobsMade,
+    startDraft,
+    starterOf,
+    startText,
+  } from "#lib/sql/drafts.ts";
   import { readFile, writeFile } from "#lib/sql/files.ts";
   import { cancelStatement, resultQuery, runStatement, statementQuery } from "#lib/sql/queries.ts";
   import { Autosave, encodePath, pathProblem, tabName, type SaveIo, type SaveState } from "#lib/sql/saved.ts";
   import FileTabs from "#lib/sql/FileTabs.svelte";
   import { closeTab, DRAFT, openTab, parseTabs, pushClosed, renameTab, reopen, storeTabs } from "#lib/sql/tabs.ts";
-  import { capabilitiesQuery, workspaceIdQuery } from "#lib/session.ts";
-  import { rememberSqlJobs, rememberSqlTabs, sqlJobs, sqlTabs } from "#lib/prefs.ts";
+  import { onOtherPerson, personIs, sameSession } from "#lib/person.ts";
+  import { capabilitiesQuery, meQuery, workspaceIdQuery } from "#lib/session.ts";
+  import { rememberSqlTabs, sqlTabs } from "#lib/prefs.ts";
   import type { Bound, QueryValues } from "#lib/sql/query-values.svelte.ts";
   import CatalogTree from "#lib/catalog/CatalogTree.svelte";
   import type { QueryRecord } from "#lib/queries/model.ts";
   import { nameOfTitle, savedQueryIo, savedQueryName, savedQueryPath, titleOf } from "#lib/sql/saved-query.ts";
-  import { moveJob, parseJobs, storeJobs, withJob, withoutJob, type Jobs, type Made } from "#lib/sql/scheduled.ts";
+  import { moveJob, withJob, withoutJob, type Jobs, type Made } from "#lib/sql/scheduled.ts";
   import ResultViews from "#lib/sql/ResultViews.svelte";
   import SqlEditor from "#lib/sql/SqlEditor.svelte";
   import SqlError from "#lib/sql/SqlError.svelte";
@@ -194,8 +218,18 @@
   let gone = false;
   // Counts the editor's texts: every edit and every open. A run's failed position belongs to the text it ran from.
   let docVersion = $state(0);
+  // What is held, and what this browser remembers, is one person's: it shows once the console knows who this is.
+  const me = createQuery(() => meQuery());
+  const waits = $derived(me.isPending);
+  // The page is one person's from then on (`+layout.svelte`).
+  let person = $state("");
+  // Nor is anything typed for a person the console could not learn: the next one known may be another.
+  const unknown = $derived(me.isError && !me.data);
+  // Another person signed in elsewhere while the page is open: nothing typed is written for them (`+layout.svelte`
+  // then starts the page afresh).
+  onDestroy(onOtherPerson(() => save?.dispose()));
   // The editor holds no file text Run may send: opening, missing or failed to open.
-  const fileBlocked = $derived(opening || missing || openError !== undefined);
+  const fileBlocked = $derived(waits || unknown || opening || missing || openError !== undefined);
 
   // The file tabs: paths of My files in order, `DRAFT` for the new query. A workspace's first address
   // without a file opens the tab that showed last time, unless it names a table to start from (`?from=`).
@@ -218,7 +252,11 @@
     ws: string;
     sql: string;
     from: string;
+    /** The id of the saved query it is of: another one may get its name before the answer. */
+    query?: string;
     autosave: Autosave | undefined;
+    /** Which new query it is of, when it is of one. */
+    turn: number;
     /** What a saved query declares with the text, and what a job binds. */
     like?: { parameters: ReturnType<QueryValues["declared"]> };
     parameters?: { name: string; value: string }[];
@@ -235,7 +273,9 @@
       ws,
       sql,
       from: file,
+      query: idOf(ws, file),
       autosave: save,
+      turn: draftTurn(ws),
       ...(what === "schedule" ? values?.forJob(sql) : values && { like: { parameters: values.declared(sql) } }),
     };
     asks.push(asking);
@@ -245,38 +285,39 @@
     if (asking === asked) asking = undefined;
   }
   // The jobs made here, by the path of the query they were made from.
-  let jobs = $derived(parseJobs(sqlJobs(ws)));
+  let jobs = $derived(jobsMade(person, ws));
+  $effect(() => onJobsMade(() => (jobs = jobsMade(person, ws))));
   const made = $derived(jobs[file]);
-  function setJobs(next: Jobs): void {
-    jobs = next;
-    rememberSqlJobs(ws, storeJobs(next));
-  }
+  const changeJobs = (w: string, change: (held: Jobs) => Jobs): void => changeJobsMade(person, w, change);
 
-  /** Changes the jobs of a workspace, whether it still shows or not. */
-  function changeJobs(w: string, change: (held: Jobs) => Jobs): void {
-    if (!gone && w === ws) setJobs(change(jobs));
-    else rememberSqlJobs(w, storeJobs(change(parseJobs(sqlJobs(w)))));
-  }
+  const idOf = (w: string, path: string): string | undefined => ids[`${w}\n${path}`];
+  /** What a query's values are kept under in `givenValues`: a file has no id. */
+  const valuesKey = (w: string, path: string): string => idOf(w, path) ?? `${w}\n${path}`;
 
   // The new query (or the "Untitled" file its typing went to) is the saved query from now on; any other file stays open.
   // Once the window was cancelled, or another query shows, or the text is another one, the query stays as it is: the
   // saved one is only in the list.
-  async function savedAs(asked: Asked, name: string, title: string): Promise<void> {
+  async function savedAs(asked: Asked, query: { id: string; name: string }, title: string): Promise<void> {
     const { ws: w, from, autosave: a } = asked;
-    const path = savedQueryPath(name);
+    const path = savedQueryPath(query.name);
     void client.invalidateQueries({ queryKey: ["w", w, "saved-query"] });
     const shows = !gone && asking === asked && w === ws && file === from;
     answered(asked);
     if (!shows || editor?.read().doc !== asked.sql) return;
     titles[path] = title;
+    ids[`${w}\n${path}`] = query.id;
     if (ranFile === from && !reopened) ranFile = path;
-    if (values) givenValues[`${w}\n${path}`] = values;
-    setJobs(moveJob(jobs, from, path));
-    for (const other of asks) if (other.ws === w && other.from === from) other.from = path;
+    if (values) givenValues[query.id] = values;
+    changeJobs(w, (held) => moveJob(held, from, path, query.id));
+    // One of an earlier new query, whose place this one took, stays without a query.
+    for (const other of asks)
+      if (other.ws === w && other.from === from && (from !== DRAFT || other.turn === asked.turn)) {
+        other.from = path;
+        other.query = query.id;
+      }
     if (from === DRAFT) {
       a?.dispose();
-      delete drafts[w];
-      delete draftValues[w];
+      endDraft(w);
       if (a && draftSaves[w] === a) delete draftSaves[w];
     }
     if (from === DRAFT || /^Untitled( \d+)?\.sql$/.test(from)) setTabs(w, renameTab(tabs, from, path), path);
@@ -285,7 +326,14 @@
   }
   function scheduled(asked: Asked, job: { id: string; expression: string }): void {
     answered(asked);
-    changeJobs(asked.ws, (held) => withJob(held, asked.from, { job: job.id, expression: job.expression }));
+    // Another query took the place of the new one meanwhile: the job does not run that.
+    if (asked.from === DRAFT && asked.turn !== draftTurn(asked.ws)) return;
+    // Nor when another one has the name now.
+    const { query } = asked;
+    if (idOf(asked.ws, asked.from) !== query) return;
+    changeJobs(asked.ws, (held) =>
+      withJob(held, asked.from, { job: job.id, expression: job.expression, ...(query && { query }) }),
+    );
   }
 
   let tagOpen = $state(false);
@@ -300,7 +348,7 @@
 
   function setTabs(w: string, next: string[], active: string) {
     tabs = next;
-    rememberSqlTabs(w, storeTabs(next, active));
+    rememberSqlTabs(person, w, storeTabs(next, active));
   }
 
   // An earlier page's new query became a file: its tab here takes the name. Not while a new query shows: that tab is
@@ -316,12 +364,14 @@
   });
 
   $effect.pre(() => {
-    const [w, f] = [ws, file];
+    const [w, f, id] = [ws, file, me.data?.id];
+    if (id === undefined) return;
     untrack(() => {
+      person = id;
       if (w !== tabsWs) {
         tabsWs = w;
         closed = [];
-        const r = parseTabs(sqlTabs(w));
+        const r = parseTabs(sqlTabs(person, w));
         tabs = r.tabs;
         if (f === DRAFT && given === undefined && r.active !== undefined && r.active !== DRAFT) {
           void goto(resolve("/(app)/w/[ws]/sql/[...file]", { ws: w, file: encodePath(r.active) }), {
@@ -370,24 +420,27 @@
         // The draft is a file now, even when the person has moved on: it must not be saved a second time.
         // Only the new query's own save ends it: a file saved as a copy leaves the text of the new query alone.
         if (at === DRAFT) {
-          delete drafts[w];
           if (draftSaves[w] === a) delete draftSaves[w];
-          for (const asked of asks) if (asked.autosave === a) asked.from = path;
+          for (const asked of asks) if (asked.autosave === a && asked.turn === draftTurn(w)) asked.from = path;
           // The job made of it follows. A copy takes none along: the job runs the text of the query it was made from.
           changeJobs(w, (held) => moveJob(held, DRAFT, path));
         } else if (savedQueryName(path) !== undefined) {
           // The title `savedQueryIo` gives a copy.
           titles[path] = `${nameOf(at)} (copy)`;
         }
-        const known = at === DRAFT ? draftValues[w] : givenValues[`${w}\n${at}`];
+        const known = at === DRAFT ? draftValues[w] : givenValues[valuesKey(w, at)];
         // A copy has values of its own. The fields that show go on with the text, so the query it left takes the new ones.
-        if (known) givenValues[`${w}\n${path}`] = at === DRAFT || save === a ? known : known.with();
-        if (known && at !== DRAFT && save === a) givenValues[`${w}\n${at}`] = known.with();
-        if (at === DRAFT) delete draftValues[w];
+        if (known) givenValues[valuesKey(w, path)] = at === DRAFT || save === a ? known : known.with();
+        if (known && at !== DRAFT && save === a) givenValues[valuesKey(w, at)] = known.with();
+        if (at === DRAFT) endDraft(w);
         // Another workspace shows (or none): only its remembered tabs learn the name.
         if (gone || w !== ws) {
-          const r = parseTabs(sqlTabs(w));
-          rememberSqlTabs(w, storeTabs(renameTab(r.tabs, at, path), r.active === at ? path : (r.active ?? path)));
+          const r = parseTabs(sqlTabs(person, w));
+          rememberSqlTabs(
+            person,
+            w,
+            storeTabs(renameTab(r.tabs, at, path), r.active === at ? path : (r.active ?? path)),
+          );
           for (const rename of tabRenames) rename(w, at, path);
           at = path;
           return;
@@ -440,7 +493,7 @@
       return open(w, f, force);
     }
     if (f === DRAFT && given !== undefined) {
-      startDraft(w, given, starter());
+      if (startDraft(w, given, starter())) changeJobs(w, (held) => withoutJob(held, DRAFT));
       // Said once: a reload or Back must not add it again.
       void goto(resolve("/(app)/w/[ws]/sql/[...file]", { ws: w, file: "" }), { replace: true, reset: false });
     }
@@ -501,16 +554,30 @@
       loadPart(() => import("#lib/alerts/query.ts")),
     ]);
     const found = await client.fetchQuery({ ...savedQueryQuery(w, name), staleTime: 0 });
-    target.io = savedQueryIo(w, found);
+    target.io = savedQueryIo(w, found, (written, isNew) => {
+      const at = `${w}\n${savedQueryPath(written.name)}`;
+      // Another query has the name by now: this answer is of the one that is gone.
+      if (!isNew && ids[at] !== written.id) return;
+      ids[at] = written.id;
+      // The dashboard's editor reads the same entry; one that is not held is read when it is asked for.
+      // A write of a page left long ago may answer after a newer one.
+      client.setQueryData<typeof written>(
+        savedQueryQuery(w, written.name).queryKey,
+        (held) => held && (!isNew && (held.id !== written.id || held.version > written.version) ? held : written),
+      );
+      if (isNew) void client.invalidateQueries({ queryKey: ["w", w, "saved-query"] });
+    });
     titles[path] = titleOf(found);
+    ids[`${w}\n${path}`] = found.id;
+    // The job of a query that had this name before runs that one's text.
+    if ((jobsMade(person, w)[path]?.query ?? found.id) !== found.id) changeJobs(w, (held) => withoutJob(held, path));
     const { parameters } = readText(found.document);
-    const key = `${w}\n${path}`;
     let values: QueryValues | undefined;
     if (parameters.length > 0) {
       const part = await loadPart(() => import("#lib/sql/query-values.svelte.ts"));
-      values = new part.QueryValues(parameters, givenValues[key]?.typed);
-      givenValues[key] = values;
-    } else delete givenValues[key];
+      values = new part.QueryValues(parameters, givenValues[found.id]?.typed);
+      givenValues[found.id] = values;
+    } else delete givenValues[found.id];
     return {
       text: sqlOf(found),
       token: String(found.version),
@@ -530,7 +597,8 @@
   /** The text of a query this person may not change goes into the new query, with its values. */
   async function copyToEdit(): Promise<void> {
     const [w, own] = [ws, values];
-    startDraft(w, editor?.read().doc ?? "", starter());
+    // The job of the text that was there does not run this one.
+    if (startDraft(w, editor?.read().doc ?? "", starter(), own)) changeJobs(w, (held) => withoutJob(held, DRAFT));
     if (own) draftValues[w] = own.with(draftValues[w]);
     await go(w, DRAFT);
     editor?.focus();
@@ -538,7 +606,8 @@
 
   $effect(() => {
     const key = `${ws}\n${file}`;
-    if (!editor || key === openedKey) return;
+    if (unknown) untrack(() => personIs(null));
+    if (!editor || waits || unknown || key === openedKey) return;
     openedKey = key;
     const [w, f] = [ws, file];
     untrack(() => void open(w, f));
@@ -568,7 +637,11 @@
   function edited(text: string) {
     docVersion++;
     if (opening || missing || locked || openError !== undefined) return;
-    if (!save?.path) drafts[ws] = text;
+    // The console's own text is not the person's: what comes into the new query takes its place.
+    if (!save?.path) {
+      if (text === starter()) delete drafts[ws];
+      else drafts[ws] = text;
+    }
     save?.change(text);
   }
 
@@ -827,6 +900,7 @@
   // The position is in the editor's text only while that is the text the run read: not after an edit, another
   // file or a run again (the details stay; the mark and "Go to line" do not).
   const downloadFile = $derived(savedQueryName(ranFile) === undefined ? ranFile : nameOf(ranFile));
+  const readOnly = $derived(noCompute || locked || fileBlocked);
   const inEditor = $derived(!ranAgain && ranVersion !== undefined && ranVersion === docVersion);
   $effect(() => {
     if (!s || s.state !== "failed" || markedFor === s.id) return;
@@ -904,8 +978,9 @@
 
   async function openText(record: QueryRecord) {
     const w = ws;
+    const mine = sameSession();
     const { openMasked } = await loadPart(() => import("#lib/queries/again.ts"));
-    const path = await openMasked(w, record.statement_text);
+    const path = await openMasked(w, record.statement_text, mine);
     if (!gone && w === ws) await go(w, path);
   }
 
@@ -1042,7 +1117,7 @@
 {#snippet job(made: Made)}
   <Lazy load={() => import("#lib/sql/ScheduledJob.svelte")}>
     {#snippet children(ScheduledJob)}
-      <ScheduledJob {ws} {made} ongone={() => setJobs(withoutJob(jobs, file))} />
+      <ScheduledJob {ws} {made} ongone={() => changeJobs(ws, (held) => withoutJob(held, file))} />
     {/snippet}
   </Lazy>
 {/snippet}
@@ -1228,9 +1303,9 @@
         <SqlEditor
           bind:this={editor}
           grow
-          initial={drafts[ws] ?? starter()}
+          initial={waits || unknown ? "" : (drafts[ws] ?? starter())}
           label={m.editorLabel()}
-          readOnly={noCompute || opening || missing || locked || openError !== undefined}
+          {readOnly}
           onRun={() => void run()}
           onChange={edited}
           onSelection={(has) => (hasSelection = has)}
@@ -1242,7 +1317,9 @@
           </div>
         {/if}
         <div class="sqlx-res">
-          {#if missing}
+          {#if unknown}
+            <ErrorState read error={me.error} onRetry={() => void me.refetch()} />
+          {:else if missing}
             {#snippet toNew()}
               <a class="k-btn k-btn--primary" href={resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: "" })}>
                 {m.newQuery()}
@@ -1294,6 +1371,7 @@
                   text={ranText}
                   at={failedAt}
                   {inEditor}
+                  canEdit={!readOnly}
                   ongo={(line, column) => editor?.mark(line, column, true)}
                   onfix={(fix) => editor?.correct(ranFrom, fix)}
                 />
@@ -1303,7 +1381,11 @@
           {:else if s?.state === "cancelled" && held.rows.length === 0}
             {@render goneState("cancelled", reopened ? runAgain : undefined)}
           {:else if s && command}
-            <div class="sqlx-strip"><span role="status">{m.commandDone({ time })}</span></div>
+            {@const cost = costText(s)}
+            <div class="sqlx-strip">
+              <span role="status">{m.commandDone({ time })}</span>
+              {#if cost}<span>{cost}</span>{/if}
+            </div>
           {:else if problem === "expired"}
             {#snippet again()}
               {#if reopened}

@@ -10,6 +10,22 @@ import { open, at, fromMenu, tab, factOf, ORDER_PAGE, LOOKUP, COMMITS, COMMITTER
 const commitsOf = (page: Page) => page.getByRole("list", { name: "History" }).getByRole("listitem");
 
 test.describe("Catalog explorer and object pages", () => {
+  const stat = (id: number, over: object = {}) => ({
+    id,
+    committed_at: at(id - 13),
+    snapshot_id: "9223372036854775001",
+    inconsistent: false,
+    moved: null,
+    operation: "append",
+    total_records: 1_200_000,
+    added_records: 1_500,
+    deleted_records: 1,
+    total_position_deletes: 0,
+    total_equality_deletes: 0,
+    total_bytes: 2_516_582,
+    ...over,
+  });
+
   test("History: commits newest first; restore shows the format's statement before it runs", async ({
     page,
     context,
@@ -18,6 +34,10 @@ test.describe("Catalog explorer and object pages", () => {
     const stubs = await open(page, ORDER_PAGE, {
       ...LOOKUP,
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tables/tbl_order/commits": { json: COMMITS },
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tables/tbl_order/stats": {
+        // What this one changed is not known.
+        json: { items: [stat(12, { added_records: null, deleted_records: null })] },
+      },
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/members": {
         json: {
           items: WS_MEMBERS.items.map((x) => (x.name === "Asha Rao" ? { ...x, id: publicId("usr", COMMITTER) } : x)),
@@ -50,26 +70,20 @@ test.describe("Catalog explorer and object pages", () => {
 
   const TABLE_API = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tables/tbl_order";
 
-  const stat = (id: number, over: object = {}) => ({
-    id,
-    committed_at: at(id - 13),
-    snapshot_id: "9223372036854775001",
-    inconsistent: false,
-    moved: null,
-    operation: "append",
-    total_records: 1_200_000,
-    added_records: 1_500,
-    deleted_records: 1,
-    total_position_deletes: 0,
-    total_equality_deletes: 0,
-    total_bytes: 2_516_582,
-    ...over,
-  });
-
   const historyWith = (stats: object) => ({
     ...LOOKUP,
     [`GET ${TABLE_API}/commits`]: { json: COMMITS },
     [`GET ${TABLE_API}/stats`]: stats,
+  });
+
+  test("History: a commit of a branch is not what the table holds now", async ({ page }) => {
+    const [branch, main] = COMMITS.items;
+    await open(page, ORDER_PAGE, historyWith({ json: { items: [stat(main!.id)] } }));
+    await tab(page, "History").click();
+    const items = commitsOf(page);
+    await expect(items.nth(1)).toContainText("Now");
+    await expect(items.first()).not.toContainText("Now");
+    expect(branch!.id).toBeGreaterThan(main!.id);
   });
 
   test("History: the trend of the rows, what each commit changed, and rows and size in the details", async ({

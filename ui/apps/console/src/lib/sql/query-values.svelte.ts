@@ -6,10 +6,17 @@ import type { QueryParameter } from "#lib/alerts/query.ts";
 import * as m from "#lib/i18n/gen/query_values.ts";
 import { codeOf } from "./schedule-rows.ts";
 
+/** A whole number that a BIGINT holds. */
+const isLong = (text: string): boolean => {
+  if (!/^[+-]?\d+$/.test(text)) return false;
+  const n = BigInt(text.replace("+", ""));
+  return BigInt.asIntN(64, n) === n;
+};
+
 /** For each type a saved query may declare: the SQL type, whether a text is one, and what is asked for when it is not. */
 const TYPES: Record<string, { sql: string; is: (text: string) => boolean; ask: () => string }> = {
   string: { sql: "STRING", is: () => true, ask: m.needed },
-  long: { sql: "BIGINT", is: (t) => /^[+-]?\d+$/.test(t), ask: m.neededWhole },
+  long: { sql: "BIGINT", is: isLong, ask: m.neededWhole },
   double: { sql: "DOUBLE", is: (t) => t !== "" && Number.isFinite(Number(t)), ask: m.neededNumber },
   boolean: { sql: "BOOLEAN", is: (t) => t === "true" || t === "false", ask: m.needed },
   date: { sql: "DATE", is: (t) => /^\d{4}-\d\d-\d\d$/.test(t), ask: m.neededDate },
@@ -23,8 +30,17 @@ const TYPES: Record<string, { sql: string; is: (text: string) => boolean; ask: (
 /** A type of a later server binds as text. */
 const typeOf = (p: QueryParameter) => TYPES[p.type] ?? TYPES.string!;
 
-/** `:name` in code: not `::name`, nor the field of a variant (`v:name`). */
-const read = (name: string) => new RegExp(`(?<![\\w:]):${name}\\b`, "g");
+/** Where `sql` reads `:name`: not in `::name`, nor in the field of a variant (`v:name`, `` `v`:name ``, `f(v) :name`). */
+function reads(sql: string, name: string): number[] {
+  const code = codeOf(sql);
+  return [...code.matchAll(new RegExp(`(?<![\\w:]):${name}\\b`, "g"))]
+    .map((found) => found.index)
+    .filter((at) => {
+      // A value has ended before a field. Quoted text is blanked in `code` but for its first place.
+      const before = code.slice(0, at).trimEnd().length - 1;
+      return !/[)\]`"']/.test(sql[before] ?? "");
+    });
+}
 
 export type Bound = Record<string, { value: string | number | boolean; type: string }>;
 
@@ -60,8 +76,7 @@ export class QueryValues {
 
   /** The declared parameters that `sql` reads. */
   used(sql: string): QueryParameter[] {
-    const code = codeOf(sql);
-    return this.parameters.filter((p) => read(p.name).test(code));
+    return this.parameters.filter((p) => reads(sql, p.name).length > 0);
   }
 
   /** The first parameter of `sql` without a value; from now on the fields say so. */
@@ -85,10 +100,9 @@ export class QueryValues {
   /** `sql` for a job with its values. A job binds text only, so each other type is made in the text. */
   forJob(sql: string): { sql: string; parameters: { name: string; value: string }[] } {
     const used = this.used(sql);
-    const code = codeOf(sql);
     const casts = used
       .filter((p) => typeOf(p).sql !== "STRING")
-      .flatMap((p) => [...code.matchAll(read(p.name))].map((at) => ({ at: at.index, p })))
+      .flatMap((p) => reads(sql, p.name).map((at) => ({ at, p })))
       .sort((a, b) => b.at - a.at);
     let text = sql;
     for (const { at, p } of casts) {

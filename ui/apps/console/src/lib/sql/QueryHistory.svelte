@@ -77,10 +77,12 @@
 </script>
 
 <div class="sqlx-hist" tabindex="-1" bind:this={list} {@attach (el: HTMLElement) => el.focus()}>
-  {#if me.isError || (recent.isError && !recent.isFetchNextPageError)}
+  {#if (me.isError && !me.data) || (recent.isError && !recent.isFetchNextPageError)}
     <p class="sqlx-qs-n">
       <span role="alert">{s.historyFailed()}</span>
-      <button type="button" class="k-btn k-btn--sm" onclick={() => void recent.refetch()}>{s.queriesRetry()}</button>
+      <button type="button" class="k-btn k-btn--sm" onclick={() => void (me.data ? recent : me).refetch()}>
+        {s.queriesRetry()}
+      </button>
     </p>
   {:else if recent.data?.length === 0 && !recent.hasNextPage}
     <p class="sqlx-qs-n">{s.historyNone()}</p>

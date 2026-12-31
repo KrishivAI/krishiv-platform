@@ -157,6 +157,15 @@
 .sqlx-tagrow .k-input {
   width: 200px;
 }
+/* A name, its field and what is wrong with it stay together. */
+.sqlx-value {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 100%;
+  margin-right: var(--space-2);
+}
 /* The line over a result: what it is, and at the right what can be done with it. */
 .sqlx-strip {
   display: flex;
@@ -264,6 +273,17 @@
   }
   .sqlx-tagrow {
     padding: var(--space-2) var(--space-4);
+  }
+  .sqlx-value {
+    width: 100%;
+    margin-right: 0;
+  }
+  .sqlx-value > :is(.k-input, .k-select-wrap) {
+    flex: 1 1 160px;
+    width: auto;
+  }
+  .sqlx-value > .bad {
+    width: 100%;
   }
 }
 .sqlx-split {

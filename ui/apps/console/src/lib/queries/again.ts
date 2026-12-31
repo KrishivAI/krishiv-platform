@@ -4,6 +4,7 @@
 // itself needs neither, and Run again brings the SQL editor's files and drafts along (U5).
 import { api, body } from "#lib/api/client.ts";
 import * as m from "#lib/i18n/gen/queries.ts";
+import { sameSession } from "#lib/person.ts";
 import { addToDraft } from "#lib/sql/drafts.ts";
 import { writeFile } from "#lib/sql/files.ts";
 import { createFree, FilesNotServed, untitledName } from "#lib/sql/saved.ts";
@@ -19,23 +20,30 @@ export { encodePath } from "#lib/sql/saved.ts";
  * A server without files gets it under the new query's own text instead.
  */
 export async function openAgain(ws: string, q: Pick<QuerySummary, "id">): Promise<string> {
+  const mine = sameSession();
   const record = body(await api.GET("/api/v1/w/{ws}/queries/{query_id}", { params: { path: { ws, query_id: q.id } } }));
-  return openMasked(ws, record.statement_text);
+  return openMasked(ws, record.statement_text, mine);
 }
 
-/** The same with a record's text that was read already. */
-export async function openMasked(ws: string, masked: string | null | undefined): Promise<string> {
+/** The same with a record's text that was read already. `mine` stops it once the session is another one. */
+export async function openMasked(ws: string, masked: string | null | undefined, mine = sameSession()): Promise<string> {
   if (!masked) throw new Error(m.runAgainNoText());
-  return openText(ws, `-- ${m.againMasked()}\n${masked}\n`);
+  return openText(ws, `-- ${m.againMasked()}\n${masked}\n`, mine);
 }
 
 /** Puts a text into a new file of My files for the SQL editor, or under the new query on a server without files. */
-export async function openText(ws: string, text: string): Promise<string> {
+export async function openText(ws: string, text: string, mine = sameSession()): Promise<string> {
   try {
-    const written = await createFree({ write: (path, t, token) => writeFile(ws, path, t, token) }, untitledName, text);
+    const written = await createFree(
+      { write: (path, t, token) => writeFile(ws, path, t, token) },
+      untitledName,
+      text,
+      mine,
+    );
     return written.path;
   } catch (e) {
     if (!(e instanceof FilesNotServed)) throw e;
+    await mine(e);
     addToDraft(ws, text);
     return DRAFT;
   }

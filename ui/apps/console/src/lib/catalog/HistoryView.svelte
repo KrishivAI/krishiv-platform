@@ -27,6 +27,8 @@
   const stats = createInfiniteQuery(() => statsQuery(ws, id));
   const statItems = $derived(stats.data?.pages.flatMap((p) => p.items) ?? []);
   const statOf = $derived(new Map(statItems.map((s) => [s.id, s])));
+  // The numbers are of `main` only, the commits also of branches and staged work: the newest of these is the table now.
+  const now = $derived(statItems[0]?.id);
   const older = {
     get error() {
       return commits.error;
@@ -105,7 +107,7 @@
   <Empty title={m.historyNone()} body="" icon="db" />
 {:else}
   <ul class="k-list h-commits" aria-label={m.tabHistory()}>
-    {#each commitItems as c, i (c.id)}
+    {#each commitItems as c (c.id)}
       {#snippet restore()}
         <button class="k-btn k-btn--sm" type="button" onclick={() => askRestore(c)}>{m.restore()}</button>
       {/snippet}
@@ -115,7 +117,7 @@
           when: dateText(c.committed_at),
           who: members.isLoading ? "…" : who(c),
         })}
-        end={i === 0 ? m.historyNow() : c.restore_statement ? restore : undefined}
+        end={c.id === now ? m.historyNow() : c.restore_statement ? restore : undefined}
       />
     {/each}
   </ul>

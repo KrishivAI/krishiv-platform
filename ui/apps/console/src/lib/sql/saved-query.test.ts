@@ -2,6 +2,7 @@
 // Copyright 2026 Krishiv AI
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError } from "#lib/api/client.ts";
+import { personIs, sessionEnded } from "#lib/person.ts";
 import { createSavedQuery, nameOfTitle, savedQueryIo, savedQueryName, savedQueryPath, titleOf } from "./saved-query.ts";
 
 vi.mock("#lib/api/client.ts", async (original) => ({
@@ -55,6 +56,18 @@ describe("saving", () => {
     ]);
   });
 
+  it.each([
+    ["another person signed in", () => (personIs({ id: "asha" }), personIs({ id: "ben" }))],
+    ["the session ended", sessionEnded],
+  ])("asks for no other name once %s", async (_, end) => {
+    vi.mocked(api.POST).mockImplementationOnce(() => {
+      end();
+      return Promise.reject(taken());
+    });
+    await expect(createSavedQuery("w", "Late", "SELECT 1", new Map())).rejects.toMatchObject({ status: 409 });
+    expect(api.POST).toHaveBeenCalledTimes(1);
+  });
+
   it("does not try again after another refusal", async () => {
     vi.mocked(api.POST).mockRejectedValue(new ApiError(403, undefined));
     await expect(createSavedQuery("w", "Late", "SELECT 1", new Map())).rejects.toMatchObject({ status: 403 });
@@ -99,7 +112,10 @@ describe("saving", () => {
     vi.mocked(api.POST).mockResolvedValue({ data: copy } as never);
     vi.mocked(api.PATCH).mockResolvedValue({ data: { ...copy, version: 2 } } as never);
     const others = { version: 1, compute: "etl", description: "By hand", parameters: [{ name: "day" }], later: [1] };
-    const io = savedQueryIo("w", query("late", 4, { ...others, title: "Late", sql: "SELECT 1" }));
+    const heard: unknown[] = [];
+    const io = savedQueryIo("w", query("late", 4, { ...others, title: "Late", sql: "SELECT 1" }), (q, isNew) =>
+      heard.push([q.name, q.version, isNew]),
+    );
     expect(await io.write("query:late (copy)", "SELECT 2", undefined)).toEqual({
       path: "query:late_copy",
       version_token: "1",
@@ -111,6 +127,10 @@ describe("saving", () => {
     expect(vi.mocked(api.PATCH).mock.calls[0]?.[1]).toMatchObject({
       params: { path: { saved_query: "id-late_copy" } },
     });
+    expect(heard).toEqual([
+      ["late_copy", 1, true],
+      ["late_copy", 2, false],
+    ]);
   });
 });
 
