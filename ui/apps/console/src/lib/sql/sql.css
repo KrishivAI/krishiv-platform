@@ -209,7 +209,7 @@
   text-decoration: none;
 }
 .sqlx-qs a[aria-current] {
-  background: var(--sel-bg);
+  background: var(--surface-2);
   color: var(--text);
 }
 .sqlx-qs-n {
@@ -419,6 +419,48 @@
 }
 .sqlx-saved .bad {
   color: var(--err);
+}
+.sch-when .jb-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.sch-when .jb-grid > :first-child {
+  grid-column: 1 / -1;
+}
+.sch-rows {
+  display: grid;
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  border: 0;
+}
+.sch-rows legend {
+  padding: 0 0 var(--space-2);
+}
+.sch-rows label {
+  display: grid;
+  grid-template-columns: 18px 1fr;
+  gap: 0 var(--space-3);
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+  cursor: pointer;
+}
+.sch-rows label:last-child {
+  border-bottom: 1px solid var(--border);
+}
+.sch-rows input {
+  width: 18px;
+  height: 18px;
+  margin: 1px 0 0;
+  accent-color: var(--gold);
+}
+.sch-rows .help {
+  grid-column: 2;
+}
+.sch-rows .help,
+.sch-fixed {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 18px;
 }
 .sqlx-conflict {
   padding: 10px 12px;

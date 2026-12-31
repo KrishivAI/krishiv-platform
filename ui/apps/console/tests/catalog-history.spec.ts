@@ -74,7 +74,7 @@ test.describe("Catalog explorer and object pages", () => {
       ...historyWith({ json: { items } }),
       [`GET ${TABLE_API}/commits`]: { json: { items: [{ ...compacted, operation: "replace" }, ...before] } },
     });
-    const facts = page.getByRole("region", { name: "Freshness and size" });
+    const facts = page.getByRole("region", { name: "Rows over time" });
     await expect(facts.locator("dt")).toHaveText(["Last data change"]);
     // The compaction is newer and brought no data.
     const commits = commitsOf(page);
@@ -94,7 +94,7 @@ test.describe("Catalog explorer and object pages", () => {
   test("History: a row count that is not known says why, and never shows the recorded total", async ({ page }) => {
     const items = [stat(12, { total_position_deletes: 4, total_bytes: null }), stat(11, { moved: "rollback" })];
     await open(page, `${ORDER_PAGE}?tab=history`, historyWith({ json: { items } }));
-    const facts = page.getByRole("region", { name: "Freshness and size" });
+    const facts = page.getByRole("region", { name: "Rows over time" });
     await expect(facts.getByText("A gap is a commit whose row count is not known.")).toBeVisible();
     await expect(commitsOf(page).filter({ hasText: "Rolled back to this snapshot" })).toHaveCount(1);
     await expect(page.locator(".k-page-head")).not.toContainText("rows");
@@ -108,7 +108,7 @@ test.describe("Catalog explorer and object pages", () => {
   test("History: without the right to the numbers, the commits still list", async ({ page }) => {
     const error = { error: { code: "KRISHIV_FORBIDDEN", class: "forbidden", message: "READ is needed on the table" } };
     await open(page, `${ORDER_PAGE}?tab=history`, historyWith({ status: 403, json: error }));
-    await expect(page.getByRole("region", { name: "Freshness and size" })).toContainText("READ is needed on the table");
+    await expect(page.getByRole("region", { name: "Rows over time" })).toContainText("READ is needed on the table");
     await expect(commitsOf(page)).toHaveCount(2);
   });
 
@@ -215,7 +215,7 @@ test.describe("Catalog explorer and object pages", () => {
       `${ORDER_PAGE}?tab=history`,
       historyWith({ json: { items: [compaction], next_page_token: "s2" } }),
     );
-    const facts = page.getByRole("region", { name: "Freshness and size" });
+    const facts = page.getByRole("region", { name: "Rows over time" });
     await expect(facts.locator("dd").first()).toHaveText("None in the statistics read so far");
     // The commit without a row in the statistics is listed, with no counts.
     const second = commitsOf(page).nth(1);

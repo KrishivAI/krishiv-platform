@@ -11,12 +11,13 @@
   import { pickCompute } from "#lib/computes/picker.ts";
   import { defaultComputeQuery, usableComputesQuery } from "#lib/computes/queries.ts";
   import * as m from "#lib/i18n/gen/catalog.ts";
+  import { cellText, isNumeric, numberText } from "#lib/sql/cells.ts";
   import { cancelStatement, resultQuery, runStatement, statementQuery } from "#lib/sql/queries.ts";
   import { isTerminal } from "#lib/sql/statement.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
-  import { cellText, sampleText } from "./sample.ts";
+  import { sampleText } from "./sample.ts";
 
   let {
     ws,
@@ -75,7 +76,6 @@
 
   const busy = $derived(starting || (runId !== undefined && !isTerminal(s?.state)));
   const page = $derived(result.data?.pages[0]);
-  const numeric = (type: string | undefined) => /^(tinyint|smallint|int|bigint|float|double|decimal)/.test(type ?? "");
   const credits = $derived(s?.credits == null ? null : Number(s.credits.toPrecision(s.credits < 1 ? 2 : 3)));
 </script>
 
@@ -130,11 +130,11 @@
       {#if page.rows.length === 0}
         <Empty title={m.sampleEmpty()} body="" icon="db" />
       {:else}
-        <div class="k-grid-wrap s-scroll">
+        <div class="k-grid-wrap k-grid-wrap--bare s-scroll">
           <table class="k-grid" aria-label={m.tabSample()}>
             <thead>
               <tr>
-                {#each page.columns as c, i (i)}<th scope="col" class={{ num: numeric(c.type) }}>{c.name}</th>{/each}
+                {#each page.columns as c, i (i)}<th scope="col" class={{ num: isNumeric(c.type) }}>{c.name}</th>{/each}
               </tr>
             </thead>
             <tbody>
@@ -142,8 +142,10 @@
                 <tr>
                   {#each row as v, i (i)}
                     {@const t = cellText(v)}
-                    <td class={{ num: numeric(page.columns[i]?.type) }}>
-                      {#if t === null}<span class="nul">NULL</span>{:else}{t}{/if}
+                    {@const c = page.columns[i]}
+                    {@const num = c !== undefined && isNumeric(c.type)}
+                    <td class={{ num }}>
+                      {#if t === null}<span class="nul">NULL</span>{:else}{num ? numberText(t, c.name) : t}{/if}
                     </td>
                   {/each}
                 </tr>

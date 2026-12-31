@@ -7,10 +7,7 @@ import { msg, plural, register } from "../runtime.svelte";
 register("tablestats", { "en-XA": () => import("./tablestats.en-XA.json") });
 
 export const tabHealth = (): string => msg("tablestats", "tabHealth", "Health");
-export const title = (): string => msg("tablestats", "title", "Freshness and size");
-export const lastData = (): string => msg("tablestats", "lastData", "Last data change");
-export const lastDataNone = (): string => msg("tablestats", "lastDataNone", "None in the recorded statistics");
-export const lastDataOlder = (): string => msg("tablestats", "lastDataOlder", "None in the statistics read so far");
+export const title = (): string => msg("tablestats", "title", "Rows over time");
 export const rows = (): string => msg("tablestats", "rows", "Rows");
 export const sizeUnknown = (): string => msg("tablestats", "sizeUnknown", "Unknown: the last commit did not record it");
 export const rowsMissing = (): string => msg("tablestats", "rowsMissing", "Unknown: the last commit did not record it");

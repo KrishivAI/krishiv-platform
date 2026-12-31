@@ -45,7 +45,6 @@ export const creates = (values: { kinds: string | number }): string => msg("shar
 export const otherAccess = (): string => msg("share", "otherAccess", "Access from elsewhere");
 export const fromParent = (values: { parent: string | number }): string => msg("share", "fromParent", "from {parent}", values);
 export const fromOnlyWorkspace = (): string => msg("share", "fromOnlyWorkspace", "from the workspace");
-export const fromRole = (values: { role: string | number }): string => msg("share", "fromRole", "as {role} of the workspace", values);
 export const fromOther = (): string => msg("share", "fromOther", "from elsewhere");
 export const selfTitle = (): string => msg("share", "selfTitle", "Change your own access?");
 export const selfBody = (values: { name: string | number }): string => msg("share", "selfBody", "You may not be able to share {name} afterwards. Someone who manages it would have to give you the access back.", values);
@@ -99,7 +98,12 @@ export const listNoneSoFar = (): string => msg("share", "listNoneSoFar", "Nothin
 export const listNoneSoFarBody = (): string => msg("share", "listNoneSoFarBody", "There is more to look through.");
 export const requests = (): string => msg("share", "requests", "Access requests");
 export const levelNone = (): string => msg("share", "levelNone", "Custom");
-export const verbs = (values: { verbs: string | number }): string => msg("share", "verbs", "holds: {verbs}", values);
+export const verbs = (values: { verbs: string | number }): string => msg("share", "verbs", "can {verbs}", values);
+export const verbUse = (): string => msg("share", "verbUse", "use");
+export const verbRead = (): string => msg("share", "verbRead", "read");
+export const verbWrite = (): string => msg("share", "verbWrite", "write");
+export const verbRun = (): string => msg("share", "verbRun", "run");
+export const verbManage = (): string => msg("share", "verbManage", "manage");
 export const resultsNone = (): string => msg("share", "resultsNone", "No shared results");
 export const resultsNoneWithMe = (): string => msg("share", "resultsNoneWithMe", "Results that people share with you are listed here until they end.");
 export const resultsNoneByMe = (): string => msg("share", "resultsNoneByMe", "To share the rows of a query, run it in SQL and choose Share results.");

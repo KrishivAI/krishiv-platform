@@ -1,9 +1,6 @@
 {
   "tabHealth": "Health",
-  "title": "Freshness and size",
-  "lastData": "Last data change",
-  "lastDataNone": "None in the recorded statistics",
-  "lastDataOlder": "None in the statistics read so far",
+  "title": "Rows over time",
   "rows": "Rows",
   "sizeUnknown": "Unknown: the last commit did not record it",
   "rowsMissing": "Unknown: the last commit did not record it",

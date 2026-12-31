@@ -51,6 +51,34 @@ async function savedQueries(page: Page, held: Record<string, Json>) {
   return writes;
 }
 
+const TABLE = "main.sales.daily_volume";
+/** The server's side of a schedule: the table is there, any other name is not, and the job reads back as made. */
+const SCHEDULING: NonNullable<Parameters<typeof stubApi>[1]> = {
+  [`POST ${WS}/jobs`]: { status: 201, json: { id: "job_1", name: NAME } },
+  [`GET ${WS}/jobs/job_1`]: {
+    json: {
+      id: "job_1",
+      name: NAME,
+      paused: false,
+      definition: { triggers: [{ kind: "cron", expression: "30 6 * * 1-5", time_zone: "UTC" }] },
+    },
+  },
+  [`GET ${WS}/lookup?name=${TABLE}&kind=table`]: {
+    json: { items: [{ id: "tbl_1", kind: "table", full_name: TABLE }] },
+  },
+  [`GET ${WS}/lookup`]: { status: 404, json: { error: { code: "KRISHIV_NOT_FOUND", message: "gone" } } },
+  // Monday 30 November to Friday, as the window's own schedule says it.
+  [`GET ${WS}/jobs/fires/preview`]: {
+    json: {
+      items: ["2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"].map((d) => ({
+        fire_time: `${d}T06:30:00Z`,
+        local_time: "",
+        dst: "none",
+      })),
+    },
+  },
+};
+
 const heading = (page: Page) => page.getByRole("heading", { level: 1 });
 const actions = (page: Page) => page.getByRole("toolbar", { name: "Query actions" });
 const state = (page: Page) => page.locator(".sqlx-saved");
@@ -84,7 +112,7 @@ test("a new query is saved under a name, opens as that query and saves its edits
 });
 
 test("a saved query is scheduled: the job has its text and the page says when it runs", async ({ page }) => {
-  const stubs = await stubApi(page, { [`POST ${WS}/jobs`]: { status: 201, json: { id: "job_1", name: NAME } } });
+  const stubs = await stubApi(page, { ...SCHEDULING });
   await statements(page, {});
   await savedQueries(page, { [NAME]: saved(NAME, TITLE, SQL) });
   await page.goto(`/w/acme/sql/query:${NAME}`);
@@ -92,12 +120,65 @@ test("a saved query is scheduled: the job has its text and the page says when it
   await actions(page).getByRole("button", { name: "Schedule" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("textbox", { name: "Name" })).toHaveValue(NAME);
+  await expect(dialog.getByRole("radio", { name: "Replace a table" })).toBeChecked();
+  await expect(dialog.getByText("Later changes to the query do not change the job.")).toBeVisible();
+
+  // The table is needed, whole, and there: nothing is made before.
+  const table = dialog.getByRole("combobox", { name: "Table" });
+  const go = dialog.getByRole("button", { name: "Schedule" });
+  await go.click();
+  await expect(table).toHaveAttribute("aria-invalid", "true");
+  await table.fill("main.sales.gone");
+  await go.click();
+  await expect(dialog.getByText(/There is no table/)).toBeVisible();
+  const made = () => stubs.sent.filter((s) => s.path === `${WS}/jobs` && s.method === "POST");
+  expect(made()).toHaveLength(0);
+  await table.fill(TABLE);
+  await go.click();
+  await expect(dialog).toHaveCount(0);
+  const link = state(page).getByRole("link", { name: "Monday to Friday, 06:30" });
+  await expect(link).toHaveAttribute("href", "/w/acme/jobs/job_1");
+  await expect(actions(page).getByRole("button", { name: "Schedule" })).toHaveCount(0);
+  const sent = made()[0]?.request.postDataJSON() as { definition: { tasks: { statements: string[] }[] } };
+  expect(sent.definition.tasks[0]?.statements).toEqual([`INSERT OVERWRITE main.sales.daily_volume BY NAME\n${SQL}`]);
+
+  // The browser remembers the job, so a reload does not offer to schedule the query again.
+  await page.reload();
+  await expect(link).toBeVisible();
+  await expect(actions(page).getByRole("button", { name: "Schedule" })).toHaveCount(0);
+});
+
+test("a query that must return no rows is scheduled without a table", async ({ page }) => {
+  const stubs = await stubApi(page, { ...SCHEDULING });
+  await statements(page, {});
+  await savedQueries(page, { [NAME]: saved(NAME, TITLE, SQL) });
+  await page.goto(`/w/acme/sql/query:${NAME}`);
+  await actions(page).getByRole("button", { name: "Schedule" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("radio", { name: "Only check" }).check();
+  await expect(dialog.getByRole("combobox", { name: "Table" })).toHaveCount(0);
   await dialog.getByRole("button", { name: "Schedule" }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(state(page)).toHaveText("Monday to Friday, 06:30");
-  await expect(actions(page).getByRole("button", { name: "Schedule" })).toHaveCount(0);
   const sent = stubs.sent.find((s) => s.path === `${WS}/jobs` && s.method === "POST");
-  expect(sent?.request.postData()).toContain("GROUP BY symbol");
+  expect(sent?.request.postData()).toContain("raise_error");
+});
+
+test("a query whose job was deleted can be scheduled again", async ({ page }) => {
+  await stubApi(page, {
+    ...SCHEDULING,
+    [`GET ${WS}/jobs/job_1`]: { status: 404, json: { error: { code: "KRISHIV_NOT_FOUND", message: "gone" } } },
+  });
+  await statements(page, {});
+  await savedQueries(page, { [NAME]: saved(NAME, TITLE, SQL) });
+  await page.goto(`/w/acme/sql/query:${NAME}`);
+  const open = actions(page).getByRole("button", { name: "Schedule" });
+  await open.click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("radio", { name: "Only check" }).check();
+  await dialog.getByRole("button", { name: "Schedule" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(open).toBeVisible();
+  await expect(state(page).getByRole("link")).toHaveCount(0);
 });
 
 const RESULT = {
@@ -144,6 +225,20 @@ for (const width of [390, 1440, 3440]) {
         expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
         await page.screenshot({ path: info.outputPath(`sql-${width}-${colorScheme}.png`) });
         expect(errors).toEqual([]);
+      });
+      test("the schedule window fits and asks what happens with the rows", async ({ page }, info) => {
+        await stubApi(page, { ...SCHEDULING });
+        await statements(page, {});
+        await savedQueries(page, { [NAME]: saved(NAME, TITLE, SQL) });
+        await page.goto(`/w/acme/sql/query:${NAME}`);
+        await actions(page).getByRole("button", { name: "Schedule" }).click();
+        const dialog = page.getByRole("dialog");
+        await dialog.getByRole("combobox", { name: "Table" }).fill(TABLE);
+        await expect(dialog.getByText(/30 Nov|Nov 30/)).toBeVisible();
+        expect(await dialog.evaluate((d) => d.scrollWidth - d.clientWidth)).toBeLessThanOrEqual(0);
+        for (const label of await dialog.locator(".sch-rows label").all())
+          expect((await label.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+        await page.screenshot({ path: info.outputPath(`schedule-${width}-${colorScheme}.png`) });
       });
     });
   }

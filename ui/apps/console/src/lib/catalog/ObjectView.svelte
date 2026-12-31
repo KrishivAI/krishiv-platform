@@ -149,7 +149,12 @@
   let sampleRun = $state<string>();
 
   const when = $derived(
-    new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium", timeStyle: "short" }),
+    new Intl.DateTimeFormat(locale(), {
+      timeZone: timeZone(),
+      dateStyle: "medium",
+      timeStyle: "short",
+      hourCycle: "h23",
+    }),
   );
   const dateText = (iso: string) => {
     const t = Date.parse(iso);
@@ -212,7 +217,12 @@
     const rows = count && "rows" in count ? count.rows : undefined;
     const at = Date.parse(updated);
     const day = new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium" });
-    const time = new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), hour: "2-digit", minute: "2-digit" });
+    const time = new Intl.DateTimeFormat(locale(), {
+      timeZone: timeZone(),
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    });
     return [
       rows === undefined ? "" : rows === 1 ? m.leadRow() : m.leadRows({ n: compact(rows) }),
       Number.isFinite(at) ? m.leadUpdated({ when: (day.format(at) === day.format(now) ? time : day).format(at) }) : "",

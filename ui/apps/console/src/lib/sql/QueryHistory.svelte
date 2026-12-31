@@ -21,13 +21,13 @@
     ws,
     busy,
     onshow,
-    ontext,
+    onopentext,
   }: {
     ws: string;
     /** A query runs now: its result keeps the panel. */
     busy: boolean;
     onshow: (statement: string, record: QueryRecord) => void;
-    ontext: (record: QueryRecord) => Promise<void>;
+    onopentext: (record: QueryRecord) => Promise<void>;
   } = $props();
 
   const client = useQueryClient();
@@ -45,7 +45,7 @@
       if (w === ws) onshow(id, q);
     },
   }));
-  const text = createMutation(() => ({ mutationFn: (q: QueryRecord) => ontext(q) }));
+  const text = createMutation(() => ({ mutationFn: (q: QueryRecord) => onopentext(q) }));
 
   let chosen = $state<string>();
   function choose(q: QueryRecord): void {

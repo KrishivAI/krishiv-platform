@@ -154,7 +154,28 @@
   <ErrorState read error={first.error} onRetry={() => first.refetch()} />
 {:else if placed}
   <div class="l-view">
-    <p class="l-note">
+    <div class="l-lists">
+      <section aria-labelledby="{uid}-from">
+        <h2 id="{uid}-from">{m.comesFrom()}</h2>
+        {#if sources.length === 0}
+          <p class="l-note">{m.comesFromNone()}</p>
+        {:else}
+          <ul class="k-list">
+            {#each sources as near (near.node.id)}
+              <ListRow
+                name={shortName(near.node, object.full_name)}
+                href={pageOf(ws, near.node)}
+                line={nearText(near)}
+              />
+            {/each}
+          </ul>
+        {/if}
+      </section>
+
+      {#if USED_BY_SERVED}<UsedBy {ws} node={id} {dayText} {targets} of={object.full_name} />{/if}
+    </div>
+
+    <p class="l-note l-covered">
       {#if coverage.recorded.length === 0}
         {m.coverageNone()}
       {:else}
@@ -168,21 +189,6 @@
         {/if}
       {/if}
     </p>
-
-    <section aria-labelledby="{uid}-from">
-      <h2 id="{uid}-from">{m.comesFrom()}</h2>
-      {#if sources.length === 0}
-        <p class="l-note">{m.comesFromNone()}</p>
-      {:else}
-        <ul class="k-list">
-          {#each sources as near (near.node.id)}
-            <ListRow name={shortName(near.node, object.full_name)} href={pageOf(ws, near.node)} line={nearText(near)} />
-          {/each}
-        </ul>
-      {/if}
-    </section>
-
-    {#if USED_BY_SERVED}<UsedBy {ws} node={id} {dayText} {targets} of={object.full_name} />{/if}
 
     <details bind:open={wholeOpen}>
       <summary>
@@ -371,7 +377,14 @@
   .l-whole {
     gap: var(--space-4);
   }
-  .l-view > section {
+  /* Side by side where both have room for a name and its line. */
+  .l-lists {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+    align-items: start;
+    gap: var(--space-6) var(--space-8);
+  }
+  .l-lists > section {
     display: grid;
     gap: var(--space-3);
     min-width: 0;
@@ -401,6 +414,9 @@
   .l-note {
     margin: 0;
     color: var(--text-2);
+  }
+  .l-covered {
+    color: var(--muted);
   }
   .l-toggles,
   .l-fields,

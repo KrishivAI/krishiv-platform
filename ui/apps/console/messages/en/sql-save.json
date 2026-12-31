@@ -29,5 +29,20 @@
   "history": "History",
   "historyNone": "You ran no query in the last week.",
   "historyFailed": "The history did not load.",
-  "cancelledRun": "Cancelled"
+  "cancelledRun": "Cancelled",
+  "rowsTitle": "What happens with the rows",
+  "rowsReplace": "Replace a table",
+  "rowsReplaceHelp": "It holds only the rows of the last run.",
+  "rowsAdd": "Add to a table",
+  "rowsAddHelp": "Earlier rows stay.",
+  "rowsCheck": "Only check",
+  "rowsCheckHelp": "The run fails when the query returns a row.",
+  "table": "Table",
+  "tableHint": "An existing table: catalog.schema.table",
+  "tableHelp": "The query needs the table's column names: each column goes to the one with its name.",
+  "tableNeeded": "Write the table's full name: catalog.schema.table.",
+  "tableMissing": "There is no table with this name that you can open. Check the name, or create the table first.",
+  "scheduleFixed": "Later changes to the query do not change the job.",
+  "jobPaused": "Schedule paused",
+  "jobByHand": "Runs by hand"
 }

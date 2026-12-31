@@ -29,5 +29,20 @@
   "history": "[Hîštörý ·]",
   "historyNone": "[Yöü ráñ ñö qüérý îñ thé lášt wéék. ············]",
   "historyFailed": "[Thé hîštörý dîd ñöt löád. ········]",
-  "cancelledRun": "[Çáñçélléd ··]"
+  "cancelledRun": "[Çáñçélléd ··]",
+  "rowsTitle": "[Whát háppéñš wîth thé röwš ·········]",
+  "rowsReplace": "[Répláçé á táblé ····]",
+  "rowsReplaceHelp": "[Ît höldš öñlý thé röwš öf thé lášt rüñ. ··············]",
+  "rowsAdd": "[Ådd tö á táblé ····]",
+  "rowsAddHelp": "[Éárlîér röwš štáý. ······]",
+  "rowsCheck": "[Öñlý çhéçk ··]",
+  "rowsCheckHelp": "[Thé rüñ fáîlš whéñ thé qüérý rétürñš á röw. ················]",
+  "table": "[Táblé ·]",
+  "tableHint": "[Åñ éxîštîñg táblé: çátálög.šçhémá.táblé ··············]",
+  "tableHelp": "[Thé qüérý ñéédš thé táblé'š çölümñ ñáméš: éáçh çölümñ göéš tö thé öñé wîth îtš ñámé. ································]",
+  "tableNeeded": "[Wrîté thé táblé'š füll ñámé: çátálög.šçhémá.táblé. ··················]",
+  "tableMissing": "[Théré îš ñö táblé wîth thîš ñámé thát ýöü çáñ öpéñ. Çhéçk thé ñámé, ör çréáté thé táblé fîršt. ····································]",
+  "scheduleFixed": "[Látér çháñgéš tö thé qüérý dö ñöt çháñgé thé jöb. ··················]",
+  "jobPaused": "[Šçhédülé páüšéd ····]",
+  "jobByHand": "[Rüñš bý háñd ···]"
 }

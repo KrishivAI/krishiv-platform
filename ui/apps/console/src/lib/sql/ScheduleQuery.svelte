@@ -1,11 +1,16 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- "Schedule the query": makes a job of one SQL task from the text as it is now, with one schedule. The parts are the
-     job form's own, so a schedule is said and checked the same way in both. Loaded when it is first opened. -->
+<!-- "Schedule the query": makes a job of one SQL task from the text as it is now, with one schedule, and asks what
+     happens with the rows (`schedule-rows.ts`). The other parts are the job form's own, so a schedule is said and
+     checked the same way in both. Loaded when it is first opened. -->
 <script lang="ts">
+  import "#lib/computes/computes.css";
   import "#lib/jobs/jobs.css";
-  import { createMutation, useQueryClient } from "@tanstack/svelte-query";
+  import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, ApiError, body } from "#lib/api/client.ts";
+  import { nameParts, lookupQuery } from "#lib/catalog/objects.ts";
+  import { qualified } from "#lib/catalog/names.ts";
+  import { REST_MS, searchQuery } from "#lib/catalog/namesearch.ts";
   import * as m from "#lib/i18n/gen/sql-save.ts";
   import ComputeSelect from "#lib/jobs/ComputeSelect.svelte";
   import { check, definitionOf, emptyJobForm, emptyTrigger, serverProblems, type Problems } from "#lib/jobs/form.ts";
@@ -15,6 +20,7 @@
   import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import { zoneChoices, zoneName } from "#lib/zones.ts";
+  import { givesRows, ROWS, scheduledStatements, statementsIn, type Rows } from "./schedule-rows.ts";
 
   let {
     ws,
@@ -42,18 +48,52 @@
   // svelte-ignore state_referenced_locally
   form.name = name;
   // svelte-ignore state_referenced_locally
-  if (form.tasks[0]) form.tasks[0].statements = [sql];
+  if (form.tasks[0]) form.tasks[0].statements = statementsIn(sql);
   const values = $state(form);
   let tried = $state(false);
 
+  // A text that writes by itself, or gives no rows, is not asked about.
+  const asksRows = $derived(givesRows(statementsIn(sql).at(-1) ?? ""));
+  let rows = $state<Rows>("replace");
+  let table = $state("");
+  const needsTable = $derived(asksRows && rows !== "check");
+  const ROW_LABELS: Record<Rows, [() => string, () => string]> = {
+    replace: [m.rowsReplace, m.rowsReplaceHelp],
+    add: [m.rowsAdd, m.rowsAddHelp],
+    check: [m.rowsCheck, m.rowsCheckHelp],
+  };
+  /** Three parts, none empty: a job has no catalog or schema of its own to find a shorter name in. */
+  const wholeName = (name: string) => {
+    const parts = nameParts(name.trim());
+    return parts.length === 3 && parts.every((p) => p.trim() !== "");
+  };
+  class NoSuchTable extends Error {}
+
+  // The names offered under the field: asked for once the typing rests.
+  let typed = $state("");
+  $effect(() => {
+    const now = table.trim();
+    const rest = setTimeout(() => (typed = now), REST_MS);
+    return () => clearTimeout(rest);
+  });
+  const names = createQuery(() => ({ ...searchQuery(ws, typed), enabled: needsTable && typed !== "" }));
+  const offered = $derived((names.data?.items ?? []).filter((i) => i.kind === "table").map((i) => i.full_name));
+
   const create = createMutation(() => ({
-    mutationFn: async () =>
-      body(
+    mutationFn: async () => {
+      const name = table.trim();
+      if (needsTable)
+        await client.fetchQuery({ ...lookupQuery(ws, name, "table"), retry: false }).catch((e: unknown) => {
+          throw e instanceof ApiError && e.status === 404 ? new NoSuchTable() : e;
+        });
+      const task = { ...values.tasks[0]!, statements: scheduledStatements(sql, rows, qualified(...nameParts(name))) };
+      return body(
         await api.POST("/api/v1/w/{ws}/jobs", {
           params: { path: { ws } },
-          body: { name: values.name.trim(), definition: definitionOf(values) },
+          body: { name: values.name.trim(), definition: definitionOf({ ...values, tasks: [task] }) },
         }),
-      ),
+      );
+    },
     onSuccess: (job: { id: string; name: string }) => {
       void client.invalidateQueries({ queryKey: jobKeys.jobs(ws) });
       onscheduled({ id: job.id, name: job.name, expression: values.triggers[0]?.expression ?? "" });
@@ -69,19 +109,28 @@
         : {},
   );
   const problems = $derived<Problems>({ ...(tried ? check(values) : {}), ...server });
+  const tableProblem = $derived(
+    !needsTable
+      ? undefined
+      : tried && !wholeName(table)
+        ? m.tableNeeded()
+        : create.error instanceof NoSuchTable
+          ? m.tableMissing()
+          : undefined,
+  );
   const SHOWN = new Set(["/name", "/definition/compute", `${AT}/expression`, `${AT}/time_zone`]);
   /** What no field here can show. */
   const refused = $derived.by(() => {
     if (problems["/definition/tasks/0/statements"] && sql.trim() === "") return m.emptyText();
     const other = Object.entries(problems).find(([at]) => !SHOWN.has(at));
     if (other) return other[1];
-    if (!create.isError || Object.keys(server).length > 0) return "";
+    if (!create.isError || create.error instanceof NoSuchTable || Object.keys(server).length > 0) return "";
     return error?.status === 403 ? m.scheduleRefused() : (error?.body?.message ?? m.scheduleFailed());
   });
 
   function submit() {
     tried = true;
-    if (Object.keys(check(values)).length === 0) create.mutate();
+    if (Object.keys(check(values)).length === 0 && (!needsTable || wholeName(table))) create.mutate();
   }
 </script>
 
@@ -101,16 +150,55 @@
     {/snippet}
   </Field>
   {#if values.triggers[0]}
-    <ScheduleFields
-      {ws}
-      id="{id}-when"
-      trigger={values.triggers[0]}
-      {zones}
-      problem={problems[`${AT}/expression`]}
-      zoneProblem={problems[`${AT}/time_zone`]}
-      overlaps={false}
-      onchange={(change) => Object.assign(values.triggers[0] ?? {}, change)}
-    />
+    <div class="sch-when">
+      <ScheduleFields
+        {ws}
+        id="{id}-when"
+        trigger={values.triggers[0]}
+        {zones}
+        problem={problems[`${AT}/expression`]}
+        zoneProblem={problems[`${AT}/time_zone`]}
+        overlaps={false}
+        onchange={(change) => Object.assign(values.triggers[0] ?? {}, change)}
+      />
+    </div>
+  {/if}
+  {#if asksRows}
+    <fieldset class="sch-rows">
+      <legend class="k-label">{m.rowsTitle()}</legend>
+      {#each ROWS as value (value)}
+        <label>
+          <input
+            type="radio"
+            name="{id}-rows"
+            {value}
+            bind:group={rows}
+            aria-describedby="{id}-{value}-h"
+            aria-labelledby="{id}-{value}"
+          />
+          <span id="{id}-{value}">{ROW_LABELS[value][0]()}</span>
+          <span class="help" id="{id}-{value}-h">{ROW_LABELS[value][1]()}</span>
+        </label>
+      {/each}
+    </fieldset>
+    {#if needsTable}
+      <Field label={m.table()} help={m.tableHelp()} hint={m.tableHint()} error={tableProblem}>
+        {#snippet control(at)}
+          <input
+            class="k-input"
+            {...at}
+            bind:value={() => table, (v) => ((table = v), create.reset())}
+            list="{id}-tables"
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+          />
+        {/snippet}
+      </Field>
+      <datalist id="{id}-tables">
+        {#each offered as name (name)}<option value={name}></option>{/each}
+      </datalist>
+    {/if}
   {/if}
   <ComputeSelect
     {ws}
@@ -119,6 +207,7 @@
     problem={problems["/definition/compute"]}
     onchange={(compute) => (values.compute = compute)}
   />
+  <p class="sch-fixed">{m.scheduleFixed()}</p>
 </FormDialog>
 
 {#snippet notice()}

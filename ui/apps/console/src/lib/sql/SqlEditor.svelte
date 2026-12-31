@@ -11,6 +11,7 @@
     EditorSelection,
     EditorState,
     Prec,
+    RangeSet,
     StateEffect,
     StateField,
     Transaction,
@@ -20,6 +21,7 @@
     Decoration,
     drawSelection,
     EditorView,
+    gutterLineClass,
     highlightSpecialChars,
     keymap,
     lineNumbers,
@@ -28,6 +30,7 @@
   import { tags } from "@lezer/highlight";
   import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
   import { untrack } from "svelte";
+  import { failedNumber } from "./failed-number.ts";
 
   let {
     initial,
@@ -62,7 +65,7 @@
   // Undo history: emptied when a file's text replaces the editor's.
   const undo = new Compartment();
 
-  // The failed line: one line decoration, cleared by the next edit or the next run.
+  // The failed line: a quiet ground and a red number, cleared by the next edit or the next run.
   const markLine = StateEffect.define<number | null>();
   const errorLine = StateField.define<DecorationSet>({
     create: () => Decoration.none,
@@ -75,7 +78,13 @@
       }
       return tr.docChanged ? Decoration.none : deco.map(tr.changes);
     },
-    provide: (f) => EditorView.decorations.from(f),
+    provide: (f) => [
+      EditorView.decorations.from(f),
+      gutterLineClass.from(f, (deco) => {
+        const line = deco.iter();
+        return line.value ? RangeSet.of([failedNumber.range(line.from)]) : RangeSet.empty;
+      }),
+    ],
   });
 
   const ground = untrack(() => (grow ? "var(--bg)" : "var(--bg-subtle)"));
@@ -103,7 +112,8 @@
       backgroundColor: "color-mix(in srgb, var(--accent) 28%, transparent)",
     },
     // CodeMirror's wavy line is an SVG `data:` image, which `img-src` refuses: a text decoration instead.
-    ".cm-k-error": { backgroundColor: "var(--err-bg)", boxShadow: "inset 3px 0 0 var(--err)" },
+    ".cm-k-error": { backgroundColor: "var(--surface-2)" },
+    ".cm-lineNumbers .cm-k-error-n": { color: "var(--err)", fontWeight: "600" },
   });
 
   // Without a style of its own CodeMirror falls back to colours chosen for a white page.

@@ -83,10 +83,11 @@
   import FileTabs from "#lib/sql/FileTabs.svelte";
   import { closeTab, DRAFT, openTab, parseTabs, pushClosed, renameTab, reopen, storeTabs } from "#lib/sql/tabs.ts";
   import { workspaceIdQuery } from "#lib/session.ts";
-  import { rememberSqlTabs, sqlTabs } from "#lib/prefs.ts";
+  import { rememberSqlJobs, rememberSqlTabs, sqlJobs, sqlTabs } from "#lib/prefs.ts";
   import CatalogTree from "#lib/catalog/CatalogTree.svelte";
   import type { QueryRecord } from "#lib/queries/model.ts";
   import { nameOfTitle, savedQueryIo, savedQueryName, savedQueryPath, titleOf } from "#lib/sql/saved-query.ts";
+  import { moveJob, parseJobs, storeJobs, withJob, withoutJob, type Jobs } from "#lib/sql/scheduled.ts";
   import ResultViews from "#lib/sql/ResultViews.svelte";
   import SqlEditor from "#lib/sql/SqlEditor.svelte";
   import SqlError from "#lib/sql/SqlError.svelte";
@@ -199,9 +200,13 @@
   // "Save" and "Schedule": the window that shows, with the text as it was when it opened.
   let asking = $state<{ what: "save" | "schedule"; sql: string }>();
   const ask = (what: "save" | "schedule") => (asking = { what, sql: editor?.read().doc ?? "" });
-  // The schedules made here, by the tab they were made from: the server does not say which job a query became.
-  let schedules = $state<Record<string, string>>({});
-  const scheduleKey = $derived(`${ws}\n${file}`);
+  // The jobs made here, by the path of the query they were made from.
+  let jobs = $derived(parseJobs(sqlJobs(ws)));
+  const made = $derived(jobs[file]);
+  function setJobs(next: Jobs): void {
+    jobs = next;
+    rememberSqlJobs(ws, storeJobs(next));
+  }
 
   // The new query (or the "Untitled" file its typing went to) is the saved query from now on; any other file stays open.
   async function savedAs(name: string, title: string): Promise<void> {
@@ -210,8 +215,7 @@
     titles[path] = title;
     asking = undefined;
     void client.invalidateQueries({ queryKey: ["w", w, "saved-query"] });
-    const moved = schedules[scheduleKey];
-    if (moved) schedules[`${w}\n${path}`] = moved;
+    setJobs(moveJob(jobs, from, path));
     if (from === DRAFT) {
       a?.dispose();
       delete drafts[w];
@@ -222,11 +226,9 @@
     editor?.focus();
   }
 
-  async function scheduled(expression: string): Promise<void> {
-    const key = scheduleKey;
+  function scheduled(job: { id: string; expression: string }): void {
     asking = undefined;
-    const { repeatText } = await loadPart(() => import("#lib/jobs/schedule-text.ts"));
-    schedules[key] = repeatText(expression, locale());
+    setJobs(withJob(jobs, file, { job: job.id, expression: job.expression }));
   }
 
   let tagOpen = $state(false);
@@ -311,6 +313,8 @@
         // The draft is a file now, even when the person has moved on: it must not be saved a second time.
         delete drafts[w];
         if (draftSaves[w] === a) delete draftSaves[w];
+        // The job made of it follows, unless another workspace shows: then it was never written down.
+        if (w === ws) setJobs(moveJob(jobs, at, path));
         // Another workspace shows (or none): only its remembered tabs learn the name.
         if (gone || w !== ws) {
           const r = parseTabs(sqlTabs(w));
@@ -879,7 +883,7 @@
           drawer?.close();
           showLast(id, record);
         }}
-        ontext={async (record) => {
+        onopentext={async (record) => {
           await openText(record);
           drawer?.close();
         }}
@@ -888,8 +892,14 @@
   </Lazy>
 {/snippet}
 
+{#snippet saveButton()}
+  {#if !fileBlocked && !isSaved}
+    <button type="button" class="k-btn" aria-haspopup="dialog" onclick={() => ask("save")}>{q.save()}</button>
+  {/if}
+{/snippet}
+
 {#snippet schedule()}
-  {#if !fileBlocked && !schedules[scheduleKey]}
+  {#if !fileBlocked && !made}
     <button type="button" class="k-btn" aria-haspopup="dialog" onclick={() => ask("schedule")}>
       {#if !phone.current}<Icon name="jobs" small />{/if}{q.schedule()}
     </button>
@@ -920,17 +930,6 @@
   <MoreMenu name={nameOf(file)}>
     {#snippet items(close)}
       {#if !fileBlocked}
-        {#if phone.current && !isSaved}
-          <button
-            role="menuitem"
-            onclick={() => {
-              close();
-              ask("save");
-            }}
-          >
-            {q.save()}
-          </button>
-        {/if}
         <button
           role="menuitem"
           onclick={() => {
@@ -1006,20 +1005,23 @@
             <button class="k-btn k-btn--sm" onclick={() => void save?.flush()}>{m.saveAgain()}</button>
           {:else if saveState === "dirty" || file === DRAFT}
             {q.unsaved()}
-          {:else if schedules[scheduleKey]}
-            {schedules[scheduleKey]}
+          {:else if made}
+            <Lazy load={() => import("#lib/sql/ScheduledJob.svelte")}>
+              {#snippet children(ScheduledJob)}
+                <ScheduledJob {ws} {made} ongone={() => setJobs(withoutJob(jobs, file))} />
+              {/snippet}
+            </Lazy>
           {:else if saveState !== "conflict" && saveState !== "unserved"}
             {isSaved ? m.savedOk() : q.inFiles()}
           {/if}
         </span>
         {#if phone.current}
+          {@render saveButton()}
           {@render more()}
         {:else}
           <div class="sqlx-bar" role="toolbar" aria-label={m.toolbar()}>
             {#if !noCompute}<ComputePicker {ws} compact />{/if}
-            {#if !fileBlocked && !isSaved}
-              <button type="button" class="k-btn" aria-haspopup="dialog" onclick={() => ask("save")}>{q.save()}</button>
-            {/if}
+            {@render saveButton()}
             {@render schedule()}
             {@render runButton()}
             {@render more()}
@@ -1260,7 +1262,7 @@
         {sql}
         name={file === DRAFT ? "" : nameOfTitle(nameOf(file).replace(/\.sql$/i, ""))}
         onclose={() => (asking = undefined)}
-        onscheduled={(job) => void scheduled(job.expression)}
+        onscheduled={scheduled}
       />
     {/snippet}
   </Lazy>

@@ -2,6 +2,7 @@
 <!-- Copyright 2026 Krishiv AI -->
 <!-- "Save the query": its title, from which the name other documents use is made. Loaded when it is first opened. -->
 <script lang="ts">
+  import "#lib/computes/computes.css";
   import { createMutation, useQueryClient } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
   import * as m from "#lib/i18n/gen/sql-save.ts";

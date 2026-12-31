@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 // The only module that touches browser storage (ESLint refuses it elsewhere). It holds layout state and nothing
 // secret: the last workspace, the compute chosen in each workspace's picker, the SQL editor's open tabs in each
-// workspace (file paths, never a query's text), the level last given in the Share dialog for each kind of object, the
+// workspace (file paths, never a query's text), the jobs made from the queries there (ids and times), the level last given in the Share dialog for each kind of object, the
 // columns chosen in each table, the widths of the page's sections, the one-reload flag of a missing chunk, and the workspaces whose setup page Home already
 // opened since the last sign-in.
 // Storage may be off (a private window, a policy), so every call survives an exception.
@@ -11,6 +11,7 @@ const LAST_WORKSPACE = "krishiv.lastWorkspace";
 const CHUNK_RELOADED = "krishiv.chunkReloaded";
 const COMPUTE = "krishiv.compute.";
 const SQL_TABS = "krishiv.sqlTabs.";
+const SQL_JOBS = "krishiv.sqlJobs.";
 const SHARE_LEVEL = "krishiv.shareLevel.";
 const COLUMNS = "krishiv.columns.";
 const SECTIONS = "krishiv.sections";
@@ -70,6 +71,15 @@ export function sqlTabs(ws: string): string | null {
 
 export function rememberSqlTabs(ws: string, stored: string): void {
   write(local, SQL_TABS + ws, stored);
+}
+
+/** The jobs made here from the queries of workspace `ws` as stored (`sql/scheduled.ts` writes and parses it). */
+export function sqlJobs(ws: string): string | null {
+  return read(local, SQL_JOBS + ws);
+}
+
+export function rememberSqlJobs(ws: string, stored: string): void {
+  write(local, SQL_JOBS + ws, stored);
 }
 
 /** The level the person last gave in the Share dialog on an object of `kind`. */

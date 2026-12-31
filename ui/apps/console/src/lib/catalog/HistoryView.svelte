@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- A table's History tab: its commits, newest first, each with what it did to the rows and Restore as a statement to
-     copy, then how fresh the table is and how it grew. Its own chunk. -->
+     copy, then how the table grew. Its own chunk. -->
 <script lang="ts">
   import { createInfiniteQuery, createQuery } from "@tanstack/svelte-query";
   import { membersQuery } from "#lib/access/members.ts";
@@ -126,7 +126,7 @@
   {:else if statItems.length === 0}
     <Empty title={t.none()} body={t.noneBody()} icon="db" />
   {:else}
-    <StatsView items={statItems} more={stats.hasNextPage} {dateText} />
+    <StatsView items={statItems} />
     <!-- The commits' button reads both lists; this one is for a failed page, and for numbers older than the commits. -->
     {#if stats.isFetchNextPageError || (stats.hasNextPage && !commits.isPending && !commits.hasNextPage)}
       <More list={stats} label={t.older()} />
