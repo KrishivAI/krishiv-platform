@@ -390,6 +390,10 @@
     height: 260px;
   }
 }
+/* A shared result stands in a page that has its own margins. */
+.sh-rows .sqlx-gridwrap {
+  margin-inline: 0;
+}
 
 /* A question above the editor: a save that is stuck, a file someone else changed. */
 .sqlx-conflict .sqlx-ask-t {
