@@ -187,6 +187,8 @@ pub struct HomePath(String);
 impl HomePath {
     /// The longest path, in bytes.
     pub const MAX_LEN: usize = 512;
+    /// The longest name of a folder or a file on it, in bytes: what Linux takes.
+    pub const MAX_PART: usize = 255;
 
     /// The path as text.
     #[must_use]
@@ -210,7 +212,9 @@ impl TryFrom<String> for HomePath {
     fn try_from(text: String) -> Result<Self, HomePathError> {
         let ok = text.len() <= Self::MAX_LEN
             && !text.chars().any(|c| c.is_control() || c == '\\')
-            && text.split('/').all(|part| !matches!(part, "" | "." | ".."));
+            && text
+                .split('/')
+                .all(|part| !matches!(part, "" | "." | "..") && part.len() <= Self::MAX_PART);
         if ok {
             Ok(Self(text))
         } else {
@@ -240,7 +244,7 @@ impl fmt::Debug for InputFile {
 /// A file of a task that is kept when its command has ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResultFile {
-    /// Where the task's command writes it.
+    /// Where the task's command writes it. A link is not followed, there or on the way.
     pub path: HomePath,
     /// The name it is kept under. Each result of a request has its own.
     pub name: FileName,
@@ -553,10 +557,18 @@ mod tests {
                 Ok(path)
             );
         }
-        let long = "a".repeat(HomePath::MAX_LEN + 1);
+        // Bytes count, not letters.
+        let part = format!("{}a", "ü".repeat(HomePath::MAX_PART / 2));
+        assert_eq!(part.len(), HomePath::MAX_PART);
+        for path in [part.clone(), format!("{part}/{part}")] {
+            assert!(path.parse::<HomePath>().is_ok(), "{path:?}");
+        }
+        let (folder, file) = (format!("{part}b/a"), format!("a/{part}b"));
+        let long = vec!["a"; HomePath::MAX_LEN / 2 + 1].join("/");
+        assert_eq!(long.len(), HomePath::MAX_LEN + 1);
         for path in [
             "", "/", "/a", "a/", "a//b", ".", "..", "./a", "a/./b", "../a", "a/../b", "a/..",
-            "a\\b", "a\0b", "a\nb", &long,
+            "a\\b", "a\0b", "a\nb", &long, &folder, &file,
         ] {
             assert_eq!(path.parse::<HomePath>(), Err(HomePathError), "{path:?}");
         }

@@ -173,7 +173,7 @@ async fn connection(agent: Arc<Agent>, caller: Caller, opening: OwnedSemaphorePe
         }
         Ok(Ok(kind)) if DataRequest::KINDS.contains(&kind) => {
             if access.data {
-                data::serve(&agent, &mut reader, writer, opening).await;
+                data::serve(&agent, &mut reader, writer, opening, access.control).await;
             } else {
                 let reply = DataReply::Refused(wrong_caller());
                 let _ = writer.send(&reply).await;

@@ -179,6 +179,7 @@ impl Inner {
             image: work.image.as_ref().map(Image::kind),
             egress: &spec.egress,
             lifetime: Duration::try_from(lifetime).unwrap_or_default(),
+            manager_files: spec.manager_files,
         };
         let policy = self.parts.config.policy.raised(work.settings.min_isolation);
         let why = match choose(&policy, &need, &candidates) {

@@ -333,12 +333,12 @@ impl fmt::Debug for Exec {
 
 /// Write one file: its bytes follow in [`DataRequest::Chunk`] frames, then [`DataRequest::End`].
 ///
-/// The one operation that the agent also takes before the identity files, so that what a task's command reads is there
-/// when it starts.
+/// With a path below the home, the one operation that the agent also takes before the identity files, and only from a
+/// caller that may use the control channel too: what a task's command reads is then there when it starts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PutFile {
     /// The absolute path in the sandbox, or a path below its home, without empty parts, `.` and `..`. The folders a path
-    /// below the home lacks are made.
+    /// below the home lacks are made, and no link on it is followed.
     pub path: String,
     /// The size. Fewer or more bytes before the end is an error, and the file is not replaced.
     pub size: u64,

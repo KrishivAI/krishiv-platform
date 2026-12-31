@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use krishiv_sandbox_protocol::{
-    Bytes, ControlReply, DataReply, DataRequest, Endpoint, Open, OpenData, Refusal, RefusalCode,
-    Sensitive, VERSION, encode,
+    Bytes, ControlReply, DataReply, DataRequest, Endpoint, Open, OpenData, PutFile, Refusal,
+    RefusalCode, Sensitive, VERSION, encode,
 };
 use p256::ecdsa::{DerSignature, SigningKey};
 use p256::pkcs8::{EncodePrivateKey as _, LineEnding};
@@ -384,6 +384,36 @@ fn a_role_opens_its_own_channel_only() {
         DataReply::Refused(refusal) => assert_not_allowed(&refusal),
         other => panic!("{other:?}"),
     }
+}
+
+/// Puts one small file into the home.
+fn put(remote: &Remote, role: &str) -> Option<DataReply> {
+    let mut connection = remote.connect(role);
+    let reply = connection.open_data();
+    assert!(matches!(reply, DataReply::Opened(_)), "{reply:?}");
+    connection.send(&DataRequest::Put(PutFile {
+        path: "in/data".to_owned(),
+        size: 3,
+        mode: 0o600,
+    }));
+    connection.send(&DataRequest::Chunk(Bytes(b"new".to_vec())));
+    connection.send(&DataRequest::End);
+    connection.next()
+}
+
+#[test]
+fn only_the_manager_puts_a_file_before_the_identity() {
+    let session = Remote::start();
+    match put(&session, INGRESS) {
+        Some(DataReply::Refused(refusal)) => assert_eq!(refusal.code, RefusalCode::NotReady),
+        other => panic!("{other:?}"),
+    }
+    let _first = session.first_control();
+    assert_eq!(put(&session, INGRESS), Some(DataReply::Done));
+
+    // A task whose files the manager moves: one name for both channels.
+    let task = Remote::with(Some(MANAGER), true);
+    assert_eq!(put(&task, MANAGER), Some(DataReply::Done));
 }
 
 #[test]

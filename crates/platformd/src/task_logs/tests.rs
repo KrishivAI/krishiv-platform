@@ -189,19 +189,8 @@ async fn a_result_lies_beside_the_log_of_its_attempt_and_is_written_once() -> Te
         told: AtomicBool::new(false),
     };
     let writer = workspace(&db).await?;
-    let log = key(writer, 1);
-    let sandbox = SandboxKey {
-        org: OrgId::from_uuid(writer.org_id),
-        workspace: WorkspaceId::from_uuid(writer.workspace_id),
-        id: SandboxId::from_uuid(Uuid::now_v7()),
-    };
-    let by = RequestedBy::Run {
-        job: JobId::from_uuid(Uuid::nil()),
-        run: RunId::from_uuid(log.attempt.run_id),
-        task: log.attempt.task_key.clone(),
-        repair_pass: log.attempt.repair_pass,
-        attempt: log.attempt.attempt,
-    };
+    let log = ended_run(&db, writer, 0).await?;
+    let (sandbox, by) = asked(&log);
     let name = "run_results.json".parse()?;
     let keep = |content: &[u8]| logs.keep(sandbox, &by, &name, content.to_vec());
 
@@ -215,6 +204,82 @@ async fn a_result_lies_beside_the_log_of_its_attempt_and_is_written_once() -> Te
     ));
     assert_eq!(tokio::fs::read(stored).await?, b"first");
     assert!(logs.chunks(&log).await?.is_empty(), "it is no chunk");
+    Ok(())
+}
+
+/// The sandbox of the attempt of `log`, and what asked for it.
+fn asked(log: &LogKey) -> (SandboxKey, RequestedBy) {
+    let sandbox = SandboxKey {
+        org: OrgId::from_uuid(log.holder.org_id),
+        workspace: WorkspaceId::from_uuid(log.holder.workspace_id),
+        id: SandboxId::from_uuid(Uuid::now_v7()),
+    };
+    let by = RequestedBy::Run {
+        job: JobId::from_uuid(Uuid::nil()),
+        run: RunId::from_uuid(log.attempt.run_id),
+        task: log.attempt.task_key.clone(),
+        repair_pass: log.attempt.repair_pass,
+        attempt: log.attempt.attempt,
+    };
+    (sandbox, by)
+}
+
+/// A manager that was cut short tries again whenever it is back, which can be after the run's logs were deleted.
+#[tokio::test]
+async fn a_result_that_comes_after_its_runs_logs_were_deleted_is_not_kept() -> TestResult {
+    let db = TestDb::new().await?;
+    let root = tempfile::tempdir()?;
+    let files = Files::Folder(FolderBackend::new(root.path()));
+    let logs = VolumeLogs {
+        store: db.store.clone(),
+        files: files.clone(),
+        folders: Mutex::default(),
+        told: AtomicBool::new(false),
+    };
+    let writer = workspace(&db).await?;
+    let folder = hidden_volumes(&db, writer).await?;
+    let old = ended_run(&db, writer, 40).await?;
+    let (sandbox, by) = asked(&old);
+    let name = "run_results.json".parse()?;
+    let stored = root.path().join(format!(
+        "{folder}jobs/{}/load/0-1/result-run_results.json",
+        old.attempt.run_id
+    ));
+    let work = LogRetention::over(&db.store, files, 30);
+
+    // While a result is on its way the deletion passes the run over, and takes it the next time.
+    let on_its_way = logs.kept_run(&old).await?;
+    assert!(on_its_way.is_some());
+    removal(&db, &work).await?;
+    assert!(!marked(&db, &old).await?);
+    drop(on_its_way);
+    logs.keep(sandbox, &by, &name, b"{}".to_vec()).await?;
+    assert!(stored.exists());
+    // The dropped lock goes when its connection is back in the pool.
+    for _ in 0..50 {
+        removal(&db, &work).await?;
+        if marked(&db, &old).await? {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(marked(&db, &old).await?);
+    assert!(!stored.exists());
+
+    assert!(
+        logs.keep(sandbox, &by, &name, b"{}".to_vec())
+            .await
+            .is_err()
+    );
+    assert!(!stored.exists(), "nothing would delete it");
+
+    // A run that is not there has no logs to go with.
+    let (sandbox, by) = asked(&key(writer, 1));
+    assert!(
+        logs.keep(sandbox, &by, &name, b"{}".to_vec())
+            .await
+            .is_err()
+    );
     Ok(())
 }
 

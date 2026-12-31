@@ -66,14 +66,15 @@ impl From<ChannelError> for Failed {
     }
 }
 
-/// Answers one connection.
+/// Answers one connection. `manager`: the caller may use the control channel too.
 pub(crate) async fn serve(
     agent: &Arc<Agent>,
     reader: &mut Reader<Incoming>,
     writer: Writer,
     opening: OwnedSemaphorePermit,
+    manager: bool,
 ) {
-    let refused = match operation(agent, reader, &writer, opening).await {
+    let refused = match operation(agent, reader, &writer, opening, manager).await {
         Ok(()) | Err(Failed::Gone) => return,
         Err(Failed::Refused(r)) => r,
     };
@@ -85,6 +86,7 @@ async fn operation(
     reader: &mut Reader<Incoming>,
     writer: &Writer,
     opening: OwnedSemaphorePermit,
+    manager: bool,
 ) -> Result<(), Failed> {
     let open = tokio::time::timeout(FIRST_FRAME, reader.next()).await;
     let version = match open.map_err(|_| Failed::Gone)?? {
@@ -98,9 +100,11 @@ async fn operation(
     let request = tokio::time::timeout(REQUEST, reader.next()).await;
     let request = request
         .map_err(|_| refusal(RefusalCode::Timeout, "no operation was asked for in time"))??;
-    // A task's files have to be there before its command starts, and the identity starts it. A put runs nothing that a
-    // user wrote. Counts as activity until this function returns.
-    let _operation = agent.begin(matches!(request, DataRequest::Put(_)))?;
+    // A task's files have to be there before its command starts, and the identity starts it: the manager puts them into
+    // the home. A session's ingress, and any other place, wait for the identity.
+    let early = manager && matches!(&request, DataRequest::Put(put) if !put.path.starts_with('/'));
+    // Counts as activity until this function returns.
+    let _operation = agent.begin(early)?;
     match request {
         DataRequest::Exec(exec) => run(agent, reader, writer, exec).await,
         DataRequest::Put(put) => files::put(agent, reader, writer, put).await,

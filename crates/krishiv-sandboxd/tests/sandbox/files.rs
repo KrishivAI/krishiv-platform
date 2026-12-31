@@ -180,6 +180,55 @@ fn a_relative_path_only_goes_down() {
     assert!(!sandbox.path("outside/new").exists());
 }
 
+/// User code decides what is in the home, and may read more than the home: a link must not hand that out as a file of
+/// the home.
+#[test]
+fn a_relative_path_follows_no_link() {
+    let readable = tempfile::tempdir().unwrap();
+    std::fs::write(readable.path().join("data"), "of a mount").unwrap();
+    let mount = readable.path().to_owned();
+    let sandbox = Sandbox::start(|c| c.limits.read.push(mount));
+    sandbox.first_control().give_identity();
+    sandbox.sh("mkdir real; printf mine > real/data").ok();
+    for (target, link) in [
+        (sandbox.path("identity/token"), "token"),
+        (sandbox.path("identity"), "identity"),
+        (readable.path().join("data"), "file"),
+        (readable.path().to_owned(), "mount"),
+        (PathBuf::from("real/data"), "own"),
+        (PathBuf::from("real"), "folder"),
+    ] {
+        symlink(target, sandbox.path("home").join(link)).unwrap();
+    }
+    // User code itself reads through them.
+    assert_eq!(
+        sandbox.sh("cat token mount/data").ok(),
+        "the-first-tokenof a mount"
+    );
+    for path in [
+        "token",
+        "identity/token",
+        "file",
+        "mount/data",
+        "own",
+        "folder/data",
+    ] {
+        assert_eq!(
+            get(&sandbox, path, 100),
+            Err(RefusalCode::Invalid),
+            "{path}"
+        );
+    }
+    assert_eq!(get(&sandbox, "real/data", 100), Ok(b"mine".to_vec()));
+    refused(
+        put(&sandbox, "folder/data", 1, &[b"x"]),
+        RefusalCode::Invalid,
+    );
+    // A link in the file's own place is replaced, and not what it leads to.
+    assert_eq!(put(&sandbox, "own", 3, &[b"new"]), Some(DataReply::Done));
+    assert_eq!(sandbox.sh("cat own real/data").ok(), "newmine");
+}
+
 #[test]
 fn a_folder_is_listed_by_its_absolute_path_only() {
     let sandbox = Sandbox::ready();
@@ -200,6 +249,13 @@ fn a_file_goes_in_before_the_identity_and_nothing_comes_out() {
         Some(DataReply::Done)
     );
     assert_eq!(get(&sandbox, "in/data", 3), Err(RefusalCode::NotReady));
+    // Only into the home.
+    let absolute = sandbox.text("home/more");
+    refused(
+        put(&sandbox, &absolute, 3, &[b"new"]),
+        RefusalCode::NotReady,
+    );
+    assert!(!sandbox.path("home/more").exists());
     sandbox.first_control().give_identity();
     assert_eq!(get(&sandbox, "in/data", 3), Ok(b"new".to_vec()));
 }
