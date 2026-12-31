@@ -189,6 +189,7 @@ export const endedAfter = (values: { state: string | number; took: string | numb
 export const setStarts = (): string => msg("jobs", "setStarts", "Starts");
 export const setByHand = (): string => msg("jobs", "setByHand", "When someone starts it");
 export const setFile = (values: { path: string | number }): string => msg("jobs", "setFile", "When a file arrives in {path}", values);
+export const setFileEvery = (values: { file: string | number; time: string | number }): string => msg("jobs", "setFileEvery", "{file}, at most once every {time}", values);
 export const setFileLike = (values: { path: string | number; glob: string | number }): string => msg("jobs", "setFileLike", "When a file arrives in {path}, matching {glob}", values);
 export const setJob = (values: { job: string | number; states: string | number }): string => msg("jobs", "setJob", "When {job} ends: {states}", values);
 export const setSchedule = (values: { repeat: string | number; zone: string | number }): string => msg("jobs", "setSchedule", "{repeat} {zone}", values);

@@ -13,7 +13,7 @@
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
-  import { onDestroy } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
@@ -26,7 +26,7 @@
   import JobForm from "#lib/jobs/JobForm.svelte";
   import { isManaged } from "#lib/jobs/managed.ts";
   import type { Job } from "#lib/jobs/model.ts";
-  import { jobQuery } from "#lib/jobs/queries.ts";
+  import { jobQuery, keepAnswer } from "#lib/jobs/queries.ts";
   import { jobForm, patchOf } from "#lib/jobs/saved.ts";
   import { jobKeys } from "#lib/jobs/keys.ts";
   import { meQuery } from "#lib/session.ts";
@@ -42,14 +42,18 @@
   const job = createQuery(() => ({ ...jobQuery(ws, name), staleTime: 0 }));
   const client = useQueryClient();
 
-  // The form starts from the job as first read and keeps what is typed when a refresh comes.
+  // The form starts from the job as first read and keeps what is typed when a refresh comes. Another job that has the
+  // address's name by now starts it anew: what was typed is for the job before.
   let values = $state<JobFormValues | undefined>();
   let base = $state<Job | undefined>();
   $effect(() => {
-    if (job.data && !base) {
-      base = job.data;
-      values = jobForm(job.data);
-    }
+    const read = job.data;
+    if (!read || read.id === base?.id) return;
+    base = read;
+    values = jobForm(read);
+    conflict = asking = undefined;
+    askOpen = false;
+    untrack(() => save.reset());
   });
   // Set by a `412`: the version someone else saved.
   let conflict = $state<number | undefined>();
@@ -75,6 +79,7 @@
           }),
         );
       } catch (error) {
+        if (base?.id !== before.id) throw error;
         if (
           !asMe &&
           error instanceof ApiError &&
@@ -86,7 +91,7 @@
         }
         if (error instanceof ApiError && error.status === 412) {
           const fresh = await client.fetchQuery({ ...jobQuery(ws, before.id), staleTime: 0 });
-          if (!fresh) throw error;
+          if (!fresh || base?.id !== fresh.id) throw error;
           // The next Save sends this person's form against the version now current.
           base = fresh;
           conflict = fresh.current_version;
@@ -95,9 +100,9 @@
       }
     },
     onSuccess: async (j: Job) => {
-      client.setQueryData(jobKeys.job(ws, j.id), j);
+      keepAnswer(client, jobKeys.job(ws, j.id), j);
       await client.invalidateQueries({ queryKey: jobKeys.jobs(ws) });
-      if (left) return;
+      if (left || base?.id !== j.id) return;
       saved = true;
       await goto(resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: j.id }));
     },
@@ -106,7 +111,7 @@
   const missing = $derived(job.error instanceof ApiError && job.error.status === 404);
   // What was read before does not show once the job may no longer be read (`jobQuery`); what is typed is kept for when
   // it can be again.
-  const held = $derived(job.data === null ? undefined : base);
+  const held = $derived(job.data && job.data.id === base?.id ? base : undefined);
   // The address holds the id: the name shows once the job is read.
   const shown = $derived(held?.name ?? name);
   const path = $derived(resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: name }));

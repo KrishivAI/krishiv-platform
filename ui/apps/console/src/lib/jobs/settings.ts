@@ -4,9 +4,23 @@
 import * as m from "#lib/i18n/gen/jobs.ts";
 import { runStateView, type TaskDef, type Trigger } from "./model.ts";
 import { repeatText } from "./schedule-text.ts";
+import { longText } from "./when.ts";
 
 /** What the server sends for the two kinds of trigger the API's schema does not name. */
-type EventTrigger = { kind: string; path?: string; glob?: string | null; job?: string; states?: readonly string[] };
+type EventTrigger = {
+  kind: string;
+  path?: string;
+  glob?: string | null;
+  min_interval_seconds?: number;
+  job?: string;
+  states?: readonly string[];
+};
+
+/** Every second of it: `longText` leaves those of more than an hour out. */
+const everyText = (seconds: number, locale: string) =>
+  seconds > 3600 && seconds % 60 !== 0
+    ? new Intl.NumberFormat(locale, { style: "unit", unit: "second", unitDisplay: "long" }).format(seconds)
+    : longText(seconds * 1000, locale);
 
 /** "Every weekday, 06:00 UTC", a line for each trigger; an event's says which file or job, so that two can be told
  *  apart. */
@@ -14,8 +28,11 @@ export function startsText(triggers: readonly Trigger[], locale: string): string
   if (triggers.length === 0) return [m.setByHand()];
   return triggers.map((t) => {
     if (t.kind === "cron") return m.setSchedule({ repeat: repeatText(t.expression, locale), zone: t.time_zone });
-    const { kind, path = "", glob, job = "", states = ["succeeded"] } = t as EventTrigger;
-    if (kind === "file_arrived") return glob ? m.setFileLike({ path, glob }) : m.setFile({ path });
+    const { kind, min_interval_seconds: least, path = "", glob, job = "", states = ["succeeded"] } = t as EventTrigger;
+    if (kind === "file_arrived") {
+      const file = glob ? m.setFileLike({ path, glob }) : m.setFile({ path });
+      return least ? m.setFileEvery({ file, time: everyText(least, locale) }) : file;
+    }
     // A newer release's kind is shown as sent.
     if (kind !== "job_finished") return kind;
     const words = states.map((state) => runStateView(state).word);
