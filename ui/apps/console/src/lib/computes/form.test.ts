@@ -35,10 +35,10 @@ const COMPUTE: Compute = {
 const form = (v: Partial<FormValues>): FormValues => ({ ...emptyForm("XS"), name: "reports-s", ...v });
 
 describe("validate (not default)", () => {
-  it("accepts the defaults with a name: XS, 30 min idle stop, stable", () => {
+  it("accepts the defaults with a name: XS, 30 min idle stop, this release's engine", () => {
     const v = form({});
     expect(validate(v, false)).toEqual({});
-    expect(v).toMatchObject({ size: "XS", idle: 1800, channel: "stable", backend: "local" });
+    expect(v).toMatchObject({ size: "XS", idle: 1800, channel: "default", backend: "local" });
   });
   it.each(["", "Reports", "-ab", "a_b", "ab-", "1abc", "7", `a${"b".repeat(63)}`])("refuses the name %j", (name) => {
     expect(validate(form({ name }), false).name).toBeDefined();
@@ -78,9 +78,11 @@ describe("bodies", () => {
       kind: "shared",
       backend: "local",
       idle_timeout: 900,
-      engine_setting: "stable",
       limits: { concurrency: 4, memory_per_query_bytes: 8 * GIB, time_limit_seconds: null },
     });
+    // The default engine is the server's choice, so the body does not name one.
+    expect(JSON.stringify(createBody(form({})))).not.toContain("engine_setting");
+    expect(createBody(form({ channel: "stable" }))).toMatchObject({ engine_setting: "stable" });
     expect(createBody(form({ idle: null, channel: "pin", pin: " 0.4 " }))).toMatchObject({
       idle_timeout: null,
       engine_setting: "0.4",

@@ -1170,6 +1170,51 @@ async fn a_start_that_is_never_ready_times_out() -> TestResult {
     Ok(())
 }
 
+/// A start that is put off writes what it waits for once, not at every try, and again when the words change; the
+/// start timeout then ends with the last of them.
+#[tokio::test]
+async fn a_start_that_is_put_off_records_why_once_and_its_timeout_says_it() -> TestResult {
+    let db = TestDb::new().await?;
+    let key = compute(&db, "p38", true).await?;
+    let (fake, clock) = (Fake::default(), Clock::default());
+    let exec = executor(&db, &fake, &clock, Policy::default());
+    let busy = |reason: &str| {
+        Some(BackendError::Unavailable {
+            reason: reason.into(),
+        })
+    };
+    fake.state.lock().await.start_error = busy("ports taken");
+    for n in 1..=4 {
+        pass(&exec, &clock, key, n).await?;
+    }
+    fake.state.lock().await.start_error = busy("disk full");
+    pass(&exec, &clock, key, 5).await?;
+    let waits: Vec<String> = events(&db, key)
+        .await?
+        .into_iter()
+        .filter(|(reason, _)| reason == "MemberStartWaiting")
+        .map(|(_, message)| message)
+        .collect();
+    assert_eq!(
+        waits,
+        [
+            "the backend is unavailable: ports taken",
+            "the backend is unavailable: disk full"
+        ]
+    );
+    pass(&exec, &clock, key, 200).await?;
+    assert_eq!(one(&members(&db, key).await?)?.1, "failed");
+    let text = "not ready within 120 s: the backend is unavailable: disk full";
+    assert!(
+        events(&db, key)
+            .await?
+            .contains(&("MemberFailed".into(), text.into())),
+        "{:?}",
+        events(&db, key).await?
+    );
+    Ok(())
+}
+
 /// The failures `on_failure` was told, as `<reason>: <message>` of each compute.
 static TOLD: std::sync::Mutex<Vec<(Uuid, String)>> = std::sync::Mutex::new(Vec::new());
 
@@ -1786,6 +1831,10 @@ async fn the_loop_passes_until_idle_then_a_notification_wakes_it_before_the_time
     let db = TestDb::new().await?;
     let key = compute(&db, "p1", true).await?;
     let fake = Fake::default();
+    // The backend cannot start the member yet: a start that is tried again waits for the timer.
+    fake.state.lock().await.create_error = Some(BackendError::Unavailable {
+        reason: "not yet".into(),
+    });
     let clock = Clock::default();
     // A timer that never fires within the test: a pass after the wait can only come from the notification.
     let policy = Policy {
@@ -1793,7 +1842,7 @@ async fn the_loop_passes_until_idle_then_a_notification_wakes_it_before_the_time
         ..Policy::default()
     };
     let exec = executor(&db, &fake, &clock, policy);
-    let (db, clock) = (&db, &clock);
+    let (db, clock, state) = (&db, &clock, &fake.state);
     serving(&exec, |mut rx| async move {
         // The due compute's pass runs at once; passes go on until none is due.
         assert_eq!(next(&mut rx).await?, Outcome::Done(key));
@@ -1807,6 +1856,7 @@ async fn the_loop_passes_until_idle_then_a_notification_wakes_it_before_the_time
         assert_eq!(one(&members(db, key).await?)?.1, "pending");
         // Waiting on the timer (an hour here): only the notification on the channel wakes the loop.
         // The clock moves first: the loop reads it only after the wake, which may come before the commit answers.
+        state.lock().await.create_error = None;
         clock.advance(2);
         notify(db, key).await?;
         assert_eq!(next(&mut rx).await?, Outcome::Done(key));
@@ -1815,6 +1865,74 @@ async fn the_loop_passes_until_idle_then_a_notification_wakes_it_before_the_time
     .await?;
     // The loop ended on shutdown, after the member's create.
     assert_eq!(one(&members(db, key).await?)?.1, "starting");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_start_goes_to_running_without_the_timer_or_a_notification() -> TestResult {
+    let db = TestDb::new().await?;
+    let key = compute(&db, "p1", true).await?;
+    let fake = Fake::default();
+    let clock = Clock::following_real_time();
+    // The timer never fires within the test and nothing notifies: every step of the start is the loop's own wake.
+    let policy = Policy {
+        timer: SignedDuration::from_hours(1),
+        ..Policy::default()
+    };
+    let exec = executor(&db, &fake, &clock, policy);
+    let (db, fake) = (&db, &fake);
+    serving(&exec, |mut rx| async move {
+        while members(db, key)
+            .await?
+            .first()
+            .is_none_or(|m| m.1 != "starting")
+        {
+            next(&mut rx).await?;
+        }
+        // Not ready at the first looks: the loop goes on looking.
+        for _ in 0..3 {
+            while next(&mut rx).await? != Outcome::Done(key) {}
+        }
+        let id = one(&members(db, key).await?)?.0;
+        assert_eq!(one(&members(db, key).await?)?.1, "starting");
+        fake.set(id, ObservedState::Running).await;
+        while one(&members(db, key).await?)?.1 != "running" {
+            next(&mut rx).await?;
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn a_start_on_another_engine_than_the_setting_names_is_recorded_once() -> TestResult {
+    let db = TestDb::new().await?;
+    let key = compute(&db, "p1", true).await?;
+    // The specs run 0.3.1, and the release before had 0.2.
+    let mut tx = db.store.workspace(key.org_id, key.workspace_id).await?;
+    sqlx::query("UPDATE computes SET engine_setting = '0.2'")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let exec = executor(&db, &fake, &clock, Policy::default());
+    for _ in 0..3 {
+        pass(&exec, &clock, key, 10).await?;
+    }
+    fake.set(one(&members(&db, key).await?)?.0, ObservedState::Running)
+        .await;
+    for _ in 0..3 {
+        pass(&exec, &clock, key, 10).await?;
+    }
+    assert_eq!(one(&members(&db, key).await?)?.1, "running");
+    let told: Vec<String> = events(&db, key)
+        .await?
+        .into_iter()
+        .filter(|(reason, _)| reason == "MemberEngineNotInRelease")
+        .map(|(_, message)| message)
+        .collect();
+    assert_eq!(told, ["set to 0.2, runs 0.3.1: this release has no 0.2"]);
     Ok(())
 }
 
@@ -1866,7 +1984,7 @@ async fn shutdown_during_a_pass_lets_the_pass_finish_and_then_ends_the_loop() ->
     };
     let clock = Clock::default();
     let exec = executor(&db, &fake, &clock, Policy::default());
-    let (db, clock) = (&db, &clock);
+    let db = &db;
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let serve = exec.serve(
@@ -1878,12 +1996,9 @@ async fn shutdown_during_a_pass_lets_the_pass_finish_and_then_ends_the_loop() ->
         },
     );
     let driver = async move {
-        // The first pass inserts the pending member; passes go on until none is due.
+        // The first pass inserts the pending member, and the next one runs at once.
         assert_eq!(next(&mut rx).await?, Outcome::Done(key));
-        while next(&mut rx).await? != Outcome::Idle {}
-        clock.advance(2);
-        notify(db, key).await?;
-        // The woken pass is inside the backend's create when shutdown comes.
+        // That pass is inside the backend's create when shutdown comes.
         entered.notified().await;
         let _ = stop.send(());
         tokio::time::sleep(Duration::from_millis(200)).await;

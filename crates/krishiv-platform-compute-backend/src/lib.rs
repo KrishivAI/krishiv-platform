@@ -148,6 +148,23 @@ pub const MEMBER_TOKEN_PATH: &str = "<member-token>";
 /// declared catalog's `uri` is `<compute-internal-url>/internal/compute/v1/iceberg` (J6-E4).
 pub const COMPUTE_INTERNAL_URL: &str = "<compute-internal-url>";
 
+/// How long a draining member's queries may take before the member is killed: the reconcile loop's grace.
+pub const DRAIN_GRACE: Duration = Duration::from_mins(5);
+
+/// What the engine needs after its own drain time: up to 10 s for the cancelled queries to stop and 5 s to close.
+const DRAIN_MARGIN: Duration = Duration::from_secs(15);
+
+/// The engine setting of how long running queries may finish after the graceful stop (30 s when it is not set).
+/// A backend that signals the engine itself sets it with [`drain_setting`]; the member's spec cannot.
+pub const DRAIN_KEY: &str = "krishiv.server.shutdownTimeout";
+
+/// [`DRAIN_KEY`] as `<key>=<value>`: the drain's grace less what the engine needs after it, so the queries have
+/// the whole grace and the engine still ends by itself before the kill.
+#[must_use]
+pub fn drain_setting() -> String {
+    format!("{DRAIN_KEY}={}s", (DRAIN_GRACE - DRAIN_MARGIN).as_secs())
+}
+
 /// Refuses a spec whose engine setting names [`COMPUTE_INTERNAL_URL`] while the backend was given no address for
 /// the compute-internal listener (`url` is `None`): the engine would call a host named `<compute-internal-url>`.
 ///
@@ -555,6 +572,11 @@ mod tests {
             client_ca_pem: String::new(),
             member_token: MemberToken::new(token.to_owned()),
         }
+    }
+
+    #[test]
+    fn the_engine_drains_for_the_grace_less_its_own_end() {
+        assert_eq!(drain_setting(), "krishiv.server.shutdownTimeout=285s");
     }
 
     #[test]

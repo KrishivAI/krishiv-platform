@@ -905,6 +905,7 @@ class Compute(TypedDict):
     endpoints: NotRequired[Union["Endpoints", None]]
     endpoints_note: NotRequired[Union["EndpointsNote", None]]
     enforcement: Required["LimitEnforcement"]
+    engine_fallback: NotRequired[Union[str, None]]
     engine_setting: Required[str]
     engine_version: NotRequired[Union[str, None]]
     floor_replace: NotRequired[Union["FloorReplace", None]]
@@ -929,6 +930,7 @@ class Compute(TypedDict):
     size: Required[str]
     spark_version: Required[str]
     start_refusal: NotRequired[Union[str, None]]
+    start_waiting: NotRequired[Union["StartWaiting", None]]
     state: Required[str]
     statements: Required["StatementsCapability"]
     trust_stale: NotRequired[Union[bool, None]]
@@ -4284,6 +4286,14 @@ class StartBackfill(TypedDict):
     step: NotRequired[str]
 
 
+class StartWaiting(TypedDict):
+    """`start_waiting`: why a member's start has not been accepted yet, as the compute's event says it."""
+
+    message: Required[str]
+    reason: Required[str]
+    since: Required[str]
+
+
 class StartedGitCopy(TypedDict):
     """A new copy and the clone that fills it."""
 
@@ -5834,6 +5844,7 @@ __all__ = [
     "SourceService",
     "Standing",
     "StartBackfill",
+    "StartWaiting",
     "StartedGitCopy",
     "StatementBody",
     "StatementFailure",

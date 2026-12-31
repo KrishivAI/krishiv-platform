@@ -7,6 +7,8 @@
 use std::io::Write as _;
 use std::process::ExitCode;
 
+use krishiv_platform_computes::engine::Channel;
+
 use crate::ext::Extensions;
 use crate::program_secret;
 use crate::serve::{ServeConfig, start_with};
@@ -466,9 +468,14 @@ async fn upgrade_check(args: &[String]) -> ExitCode {
         );
         return ExitCode::from(2);
     }
-    let list = match crate::status::store(|name| std::env::var(name).ok()) {
-        Ok(store) => crate::upgrade_check::list(&store).await,
-        Err(e) => Err(e),
+    let var = |name: &str| std::env::var(name).ok();
+    let shipped = crate::compute_loop::Computes::from_vars(&var).and_then(|c| {
+        let engines = c.map(|c| c.engines()).transpose()?;
+        Ok(engines.and_then(|e| e.channel(Channel::Stable).map(ToString::to_string)))
+    });
+    let list = match (crate::status::store(&var), shipped) {
+        (Ok(store), Ok(shipped)) => crate::upgrade_check::list(&store, shipped.as_deref()).await,
+        (Err(e), _) | (_, Err(e)) => Err(e),
     };
     // A list that could not be written whole is a failure too: a cut one would read as complete.
     let written = list.map_err(|e| e.to_string()).and_then(|text| {

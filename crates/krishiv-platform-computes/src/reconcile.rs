@@ -111,7 +111,9 @@ impl Default for Policy {
                 SignedDuration::from_secs(10),
                 SignedDuration::from_secs(60),
             ],
-            drain_grace: SignedDuration::from_mins(5),
+            drain_grace: SignedDuration::from_secs(
+                crate::backend::DRAIN_GRACE.as_secs().cast_signed(),
+            ),
             user_waits: 3,
             writer_losses: 3,
             timer: TIMER,

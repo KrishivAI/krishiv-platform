@@ -19,7 +19,7 @@ use sqlx::Row as _;
 use uuid::Uuid;
 
 use super::ComputeApi;
-use super::create::{engine_setting, idle_timeout};
+use super::create::{default_engine, idle_timeout};
 use super::edit::remove_in;
 use super::enforce;
 use crate::claims::ComputeKey;
@@ -142,7 +142,7 @@ impl ComputeApi {
         }
         let profile = Profile::Batch;
         let idle = idle_timeout(rules, profile, None).map_err(|e| e.0)?;
-        let engine = engine_setting(rules, "stable").map_err(|e| e.0)?;
+        let engine = default_engine(&mut tx, rules).await.map_err(|e| e.0)?;
         let id = Uuid::now_v7();
         let name = format!("job-{}", run.run_id.simple());
         let label = (rules.label)();

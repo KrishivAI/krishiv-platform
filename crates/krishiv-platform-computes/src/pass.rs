@@ -43,6 +43,7 @@ use crate::start_queue::EndedAs;
 use krishiv_platform_api::operation::Outcome as OpOutcome;
 
 mod groups;
+mod starting;
 
 /// How long the pass waits for a member's activity answer before it reads the poll as failed: under a pass timer
 /// ([`crate::claims::TIMER`]), so a loaded engine delays its compute's pass by at most this much. The same bound
@@ -225,6 +226,8 @@ enum Step {
     Next,
     /// Go on, and run the compute again at once (a write the snapshot's generation no longer allowed).
     DueNow,
+    /// Go on, and look again after this wait: a member's start moved on ([`starting`]).
+    Soon(SignedDuration),
     /// Go on, but this pass's activity poll of a member that takes new sessions did not answer idle (busy, an
     /// error or no answer within [`ACTIVITY_BOUND`]): the pass takes no idle stop (Fable 7f9a3e3 finding 1).
     NotIdle,
@@ -411,17 +414,23 @@ where
     /// # Errors
     /// The database. The claim then lapses after its lease and another pass plans again.
     pub async fn run(&self) -> Result<Outcome, StoreError> {
+        Ok(self.run_timed().await?.0)
+    }
+
+    /// [`run`](Self::run), and when the compute is due again if that is worth waking the loop for before its timer:
+    /// a start is on its way ([`starting`]).
+    pub(crate) async fn run_timed(&self) -> Result<(Outcome, Option<Timestamp>), StoreError> {
         let now = (self.clock)();
         let Some(claim) = claims::claim(self.store, self.holder, now, LEASE).await? else {
-            return Ok(Outcome::Idle);
+            return Ok((Outcome::Idle, None));
         };
         let key = claim.key;
         let Some(mut f) = self.fence(&claim).await? else {
-            return Ok(Outcome::Lost(key));
+            return Ok((Outcome::Lost(key), None));
         };
         let Some(mut snap) = f.snapshot(now).await? else {
             f.finish(after(now, TIMER)).await?;
-            return Ok(Outcome::Gone(key));
+            return Ok((Outcome::Gone(key), None));
         };
         if self.policy.router_on {
             let ask = self.specs.wanted_engine_version(&key, &snap.compute);
@@ -454,6 +463,7 @@ where
             self.admitted(&key, &snap).await;
         }
         let (mut queued, mut due_now) = (false, false);
+        let mut soon: Option<SignedDuration> = None;
         // A draining member's step goes last, so a start asked during the drain is inserted first.
         let draining = |a: &&Action| match a {
             Action::Stop { drain, .. } => *drain,
@@ -475,14 +485,18 @@ where
                 Step::NotIdle => idle_confirmed = false,
                 Step::Queued => queued = true,
                 Step::DueNow => due_now = true,
-                Step::Lost => return Ok(Outcome::Lost(key)),
+                Step::Soon(by) => soon = Some(soon.map_or(by, |s| s.min(by))),
+                Step::Lost => return Ok((Outcome::Lost(key), None)),
             }
         }
         let Some(f) = self.fence(&claim).await? else {
-            return Ok(Outcome::Lost(key));
+            return Ok((Outcome::Lost(key), None));
         };
-        f.finish(next_pass(&plan, queued, due_now, now)).await?;
-        Ok(Outcome::Done(key))
+        let due = next_pass(&plan, queued, due_now, now);
+        // From now, not from the pass's begin: a backend may take its time to start a member.
+        let soon = soon.map(|by| after((self.clock)(), by));
+        f.finish(soon.map_or(due, |at| at.min(due))).await?;
+        Ok((Outcome::Done(key), soon))
     }
 
     /// Makes the computes due whose turn in the start queue has come, after the commit that gave a slot back (a claim
@@ -566,7 +580,7 @@ where
                 None => Ok(Step::Next),
             },
             Action::Observe(id) => match member(id) {
-                Some(m) => self.observe(claim, snap, m).await,
+                Some(m) => Ok(self.observed(m, self.observe(claim, snap, m).await?)),
                 None => Ok(Step::Next),
             },
             Action::RenewToken(id) => match member(id) {
@@ -739,7 +753,7 @@ where
         f.commit().await?;
         self.count_wait(waited);
         self.admitted(&claim.key, snap).await;
-        Ok(Step::Next)
+        Ok(Step::Soon(SignedDuration::ZERO))
     }
 
     /// Counts the wait of a start that got its slot, once the transaction that gave it is committed.
@@ -959,6 +973,7 @@ where
             f.update_member(&row, (self.clock)()).await?;
             // What `create` wrote, so the first pass that sees the member running sends no reload.
             f.trust_renewed(row.id, &spec.trust.version(), None).await?;
+            starting::engine_told(&mut f, snap, &row, (self.clock)()).await?;
             f.commit().await?;
         }
         let Some(r) = row.backend_ref.clone() else {
@@ -973,15 +988,11 @@ where
             }
         }
         row.started_at = Some((self.clock)());
-        self.commit_event(
-            claim,
-            snap,
-            &row,
-            MemberEvent::BackendAccepted,
-            None,
-            "start accepted",
-        )
-        .await
+        let (event, text) = (MemberEvent::BackendAccepted, "start accepted");
+        let step = self
+            .commit_event(claim, snap, &row, event, None, text)
+            .await?;
+        Ok(starting::soon(step, starting::FIRST_CHECK))
     }
 
     /// Gives a pending member its user of `compute.local_users` in its own fence: the user, or the step the pass
@@ -1008,6 +1019,9 @@ where
                 let mut row = m.clone();
                 row.state_reason = Some(waiting.to_owned());
                 f.update_member(&row, (self.clock)()).await?;
+                let why = "every user of compute.local_users is taken; one of this compute's is being freed";
+                f.start_waits(&snap.compute.name, m.id, why, (self.clock)())
+                    .await?;
                 f.commit().await?;
             }
             return Ok(Err(Step::Next));
@@ -1024,35 +1038,6 @@ where
         )
         .await
         .map(Err)
-    }
-
-    async fn start_error(
-        &self,
-        claim: &ComputeClaim,
-        snap: &Snapshot,
-        m: &MemberRow,
-        e: &BackendError,
-    ) -> Result<Step, StoreError> {
-        if e.is_retryable() {
-            // Tried again until the start timeout, whose reason does not name this one.
-            (self.on_failure)(&MemberFailure {
-                key: claim.key,
-                compute_name: &snap.compute.name,
-                member_id: m.id,
-                reason: START_RETRIED,
-                message: &e.to_string(),
-            });
-            return Ok(Step::Next);
-        }
-        self.commit_event(
-            claim,
-            snap,
-            m,
-            MemberEvent::StartFailed,
-            None,
-            &e.to_string(),
-        )
-        .await
     }
 
     async fn observe(
@@ -1309,11 +1294,17 @@ where
                 )
                 .await;
         }
+        let Some(mut f) = self.fence(claim).await? else {
+            return Ok(Step::Lost);
+        };
+        let waited = f.start_wait(m.id).await?;
+        drop(f);
         let message = with_output(
             format!(
-                "not ready within {} s{}",
+                "not ready within {} s{}{}",
                 self.policy.start_timeout.as_secs(),
-                identity.unwrap_or_default()
+                identity.unwrap_or_default(),
+                waited.map_or_else(String::new, |why| format!(": {why}"))
             ),
             output.as_deref(),
         );
