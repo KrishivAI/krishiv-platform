@@ -13,9 +13,9 @@
   import { untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
-  import { api, body } from "#lib/api/client.ts";
+  import { api, body, workspaceIds } from "#lib/api/client.ts";
   import { newJobCompute } from "#lib/computes/only.ts";
-  import { usableComputesNow, usableComputesQuery } from "#lib/computes/queries.ts";
+  import { addressOf, usableComputesNow, usableComputesQuery } from "#lib/computes/queries.ts";
   import { showSection } from "#lib/frame/sections.svelte.ts";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
@@ -60,16 +60,19 @@
     mutationFn: async ({ to, v }: { to: string; v: JobFormValues }) => {
       const now = v.compute ? undefined : await usableComputesNow(client, to);
       const compute = now ? newJobCompute(now.items) : v.compute;
-      return body(
+      const id = now?.ws ?? (await workspaceIds.idOf(to));
+      const job = body(
         await api.POST("/api/v1/w/{ws}/jobs", {
-          params: { path: { ws: now?.ws ?? to } },
+          params: { path: { ws: id } },
           body: { name: v.name.trim(), definition: definitionOf({ ...v, compute }) },
         }),
       );
+      return { job, at: await addressOf(to, id) };
     },
-    onSuccess: async (job: { id: string }, { to }) => {
+    onSuccess: async ({ job, at }, { to }) => {
       await client.invalidateQueries({ queryKey: jobKeys.jobs(to) });
-      if (to === ws) await goto(resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: job.id }));
+      // Of a page that was left, `ws` stays the old one: the address tells.
+      if (to === page.params.ws) await goto(resolve("/(app)/w/[ws]/jobs/[job]", { ws: at, job: job.id }));
     },
   }));
 </script>

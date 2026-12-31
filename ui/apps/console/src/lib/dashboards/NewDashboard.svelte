@@ -8,7 +8,7 @@
   import { createMutation, useQueryClient } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
   import { boardCompute, onlyCompute } from "#lib/computes/only.ts";
-  import { usableComputesNow } from "#lib/computes/queries.ts";
+  import { addressOf, usableComputesNow } from "#lib/computes/queries.ts";
   import * as e from "#lib/i18n/gen/dashboards-edit.ts";
   import * as m from "#lib/i18n/gen/dashboards.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -37,14 +37,15 @@
       const { ws: id, items } = await usableComputesNow(client, o.to);
       const only = onlyCompute(items);
       const compute = only ? boardCompute(only.name) : null;
-      return createDashboard(id, o.name, { ...blankDocument(o.title), ...(compute ? { compute } : {}) });
+      const made = await createDashboard(id, o.name, { ...blankDocument(o.title), ...(compute ? { compute } : {}) });
+      return { made, at: await addressOf(o.to, id) };
     },
-    onSuccess: async (made, o) => {
-      client.setQueryData(dashboardQuery(o.to, made.id).queryKey, made);
+    onSuccess: async ({ made, at }, o) => {
+      client.setQueryData(dashboardQuery(at, made.id).queryKey, made);
       void client.invalidateQueries({ queryKey: dashboardsKey(o.to), refetchType: "none" });
       if (o.to !== page.params.ws || o.opened !== opened) return;
       open = false;
-      await goto(resolve("/(app)/w/[ws]/dashboards/[dashboard]/edit", { ws: o.to, dashboard: made.id }));
+      await goto(resolve("/(app)/w/[ws]/dashboards/[dashboard]/edit", { ws: at, dashboard: made.id }));
     },
   }));
   // Only while the name shown is the one refused.

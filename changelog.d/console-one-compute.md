@@ -1,4 +1,5 @@
 - Changed: with only one compute that you may use, the console's job form and dashboard settings use it and show no list
-  to choose from. A saved job or dashboard that runs elsewhere stays there until you move it.
+  to choose from. While that compute waits for a person to start it, a job may also run elsewhere. A saved job or
+  dashboard that runs elsewhere stays there until you move it.
 - Changed: the console's lists of computes to choose from leave out the computes made for a job run or a pipeline.
 - Added: the console's Computes page says when a second compute helps, while there is only one.

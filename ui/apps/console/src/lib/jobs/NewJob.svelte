@@ -7,11 +7,11 @@
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { createMutation, useQueryClient } from "@tanstack/svelte-query";
-  import { api, ApiError, body } from "#lib/api/client.ts";
+  import { api, ApiError, body, workspaceIds } from "#lib/api/client.ts";
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
   import * as m from "#lib/i18n/gen/jobs-new.ts";
   import { newJobCompute } from "#lib/computes/only.ts";
-  import { usableComputesNow } from "#lib/computes/queries.ts";
+  import { addressOf, usableComputesNow } from "#lib/computes/queries.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import FormDialog from "#lib/ui/FormDialog.svelte";
   import ListRow from "#lib/ui/ListRow.svelte";
@@ -51,22 +51,23 @@
     // and its own `ws` stays the old one: the address tells.
     mutationFn: async (to: string) => {
       const sent = $state.snapshot(values);
-      let id = to;
+      let id: string;
       if (sent.compute === "") {
         const now = await usableComputesNow(client, to);
         id = now.ws;
         sent.compute = newJobCompute(now.items);
-      }
-      return body(
+      } else id = await workspaceIds.idOf(to);
+      const job = body(
         await api.POST("/api/v1/w/{ws}/jobs", {
           params: { path: { ws: id } },
           body: { name: sent.name.trim(), definition: definitionOf(sent) },
         }),
       );
+      return { job, at: await addressOf(to, id) };
     },
-    onSuccess: async (job: { id: string }, to) => {
+    onSuccess: async ({ job, at }, to) => {
       await client.invalidateQueries({ queryKey: jobKeys.jobs(to) });
-      if (to === page.params.ws) await goto(resolve("/(app)/w/[ws]/jobs/[job]", { ws: to, job: job.id }));
+      if (to === page.params.ws) await goto(resolve("/(app)/w/[ws]/jobs/[job]", { ws: at, job: job.id }));
     },
   }));
 

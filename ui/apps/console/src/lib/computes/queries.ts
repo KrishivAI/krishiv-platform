@@ -76,6 +76,13 @@ export async function usableComputesNow(client: QueryClient, name: string) {
 }
 
 /**
+ * The workspace's part of the address after a save: its name, or its id when the name is another workspace's by now or
+ * the names cannot be read. The console opens both.
+ */
+export const addressOf = async (name: string, id: string): Promise<string> =>
+  (await workspaceIds.idOf(name).catch(() => undefined)) === id ? name : id;
+
+/**
  * The id `compute.default` names, or null when the workspace sets none or the read fails: the pickers then go on
  * without it (picker.ts), so a failed read never stops a run.
  */

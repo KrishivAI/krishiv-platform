@@ -452,4 +452,6 @@ test("a new dashboard stays in its workspace when the name goes to another one w
   free[0]!();
   const posts = () => stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith("/dashboards"));
   await expect.poll(() => posts().map((s) => s.path)).toEqual([`${WS}/dashboards`]);
+  // The editor opens by the workspace's id: the name leads to the other one.
+  await expect(page).toHaveURL(new RegExp(`${WS.replace("/api/v1", "")}/dashboards/[^/]+/edit$`));
 });

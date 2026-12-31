@@ -2,10 +2,10 @@
 <!-- Copyright 2026 Krishiv AI -->
 <!-- Where a job runs: automatic, a compute this person can use, or one of a size made for each run. The saved value
      stays chosen when the lists do not have it or cannot be read. With one compute there is no list: a saved
-     job shows what it has. An empty value is a new job where nobody chose: it shows where that job will run. -->
+     job shows what it has. One that waits for a person to start it leaves a choice, so there the list stays. An empty value is a new job where nobody chose: it shows where that job will run. -->
 <script lang="ts">
   import { createQuery } from "@tanstack/svelte-query";
-  import { newJobCompute, onlyCompute, sameCompute } from "#lib/computes/only.ts";
+  import { newJobCompute, onlyCompute, sameCompute, waitsForStart } from "#lib/computes/only.ts";
   import OnlyCompute from "#lib/computes/OnlyCompute.svelte";
   import { usableComputesQuery } from "#lib/computes/queries.ts";
   import { computeSizesQuery } from "#lib/computes/sizes.ts";
@@ -27,10 +27,11 @@
   const now = $derived(value || own);
   const choices = $derived(computeChoices(computes.data?.items ?? [], sizes.data?.items ?? [], now));
   const only = $derived(onlyCompute(computes.data?.items));
+  const settled = $derived(only !== undefined && !waitsForStart(only));
   const unread = $derived(computes.isError || sizes.isError);
 </script>
 
-{#if only || computes.isPending}
+{#if settled || computes.isPending}
   <OnlyCompute
     {id}
     label={em.formCompute()}

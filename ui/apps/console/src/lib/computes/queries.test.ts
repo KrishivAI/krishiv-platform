@@ -3,7 +3,7 @@
 import { QueryClient, QueryObserver } from "@tanstack/svelte-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { api, workspaceIds } from "#lib/api/client.ts";
-import { usableComputesNow, usableComputesQuery } from "./queries";
+import { addressOf, usableComputesNow, usableComputesQuery } from "./queries";
 
 const X = "ws_01jde6x3rgf8xsrbaebxn7q37a";
 
@@ -45,4 +45,13 @@ it("a save reads the computes by the workspace's id, and an older read does not 
   asked[2]?.answer("bi");
   await vi.waitFor(() => expect(shown()).toEqual(["bi"]));
   stop();
+});
+
+it("the address after a save has the name only while it is this workspace's", async () => {
+  const idOf = vi.spyOn(workspaceIds, "idOf").mockResolvedValue(X);
+  expect(await addressOf("acme", X)).toBe("acme");
+  idOf.mockResolvedValue("ws_other");
+  expect(await addressOf("acme", X)).toBe(X);
+  idOf.mockRejectedValue(new Error("offline"));
+  expect(await addressOf("acme", X)).toBe(X);
 });

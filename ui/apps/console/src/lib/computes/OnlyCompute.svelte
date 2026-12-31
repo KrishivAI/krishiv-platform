@@ -29,9 +29,23 @@
   }
 </script>
 
-<div class="k-field" class:k-field--error={problem} role="group" aria-labelledby="{id}-l">
+<div
+  class="k-field"
+  class:k-field--error={problem}
+  role="group"
+  aria-labelledby="{id}-l"
+  aria-describedby={problem ? `${id}-e` : undefined}
+>
   <span class="k-label" id="{id}-l">{label}</span>
-  <p {id} bind:this={shown} tabindex="-1" data-problem={problem ? "" : undefined}>{text}</p>
+  <p
+    {id}
+    bind:this={shown}
+    tabindex="-1"
+    aria-describedby={problem ? `${id}-e` : undefined}
+    data-problem={problem ? "" : undefined}
+  >
+    {text}
+  </p>
   {#if problem}<p class="k-field-msg" id="{id}-e">{problem}</p>{/if}
   {#if move}
     <div>

@@ -3,7 +3,7 @@
 // With exactly one compute that a person may use there is nothing to choose: the forms use it and show no list.
 import type { Compute } from "./model.ts";
 
-type Usable = Pick<Compute, "name" | "kind" | "privileges">;
+type Usable = Pick<Compute, "name" | "kind" | "privileges" | "start_refusal">;
 
 /** A compute to choose: not one that the server made for a run or a pipeline. */
 export const toChoose = (c: Pick<Compute, "kind">): boolean => c.kind !== "job" && c.kind !== "pipeline";
@@ -14,13 +14,17 @@ export function onlyCompute<C extends Pick<Usable, "kind">>(usable: readonly C[]
   return own.length === 1 ? own[0] : undefined;
 }
 
+/** Whether only a person's Start brings it back: a run on a schedule waits in the queue until then. */
+export const waitsForStart = (c: Pick<Compute, "start_refusal">): boolean =>
+  c.start_refusal === "stopped_by_user" || c.start_refusal === "crash_loop";
+
 /**
  * Where a new job runs until the person chooses: on the only compute, else `auto`. The server's `auto` makes a compute
- * for each run and never takes a shared one. A run needs `RUN` on the compute it names.
+ * for each run and never takes a shared one. A run needs `RUN` on the compute it names, and one that may start.
  */
 export function newJobCompute(usable: readonly Usable[] | undefined): string {
   const only = onlyCompute(usable);
-  return only?.privileges.includes("RUN") ? `shared:${only.name}` : "auto";
+  return only?.privileges.includes("RUN") && !waitsForStart(only) ? `shared:${only.name}` : "auto";
 }
 
 /** Whether two compute names, or two `shared:<name>`, are the same one: the server finds a name in any case. */

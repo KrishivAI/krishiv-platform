@@ -3,7 +3,12 @@
 import { describe, expect, it } from "vitest";
 import { boardCompute, boardRunsOn, newJobCompute, onlyCompute, sameCompute } from "./only";
 
-const compute = (name: string, kind = "shared", privileges = ["USE", "RUN"]) => ({ name, kind, privileges });
+const compute = (name: string, kind = "shared", privileges = ["USE", "RUN"]) => ({
+  name,
+  kind,
+  privileges,
+  start_refusal: null,
+});
 
 describe("the only compute", () => {
   it("is the one compute a person may use", () => {
@@ -28,6 +33,11 @@ describe("a new job", () => {
     expect(newJobCompute([])).toBe("auto");
     expect(newJobCompute([compute("etl"), compute("bi")])).toBe("auto");
     expect(newJobCompute([compute("etl", "shared", ["USE"])])).toBe("auto");
+  });
+  it("does not wait on a compute that only a person's Start brings back", () => {
+    expect(newJobCompute([{ ...compute("etl"), start_refusal: "stopped_by_user" }])).toBe("auto");
+    expect(newJobCompute([{ ...compute("etl"), start_refusal: "crash_loop" }])).toBe("auto");
+    expect(newJobCompute([{ ...compute("etl"), start_refusal: "quota" }])).toBe("shared:etl");
   });
 });
 
