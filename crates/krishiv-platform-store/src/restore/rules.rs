@@ -62,7 +62,15 @@ impl TableRule {
     /// Whether a restore or a release runs a statement on the table.
     #[must_use]
     pub const fn has_statements(&self) -> bool {
-        !self.on_restore.is_empty() || !self.on_release.is_empty()
+        self.on_restore_any() || self.on_release_any()
+    }
+
+    pub(crate) const fn on_restore_any(&self) -> bool {
+        !self.on_restore.is_empty()
+    }
+
+    pub(crate) const fn on_release_any(&self) -> bool {
+        !self.on_release.is_empty()
     }
 
     /// With the statements of the restore.

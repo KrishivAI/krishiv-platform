@@ -36,6 +36,12 @@ const ALLOWED: &[(&str, &str)] = &[
     ("crates/platformd/src/backup/routes.rs", "AssertSqlSafe"),
     ("crates/platformd/src/backup/health.rs", "AssertSqlSafe"),
     ("crates/platformd/src/backup/dump.rs", "AssertSqlSafe"),
+    // The applied migrations of a plug-in, from its own record table: the name is the plug-in's, which holds only lower
+    // case letters and digits, between fixed words.
+    (
+        "crates/krishiv-platform-store/src/plugin.rs",
+        "AssertSqlSafe",
+    ),
     // `platformd doctor` reads `schema_compat`, the one row that belongs to no organization, in a transaction
     // it rolls back (CLI-n).
     (

@@ -111,7 +111,7 @@ const UNNAMED_PARAMS: [&str; 2] = ["code", "path"];
 ///    route table assembles;
 /// 2. an action names the operation of each entry that records it, and each path parameter of such an entry has an
 ///    object's kind;
-/// 3. the process starts, and one pass of all the extensions' work succeeds, with unique names;
+/// 3. the process starts, which refuses a table without its tenancy policies, and one pass of all the extensions' work succeeds, with unique names;
 /// 4. a member of one workspace gets `404` on every `/api/v1/w/{ws}` route of another;
 /// 5. the list of audit actions has theirs.
 ///
@@ -154,8 +154,10 @@ fn records_are_declared(ext: &Extensions) -> Result<(), SuiteError> {
     let actions = ext.plugin_actions();
     let own = ext.plugin_params();
     let known = |param: &str| {
-        let platform = OBJECT_PARAMS.iter().copied().flatten();
-        platform.chain(&own).any(|(name, _)| *name == param) || UNNAMED_PARAMS.contains(&param)
+        let mut platform = OBJECT_PARAMS.iter().copied().flatten();
+        platform.any(|(name, _)| *name == param)
+            || own.iter().any(|(_, name, _)| *name == param)
+            || UNNAMED_PARAMS.contains(&param)
     };
     for entry in ext.plugin_entries() {
         let (Audit::Action(action) | Audit::AuditedRead(action)) = entry.makes() else {

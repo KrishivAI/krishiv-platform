@@ -98,7 +98,7 @@ use krishiv_platform_jobs::logs::RunLogs;
 use krishiv_platform_records::queries::Queries;
 use krishiv_platform_records::serve::{IngestCounters, IngestService};
 use krishiv_platform_store::migrate::Release;
-use krishiv_platform_store::plugin::missing_tables;
+use krishiv_platform_store::plugin::database_faults;
 use krishiv_platform_store::queue::housekeeping::Work;
 use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_types::clock::{Clock, SystemClock};
@@ -758,23 +758,24 @@ async fn finish(
     })
 }
 
-/// Refuses a database that lacks a plug-in's table: a plug-in was linked in and `migrate` has not run since.
+/// Refuses a database that is not ready for a plug-in: `migrate` has not run since it or its migrations were linked in,
+/// or `migrate` refused its tables.
 async fn check_plugin_tables(store: &Store, ext: &Extensions) -> Result<(), ServeError> {
     let schemas = ext.schemas();
     if schemas.is_empty() {
         return Ok(());
     }
-    let missing = step("the plug-ins' tables", async {
+    let faults = step("the plug-ins' tables", async {
         let mut tx = store.cross_organization().await?;
-        missing_tables(&mut tx, &schemas).await
+        database_faults(&mut tx, &schemas).await
     })
     .await?;
-    if missing.is_empty() {
+    if faults.is_empty() {
         return Ok(());
     }
     Err(ServeError::Config(format!(
-        "the database lacks tables of the linked plug-ins ({}): run `platformd migrate`",
-        missing.join(", ")
+        "the database is not ready for the linked plug-ins ({}): run `platformd migrate`",
+        faults.join("; ")
     )))
 }
 

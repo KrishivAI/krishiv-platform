@@ -1190,17 +1190,22 @@ async fn outside_public(
     Ok(())
 }
 
+/// The record of a plug-in's migrations: the start of a serving process reads what is applied.
+const PLUGIN_RECORD: InstallWide = InstallWide {
+    table: "_ext_<plug-in>_migrations",
+    row_security: false,
+    grants: &[(XORG, "SELECT (success)"), (XORG, "SELECT (version)")],
+};
+
 /// The entry of the install-wide table `name`, if it is one. The record of a plug-in's migrations, `_ext_<plug-in>_migrations`,
-/// has the platform's own record's entry: no role but the owner reads it.
+/// has the entry [`PLUGIN_RECORD`].
 fn install_wide(name: &str) -> Option<&'static InstallWide> {
     let plugin = name
         .strip_prefix("_ext_")
         .and_then(|rest| rest.strip_suffix("_migrations"));
-    let name = if plugin.is_some_and(krishiv_platform_store::plugin::is_plugin_name) {
-        "_sqlx_migrations"
-    } else {
-        name
-    };
+    if plugin.is_some_and(krishiv_platform_store::plugin::is_plugin_name) {
+        return Some(&PLUGIN_RECORD);
+    }
     INSTALL_WIDE.iter().find(|entry| entry.table == name)
 }
 

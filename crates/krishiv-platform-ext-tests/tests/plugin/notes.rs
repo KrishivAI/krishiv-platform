@@ -35,9 +35,6 @@ pub(crate) const TABLE: &str = "ext_test_notes";
 /// The action a written note is recorded with.
 pub(crate) const SET: &str = "test_note.set";
 
-/// Whether the plug-in's work has run in this process.
-pub(crate) static COUNTED: AtomicBool = AtomicBool::new(false);
-
 static MIGRATOR: Migrator = sqlx::migrate!("tests/plugin/migrations");
 
 const USE: Credential = Credential::Needs {
@@ -89,7 +86,11 @@ pub(crate) static SET_NOTE: RouteEntry = RouteEntry::new(
 });
 
 /// The plug-in.
-pub(crate) struct Notes;
+#[derive(Default)]
+pub(crate) struct Notes {
+    /// Whether the work of this one has run.
+    pub(crate) counted: Arc<AtomicBool>,
+}
 
 impl Plugin for Notes {
     fn name(&self) -> &'static str {
@@ -137,7 +138,7 @@ impl Plugin for Notes {
     }
 
     fn work(&self, _: &Store) -> Vec<Arc<dyn Work>> {
-        vec![Arc::new(Count)]
+        vec![Arc::new(Count(Arc::clone(&self.counted)))]
     }
 
     fn audit_actions(&self) -> &'static [AuditAction] {
@@ -242,7 +243,7 @@ async fn set(
 }
 
 /// Reads the notes of every organization.
-struct Count;
+struct Count(Arc<AtomicBool>);
 
 impl Work for Count {
     fn name(&self) -> &'static str {
@@ -262,7 +263,7 @@ impl Work for Count {
             sqlx::query("SELECT count(*) FROM ext_test_notes")
                 .execute(&mut **tx)
                 .await?;
-            COUNTED.store(true, Ordering::Relaxed);
+            self.0.store(true, Ordering::Relaxed);
             Ok(Step::Done)
         })
     }

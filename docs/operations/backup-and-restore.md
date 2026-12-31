@@ -69,6 +69,10 @@ Both are destroyed after you end the hold. These things go on:
 know which of them were revoked after it was made. Make new ones; a suspended one never works again. With `--keep-tokens`
 they stay, and a token that was revoked after the backup works again.
 
+A backup can hold rows of a plug-in that the program doing the restore does not have. The restore then stops and names the
+tables, because it does not know which of those rows must end. Restore with the program that has the plug-in, or add
+`--empty-plugins` to go on without those rows; they stay in the backup.
+
 **Repeat the access changes made since the backup.** A member, role or grant that was removed after it is back, and
 nothing can tell you which. The audit log of the old database has them. Look at these before you end the hold:
 

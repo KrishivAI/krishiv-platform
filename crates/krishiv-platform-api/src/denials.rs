@@ -144,8 +144,8 @@ pub struct Denials {
     store: Store,
     clock: Arc<dyn Clock>,
     settings: Arc<[&'static str]>,
-    /// The plug-ins' path parameters and the kinds of their objects, named by UUID.
-    plugins: Arc<[(&'static str, &'static str)]>,
+    /// The path parameters of the plug-ins' routes and the kinds of their objects, named by UUID.
+    plugins: Arc<[(&'static RouteEntry, &'static str, &'static str)]>,
 }
 
 /// The object a record names.
@@ -184,12 +184,13 @@ impl Denials {
         self
     }
 
-    /// Lets a record name what these path parameters of plug-in routes hold, each with its object's kind, when it is a
-    /// UUID. A parameter of [`OBJECT_PARAMS`] keeps its meaning.
+    /// Lets a record name what these path parameters hold, each of the route it is given with and with its object's
+    /// kind, when it is a UUID. On every other route the parameter stays out of the records, and one of
+    /// [`OBJECT_PARAMS`] keeps its meaning.
     #[must_use]
     pub fn objects(
         mut self,
-        params: impl IntoIterator<Item = (&'static str, &'static str)>,
+        params: impl IntoIterator<Item = (&'static RouteEntry, &'static str, &'static str)>,
     ) -> Self {
         self.plugins = params.into_iter().collect();
         self
@@ -325,8 +326,10 @@ impl Denials {
                 .flatten()
                 .find(|(param, _)| param == name)
             else {
-                let of_plugin = self.plugins.iter().find(|(param, _)| param == name);
-                if let (Some((_, kind)), Ok(id)) = (of_plugin, text.parse::<Uuid>()) {
+                let of_plugin = self.plugins.iter().find(|(of, param, _)| {
+                    of.method == entry.method && of.path == entry.path && param == name
+                });
+                if let (Some((_, _, kind)), Ok(id)) = (of_plugin, text.parse::<Uuid>()) {
                     return Ok(Named::new(kind, id.to_string()));
                 }
                 continue;

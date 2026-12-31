@@ -35,13 +35,13 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
-use notes::{COUNTED, LIST_NOTES, Notes, SET, SET_NOTE, TABLE};
+use notes::{LIST_NOTES, Notes, SET, SET_NOTE, TABLE};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
 fn with_notes() -> Extensions {
     Extensions {
-        plugins: vec![Arc::new(Notes)],
+        plugins: vec![Arc::new(Notes::default())],
         ..Extensions::open()
     }
 }
@@ -244,12 +244,17 @@ async fn a_database_in_use_gains_the_table_and_the_routes_keep_workspaces_apart(
     let db = TestDb::new().await?;
     let tenants = Tenants::new(&db).await?;
     let [(one, first), (two, second)] = &tenants.workspaces;
-    let ext = with_notes();
+    let notes = Notes::default();
+    let counted = Arc::clone(&notes.counted);
+    let ext = Extensions {
+        plugins: vec![Arc::new(notes)],
+        ..Extensions::open()
+    };
 
     let refused = start_with(&config(&db)?, &ext).await.err();
     let refused = refused.map(|e| e.to_string()).unwrap_or_default();
     assert!(
-        refused.contains(TABLE) && refused.contains("platformd migrate"),
+        refused.contains("the plug-in `test`") && refused.contains("platformd migrate"),
         "a start before `migrate`: {refused}"
     );
 
@@ -278,7 +283,7 @@ async fn a_database_in_use_gains_the_table_and_the_routes_keep_workspaces_apart(
     }
     // The housekeeping loop runs the plug-in's work with the platform's own.
     let mut waits = 0;
-    while !COUNTED.load(Ordering::Relaxed) {
+    while !counted.load(Ordering::Relaxed) {
         assert!(waits < 300, "the plug-in's work did not run");
         waits += 1;
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -293,6 +298,21 @@ async fn a_database_in_use_gains_the_table_and_the_routes_keep_workspaces_apart(
     let mut expected = vec![(*one, "allowed".to_owned()), (*two, "allowed".to_owned())];
     expected.sort();
     assert_eq!(records, expected);
+
+    // A refused call of the plug-in's route names its object.
+    let named: Vec<(String, String)> = sqlx::query_as(
+        "SELECT object_kind, object_id FROM audit_records WHERE action = $1 AND outcome <> 'allowed'",
+    )
+    .bind(SET)
+    .fetch_all(&mut admin)
+    .await?;
+    assert_eq!(
+        named,
+        [(
+            "test_note".to_owned(),
+            note.trim_start_matches('/').to_owned()
+        )]
+    );
 
     // The binary without the plug-in serves the same database.
     server.stop().await?;
@@ -351,10 +371,31 @@ async fn a_restore_and_a_purge_treat_the_table_as_declared() -> TestResult {
     };
     let rules: Vec<_> = tables().map(|table| table.rule).collect();
     let mut owner = db.connect(Role::Owner).await?;
+    // The binary without the plug-in does not know which of the rows must go.
+    assert_eq!(
+        restore::unlinked(&mut owner, &rules).await?,
+        Vec::<String>::new()
+    );
+    assert_eq!(restore::unlinked(&mut owner, &[]).await?, [TABLE]);
+    let refused = restore::begin(&mut owner, restored).await.err();
+    let refused = refused.map(|e| e.to_string()).unwrap_or_default();
+    assert!(refused.contains(TABLE), "{refused}");
+    assert!(!restore::held(&mut owner).await?, "a refused restore holds");
     let changed = restore::begin_with(&mut owner, restored, &rules).await?;
     let rows = changed.iter().find(|c| c.table == TABLE).map(|c| c.rows);
     assert_eq!(rows, Some(1));
     assert_eq!(held(&db).await?, Vec::<Uuid>::new());
+
+    // Asked to, it goes on without them.
+    tenants.fill(&db).await?;
+    assert_eq!(restore::empty_unlinked(&mut owner, &[]).await?, [TABLE]);
+    assert_eq!(held(&db).await?, Vec::<Uuid>::new());
+    let again = Restored {
+        restored_at: restored_at.checked_add(1.second())?,
+        ..restored
+    };
+    restore::begin(&mut owner, again).await?;
+    assert_eq!(catalog::check(&mut admin).await?, Vec::<String>::new());
     Ok(())
 }
 

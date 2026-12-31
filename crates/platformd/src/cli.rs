@@ -138,15 +138,16 @@ async fn restore(rest: &[String], ext: &Extensions) -> ExitCode {
     let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
     let ended = match rest.as_slice() {
         ["prepare", database, backup, options @ ..]
-            if options
-                .iter()
-                .all(|option| matches!(*option, "--dry-run" | "--keep-tokens")) =>
+            if options.iter().all(|option| {
+                matches!(*option, "--dry-run" | "--keep-tokens" | "--empty-plugins")
+            }) =>
         {
             let wanted = Wanted {
                 backup: (*backup).to_owned(),
                 database: (*database).to_owned(),
                 dry_run: options.contains(&"--dry-run"),
                 keep_tokens: options.contains(&"--keep-tokens"),
+                empty_plugins: options.contains(&"--empty-plugins"),
             };
             async {
                 let kit = read_kit().await?;
@@ -196,7 +197,7 @@ async fn restore(rest: &[String], ext: &Extensions) -> ExitCode {
         _ => {
             let _ = writeln!(
                 std::io::stderr().lock(),
-                "platformd restore: usage: platformd restore prepare DATABASE BACKUP [--dry-run] [--keep-tokens] | authority [--undo] BACKUP | check-files | accept TABLE | held | release"
+                "platformd restore: usage: platformd restore prepare DATABASE BACKUP [--dry-run] [--keep-tokens] [--empty-plugins] | authority [--undo] BACKUP | check-files | accept TABLE | held | release"
             );
             return ExitCode::from(2);
         }

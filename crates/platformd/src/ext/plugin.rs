@@ -69,7 +69,7 @@ pub trait Plugin: Send + Sync {
     }
 
     /// The path parameters of its routes that hold an object's UUID, each with the object's kind: a record of a refused
-    /// call names the object. A parameter that is a secret is not here.
+    /// call of such a route names the object. A parameter that is a secret is not here.
     fn object_params(&self) -> &'static [(&'static str, &'static str)] {
         &[]
     }
@@ -196,9 +196,19 @@ impl Extensions {
         self.plugins.iter().flat_map(|p| p.events()).collect()
     }
 
-    pub(crate) fn plugin_params(&self) -> Vec<(&'static str, &'static str)> {
-        let params = self.plugins.iter().flat_map(|p| p.object_params());
-        params.copied().collect()
+    /// Each plug-in's parameters, once for each of its own routes that has them.
+    pub(crate) fn plugin_params(&self) -> Vec<(&'static RouteEntry, &'static str, &'static str)> {
+        let mut params = Vec::new();
+        for plugin in &self.plugins {
+            for entry in plugin.entries() {
+                for (param, kind) in plugin.object_params() {
+                    if entry.path.contains(&format!("{{{param}}}")) {
+                        params.push((entry, *param, *kind));
+                    }
+                }
+            }
+        }
+        params
     }
 
     pub(crate) fn plugin_work(&self, store: &Store) -> Vec<Arc<dyn Work>> {
@@ -234,6 +244,7 @@ fn dotted(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use krishiv_platform_api::{Credential, Method};
     use krishiv_platform_types::AuditRecords;
 
     struct Named {
@@ -304,6 +315,51 @@ mod tests {
             ..named("one")
         };
         assert_eq!(refusal(vec![one, named("two")]), None);
+    }
+
+    /// `path` is in routes of the platform too, whose records leave it out.
+    #[test]
+    fn a_parameter_has_its_kind_on_the_plugins_own_routes_only() {
+        static OWN: RouteEntry = RouteEntry::new(
+            Method::Put,
+            "/api/v1/w/{ws}/test-pages/{path}",
+            Credential::Needs {
+                verb: "use",
+                resource_kind: "workspace",
+            },
+            Audit::ReadNotRecorded,
+        );
+        static OTHER: RouteEntry = RouteEntry::new(
+            Method::Get,
+            "/api/v1/w/{ws}/test-pages",
+            Credential::Needs {
+                verb: "use",
+                resource_kind: "workspace",
+            },
+            Audit::ReadNotRecorded,
+        );
+        struct Pages;
+        impl Plugin for Pages {
+            fn name(&self) -> &'static str {
+                "pages"
+            }
+            fn entries(&self) -> Vec<&'static RouteEntry> {
+                vec![&OWN, &OTHER]
+            }
+            fn object_params(&self) -> &'static [(&'static str, &'static str)] {
+                &[("path", "page"), ("task_key", "page")]
+            }
+        }
+        let ext = Extensions {
+            plugins: vec![Arc::new(Pages)],
+            ..Extensions::open()
+        };
+        let params: Vec<_> = ext
+            .plugin_params()
+            .into_iter()
+            .map(|(entry, param, kind)| (entry.path, param, kind))
+            .collect();
+        assert_eq!(params, [(OWN.path, "path", "page")]);
     }
 
     #[test]
