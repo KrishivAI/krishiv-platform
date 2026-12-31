@@ -273,7 +273,8 @@ async fn locked(
 }
 
 /// Under `oidc_only`, the active organization admins who sign in through provider `id` today, of whichever table, and
-/// through no other enabled provider; empty under any other setting. The caller holds the provider rows' locks.
+/// through no other enabled provider; empty under any other setting. The caller holds the organization's advisory lock
+/// and the provider rows' locks ([`ways_in::lock_providers`]).
 pub(crate) async fn losing_access(
     conn: &mut PgConnection,
     org_id: Uuid,

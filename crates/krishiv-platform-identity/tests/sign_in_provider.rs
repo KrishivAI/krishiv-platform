@@ -351,9 +351,9 @@ async fn a_disable_waits_for_a_setting_that_began_before_the_provider_was_there(
         let mut setting = store.organization(org).await?;
         ways_in::lock_admins(&mut setting, org).await?;
         let id = if added {
-            *add(&store, org, "urn:acme").await?.id.as_uuid()
+            add(&store, org, "urn:acme").await?.id.as_uuid()
         } else {
-            *add_oidc(&store, org).await?.id.as_uuid()
+            add_oidc(&store, org).await?.id.as_uuid()
         };
         assert_eq!(
             ways_in::without(&mut setting, org, "oidc_only", None).await?,

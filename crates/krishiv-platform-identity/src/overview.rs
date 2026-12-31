@@ -155,7 +155,7 @@ const COUNTS: &str = concat!(
     methods_cte!(),
     "SELECT o.name, to_char(o.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS created_at, \
        c.*, i.*, r.needs_reset, t.active_tokens, w.workspaces, a.administrators, \
-       d.oidc_providers \
+       d.oidc_providers, e.added_providers \
 FROM organizations o \
 CROSS JOIN LATERAL ( \
     SELECT count(*) FILTER (WHERE kind = 'person' AND state = 'active') AS active, \

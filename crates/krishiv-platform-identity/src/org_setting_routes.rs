@@ -32,12 +32,12 @@
 //! `If-Match` reads again and writes once more (the last write wins).
 //!
 //! **An admin keeps a way in (section 6a rules 1a and 3).** A `PUT` of `sign_in.methods` first takes the locks of
-//! [`krishiv_platform_store::ways_in::lock_admins`]: the organization's advisory lock, which a new `org_admin`
-//! binding takes too, its OIDC provider rows (the contract [`crate::oidc_provider`] states), then the credential
-//! rows of its admins, in id order. [`crate::credential::delete`] locks the person's rows before it reads the
-//! setting, so whichever of the two waits sees the other's commit in its next statement, and they cannot both go
-//! through on stale reads. It then refuses with `409` [`ADMINS_WOULD_LOSE_ACCESS`] when an
-//! active organization admin has no credential the new value accepts: a passkey, or a password with a one-time
+//! [`krishiv_platform_store::ways_in::lock_admins`]: the organization's advisory lock, which a new `org_admin` binding
+//! and a disable or delete of a provider take too, its OIDC provider rows, the rows of its added providers, then the
+//! credential rows of its admins, in id order. [`crate::credential::delete`] locks the person's rows before it reads
+//! the setting, so whichever of the two waits sees the other's commit in its next statement, and they cannot both go
+//! through on stale reads. It then refuses with `409` [`ADMINS_WOULD_LOSE_ACCESS`] when an active organization admin
+//! has no credential the new value accepts: a passkey, or a password with a one-time
 //! code, or a password inside the enrolment window (`password_and_second_step`); a passkey (`passkey_only`); a
 //! subject of an enabled provider (`oidc_only`). `details.admins` names each (`{id, name}`); nothing changes. A `PUT`
 //! of `sign_in.second_steps` takes the same locks and is refused the same way under `password_and_second_step`.
