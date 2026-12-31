@@ -7,6 +7,7 @@ use std::time::Duration;
 use krishiv_platform_api::sandboxes::{RequestedBy, ResultFile};
 use krishiv_platform_sandbox_backend::SandboxRef;
 use krishiv_platform_types::log::Cause;
+use krishiv_sandbox_protocol::FileName;
 
 use super::{Inner, Work};
 use crate::cause;
@@ -39,9 +40,13 @@ impl Inner {
     /// Keeps the results of a task whose command has ended. One that is not there, or cannot be kept, is left out: the
     /// sandbox's end does not wait for it. After a manager that was cut short the next one does it again, and what is
     /// kept already stays as it is.
-    pub(super) async fn keep_results(&self, row: &Row) {
+    ///
+    /// Answers the names that are kept now and were not before. A write that ran out of time is not among them, though
+    /// it can still reach the store.
+    pub(super) async fn keep_results(&self, row: &Row) -> Vec<FileName> {
+        let mut names = Vec::new();
         let Some(sandbox) = row.sandbox.as_ref().filter(|_| has_results(row)) else {
-            return;
+            return names;
         };
         let all = async {
             if self.parts.results.is_none() {
@@ -58,24 +63,32 @@ impl Inner {
             };
             // One after another: only one is in memory at a time.
             for result in &row.results {
-                let kept = self.keep_result(row, sandbox, &requested_by, result).await;
-                if let Err(cause) = kept {
-                    tracing::warn!(sandbox_id = %row.key.id, %cause, "a task's result is not kept");
+                if row.results_kept.contains(&result.name) {
+                    continue;
+                }
+                match self.keep_result(row, sandbox, &requested_by, result).await {
+                    Ok(true) => names.push(result.name.clone()),
+                    Ok(false) => {}
+                    Err(cause) => {
+                        tracing::warn!(sandbox_id = %row.key.id, %cause, "a task's result is not kept");
+                    }
                 }
             }
         };
         if tokio::time::timeout(RESULTS_LIMIT, all).await.is_err() {
             tracing::warn!(sandbox_id = %row.key.id, "not all of a task's results were kept in time");
         }
+        names
     }
 
+    /// Whether it is kept; `false` when there is no such file.
     async fn keep_result(
         &self,
         row: &Row,
         sandbox: &SandboxRef,
         requested_by: &RequestedBy,
         result: &ResultFile,
-    ) -> Result<(), Cause> {
+    ) -> Result<bool, Cause> {
         let content = self
             .parts
             .agents
@@ -83,12 +96,13 @@ impl Inner {
             .await
             .map_err(|e| cause::of_agent(&e))?;
         let (Some(content), Some(results)) = (content, &self.parts.results) else {
-            return Ok(());
+            return Ok(false);
         };
         results
             .keep(row.key, requested_by, &result.name, content)
             .await
-            .map_err(|ResultsUnavailable(cause)| cause)
+            .map_err(|ResultsUnavailable(cause)| cause)?;
+        Ok(true)
     }
 }
 

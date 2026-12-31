@@ -258,7 +258,7 @@ fn a_file_goes_in_before_the_identity_and_nothing_comes_out() {
     assert_eq!(get(&sandbox, "in/data", 3), Err(RefusalCode::NotReady));
     // Only into the home.
     let absolute = sandbox.text("home/more");
-    refused(early(&absolute), RefusalCode::NotReady);
+    refused(early(&absolute), RefusalCode::NotAllowed);
     assert!(!sandbox.path("home/more").exists());
     first.give_identity();
     assert_eq!(get(&sandbox, "in/data", 3), Ok(b"new".to_vec()));

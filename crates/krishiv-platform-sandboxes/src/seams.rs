@@ -158,7 +158,8 @@ pub struct ResultsUnavailable(pub Cause);
 /// Keeps the files a task leaves.
 pub trait Results: Send + Sync + 'static {
     /// Keeps `content` as `name` of the attempt that `requested_by` names. What is already kept under that name stays:
-    /// the manager may ask twice.
+    /// the manager may ask twice. A write it gave up on may still end later; the name is then not in
+    /// `SandboxView::results`, and only those are results.
     fn keep<'a>(
         &'a self,
         sandbox: SandboxKey,

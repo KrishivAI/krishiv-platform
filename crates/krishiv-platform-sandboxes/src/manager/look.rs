@@ -325,11 +325,12 @@ impl Inner {
             row = fenced.commit().await?;
         }
         if has_results(&row) {
-            self.keep_results(&row).await;
+            let kept = self.keep_results(&row).await;
             // That can take long. The claim starts anew, or another manager has the sandbox.
-            let Some(fenced) = self.fence(claim).await? else {
+            let Some(mut fenced) = self.fence(claim).await? else {
                 return Ok(());
             };
+            fenced.kept(kept).await?;
             row = fenced.commit().await?;
         }
         let destroyed = match row.backend.as_deref() {

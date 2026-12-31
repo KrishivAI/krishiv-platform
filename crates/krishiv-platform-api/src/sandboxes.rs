@@ -288,8 +288,8 @@ pub struct CreateSandbox {
     /// may change them and what it starts may read them. At most [`MAX_FILE_COUNT`], and [`MAX_FILES`] together.
     pub files: BTreeMap<HomePath, InputFile>,
     /// Files of a job's task that are kept with its log when its command has ended, whatever its exit code. One that is
-    /// not there is no failure, and neither is one that cannot be kept. What is kept is there once the sandbox is
-    /// [`SandboxState::Destroyed`], not before. The task's code decides what is in them. At most [`MAX_RESULT_COUNT`], of
+    /// not there is no failure, and neither is one that cannot be kept. [`SandboxView::results`] names what is kept, once
+    /// the sandbox is [`SandboxState::Destroyed`]. The task's code decides what is in them. At most [`MAX_RESULT_COUNT`], of
     /// [`MAX_RESULT`] each and [`MAX_RESULTS`] together. A sandbox that is stopped, or lost, keeps none.
     pub results: Vec<ResultFile>,
     /// A task's timeout. The profile's hard limit caps it.
@@ -382,6 +382,10 @@ pub struct SandboxView {
     pub problem: Option<SandboxProblem>,
     /// When it ended.
     pub finished_at: Option<Timestamp>,
+    /// The names of its [`CreateSandbox::results`] that are kept; complete and final once it is
+    /// [`SandboxState::Destroyed`]. **A name that is not here is no result**, also when a file of that name is beside
+    /// the task's log: a write that the manager gave up on can land there later.
+    pub results: Vec<FileName>,
 }
 
 /// The future a [`SandboxService`] answers with.
@@ -467,6 +471,7 @@ mod tests {
                     stop: None,
                     problem: None,
                     finished_at: None,
+                    results: Vec::new(),
                 })
             })
         }

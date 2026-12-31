@@ -28,7 +28,7 @@ use tokio::sync::OwnedSemaphorePermit;
 use crate::agent::{Agent, FIRST_FRAME};
 use crate::channel::{ChannelError, Reader, Writer, refusal};
 use crate::files;
-use crate::listen::Incoming;
+use crate::listen::{Access, Incoming};
 
 /// How long an open connection has to say what it wants.
 const REQUEST: Duration = Duration::from_secs(60);
@@ -65,15 +65,15 @@ impl From<ChannelError> for Failed {
     }
 }
 
-/// Answers one connection. `proves`: the caller must show the control credential.
+/// Answers one connection of a caller with `access`.
 pub(crate) async fn serve(
     agent: &Arc<Agent>,
     reader: &mut Reader<Incoming>,
     writer: Writer,
     opening: OwnedSemaphorePermit,
-    proves: bool,
+    access: Access,
 ) {
-    let refused = match operation(agent, reader, &writer, opening, proves).await {
+    let refused = match operation(agent, reader, &writer, opening, access).await {
         Ok(()) | Err(Failed::Gone) => return,
         Err(Failed::Refused(r)) => r,
     };
@@ -85,11 +85,15 @@ async fn operation(
     reader: &mut Reader<Incoming>,
     writer: &Writer,
     opening: OwnedSemaphorePermit,
-    proves: bool,
+    access: Access,
 ) -> Result<(), Failed> {
     let open = tokio::time::timeout(FIRST_FRAME, reader.next()).await;
     let (version, manager) = match open.map_err(|_| Failed::Gone)?? {
-        DataRequest::Open(open) => (agent.admit_data(&open, proves)?, open.control.is_some()),
+        // The credential alone makes nobody the manager: they may use the control channel too.
+        DataRequest::Open(open) => (
+            agent.admit_data(&open, access)?,
+            access.control && open.control.is_some(),
+        ),
         _ => {
             return Err(refusal(RefusalCode::NotAllowed, "the connection is not open").into());
         }
@@ -99,9 +103,13 @@ async fn operation(
     let request = tokio::time::timeout(REQUEST, reader.next()).await;
     let request = request
         .map_err(|_| refusal(RefusalCode::Timeout, "no operation was asked for in time"))??;
-    // A task's files have to be there before its command starts, and the identity starts it: the manager, which shows the
-    // control credential, puts them into the home. A session's ingress, and any other place, wait for the identity.
-    let early = manager && matches!(&request, DataRequest::Put(put) if !put.path.starts_with('/'));
+    if manager && !moves_home_file(&request) {
+        let why = "the manager only moves files of the sandbox's home";
+        return Err(refusal(RefusalCode::NotAllowed, why).into());
+    }
+    // A task's files have to be there before its command starts, and the identity starts it: the manager puts them into
+    // the home. A session's ingress waits for the identity.
+    let early = manager && matches!(&request, DataRequest::Put(_));
     // Counts as activity until this function returns.
     let _operation = agent.begin(early)?;
     match request {
@@ -113,6 +121,17 @@ async fn operation(
             Err(refusal(RefusalCode::Invalid, "an operation must come first").into())
         }
     }
+}
+
+/// Whether `request` is what the manager may ask: one file of the home, in or out. The way to it follows no link, so the
+/// identity is not in reach.
+fn moves_home_file(request: &DataRequest) -> bool {
+    let path = match request {
+        DataRequest::Put(put) => &put.path,
+        DataRequest::Get(get) => &get.path,
+        _ => return false,
+    };
+    !path.starts_with('/')
 }
 
 async fn run(

@@ -119,6 +119,7 @@ fn row(by: &RequestedBy, backend: &str) -> Row {
         created_at: NOW,
         operation: None,
         results: Vec::new(),
+        results_kept: Vec::new(),
     }
 }
 

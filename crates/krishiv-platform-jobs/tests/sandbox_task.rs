@@ -84,6 +84,7 @@ fn view(id: SandboxId, state: SandboxState) -> SandboxView {
         stop: None,
         problem: None,
         finished_at: None,
+        results: Vec::new(),
     }
 }
 

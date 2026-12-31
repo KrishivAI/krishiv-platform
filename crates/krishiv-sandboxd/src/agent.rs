@@ -30,7 +30,7 @@ use tokio::time::Instant;
 
 use crate::channel::{Reader, Writer, refusal};
 use crate::deadline::{Deadline, now_ms};
-use crate::listen::{Caller, Connection, Listener};
+use crate::listen::{Access, Caller, Connection, Listener};
 use crate::processes::{self, Registry, Running};
 use crate::record::Record;
 use crate::{control, data, enter, files, note, trust};
@@ -173,7 +173,7 @@ async fn connection(agent: Arc<Agent>, caller: Caller, opening: OwnedSemaphorePe
         }
         Ok(Ok(kind)) if DataRequest::KINDS.contains(&kind) => {
             if access.data {
-                data::serve(&agent, &mut reader, writer, opening, access.proves).await;
+                data::serve(&agent, &mut reader, writer, opening, access).await;
             } else {
                 let reply = DataReply::Refused(wrong_caller());
                 let _ = writer.send(&reply).await;
@@ -315,13 +315,13 @@ impl Agent {
         Ok(version)
     }
 
-    /// Checks the first frame of a data connection and answers the version to speak. `proves`: the caller must show the
-    /// control credential. One that is shown must be right in any case.
-    pub(crate) fn admit_data(&self, open: &OpenData, proves: bool) -> Result<u16, Refusal> {
+    /// Checks the first frame of a data connection and answers the version to speak. Who [`Access::proves`] must show
+    /// the control credential. One that is shown must be right in any case.
+    pub(crate) fn admit_data(&self, open: &OpenData, access: Access) -> Result<u16, Refusal> {
         let valid = match (&open.control, *lock(&self.held)) {
             (Some(control), Held::Control(expected)) => same(&hash(control), &expected),
             (Some(_), Held::Bootstrap(_)) => false,
-            (None, _) => !proves,
+            (None, _) => !access.proves,
         };
         if !valid || open.sandbox != self.config.sandbox {
             return Err(refusal(

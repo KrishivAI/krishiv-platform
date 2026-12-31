@@ -26,7 +26,8 @@ What asks for a `task` sandbox can hand it files and name files to keep. No job 
 | Files in | 32 files, 32 MiB together | In the sandbox's home before the command starts. A path has at most 512 bytes, and each name in it 255. |
 | Files kept | 8 files, 32 MiB each, 64 MiB together | Read once the command has ended by itself, whatever its exit code, and stored beside the task's log, for as long as the log. |
 
-A file to keep that is missing, too large or cannot be stored is left out, and the task's result stays the same. So is
+A file to keep that is missing, too large or cannot be stored is left out, and the task's result stays the same. Storing
+them all may take 30 seconds; one that is not confirmed by then does not count as kept, even if it arrives later. So is
 one that is a link, or lies in a folder that is a link: write the file itself. A task that a person or the platform
 stopped has nothing kept. The code in the sandbox can put anything in a file that is kept, also its own token, as it
 can in its log.

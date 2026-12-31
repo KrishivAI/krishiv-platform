@@ -148,8 +148,8 @@ pub struct OpenData {
     /// The sandbox the sender means (`sbx_...`).
     pub sandbox: String,
     /// The credential set by the first control connection. The manager shows it: its certificate alone opens no data
-    /// channel, and only with it may a file go in before the identity. Whoever has the data channel's own role has
-    /// none.
+    /// channel. A caller of the control channel that shows it may only put files into the home, also before the
+    /// identity, and get them from there. Whoever has the data channel's own role has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub control: Option<Sensitive>,
 }

@@ -27,7 +27,7 @@ use krishiv_platform_store::{CrossOrgTx, Store, StoreError, TenantTx};
 use krishiv_platform_types::{
     ApiError, ComputeId, ErrorCode, OperationId, OrgId, PlatformId, SandboxId, WorkspaceId,
 };
-use krishiv_sandbox_protocol::End;
+use krishiv_sandbox_protocol::{End, FileName};
 use serde_json::Value;
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -716,6 +716,30 @@ impl Fenced {
         .await?;
         self.row.end = end;
         self.row.finished_at = finished_at;
+        Ok(())
+    }
+
+    /// Writes down that the results `names` are kept too.
+    ///
+    /// # Errors
+    /// [`StoreError`].
+    pub async fn kept(&mut self, names: Vec<FileName>) -> Result<(), StoreError> {
+        if names.is_empty() {
+            return Ok(());
+        }
+        let key = self.row.key;
+        let words: Vec<String> = names.iter().map(|n| n.as_str().to_owned()).collect();
+        sqlx::query!(
+            "UPDATE sandboxes SET results_kept = results_kept || $4::text[]
+             WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+            key.org.as_uuid(),
+            key.workspace.as_uuid(),
+            key.id.as_uuid(),
+            &words,
+        )
+        .execute(&mut *self.tx)
+        .await?;
+        self.row.results_kept.extend(names);
         Ok(())
     }
 

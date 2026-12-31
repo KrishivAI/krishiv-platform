@@ -68,6 +68,8 @@ pub(super) struct State {
     pub kept: BTreeMap<String, Vec<u8>>,
     /// This one cannot be kept.
     pub keep_fails: Option<&'static str>,
+    /// This one is kept, but the answer never comes, and the manager's time for it runs out.
+    pub keep_hangs: Option<&'static str>,
     /// What the agents were told, in order.
     pub said: Vec<String>,
     /// The identity files' error, if any.
@@ -121,6 +123,7 @@ impl World {
             lose_file: None,
             kept: BTreeMap::new(),
             keep_fails: None,
+            keep_hangs: None,
             said: Vec::new(),
             identity: None,
             identity_names: vec!["token"],
@@ -382,8 +385,7 @@ impl Results for FakeResults {
         content: Vec<u8>,
     ) -> SeamFuture<'a, (), ResultsUnavailable> {
         Box::pin(async move {
-            let mut state = self.0.state();
-            if state.keep_fails == Some(name.as_str()) {
+            if self.0.state().keep_fails == Some(name.as_str()) {
                 return Err(ResultsUnavailable("no answer".into()));
             }
             let task = match requested_by {
@@ -392,7 +394,17 @@ impl Results for FakeResults {
                 _ => return Err(ResultsUnavailable("not of a task".into())),
             };
             let at = format!("{task}/{}", name.as_str());
-            state.kept.entry(at).or_insert(content);
+            let hangs = {
+                let mut state = self.0.state();
+                state.kept.entry(at).or_insert(content);
+                state.keep_hangs == Some(name.as_str())
+            };
+            if hangs {
+                tokio::time::pause();
+                tokio::time::advance(Duration::from_secs(60)).await;
+                tokio::time::resume();
+                std::future::pending::<()>().await;
+            }
             Ok(())
         })
     }

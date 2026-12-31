@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use krishiv_sandbox_protocol::{
-    Bytes, ControlReply, DataReply, DataRequest, Endpoint, Open, OpenData, PutFile, Refusal,
-    RefusalCode, Sensitive, VERSION, encode,
+    Bytes, ControlReply, DataReply, DataRequest, Endpoint, GetFile, ListFiles, Open, OpenData,
+    PutFile, Refusal, RefusalCode, Sensitive, VERSION, encode,
 };
 use p256::ecdsa::{DerSignature, SigningKey};
 use p256::pkcs8::{EncodePrivateKey as _, LineEnding};
@@ -402,11 +402,17 @@ fn put(remote: &Remote, role: &str, credential: Option<&str>) -> Option<DataRepl
 #[test]
 fn only_the_manager_puts_a_file_before_the_identity() {
     let session = Remote::start();
-    match put(&session, INGRESS, None) {
-        Some(DataReply::Refused(refusal)) => assert_eq!(refusal.code, RefusalCode::NotReady),
-        other => panic!("{other:?}"),
+    let mut first = session.connect(MANAGER);
+    let reply = first.open_control(bootstrap());
+    assert!(matches!(reply, ControlReply::Opened(_)), "{reply:?}");
+    // Also not with the credential: the ingress has no control channel.
+    for credential in [None, Some(CONTROL)] {
+        match put(&session, INGRESS, credential) {
+            Some(DataReply::Refused(refusal)) => assert_eq!(refusal.code, RefusalCode::NotReady),
+            other => panic!("{credential:?}: {other:?}"),
+        }
     }
-    let _first = session.first_control();
+    first.give_identity();
     assert_eq!(put(&session, INGRESS, None), Some(DataReply::Done));
 
     // A task whose files the manager moves: one name for both channels.
@@ -436,6 +442,48 @@ fn the_managers_certificate_alone_opens_no_data_channel() {
     }
     let reply = task.connect(MANAGER).open_data_with(Some(CONTROL));
     assert!(matches!(reply, DataReply::Opened(_)), "{reply:?}");
+}
+
+/// Files of the home, in and out, and nothing else: no command, no list and no other place.
+#[test]
+fn the_manager_only_moves_files_of_the_home() {
+    let task = Remote::with(Some(MANAGER), true);
+    let _first = task.first_control();
+    let ask = |request: &DataRequest| {
+        let mut connection = task.connect(MANAGER);
+        let reply = connection.open_data_with(Some(CONTROL));
+        assert!(matches!(reply, DataReply::Opened(_)), "{reply:?}");
+        connection.send(request);
+        connection.next()
+    };
+    let get = |path: &str| {
+        DataRequest::Get(GetFile {
+            path: path.to_owned(),
+            max_size: 100,
+        })
+    };
+    let requests = [
+        DataRequest::Exec(exec(sh("true"))),
+        get("/etc/hostname"),
+        DataRequest::List(ListFiles {
+            path: "/".to_owned(),
+            max_entries: 1,
+        }),
+        DataRequest::Put(PutFile {
+            path: "/tmp/of-the-manager".to_owned(),
+            size: 0,
+            mode: 0o600,
+        }),
+    ];
+    for request in &requests {
+        match ask(request) {
+            Some(DataReply::Refused(refusal)) => assert_not_allowed(&refusal),
+            other => panic!("{request:?}: {other:?}"),
+        }
+    }
+    assert_eq!(put(&task, MANAGER, Some(CONTROL)), Some(DataReply::Done));
+    let reply = ask(&get("in/data"));
+    assert!(matches!(reply, Some(DataReply::Chunk(_))), "{reply:?}");
 }
 
 #[test]
