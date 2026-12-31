@@ -1,0 +1,1 @@
+- Added: `GET /api/v1/w/{ws}/usage/size-advice` tells workspace admins which computes look too small or too large for their queries of the last 14 days, the size to change to, the figures behind it, and what it saves or costs when the sizes have cost rates.
