@@ -32,7 +32,8 @@ const typeOf = (p: QueryParameter) => TYPES[p.type] ?? TYPES.string!;
 
 /** Where `sql` reads `:name`: not in `::name`, nor in the field of a variant (`v:name`, `` `v`:name ``, `f(v) :name`). */
 function reads(sql: string, name: string): number[] {
-  const code = codeOf(sql);
+  // What a hint ends with is not a value: `/*+ BROADCAST(t) */ :name`.
+  const code = codeOf(sql, ";");
   return [...code.matchAll(new RegExp(`(?<![\\w:]):${name}\\b`, "g"))]
     .map((found) => found.index)
     .filter((at) => {

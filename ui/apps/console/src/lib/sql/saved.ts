@@ -79,6 +79,11 @@ export function isChanged(e: unknown): boolean {
   return o.errorClass === "KRISHIV_FILE_CHANGED" || o.code === "KRISHIV_FILE_CHANGED" || o.status === 412;
 }
 
+/** The answer that a project manages the object: only its deploy changes it, so every later write is refused too. */
+export function isManaged(e: unknown): boolean {
+  return (e as { errorClass?: string } | null | undefined)?.errorClass === "KRISHIV_OBJECT_MANAGED_BY_PROJECT";
+}
+
 /** The server's answer that nothing was written. Without one (no connection, a 5xx) the write may have happened. */
 function refused(e: unknown): boolean {
   const status = (e as { status?: number } | null)?.status;
@@ -147,6 +152,7 @@ export class Autosave {
   /** Whose text this is: it is not written in the name of the next one. */
   #same = samePerson();
   #disposed = false;
+  #dropped = false;
 
   constructor(options: {
     io: SaveIo;
@@ -277,14 +283,34 @@ export class Autosave {
     this.#cancelTimer();
   }
 
+  /** The person let the typing go: a write that was not sent yet is not sent either. */
+  drop(): void {
+    this.#dropped = true;
+    this.dispose();
+  }
+
+  #kept(): void {
+    if (this.#dropped) throw new Error("The text was dropped.");
+  }
+
   async #write(text: string, epoch: number): Promise<void> {
     this.#set("saving");
     const [path, token] = [this.#path, this.#token];
     let sent = false;
     try {
-      if (path) await this.#same();
-      sent = true;
-      const w = path ? await this.#io.write(path, text, token) : await createFree(this.#io, untitledName, text);
+      let w: Written;
+      if (path) {
+        await this.#same();
+        this.#kept();
+        sent = true;
+        w = await this.#io.write(path, text, token);
+      } else {
+        const mine = sameSession();
+        w = await createFree(this.#io, untitledName, text, async (because) => {
+          await mine(because);
+          this.#kept();
+        });
+      }
       if (epoch !== this.#epoch) return;
       this.#done(w, text);
     } catch (e) {
@@ -293,7 +319,7 @@ export class Autosave {
         this.#set("unserved");
         return;
       }
-      if (this.#path && isChanged(e)) {
+      if (this.#path && (isChanged(e) || isManaged(e))) {
         this.#set("conflict", e);
         return;
       }

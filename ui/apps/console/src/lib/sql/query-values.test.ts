@@ -22,6 +22,13 @@ describe("QueryValues", () => {
     expect(v.forJob("SELECT `v`:amount, :amount").sql).toBe("SELECT `v`:amount, CAST(:amount AS BIGINT)");
   });
 
+  it("takes a parameter after a hint", () => {
+    const v = new QueryValues([p("amount", "long", "5")]);
+    for (const sql of ["SELECT /*+ BROADCAST(t) */ :amount FROM t", "SELECT /*+ COALESCE(1) */ /* a */ :amount FROM t"])
+      expect(v.bound(sql), sql).toEqual({ amount: { value: "5", type: "BIGINT" } });
+    expect(v.used("SELECT f(x) /* a */ :amount")).toEqual([]);
+  });
+
   it("asks for what has neither a value nor a default, and for one of another type", () => {
     const v = new QueryValues([p("region", "string", "EU"), p("days", "long"), p("unread", "long")]);
     const sql = "SELECT :region, :days";
