@@ -23,6 +23,10 @@ export function amountText(n: number, locale?: string): string {
   ).format(n);
 }
 
+/** "1 row", "1,204 rows", "4.1 million rows". */
+export const rowsText = (n: number, locale?: string): string =>
+  n < 1_000_000 ? m.rows({ count: n }) : m.rowsAbout({ n: amountText(n, locale) });
+
 /** "today at 05:40"; from two days on the day alone. */
 export function updatedText(iso: string, now: number, locale?: string): string {
   const t = Date.parse(iso);
@@ -43,7 +47,7 @@ export function stateOf(commits: readonly StatsItem[]): { rows?: number; at?: st
 /** The line under a table's name; nothing where the commits say nothing. */
 export function tableLine(commits: readonly StatsItem[], now: number, locale?: string): string | undefined {
   const { rows, at } = stateOf(commits);
-  const amount = rows === undefined ? undefined : m.rows({ count: rows, n: amountText(rows, locale) });
+  const amount = rows === undefined ? undefined : rowsText(rows, locale);
   const when = at === undefined ? "" : updatedText(at, now, locale);
   if (amount && when) return m.rowsUpdated({ rows: amount, when });
   return amount ?? (when ? m.updated({ when }) : undefined);
@@ -61,6 +65,9 @@ const READS: ReadonlySet<string> = new Set(["READ", "MANAGE"]);
 
 /** The owner, then everybody a grant lets read. */
 export function readers(of: Pick<components["schemas"]["ObjectGrants"], "items" | "owner">): string[] {
-  const who = [of.owner, ...of.items.filter((g) => READS.has(g.verb.toUpperCase())).map((g) => g.grantee)];
+  const who = [
+    ...(of.owner ? [of.owner] : []),
+    ...of.items.filter((g) => READS.has(g.verb.toUpperCase())).map((g) => g.grantee),
+  ];
   return [...new Set(who.map((p) => p.name || p.id))];
 }

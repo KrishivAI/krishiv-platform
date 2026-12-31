@@ -39,7 +39,8 @@
   const gone = $derived(list.error instanceof ApiError && list.error.status === 404);
   const failed = $derived(list.isError && !gone && !list.isFetchNextPageError);
   const more = $derived(schemas.length > most || list.hasNextPage);
-  // svelte-ignore state_referenced_locally -- drawn in a keyed block: another catalog is another component
+  // Drawn in a keyed block: another catalog is another component.
+  // svelte-ignore state_referenced_locally
   tally.follow(catalog.id, () => ({ waiting: list.isPending, tables: 0, failed, more }));
 
   function next() {
@@ -57,5 +58,7 @@
 {#if list.isFetchNextPageError}
   <ErrorState error={list.error} onRetry={() => list.fetchNextPage()} />
 {:else if more}
-  <p><button class="k-btn" type="button" disabled={list.isFetchingNextPage} onclick={next}>{m.moreSchemas()}</button></p>
+  <p>
+    <button class="k-btn" type="button" disabled={list.isFetchingNextPage} onclick={next}>{m.moreSchemas()}</button>
+  </p>
 {/if}

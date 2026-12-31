@@ -1,17 +1,18 @@
 {
-  "filesPlaces": "[Völüméš ·]",
   "filesMine": "[Mý fîléš ··]",
-  "filesMineEmptyBody": "[Yöür öwñ fîléš lîvé héré. Üplöád fîléš, ör çöpý thém îñ wîth krîšhîv fš çp. ····························]",
-  "filesPick": "[Çhööšé á völümé ····]",
-  "filesPickBody": "[Îtš fîléš áñd földérš šhöw héré. ···········]",
+  "filesMineLine": "[Öñlý ýöü çáñ šéé thém ·······]",
+  "filesMineLead": "[Öñlý ýöü çáñ šéé théšé fîléš ··········]",
+  "filesIn": "[Îñ {schema} ···]",
+  "filesInOnlyYou": "[Îñ {schema}, öñlý ýöü çáñ réád ît ············]",
+  "filesVolumes": "[Völüméš ·]",
   "filesNoVolumes": "[Ñö völüméš ýét ····]",
   "filesNoVolumesBody": "[Å völümé höldš fîléš ñéxt tö ýöür tábléš. Thé völüméš ýöü máý réád šhöw héré. ·····························]",
   "filesNoVolumesSoFar": "[Ñö völüméš föüñd šö fár ········]",
-  "filesNoVolumesSoFarBody": "[Thîš wörkšpáçé háš möré šçhémáš tháñ wéré réád át öñçé. ····················]",
+  "filesNoVolumesSoFarBody": "[Théré áré möré šçhémáš tháñ wéré réád át öñçé. ·················]",
   "filesMoreSchemas": "[Löök îñ möré šçhémáš ······]",
   "filesReading": "[Löökîñg för völüméš ······]",
-  "filesAllPlaces": "[Åll völüméš ···]",
   "filesInCatalog": "[Öpéñ îñ Çátálög ····]",
   "filesNotFound": "[Thîš völümé wáš ñöt föüñd ········]",
-  "filesNotFoundBody": "[Ît máý hávé bééñ réñáméd ör délétéd, ör ýöü máý ñöt hávé áççéšš tö ît. ··························]"
+  "filesNotFoundBody": "[Ît máý hávé bééñ réñáméd ör délétéd, ör ýöü máý ñöt hávé áççéšš tö ît. ··························]",
+  "filesNewVolume": "[Ñéw völümé ··]"
 }

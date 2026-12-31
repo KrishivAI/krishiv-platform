@@ -34,7 +34,8 @@
   const tables = $derived((list.data?.pages ?? []).flatMap((p) => p.items).filter((o) => READ_AS_TABLE.has(o.kind)));
   const gone = $derived(list.error instanceof ApiError && list.error.status === 404);
   const failed = $derived(list.isError && !gone && !list.isFetchNextPageError);
-  // svelte-ignore state_referenced_locally -- drawn in a keyed block: another schema is another component
+  // Drawn in a keyed block: another schema is another component.
+  // svelte-ignore state_referenced_locally
   tally.follow(schema.id, () => ({
     waiting: list.isPending,
     tables: tables.length,

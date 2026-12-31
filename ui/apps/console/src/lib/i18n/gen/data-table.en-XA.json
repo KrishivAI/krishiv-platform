@@ -1,0 +1,28 @@
+{
+  "rows": {
+    "one": "[{count} röw ···]",
+    "other": "[{count} röwš ···]"
+  },
+  "rowsAbout": "[{n} röwš ··]",
+  "rowsUpdated": "[{rows}, üpdátéd {when} ·······]",
+  "updated": "[üpdátéd {when} ····]",
+  "factRows": "[Röwš ·]",
+  "factUpdated": "[Üpdátéd ·]",
+  "factUsedBy": "[Üšéd bý ·]",
+  "factCanRead": "[Çáñ réád ··]",
+  "factKind": "[Kîñd ·]",
+  "factAbout": "[Åböüt ·]",
+  "others": {
+    "one": "[{names} áñd {count} möré ········]",
+    "other": "[{names} áñd {count} möré ········]"
+  },
+  "columns": "[Çölümñš ·]",
+  "columnName": "[Ñámé ·]",
+  "columnType": "[Týpé ·]",
+  "open": "[Öpéñ ·]",
+  "query": "[Qüérý ·]",
+  "queryFailed": "[Thé qüérý çöüld ñöt bé öpéñéd ··········]",
+  "table": "[Táblé ·]",
+  "gone": "[Thîš táblé îš ñöt héré ·······]",
+  "goneBody": "[Ît máý hávé bééñ réñáméd ör délétéd, ör ýöü máý ñöt hávé áççéšš tö ît. ··························]"
+}

@@ -77,7 +77,11 @@
   {#if !ready}<Loading />{/if}
   <div hidden={!ready}>
     {#if empty}
-      <Empty title={m.noneTitle()} body={!mayAdd ? m.noneBodyRead() : phone ? m.noneBodyPhone() : m.noneBody()} heading={2}>
+      <Empty
+        title={m.noneTitle()}
+        body={!mayAdd ? m.noneBodyRead() : phone ? m.noneBodyPhone() : m.noneBody()}
+        heading={2}
+      >
         {#snippet actions()}
           {#if mayAdd}
             <a

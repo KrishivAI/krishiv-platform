@@ -6,18 +6,19 @@ import { msg, plural, register } from "../runtime.svelte";
 
 register("filespage", { "en-XA": () => import("./filespage.en-XA.json") });
 
-export const filesPlaces = (): string => msg("filespage", "filesPlaces", "Volumes");
 export const filesMine = (): string => msg("filespage", "filesMine", "My files");
-export const filesMineEmptyBody = (): string => msg("filespage", "filesMineEmptyBody", "Your own files live here. Upload files, or copy them in with krishiv fs cp.");
-export const filesPick = (): string => msg("filespage", "filesPick", "Choose a volume");
-export const filesPickBody = (): string => msg("filespage", "filesPickBody", "Its files and folders show here.");
+export const filesMineLine = (): string => msg("filespage", "filesMineLine", "Only you can see them");
+export const filesMineLead = (): string => msg("filespage", "filesMineLead", "Only you can see these files");
+export const filesIn = (values: { schema: string | number }): string => msg("filespage", "filesIn", "In {schema}", values);
+export const filesInOnlyYou = (values: { schema: string | number }): string => msg("filespage", "filesInOnlyYou", "In {schema}, only you can read it", values);
+export const filesVolumes = (): string => msg("filespage", "filesVolumes", "Volumes");
 export const filesNoVolumes = (): string => msg("filespage", "filesNoVolumes", "No volumes yet");
 export const filesNoVolumesBody = (): string => msg("filespage", "filesNoVolumesBody", "A volume holds files next to your tables. The volumes you may read show here.");
 export const filesNoVolumesSoFar = (): string => msg("filespage", "filesNoVolumesSoFar", "No volumes found so far");
-export const filesNoVolumesSoFarBody = (): string => msg("filespage", "filesNoVolumesSoFarBody", "This workspace has more schemas than were read at once.");
+export const filesNoVolumesSoFarBody = (): string => msg("filespage", "filesNoVolumesSoFarBody", "There are more schemas than were read at once.");
 export const filesMoreSchemas = (): string => msg("filespage", "filesMoreSchemas", "Look in more schemas");
 export const filesReading = (): string => msg("filespage", "filesReading", "Looking for volumes");
-export const filesAllPlaces = (): string => msg("filespage", "filesAllPlaces", "All volumes");
 export const filesInCatalog = (): string => msg("filespage", "filesInCatalog", "Open in Catalog");
 export const filesNotFound = (): string => msg("filespage", "filesNotFound", "This volume was not found");
 export const filesNotFoundBody = (): string => msg("filespage", "filesNotFoundBody", "It may have been renamed or deleted, or you may not have access to it.");
+export const filesNewVolume = (): string => msg("filespage", "filesNewVolume", "New volume");

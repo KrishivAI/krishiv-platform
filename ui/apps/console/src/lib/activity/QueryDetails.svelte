@@ -103,7 +103,14 @@
   {/if}
 {/snippet}
 
-<Details back={title()} label={m.query()} {phone} {list} {close} actions={q?.text || (live && r?.statement_id) ? actions : undefined}>
+<Details
+  back={title()}
+  label={m.query()}
+  {phone}
+  {list}
+  {close}
+  actions={q?.text || (live && r?.statement_id) ? actions : undefined}
+>
   {#if q}
     {#if q.text_hidden || !q.text}
       <p class="muted">{q.text_hidden ? m.textHidden() : m.noText()}</p>

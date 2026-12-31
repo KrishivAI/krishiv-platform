@@ -71,7 +71,8 @@
 
   /** Objects with columns open to them; other kinds are leaves. */
   const WITH_COLUMNS = new Set(["table", "view"]);
-  const objectIcon = (kind: string): IconName => (WITH_COLUMNS.has(kind) ? "table" : kind === "volume" ? "folder" : "file");
+  const objectIcon = (kind: string): IconName =>
+    WITH_COLUMNS.has(kind) ? "table" : kind === "volume" ? "folder" : "file";
 
   function visible(): HTMLElement[] {
     return root ? [...root.querySelectorAll<HTMLElement>('[role="treeitem"]')] : [];

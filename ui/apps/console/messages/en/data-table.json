@@ -1,8 +1,9 @@
 {
   "rows": {
-    "one": "{n} row",
-    "other": "{n} rows"
+    "one": "{count} row",
+    "other": "{count} rows"
   },
+  "rowsAbout": "{n} rows",
   "rowsUpdated": "{rows}, updated {when}",
   "updated": "updated {when}",
   "factRows": "Rows",

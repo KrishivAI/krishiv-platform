@@ -149,7 +149,7 @@ describe("a page's own protocol", () => {
     });
     const sent = uploadFile("acme", "vol_1", "a", new Blob(["abc"]), { fetchPart, signal: stop.signal });
     await expect(sent).rejects.toEqual(new UploadFailed("stopped"));
-    expect(post.mock.calls.map(([path]) => path.split(":").pop())).toEqual(["upload", "abort"]);
+    expect(post.mock.calls.map((call: unknown[]) => String(call[0]).split(":").pop())).toEqual(["upload", "abort"]);
   });
   it("says an upload needs a secure connection, and sends nothing", async () => {
     const post = vi.spyOn(api, "POST");
