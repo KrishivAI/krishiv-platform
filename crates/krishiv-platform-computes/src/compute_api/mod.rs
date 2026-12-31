@@ -568,7 +568,7 @@ pub static QUERIES: RouteEntry = RouteEntry::new(
     )],
 });
 
-/// Cancels one query running or queued on a compute ([`queries`]).
+/// Cancels one query running or queued on a compute (`queries`).
 pub static CANCEL_QUERY: RouteEntry = RouteEntry::new(
     Method::Post,
     "/api/v1/w/{ws}/computes/{compute}/sessions/{session}/queries/{query}:cancel",
