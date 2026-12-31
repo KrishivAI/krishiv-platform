@@ -65,6 +65,17 @@ describe("queryRow", () => {
     expect(queryRow({ ...running, state: "queued", started_at: null }, "en").line).toBe("Jonas Berg, waits to start");
   });
 
+  it("says when the compute itself reported it, as nobody else has seen it", () => {
+    expect(queryRow(query({ mine: true, reported: true }), "en").line).toBe(
+      "You, took 0.8 seconds, reported by the compute",
+    );
+  });
+
+  it("two queries with the engine's same id are two rows", () => {
+    const ids = [query({ key: "a/s/q1" }), query({ key: "b/s/q1" })].map((x) => queryRow(x, "en").id);
+    expect(ids).toEqual(["a/s/q1", "b/s/q1"]);
+  });
+
   it("is a problem only when it failed", () => {
     expect(queryRow(query({ state: "failed" }), "en")).toMatchObject({
       bad: true,
@@ -197,7 +208,7 @@ const proposal: Proposal = {
   id: "prp_1",
   kind: "api",
   proposer: { kind: "agent", id: "agt_1", name: "report-agent" },
-  target: "dropTable",
+  target: "drop_table",
   summary: "Tidy\u202e up",
   object_type: "table",
   object_id: "tbl_1",
@@ -208,14 +219,15 @@ const proposal: Proposal = {
 };
 
 describe("proposalRow", () => {
-  it("names the operation the platform read, not the agent's words", () => {
+  it("quotes the agent's words, and names the operation the platform read", () => {
     const row = proposalRow(proposal, NOW);
     expect(row).toMatchObject({
-      name: "report-agent asks to make a change",
-      line: "Waits for you, dropTable",
+      // A sign that would turn the text around is shown, not obeyed.
+      name: "report-agent asks: “Tidy\\u202e up”",
+      line: "Waits for you, drop table",
       waits: true,
     });
-    expect(`${row.name}${row.line}`).not.toContain("Tidy");
+    expect(proposalRow({ ...proposal, summary: " " }, NOW).name).toBe("report-agent asks to make a change");
   });
 
   it("waits for nobody once its time is over", () => {

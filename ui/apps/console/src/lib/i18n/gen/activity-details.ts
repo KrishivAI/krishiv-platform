@@ -32,6 +32,8 @@ export const now = (): string => msg("activity-details", "now", "Now");
 export const since = (): string => msg("activity-details", "since", "Since");
 export const tellWhen = (): string => msg("activity-details", "tellWhen", "Tell me when");
 export const checks = (): string => msg("activity-details", "checks", "Checks");
+export const tells = (): string => msg("activity-details", "tells", "Tells");
+export const tellsNobody = (): string => msg("activity-details", "tellsNobody", "Nobody yet, alerts cannot send messages");
 export const change = (): string => msg("activity-details", "change", "Change");
 export const seeRows = (): string => msg("activity-details", "seeRows", "See the rows");
 export const alertPage = (): string => msg("activity-details", "alertPage", "All checks of this alert");
@@ -53,3 +55,6 @@ export const mustPick = (): string => msg("activity-details", "mustPick", "Choos
 export const answerFailed = (): string => msg("activity-details", "answerFailed", "The answer was not sent");
 export const gone = (): string => msg("activity-details", "gone", "It is not here any more");
 export const goneBody = (): string => msg("activity-details", "goneBody", "It was removed, or you may not see it now.");
+export const reported = (): string => msg("activity-details", "reported", "Reported by the compute");
+export const gotTo = (): string => msg("activity-details", "gotTo", "Was given");
+export const answeredBefore = (): string => msg("activity-details", "answeredBefore", "Somebody else has answered it.");

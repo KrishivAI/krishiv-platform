@@ -25,6 +25,8 @@
   "since": "[Šîñçé ·]",
   "tellWhen": "[Téll mé whéñ ···]",
   "checks": "[Çhéçkš ·]",
+  "tells": "[Téllš ·]",
+  "tellsNobody": "[Ñöbödý ýét, álértš çáññöt šéñd méššágéš ··············]",
   "change": "[Çháñgé ·]",
   "seeRows": "[Šéé thé röwš ···]",
   "alertPage": "[Åll çhéçkš öf thîš álért ········]",
@@ -45,5 +47,8 @@
   "mustPick": "[Çhööšé thé áççéšš tö gîvé îñ thé “…” méñü. ···············]",
   "answerFailed": "[Thé áñšwér wáš ñöt šéñt ········]",
   "gone": "[Ît îš ñöt héré áñý möré ········]",
-  "goneBody": "[Ît wáš rémövéd, ör ýöü máý ñöt šéé ît ñöw. ···············]"
+  "goneBody": "[Ît wáš rémövéd, ör ýöü máý ñöt šéé ît ñöw. ···············]",
+  "reported": "[Répörtéd bý thé çömpüté ········]",
+  "gotTo": "[Wáš gîvéñ ··]",
+  "answeredBefore": "[Šömébödý élšé háš áñšwéréd ît. ··········]"
 }

@@ -30,8 +30,10 @@
   const filesView = () => import("#lib/catalog/FilesView.svelte");
   const accessTab = () => import("#lib/share/AccessTab.svelte");
 
+  /** `/files/me/files`, which the tree beside links until it knows the person's own volume. */
+  const alias = $derived(parts.join(".") === MY_FILES);
   /** The volume's dotted name; undefined when the address cannot be one (a volume's name has three parts). */
-  const name = $derived(parts.length === 3 ? addressName([...parts]) : undefined);
+  const name = $derived(alias ? MY_FILES : parts.length === 3 ? addressName([...parts]) : undefined);
   const lookup = createQuery(() => ({
     ...lookupQuery(ws, name ?? "", "volume"),
     enabled: name !== undefined,
@@ -65,10 +67,16 @@
     resolve("/(app)/w/[ws]/files/[...volume]", { ws, volume: parts.map(encodeURIComponent).join("/") }),
   );
   const list = $derived(resolve("/(app)/w/[ws]/files/[...volume]", { ws, volume: "" }));
-  const title = $derived(own ? m.filesMine() : (parts.at(-1) ?? ""));
+  const title = $derived(own || alias ? m.filesMine() : (parts.at(-1) ?? ""));
   const schema = $derived((found ? nameParts(found.full_name) : [...parts]).slice(0, -1).join("."));
   const lead = $derived(
-    !found ? undefined : own ? m.filesMineLead() : alone ? m.filesInOnlyYou({ schema }) : m.filesIn({ schema }),
+    !found
+      ? undefined
+      : own && alone
+        ? m.filesMineLead()
+        : alone
+          ? m.filesInOnlyYou({ schema })
+          : m.filesIn({ schema }),
   );
 
   let view = $state<{ upload: (files: File[]) => void; deleted: () => void }>();
@@ -94,7 +102,10 @@
         <!-- eslint-enable svelte/no-navigation-without-resolve -->
         <a
           role="menuitem"
-          href={resolve("/(app)/w/[ws]/catalog/[...path]", { ws, path: parts.map(encodeURIComponent).join("/") })}
+          href={resolve("/(app)/w/[ws]/catalog/[...path]", {
+            ws,
+            path: nameParts(found.full_name).map(encodeURIComponent).join("/"),
+          })}
         >
           {m.filesInCatalog()}
         </a>

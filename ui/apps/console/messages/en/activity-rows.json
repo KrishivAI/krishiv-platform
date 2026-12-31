@@ -50,12 +50,14 @@
   "declinedBy": "Declined by {who}",
   "withdrawn": "Withdrawn",
   "agentAsks": "{who} asks to make a change",
-  "proposal": "{state}, {target}",
+  "agentAsksTo": "{who} asks: “{summary}”",
+  "proposal": "{state}, {what}",
   "alertLimit": "Alert, its limit is passed",
   "whatRows": "the query found rows",
   "whatFirst": "{column} {test}",
   "whatMin": "the lowest {column} {test}",
   "whatMax": "the highest {column} {test}",
   "whatSum": "the sum of {column} {test}",
-  "whatAvg": "the average {column} {test}"
+  "whatAvg": "the average {column} {test}",
+  "reported": "{line}, reported by the compute"
 }

@@ -9,6 +9,7 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import type { Tally } from "./found.svelte.ts";
   import SchemaTables from "./SchemaTables.svelte";
+  import { madeBySomebody } from "./tables.ts";
 
   let {
     ws,
@@ -41,7 +42,13 @@
   const more = $derived(schemas.length > most || list.hasNextPage);
   // Drawn in a keyed block: another catalog is another component.
   // svelte-ignore state_referenced_locally
-  tally.follow(catalog.id, () => ({ waiting: list.isPending, tables: 0, failed, more }));
+  tally.follow(catalog.id, () => ({
+    waiting: list.isPending,
+    tables: 0,
+    others: schemas.filter(madeBySomebody).length,
+    failed,
+    more,
+  }));
 
   function next() {
     most += STEP;

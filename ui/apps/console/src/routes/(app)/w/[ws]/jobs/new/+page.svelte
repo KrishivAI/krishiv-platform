@@ -5,7 +5,6 @@
      (`KRISHIV_JOB_DEFINITION_INVALID`, `KRISHIV_JOB_CYCLE` at JSON pointers; `KRISHIV_JOB_NAME_TAKEN` at the name).
      `?file=` (Schedule in the SQL editor) fills the name and the first statement from a file of My files. -->
 <script lang="ts">
-  import "#lib/queries/queries.css";
   import "#lib/jobs/jobs.css";
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";

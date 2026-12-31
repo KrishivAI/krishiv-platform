@@ -8,7 +8,6 @@
      (`403 KRISHIV_JOB_RUN_AS_NOT_ALLOWED`): the page asks, then sends the same change with `run_as` the caller. A job
      that a project deploys shows here but cannot be changed (`KRISHIV_JOB_MANAGED_BY_PROJECT`). -->
 <script lang="ts">
-  import "#lib/queries/queries.css";
   import "#lib/jobs/jobs.css";
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";

@@ -11,7 +11,7 @@
   import More from "#lib/states/More.svelte";
   import type { Tally } from "./found.svelte.ts";
   import TableRow from "./TableRow.svelte";
-  import { READ_AS_TABLE } from "./tables.ts";
+  import { madeBySomebody, READ_AS_TABLE, SHARED } from "./tables.ts";
 
   let {
     ws,
@@ -31,7 +31,8 @@
 
   const uid = $props.id();
   const list = createInfiniteQuery(() => objectsQuery(ws, schema.id));
-  const tables = $derived((list.data?.pages ?? []).flatMap((p) => p.items).filter((o) => READ_AS_TABLE.has(o.kind)));
+  const items = $derived((list.data?.pages ?? []).flatMap((p) => p.items));
+  const tables = $derived(items.filter((o) => READ_AS_TABLE.has(o.kind)));
   const gone = $derived(list.error instanceof ApiError && list.error.status === 404);
   const failed = $derived(list.isError && !gone && !list.isFetchNextPageError);
   // Drawn in a keyed block: another schema is another component.
@@ -39,6 +40,7 @@
   tally.follow(schema.id, () => ({
     waiting: list.isPending,
     tables: tables.length,
+    others: madeBySomebody(schema) || schema.name === SHARED ? items.length - tables.length : 0,
     failed,
     more: list.hasNextPage,
   }));

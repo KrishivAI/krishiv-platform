@@ -1993,7 +1993,7 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   color: var(--text);
 }
 [aria-selected="true"] > .k-tree-item {
-  background: var(--sel-bg);
+  background: var(--surface-2);
   color: var(--text);
 }
 .k-tree-item .chev {
@@ -2215,6 +2215,13 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   border-top: 1px solid var(--border);
   list-style: none;
 }
+/* The line under the tabs is the list's first line. */
+.k-page-tabs:has(+ .k-list) {
+  margin-bottom: 0;
+}
+.k-page-tabs + .k-list {
+  border-top: 0;
+}
 .k-item {
   position: relative;
   display: flex;
@@ -2248,6 +2255,12 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   font-weight: 600;
   text-decoration: none;
   overflow-wrap: anywhere;
+}
+.k-item--cut .name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .k-item button.name {
   justify-self: start;
