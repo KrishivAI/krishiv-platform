@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// What a form that saves something on a compute reads at the click. Apart from the pages' own reads, so that a page
-// without such a form does not load it.
-import type { QueryClient } from "@tanstack/svelte-query";
+// The workspace a form saves in that puts something on a compute. What it reads at the click is in `at-save.ts`. Both are
+// apart from the pages' own reads, so that a page without such a form does not load them.
 import { ApiError, workspaceIds } from "#lib/api/client.ts";
 import { isWorkspaceId } from "#lib/api/workspace-ids.ts";
 import { nameGone } from "#lib/i18n/gen/saving.ts";
-import { toChoose } from "./only.ts";
-import { allComputes, usableComputesQuery, type IdIn } from "./queries.ts";
+import type { IdIn } from "./queries.ts";
 
 /**
  * The id of the workspace a save goes to. A name that no workspace has now fails the save: as a name it would be looked
@@ -40,27 +38,4 @@ export function savingTo(): IdIn {
     return id;
   };
   return Object.assign(idIn, { draft: ++drafts });
-}
-
-/**
- * The computes to use for a save, always read anew: one deleted a moment ago is not saved. A failed read fails the
- * save. `ws` is the id of the workspace called `name` when the draft was begun.
- */
-export async function usableComputesNow(client: QueryClient, name: string, ws: string) {
-  const items = (await allComputes(ws, true)).items.filter(toChoose);
-  // What the page and its forms show is older than this, also the answer of a read still on its way: dropped, and read again.
-  const { queryKey } = usableComputesQuery(name);
-  await client.cancelQueries({ queryKey });
-  void client.invalidateQueries({ queryKey });
-  return items;
-}
-
-/**
- * The workspace's part of the address after a save: its name, or its id when the name is another workspace's by now or
- * the names cannot be read. The console opens both. The names are read anew: those held may be from before the save.
- */
-export async function addressOf(name: string, id: string): Promise<string> {
-  if (name === id) return id;
-  workspaceIds.forget();
-  return (await workspaceIds.idOf(name).catch(() => undefined)) === id ? name : id;
 }
