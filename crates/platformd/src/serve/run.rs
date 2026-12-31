@@ -11,6 +11,7 @@ use std::sync::atomic::Ordering;
 use krishiv_platform_api::serve::{serve_tcp, serve_unix};
 use krishiv_platform_catalog::branches::expiry::BranchExpiry;
 use krishiv_platform_catalog::trash::{HARD_KINDS, ROWS_ONLY_KINDS};
+use krishiv_platform_computes::compute_api::query_cancels_work;
 use krishiv_platform_computes::statement_api::{BudgetStops, EngineReattach};
 use krishiv_platform_computes::statements::statements_work;
 use krishiv_platform_computes::{router_stream::ChangesRemoval, wake_route};
@@ -188,6 +189,7 @@ impl Started {
         )) as _])
         .chain([Arc::new(ChangesRemoval) as _])
         .chain(wake_route::wakes_work())
+        .chain([query_cancels_work(&self.store)])
         .chain(self.extra_work)
         {
             loop_.register(work)?;

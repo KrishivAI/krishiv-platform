@@ -156,7 +156,9 @@ without running anything. A change applies from the next request.
 
 When the value is not `on`, the SQL of a verified query is answered with every quoted string, number, `TRUE` and
 `FALSE` as `?` and without its comments. Where the end of a literal is in doubt (a backslash, a `$`, an unclosed quote
-or comment), or a statement takes a value without quotes (`SET key=value`), the whole SQL is `?`.
+or comment, a hint or a `*/` that closes no comment), or a statement takes a value without quotes (`SET key=value`),
+the whole SQL is `?`. So it is when an address such as `s3://bucket/path` stands outside quotes. A path or another
+unusual name in backquotes is a `?` in backquotes.
 The question of a verified query is answered as written, so keep row values out of it.
 
 ## Planned tools *(design)*

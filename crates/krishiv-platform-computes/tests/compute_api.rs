@@ -43,7 +43,7 @@ use krishiv_platform_computes::statement_api::{
     ConnectEngine, ConnectSessions, KEEP_EVERY, RunDecision, StatementAccess,
 };
 use krishiv_platform_engine_client::{AdminClient, fake, proto};
-use krishiv_platform_store::queue::housekeeping::BoxFuture;
+use krishiv_platform_store::queue::housekeeping::{BoxFuture, Step};
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::clock::SystemClock;
@@ -4042,6 +4042,14 @@ mod engine_views {
         assert!(status.is_success(), "{status}: {body}");
         assert_eq!(w.operation_state(&op_id(&body)?).await?, "succeeded");
         assert_eq!(state("mine"), cancelled);
+        // The accept and the end, each with its record.
+        assert_eq!(
+            audit(&w).await?.0[1..],
+            [
+                json!(["compute.query_cancel", "allowed", null]),
+                json!(["compute.query_cancel", "allowed", null]),
+            ]
+        );
 
         w.access
             .set(id, vec![Privilege::Manage, Privilege::Run, Privilege::Use]);
@@ -4094,7 +4102,6 @@ mod engine_views {
                 "text": "SELECT * FROM t WHERE k = ? AND v > ?  ",
                 "submitted_at": "2025-12-17T19:35:00Z",
                 "started_at": "2025-12-17T19:36:00Z",
-                "cancellable": true,
             })
         );
         // One that waits has no start, and what the engine does not say is absent.
@@ -4120,122 +4127,58 @@ mod engine_views {
         Ok(())
     }
 
-    /// A cancel of an id that is live in two sessions is refused. Who may see both is told so, beforehand by the list;
-    /// who may not learns nothing of the other one.
+    /// An id is unique only within its session: the cancel stops the query of the session it names, and no other.
     #[tokio::test]
-    async fn a_query_whose_id_is_live_in_two_sessions_is_not_cancellable() -> TestResult {
+    async fn a_cancel_stops_the_query_of_the_session_it_names_alone() -> TestResult {
         let w = World::new().await?;
-        let (id, fake) = running(&w).await?;
+        let (_, fake) = running(&w).await?;
         {
             let mut state = fake.lock();
-            query(&mut state, "alone", "s1", w.principal);
-            query(&mut state, "twice", "s1", w.principal);
-            state.admin_queries = vec![proto::AdminQuery {
-                query_id: "twice".to_owned(),
-                session_id: "s2".to_owned(),
-                principal: AGENT.to_string(),
-                state: "running".to_owned(),
-                ..Default::default()
-            }];
+            query(&mut state, "q", "s1", w.principal);
+            state.admin_queries = vec![listed("s2")];
         }
-        let uri = format!("{}/etl/queries", w.base());
-        let cancel = format!("{}/etl/sessions/s1/queries/twice:cancel", w.base());
-        let cancellable = |body: &Value| -> Vec<(Value, Value)> {
-            let items = body["items"].as_array().into_iter().flatten();
-            items
-                .map(|q| (q["session_id"].clone(), q["cancellable"].clone()))
-                .collect()
-        };
-        let running = Some(proto::OPERATION_STATE_RUNNING);
+        let cancel =
+            |session: &str| format!("{}/etl/sessions/{session}/queries/q:cancel", w.base());
+        let state = || fake.lock().ops.get("q").map(|o| o.state);
+        let (_, _, body) = w.read(&format!("{}/etl/queries", w.base())).await?;
+        assert_eq!(ids(&body, "session_id"), ["s1", "s2"], "{body}");
 
-        w.access
-            .set(id, vec![Privilege::Manage, Privilege::Run, Privilege::Use]);
-        let (_, _, body) = w.read(&uri).await?;
-        assert_eq!(ids(&body, "id"), ["alone", "twice", "twice"], "{body}");
-        assert_eq!(
-            cancellable(&body),
-            [
-                (json!("s1"), json!(true)),
-                (json!("s1"), json!(false)),
-                (json!("s2"), json!(false)),
-            ]
-        );
-        let (status, _, body) = w.post(&cancel).await?;
-        assert_eq!(status, StatusCode::CONFLICT, "{body}");
-        assert!(body.to_string().contains("Another session"), "{body}");
-        assert_eq!(fake.lock().ops.get("twice").map(|o| o.state), running);
+        // The engine has no such query in `s2`, and the one of `s1` runs on.
+        let (status, _, body) = w.post(&cancel("s2")).await?;
+        assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+        assert_eq!(w.operation_state(&op_id(&body)?).await?, "failed");
+        assert_eq!(state(), Some(proto::OPERATION_STATE_RUNNING));
 
-        w.access.set(id, vec![Privilege::Run, Privilege::Use]);
-        let (_, _, body) = w.read(&uri).await?;
-        assert_eq!(ids(&body, "id"), ["alone", "twice"], "{body}");
-        assert_eq!(
-            cancellable(&body),
-            [(json!("s1"), json!(true)), (json!("s1"), json!(true))]
-        );
-        let (status, _, body) = w.post(&cancel).await?;
-        assert_eq!(status, StatusCode::CONFLICT, "{body}");
-        let said = body.to_string();
-        assert!(
-            !said.contains("nother") && !said.contains("same id"),
-            "{said}"
-        );
-        assert_eq!(fake.lock().ops.get("twice").map(|o| o.state), running);
-
-        // Two sessions of the caller's own: they see both.
-        for query in &mut fake.lock().admin_queries {
-            query.principal = w.principal.to_string();
-        }
-        let (_, _, body) = w.read(&uri).await?;
-        assert_eq!(
-            cancellable(&body),
-            [
-                (json!("s1"), json!(true)),
-                (json!("s1"), json!(false)),
-                (json!("s2"), json!(false)),
-            ]
-        );
+        let (status, _, body) = w.post(&cancel("s1")).await?;
+        assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+        assert_eq!(w.operation_state(&op_id(&body)?).await?, "succeeded");
+        assert_eq!(state(), Some(proto::OPERATION_STATE_CANCELLED));
         Ok(())
     }
 
-    /// What changes between the list a cancel is decided on and the cancel itself.
+    /// The query ended after it was listed, and another session has its id: that session's query runs on.
     #[tokio::test]
-    async fn a_cancel_looks_again_before_it_asks_the_engine() -> TestResult {
+    async fn a_query_that_ended_before_its_cancel_is_one_that_no_longer_runs() -> TestResult {
         let w = World::new().await?;
         let (_, fake) = running(&w).await?;
         let cancel = format!("{}/etl/sessions/s1/queries/q:cancel", w.base());
-        let running = Some(proto::OPERATION_STATE_RUNNING);
-        let state = || fake.lock().ops.get("q").map(|o| o.state);
-        let begin = |change: fn(&mut fake::State, usize)| {
+        {
             let mut state = fake.lock();
-            state.ops.clear();
-            query(&mut state, "q", "s1", w.principal);
-            state.queries_answered = 0;
-            state.before_queries = Some(change);
-        };
-
-        // It ended and another session has its id now: that session's query runs on.
-        begin(|state, answered| {
-            if answered == 1 {
-                query(state, "q", "s2", AGENT);
-            }
-        });
+            state.admin_queries = vec![listed("s1")];
+            query(&mut state, "q", "s2", AGENT);
+            state.before_queries = Some(|state, answered| {
+                if answered == 1 {
+                    state.admin_queries.clear();
+                }
+            });
+        }
         let (status, _, body) = w.post(&cancel).await?;
-        assert!(status.is_success(), "{status}: {body}");
+        assert_eq!(status, StatusCode::ACCEPTED, "{body}");
         assert_eq!(w.operation_state(&op_id(&body)?).await?, "succeeded");
-        assert_eq!(state(), running);
-
-        // It runs still, and another session has its id too.
-        begin(|state, answered| {
-            if answered == 1 {
-                state.admin_queries = vec![listed("s2")];
-            }
-        });
-        let (status, _, body) = w.post(&cancel).await?;
-        assert_eq!(status, StatusCode::CONFLICT, "{body}");
-        assert_eq!(state(), running);
+        assert_eq!(fake.lock().queries_answered, 2);
         assert_eq!(
-            audit(&w).await?.0.last(),
-            Some(&json!(["compute.query_cancel", "failed", "conflict"]))
+            fake.lock().ops.get("q").map(|o| o.state),
+            Some(proto::OPERATION_STATE_RUNNING)
         );
         Ok(())
     }
@@ -4258,26 +4201,15 @@ mod engine_views {
         let cancel = format!("{}/etl/sessions/s1/queries/q:cancel", w.base());
         fake.lock().admin_queries = vec![listed("s1")];
         let (status, _, body) = w.post(&cancel).await?;
-        assert_eq!(status, StatusCode::CONFLICT, "{body}");
-        assert!(body.to_string().contains("Close the session"), "{body}");
+        assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+        assert_eq!(w.operation_state(&op_id(&body)?).await?, "failed");
         assert_eq!(
             audit(&w).await?.0,
-            [json!(["compute.query_cancel", "failed", "conflict"])]
+            [
+                json!(["compute.query_cancel", "allowed", null]),
+                json!(["compute.query_cancel", "failed", "conflict"]),
+            ]
         );
-
-        // Gone from the list after the engine did not find it: it ended by itself.
-        {
-            let mut state = fake.lock();
-            state.queries_answered = 0;
-            state.before_queries = Some(|state, answered| {
-                if answered == 2 {
-                    state.admin_queries.clear();
-                }
-            });
-        }
-        let (status, _, body) = w.post(&cancel).await?;
-        assert!(status.is_success(), "{status}: {body}");
-        assert_eq!(fake.lock().queries_answered, 3);
         Ok(())
     }
 
@@ -4305,19 +4237,90 @@ mod engine_views {
             state.admin_queries = vec![listed("s1")];
         }
         let (status, _, body) = w.post(&cancel).await?;
-        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+        assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+        let operation = op_id(&body)?;
+        assert_eq!(w.operation_state(&operation).await?, "failed");
         let (short, records) = audit(&w).await?;
         assert_eq!(
             short,
             [
                 json!(["compute.query_cancel", "allowed", null]),
+                json!(["compute.query_cancel", "allowed", null]),
+                json!(["compute.query_cancel", "allowed", null]),
                 json!(["compute.query_cancel", "failed", "unavailable"]),
             ]
         );
         assert_eq!(
-            records[1]["details"],
-            json!({ "session": "s1", "query": "q" })
+            records[2]["details"],
+            json!({ "operation": operation, "session": "s1", "query": "q" })
         );
+        Ok(())
+    }
+
+    /// The answer is the operation as it was accepted, and a repeat of the request is that answer again.
+    #[tokio::test]
+    async fn a_repeated_cancel_answers_the_first_one() -> TestResult {
+        let w = World::new().await?;
+        let (_, fake) = running(&w).await?;
+        query(&mut fake.lock(), "q", "s1", w.principal);
+        let uri = format!("{}/etl/sessions/s1/queries/q:cancel", w.base());
+        let again = Some(("idempotency-key", "k1"));
+        let (status, _, first) = w.call("POST", &uri, Some(w.principal), again).await?;
+        assert_eq!(status, StatusCode::ACCEPTED, "{first}");
+        assert_eq!(first["state"], "running", "{first}");
+        let (records, _) = audit(&w).await?;
+        // A second query with this id: the repeat does not reach it.
+        query(&mut fake.lock(), "q", "s1", w.principal);
+        let (status, _, second) = w.call("POST", &uri, Some(w.principal), again).await?;
+        assert_eq!((status, &second), (StatusCode::ACCEPTED, &first));
+        assert_eq!(
+            fake.lock().ops.get("q").map(|o| o.state),
+            Some(proto::OPERATION_STATE_RUNNING)
+        );
+        assert_eq!(audit(&w).await?.0, records);
+        Ok(())
+    }
+
+    /// The accept is committed before the engine is asked, so the end that a stopped process did not write is
+    /// written later, once and with its record; a cancel under way is left alone.
+    #[tokio::test]
+    async fn a_cancel_left_without_its_end_is_ended() -> TestResult {
+        let w = World::new().await?;
+        let id = w.compute("etl", "shared", 'e').await?;
+        let left = async |minutes: i64| -> Result<Uuid, Box<dyn Error>> {
+            let operation = Uuid::new_v4();
+            let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+            sqlx::query(
+                "INSERT INTO operations (org_id, workspace_id, id, kind, state, target_type, target_id, created_by, \
+                 created_at) VALUES ($1, $2, $3, 'compute.query_cancel', 'running', 'compute', $4, $5, \
+                 now() - $6 * interval '1 minute')",
+            )
+            .bind(w.org)
+            .bind(w.ws)
+            .bind(operation)
+            .bind(id)
+            .bind(w.principal)
+            .bind(minutes)
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            Ok(operation)
+        };
+        let old = OperationId::from_uuid(left(6).await?).to_string();
+        let fresh = OperationId::from_uuid(left(4).await?).to_string();
+        let work = compute_api::query_cancels_work(&w.db.store);
+        for _ in 0..2 {
+            let mut tx = w.db.store.cross_organization().await?;
+            let step = work.run(&mut tx, jiff::Timestamp::now()).await?;
+            tx.commit().await?;
+            assert_eq!(step, Step::Done);
+            assert_eq!(w.operation_state(&old).await?, "failed");
+            assert_eq!(w.operation_state(&fresh).await?, "running");
+            assert_eq!(
+                audit(&w).await?.0,
+                [json!(["compute.query_cancel", "failed", "unavailable"])]
+            );
+        }
         Ok(())
     }
 

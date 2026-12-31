@@ -5095,10 +5095,6 @@
       "ComputeQuery": {
         "description": "A query running or queued on a compute.",
         "properties": {
-          "cancellable": {
-            "description": "`false` when another session the caller may see runs a query with the same id, as the engine cannot tell the\ntwo apart: closing the session stops it. `true` is no promise: the cancel can still be refused.",
-            "type": "boolean"
-          },
           "id": {
             "description": "The engine's id of it, unique within its session.",
             "type": "string"
@@ -5150,8 +5146,7 @@
           "id",
           "session_id",
           "principal",
-          "state",
-          "cancellable"
+          "state"
         ],
         "type": "object"
       },
@@ -39527,7 +39522,7 @@
                 }
               }
             },
-            "description": "The cancel's operation.",
+            "description": "The cancel's operation, whose end says whether the query was cancelled.",
             "headers": {
               "X-Request-Id": {
                 "description": "The request's support id.",

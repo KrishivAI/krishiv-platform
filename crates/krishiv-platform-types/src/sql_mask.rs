@@ -5,8 +5,12 @@
 //! This is not a SQL parser. It hides every quoted string (a double-quoted name too), every number, `TRUE` and `FALSE`,
 //! and every comment. Where it cannot tell where a literal ends (a backslash, a `$`, an unclosed quote, name or comment)
 //! it hides the whole text, because it is as its author wrote it, perhaps cut short, and dialects read those
-//! differently. It also hides the whole text when a statement in it takes a value without quotes (`SET key=value`,
-//! `ADD JAR path`), as such a value has no form to know it by.
+//! differently: so also for a hint (`/*+`), which some lexers end at the first `*/` even inside a string, and for a `*/`
+//! that ends no comment. It also hides the whole text when a statement in it takes a value without quotes
+//! (`SET key=value`, `ADD JAR path`, a URL), as such a value has no form to know it by.
+//!
+//! A backquoted name is shown when it can only be a name. One with any other character than letters, digits, `_`, `-`,
+//! `.`, a space or a doubled backquote can be a path with a password in it, so it is shown as `` `?` ``.
 
 fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
@@ -58,17 +62,23 @@ fn try_mask(sql: &str) -> Option<String> {
                 out.push('?');
             }
             '`' => {
-                out.push(c);
+                let mut name = String::new();
+                let mut plain = true;
                 loop {
                     let inner = chars.next()?;
-                    out.push(inner);
                     if inner == c {
-                        match chars.next_if_eq(&c) {
-                            Some(doubled) => out.push(doubled),
-                            None => break,
+                        if chars.next_if_eq(&c).is_none() {
+                            break;
                         }
+                        name.push(c);
+                    } else {
+                        plain &= is_word(inner) || matches!(inner, '-' | '.' | ' ');
                     }
+                    name.push(inner);
                 }
+                out.push(c);
+                out.push_str(if plain { &name } else { "?" });
+                out.push(c);
             }
             '-' if chars.next_if_eq(&'-').is_some() => {
                 while chars
@@ -80,14 +90,28 @@ fn try_mask(sql: &str) -> Option<String> {
             '/' if chars.next_if_eq(&'*').is_some() => {
                 let mut depth = 1_usize;
                 while depth > 0 {
-                    match chars.next()? {
-                        '*' if chars.next_if_eq(&'/').is_some() => depth -= 1,
-                        '/' if chars.next_if_eq(&'*').is_some() => depth += 1,
-                        _ => {}
+                    // A hint, here or inside the comment.
+                    if chars.peek() == Some(&'+') {
+                        return None;
+                    }
+                    loop {
+                        match chars.next()? {
+                            '*' if chars.next_if_eq(&'/').is_some() => {
+                                depth -= 1;
+                                break;
+                            }
+                            '/' if chars.next_if_eq(&'*').is_some() => {
+                                depth += 1;
+                                break;
+                            }
+                            _ => {}
+                        }
                     }
                 }
                 out.push(' ');
             }
+            '*' if chars.peek() == Some(&'/') => return None,
+            ':' if chars.peek() == Some(&'/') => return None,
             c if c.is_ascii_digit()
                 || (c == '.' && chars.peek().is_some_and(char::is_ascii_digit)) =>
             {
@@ -164,6 +188,49 @@ mod tests {
                 "SELECT true, a IS NOT False, trued FROM t",
                 "SELECT ?, a IS NOT ?, trued FROM t",
             ),
+        ] {
+            assert_eq!(mask_literals(sql), masked, "{sql}");
+        }
+    }
+
+    #[test]
+    fn a_text_whose_comments_end_in_doubt_is_hidden() {
+        for sql in [
+            "SELECT /*+ H('*/') */ 'private' -- '",
+            "SELECT /*+ BROADCAST(t) */ a FROM t",
+            "SELECT /* a /*+ H('*/') */ */ 'private' -- '",
+            "SELECT 1 */ 'private'",
+        ] {
+            assert_eq!(mask_literals(sql), "?", "{sql}");
+        }
+        for (sql, masked) in [
+            ("SELECT /* + */ a", "SELECT   a"),
+            ("SELECT /* a */+1", "SELECT  +?"),
+            ("SELECT '/*+ */' || a", "SELECT ? || a"),
+            ("SELECT a * b", "SELECT a * b"),
+        ] {
+            assert_eq!(mask_literals(sql), masked, "{sql}");
+        }
+    }
+
+    #[test]
+    fn a_path_is_hidden() {
+        for (sql, masked) in [
+            (
+                "SELECT * FROM parquet.`s3://user:password@bucket/data`",
+                "SELECT * FROM parquet.`?`",
+            ),
+            (
+                "SELECT * FROM csv.`/data/ann/a.csv` c",
+                "SELECT * FROM csv.`?` c",
+            ),
+            ("SELECT `a ``/ b`, `b`", "SELECT `?`, `b`"),
+            (
+                "SELECT * FROM `my-data`.`t 1.x`",
+                "SELECT * FROM `my-data`.`t 1.x`",
+            ),
+            ("SELECT * FROM s3://user:password@bucket/data", "?"),
+            ("SELECT a:b, c::int FROM t", "SELECT a:b, c::int FROM t"),
         ] {
             assert_eq!(mask_literals(sql), masked, "{sql}");
         }

@@ -1089,7 +1089,6 @@ class ComputePrincipal(TypedDict):
 class ComputeQuery(TypedDict):
     """A query running or queued on a compute."""
 
-    cancellable: Required[bool]
     id: Required[str]
     principal: Required["SessionPrincipal"]
     session_id: Required[str]

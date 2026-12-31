@@ -7945,11 +7945,6 @@ export interface components {
         };
         /** @description A query running or queued on a compute. */
         ComputeQuery: {
-            /**
-             * @description `false` when another session the caller may see runs a query with the same id, as the engine cannot tell the
-             *     two apart: closing the session stops it. `true` is no promise: the cancel can still be refused.
-             */
-            cancellable: boolean;
             /** @description The engine's id of it, unique within its session. */
             id: string;
             /** @description Who it runs as. */
@@ -23714,7 +23709,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The cancel's operation. */
+            /** @description The cancel's operation, whose end says whether the query was cancelled. */
             202: {
                 headers: {
                     /** @description The request's support id. */

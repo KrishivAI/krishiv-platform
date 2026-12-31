@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 //! `GET /api/v1/w/{ws}/computes/{compute}/queries` and `POST …/sessions/{session}/queries/{query}:cancel`: the queries
 //! running or queued on a compute, however they came in, read from its members' `ListQueries` when they are asked for,
-//! and the cancel of one, through `CancelQuery`.
+//! and the cancel of one.
 //!
 //! Listing one's own queries takes `RUN`, everybody's takes `MANAGE`, as for the sessions. The list merges every member
 //! of the compute and fails as a whole when one does not answer: without that member's queries it would look complete.
@@ -10,38 +10,37 @@
 //! as written unless its own configuration masks it. What has ended is in the query history, not here.
 //!
 //! Cancelling one's own query takes `RUN`, another's takes `MANAGE`; another's without it answers as one that is not
-//! there, as for a session. The engine names a query by its id alone, and an id is unique only within its session, so
-//! an id that is live in two sessions is refused: the engine would choose which of the two it cancels. A caller who may
-//! not see the other session is not told of it: the list does not count it and the refusal does not name it. That the
-//! cancel is refused stays visible, until the engine's `CancelQuery` takes a session.
+//! there, as for a session. A query id is unique only within its session, so the engine is asked by both, and another
+//! session's query with the same id runs on.
 //!
-//! The engine is asked inside the transaction that writes the operation, its audit record and its answer, as for the
-//! close of a session. Directly before the cancel the member's queries are read once more, as the query may have ended
-//! and its id may be another session's by then: a query that has ended is cancelled too, and an id now live in another
-//! session is refused. Between that reading and the engine's own lookup one round trip remains in which the id could
-//! still pass to another session; only an engine that takes the session closes it. A query that the engine says it does
-//! not have although it lists it is refused too, so no answer says that a running query was cancelled.
-//!
-//! When the engine does not answer the cancel, the queries are read again: one that is gone is answered as cancelled.
-//! Else the cancel fails, and its `failed` record names the session and the query, as the engine may still have done it.
+//! A cancel cannot be taken back, so its operation, its audit record and its answer are committed before the engine is
+//! asked, and the operation's end with its own record after. The answer is the operation as it was accepted; the
+//! request waits for the end, so the operation has ended when it is first read. It ends `succeeded` when the query no
+//! longer runs, whoever ended it. When the engine did not find the query, or its answer was lost, its queries are read
+//! again: one that is still there ends the operation `failed`. An operation whose end was not written, because the
+//! process stopped or the database could not be reached, is ended `failed` by [`QueryCancels`], since what the engine
+//! did is not known then.
 
-use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, RawQuery, State};
 use axum::response::{IntoResponse, Response};
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
 use krishiv_platform_api::idempotency::{IdempotentRequest, Reservation, StoredAnswer};
 use krishiv_platform_api::operation::{self, Outcome, ResourceRef, Scope};
 use krishiv_platform_api::operation_routes::no_fields;
-use krishiv_platform_api::{ApiJson, ApiQuery, Caller, HttpError, page};
-use krishiv_platform_engine_client::proto;
-use krishiv_platform_store::TenantTx;
+use krishiv_platform_api::{ApiJson, ApiQuery, Caller, HttpError, new_support_id, page};
+use krishiv_platform_engine_client::{AdminClient, proto};
+use krishiv_platform_store::queue::housekeeping::{BoxFuture, Step, Work};
+use krishiv_platform_store::{CrossOrgTx, Store, StoreError, TenantTx};
 use krishiv_platform_types::sql_mask::mask_literals;
-use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, PageSize, PageToken, PlatformId};
+use krishiv_platform_types::{
+    ApiError, ComputeId, ErrorCode, OperationId, PageSize, PageToken, PlatformId,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use utoipa::ToSchema;
@@ -49,20 +48,32 @@ use uuid::Uuid;
 
 use super::act::answer;
 use super::audit::{attempted, others, record};
-use super::engine_views::{AdminMember, Ready, asked, client, ready};
+use super::engine_views::{Ready, asked, client, ready};
 use super::read::{no_store, workspace};
 use super::sessions::{SessionPrincipal, at, principals};
 use super::wire::Privilege;
 use super::{ComputeApi, caller, during, internal, invalid, sessions};
 use crate::claims::ComputeKey;
+use crate::operations;
 
-/// The kind of a cancel's operation.
-const CANCEL_KIND: &str = "compute.query_cancel";
+/// How long a cancel may be `running` before [`QueryCancels`] ends it: far longer than its request asks the engine.
+const CANCEL_LEFT: SignedDuration = SignedDuration::from_mins(5);
+/// How many cancels one step of [`QueryCancels`] ends.
+const CANCEL_BATCH: i64 = 100;
 
 /// The query as the path names it.
 struct Named {
     session: String,
     query: String,
+}
+
+impl Named {
+    /// It in a member's `queries`, if it is there.
+    fn among<'a>(&self, queries: &'a [proto::AdminQuery]) -> Option<&'a proto::AdminQuery> {
+        queries
+            .iter()
+            .find(|q| q.query_id == self.query && q.session_id == self.session)
+    }
 }
 
 /// A query running or queued on a compute.
@@ -91,9 +102,6 @@ pub struct ComputeQuery {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(format = DateTime)]
     pub started_at: Option<String>,
-    /// `false` when another session the caller may see runs a query with the same id, as the engine cannot tell the
-    /// two apart: closing the session stops it. `true` is no promise: the cancel can still be refused.
-    pub cancellable: bool,
 }
 
 /// A page of a compute's running and queued queries, the oldest first.
@@ -117,7 +125,6 @@ pub(super) struct QueriesQuery {
 struct Live {
     submitted_at: Option<Timestamp>,
     principal: Uuid,
-    cancellable: bool,
     query: proto::AdminQuery,
 }
 
@@ -157,17 +164,6 @@ fn known(query: &proto::AdminQuery, everybodys: bool, caller: Uuid) -> bool {
 
 /// The queries of `answers` that `caller` may see, the oldest first.
 fn seen(answers: Vec<Vec<proto::AdminQuery>>, everybodys: bool, caller: Uuid) -> Vec<Live> {
-    let mut sessions: HashMap<String, HashSet<String>> = HashMap::new();
-    for query in answers
-        .iter()
-        .flatten()
-        .filter(|q| known(q, everybodys, caller))
-    {
-        sessions
-            .entry(query.query_id.clone())
-            .or_default()
-            .insert(query.session_id.clone());
-    }
     let mut seen: Vec<Live> = answers
         .into_iter()
         .flatten()
@@ -177,7 +173,6 @@ fn seen(answers: Vec<Vec<proto::AdminQuery>>, everybodys: bool, caller: Uuid) ->
             known(&query, everybodys, caller).then(|| Live {
                 submitted_at: query.submitted.as_ref().and_then(at),
                 principal,
-                cancellable: sessions.get(&query.query_id).is_none_or(|s| s.len() == 1),
                 query,
             })
         })
@@ -247,7 +242,6 @@ pub(super) async fn list(
                 text: said(mask_literals(&q.query.text)),
                 submitted_at: q.submitted_at.map(|t| t.to_string()),
                 started_at: q.query.started.as_ref().and_then(at).map(|t| t.to_string()),
-                cancellable: q.cancellable,
                 session_id: q.query.session_id,
                 id: q.query.query_id,
             })
@@ -289,7 +283,7 @@ pub(super) async fn cancel(
         workspace_id,
         compute_id,
     };
-    // In a task of its own, so that a dropped request does not cancel the query without its record.
+    // In a task of its own, so that a dropped request does not leave the operation without its end.
     tokio::spawn(async move {
         let by = (&recorder, reservation.as_ref());
         end(&api, &caller, &key, &found, by).await
@@ -298,62 +292,10 @@ pub(super) async fn cancel(
     .map_err(|e| internal(during("the cancel's handler: ", &e)))?
 }
 
-/// Where a query is live, by the lists of a compute's members.
-struct Place {
-    /// The query named, and its member by its place in [`Ready::members`].
-    found: Option<(usize, proto::AdminQuery)>,
-    /// The queries of other sessions with the same id.
-    others: Vec<proto::AdminQuery>,
-}
-
-impl Place {
-    fn of(named: &Named, answers: Vec<Vec<proto::AdminQuery>>) -> Self {
-        let mut place = Self {
-            found: None,
-            others: Vec::new(),
-        };
-        for (member, queries) in answers.into_iter().enumerate() {
-            for query in queries.into_iter().filter(|q| q.query_id == named.query) {
-                if query.session_id == named.session {
-                    place.found = Some((member, query));
-                } else {
-                    place.others.push(query);
-                }
-            }
-        }
-        place
-    }
-
-    /// Refuses a query whose id is live in another session too; the refusal names that session's query only to a
-    /// caller who may know of it.
-    fn alone(&self, everybodys: bool, caller: Uuid) -> Result<(), HttpError> {
-        if self.others.is_empty() {
-            return Ok(());
-        }
-        let told = self.others.iter().any(|q| known(q, everybodys, caller));
-        Err(conflict(if told {
-            "Another session on this compute runs a query with the same id, and the engine cannot tell them apart. \
-             Close the session to stop this query."
-        } else {
-            NOT_ALONE
-        }))
-    }
-}
-
-/// The refusal of a cancel that the engine cannot do, without why.
-const NOT_ALONE: &str =
-    "The engine cannot cancel this query on its own. Close the session to stop it.";
-
-fn conflict(message: &'static str) -> HttpError {
-    HttpError(ApiError::new(ErrorCode::Conflict, message))
-}
-
-/// A query that `holder` found, and whom the cancel is for.
+/// A query that `holder` found, and the way to its member.
 struct Found {
-    member: AdminMember,
+    admin: AdminClient,
     named: Named,
-    /// Whether the caller may see everybody's queries.
-    everybodys: bool,
 }
 
 /// The compute `name` and its member that has the query `named`, when the caller may cancel it.
@@ -365,40 +307,53 @@ async fn holder(
     named: Named,
 ) -> Result<(Uuid, Found), HttpError> {
     let compute = ready(api, caller, workspace_id, name, "sessions", true).await?;
-    let place = Place::of(&named, live(api, &compute).await?);
-    let everybodys = compute.may(Privilege::Manage);
-    let (member, query) = place
-        .found
-        .as_ref()
+    let answers = live(api, &compute).await?;
+    let (member, query) = compute
+        .members
+        .iter()
+        .zip(&answers)
+        .find_map(|(member, queries)| Some((member, named.among(queries)?)))
         // One of no principal of the platform is the engine's own.
         .filter(|(_, query)| query.principal.parse::<Uuid>().is_ok())
         .ok_or_else(|| HttpError(ApiError::not_found()))?;
-    if !known(query, everybodys, caller.principal_id) {
+    if !known(query, compute.may(Privilege::Manage), caller.principal_id) {
         // Answers as one that is not there; the refusal has its audit record.
         return Err(others(compute.compute_id));
     }
-    place.alone(everybodys, caller.principal_id)?;
-    let member = compute
-        .members
-        .get(*member)
-        .cloned()
-        .ok_or_else(|| internal("a query's member"))?;
-    let found = Found {
-        member,
-        named,
-        everybodys,
-    };
-    Ok((compute.compute_id, found))
+    let admin = client(api, member).await?;
+    Ok((compute.compute_id, Found { admin, named }))
 }
 
-/// The cancel, its operation, its record and its answer, in one transaction.
+/// The accept of the cancel, the cancel and its end, in this order.
 async fn end(
     api: &ComputeApi,
     caller: &Caller,
     key: &ComputeKey,
     on: &Found,
-    (recorder, reservation): (&Recorder, Option<&Reservation>),
+    by: (&Recorder, Option<&Reservation>),
 ) -> Result<Response, HttpError> {
+    let (id, answer) = accept(api, caller, key, &on.named, by).await?;
+    let outcome = asked_to_end(on).await;
+    if let Err(e) = ended(&api.store, key, id, &outcome).await {
+        // `QueryCancels` ends it later.
+        tracing::warn!(
+            compute_id = %key.compute_id,
+            workspace_id = %key.workspace_id,
+            cause = %krishiv_platform_api::store_cause(&e),
+            "the end of a query's cancel was not written"
+        );
+    }
+    Ok(answer.into_response())
+}
+
+/// The cancel's operation, its record and its answer, committed.
+async fn accept(
+    api: &ComputeApi,
+    caller: &Caller,
+    key: &ComputeKey,
+    named: &Named,
+    (recorder, reservation): (&Recorder, Option<&Reservation>),
+) -> Result<(OperationId, StoredAnswer), HttpError> {
     let tx = api
         .store
         .workspace(key.org_id, key.workspace_id)
@@ -406,86 +361,175 @@ async fn end(
         .map_err(internal)?;
     let id = ComputeId::from_uuid(key.compute_id).to_string();
     let mut attempt = Attempt::begin(tx).await?;
-    let made = end_in(attempt.tx(), api, caller, key, on, (recorder, reservation)).await;
+    let made = accept_in(attempt.tx(), caller, key, named, (recorder, reservation)).await;
     attempt
         .end(
             recorder,
             &super::CANCEL_QUERY,
             &Changed {
                 details: &[
-                    ("session", on.named.session.as_str()),
-                    ("query", on.named.query.as_str()),
+                    ("session", named.session.as_str()),
+                    ("query", named.query.as_str()),
                 ],
                 ..attempted(Some(&id), None)
             },
             made,
         )
         .await
-        .map(IntoResponse::into_response)
 }
 
-async fn end_in(
+async fn accept_in(
     tx: &mut TenantTx,
-    api: &ComputeApi,
     caller: &Caller,
     key: &ComputeKey,
-    on: &Found,
+    named: &Named,
     (recorder, reservation): (&Recorder, Option<&Reservation>),
-) -> Result<StoredAnswer, HttpError> {
-    let named = &on.named;
+) -> Result<(OperationId, StoredAnswer), HttpError> {
     let scope = Scope::Workspace(key.workspace_id);
     let target = ResourceRef::of(ComputeId::from_uuid(key.compute_id));
     let made = operation::create(
         tx,
         key.org_id,
         scope,
-        CANCEL_KIND,
+        operations::QUERY_CANCEL,
         target,
         caller.principal_id,
     )
     .await
     .map_err(HttpError)?;
-    operation::start(tx, scope, made.id)
+    let started = operation::start(tx, scope, made.id)
         .await
         .map_err(HttpError)?;
-    let operation_id = made.id.to_string();
+    let operation_id = started.id.to_string();
     let details = [
         ("operation", operation_id.as_str()),
         ("session", named.session.as_str()),
         ("query", named.query.as_str()),
     ];
     record(recorder, tx, &super::CANCEL_QUERY, key, &[], &details).await?;
-    let done = operation::finish(tx, scope, made.id, &Outcome::Succeeded(None))
+    let answer = answer(tx, reservation, key, &started)
         .await
         .map_err(HttpError)?;
-    let answer = answer(tx, reservation, key, &done)
-        .await
-        .map_err(HttpError)?;
-    // Last, so that whatever fails before it leaves the query running.
-    let admin = client(api, &on.member).await?;
-    let place = async || {
-        asked(admin.queries())
-            .await
-            .map(|queries| Place::of(named, vec![queries]))
-            .map_err(|e| e.answer())
-    };
-    let now = place().await?;
-    if now.found.is_none() {
-        // It ended by itself, and its id may be another query's now.
-        return Ok(answer);
+    Ok((started.id, answer))
+}
+
+/// Asks the engine to cancel the query, and how that ended.
+async fn asked_to_end(on: &Found) -> Outcome {
+    let named = &on.named;
+    let answer = asked(on.admin.cancel_query(&named.session, &named.query)).await;
+    if matches!(answer, Ok(true)) {
+        return Outcome::Succeeded(None);
     }
-    now.alone(on.everybodys, caller.principal_id)?;
-    let cancelled = match asked(admin.cancel_query(&named.query, &operation_id)).await {
-        Ok(cancelled) => cancelled,
-        // The engine may have done it and its answer was lost: a query that is gone needs no second try.
-        Err(unread) => match place().await {
-            Ok(now) if now.found.is_none() => true,
-            _ => return Err(unread.answer()),
-        },
-    };
-    // Not there to cancel: it ended by itself, or the engine looked at another session's query with this id.
-    if !cancelled && place().await?.found.is_some() {
-        return Err(conflict(NOT_ALONE));
+    // It ended by itself, or the answer was lost and the engine may have done it.
+    match asked(on.admin.queries()).await {
+        Ok(queries) if named.among(&queries).is_none() => Outcome::Succeeded(None),
+        Ok(_) if answer.is_ok() => failed(
+            ErrorCode::Conflict,
+            "The engine did not cancel the query, and it still runs.",
+            "Try again, or close the session to stop it.",
+        ),
+        _ => failed(
+            ErrorCode::Unavailable,
+            "The compute's engine did not answer the cancel.",
+            "The query may still run: look at the compute's queries and try again.",
+        ),
     }
-    Ok(answer)
+}
+
+/// The outcome with this error object.
+fn failed(code: ErrorCode, message: &str, hint: &str) -> Outcome {
+    Outcome::Failed(json!({
+        "code": code,
+        "message": message,
+        "hint": hint,
+        "support_id": new_support_id().to_string(),
+    }))
+}
+
+/// Ends the cancel `id` and writes the record of its end, unless it has ended.
+async fn ended(
+    store: &Store,
+    key: &ComputeKey,
+    id: OperationId,
+    outcome: &Outcome,
+) -> Result<(), StoreError> {
+    let mut tx = store.workspace(key.org_id, key.workspace_id).await?;
+    operations::finish_open(&mut tx, key, id.as_uuid(), outcome).await?;
+    tx.commit().await
+}
+
+/// Ends the cancels whose request could not write their end ([the module](self)).
+#[derive(Debug, Clone)]
+struct QueryCancels {
+    store: Store,
+}
+
+/// The housekeeping work of the queries' cancels.
+#[must_use]
+pub fn query_cancels_work(store: &Store) -> Arc<dyn Work> {
+    Arc::new(QueryCancels {
+        store: store.clone(),
+    })
+}
+
+impl QueryCancels {
+    /// Reads in `tx` and ends each in its workspace's own transaction, as the loop's role may not write `operations`.
+    async fn step(&self, tx: &mut CrossOrgTx, now: Timestamp) -> Result<Step, StoreError> {
+        let before = now
+            .checked_sub(CANCEL_LEFT)
+            .map_err(|e| StoreError::Refused(format!("query cancels: {now}: {e}")))?;
+        sqlx::query(
+            "SELECT set_config('krishiv.org_id', '', true), set_config('krishiv.workspace_id', '', true)",
+        )
+        .execute(&mut **tx)
+        .await?;
+        // The kind as text, as the partial index has it.
+        let left = sqlx::query_as::<_, (Uuid, Uuid, Uuid, Uuid)>(
+            "SELECT org_id, workspace_id, target_id, id FROM operations \
+             WHERE kind = 'compute.query_cancel' AND state = 'running' \
+               AND created_at <= to_timestamp($1::bigint / 1000000.0) \
+             ORDER BY created_at LIMIT $2",
+        )
+        .bind(before.as_microsecond())
+        .bind(CANCEL_BATCH)
+        .fetch_all(&mut **tx)
+        .await?;
+        let more = i64::try_from(left.len()).is_ok_and(|n| n == CANCEL_BATCH);
+        // One that cannot be ended does not keep the others.
+        let mut first = Ok(());
+        for (org_id, workspace_id, compute_id, id) in left {
+            let key = ComputeKey {
+                org_id,
+                workspace_id,
+                compute_id,
+            };
+            let outcome = failed(
+                ErrorCode::Unavailable,
+                "Whether the query was cancelled is not known.",
+                "Look at the compute's queries and cancel it again if it still runs.",
+            );
+            let end = ended(&self.store, &key, OperationId::from_uuid(id), &outcome).await;
+            first = first.and(end);
+        }
+        first?;
+        Ok(if more { Step::More } else { Step::Done })
+    }
+}
+
+impl Work for QueryCancels {
+    fn name(&self) -> &'static str {
+        "computes.query_cancels"
+    }
+
+    fn period(&self) -> SignedDuration {
+        SignedDuration::from_mins(1)
+    }
+
+    fn run<'a>(
+        &'a self,
+        tx: &'a mut CrossOrgTx,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<Step, StoreError>> {
+        Box::pin(self.step(tx, now))
+    }
 }

@@ -1094,21 +1094,6 @@ message! {
 }
 
 message! {
-    /// `krishiv.admin.v1.CancelQueryRequest`.
-    CancelQueryRequest {
-        /// The query to cancel.
-        query_id: String = 1 scalar string,
-        /// Names the call in the engine's records.
-        request_id: String = 2 scalar string,
-    }
-}
-
-message! {
-    /// `krishiv.admin.v1.CancelQueryResponse`.
-    CancelQueryResponse {}
-}
-
-message! {
     /// `krishiv.admin.v1.ListSessionsRequest` (its filters are not used).
     ListSessionsRequest {
         /// The most sessions in the answer.

@@ -109,7 +109,7 @@ pub use network::{
     NetworkAllowlistMode, NetworkAllowlistPut, NetworkAllowlistTest, NetworkAllowlistTested,
 };
 pub use policies::{ComputePolicy, ComputePolicyCreate, ComputePolicyList, ComputePolicyPatch};
-pub use queries::{ComputeQuery, ComputeQueryList};
+pub use queries::{ComputeQuery, ComputeQueryList, query_cancels_work};
 pub use report_tokens::{
     CreateReportToken, CreatedReportToken, ReportToken, ReportTokens, ReportsSeen,
 };
@@ -582,7 +582,7 @@ pub static CANCEL_QUERY: RouteEntry = RouteEntry::new(
     request: None,
     answers: &[Answer::json(
         202,
-        "The cancel's operation.",
+        "The cancel's operation, whose end says whether the query was cancelled.",
         schema::<Operation>,
     )],
 });

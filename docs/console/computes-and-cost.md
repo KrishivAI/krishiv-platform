@@ -90,9 +90,10 @@ history, and a long one may be cut. When the values cannot be told apart, the wh
 ended are in the query history.
 
 `POST /api/v1/w/{ws}/computes/{compute}/sessions/{session}/queries/{query}:cancel` cancels one of them: your own with
-`RUN`, anybody's with `MANAGE`. The audit log records who did it. A query id is unique only within its session. When
-two sessions run a query with the same id, the cancel is refused: close the session instead. `cancellable` is `false`
-beforehand when you may see both sessions. A cancel that the engine could not do is refused too, and the query runs on.
+`RUN`, anybody's with `MANAGE`. A query id is unique only within its session, so name the session the list gives for
+it: a query of another session with the same id runs on. The answer is an operation. Read it to see how the cancel
+ended: `succeeded` when the query no longer runs, `failed` when it may still run. The audit log records who asked for
+the cancel and how it ended. The query's own client gets the engine's error `KRISHIV_QUERY_KILLED`.
 
 The compute must be running, and the platform must run it. The console has no page for this yet.
 

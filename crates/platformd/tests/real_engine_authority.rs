@@ -4,7 +4,7 @@
 //! server certificate and [`MemberTrust::settings`], `platformd`'s program certificate runs a statement as its
 //! owner, and the member's own server leaf is refused as a client (it is not under the program issuing
 //! certificate). The manager certificate is answered on the admin service and acts for nobody, and no Flight SQL is
-//! served. `alerts` has the dashboards and the alerts over such a server. Ignored by default (a pull request's CI has
+//! served. The same certificate cancels a query by its session and id. `alerts` has the dashboards and the alerts over such a server. Ignored by default (a pull request's CI has
 //! no engine binary); the nightly `real-engine` job runs it, or by hand
 //! `KRISHIV_PLATFORM_TEST_ENGINE=<krishiv binary> cargo nextest run -p platformd --run-ignored only -E 'binary(real_engine_authority)'`.
 
@@ -318,6 +318,61 @@ async fn the_authority_s_certificates_run_a_statement_and_a_member_leaf_is_no_cl
             ))
         ),
         "{alert:?}"
+    );
+    Ok(())
+}
+
+/// The cancel of a query on the admin listener: the one of the session it names, and only that one.
+#[tokio::test]
+#[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE)"]
+async fn a_query_is_cancelled_by_its_session_and_id() -> TestResult {
+    let now = SystemTime::now();
+    let authority = Authority::create("install-test", now)?;
+    let server = start(&authority, MEMBER, now).await?;
+    let cert = authority.issue_program(ROLE_STATEMENTS, now)?;
+    let program = engine(&authority, &cert);
+    let admin = AdminClient::connect_lazy(
+        &server.admin.to_string(),
+        Some(&material(&authority, &cert)),
+    )?;
+    let long = submission(
+        &server,
+        "SELECT count(*) FROM range(0, 4000000) a JOIN range(0, 4000000) b ON a.id + b.id = -1",
+    );
+    assert!(matches!(
+        program.submit(&long).await?,
+        Submitted::Accepted { .. }
+    ));
+    let principal = long.target.principal.to_string();
+    // The engine lists a query shortly after it took it, under its own id of the session.
+    let mut found = None;
+    for _ in 0..100 {
+        found = admin
+            .queries()
+            .await?
+            .into_iter()
+            .find(|q| q.principal == principal);
+        if found.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let found = found.ok_or("the query is not listed")?;
+    let (session, query) = (found.session_id, found.query_id);
+
+    let another = Uuid::new_v4().to_string();
+    assert!(!admin.cancel_query(&another, &query).await?);
+    assert!(!admin.cancel_query(&session, &another).await?);
+    assert_eq!(
+        program.progress(&long.target, Duration::ZERO).await?,
+        Progress::Running
+    );
+    assert!(admin.cancel_query(&session, &query).await?);
+    // The engine's class for a query that an operator stopped.
+    let end = program.progress(&long.target, LONG).await?;
+    assert!(
+        matches!(&end, Progress::Failed(e) if e.class == "KRISHIV_QUERY_KILLED"),
+        "{end:?}"
     );
     Ok(())
 }

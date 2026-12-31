@@ -13,7 +13,7 @@
 //!
 //! The admin service's `GetVersion`, `GetReadiness`, `ListQueries`, `GetResourceGroupConfig` and
 //! `ReplaceResourceGroupConfig` (the compute manager's calls) answer [`State::admin`], with `ListQueries` counting
-//! the running operations. `CancelQuery` cancels a running operation; `ListSessions` and `KillSession` read and change [`State::admin_sessions`], two sessions
+//! the running operations. The console's cancel route cancels a running operation of the session it names; `ListSessions` and `KillSession` read and change [`State::admin_sessions`], two sessions
 //! a page. `ListResourceGroups` answers [`State::resource_groups`], two a page too, and refuses a page token it did
 //! not give.
 
@@ -31,15 +31,14 @@ use std::time::{Duration, Instant};
 use crate::client::{ACT_AS_GROUPS, ACT_AS_TOKEN, ACT_AS_USER, APPLIED, NO_PATHS, READ_ONLY};
 use crate::codec::ProstCodec;
 use crate::proto::{
-    AdminQuery, AdminSession, Any, ArrowBatch, CancelQueryRequest, CancelQueryResponse,
-    ConfigRequest, ConfigResponse, CreateDataflowGraphResult, ERROR_INFO_TYPE_URL, ErrorDetails,
-    ErrorInfo, ExecutePlanRequest, ExecutePlanResponse, FetchErrorDetailsRequest,
-    FetchErrorDetailsResponse, GetReadinessRequest, GetReadinessResponse,
-    GetResourceGroupConfigRequest, GetResourceGroupConfigResponse, GetStatusRequest,
-    GetStatusResponse, GetVersionRequest, GetVersionResponse, InterruptRequest, InterruptResponse,
-    KillSessionRequest, KillSessionResponse, ListQueriesRequest, ListQueriesResponse,
-    ListResourceGroupsRequest, ListResourceGroupsResponse, ListSessionsRequest,
-    ListSessionsResponse, OPERATION_STATE_CANCELLED, OPERATION_STATE_FAILED,
+    AdminQuery, AdminSession, Any, ArrowBatch, ConfigRequest, ConfigResponse,
+    CreateDataflowGraphResult, ERROR_INFO_TYPE_URL, ErrorDetails, ErrorInfo, ExecutePlanRequest,
+    ExecutePlanResponse, FetchErrorDetailsRequest, FetchErrorDetailsResponse, GetReadinessRequest,
+    GetReadinessResponse, GetResourceGroupConfigRequest, GetResourceGroupConfigResponse,
+    GetStatusRequest, GetStatusResponse, GetVersionRequest, GetVersionResponse, InterruptRequest,
+    InterruptResponse, KillSessionRequest, KillSessionResponse, ListQueriesRequest,
+    ListQueriesResponse, ListResourceGroupsRequest, ListResourceGroupsResponse,
+    ListSessionsRequest, ListSessionsResponse, OPERATION_STATE_CANCELLED, OPERATION_STATE_FAILED,
     OPERATION_STATE_RUNNING, OPERATION_STATE_SUCCEEDED, OperationStatus, PipelineCommand,
     PipelineCommandResult, PipelineEvent, PipelineEventResult, Plan, QueryContext,
     ReattachExecuteRequest, Relation, ReleaseExecuteRequest, ReleaseExecuteResponse,
@@ -194,12 +193,14 @@ pub struct State {
     pub admin: Admin,
     /// The sessions `ListSessions` gives; `KillSession` makes an open one `killed`.
     pub admin_sessions: Vec<AdminSession>,
-    /// More queries of `ListQueries`, beside the running operations. `CancelQuery` does not know them.
+    /// More queries of `ListQueries`, beside the running operations. The cancel does not know them.
     pub admin_queries: Vec<AdminQuery>,
     /// Called before each answer of `ListQueries`, with how many it has answered: what changes between two lists.
     pub before_queries: Option<fn(&mut State, usize)>,
-    /// `CancelQuery` cancels, and its answer is lost.
+    /// The cancel of a query is done, and its answer is lost.
     pub cancel_unanswered: bool,
+    /// The engine has no route for the cancel of a query.
+    pub no_cancel_route: bool,
     /// How many `ListQueries` it has answered.
     pub queries_answered: usize,
     /// The groups `ListResourceGroups` lists, in this order.
@@ -1172,29 +1173,57 @@ impl UnaryService<GetResourceGroupConfigRequest> for GroupsSvc {
     }
 }
 
-struct CancelSvc(Fake);
-impl UnaryService<CancelQueryRequest> for CancelSvc {
-    type Response = CancelQueryResponse;
-    type Future = BoxFuture<Result<Response<CancelQueryResponse>, Status>>;
-    fn call(&mut self, request: Request<CancelQueryRequest>) -> Self::Future {
-        let id = &request.get_ref().query_id;
+/// The console's cancel of a query, `/api/internal/queries/<id>/cancel?session=<session>`.
+#[derive(Clone)]
+struct CancelRoute(Fake);
+
+impl NamedService for CancelRoute {
+    // A service is served under `/<name>/`: here the route's own prefix.
+    const NAME: &'static str = "api/internal/queries";
+}
+
+impl CancelRoute {
+    fn answer(&self, uri: &http::Uri) -> (http::StatusCode, &'static str) {
+        const NOT_THERE: (http::StatusCode, &str) =
+            (http::StatusCode::NOT_FOUND, r#"{"error":"not_running"}"#);
         let mut state = self.0.lock();
+        if state.no_cancel_route {
+            // What the engine's gRPC server answers for a path it does not serve, but for its `grpc-status`.
+            return (http::StatusCode::OK, "");
+        }
+        let id = uri.path().rsplit('/').nth(1).unwrap_or_default();
+        let session = uri.query().and_then(|q| q.strip_prefix("session="));
         let unanswered = state.cancel_unanswered;
-        let answer = match state.ops.get_mut(id) {
-            Some(op) if op.state == OPERATION_STATE_RUNNING => {
+        match state.ops.get_mut(id) {
+            Some(op)
+                if op.state == OPERATION_STATE_RUNNING && Some(op.session.as_str()) == session =>
+            {
                 op.state = OPERATION_STATE_CANCELLED;
                 if unanswered {
-                    return Box::pin(async { Err(Status::unavailable("the answer is lost")) });
+                    (http::StatusCode::BAD_GATEWAY, "the answer is lost")
+                } else {
+                    (http::StatusCode::OK, r#"{"cancelled":true}"#)
                 }
-                Ok(Response::new(CancelQueryResponse {}))
             }
-            _ => Err(engine_error(
-                "INVALID_HANDLE.OPERATION_NOT_FOUND",
-                "HY000",
-                "The handle is invalid. Operation not found.",
-            )),
-        };
-        Box::pin(async move { answer })
+            _ => NOT_THERE,
+        }
+    }
+}
+
+impl tower_service::Service<http::Request<Body>> for CancelRoute {
+    type Response = http::Response<Body>;
+    type Error = Infallible;
+    type Future = BoxFuture<Result<http::Response<Body>, Infallible>>;
+
+    fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Infallible>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn call(&mut self, req: http::Request<Body>) -> Self::Future {
+        let (status, body) = self.answer(req.uri());
+        let mut answer = http::Response::new(Body::new(body.to_owned()));
+        *answer.status_mut() = status;
+        Box::pin(async move { Ok(answer) })
     }
 }
 
@@ -1375,11 +1404,6 @@ impl tower_service::Service<http::Request<Body>> for Fake {
                         .unary(QueriesSvc(fake), req)
                         .await
                 }
-                "CancelQuery" => {
-                    Grpc::new(ProstCodec::default())
-                        .unary(CancelSvc(fake), req)
-                        .await
-                }
                 "ListSessions" => {
                     Grpc::new(ProstCodec::default())
                         .unary(SessionsSvc(fake), req)
@@ -1441,6 +1465,7 @@ pub async fn serve_tls(
     tokio::spawn(async move {
         builder
             .add_service(AdminService(svc.clone()))
+            .add_service(CancelRoute(svc.clone()))
             .add_service(svc)
             .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener))
             .await
@@ -1460,6 +1485,7 @@ pub async fn serve() -> std::io::Result<(Fake, SocketAddr)> {
     tokio::spawn(async move {
         tonic::transport::Server::builder()
             .add_service(AdminService(svc.clone()))
+            .add_service(CancelRoute(svc.clone()))
             .add_service(svc)
             .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener))
             .await
