@@ -57,7 +57,7 @@
     createQuery(() => {
       const r = run();
       return {
-        ...runTasksQuery(ws, id() ?? ""),
+        ...runTasksQuery(ws, id() ?? "", r),
         enabled: chosen && r !== undefined,
         refetchInterval: r && busy(r) ? LIVE_POLL_MS : (false as const),
       };
@@ -70,17 +70,6 @@
     () => b,
     () => runB.data,
   );
-  // A run and its tasks are read apart: once the run is read as ended its tasks are read once more, since the last read
-  // may be from before that.
-  const endOf = (r: Run | undefined) => (r && !busy(r) ? `${r.id} ${r.repair_pass}` : undefined);
-  const endedA = $derived(endOf(runA.data));
-  const endedB = $derived(endOf(runB.data));
-  $effect(() => {
-    if (endedA) untrack(() => void tasksA.refetch());
-  });
-  $effect(() => {
-    if (endedB) untrack(() => void tasksB.refetch());
-  });
   // The definitions are read only when they can differ; the job of a run may since be deleted, its versions with it.
   const apart = $derived(chosen && runA.data && runB.data ? !sameVersion(runA.data, runB.data) : false);
   const definitionOf = (run: () => Run | undefined) =>
