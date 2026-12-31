@@ -24,6 +24,7 @@
   import * as ep from "#lib/i18n/gen/jobs-edit-page.ts";
   import type { JobFormValues } from "#lib/jobs/form.ts";
   import JobForm from "#lib/jobs/JobForm.svelte";
+  import LeaveGuard from "#lib/jobs/LeaveGuard.svelte";
   import { isManaged } from "#lib/jobs/managed.ts";
   import type { Job } from "#lib/jobs/model.ts";
   import { forgetOthers, jobQuery, readSaved } from "#lib/jobs/one.ts";
@@ -39,6 +40,7 @@
   const ws = $derived(page.params.ws ?? "");
   const asked = (name: string) => page.url.searchParams.get(name);
   const name = $derived(page.params.job ?? "");
+  const path = $derived(resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: name }));
   const job = createQuery(() => ({ ...jobQuery(ws, name), staleTime: 0 }));
   const client = useQueryClient();
 
@@ -46,9 +48,13 @@
   // address's name by now starts it anew: what was typed is for the job before.
   let values = $state<JobFormValues | undefined>();
   let base = $state<Job | undefined>();
+  /** The address `base` was read by. */
+  let from = $state("");
   $effect(() => {
     const read = job.data;
-    if (!read || read.id === base?.id) return;
+    if (!read) return;
+    from = path;
+    if (read.id === base?.id) return;
     base = read;
     values = jobForm(read);
     conflict = asking = undefined;
@@ -114,11 +120,10 @@
 
   const missing = $derived(job.error instanceof ApiError && job.error.status === 404);
   // What was read before does not show once the job may no longer be read (`jobQuery`); what is typed is kept for when
-  // it can be again.
-  const held = $derived(job.data && job.data.id === base?.id ? base : undefined);
+  // it can be again. While the same address is only read again (`forgetOthers`), or that fails, the form stays.
+  const held = $derived((job.data === undefined ? from === path : job.data?.id === base?.id) ? base : undefined);
   // The address holds the id: the name shows once the job is read.
   const shown = $derived(held?.name ?? name);
-  const path = $derived(resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: name }));
   // The form itself and not the patch, which has no place for what is half typed, such as a parameter without a name.
   const changed = $derived(
     values !== undefined && base !== undefined && JSON.stringify(values) !== JSON.stringify(jobForm(base)),
@@ -176,6 +181,8 @@
     onsubmit={async () => values && save.mutateAsync({ v: $state.snapshot(values), before })}
   />
 {:else}
+  <!-- What is typed waits for the job to be read again. -->
+  <LeaveGuard {changed} {saved} />
   <div class="k-page">
     <PageHead
       title={missing ? em.notFoundTitle() : shown}

@@ -159,7 +159,7 @@
     },
     onSuccess: (done: { run?: Run; job?: Job }, sent: Sent) => {
       if (done.job) {
-        keepAnswer(client, jobKeys.job(sent.ws, sent.name), done.job);
+        void keepAnswer(client, jobKeys.job(sent.ws, sent.name), done.job);
         void forgetOthers(client, sent.ws, sent.id, sent.name);
       }
       if (!done.run) return;

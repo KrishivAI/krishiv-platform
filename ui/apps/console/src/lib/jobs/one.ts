@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 // One job or run read on its own, and what an action on it does to what was read before. Apart from the lists'
 // reads (`queries.ts`), so the page that changes a job does not load these.
-import type { QueryClient } from "@tanstack/svelte-query";
+import type { Query, QueryClient } from "@tanstack/svelte-query";
 import { api, ApiError, body } from "#lib/api/client.ts";
 import { jobKeys } from "#lib/jobs/keys.ts";
 import type { Job, Run } from "./model.ts";
@@ -22,22 +22,35 @@ const orGone =
     }
   };
 
-/** The answer to an action on a job or run, put where it is read. Not after a read that said it is gone (`orGone`): the
- *  action was before that. Nor over another one that has its name by now. It is no read: what was due to be read again stays due. */
-export const keepAnswer = <T extends { id: string }>(client: QueryClient, key: readonly unknown[], done: T) =>
-  client.setQueryData(
-    key,
-    (now: T | null | undefined) => (now === null || (now && now.id !== done.id) ? undefined : done),
-    { updatedAt: client.getQueryState(key)?.dataUpdatedAt },
-  );
+/** The answer to an action on a job or run, put over what was read of it. Only there: a read may have said that it is
+ *  gone (`orGone`), another one may have its name by now, and what is not read yet is read. It is no read: what was due
+ *  to be read again stays due, and a read on its way, which may be from before the action, is sent anew. */
+export async function keepAnswer<T extends { id: string }>(client: QueryClient, key: readonly unknown[], done: T) {
+  const reading = client.getQueryState(key)?.fetchStatus !== "idle";
+  await client.cancelQueries({ queryKey: key, exact: true });
+  client.setQueryData(key, (now: T | null | undefined) => (now?.id === done.id ? done : undefined), {
+    updatedAt: client.getQueryState(key)?.dataUpdatedAt,
+  });
+  if (reading) await client.invalidateQueries({ queryKey: key, exact: true });
+}
 
 /** After job `id` was changed: what was read before by another address than `kept` (its id, a name it has or had) is not
- *  shown again. Such an address can be another job's by now. */
-export const forgetOthers = (client: QueryClient, ws: string, id: string, kept: string) =>
-  client.resetQueries({
+ *  shown again, and a read on its way is sent anew. Such an address can be another job's by now. What a page shows of
+ *  another job stays while it is read again, and so does a read's word that a job is gone. */
+export async function forgetOthers(client: QueryClient, ws: string, id: string, kept: string): Promise<void> {
+  const others = (stays: boolean) => ({
     queryKey: jobKeys.eachJob(ws),
-    predicate: (q) => q.queryKey[5] !== kept && (!q.isActive() || (q.state.data as Job | null | undefined)?.id === id),
+    predicate: (q: Query) => {
+      const job = q.state.data as Job | null | undefined;
+      const keeps = job === null || (job !== undefined && job.id !== id && q.isActive());
+      // An id is never another job's.
+      return q.queryKey[5] !== kept && keeps === stays && !(keeps && q.queryKey[5] === job?.id);
+    },
   });
+  void client.resetQueries(others(false));
+  await client.cancelQueries(others(true));
+  await client.invalidateQueries(others(true));
+}
 
 /** Reads a job that was just saved. What was read before the save is gone after it, also when this read fails. */
 export async function readSaved(client: QueryClient, ws: string, id: string): Promise<Job | null | undefined> {

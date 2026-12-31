@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { api, ApiError } from "../api/client";
 import { jobKeys } from "./keys";
 import type { Job } from "./model";
-import { forgetOthers, jobQuery, readSaved } from "./one";
+import { forgetOthers, jobQuery, keepAnswer, readSaved } from "./one";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -90,6 +90,57 @@ it("a changed job is forgotten at its other addresses; a page that shows one of 
   for (const at of ["old", "new", "shown"]) expect(data(client, at)).toBeUndefined();
   expect(data(client, "other")).toMatchObject({ id: "job_3" });
   await settled();
-  expect(sent.map((s) => s.job)).toEqual(["shown"]);
+  // "other" may be the changed job's name by now, so it is read again too, and shown meanwhile.
+  expect(sent.map((s) => s.job)).toEqual(["shown", "other"]);
   for (const s of stop) s();
+});
+
+it("a read by the former name that was sent before the rename is sent again", async () => {
+  const sent = reads();
+  const client = new QueryClient();
+  const stop = new QueryObserver(client, jobQuery(WS, "old")).subscribe(() => undefined);
+  await vi.waitFor(() => expect(sent).toHaveLength(1));
+  void forgetOthers(client, WS, "job_1", "job_1");
+  await vi.waitFor(() => expect(sent).toHaveLength(2));
+  sent[0]?.answer(job("job_1", "old"));
+  await settled();
+  expect(data(client, "old")).toBeUndefined();
+  sent[1]?.answer(job("job_2", "old"));
+  await vi.waitFor(() => expect(data(client, "old")).toMatchObject({ id: "job_2" }));
+  stop();
+});
+
+it("a job that was gone stays gone when another one is changed, also after a late answer to an action on it", async () => {
+  const sent = reads();
+  const client = new QueryClient();
+  client.setQueryData(key("job_9"), null);
+  await forgetOthers(client, WS, "job_1", "job_1");
+  await keepAnswer(client, key("job_9"), job("job_9", "gone"));
+  expect(data(client, "job_9")).toBeNull();
+  expect(client.getQueryState(key("job_9"))?.isInvalidated).toBe(true);
+  expect(sent).toHaveLength(0);
+});
+
+it("the answer to an action is put only over what was read of the same job", async () => {
+  const client = new QueryClient();
+  client.setQueryData(key("a"), job("job_1", "a"));
+  client.setQueryData(key("b"), job("job_2", "b"));
+  for (const at of ["a", "b", "unread"]) await keepAnswer(client, key(at), job("job_1", "a", 2));
+  expect(data(client, "a")).toMatchObject({ version: 2 });
+  expect(data(client, "b")).toMatchObject({ id: "job_2" });
+  expect(data(client, "unread")).toBeUndefined();
+});
+
+it("a read that was sent before an action does not take away its answer", async () => {
+  const sent = reads();
+  const client = new QueryClient();
+  client.setQueryData(key("a"), job("job_1", "a"));
+  const stop = new QueryObserver(client, { ...jobQuery(WS, "a"), staleTime: 0 }).subscribe(() => undefined);
+  await vi.waitFor(() => expect(sent).toHaveLength(1));
+  void keepAnswer(client, key("a"), job("job_1", "a", 2));
+  await vi.waitFor(() => expect(sent).toHaveLength(2));
+  sent[0]?.answer(job("job_1", "a", 1));
+  await settled();
+  expect(data(client, "a")).toMatchObject({ version: 2 });
+  stop();
 });
