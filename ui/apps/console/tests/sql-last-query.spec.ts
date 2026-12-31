@@ -3,7 +3,7 @@
 // The SQL page: the person's own queries of the last week, under History.
 import { expect, test, type Page } from "@playwright/test";
 import { NOW, queryRow, type Overrides } from "./stubs";
-import { type Json, WS, open, statement, typeSql } from "./sql-page";
+import { gate, type Json, WS, open, statement, typeSql } from "./sql-page";
 
 const LAST_TEXT = "SELECT region, count(*) FROM samples.fleet.devices WHERE model = ? GROUP BY region";
 
@@ -48,6 +48,32 @@ for (const state of ["failed", "cancelled"] as const) {
     expect(calls.filter((c) => c.method === "POST")).toEqual([]);
   });
 }
+
+test("a query of History answered after a newer run does not take its place", async ({ page }) => {
+  const { held, open: answer } = gate();
+  const calls = await open(page, {}, lastList(lastRow({ statement_id: "st-old" })));
+  let asked = 0;
+  const old = (url: URL) => url.pathname === `${WS}/statements/st-old`;
+  await page.route(old, async (route) => {
+    asked++;
+    await held;
+    return route.fulfill({ json: { ...statement("succeeded", { row_count: 3 }), id: "st-old" } });
+  });
+  const past = await history(page);
+  await past.getByRole("button", { name: LAST_TEXT }).click();
+  await expect.poll(() => asked).toBe(1);
+  await typeSql(page, "SELECT 'newer'");
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  const rows = page.getByRole("region", { name: "Result rows" }).getByRole("row");
+  await expect(rows).toHaveCount(4);
+  const late = page.waitForResponse((r) => old(new URL(r.url())));
+  answer();
+  await late;
+  // One more round of the page: the late answer would have asked for its rows by then.
+  await page.evaluate(() => new Promise((r) => setTimeout(r, 500)));
+  await expect(rows).toHaveCount(4);
+  expect(calls.filter((c) => c.path.includes("st-old"))).toEqual([]);
+});
 
 test("History asks the server only for what was typed in an editor", async ({ page }) => {
   await open(page, {}, lastList(lastRow()));

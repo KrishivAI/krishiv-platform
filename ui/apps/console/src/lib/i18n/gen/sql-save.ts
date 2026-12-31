@@ -28,6 +28,9 @@ export const queriesNone = (): string => msg("sql-save", "queriesNone", "No save
 export const queriesFailed = (): string => msg("sql-save", "queriesFailed", "The queries did not load.");
 export const queriesRetry = (): string => msg("sql-save", "queriesRetry", "Try again");
 export const unsaved = (): string => msg("sql-save", "unsaved", "Not saved");
+export const readOnly = (): string => msg("sql-save", "readOnly", "Read only");
+export const copyToEdit = (): string => msg("sql-save", "copyToEdit", "Copy to edit");
+export const scheduleValues = (values: { values: string | number }): string => msg("sql-save", "scheduleValues", "Every run uses these values: {values}", values);
 export const inFiles = (): string => msg("sql-save", "inFiles", "Saved in My files");
 export const noResult = (): string => msg("sql-save", "noResult", "No result yet");
 export const runsOn = (): string => msg("sql-save", "runsOn", "Runs on");

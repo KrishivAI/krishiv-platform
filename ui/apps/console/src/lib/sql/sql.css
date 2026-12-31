@@ -432,6 +432,18 @@
   .sqlx-saved a {
     line-height: 44px;
   }
+  /* "Read only", its button and the link to the job do not fit beside a name. */
+  .sqlx-h:has(> .sqlx-saved--row) {
+    flex-wrap: wrap;
+  }
+  .sqlx-h:has(> .sqlx-saved--row) h1 {
+    flex: 1;
+  }
+  .sqlx-saved--row {
+    flex: 1 0 100%;
+    order: 1;
+    gap: var(--space-2);
+  }
 }
 .sqlx-saved .bad {
   color: var(--err);

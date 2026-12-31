@@ -16,3 +16,13 @@
   after a lost answer makes no second query.
 - Fixed: History finds the queries typed in the editor also when jobs or agents ran many, and a failed or cancelled one
   offers its text. A download is named after the query its rows came from.
+- Added: a saved query with parameters runs and is scheduled with their values: a field for each over the editor, filled
+  with its default.
+- Fixed: a saved query that you may only read says so and offers "Copy to edit", where edits could not be saved before.
+- Fixed: closing the page right after an edit was undone asks first while the edit may still be saved; a late answer of
+  History no longer replaces the result of a newer run; a query's copy no longer shows the job of the first one.
+- Fixed: a script (`BEGIN … END`) after another statement is scheduled whole. "Edit comment" chosen twice keeps the text.
+  Rows of a table's Data tab that are no longer kept are read again by a new run.
+- Fixed: a time without seconds or with a space for the `T` is taken as a parameter's value, "Copy to edit" starts with
+  that query's own defaults, and a copy made after a conflict keeps the values given to it. A query that you may only
+  read links to its job.

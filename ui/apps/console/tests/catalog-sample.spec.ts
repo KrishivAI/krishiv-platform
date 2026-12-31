@@ -3,7 +3,7 @@
 // A table's Data tab.
 import { expect, test, type Page } from "@playwright/test";
 import { COMPUTES, followLink, NOW } from "./stubs";
-import { open, tab, shownPart, ORDER_PAGE, LOOKUP } from "./catalog-page";
+import { refusal, open, tab, shownPart, ORDER_PAGE, LOOKUP } from "./catalog-page";
 import { gate } from "./sql-page";
 
 test.describe("Catalog explorer and object pages", () => {
@@ -194,6 +194,26 @@ test.describe("Catalog explorer and object pages", () => {
     await retry.click();
     await expect(panel.getByRole("table", { name: "Data" })).toBeVisible();
     expect(sent).toBe(2);
+  });
+
+  test("Data: rows that are no longer kept are read by a new run", async ({ page }) => {
+    const stubs = await open(page, ORDER_PAGE, {
+      ...SAMPLE,
+      [`GET ${API}/statements/st-10`]: SAMPLE[`GET ${API}/statements/st-9`],
+      [`GET ${API}/statements/st-10/result`]: SAMPLE[`GET ${API}/statements/st-9/result`],
+      [`GET ${API}/statements/st-9/result`]: refusal(410, "KRISHIV_RESULT_EXPIRED"),
+    });
+    let sent = 0;
+    await page.route(
+      (url) => url.pathname === `${API}/statements`,
+      (route) => route.fulfill({ json: sent++ === 0 ? RUN : { ...RUN, id: "st-10" } }),
+    );
+    await dataTab(page);
+    const panel = shownPart(page);
+    await panel.getByRole("button", { name: "Try again" }).click();
+    await expect(panel.getByRole("table", { name: "Data" })).toBeVisible();
+    expect(sent).toBe(2);
+    await stubs.settled();
   });
 
   test("Data: a failed run shows the engine's sentence, and runs again only when asked", async ({ page }) => {
