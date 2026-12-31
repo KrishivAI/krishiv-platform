@@ -407,8 +407,9 @@ async fn add_foreign_catalog(
         .fetch_one(&mut **tx)
         .await?;
     sqlx::query(
-        "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, connection_id, owner_id, created_by) \
-         VALUES ($1, $2, gen_random_uuid(), $3, $3, 'foreign', $4, $5, $5)",
+        "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, connection_id, owner_id, created_by, \
+                               options) \
+         VALUES ($1, $2, gen_random_uuid(), $3, $3, 'foreign', $4, $5, $5, '{\"database\": \"db\"}'::jsonb)",
     )
     .bind(org)
     .bind(ws)

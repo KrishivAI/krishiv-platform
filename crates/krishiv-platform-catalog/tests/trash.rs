@@ -79,9 +79,10 @@ async fn catalog(
 ) -> Result<Uuid, sqlx::Error> {
     sqlx::query_scalar(
         "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, connection_id, owner_id, \
-                               created_by) \
+                               created_by, options) \
          VALUES ($1, $2, gen_random_uuid(), $3, $3, $4, \
-                 CASE WHEN $4 = 'foreign' THEN gen_random_uuid() END, $5, $5) RETURNING id",
+                 CASE WHEN $4 = 'foreign' THEN gen_random_uuid() END, $5, $5, \
+                 CASE WHEN $4 = 'foreign' THEN '{\"database\": \"db\"}'::jsonb ELSE '{}' END) RETURNING id",
     )
     .bind(org)
     .bind(ws)
