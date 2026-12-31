@@ -27,6 +27,7 @@
     "one": "{count} query at once",
     "other": "{count} queries at once"
   },
+  "channelDefault": "This release's version",
   "channelStable": "Stable channel",
   "channelLts": "Long-term support channel",
   "channelPreview": "Preview channel",
