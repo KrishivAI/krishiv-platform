@@ -8,6 +8,7 @@
   import { page } from "$app/state";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { untrack } from "svelte";
+  import { ownerOf, purposeProblem, reasonProblem, refusalText, softwareProblem } from "#lib/agents/model.ts";
   import {
     type Agent,
     AGENT_CREDENTIAL_EVENTS,
@@ -15,18 +16,11 @@
     type AgentOwner,
     agentQuery,
     ownerName,
-    ownerOf,
-    purposeProblem,
-    reasonProblem,
-    refusalText,
-    softwareProblem,
-  } from "#lib/agents/model.ts";
+  } from "#lib/agents/queries.ts";
   import RoleRows from "#lib/agents/RoleRows.svelte";
-  import TextField from "#lib/agents/TextField.svelte";
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
   import { getLive } from "#lib/api/live.svelte.ts";
   import { objectHistory, searchOf } from "#lib/audit/search.ts";
-  import Confirm from "#lib/computes/Confirm.svelte";
   import * as w from "#lib/i18n/gen/accountpage.ts";
   import * as m from "#lib/i18n/gen/agents.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
@@ -34,11 +28,10 @@
   import { keys } from "#lib/query.ts";
   import CanUse from "#lib/serviceprincipals/CanUse.svelte";
   import Empty from "#lib/states/Empty.svelte";
-  import { joined } from "#lib/settings/lines.ts";
+  import { joined } from "#lib/settings/joined.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
-  import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import ListRow from "#lib/ui/ListRow.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
@@ -46,7 +39,7 @@
 
   // Loaded apart, to keep the page under its size budget.
   const credentials = () => import("#lib/agents/Credentials.svelte");
-  const ownerField = () => import("#lib/agents/OwnerField.svelte");
+  const windows = () => import("#lib/agents/windows.ts");
 
   const agentId = $derived(page.params.agent ?? "");
   const back = { href: resolve("/(app)/org/service-principals"), label: w.back() };
@@ -79,6 +72,8 @@
   // One form at a time. Each opening has its own number; a save carries the one it was sent from.
   let form = $state<"" | "change" | "owner">("");
   let opened = 0;
+  // One of the windows was asked for: their code is loaded then.
+  let asked = $state(false);
 
   function shown(kind: "change" | "owner", on: boolean) {
     if (!on && form === kind) form = "";
@@ -148,6 +143,7 @@
     stale = false;
     change.reset();
     opened += 1;
+    asked = true;
     form = "change";
   }
 
@@ -196,6 +192,7 @@
     ownerWrong = "";
     transfer.reset();
     opened += 1;
+    asked = true;
     form = "owner";
   }
 
@@ -340,6 +337,7 @@
               onclick={item(() => {
                 clearAnswers();
                 removing = a;
+                asked = true;
                 removeOpen = true;
               })}
             >
@@ -389,7 +387,7 @@
     {#key a.id}
       <RoleRows who={a} onsaved={(text) => (done = text)} />
     {/key}
-    <ul class="k-list a-more" aria-label={w.aboutIt()}>
+    <ul class="k-list k-list--facts a-more" aria-label={w.aboutIt()}>
       {#snippet changeOwner()}
         <button
           type="button"
@@ -430,7 +428,7 @@
     {/key}
 
     <section class="k-part">
-      <ul class="k-list">
+      <ul class="k-list k-list--facts">
         {#snippet suspendIt()}
           <button
             type="button"
@@ -440,6 +438,7 @@
               clearAnswers();
               why = "";
               whyWrong = "";
+              asked = true;
               suspendOpen = true;
             }}
           >
@@ -469,81 +468,87 @@
       </ul>
     </section>
 
-    <FormDialog
-      bind:open={() => form === "change", (on) => shown("change", on)}
-      title={m.changeTitle()}
-      action={change.isPending ? m.saving() : m.save()}
-      busy={change.isPending}
-      onsubmit={submitChange}
-    >
-      {#snippet notice()}
-        {#if stale}
-          <div class="k-callout k-callout--warn" role="alert">
-            <Icon name="warn" />
-            <div class="stack">
-              <p>{m.changeStale({ name: a.name })}</p>
-              <p>{m.changeStaleNow({ purpose: base?.purpose ?? "", software: base?.software || m.none() })}</p>
-            </div>
-          </div>
-        {:else if change.isError}
-          <ErrorState
-            error={change.error}
-            title={m.changeFailed({ name: a.name, reason: refusalText(change.error) })}
-          />
-        {/if}
-      {/snippet}
-      <TextField bind:value={purpose} label={m.purposeLabel()} help={m.purposeHelp()} error={wrong.purpose} />
-      <TextField bind:value={software} label={m.softwareLabel()} help={m.softwareHelp()} error={wrong.software} />
-    </FormDialog>
-    <FormDialog
-      bind:open={() => form === "owner", (on) => shown("owner", on)}
-      title={m.transferTitle()}
-      action={transfer.isPending ? m.transferring() : m.transfer()}
-      busy={transfer.isPending}
-      onsubmit={submitOwner}
-    >
-      {#snippet notice()}
-        {#if transfer.isError}
-          <ErrorState error={transfer.error} title={m.transferFailed({ reason: refusalText(transfer.error) })} />
-        {/if}
-      {/snippet}
-      {#if form === "owner"}
-        <Lazy load={ownerField}>
-          {#snippet children(OwnerField)}
-            <OwnerField bind:value={owner} bind:select={ownerInput} help={m.transferHelp()} error={ownerWrong} />
-          {/snippet}
-        </Lazy>
-      {/if}
-    </FormDialog>
-    <Confirm
-      bind:open={suspendOpen}
-      title={m.suspendTitle({ name: a.name })}
-      action={m.suspend()}
-      danger
-      busy={suspend.isPending}
-      onconfirm={confirmSuspend}
-    >
-      <p>{m.suspendBody()}</p>
-      <TextField
-        bind:value={why}
-        bind:input={whyInput}
-        label={m.reasonLabel()}
-        help={m.reasonHelp()}
-        error={whyWrong}
-      />
-    </Confirm>
-    <Confirm
-      bind:open={removeOpen}
-      title={m.removeTitle({ name: (removing ?? a).name })}
-      action={m.remove()}
-      danger
-      busy={remove.isPending}
-      onconfirm={() => {
-        if (removing) remove.mutate(removing);
-      }}
-    >
-      <p>{m.removeBody()}</p>
-    </Confirm>
+    {#if asked}
+      <Lazy load={windows}>
+        {#snippet children(ui)}
+          <ui.FormDialog
+            bind:open={() => form === "change", (on) => shown("change", on)}
+            title={m.changeTitle()}
+            action={change.isPending ? m.saving() : m.save()}
+            busy={change.isPending}
+            onsubmit={submitChange}
+          >
+            {#snippet notice()}
+              {#if stale}
+                <div class="k-callout k-callout--warn" role="alert">
+                  <Icon name="warn" />
+                  <div class="stack">
+                    <p>{m.changeStale({ name: a.name })}</p>
+                    <p>{m.changeStaleNow({ purpose: base?.purpose ?? "", software: base?.software || m.none() })}</p>
+                  </div>
+                </div>
+              {:else if change.isError}
+                <ErrorState
+                  error={change.error}
+                  title={m.changeFailed({ name: a.name, reason: refusalText(change.error) })}
+                />
+              {/if}
+            {/snippet}
+            <ui.TextField bind:value={purpose} label={m.purposeLabel()} help={m.purposeHelp()} error={wrong.purpose} />
+            <ui.TextField
+              bind:value={software}
+              label={m.softwareLabel()}
+              help={m.softwareHelp()}
+              error={wrong.software}
+            />
+          </ui.FormDialog>
+          <ui.FormDialog
+            bind:open={() => form === "owner", (on) => shown("owner", on)}
+            title={m.transferTitle()}
+            action={transfer.isPending ? m.transferring() : m.transfer()}
+            busy={transfer.isPending}
+            onsubmit={submitOwner}
+          >
+            {#snippet notice()}
+              {#if transfer.isError}
+                <ErrorState error={transfer.error} title={m.transferFailed({ reason: refusalText(transfer.error) })} />
+              {/if}
+            {/snippet}
+            {#if form === "owner"}
+              <ui.OwnerField bind:value={owner} bind:select={ownerInput} help={m.transferHelp()} error={ownerWrong} />
+            {/if}
+          </ui.FormDialog>
+          <ui.Confirm
+            bind:open={suspendOpen}
+            title={m.suspendTitle({ name: a.name })}
+            action={m.suspend()}
+            danger
+            busy={suspend.isPending}
+            onconfirm={confirmSuspend}
+          >
+            <p>{m.suspendBody()}</p>
+            <ui.TextField
+              bind:value={why}
+              bind:input={whyInput}
+              label={m.reasonLabel()}
+              help={m.reasonHelp()}
+              error={whyWrong}
+            />
+          </ui.Confirm>
+          <ui.Confirm
+            bind:open={removeOpen}
+            title={m.removeTitle({ name: (removing ?? a).name })}
+            action={m.remove()}
+            danger
+            busy={remove.isPending}
+            onconfirm={() => {
+              if (removing) remove.mutate(removing);
+            }}
+          >
+            <p>{m.removeBody()}</p>
+          </ui.Confirm>
+        {/snippet}
+      </Lazy>{/if}
   {/if}
 </div>
 

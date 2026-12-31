@@ -102,7 +102,7 @@
     "other": "{count} minutes"
   },
   "token": "Longest token lifetime (days)",
-  "tokenHelp": "1 to 365. For personal tokens and service principals.",
+  "tokenHelp": "1 to 365. For personal tokens and service accounts.",
   "numberInvalid": "Enter a whole number from {least} to {most}.",
   "unsaved": "Unsaved changes: {count}",
   "discard": "Discard",

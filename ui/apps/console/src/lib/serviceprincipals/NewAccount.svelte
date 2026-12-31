@@ -13,13 +13,14 @@
   import * as ag from "#lib/i18n/gen/agents.ts";
   import * as m from "#lib/i18n/gen/serviceaccounts.ts";
   import { join } from "#lib/people/join.ts";
-  import { adminWorkspaces } from "#lib/people/model.ts";
+  import { adminWorkspaces } from "#lib/people/admin-workspaces.ts";
   import { personQuery } from "#lib/people/state.ts";
   import { keys } from "#lib/query.ts";
   import { meQuery } from "#lib/session.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import { teamsQuery } from "#lib/teams/query.ts";
-  import { type CreatedToken, defaultLifetime, newTokenBody, serviceTokens } from "#lib/tokens/model.ts";
+  import { defaultLifetime, newTokenBody } from "#lib/tokens/model.ts";
+  import { type CreatedToken, serviceTokens } from "#lib/tokens/sources.ts";
   import Field from "#lib/ui/Field.svelte";
   import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";

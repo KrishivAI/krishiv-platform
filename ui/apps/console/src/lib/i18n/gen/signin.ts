@@ -100,7 +100,7 @@ export const days = (values: { count: number }): string => plural("signin", "day
 export const hours = (values: { count: number }): string => plural("signin", "hours", {"one":"{count} hour","other":"{count} hours"} as { other: string }, values);
 export const minutes = (values: { count: number }): string => plural("signin", "minutes", {"one":"{count} minute","other":"{count} minutes"} as { other: string }, values);
 export const token = (): string => msg("signin", "token", "Longest token lifetime (days)");
-export const tokenHelp = (): string => msg("signin", "tokenHelp", "1 to 365. For personal tokens and service principals.");
+export const tokenHelp = (): string => msg("signin", "tokenHelp", "1 to 365. For personal tokens and service accounts.");
 export const numberInvalid = (values: { least: string | number; most: string | number }): string => msg("signin", "numberInvalid", "Enter a whole number from {least} to {most}.", values);
 export const unsaved = (values: { count: number }): string => msg("signin", "unsaved", "Unsaved changes: {count}", values);
 export const discard = (): string => msg("signin", "discard", "Discard");

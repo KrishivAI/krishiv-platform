@@ -4,15 +4,15 @@
 <script lang="ts">
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, body } from "#lib/api/client.ts";
-  import Confirm from "#lib/computes/Confirm.svelte";
   import { severalWorkspaces } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/accountpage.ts";
-  import { adminWorkspaces } from "#lib/people/model.ts";
+  import { adminWorkspaces } from "#lib/people/admin-workspaces.ts";
   import { personQuery } from "#lib/people/state.ts";
   import { keys } from "#lib/query.ts";
   import { meQuery } from "#lib/session.ts";
   import { servicePrincipalRolesQuery } from "#lib/serviceprincipals/roles.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import { teamsQuery } from "#lib/teams/query.ts";
   import ListRow from "#lib/ui/ListRow.svelte";
@@ -58,6 +58,7 @@
   // The one asked about stays while the dialog closes.
   let out = $state.raw<Place | undefined>();
   let askOpen = $state(false);
+  const confirm = () => import("#lib/computes/Confirm.svelte");
 </script>
 
 {#if move.isError}
@@ -68,7 +69,7 @@
 {:else if !roles.data}
   <Loading lines={1} />
 {:else}
-  <ul class="k-list" aria-label={m.about()}>
+  <ul class="k-list k-list--facts" aria-label={m.about()}>
     {#each rows as r (r.id)}
       {#snippet act()}
         <button
@@ -98,15 +99,20 @@
   </ul>
 {/if}
 
-<Confirm
-  bind:open={askOpen}
-  title={m.takeOutTitle({ name: who.name, workspace: out?.name ?? "" })}
-  action={m.takeOut()}
-  danger
-  onconfirm={() => {
-    askOpen = false;
-    if (out) move.mutate({ place: out, in: false });
-  }}
->
-  <p>{m.takeOutBody()}</p>
-</Confirm>
+{#if out}
+  <Lazy load={confirm}>
+    {#snippet children(Confirm)}
+      <Confirm
+        bind:open={askOpen}
+        title={m.takeOutTitle({ name: who.name, workspace: out?.name ?? "" })}
+        action={m.takeOut()}
+        danger
+        onconfirm={() => {
+          askOpen = false;
+          if (out) move.mutate({ place: out, in: false });
+        }}
+      >
+        <p>{m.takeOutBody()}</p>
+      </Confirm>
+    {/snippet}
+  </Lazy>{/if}

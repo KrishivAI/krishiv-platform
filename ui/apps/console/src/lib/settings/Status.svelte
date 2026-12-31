@@ -4,7 +4,7 @@
      before this part is loaded. Each line is read by itself. -->
 <script lang="ts">
   import { createQuery } from "@tanstack/svelte-query";
-  import { agentsQuery } from "#lib/agents/model.ts";
+  import { agentsQuery } from "#lib/agents/queries.ts";
   import { api, body } from "#lib/api/client.ts";
   import { getLive } from "#lib/api/live.svelte.ts";
   import { computesQuery } from "#lib/computes/queries.ts";
@@ -15,7 +15,8 @@
   import { OVERVIEW_WATCH, overviewQuery } from "#lib/org/overview.ts";
   import { ACCESS_REQUESTS_SERVED } from "#lib/requests/served.ts";
   import { meQuery } from "#lib/session.ts";
-  import { type Line, type Lines, computesLine, joined, systemLine, usageLine } from "#lib/settings/lines.ts";
+  import { type Line, type Lines, computesLine, systemLine, usageLine } from "#lib/settings/lines.ts";
+  import { joined } from "#lib/settings/joined.ts";
   import { methodWord } from "#lib/signin/model.ts";
   import { budgetsQuery, budgetStatusQuery } from "#lib/usage/budgets.ts";
   import { usageKeys } from "#lib/usage/keys.ts";

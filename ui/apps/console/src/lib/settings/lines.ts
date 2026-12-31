@@ -5,6 +5,7 @@ import type { components } from "#lib/api/schema.gen.ts";
 import * as m from "#lib/i18n/gen/settings-overview.ts";
 import { locale } from "#lib/i18n/runtime.svelte.ts";
 import type { Overview } from "#lib/org/overview.ts";
+import { joined } from "#lib/settings/joined.ts";
 import { amountText, type Budget, spentText } from "#lib/usage/budgets.ts";
 
 type ComputeState = components["schemas"]["ComputeState"];
@@ -16,10 +17,6 @@ export interface Line {
 
 /** A page's id to its line; none while it is not read. */
 export type Lines = Partial<Record<string, Line | undefined>>;
-
-/** The parts that say something, as one list: "3 people, 1 asks for access". */
-export const joined = (parts: readonly string[]): string =>
-  new Intl.ListFormat(locale(), { type: "unit", style: "short" }).format(parts.filter(Boolean));
 
 /** How many computes run, stand still, start or do not work; a state this console does not know is not counted. */
 export function computesLine(all: readonly { state: ComputeState }[], nf: Intl.NumberFormat): Line {

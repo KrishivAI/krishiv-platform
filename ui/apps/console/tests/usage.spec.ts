@@ -34,7 +34,7 @@ test("the last 30 days by person, with the totals and whose queries they are", a
   const rows = page.getByRole("region", { name: "Usage by Person" }).locator("tbody tr");
   await expect(rows).toHaveCount(4);
   await expect(rows.first()).toContainText("Asha Rao");
-  await expect(rows.nth(1)).toContainText("Service principal");
+  await expect(rows.nth(1)).toContainText("Service account");
 });
 
 test("a period and a grouping are read again and kept in the address", async ({ page }) => {

@@ -8,28 +8,20 @@
   import { ApiError } from "#lib/api/client.ts";
   import { SECRET } from "#lib/api/secret.ts";
   import { severalWorkspaces } from "#lib/frame/several.svelte.ts";
-  import * as m from "#lib/i18n/gen/accountpage.ts";
+  import * as win from "#lib/i18n/gen/accountwindows.ts";
   import * as tk from "#lib/i18n/gen/tokens.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import CopyLink from "#lib/people/CopyLink.svelte";
   import { keys } from "#lib/query.ts";
   import { meQuery, workspacesQuery } from "#lib/session.ts";
-  import { dayText } from "#lib/serviceprincipals/ways.ts";
+  import { dayText } from "#lib/day.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Field from "#lib/ui/Field.svelte";
   import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import Radios from "#lib/ui/Radios.svelte";
-  import {
-    type CreatedToken,
-    defaultLifetime,
-    lifetimeChoices,
-    type NewToken,
-    newTokenBody,
-    serviceTokens,
-    type Token,
-    type TokenScope,
-  } from "./model.ts";
+  import { defaultLifetime, lifetimeChoices, newTokenBody } from "./model.ts";
+  import { type CreatedToken, type NewToken, serviceTokens, type Token, type TokenScope } from "#lib/tokens/sources.ts";
 
   let {
     account,
@@ -93,14 +85,14 @@
     if (old && old.workspaces.length > 1) sent.workspaces = old.workspaces;
     create.mutate(sent);
   }
-  const lifeText = (count: number | null) => (count === null ? m.longest() : m.days({ count }));
+  const lifeText = (count: number | null) => (count === null ? win.longest() : win.days({ count }));
 </script>
 
 <FormDialog
   bind:open={formOpen}
   look="window"
-  title={old ? m.replaceTitle({ name: old.name }) : m.tokenFor({ name: account.name })}
-  action={m.create()}
+  title={old ? win.replaceTitle({ name: old.name }) : win.tokenFor({ name: account.name })}
+  action={win.create()}
   busy={create.isPending}
   locked={create.isPending}
   onsubmit={submit}
@@ -109,28 +101,28 @@
   }}
 >
   {#if old}
-    <p>{m.replaceBody()}</p>
+    <p>{win.replaceBody()}</p>
   {:else}
-    <Field label={m.tokenName()} hint={m.tokenNameHelp()} error={wrong ? tk.nameRequired() : undefined}>
+    <Field label={win.tokenName()} hint={win.tokenNameHelp()} error={wrong ? tk.nameRequired() : undefined}>
       {#snippet control(at)}
         <input class="k-input" {...at} bind:value={name} maxlength="255" autocomplete="off" spellcheck="false" />
       {/snippet}
     </Field>
     <Radios
-      label={m.canDo()}
+      label={win.canDo()}
       options={[
-        { value: "read", label: m.canDoRead() },
-        { value: "run", label: m.canDoRun() },
-        { value: "write", label: m.canDoWrite() },
+        { value: "read", label: win.canDoRead() },
+        { value: "run", label: win.canDoRun() },
+        { value: "write", label: win.canDoWrite() },
       ]}
       bind:value={scope}
     />
     {#if severalWorkspaces()}
-      <Field label={m.worksWhere()}>
+      <Field label={win.worksWhere()}>
         {#snippet control(at)}
           <span class="k-select-wrap">
             <select class="k-select" {...at} bind:value={workspace}>
-              <option value="">{m.everywhere()}</option>
+              <option value="">{win.everywhere()}</option>
               {#each workspaces.data?.items ?? [] as w (w.id)}<option value={w.id}>{w.name}</option>{/each}
             </select><Icon name="cd" small />
           </span>
@@ -138,7 +130,7 @@
       </Field>
     {/if}
   {/if}
-  <Field label={m.worksFor()} hint={me.data && max < 365 ? m.longestLine({ count: max }) : undefined}>
+  <Field label={win.worksFor()} hint={me.data && max < 365 ? win.longestLine({ count: max }) : undefined}>
     {#snippet control(at)}
       <span class="k-select-wrap">
         <select class="k-select" {...at} bind:value={days}>
@@ -147,7 +139,7 @@
       </span>
     {/snippet}
   </Field>
-  {#snippet notice()}{#if create.isError}<ErrorState error={create.error} title={m.tokenFailed()} />{/if}{/snippet}
+  {#snippet notice()}{#if create.isError}<ErrorState error={create.error} title={win.tokenFailed()} />{/if}{/snippet}
 </FormDialog>
 
 <FormDialog
@@ -155,19 +147,19 @@
   look="small"
   quiet
   other={null}
-  title={m.tokenFor({ name: account.name })}
-  action={m.done()}
+  title={win.tokenFor({ name: account.name })}
+  action={win.done()}
   onsubmit={() => (secretOpen = false)}
   {onclose}
 >
   {#if made}
-    <p>{m.copyNow()}</p>
-    <CopyLink url={made.secret} label={m.tokenFor({ name: account.name })} main />
+    <p>{win.copyNow()}</p>
+    <CopyLink url={made.secret} label={win.tokenFor({ name: account.name })} main />
     <p class="muted">
       {made.token.expires_at
-        ? m.keep({ date: dayText(made.token.expires_at, Date.now(), locale(), timeZone()) })
-        : m.keepAlways()}
+        ? win.keep({ date: dayText(made.token.expires_at, Date.now(), locale(), timeZone()) })
+        : win.keepAlways()}
     </p>
-    {#if old}<p class="muted">{m.oldWorks()}</p>{/if}
+    {#if old}<p class="muted">{win.oldWorks()}</p>{/if}
   {/if}
 </FormDialog>

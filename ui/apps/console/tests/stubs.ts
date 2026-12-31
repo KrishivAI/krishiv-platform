@@ -2914,7 +2914,8 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
     return { ...sp, ...request.postDataJSON(), version: sp.version + 1 };
   if (sp && spPath[2] === "/tokens" && method === "GET")
     return sp.name === "ci-deploy" ? SERVICE_TOKENS : { items: [] };
-  if (sp && spPath[2] === "/tokens" && method === "POST")
+  // Also for an account that was just made, which is not in the list.
+  if (spPath?.[2] === "/tokens" && method === "POST")
     return {
       token: {
         ...SERVICE_TOKENS.items[1],
@@ -2972,6 +2973,13 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
     const t = TEAMS.items.find((x) => x.id === sent);
     if (p) return teamMember(p, NOW);
     if (sent === NIGHTLY.id) return { id: sent, principal: { ...NIGHTLY }, name: NIGHTLY.name, added_at: NOW };
+    if (sent === "sp_01jde6x3rgf8xsrbaebxn7q3az")
+      return {
+        id: sent,
+        principal: { id: sent, kind: "service_principal", name: "finance" },
+        name: "finance",
+        added_at: NOW,
+      };
     return t && { id: t.id, principal: { id: t.id, kind: "team", name: t.name }, name: t.name, added_at: NOW };
   }
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/principals") return found(url.searchParams);

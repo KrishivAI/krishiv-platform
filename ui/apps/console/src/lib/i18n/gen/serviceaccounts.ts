@@ -17,7 +17,6 @@ export const noneTitle = (): string => msg("serviceaccounts", "noneTitle", "No s
 export const noneBody = (): string => msg("serviceaccounts", "noneBody", "Try another name.");
 export const forbiddenTitle = (): string => msg("serviceaccounts", "forbiddenTitle", "Only an organization admin can see service accounts");
 export const forbiddenBody = (): string => msg("serviceaccounts", "forbiddenBody", "Ask an organization admin for a service account, or for a token of one.");
-export const loadFailed = (): string => msg("serviceaccounts", "loadFailed", "Service accounts did not load");
 export const agentsFailed = (): string => msg("serviceaccounts", "agentsFailed", "AI agents did not load");
 export const token = (): string => msg("serviceaccounts", "token", "Token");
 export const tokenUntil = (values: { date: string | number }): string => msg("serviceaccounts", "tokenUntil", "Token, works until {date}", values);
@@ -57,5 +56,4 @@ export const createFailed = (): string => msg("serviceaccounts", "createFailed",
 export const halfTitle = (values: { name: string | number }): string => msg("serviceaccounts", "halfTitle", "{name} is made, but has no role yet", values);
 export const halfTokenTitle = (values: { name: string | number }): string => msg("serviceaccounts", "halfTokenTitle", "{name} is made, but has no token yet", values);
 export const halfBody = (): string => msg("serviceaccounts", "halfBody", "Try again, or close this window and finish on its page.");
-export const openIt = (values: { name: string | number }): string => msg("serviceaccounts", "openIt", "Open {name}", values);
 export const agentSuspended = (): string => msg("serviceaccounts", "agentSuspended", "AI agent, suspended");

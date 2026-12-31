@@ -7,10 +7,11 @@
   import type { components } from "#lib/api/schema.gen.ts";
   import * as m from "#lib/i18n/gen/serviceaccounts.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
-  import { serviceTokens } from "#lib/tokens/model.ts";
-  import { ruleName, trustRulesQuery } from "#lib/trustrules/model.ts";
+  import { serviceTokens } from "#lib/tokens/sources.ts";
+  import { ruleName, trustRulesQuery } from "#lib/trustrules/rules.ts";
   import ListRow from "#lib/ui/ListRow.svelte";
-  import { dayText, waysLine } from "./ways.ts";
+  import { waysLine } from "./ways.ts";
+  import { dayText } from "#lib/day.ts";
 
   let {
     account,

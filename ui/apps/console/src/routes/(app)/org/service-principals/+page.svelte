@@ -6,7 +6,7 @@
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { createQuery } from "@tanstack/svelte-query";
-  import { AGENT_EVENTS, agentsQuery, ownerName } from "#lib/agents/model.ts";
+  import { AGENT_EVENTS, agentsQuery, ownerName } from "#lib/agents/queries.ts";
   import { ApiError } from "#lib/api/client.ts";
   import { getLive } from "#lib/api/live.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
@@ -23,7 +23,7 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
-  import type { CreatedToken } from "#lib/tokens/model.ts";
+  import type { CreatedToken } from "#lib/tokens/sources.ts";
   import FilterRow from "#lib/ui/FilterRow.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import ListRow from "#lib/ui/ListRow.svelte";
@@ -99,7 +99,7 @@
   {#if forbidden}
     <Empty title={m.forbiddenTitle()} body={m.forbiddenBody()} icon="lock" />
   {:else if accounts.isLoadingError}
-    <ErrorState read error={accounts.error} title={m.loadFailed()} onRetry={() => accounts.refetch()} />
+    <ErrorState read error={accounts.error} onRetry={() => accounts.refetch()} />
   {:else if !accounts.data || agents.isPending}
     <Loading lines={4} />
   {:else}
@@ -115,7 +115,7 @@
       {#if shown.length === 0}
         <Empty title={m.noneTitle()} body={m.noneBody()} icon="search" />
       {:else}
-        <ul class="k-list" aria-label={m.title()}>
+        <ul class="k-list k-list--facts" aria-label={m.title()}>
           {#each shown as one (one.id)}
             {#if "agent" in one}
               {@const suspended = one.agent.state === "suspended"}

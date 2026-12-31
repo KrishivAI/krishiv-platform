@@ -34,7 +34,7 @@ export const active = (): string => msg("overview", "active", "Active");
 export const invited = (): string => msg("overview", "invited", "Invited");
 export const deactivated = (): string => msg("overview", "deactivated", "Deactivated");
 export const teams = (): string => msg("overview", "teams", "Teams");
-export const servicePrincipals = (): string => msg("overview", "servicePrincipals", "Service principals");
+export const servicePrincipals = (): string => msg("overview", "servicePrincipals", "Service accounts");
 export const tokens = (): string => msg("overview", "tokens", "Active tokens");
 export const signIn = (): string => msg("overview", "signIn", "Sign-in");
 export const method = (): string => msg("overview", "method", "How people sign in");

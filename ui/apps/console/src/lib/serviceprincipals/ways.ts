@@ -16,26 +16,7 @@ export interface Ways {
   tone?: "warn";
 }
 
-/** "30 March", and the year when it is another one. */
-export function dayText(iso: string, now: number, locale: string, timeZone: string | undefined): string {
-  const year = new Intl.DateTimeFormat("en", { timeZone, year: "numeric" });
-  const other = year.format(Date.parse(iso)) !== year.format(now);
-  return new Intl.DateTimeFormat(locale, {
-    timeZone,
-    day: "numeric",
-    month: "long",
-    ...(other && { year: "numeric" }),
-  }).format(Date.parse(iso));
-}
-
 const works = (t: TokenEnds, now: number) => !t.expires_at || Date.parse(t.expires_at) > now;
-
-/** The last time any of them signed it in. */
-export function lastUsedAt(ways: readonly { last_used_at?: string | null }[]): string | undefined {
-  let last: string | undefined;
-  for (const { last_used_at: at } of ways) if (at && (!last || Date.parse(at) > Date.parse(last))) last = at;
-  return last;
-}
 
 /**
  * The line of one account. `rules` are the names of its trust rules, `day` writes a date.

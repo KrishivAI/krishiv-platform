@@ -5,7 +5,6 @@ import { ApiError } from "#lib/api/client.ts";
 import {
   ADD_ROLE_DEFAULT,
   addRoleWord,
-  adminWorkspaces,
   joinSteps,
   joinStepWord,
   filterPeople,
@@ -22,6 +21,7 @@ import {
   stateWord,
   workspaceRoles,
 } from "./model";
+import { adminWorkspaces } from "#lib/people/admin-workspaces.ts";
 
 const person = (name: string, email: string, state: string): Person =>
   ({

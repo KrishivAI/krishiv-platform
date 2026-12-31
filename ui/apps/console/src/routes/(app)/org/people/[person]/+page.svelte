@@ -19,7 +19,6 @@
   import * as seen from "#lib/i18n/gen/personseen.ts";
   import * as tabs from "#lib/i18n/gen/peopletabs.ts";
   import {
-    adminWorkspaces,
     type Held,
     heldRoles,
     kindWord,
@@ -33,6 +32,7 @@
     refusal,
     roleWord,
   } from "#lib/people/model.ts";
+  import { adminWorkspaces } from "#lib/people/admin-workspaces.ts";
   import { seenText } from "#lib/people/seen.ts";
   import { PEOPLE_TEAM_EVENTS } from "#lib/people/state.ts";
   import { keys } from "#lib/query.ts";
@@ -333,7 +333,7 @@
       </button>
     {/snippet}
 
-    <ul class="k-list" aria-label={m.personMeta()}>
+    <ul class="k-list k-list--facts" aria-label={m.personMeta()}>
       {#each roles as r (r.id)}
         {#snippet change()}
           {@render does(
@@ -359,7 +359,7 @@
     {#if held.length > 0}
       <section class="k-part" aria-labelledby="{id}-use">
         <h2 id="{id}-use">{t.canUse()}</h2>
-        <ul class="k-list">
+        <ul class="k-list k-list--facts">
           {#each held as w (w.id)}
             <ListRow
               icon="folder"
@@ -380,7 +380,7 @@
     {:else if owned.data?.length}
       <section class="k-part" aria-labelledby="{id}-owns">
         <h2 id="{id}-owns">{t.owns()}</h2>
-        <ul class="k-list">
+        <ul class="k-list k-list--facts">
           {#each owned.data as o (o.id)}
             {@const ws = wsName(o.workspace)}
             <ListRow
@@ -402,7 +402,7 @@
 
     <section class="k-part" aria-labelledby="{id}-sign">
       <h2 id="{id}-sign">{t.signIn()}</h2>
-      <ul class="k-list">
+      <ul class="k-list k-list--facts">
         {#if self}
           <ListRow icon="key" name={t.ownSignIn()} href={resolve("/(app)/me")} line={t.ownSignInLine()} />
         {:else}

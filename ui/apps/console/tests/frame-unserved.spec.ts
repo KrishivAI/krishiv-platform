@@ -92,7 +92,6 @@ test("organization and /me reads the server does not serve say not available yet
     "/org/people",
     "/org/teams",
     "/org/service-principals",
-    "/org/agents",
     "/org/sign-in",
     "/org/workspaces",
     "/org/settings",

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
-import { dayText, lastUsedAt, waysLine } from "./ways";
+import { waysLine } from "./ways";
+import { dayText } from "#lib/day.ts";
+import { lastUsedAt } from "#lib/serviceprincipals/last-used.ts";
 
 const NOW = Date.parse("2026-12-31T09:00:00Z");
 const day = (iso: string) => dayText(iso, NOW, "en-GB", "UTC");

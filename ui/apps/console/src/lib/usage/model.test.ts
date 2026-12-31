@@ -129,7 +129,7 @@ describe("the rows", () => {
     );
     expect(rows.map((r) => [r.name, r.note])).toEqual([
       ["Asha Rao", ""],
-      ["nightly", "Service principal"],
+      ["nightly", "Service account"],
       ["Unknown person", "usr_gone"],
     ]);
   });

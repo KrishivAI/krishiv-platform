@@ -32,7 +32,7 @@
         <button type="button" class="k-btn k-btn--ghost" onclick={() => (giving = true)}>{m.giveAccess()}</button>
       {/if}
     </div>
-    <ul class="k-list" aria-labelledby="{id}-h">
+    <ul class="k-list k-list--facts" aria-labelledby="{id}-h">
       {#each places as p (p.id)}
         <ListRow
           icon="folder"

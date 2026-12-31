@@ -7,7 +7,7 @@
   import { createQuery } from "@tanstack/svelte-query";
   import { tick, untrack } from "svelte";
   import { severalWorkspaces } from "#lib/frame/several.svelte.ts";
-  import * as a from "#lib/i18n/gen/accountpage.ts";
+  import * as win from "#lib/i18n/gen/accountwindows.ts";
   import * as m from "#lib/i18n/gen/trustrules.ts";
   import * as tk from "#lib/i18n/gen/tokens.ts";
   import { meQuery, workspacesQuery } from "#lib/session.ts";
@@ -22,11 +22,11 @@
     type NewTrustRule,
     type Problems,
     PROVIDERS,
-    providerName,
     ruleBody,
     type RuleLife,
     TOKEN_MINUTES,
   } from "#lib/trustrules/model.ts";
+  import { providerName } from "#lib/trustrules/rules.ts";
   import Icon from "#lib/ui/Icon.svelte";
 
   let { onsubmit }: { onsubmit: (rule: NewTrustRule) => void } = $props();
@@ -129,7 +129,7 @@
 
 <div class="stack t-form">
   <div class="k-field">
-    <label for="{id}-provider">{a.connectTo()}</label>
+    <label for="{id}-provider">{win.connectTo()}</label>
     <span class="k-select-wrap">
       <select
         id="{id}-provider"
@@ -186,7 +186,7 @@
     <p class="help" id="{id}-scope-h">{m.scopeHelp()}</p>
   </div>
   <details class="t-more" bind:open={more}>
-    <summary>{a.moreChoices()}</summary>
+    <summary>{win.moreChoices()}</summary>
     <div class="stack">
       {#if draft.provider === "github"}
         {@render field("environment", m.environment(), m.environmentHelp())}

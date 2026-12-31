@@ -22,7 +22,7 @@
   "noHours": "Compute hours and cost are kept for 35 days, so a period that starts earlier shows none.",
   "computeHours": "Compute hours",
   "tableLabel": "Usage by {group}",
-  "kindService": "Service principal",
+  "kindService": "Service account",
   "kindAgent": "Agent",
   "nonePerson": "Unknown person",
   "noneAgent": "Not by an agent",

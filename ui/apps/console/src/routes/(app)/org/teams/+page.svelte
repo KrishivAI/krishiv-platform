@@ -105,7 +105,7 @@
     {#if shown.length === 0}
       <Empty title={m.noneMatchTitle()} body={m.noneMatchBody()} icon="search" />
     {:else}
-      <ul class={["k-list", !long && "k-list--tabs"]} aria-label={tabs.teams()}>
+      <ul class={["k-list k-list--facts", !long && "k-list--tabs"]} aria-label={tabs.teams()}>
         {#each shown as team (team.id)}
           {@const names = namesIn(team)}
           {@const count = team.member_count}

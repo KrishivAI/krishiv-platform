@@ -3,7 +3,7 @@
 // Where a service principal holds a role. Apart from model.ts, so that the page loads the access code only with the
 // part that shows it.
 import type { components } from "#lib/api/schema.gen.ts";
-import { rolesQuery } from "#lib/access/model.ts";
+import { rolesQuery } from "#lib/access/members.ts";
 import { api, body } from "#lib/api/client.ts";
 import { keys } from "#lib/query.ts";
 

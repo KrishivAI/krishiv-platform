@@ -76,7 +76,6 @@ export function settingsPages({ ws, ids, org, several }: SettingsOf): SettingsPa
     more: pages(
       org && own.has("access") && page("access", "users", `${base}/access`, m.access()),
       org && page("teams", "users", "/org/teams", m.teams()),
-      org && page("agents", "cpu", "/org/agents", m.agents()),
       settings && page("settings", "sliders", `${base}/settings/general`, m.general()),
       settings && page("tags", "layers", `${base}/settings/tags`, m.tags()),
       settings && SECRETS_SERVED && page("secrets", "key", `${base}/settings/secrets`, m.secrets()),

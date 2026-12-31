@@ -29,7 +29,7 @@ export const rangeLine = (values: { from: string | number; to: string | number }
 export const noHours = (): string => msg("usage", "noHours", "Compute hours and cost are kept for 35 days, so a period that starts earlier shows none.");
 export const computeHours = (): string => msg("usage", "computeHours", "Compute hours");
 export const tableLabel = (values: { group: string | number }): string => msg("usage", "tableLabel", "Usage by {group}", values);
-export const kindService = (): string => msg("usage", "kindService", "Service principal");
+export const kindService = (): string => msg("usage", "kindService", "Service account");
 export const kindAgent = (): string => msg("usage", "kindAgent", "Agent");
 export const nonePerson = (): string => msg("usage", "nonePerson", "Unknown person");
 export const noneAgent = (): string => msg("usage", "noneAgent", "Not by an agent");

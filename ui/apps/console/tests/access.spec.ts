@@ -117,7 +117,7 @@ test("a long list is read a page at a time; a page that fails keeps what is show
 /** Opens Add people, searches and picks the match whose label starts with `name`. */
 async function find(page: Page, text: string, name: string) {
   await page.getByRole("button", { name: "Add people" }).click();
-  await page.getByRole("searchbox", { name: "Person, team or service principal" }).fill(text);
+  await page.getByRole("searchbox", { name: "Person, team or service account" }).fill(text);
   await page.getByRole("radio", { name }).check();
 }
 const add = (page: Page) => addDialog(page).getByRole("button", { name: "Add", exact: true }).click();
@@ -126,7 +126,7 @@ test("a person is added as viewer: the membership, then the role", async ({ page
   // Any workspace admin searches the organization; the people list, an organization admin's, is not asked for.
   const stubs = await open(page, "", { "GET /api/v1/me": { json: { ...ME, organization_admin: false } } });
   await page.getByRole("button", { name: "Add people" }).click();
-  const who = page.getByRole("searchbox", { name: "Person, team or service principal" });
+  const who = page.getByRole("searchbox", { name: "Person, team or service account" });
   await expect(who).toBeFocused();
   await add(page);
   await expect(page.getByText("Choose who to add.")).toBeVisible();
@@ -164,7 +164,7 @@ test("a service principal is found and added; a member, an invited person and an
 }) => {
   const stubs = await open(page);
   await page.getByRole("button", { name: "Add people" }).click();
-  const who = page.getByRole("searchbox", { name: "Person, team or service principal" });
+  const who = page.getByRole("searchbox", { name: "Person, team or service account" });
   for (const text of ["asha", "meera", "on-call"]) {
     await who.fill(text);
     await expect(page.getByRole("status").getByText("No match that is not already a member here.")).toBeVisible();
@@ -172,7 +172,7 @@ test("a service principal is found and added; a member, an invited person and an
     await expect(page.getByText("No match that is not already a member here.")).toBeHidden();
   }
   await who.fill("night");
-  await page.getByRole("radio", { name: "nightly-load Service principal" }).check();
+  await page.getByRole("radio", { name: "nightly-load Service account" }).check();
   await add(page);
   await expect(page.getByRole("status").getByText("nightly-load is a member now.")).toBeVisible();
   const added = sentTo(stubs, "POST", "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/members");
@@ -184,7 +184,7 @@ test("a full answer says it is cut off, and a search that fails can be tried aga
   const overrides: Overrides = { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/principals": { json: { items: many } } };
   await open(page, "", overrides);
   await page.getByRole("button", { name: "Add people" }).click();
-  const who = page.getByRole("searchbox", { name: "Person, team or service principal" });
+  const who = page.getByRole("searchbox", { name: "Person, team or service account" });
   await who.fill("many");
   await expect(page.getByText("20 found among the first 20 matches; type more to narrow them.")).toBeVisible();
   overrides["GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/principals"] = { status: 403, json: ERROR("admin_only") };

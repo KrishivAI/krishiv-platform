@@ -7,7 +7,8 @@
   import * as m from "#lib/i18n/gen/trustrules.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
-  import { audience, example, type TrustRule } from "#lib/trustrules/model.ts";
+  import { audience, example } from "#lib/trustrules/model.ts";
+  import type { TrustRule } from "#lib/trustrules/rules.ts";
   import Icon from "#lib/ui/Icon.svelte";
 
   let { rule, servicePrincipal }: { rule: TrustRule; servicePrincipal: string } = $props();

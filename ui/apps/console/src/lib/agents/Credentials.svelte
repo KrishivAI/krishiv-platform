@@ -4,18 +4,12 @@
      each agent. -->
 <script lang="ts">
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
-  import {
-    type Agent,
-    type AgentCredential,
-    agentCredentialsQuery,
-    CREDENTIALS_MAX,
-    type NewCredential,
-    refusalText,
-  } from "#lib/agents/model.ts";
+  import { CREDENTIALS_MAX, refusalText } from "#lib/agents/model.ts";
+  import { type Agent, type AgentCredential, agentCredentialsQuery, type NewCredential } from "#lib/agents/queries.ts";
   import { api, ApiError, body } from "#lib/api/client.ts";
   import { SECRET } from "#lib/api/secret.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
-  import * as p from "#lib/i18n/gen/accountpage.ts";
+  import * as ways from "#lib/i18n/gen/accountways.ts";
   import * as m from "#lib/i18n/gen/agents.ts";
   import * as tk from "#lib/i18n/gen/tokens.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
@@ -23,11 +17,12 @@
   import CopyLink from "#lib/people/CopyLink.svelte";
   import { keys } from "#lib/query.ts";
   import { meQuery } from "#lib/session.ts";
-  import { dayText } from "#lib/serviceprincipals/ways.ts";
-  import { joined } from "#lib/settings/lines.ts";
+  import { dayText } from "#lib/day.ts";
+  import { joined } from "#lib/settings/joined.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
-  import { defaultLifetime, lifetimeChoices, SOON_DAYS } from "#lib/tokens/model.ts";
+  import { defaultLifetime, lifetimeChoices } from "#lib/tokens/model.ts";
+  import { SOON_DAYS } from "#lib/tokens/sources.ts";
   import Field from "#lib/ui/Field.svelte";
   import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
@@ -50,11 +45,11 @@
   const line = (c: AgentCredential) =>
     joined([
       !c.expires_at
-        ? p.worksAlways()
+        ? ways.worksAlways()
         : Date.parse(c.expires_at) <= now
-          ? p.ended({ date: day(c.expires_at) })
-          : p.worksUntil({ date: day(c.expires_at) }),
-      c.last_used_at ? p.usedWhen({ when: momentText(c.last_used_at, now) }) : p.notUsed(),
+          ? ways.ended({ date: day(c.expires_at) })
+          : ways.worksUntil({ date: day(c.expires_at) }),
+      c.last_used_at ? ways.usedWhen({ when: momentText(c.last_used_at, now) }) : ways.notUsed(),
     ]);
   const soon = (c: AgentCredential) => !!c.expires_at && Date.parse(c.expires_at) - now < SOON_DAYS * 86_400_000;
 
@@ -129,7 +124,7 @@
 
 <section class="k-part" aria-labelledby="{id}-h">
   <div class="k-part-head">
-    <h2 id="{id}-h">{p.signsIn()}</h2>
+    <h2 id="{id}-h">{ways.signsIn()}</h2>
     {#if items.length > 0 && !full}{@render start()}{/if}
   </div>
   {#if deleted}
@@ -145,7 +140,7 @@
   {:else if list.isLoadingError}
     <ErrorState read error={list.error} onRetry={() => list.refetch()} />
   {:else}
-    <ul class="k-list" aria-labelledby="{id}-h">
+    <ul class="k-list k-list--facts" aria-labelledby="{id}-h">
       {#each items as c (c.id)}
         {#snippet end()}
           <MoreMenu name={c.client_id}>
@@ -169,7 +164,7 @@
         {/snippet}
         <ListRow
           icon="key"
-          name={p.credential({ id: c.client_id })}
+          name={ways.credential({ id: c.client_id })}
           line={line(c)}
           tone={soon(c) ? "warn" : undefined}
           {end}

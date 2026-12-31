@@ -28,13 +28,13 @@
   } from "#lib/serviceprincipals/model.ts";
   import RoleRows from "#lib/serviceprincipals/RoleRows.svelte";
   import SignsIn from "#lib/serviceprincipals/SignsIn.svelte";
-  import { lastUsedAt } from "#lib/serviceprincipals/ways.ts";
+  import { lastUsedAt } from "#lib/serviceprincipals/last-used.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
-  import { serviceTokens } from "#lib/tokens/model.ts";
-  import { trustRulesQuery } from "#lib/trustrules/model.ts";
+  import { serviceTokens } from "#lib/tokens/sources.ts";
+  import { trustRulesQuery } from "#lib/trustrules/rules.ts";
   import Icon from "#lib/ui/Icon.svelte";
   import ListRow from "#lib/ui/ListRow.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
@@ -305,7 +305,7 @@
     {/key}
 
     <section class="k-part">
-      <ul class="k-list">
+      <ul class="k-list k-list--facts">
         {#snippet suspendIt()}
           <button
             type="button"

@@ -25,7 +25,6 @@
   import {
     type AddedPerson,
     addRoleWord,
-    adminWorkspaces,
     joinSteps,
     joinStepWord,
     MAX_LINES,
@@ -33,6 +32,7 @@
     parseLines,
     personQuery,
   } from "./model.ts";
+  import { adminWorkspaces } from "#lib/people/admin-workspaces.ts";
 
   let { open = $bindable(false) }: { open?: boolean } = $props();
 

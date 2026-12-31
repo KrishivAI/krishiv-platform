@@ -4,19 +4,18 @@
      way in; what it has can still be removed. Mount it in a `key` block on the account. -->
 <script lang="ts">
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
-  import Confirm from "#lib/computes/Confirm.svelte";
-  import * as m from "#lib/i18n/gen/accountpage.ts";
+  import * as ways from "#lib/i18n/gen/accountways.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { momentText } from "#lib/moment.ts";
-  import { joined } from "#lib/settings/lines.ts";
+  import { joined } from "#lib/settings/joined.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
-  import { SOON_DAYS, serviceTokens, type Token, type TokenScope } from "#lib/tokens/model.ts";
-  import { deleteTrustRule, ruleName, type TrustRule, trustRulesQuery } from "#lib/trustrules/model.ts";
+  import { SOON_DAYS, serviceTokens, type Token, type TokenScope } from "#lib/tokens/sources.ts";
+  import { deleteTrustRule, ruleName, type TrustRule, trustRulesQuery } from "#lib/trustrules/rules.ts";
   import ListRow from "#lib/ui/ListRow.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
-  import { dayText } from "./ways.ts";
+  import { dayText } from "#lib/day.ts";
 
   let { account, now }: { account: { id: string; name: string; deactivated: boolean }; now: number } = $props();
 
@@ -37,33 +36,35 @@
   const past = (iso?: string | null) => !!iso && Date.parse(iso) <= now;
   const soon = (iso?: string | null) => !!iso && Date.parse(iso) - now < SOON_DAYS * 86_400_000;
   // Which of several is in use is what tells the one to remove.
-  const used = (at?: string | null) => (!several ? "" : at ? m.usedWhen({ when: momentText(at, now) }) : m.notUsed());
-  const mayText = (scope: TokenScope) => (scope === "read" ? m.readOnly() : scope === "run" ? m.runOnly() : "");
+  const used = (at?: string | null) =>
+    !several ? "" : at ? ways.usedWhen({ when: momentText(at, now) }) : ways.notUsed();
+  const mayText = (scope: TokenScope) => (scope === "read" ? ways.readOnly() : scope === "run" ? ways.runOnly() : "");
   const tokenLine = (t: Token) =>
     joined([
       !t.expires_at
-        ? m.worksAlways()
+        ? ways.worksAlways()
         : past(t.expires_at)
-          ? m.ended({ date: day(t.expires_at) })
-          : m.worksUntil({ date: day(t.expires_at) }),
+          ? ways.ended({ date: day(t.expires_at) })
+          : ways.worksUntil({ date: day(t.expires_at) }),
       mayText(t.scope),
       used(t.last_used_at),
     ]);
   const ruleLine = (r: TrustRule) =>
     joined([
       !r.expires_at
-        ? m.worksAlways()
+        ? ways.worksAlways()
         : past(r.expires_at)
-          ? m.ended({ date: day(r.expires_at) })
-          : m.worksUntil({ date: day(r.expires_at) }),
+          ? ways.ended({ date: day(r.expires_at) })
+          : ways.worksUntil({ date: day(r.expires_at) }),
       mayText(r.scope),
-      r.keys_pasted ? m.pastedKeys() : "",
+      r.keys_pasted ? ways.pastedKeys() : "",
       used(r.last_used_at),
     ]);
 
   // What is asked about stays while its dialog closes.
   let asked = $state.raw<{ is: "token"; of: Token } | { is: "rule"; of: TrustRule } | undefined>();
   let askOpen = $state(false);
+  const confirm = () => import("#lib/computes/Confirm.svelte");
   type Asked = NonNullable<typeof asked>;
   const remove = createMutation(() => ({
     mutationFn: (what: Asked) =>
@@ -94,68 +95,75 @@
           ask(what);
         }}
       >
-        {m.remove()}
+        {ways.remove()}
       </button>
     {/snippet}
   </MoreMenu>
 {/snippet}
 
 {#snippet firstToken()}
-  <button type="button" class="k-btn k-btn--ghost" onclick={() => (shown = { is: "token" })}>{m.make()}</button>
+  <button type="button" class="k-btn k-btn--ghost" onclick={() => (shown = { is: "token" })}>{ways.make()}</button>
 {/snippet}
 {#snippet firstRule()}
   <button type="button" class="k-btn k-btn--ghost" onclick={() => (shown = { is: "connect" })}>
-    {rules.data?.length ? m.connectAnother() : m.connect()}
+    {rules.data?.length ? ways.connectAnother() : ways.connect()}
   </button>
 {/snippet}
 
 <section class="k-part" aria-labelledby="{id}-h">
   <div class="k-part-head">
-    <h2 id="{id}-h">{m.signsIn()}</h2>
+    <h2 id="{id}-h">{ways.signsIn()}</h2>
     {#if tokens.data?.length && !account.deactivated}
-      <button type="button" class="k-btn k-btn--ghost" onclick={() => (shown = { is: "token" })}>{m.newToken()}</button>
+      <button type="button" class="k-btn k-btn--ghost" onclick={() => (shown = { is: "token" })}>
+        {ways.newToken()}
+      </button>
     {/if}
   </div>
   {#if remove.isError}
     <ErrorState
       error={remove.error}
-      title={remove.variables?.is === "rule" ? m.removeRuleFailed() : m.removeTokenFailed()}
+      title={remove.variables?.is === "rule" ? ways.removeRuleFailed() : ways.removeTokenFailed()}
     />
   {/if}
   {#if tokens.isPending || rules.isPending}
     <Loading lines={3} />
   {:else}
     {#if tokens.isLoadingError}
-      <ErrorState read error={tokens.error} title={m.tokensFailed()} onRetry={() => tokens.refetch()} />
+      <ErrorState read error={tokens.error} title={ways.tokensFailed()} onRetry={() => tokens.refetch()} />
     {/if}
     {#if rules.isLoadingError}
-      <ErrorState read error={rules.error} title={m.rulesFailed()} onRetry={() => rules.refetch()} />
+      <ErrorState read error={rules.error} title={ways.rulesFailed()} onRetry={() => rules.refetch()} />
     {/if}
-    <ul class="k-list" aria-labelledby="{id}-h">
+    <ul class="k-list k-list--facts" aria-labelledby="{id}-h">
       {#each tokens.data ?? [] as t (t.id)}
         {#snippet end()}
           {#if !account.deactivated}
             <button
               type="button"
               class="k-btn k-btn--ghost"
-              aria-label={m.replaceNamed({ name: t.name })}
+              aria-label={ways.replaceNamed({ name: t.name })}
               onclick={() => (shown = { is: "token", replaces: t })}
             >
-              {m.replace()}
+              {ways.replace()}
             </button>
           {/if}
           {@render menu(t.name, { is: "token", of: t })}
         {/snippet}
         <ListRow
           icon="key"
-          name={m.tokenNamed({ name: t.name })}
+          name={ways.tokenNamed({ name: t.name })}
           line={tokenLine(t)}
           tone={soon(t.expires_at) ? "warn" : undefined}
           {end}
         />
       {:else}
         {#if tokens.data}
-          <ListRow icon="key" name={m.token()} line={m.notMade()} end={account.deactivated ? undefined : firstToken} />
+          <ListRow
+            icon="key"
+            name={ways.token()}
+            line={ways.notMade()}
+            end={account.deactivated ? undefined : firstToken}
+          />
         {/if}
       {/each}
       {#each rules.data ?? [] as r (r.id)}
@@ -164,10 +172,10 @@
           <button
             type="button"
             class="k-btn k-btn--ghost"
-            aria-label={m.setUpNamed({ name })}
+            aria-label={ways.setUpNamed({ name })}
             onclick={() => (shown = { is: "connect", rule: r })}
           >
-            {m.setUp()}
+            {ways.setUp()}
           </button>
           {@render menu(name, { is: "rule", of: r })}
         {/snippet}
@@ -176,8 +184,8 @@
       {#if rules.data && !(account.deactivated && rules.data.length)}
         <ListRow
           icon="code"
-          name={m.outside()}
-          line={rules.data.length ? undefined : m.notConnected()}
+          name={ways.outside()}
+          line={rules.data.length ? undefined : ways.notConnected()}
           end={account.deactivated ? undefined : firstRule}
         />
       {/if}
@@ -197,15 +205,22 @@
   </Lazy>
 {/if}
 
-<Confirm
-  bind:open={askOpen}
-  title={asked?.is === "rule" ? m.removeRuleTitle({ name: askedName }) : m.removeTokenTitle({ name: askedName })}
-  action={m.remove()}
-  danger
-  onconfirm={() => {
-    askOpen = false;
-    if (asked) remove.mutate(asked);
-  }}
->
-  <p>{asked?.is === "rule" ? m.removeRuleBody() : m.removeTokenBody()}</p>
-</Confirm>
+{#if asked}
+  <Lazy load={confirm}>
+    {#snippet children(Confirm)}
+      <Confirm
+        bind:open={askOpen}
+        title={asked?.is === "rule"
+          ? ways.removeRuleTitle({ name: askedName })
+          : ways.removeTokenTitle({ name: askedName })}
+        action={ways.remove()}
+        danger
+        onconfirm={() => {
+          askOpen = false;
+          if (asked) remove.mutate(asked);
+        }}
+      >
+        <p>{asked?.is === "rule" ? ways.removeRuleBody() : ways.removeTokenBody()}</p>
+      </Confirm>
+    {/snippet}
+  </Lazy>{/if}

@@ -16,7 +16,7 @@
   import * as m from "#lib/i18n/gen/teams.ts";
   import * as w from "#lib/i18n/gen/teampage.ts";
   import * as tabs from "#lib/i18n/gen/peopletabs.ts";
-  import { adminWorkspaces } from "#lib/people/model.ts";
+  import { adminWorkspaces } from "#lib/people/admin-workspaces.ts";
   import { seenText } from "#lib/people/seen.ts";
   import SeenLine from "#lib/people/SeenLine.svelte";
   import { PEOPLE_TEAM_EVENTS, peopleQuery, personQuery, roleWord } from "#lib/people/state.ts";
@@ -385,7 +385,7 @@
       </div>
     {/if}
 
-    <ul class="k-list" aria-label={w.about()}>
+    <ul class="k-list k-list--facts" aria-label={w.about()}>
       {#each roles as r (r.id)}
         {#snippet change()}
           <button
@@ -417,7 +417,7 @@
       {:else if !members.data?.length}
         <p class="muted">{m.noMembers()}</p>
       {:else}
-        <ul class="k-list" aria-label={m.membersLabel({ name: t.name })}>
+        <ul class="k-list k-list--facts" aria-label={m.membersLabel({ name: t.name })}>
           {#each members.data as mb (mb.id)}
             {@const kind = mb.principal.kind}
             {@const person = kind === "person" ? personById.get(mb.id) : undefined}
@@ -456,7 +456,7 @@
     {#if held.length > 0}
       <section class="k-part" aria-labelledby="{id}-use">
         <h2 id="{id}-use">{w.canUse()}</h2>
-        <ul class="k-list">
+        <ul class="k-list k-list--facts">
           {#each held as r (r.id)}
             <ListRow
               icon="folder"

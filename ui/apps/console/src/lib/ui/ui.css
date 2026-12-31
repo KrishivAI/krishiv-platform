@@ -2306,6 +2306,12 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Where a row's line is the answer, all of it is shown: it wraps where the window has no room. */
+.k-list--facts .line {
+  overflow: visible;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
 .k-item .end {
   flex: none;
   color: var(--text-2);

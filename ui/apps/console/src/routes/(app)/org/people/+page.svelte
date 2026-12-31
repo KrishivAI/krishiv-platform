@@ -13,7 +13,8 @@
   import * as m from "#lib/i18n/gen/peoplelist.ts";
   import * as seen from "#lib/i18n/gen/personseen.ts";
   import * as tabs from "#lib/i18n/gen/peopletabs.ts";
-  import { adminWorkspaces, filterPeople, workspaceRoles } from "#lib/people/model.ts";
+  import { filterPeople, workspaceRoles } from "#lib/people/model.ts";
+  import { adminWorkspaces } from "#lib/people/admin-workspaces.ts";
   import PeopleTabs from "#lib/people/PeopleTabs.svelte";
   import { seenText } from "#lib/people/seen.ts";
   import SeenLine from "#lib/people/SeenLine.svelte";
@@ -166,7 +167,7 @@
     {#if shown.length === 0}
       <Empty title={m.noneMatchTitle()} body={m.noneMatchBody()} icon="search" />
     {:else}
-      <ul class={["k-list", !long && "k-list--tabs"]} aria-label={tabs.people()}>
+      <ul class={["k-list k-list--facts", !long && "k-list--tabs"]} aria-label={tabs.people()}>
         {#each shown as p (p.id)}
           {@const asked = requests[p.id]}
           {#snippet line()}
