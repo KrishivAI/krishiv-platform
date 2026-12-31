@@ -80,6 +80,8 @@ pub struct Store {
     identities: Identities,
     /// The added sign-in methods, joined by commas.
     sign_in_methods: Arc<str>,
+    /// The extensions whose links to people and teams count.
+    directory_sources: Arc<[String]>,
 }
 
 /// Each pool's connection options with the role it must log in as, for [`Store::verify`]. Its `Debug` prints the
@@ -157,6 +159,7 @@ impl Store {
                 (config.housekeeping.clone(), Role::Housekeeping),
             ]),
             sign_in_methods: Arc::from(""),
+            directory_sources: Arc::from([]),
         }
     }
 
@@ -176,6 +179,31 @@ impl Store {
         }
         self.sign_in_methods = methods.join(",").into();
         Ok(self)
+    }
+
+    /// Names the extensions this program has, each of which may manage people and teams from a directory
+    /// (`directory_links.source`). A link of another source has no effect.
+    ///
+    /// # Errors
+    /// [`StoreError::Refused`] for a name [`crate::plugin::is_plugin_name`] does not take, or one given twice.
+    pub fn with_directory_sources(mut self, sources: &[&str]) -> Result<Self, StoreError> {
+        for (at, source) in sources.iter().enumerate() {
+            if !crate::plugin::is_plugin_name(source)
+                || sources.iter().take(at).any(|s| s == source)
+            {
+                return Err(StoreError::Refused(format!(
+                    "`{source}` is not a name for a directory's source, or is taken"
+                )));
+            }
+        }
+        self.directory_sources = sources.iter().map(|s| (*s).to_owned()).collect();
+        Ok(self)
+    }
+
+    /// The names of [`Store::with_directory_sources`].
+    #[must_use]
+    pub fn directory_sources(&self) -> &[String] {
+        &self.directory_sources
     }
 
     /// Opens one connection with each pool's options and checks it as [`Store::connect_lazy`] says, then closes

@@ -318,7 +318,12 @@ async fn prepare(
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let oidc = Arc::new(oidc_client(config, Arc::clone(&clock))?);
     // Boxed, as every awaited part here: its future would otherwise add to this one's stack frame.
-    let store = Box::pin(open_store(config, &ext.sign_in_names())).await?;
+    let store = Box::pin(open_store(
+        config,
+        &ext.sign_in_names(),
+        &ext.plugin_names(),
+    ))
+    .await?;
     Box::pin(check_plugin_tables(&store, ext)).await?;
     // One registry: the public, ops and program-internal frames and the install authority count into it, `/metrics` renders it.
     let metrics = Arc::new(Metrics::new());

@@ -2,10 +2,11 @@
 // Copyright 2026 Krishiv AI
 //! A plug-in of its own crate on a real Postgres: it upgrades a database of the open platform that holds rows, its
 //! routes keep the workspaces apart, and a restore and a purge treat its table as declared. A sign-in method of the
-//! same crate signs a person in.
+//! same crate signs a person in, and its directory adds people and teams.
 
 mod method;
 mod notes;
+mod people;
 
 use std::error::Error;
 use std::net::SocketAddr;
@@ -29,7 +30,7 @@ use krishiv_platform_store::restore::{self, Restored};
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_tenancy::purge::{Kinds, WorkspacePurge};
 use krishiv_platform_testkit::{TestDb, catalog};
-use krishiv_platform_types::{PlatformId as _, WorkspaceId};
+use krishiv_platform_types::{PersonId, PlatformId as _, TeamId, WorkspaceId};
 use platformd::Extensions;
 use platformd::ext::plugin_suite;
 use platformd::serve::{ServeConfig, ServeError, start_with};
@@ -42,6 +43,7 @@ use uuid::Uuid;
 
 use method::{METHOD, PROVIDER, Posted};
 use notes::{LIST_NOTES, Notes, SET, SET_NOTE, TABLE};
+use people::SYNC_PERSON;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -429,7 +431,7 @@ fn the_document_has_the_plugins_operations_and_the_open_one_has_not() -> TestRes
         Ok(paths.keys().cloned().collect())
     };
     let mut open = paths(&Extensions::open())?;
-    let own = [LIST_NOTES.path, SET_NOTE.path];
+    let own = [LIST_NOTES.path, SET_NOTE.path, SYNC_PERSON.path];
     assert!(!open.iter().any(|path| own.contains(&path.as_str())));
     open.extend(own.map(str::to_owned));
     open.sort();
@@ -521,6 +523,89 @@ async fn a_sign_in_method_of_the_build_signs_a_person_in() -> TestResult {
     assert!(body.contains(r#""providers":[]"#), "{body}");
     let (status, _, _) = open.send(&begin, "", "").await?;
     assert_eq!(status, 404);
+    open.stop().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_plugins_directory_adds_people_and_teams() -> TestResult {
+    let db = TestDb::new().await?;
+    let mut tx = db.store.cross_organization().await?;
+    let identity = init_identity(&mut tx, Uuid::new_v4(), Some("local"), None).await?;
+    let link = mint_link(&mut tx, identity.org_id, LinkKind::Setup).await?;
+    tx.commit().await?;
+    let setup = SetupRequest {
+        code: &link.secret,
+        organization: Some("Acme"),
+        name: "Asha Rao",
+        email: "asha@example.com",
+        password: "a long enough password",
+    };
+    let mut made = redeem(&db.store, &setup).await?;
+    let row = NewRow {
+        kind: TokenKind::Personal,
+        principal_id: made.principal_id,
+        name: "test",
+        scope: TokenScope::Write,
+        expiry: Expiry::Longest,
+        workspaces: &[],
+    };
+    let token = token::create(&mut made.tx, made.org_id, &row)
+        .await?
+        .map_err(|refused| format!("{refused:?}"))?;
+    made.tx.commit().await?;
+    platformd::migrate::run_with(&db.options(Role::Owner), &with_notes()).await?;
+
+    let server = Server::start(&db, &with_notes()).await?;
+    let headers = format!(
+        "authorization: Bearer {}\r\ncontent-type: application/json\r\n",
+        token.text.expose()
+    );
+    // The second call finds the person and renames them.
+    for name in ["Bo", "Bo Li"] {
+        let body = format!(
+            r#"{{"external_id":"u-1","name":"{name}","email":"bo@example.com","team":"data"}}"#
+        );
+        let (status, _, answer) = server
+            .send("PUT /api/v1/org/test-people", &headers, &body)
+            .await?;
+        assert_eq!(status, 200, "{answer}");
+    }
+    let mut admin = db.connect_admin().await?;
+    let member: (String, String, String) = sqlx::query_as(
+        "SELECT p.name, p.state, t.name FROM team_members m \
+         JOIN principals p ON p.org_id = m.org_id AND p.id = m.principal_id \
+         JOIN principals t ON t.org_id = m.org_id AND t.id = m.team_id",
+    )
+    .fetch_one(&mut admin)
+    .await?;
+    assert_eq!(
+        member,
+        ("Bo Li".to_owned(), "pending".to_owned(), "data".to_owned())
+    );
+    let (team, person): (Uuid, Uuid) = sqlx::query_as(
+        "SELECT (SELECT principal_id FROM directory_links WHERE kind = 'team'), \
+                (SELECT principal_id FROM directory_links WHERE kind = 'person')",
+    )
+    .fetch_one(&mut admin)
+    .await?;
+    let change = [
+        format!("PATCH /api/v1/org/teams/{}", TeamId::from_uuid(team)),
+        format!("PATCH /api/v1/org/people/{}", PersonId::from_uuid(person)),
+    ];
+    for target in &change {
+        let (status, _, answer) = server.send(target, &headers, r#"{"name":"other"}"#).await?;
+        assert_eq!(status, 409, "{target}: {answer}");
+        assert!(answer.contains("KRISHIV_MANAGED_BY_DIRECTORY"), "{answer}");
+    }
+    server.stop().await?;
+
+    // Without the plug-in they are the admins' again.
+    let open = Server::start(&db, &Extensions::open()).await?;
+    for target in &change {
+        let (status, _, answer) = open.send(target, &headers, r#"{"name":"other"}"#).await?;
+        assert_eq!(status, 200, "{target}: {answer}");
+    }
     open.stop().await?;
     Ok(())
 }

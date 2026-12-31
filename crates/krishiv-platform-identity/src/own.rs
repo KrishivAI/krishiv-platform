@@ -44,6 +44,7 @@ use crate::authn::Signed;
 use crate::common::{NewToken, Presented, TokenScope};
 use crate::credential::CredentialError;
 use crate::credential::recovery::RegenerateRefused;
+use crate::directory::{Kind, unmanaged};
 use crate::routes::{AuthApi, Caller as From, commit, internal, store_failure};
 use crate::session::{self, Stage};
 use crate::token::{self, Refused};
@@ -474,7 +475,8 @@ async fn get_me(
 }
 
 /// `PATCH /api/v1/me`: the caller's theme, name or time zone under `If-Match`. A patch of no field writes nothing
-/// and records nothing. The record names the fields changed.
+/// and records nothing. The record names the fields changed. A name a directory manages is `409`
+/// [`crate::directory::MANAGED_BY_DIRECTORY`].
 async fn update_me(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
@@ -502,6 +504,11 @@ async fn update_me(
             .map_err(me_refusal)?
             .ok_or_else(|| HttpError(ApiError::not_found()))?;
         if wrote {
+            // After the change, which holds the row; the refusal takes it back.
+            if patch.name.is_some() {
+                let sources = api.store().directory_sources();
+                unmanaged(tx, org_id, principal_id, Kind::Person, sources).await?;
+            }
             let fields = [
                 ("theme", patch.theme.is_some()),
                 ("name", patch.name.is_some()),

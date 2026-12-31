@@ -21,6 +21,7 @@ use krishiv_platform_api::{
     ApiRouter, CSRF_HEADER, Caller, FrameConfig, Listener, RouteEntry, RouteTable,
 };
 use krishiv_platform_identity::authn::authenticate;
+use krishiv_platform_identity::directory::MANAGED_BY_DIRECTORY;
 use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_identity::service_principal_routes::PRINCIPAL_IN_USE;
 use krishiv_platform_identity::session;
@@ -83,6 +84,11 @@ struct Answer {
 
 impl World {
     async fn new() -> Result<Self, Box<dyn Error>> {
+        Self::built(&[]).await
+    }
+
+    /// [`Self::new`] for a program with the plug-ins `sources`.
+    async fn built(sources: &[&str]) -> Result<Self, Box<dyn Error>> {
         let db = TestDb::new().await?;
         let mut tx = db.store.cross_organization().await?;
         let identity = init_identity(&mut tx, Uuid::new_v4(), Some("eu-1"), None).await?;
@@ -102,7 +108,8 @@ impl World {
         let (org, asha) = (made.org_id, made.principal_id);
         made.tx.commit().await?;
 
-        let api = AuthApi::new(db.store.clone(), "krishiv.example.com", "0.1.0");
+        let store = db.store.clone().with_directory_sources(sources)?;
+        let api = AuthApi::new(store, "krishiv.example.com", "0.1.0");
         let table = RouteTable::new(team_routes::entries())
             .map_err(|p| format!("the table is valid: {p:?}"))?;
         let clock = Arc::new(ManualClock::at(Timestamp::now()));
@@ -1318,5 +1325,42 @@ async fn leaving_a_team_or_its_deletion_settles_the_shared_results() -> TestResu
         (Some("nobody_left".to_owned()), 0)
     );
     assert_eq!(shared(&w, ws, both).await?, (None, 1));
+    Ok(())
+}
+
+/// Links the principal `$2`, a team, to the plug-in `test`, past the plug-in.
+const LINK: &str = "INSERT INTO directory_links (org_id, principal_id, kind, source, external_id) \
+     VALUES ($1, $2::uuid, 'team', 'test', $2::uuid::text)";
+
+#[tokio::test]
+async fn a_team_a_directory_manages_is_changed_there() -> TestResult {
+    let w = World::built(&["test"]).await?;
+    let write = w.token(TokenScope::Write).await?;
+    let (team, id) = w.team(&write, "data").await?;
+    let (bo, cy) = (
+        person_wire(w.person("bo").await?),
+        person_wire(w.person("cy").await?),
+    );
+    let uri = format!("{BASE}/{team}");
+    let members = format!("{uri}/members");
+    let member = |person: &str| Some(json!({ "principal": person }));
+    let added = w.call(&write, "POST", &members, None, member(&bo)).await?;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    w.exec(None, LINK, &[w.org, id]).await?;
+
+    let of_bo = format!("{members}/{bo}");
+    for (method, uri, body) in [
+        ("PATCH", &uri, Some(json!({"name": "insight"}))),
+        ("POST", &members, member(&cy)),
+        ("DELETE", &of_bo, None),
+        ("DELETE", &uri, None),
+    ] {
+        let answer = w.call(&write, method, uri, None, body).await?;
+        assert_eq!(answer.status, StatusCode::CONFLICT, "{method} {uri}");
+        assert_eq!(class(&answer.body), Some(MANAGED_BY_DIRECTORY), "{method}");
+    }
+    let read = w.call(&write, "GET", &uri, None, None).await?;
+    assert_eq!(read.body["name"], "data");
+    assert_eq!(read.body["member_count"], 1);
     Ok(())
 }

@@ -21,8 +21,9 @@
 //! transaction), `204` for a delete and a member removal. A name another team has is `409` [`TEAM_NAME_TAKEN`];
 //! adding a member twice `409` [`TEAM_MEMBER_EXISTS`]; a principal that is not a person or service principal of
 //! the organization `400` on `principal`; an unknown or malformed `{team}`, and a `{principal}` that is no member,
-//! `404`. A delete of a team bound to the organization admin role is `409` with the class
-//! [`crate::service_principal_routes::PRINCIPAL_IN_USE`].
+//! `404`. A change of a team a directory manages, or of its members, is `409`
+//! [`crate::directory::MANAGED_BY_DIRECTORY`]. A delete of a team bound to the organization admin role is `409` with
+//! the class [`crate::service_principal_routes::PRINCIPAL_IN_USE`].
 
 use std::net::SocketAddr;
 
@@ -48,6 +49,7 @@ use serde_json::{Map, Value};
 
 use crate::agent;
 use crate::authn::Signed;
+use crate::directory::{Hold, Kind, hold_unmanaged};
 use crate::org::{self, Member, Named, NewMember, Team};
 use crate::own::{
     Context, ListQuery, Paging, asked_name, may_change, next_token, open, paging, signed,
@@ -139,7 +141,7 @@ fn counted(count: i64, one: &str) -> String {
 }
 
 /// A refusal as its answer.
-fn refusal(refused: Refused) -> HttpError {
+pub(crate) fn refusal(refused: Refused) -> HttpError {
     HttpError(match refused {
         Refused::NotFound | Refused::NotMember => ApiError::not_found(),
         Refused::StaleVersion => ApiError::stale_version(),
@@ -353,6 +355,8 @@ async fn update(
     let mut attempt = context.attempt(&api).await?;
     let made = async {
         let tx = attempt.tx();
+        let sources = api.store().directory_sources();
+        hold_unmanaged(tx, org_id, id.as_uuid(), Kind::Team, Hold::Change, sources).await?;
         let (changed, wrote) = team::rename(tx, org_id, id, &if_match, &patch)
             .await
             .map_err(|e| store_failure(&StoreError::from(e)))?
@@ -374,6 +378,20 @@ async fn update(
     answer(StatusCode::OK, completed(&api, org_id, changed).await?)
 }
 
+/// The details of a deletion's record. No `grant.delete` or `role_binding.set` record is written for what went with the
+/// team: its counts are here.
+pub(crate) fn removed_details(removed: &team::Removed) -> [(&'static str, String); 7] {
+    [
+        ("members", removed.members.to_string()),
+        ("org_grants", removed.org_grants.to_string()),
+        ("grants", removed.grants.to_string()),
+        ("role_bindings", removed.role_bindings.to_string()),
+        ("workspace_memberships", removed.memberships.to_string()),
+        ("workspace_defaults", removed.defaults.to_string()),
+        ("workspace_jobs", removed.jobs.to_string()),
+    ]
+}
+
 /// `DELETE /api/v1/org/teams/{team}`: its memberships, grants and bindings go with it.
 async fn delete(
     State(api): State<AuthApi>,
@@ -393,20 +411,13 @@ async fn delete(
     let mut attempt = context.attempt(&api).await?;
     let made = async {
         let tx = attempt.tx();
+        let sources = api.store().directory_sources();
+        hold_unmanaged(tx, org_id, id.as_uuid(), Kind::Team, Hold::Delete, sources).await?;
         let (gone, removed) = team::delete(tx, org_id, id, &if_match, context.signed.principal_id)
             .await
             .map_err(|e| store_failure(&e))?
             .map_err(refusal)?;
-        // No `grant.delete` or `role_binding.set` record is written for what went with the team: its counts are here.
-        let counts = [
-            ("members", removed.members.to_string()),
-            ("org_grants", removed.org_grants.to_string()),
-            ("grants", removed.grants.to_string()),
-            ("role_bindings", removed.role_bindings.to_string()),
-            ("workspace_memberships", removed.memberships.to_string()),
-            ("workspace_defaults", removed.defaults.to_string()),
-            ("workspace_jobs", removed.jobs.to_string()),
-        ];
+        let counts = removed_details(&removed);
         let details: Vec<(&str, &str)> = counts.iter().map(|(k, v)| (*k, v.as_str())).collect();
         record(&context, tx, &org::TEAM_DELETE, &gone, &details).await?;
         Ok(())
@@ -505,6 +516,8 @@ async fn add_member(
     let mut attempt = context.attempt(&api).await?;
     let made = async {
         let tx = attempt.tx();
+        let sources = api.store().directory_sources();
+        hold_unmanaged(tx, org_id, id.as_uuid(), Kind::Team, Hold::Change, sources).await?;
         let added = team::add_member(tx, org_id, id, &body.principal)
             .await
             .map_err(|e| store_failure(&e))?
@@ -553,6 +566,8 @@ async fn remove_member(
     let mut attempt = context.attempt(&api).await?;
     let made = async {
         let tx = attempt.tx();
+        let sources = api.store().directory_sources();
+        hold_unmanaged(tx, org_id, id.as_uuid(), Kind::Team, Hold::Change, sources).await?;
         let (removed, suspended) =
             team::remove_member(tx, org_id, id, &principal, context.signed.principal_id)
                 .await

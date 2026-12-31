@@ -177,6 +177,10 @@ impl Extensions {
         self.sign_in.iter().map(|method| method.name()).collect()
     }
 
+    pub(crate) fn plugin_names(&self) -> Vec<&'static str> {
+        self.plugins.iter().map(|p| p.name()).collect()
+    }
+
     /// The plug-ins' schemas, in the order they are linked.
     #[must_use]
     pub fn schemas(&self) -> Vec<PluginSchema> {

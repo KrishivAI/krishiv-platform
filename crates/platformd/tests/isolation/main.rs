@@ -634,6 +634,15 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         &[org],
     )
     .await?;
+    exec(
+        db,
+        org,
+        None,
+        "INSERT INTO directory_links (org_id, principal_id, kind, source, external_id) \
+         VALUES ($1, $2, 'person', 'other', 'admin')",
+        &[org, admin],
+    )
+    .await?;
     let mut tx = db.store.organization(org).await?;
     let made = token::create(
         &mut tx,

@@ -22,6 +22,7 @@ pub mod credential;
 pub mod credential_routes;
 pub mod device;
 pub mod device_routes;
+pub mod directory;
 pub mod exchange_claims;
 pub mod exchange_keys;
 pub mod field_schema;

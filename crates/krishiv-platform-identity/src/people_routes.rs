@@ -26,7 +26,8 @@
 //! code ([`OneUseCode`]). **Neither honours `Idempotency-Key`:** its answer holds a code shown once, which a stored
 //! answer would keep in clear text (as a token's create); a retried add is `409` [`PERSON_EMAIL_TAKEN`] and the admin
 //! reinvites. An address another person who is not deactivated has is `409` [`PERSON_EMAIL_TAKEN`]; a reinvite of
-//! a person who is not `pending` `409` [`PERSON_NOT_PENDING`]; an unknown or malformed `{person}` `404`.
+//! a person who is not `pending` `409` [`PERSON_NOT_PENDING`]; an unknown or malformed `{person}` `404`. A rename or a
+//! `:reactivate` of a person a directory manages is `409` [`crate::directory::MANAGED_BY_DIRECTORY`].
 
 use std::net::SocketAddr;
 
@@ -53,6 +54,7 @@ use uuid::Uuid;
 use crate::agent;
 use crate::auth::InvitationPurpose;
 use crate::authn::Signed;
+use crate::directory::{Hold, Kind, hold_unmanaged, unmanaged};
 use crate::invitation;
 use crate::oidc_sign_in::bodiless;
 use crate::org::{
@@ -180,8 +182,17 @@ fn answer(status: StatusCode, person: Person) -> Result<Response, HttpError> {
     Ok((status, tag, ApiJson(person)).into_response())
 }
 
+/// The refusal of a caller who would deactivate itself.
+pub(crate) fn yourself() -> HttpError {
+    HttpError(
+        ApiError::new(ErrorCode::InvalidRequest, "You cannot deactivate yourself.")
+            .with_class(DEACTIVATE_SELF, None)
+            .with_hint("Another organization admin can deactivate you."),
+    )
+}
+
 /// A refusal as its answer.
-fn refusal(refused: Refused) -> HttpError {
+pub(crate) fn refusal(refused: Refused) -> HttpError {
     HttpError(match refused {
         Refused::NotFound => ApiError::not_found(),
         Refused::StaleVersion => ApiError::stale_version(),
@@ -462,6 +473,8 @@ async fn update(
     let mut attempt = context.attempt(&api).await?;
     let made = async {
         let tx = attempt.tx();
+        let sources = api.store().directory_sources();
+        hold_unmanaged(tx, org_id, id, Kind::Person, Hold::Change, sources).await?;
         let renamed = person::rename(tx, org_id, id, &if_match, &patch)
             .await
             .map_err(db)?
@@ -746,11 +759,7 @@ async fn deactivate(
     let made = async {
         let tx = attempt.tx();
         if id == context.signed.principal_id {
-            return Err(HttpError(
-                ApiError::new(ErrorCode::InvalidRequest, "You cannot deactivate yourself.")
-                    .with_class(DEACTIVATE_SELF, None)
-                    .with_hint("Another organization admin can deactivate you."),
-            ));
+            return Err(yourself());
         }
         let done = person::deactivate(
             tx,
@@ -861,6 +870,9 @@ async fn reactivate(
             .map_err(|e| store_failure(&e))?
             .map_err(refusal)?;
         if changed {
+            // After the change, which took its locks in their order; the refusal takes it back.
+            let sources = api.store().directory_sources();
+            unmanaged(tx, org_id, id, Kind::Person, sources).await?;
             record(&context, tx, &org::PERSON_REACTIVATE, id, &name, &[]).await?;
         }
         Ok(())

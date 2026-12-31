@@ -8,10 +8,11 @@
 //!
 //! **An address** is one person's among the people who are not deactivated: the add answers
 //! [`Refused::AddressTaken`] for a taken `email_key`, and the index `principals_live_email` refuses the second of
-//! two adds that race (answered the same). The address is the admin's to set and is not patched here.
+//! two adds that race (answered the same). No route patches the address; a directory that manages the person changes
+//! it ([`change_address`]).
 //!
-//! **Locks.** A rename and a reinvite hold the person's row `FOR NO KEY UPDATE`: a rename raises the version, and
-//! a reinvite must see the state its code is for until it commits.
+//! **Locks.** A rename, a change of the address and a reinvite hold the person's row `FOR NO KEY UPDATE`: the first two
+//! raise the version, and a reinvite must see the state its code is for until it commits.
 
 use krishiv_platform_api::IfMatch;
 use krishiv_platform_store::owned::{self, Owned, OwnedKind};
@@ -221,6 +222,73 @@ pub async fn rename(
     .execute(&mut *conn)
     .await?;
     Ok(Ok(Some(name)))
+}
+
+/// Gives a person another address, which they sign in with from then on; the answer is their name and whether a row
+/// was written. The code of a `pending` person's invitation is void after it, as it went to the earlier address. A
+/// deactivated person may get an address someone has: the reactivation checks it.
+///
+/// # Errors
+/// The database.
+pub async fn change_address(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    id: Uuid,
+    address: &str,
+) -> Result<Result<(String, bool), Refused>, sqlx::Error> {
+    let (email, email_key) = match crate::setup::valid_email(address) {
+        Ok(found) => found,
+        Err(problem) => {
+            return Ok(Err(Refused::Invalid {
+                field: "email",
+                problem,
+            }));
+        }
+    };
+    let Some((state, name, _)) = locked(conn, org_id, id).await? else {
+        return Ok(Err(Refused::NotFound));
+    };
+    let (same, taken): (bool, bool) = sqlx::query_as(
+        "SELECT p.email IS NOT DISTINCT FROM $3, \
+                p.state <> 'deactivated' AND EXISTS (SELECT 1 FROM principals o WHERE o.org_id = p.org_id \
+                    AND o.kind = 'person' AND o.state <> 'deactivated' AND o.email_key = $4 AND o.id <> p.id) \
+         FROM principals p WHERE p.org_id = $1 AND p.id = $2",
+    )
+    .bind(org_id)
+    .bind(id)
+    .bind(&email)
+    .bind(&email_key)
+    .fetch_one(&mut *conn)
+    .await?;
+    if same {
+        return Ok(Ok((name, false)));
+    }
+    if taken {
+        return Ok(Err(Refused::AddressTaken));
+    }
+    let written = sqlx::query(
+        "UPDATE principals SET email = $3, email_key = $4, version = version + 1 \
+         WHERE org_id = $1 AND id = $2",
+    )
+    .bind(org_id)
+    .bind(id)
+    .bind(&email)
+    .bind(&email_key)
+    .execute(&mut *conn)
+    .await;
+    match written {
+        Err(e)
+            if e.as_database_error()
+                .is_some_and(|d| d.constraint() == Some(EMAIL_INDEX)) =>
+        {
+            return Ok(Err(Refused::AddressTaken));
+        }
+        other => other?,
+    };
+    if state == "pending" {
+        crate::invitation::void(conn, org_id, id).await?;
+    }
+    Ok(Ok((name, true)))
 }
 
 /// Locks a `pending` person's row for a new invitation and answers their name; [`Refused::NotPending`] for another
@@ -456,7 +524,10 @@ async fn new_owner(
 
 /// Locks the organization's admin bindings (`FOR UPDATE`, in principal order, as `access`'s role change takes them).
 /// That change goes on to the person's row, so a caller that needs both takes these first.
-async fn lock_admin_bindings(conn: &mut PgConnection, org_id: Uuid) -> Result<(), sqlx::Error> {
+pub(crate) async fn lock_admin_bindings(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+) -> Result<(), sqlx::Error> {
     sqlx::query(
         "SELECT principal_id FROM org_role_bindings WHERE org_id = $1 AND role = 'org_admin' \
          ORDER BY principal_id FOR UPDATE",

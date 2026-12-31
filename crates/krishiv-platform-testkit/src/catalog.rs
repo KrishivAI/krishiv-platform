@@ -873,6 +873,7 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
     ("credentials", &["org_id", "id", "principal_id", "kind"]),
     ("oidc_providers", &["org_id", "id"]),
     ("sign_in_providers", &["org_id", "id"]),
+    ("directory_links", &["org_id", "principal_id"]),
     ("oidc_subjects", &["org_id", "principal_id"]),
     ("org_quotas", &["org_id", "id"]),
     ("sessions", &["org_id", "id", "principal_id", "expires_at"]),

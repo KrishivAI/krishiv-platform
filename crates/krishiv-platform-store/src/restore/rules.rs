@@ -448,6 +448,7 @@ pub const RULES: &[TableRule] = &[
     table("dataset_holds", Rule::Keep),
     table("dataset_sources", Rule::Keep),
     table("dataset_usage_daily", Rule::Keep),
+    table("directory_links", Rule::Keep),
     table("endpoint_labels", Rule::Keep),
     table("external_locations", Rule::Keep),
     table("flag_rules", Rule::Keep),

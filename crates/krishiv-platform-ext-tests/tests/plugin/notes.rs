@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The test plug-in: a workspace's notes. It adds what a [`Plugin`] can: a table, two routes, an audit action, an
+//! The test plug-in: a workspace's notes. It adds what a [`Plugin`] can: a table, routes, audit actions, an
 //! event, a parameter's kind and work.
 
 use std::sync::Arc;
@@ -29,6 +29,8 @@ use platformd::ext::Plugin;
 use serde::{Deserialize, Serialize};
 use sqlx::migrate::Migrator;
 use uuid::Uuid;
+
+use crate::people::{self, SYNC_PERSON, TestPerson};
 
 /// The plug-in's table.
 pub(crate) const TABLE: &str = "ext_test_notes";
@@ -110,7 +112,7 @@ impl Plugin for Notes {
     }
 
     fn entries(&self) -> Vec<&'static RouteEntry> {
-        vec![&LIST_NOTES, &SET_NOTE]
+        vec![&LIST_NOTES, &SET_NOTE, &SYNC_PERSON]
     }
 
     fn mount(
@@ -118,7 +120,7 @@ impl Plugin for Notes {
         router: ApiRouter<PublicState>,
         store: &Store,
     ) -> Result<ApiRouter<PublicState>, MountError> {
-        let (reads, writes) = (store.clone(), store.clone());
+        let (reads, writes, people) = (store.clone(), store.clone(), store.clone());
         router
             .mount(
                 &LIST_NOTES,
@@ -134,6 +136,14 @@ impl Plugin for Notes {
                       ApiJson(body): ApiJson<TestNote>| async move {
                     set(&writes, caller, (&ws, &note), &recorder, body).await
                 },
+            )?
+            .mount(
+                &SYNC_PERSON,
+                move |caller: Option<Extension<Caller>>,
+                      recorder: Recorder,
+                      ApiJson(body): ApiJson<TestPerson>| async move {
+                    people::sync(&people, caller, &recorder, body).await
+                },
             )
     }
 
@@ -142,13 +152,17 @@ impl Plugin for Notes {
     }
 
     fn audit_actions(&self) -> &'static [AuditAction] {
-        &[AuditAction {
-            action: SET,
-            operations: &["set_test_note"],
-            audited_read: false,
-            changes: &[],
-            records: AuditRecords::One,
-        }]
+        const ACTIONS: &[AuditAction] = &[
+            AuditAction {
+                action: SET,
+                operations: &["set_test_note"],
+                audited_read: false,
+                changes: &[],
+                records: AuditRecords::One,
+            },
+            people::ACTION,
+        ];
+        ACTIONS
     }
 
     fn events(&self) -> &'static [EventDef] {

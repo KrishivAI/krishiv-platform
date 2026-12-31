@@ -25,6 +25,7 @@ use krishiv_platform_api::{
 };
 use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::credential::passkey::Party;
+use krishiv_platform_identity::directory::MANAGED_BY_DIRECTORY;
 use krishiv_platform_identity::people_routes::{
     self, ADMINS_WOULD_LOSE_ACCESS, DEACTIVATE_SELF, LAST_ADMIN, PERSON_EMAIL_TAKEN,
     PERSON_NOT_ACTIVE, PERSON_NOT_PENDING, REASSIGN_INACTIVE, REASSIGN_KIND, REASSIGN_NOT_MEMBER,
@@ -37,7 +38,7 @@ use krishiv_platform_identity::setup::{SetupRequest, redeem};
 use krishiv_platform_identity::throttle::{Limit, SignInLimits};
 use krishiv_platform_identity::token::{self, Expiry, NewRow};
 use krishiv_platform_identity::{TokenKind, TokenScope};
-use krishiv_platform_identity::{own, passkey_routes};
+use krishiv_platform_identity::{own, passkey_routes, person};
 use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
 use krishiv_platform_store::owned::OwnedKind;
 use krishiv_platform_testkit::{ManualClock, TestDb};
@@ -112,6 +113,11 @@ impl World {
 
     /// [`Self::new`] with the sign-in routes' `limits`.
     async fn limited(limits: SignInLimits) -> Result<Self, Box<dyn Error>> {
+        Self::built(limits, &[]).await
+    }
+
+    /// [`Self::limited`] for a program with the plug-ins `sources`.
+    async fn built(limits: SignInLimits, sources: &[&str]) -> Result<Self, Box<dyn Error>> {
         let db = TestDb::new().await?;
         let mut tx = db.store.cross_organization().await?;
         let identity = init_identity(&mut tx, Uuid::new_v4(), Some("eu-1"), None).await?;
@@ -131,7 +137,8 @@ impl World {
         let (org, asha) = (made.org_id, made.principal_id);
         made.tx.commit().await?;
 
-        let api = AuthApi::new(db.store.clone(), "krishiv.example.com", "0.1.0")
+        let store = db.store.clone().with_directory_sources(sources)?;
+        let api = AuthApi::new(store, "krishiv.example.com", "0.1.0")
             .with_owned_kinds([CATALOGS])
             .with_passkeys(Party::new("krishiv.example.com", CONSOLE, "Krishiv")?)
             .with_limits(limits);
@@ -2153,5 +2160,114 @@ async fn a_second_step_the_organization_no_longer_allows_does_not_sign_in() -> T
         "{}",
         shown.body
     );
+    Ok(())
+}
+
+/// Links the principal `$2`, a person, to the plug-in `test`, past the plug-in.
+const LINK: &str = "INSERT INTO directory_links (org_id, principal_id, kind, source, external_id) \
+     VALUES ($1, $2::uuid, 'person', 'test', $2::uuid::text)";
+
+#[tokio::test]
+async fn a_person_a_directory_manages_is_renamed_and_reactivated_there() -> TestResult {
+    let w = World::built(SignInLimits::default(), &["test"]).await?;
+    let write = w.session().await?;
+    let added = add(&w, &write, "Bo", "bo@example.com").await?;
+    let id = text(&added.body, "/person/id")?.to_owned();
+    let (bo, uri) = (id.parse::<PersonId>()?.as_uuid(), format!("{BASE}/{id}"));
+    w.exec(None, LINK, &[w.org, bo]).await?;
+    let name = |name: &str| Some(json!({ "name": name }));
+
+    let renamed = w.call(&write, "PATCH", &uri, None, name("Bo Li")).await?;
+    assert_eq!(renamed.status, StatusCode::CONFLICT, "{}", renamed.body);
+    assert_eq!(class(&renamed.body), Some(MANAGED_BY_DIRECTORY));
+    assert!(text(&renamed.body, "/error/message")?.contains("`test`"));
+
+    // An admin still ends their access; only the directory gives it back.
+    let off = act(&w, &write, &id, "deactivate").await?;
+    assert_eq!(off.status, StatusCode::OK, "{}", off.body);
+    let on = act(&w, &write, &id, "reactivate").await?;
+    assert_eq!(on.status, StatusCode::CONFLICT, "{}", on.body);
+    assert_eq!(class(&on.body), Some(MANAGED_BY_DIRECTORY));
+    assert_eq!(w.count(None, STATE, bo).await?, 1);
+    assert_eq!(w.failed("person.reactivate").await?, 1);
+
+    // Asha's own name, but not their theme.
+    w.exec(None, LINK, &[w.org, w.asha]).await?;
+    let own = w
+        .call(&write, "PATCH", "/api/v1/me", None, name("Asha"))
+        .await?;
+    assert_eq!(own.status, StatusCode::CONFLICT, "{}", own.body);
+    assert_eq!(class(&own.body), Some(MANAGED_BY_DIRECTORY));
+    let theme = Some(json!({"theme": "dark"}));
+    let theme = w.call(&write, "PATCH", "/api/v1/me", None, theme).await?;
+    assert_eq!(theme.status, StatusCode::OK, "{}", theme.body);
+    assert_eq!(text(&theme.body, "/name")?, "Asha Rao");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_link_of_a_plugin_the_program_has_not_stops_no_admin() -> TestResult {
+    let w = World::new().await?;
+    let write = w.session().await?;
+    let bo = principal(&w, "person", "active", "bo").await?;
+    w.exec(None, LINK, &[w.org, bo]).await?;
+    let id = PersonId::from_uuid(bo).to_string();
+    let body = Some(json!({"name": "Bo Li"}));
+    let renamed = w
+        .call(&write, "PATCH", &format!("{BASE}/{id}"), None, body)
+        .await?;
+    assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.body);
+    for verb in ["deactivate", "reactivate"] {
+        let answer = act(&w, &write, &id, verb).await?;
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    }
+    Ok(())
+}
+
+/// A rename that waits for the link's transaction sees the link.
+#[tokio::test]
+async fn a_rename_during_a_link_is_refused_after_it() -> TestResult {
+    let w = World::built(SignInLimits::default(), &["test"]).await?;
+    let write = w.session().await?;
+    let bo = principal(&w, "person", "active", "bo").await?;
+    let mut link = w.db.store.organization(w.org).await?;
+    sqlx::query("SELECT id FROM principals WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE")
+        .bind(w.org)
+        .bind(bo)
+        .execute(&mut *link)
+        .await?;
+    sqlx::query(LINK)
+        .bind(w.org)
+        .bind(bo)
+        .execute(&mut *link)
+        .await?;
+    let commit = async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        link.commit().await?;
+        Ok::<(), Box<dyn Error>>(())
+    };
+    let uri = format!("{BASE}/{}", PersonId::from_uuid(bo));
+    let body = Some(json!({"name": "Bo Li"}));
+    let (renamed, linked) = tokio::join!(w.call(&write, "PATCH", &uri, None, body), commit);
+    linked?;
+    let renamed = renamed?;
+    assert_eq!(renamed.status, StatusCode::CONFLICT, "{}", renamed.body);
+    assert_eq!(class(&renamed.body), Some(MANAGED_BY_DIRECTORY));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_new_address_voids_the_code_sent_to_the_earlier_one() -> TestResult {
+    let w = World::new().await?;
+    let write = w.session().await?;
+    let added = add(&w, &write, "Bo", "bo@example.com").await?;
+    let bo = text(&added.body, "/person/id")?.parse::<PersonId>()?;
+    let code = text(&added.body, "/invitation/code")?.to_owned();
+    assert_eq!(read(&w, &code).await?.status, StatusCode::OK);
+    let mut tx = w.db.store.organization(w.org).await?;
+    let changed = person::change_address(&mut tx, w.org, bo.as_uuid(), "li@example.com").await??;
+    assert_eq!(changed, ("Bo".to_owned(), true));
+    tx.commit().await?;
+    assert_eq!(read(&w, &code).await?.status, StatusCode::NOT_FOUND);
     Ok(())
 }

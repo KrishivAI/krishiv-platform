@@ -39,10 +39,11 @@ use crate::table_loads::{self, StatementLoads};
 use crate::volume_files::{Mounted, VolumeCopies, VolumeStore};
 
 /// The store, once its roles, its schema and the records' partitions are as this release needs them. `methods`: the
-/// added sign-in methods' names.
+/// added sign-in methods' names. `sources`: the plug-ins' names, each a possible source of people and teams.
 pub(super) async fn open_store(
     config: &ServeConfig,
     methods: &[&str],
+    sources: &[&str],
 ) -> Result<Store, ServeError> {
     let store = Store::connect_lazy(&StoreConfig {
         app: config.app.clone(),
@@ -54,6 +55,7 @@ pub(super) async fn open_store(
         acquire_timeout: ACQUIRE_TIMEOUT,
     })
     .with_sign_in_methods(methods)
+    .and_then(|store| store.with_directory_sources(sources))
     .map_err(|e| ServeError::Config(e.to_string()))?;
     step("the store's role check", store.verify()).await?;
     let compat = step("the compatibility row read", read_compat(&store)).await?;
