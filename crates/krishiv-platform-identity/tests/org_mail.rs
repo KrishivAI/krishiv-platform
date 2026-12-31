@@ -1076,26 +1076,88 @@ async fn of_two_admins_who_reset_each_other_at_once_one_does() -> TestResult {
 }
 
 #[tokio::test]
-async fn a_new_invitation_of_a_person_who_was_active_is_not_emailed() -> TestResult {
+async fn a_new_invitation_of_a_person_who_was_deactivated_is_not_emailed() -> TestResult {
     let w = World::new(Mailer::Limit(50)).await?;
     w.put(0, relay()).await?;
-    let signed_in =
-        "UPDATE principals SET last_sign_in_at = now() WHERE org_id = $1 AND name = 'bo'";
-    let was_reset = "UPDATE invitations i SET kind = 'reset' FROM principals p \
-                     WHERE i.org_id = $1 AND p.org_id = i.org_id AND p.id = i.principal_id AND p.name = 'cy'";
-    for (name, sign) in [("bo", signed_in), ("cy", was_reset)] {
+    let post = async |person: &str, verb: &str| {
+        let body = (verb == "deactivate").then(|| json!({}));
+        let done = w
+            .call("POST", &format!("{PEOPLE}/{person}:{verb}"), None, body)
+            .await?;
+        assert_eq!(done.status, StatusCode::OK, "{verb}: {}", done.body);
+        Ok::<_, Box<dyn Error>>(done)
+    };
+    // Bo accepted by password, which leaves no sign-in time, and was reset; Cy never accepted.
+    let bo_active = "UPDATE principals SET state = 'active' WHERE org_id = $1 AND name = 'bo'";
+    for name in ["bo", "cy"] {
         let added = w.invite(name, "example.com").await?;
         assert_eq!(email(&added), json!({"outcome": "sent"}));
         let person = added.body["person"]["id"].as_str().unwrap_or_default();
+        // Never deactivated: a new invitation is emailed.
+        let again = post(person, "reinvite").await?;
+        assert_eq!(email(&again), json!({"outcome": "sent"}), "{name}");
+        if name == "bo" {
+            w.sql(bo_active).await?;
+            post(person, "reset-credentials").await?;
+        }
+        // What a restore deletes, so no reset is left to tell by.
+        w.sql("DELETE FROM invitations WHERE org_id = $1 AND used_at IS NULL")
+            .await?;
+        post(person, "deactivate").await?;
+        let back = post(person, "reactivate").await?;
+        assert_eq!(back.body["state"], json!("pending"));
         let taken = w.taken();
-        w.sql(sign).await?;
-        let uri = format!("{PEOPLE}/{person}:reinvite");
-        let again = w.call("POST", &uri, None, None).await?;
-        assert_eq!(again.status, StatusCode::OK, "{}", again.body);
-        assert_eq!(email(&again), json!({"outcome": "not_requested"}), "{name}");
-        assert!(again.body["url"].is_string());
+        // Every later one too, not only the first.
+        for _ in 0..2 {
+            let again = post(person, "reinvite").await?;
+            assert_eq!(email(&again), json!({"outcome": "not_requested"}), "{name}");
+            assert!(again.body["url"].is_string());
+        }
         assert_eq!(w.taken(), taken);
     }
+    Ok(())
+}
+
+/// The migration that adds `principals.was_deactivated`.
+const WAS_DEACTIVATED: &str = include_str!(
+    "../../krishiv-platform-store/migrations/20261230165010_principals_was_deactivated.sql"
+);
+
+#[tokio::test]
+async fn the_migration_marks_who_was_or_may_have_been_deactivated() -> TestResult {
+    let db = TestDb::new().await?;
+    let mut admin = db.connect_admin().await?;
+    // The table as it was before.
+    sqlx::raw_sql(
+        "DROP FUNCTION principals_was_deactivated() CASCADE; \
+         ALTER TABLE principals DROP COLUMN was_deactivated; \
+         INSERT INTO organizations (id, name, name_key) VALUES (gen_random_uuid(), 'Acme', 'acme'); \
+         INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key, state, version) \
+         SELECT o.id, gen_random_uuid(), 'person', v.name, v.name, v.name, v.name, v.state, v.version \
+         FROM organizations o, (VALUES ('back', 'pending', 3), ('invited', 'pending', 1), \
+             ('left', 'deactivated', 2), ('works', 'active', 5)) AS v (name, state, version)",
+    )
+    .execute(&mut admin)
+    .await?;
+    sqlx::raw_sql(WAS_DEACTIVATED).execute(&mut admin).await?;
+    let marked = "SELECT name FROM principals WHERE was_deactivated ORDER BY name";
+    let names: Vec<String> = sqlx::query_scalar(marked).fetch_all(&mut admin).await?;
+    assert_eq!(names, ["back", "left"]);
+    // From here on every writer's deactivation marks the person, and a reactivation leaves the mark.
+    for state in ["deactivated", "active"] {
+        sqlx::query("UPDATE principals SET state = $1 WHERE name = 'works'")
+            .bind(state)
+            .execute(&mut admin)
+            .await?;
+    }
+    let names: Vec<String> = sqlx::query_scalar(marked).fetch_all(&mut admin).await?;
+    assert_eq!(names, ["back", "left", "works"]);
+    let forced = "SELECT relforcerowsecurity FROM pg_class WHERE oid = 'principals'::regclass";
+    assert!(
+        sqlx::query_scalar::<_, bool>(forced)
+            .fetch_one(&mut admin)
+            .await?
+    );
     Ok(())
 }
 

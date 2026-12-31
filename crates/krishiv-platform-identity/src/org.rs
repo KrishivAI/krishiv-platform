@@ -278,7 +278,7 @@ pub enum EmailOutcome {
     /// The organization has no mail server.
     NotConfigured,
     /// None was asked for: a reset is emailed only to an address that the admin gives, and a new invitation of a person
-    /// who was active before is not emailed.
+    /// who was deactivated before is not emailed.
     NotRequested,
 }
 
@@ -862,7 +862,7 @@ entry!(
     doc(
         "reinvite_person",
         "Makes a new invitation for a `pending` person and voids the earlier one; another state is \
-         `409 person_not_pending`. The link is emailed as an add's is, except to a person who was active before: \
+         `409 person_not_pending`. The link is emailed as an add's is, except to a person who was deactivated before: \
          `email` is then `not_requested`, and the admin gives them the link. A console session only: a token is \
          `403 session_required`.",
         None,

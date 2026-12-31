@@ -1277,7 +1277,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Makes a new invitation for a `pending` person and voids the earlier one; another state is `409 person_not_pending`. The link is emailed as an add's is, except to a person who was active before: `email` is then `not_requested`, and the admin gives them the link. A console session only: a token is `403 session_required`. */
+        /** Makes a new invitation for a `pending` person and voids the earlier one; another state is `409 person_not_pending`. The link is emailed as an add's is, except to a person who was deactivated before: `email` is then `not_requested`, and the admin gives them the link. A console session only: a token is `403 session_required`. */
         post: operations["reinvite_person"];
         delete?: never;
         options?: never;

@@ -240,26 +240,22 @@ pub async fn pending(
     })
 }
 
-/// Whether the person has been active before, so that a new invitation gives access to an account which was in use: a
-/// full session of theirs was opened, or an admin reset their sign-in, which only an active person's can be.
+/// Whether the person was ever deactivated, so that a new invitation gives access to an account that may have been in
+/// use: after a reactivation they are `pending` again with the roles and objects they had. The database keeps it for
+/// every writer (`principals.was_deactivated`).
 ///
 /// # Errors
 /// The database.
-pub(crate) async fn was_active(
+pub(crate) async fn was_deactivated(
     conn: &mut PgConnection,
     org_id: Uuid,
     id: Uuid,
 ) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar(
-        "SELECT p.last_sign_in_at IS NOT NULL OR EXISTS ( \
-             SELECT 1 FROM invitations i \
-             WHERE i.org_id = p.org_id AND i.principal_id = p.id AND i.kind = 'reset') \
-         FROM principals p WHERE p.org_id = $1 AND p.id = $2",
-    )
-    .bind(org_id)
-    .bind(id)
-    .fetch_one(conn)
-    .await
+    sqlx::query_scalar("SELECT was_deactivated FROM principals WHERE org_id = $1 AND id = $2")
+        .bind(org_id)
+        .bind(id)
+        .fetch_one(conn)
+        .await
 }
 
 /// Locks an `active` person's row for a reset and answers their name; [`Refused::NotActive`] for another state (a

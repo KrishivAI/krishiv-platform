@@ -23,8 +23,8 @@
 //!
 //! **The email.** Where the organization has a mail server, an add and a reinvite send their link to the person after
 //! the commit ([`crate::org_mail`]), and a reset does when the admin gives the person's address with it
-//! ([`ResetSignIn`]); the answer says what happened and always has the link. A reinvite of a person who was active
-//! before sends none.
+//! ([`ResetSignIn`]); the answer says what happened and always has the link. A reinvite of a person who was
+//! deactivated before sends none.
 //!
 //! **The role and the session again.** An add, a reinvite and a reset look in their transaction whether the caller is
 //! still an admin with a live session ([`still_admin`]): the access check ran before the body was read.
@@ -496,8 +496,8 @@ async fn update(
 }
 
 /// `POST /api/v1/org/people/{person}:reinvite`: a new code for a `pending` person; the earlier one is void. A person
-/// who was active before ([`person::was_active`]) gets no email: the link opens an account that was in use, so it goes
-/// only to the admin, as a reset's does.
+/// who was deactivated before ([`person::was_deactivated`]) gets no email: the link may open an account that was in use,
+/// so it goes only to the admin, as a reset's does.
 async fn reinvite(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
@@ -520,7 +520,7 @@ async fn reinvite(
             .await
             .map_err(db)?
             .map_err(refusal)?;
-        let was_active = person::was_active(tx, org_id, id).await.map_err(db)?;
+        let was_deactivated = person::was_deactivated(tx, org_id, id).await.map_err(db)?;
         let code = invitation::issue(
             tx,
             org_id,
@@ -533,7 +533,7 @@ async fn reinvite(
         .await
         .map_err(db)?;
         record(&context, tx, &org::PERSON_REINVITE, id, &name, &[]).await?;
-        Ok((code, was_active))
+        Ok((code, was_deactivated))
     }
     .await;
     let object = Object {
@@ -541,10 +541,10 @@ async fn reinvite(
         id: Some(&person),
         name: None,
     };
-    let (mut code, was_active) = context
+    let (mut code, was_deactivated) = context
         .end(attempt, &org::PERSON_REINVITE, object, &[], made)
         .await?;
-    if was_active {
+    if was_deactivated {
         code.email = EmailResult::not_requested();
         return Ok(ApiJson(code));
     }

@@ -60,9 +60,10 @@ sends no email. To email it, name the person's address in the request, once you 
 Any address other than the one stored for the person is refused and nothing is reset. Capital letters count before the
 `@`, because `Ana@` and `ana@` can be two mailboxes.
 
-**Resend** follows the same rule for a person who has used the account before, for example one whose sign-in was reset
-before they were deactivated and restored. You get the link and no email is sent. A person who never accepted their
-invitation gets the new link by email, if your organization has a mail server.
+**Resend** follows the same rule for a person who was suspended before, because they may have used the account. You get
+the link and no email is sent. Anyone else who has not accepted their invitation gets the new link by email, if your
+organization has a mail server. Of the people invited before the upgrade to this release, those who were
+renamed or had begun to set up their sign-in count as suspended before.
 
 ### Suspend and restore
 

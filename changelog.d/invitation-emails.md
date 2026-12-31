@@ -4,7 +4,7 @@
   the mail server took the email, and always has the link to copy. Without a mail server everything works as before.
 - Added: a sign-in reset is emailed only when the administrator names the person's address in `email_to`; without it
   the answer has the link and `email` says `not_requested`. The same holds for a new invitation of a person who was
-  active before.
+  deactivated before.
 - Changed: adding a person, a new invitation and a sign-in reset check again, in the same transaction as the change, that
   the caller is still an administrator and signed in.
 - Added: `[mail] daily_limit` in `platformd.toml` limits the emails of one organization a day (50 unless set).
