@@ -18,7 +18,7 @@
   import Icon from "#lib/ui/Icon.svelte";
   import ListRow from "#lib/ui/ListRow.svelte";
   import { firstFailure, runStateView, type Attempt, type Run, type TaskDef } from "./model.ts";
-  import { jobQuery, keepAnswer } from "./queries.ts";
+  import { jobQuery, keepAnswer } from "./one.ts";
   import { jobVersionQuery, repairTasks, replaySplit, type RepairTask } from "./rerun.ts";
   import { REPLAY_SERVED } from "./served.ts";
 
@@ -128,7 +128,7 @@
       ),
     onSuccess: (done: Run, s: SentRepair) => {
       repairKey.done();
-      keepAnswer(client, jobKeys.run(s.ws, s.run), done);
+      void keepAnswer(client, jobKeys.run(s.ws, s.run), done);
       stale(done, s);
       if (!here(s)) return;
       open = undefined;

@@ -23,7 +23,8 @@
   import * as runText from "#lib/i18n/gen/jobs-run.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { firstFailure, runStateView, runTook, stepOf, waitReasonText, type Run } from "#lib/jobs/model.ts";
-  import { jobQuery, keepAnswer, runQuery, runTasksQuery } from "#lib/jobs/queries.ts";
+  import { jobQuery, keepAnswer, runQuery } from "#lib/jobs/one.ts";
+  import { runTasksQuery } from "#lib/jobs/queries.ts";
   import { LIVE_POLL_MS } from "#lib/queries/live.ts";
   import { atText, longText, nameText } from "#lib/jobs/when.ts";
   import { jobKeys } from "#lib/jobs/keys.ts";
@@ -127,7 +128,7 @@
     onMutate: () => (lastSaid = undefined),
     onSuccess: (done: Run, of: Of) => {
       if (of.run.id === runId) lastSaid = { run: runId, what: "cancel" };
-      keepAnswer(client, jobKeys.run(of.ws, of.run.id), done);
+      void keepAnswer(client, jobKeys.run(of.ws, of.run.id), done);
     },
     onSettled: (_: Run | undefined, __: Error | null, of: Of) => {
       void client.invalidateQueries({ queryKey: jobKeys.runTasks(of.ws, of.run.id) });
