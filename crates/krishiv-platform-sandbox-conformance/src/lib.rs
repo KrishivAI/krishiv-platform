@@ -59,7 +59,7 @@ impl<T: AsyncRead + AsyncWrite + Send + Unpin> Stream for T {}
 pub enum Caller {
     /// The caller of the control channel.
     Control,
-    /// The caller of the data channel.
+    /// The caller of the data channel, but for a task with [`SandboxSpec::manager_files`]: that is [`Self::Control`].
     Data,
 }
 
@@ -559,10 +559,12 @@ async fn task_end_of<H: Harness>(h: &H, spec: &SandboxSpec) -> Result<(), Confor
 ///
 /// [`ConformanceFailure`]: the first step that went wrong.
 pub async fn output<H: Harness>(h: &H) -> Result<(), ConformanceFailure> {
-    let spec = task(
+    let mut spec = task(
         h,
-        "echo one; echo two >&2; sleep 4; echo; printf 'last'; exit 7",
+        "echo one; echo two >&2; until [ -e \"$HOME/go-on\" ]; do sleep 0.1; done; echo; printf 'last'; exit 7",
     );
+    // The case tells the command to go on with a file.
+    spec.manager_files = true;
     let result = output_of(h, &spec).await;
     cleaned(h, &[spec.id], result).await
 }
@@ -589,6 +591,14 @@ async fn output_of<H: Harness>(h: &H, spec: &SandboxSpec) -> Result<(), Conforma
     )?;
     drop(backend);
 
+    let step = "let the task go on";
+    let home = agent.output(step, "pwd").await?;
+    let reply = agent
+        .put(step, &format!("{}/go-on", home.trim_end()), b"")
+        .await?;
+    check(step, matches!(reply, DataReply::Done), || {
+        format!("the agent answered {reply:?}")
+    })?;
     ended("end of the task", &agent).await?;
     let mut control = agent.control("connect after the end").await?;
     control

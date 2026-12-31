@@ -33,8 +33,9 @@ is kept, also its own token, as it can in its log.
 ## Output of a task
 
 No job task type runs in a sandbox yet. What a task's command prints, on standard output and standard error, goes into
-the log of its attempt while it runs, at most about 10 seconds later, and to its last line once it has ended, also
-when it failed or was stopped. Each line of the log is a JSON object:
+the log of its attempt while it runs, usually about 10 seconds later, and longer when the backend or the store is
+slow. Once the command has ended, also when it failed or was stopped, the rest is stored for at most 30 seconds; what
+is not stored by then is lost. Each line of the log is a JSON object:
 
 | Field | |
 |---|---|
@@ -43,6 +44,8 @@ when it failed or was stopped. Each line of the log is a JSON object:
 | `message` | The line. Bytes that are not UTF-8 are replaced. A long line is cut into several: at 64 KiB, with Docker at 16 KiB. |
 | `place` | On some lines: how far the output is stored. For the platform itself. |
 
+- The log of a task that succeeded is closed after at most 30 seconds, also when its sandbox still exists. Output
+  stored later comes after the closing line.
 - Lines that start with `krishiv-sandboxd:` are notes of the sandbox's agent.
 - A task that prints faster than its output is stored can lose the oldest lines. The log says so where they are missing.
 - A log holds 1 GiB; its last line then says that later lines are not stored.

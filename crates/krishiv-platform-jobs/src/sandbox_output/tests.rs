@@ -79,6 +79,17 @@ async fn each_piece_goes_behind_the_last_and_the_log_says_how_far() -> TestResul
 }
 
 #[tokio::test]
+async fn a_loss_without_a_line_is_stored_with_its_place() -> TestResult {
+    let store = Memory::default();
+    let mut lost = piece(&[], "4");
+    lost.lost = true;
+    append(&store, &key(), &KeptOutput::default(), &lost).await?;
+    assert_eq!(store.messages()?, [LOST]);
+    assert_eq!(place(&end_of(&store, &key()).await?), Some("4"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_answer_that_was_lost_stores_the_piece_once() -> TestResult {
     let store = Memory::default();
     store.lock().silent = 1;

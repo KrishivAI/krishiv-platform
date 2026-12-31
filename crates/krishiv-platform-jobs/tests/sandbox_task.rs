@@ -497,6 +497,35 @@ async fn created(fake: &Fake) -> TestResult {
 }
 
 #[tokio::test]
+async fn the_wait_after_a_success_is_no_longer_than_its_limit() -> TestResult {
+    let (db, w) = run(json!([python("a")])).await?;
+    let fake = Fake::new(Fate::Runs);
+    let claim = claim_one(&db).await?;
+    // Its command has ended and it is never gone: only the wait for that is left.
+    let id = new_id();
+    let mut stopping = view(id, SandboxState::Stopping);
+    stopping.end = Some(End::Exited(0));
+    fake.lock().sandboxes.insert(id, stopping);
+    let stored = format!("UPDATE task_attempts SET executor_ref = '{id}'");
+    exec(&db, w, &stored).await?;
+    let task = SandboxTask {
+        executor: executor(&db),
+        sandboxes: &fake,
+        launch: &fake,
+        timing: Timing {
+            retry: Duration::from_secs(600),
+            ..timing()
+        },
+        keep_every: Duration::from_millis(1),
+        logs: None,
+    };
+    let left = tokio::time::timeout(Duration::from_secs(60), task.run(&claim)).await?;
+    assert_eq!(left, Left::Ended);
+    assert_eq!(texts(&db, w, ATTEMPTS).await?, ["a 1 succeeded"]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_cancel_stops_the_sandbox_before_it_is_recorded() -> TestResult {
     let (db, w) = run(json!([python("a")])).await?;
     let fake = Fake::new(Fate::Runs);

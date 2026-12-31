@@ -103,7 +103,8 @@ fn size(body: &[u8]) -> u64 {
 fn lines(piece: &OutputPiece) -> Vec<u8> {
     let mut body = Vec::new();
     if piece.lost {
-        body.extend(line(None, "platform", "error", LOST, None));
+        let place = piece.lines.is_empty().then_some(&piece.next);
+        body.extend(line(None, "platform", "error", LOST, place));
     }
     let last = piece.lines.len().saturating_sub(1);
     for (n, printed) in piece.lines.iter().enumerate() {
