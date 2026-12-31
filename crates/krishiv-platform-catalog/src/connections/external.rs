@@ -423,7 +423,10 @@ impl External {
     }
 
     /// Writes the answer with the open value when the task may have it still. Opening took time: the task may have
-    /// ended, or its connection or workspace gone, and then the value goes nowhere.
+    /// ended, its connection or workspace gone, or another organization come, and then the value goes nowhere.
+    ///
+    /// The commit decides. Before it, a refusal leaves the task without its `opened_at`, so no test passes without
+    /// its password; after it, the value is answered.
     async fn answer(
         &self,
         at: Place,
@@ -432,6 +435,11 @@ impl External {
         mut target: ExternalTarget<'_>,
     ) -> Result<Zeroizing<Vec<u8>>, ApiError> {
         let mut tx = tasks::begin(&self.store, at.tenant).await?;
+        // The row's lock first: a wait for it is over before the clocks are read, so it is not taken off twice.
+        tasks::hold(&mut tx, at, instance)
+            .await
+            .map_err(db_failed)?
+            .ok_or_else(ApiError::not_found)?;
         // Before the database reads its clock, so what is left is never told too long.
         let asked = Instant::now();
         let left = tasks::opened(&mut tx, at, instance)
@@ -443,12 +451,23 @@ impl External {
             .map_err(db_failed)?;
         if !there {
             tasks::end(&mut tx, at, End::Changed, None).await?;
-        }
-        tasks::commit(tx).await?;
-        target.expires_in_seconds = left - asked.elapsed().as_secs_f64();
-        if !there || target.expires_in_seconds <= 0.0 {
+            tasks::commit(tx).await?;
             return Err(ApiError::not_found());
         }
+        // The last question before the commit. The tenant's transaction cannot ask it, so an organization that is made
+        // between the two is not seen; the next resolve sees it.
+        if !tasks::one_organization_now(&self.store)
+            .await
+            .map_err(super::store_failed)?
+        {
+            return Err(more_organizations());
+        }
+        let left = move || left - asked.elapsed().as_secs_f64();
+        if left() <= 0.0 {
+            return Err(ApiError::not_found());
+        }
+        tasks::commit(tx).await?;
+        target.expires_in_seconds = left().max(0.0);
         body_of(&target).ok_or_else(|| internal("a task's target cannot be written as JSON".into()))
     }
 
