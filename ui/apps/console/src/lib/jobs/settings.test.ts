@@ -4,7 +4,7 @@ import { expect, test } from "vitest";
 import { unscheduledText, type Trigger } from "./model.ts";
 import { overlapText, retryText, startsText } from "./settings.ts";
 
-const FILE = { kind: "file_arrived", path: "/Volumes/main/ops/in" } as unknown as Trigger;
+const FILE = { kind: "file_arrived", path: "/Volumes/main/sales/in" } as unknown as Trigger;
 const OTHER = { kind: "job_finished", job: "job_x" } as unknown as Trigger;
 
 test("a job without a schedule says what starts it", () => {
