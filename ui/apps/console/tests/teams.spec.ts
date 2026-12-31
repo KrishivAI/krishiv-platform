@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// Teams (wireframes teams.html and team.html): the list with members, workspace roles and the search; New team opens
+// Teams : the list with who is in each, and a search once it is long; New team opens
 // the team made, a name another team has is refused in the page's words; the team page with its members (a person
 // linked, their state, a service principal), Add people from those not yet in it, Remove and Delete asking first,
-// Rename and Delete with If-Match and a 412 said; a person's teams link to the team; an unknown id; no access for a
+// Rename and Delete with If-Match and a 412 said; its role and access given from its page; an unknown id; no access for a
 // member who is not an admin.
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
@@ -12,6 +12,7 @@ import { fitsEverywhere } from "./widths";
 
 const DATA_ENG = TEAMS.items[1];
 const ON_CALL = TEAMS.items[2];
+const WORKSPACE_ID = "ws_01jde6x3rgf8xsrbaebxn7q37a";
 const PRIYA = PEOPLE.items[3];
 
 async function open(page: Page, path: string, overrides: Overrides = {}) {
@@ -31,24 +32,20 @@ async function choose(page: Page, team: string, item: string) {
   await page.getByRole("menuitem", { name: item }).click();
 }
 
-test("the list shows each team's members, workspace roles and when it was made, by name", async ({ page }) => {
+const teamRows = (page: Page) => page.getByRole("list", { name: "Teams", exact: true }).getByRole("listitem");
+
+test("the list shows who is in each team, by name", async ({ page }) => {
   await open(page, "/org/teams");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Teams");
-  await expect(page.getByText("4 teams.")).toBeVisible();
-  const rows = page.getByRole("region", { name: "Teams" }).getByRole("row");
-  await expect(rows).toHaveCount(5);
-  await expect(rows.nth(1).getByRole("cell")).toHaveText(["analytics", "2", "acme: Viewer", "Oct 1, 2026"]);
-  await expect(rows.nth(2).getByRole("cell")).toHaveText([
-    "data-eng",
-    "3",
-    "acme: Operatorsamples: Admin",
-    "Sep 15, 2026",
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("People");
+  await expect(page.getByRole("link", { name: "Teams", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(teamRows(page)).toHaveText([
+    /analytics\s*Meera Kapoor, Priya Shah\s*2 people/,
+    /data-eng\s*Lena Fischer, Priya Shah\s*3 members/,
+    /on-call\s*Nobody yet\s*$/,
+    /platform\s*Asha Rao/,
   ]);
-  await expect(rows.nth(3).getByRole("cell")).toHaveText(["on-call", "0", "", "Nov 20, 2026"]);
-  await expect(rows.nth(2).getByRole("link", { name: "data-eng" })).toHaveAttribute(
-    "href",
-    `/org/teams/${DATA_ENG?.id}`,
-  );
+  await expect(page.getByRole("link", { name: "data-eng" })).toHaveAttribute("href", `/org/teams/${DATA_ENG?.id}`);
+  await expect(page.getByRole("searchbox", { name: "Find a team" })).toHaveCount(0);
 });
 
 test("a member added elsewhere moves the team's member count while the list is open", async ({ page }) => {
@@ -57,20 +54,26 @@ test("a member added elsewhere moves the team's member count while the list is o
   const stubs = await stubApi(page, overrides);
   await page.goto("/org/teams");
   await stubs.settled();
-  const analytics = page.getByRole("region", { name: "Teams" }).getByRole("row").nth(1).getByRole("cell");
-  await expect(analytics.nth(1)).toHaveText("2");
+  const analytics = teamRows(page).nth(0);
+  await expect(analytics).toContainText("2 people");
   overrides["GET /api/v1/org/teams"] = {
     json: { ...TEAMS, items: TEAMS.items.map((t) => (t.name === "analytics" ? { ...t, member_count: 3 } : t)) },
   };
   await nextPoll(page);
-  await expect(analytics.nth(1)).toHaveText("3");
+  await expect(analytics).toContainText("3 members");
 });
 
-test("the search keeps the teams whose name holds the text, and says when none does", async ({ page }) => {
-  await open(page, "/org/teams");
+test("a long list has a search that keeps the teams whose name holds the text, and says when none does", async ({
+  page,
+}) => {
+  const more = Array.from({ length: 8 }, (_, i) => ({ ...ON_CALL, id: `team_more${i}`, name: `shift-${i}` }));
+  await open(page, "/org/teams", {
+    "GET /api/v1/org/teams": { json: { ...TEAMS, items: [...TEAMS.items, ...more] } },
+  });
+  await expect(teamRows(page)).toHaveCount(12);
   const search = page.getByRole("searchbox", { name: "Find a team" });
   await search.fill("DATA");
-  await expect(page.getByRole("region", { name: "Teams" }).getByRole("link")).toHaveText(["data-eng"]);
+  await expect(teamRows(page).getByRole("link")).toHaveText(["data-eng"]);
   await search.fill("nobody");
   await expect(page.getByText("No team matches")).toBeVisible();
 });
@@ -109,30 +112,40 @@ test("no teams yet is said", async ({ page }) => {
 
 test("a member who is not an admin is told who manages teams, with no New team", async ({ page }) => {
   await open(page, "/org/teams", { "GET /api/v1/org/teams": { status: 403, json: ERROR("forbidden") } });
-  await expect(page.getByText("Only organization admins manage teams")).toBeVisible();
+  await expect(page.getByText("Only an organization admin sees the teams")).toBeVisible();
   await expect(page.getByRole("button", { name: "New team" })).toHaveCount(0);
 });
 
-test("the team page shows its members with kind and state, and its workspaces with the role", async ({ page }) => {
+const memberRows = (page: Page) => page.getByRole("list", { name: "Members of data-eng" }).getByRole("listitem");
+
+test("the team page shows its role in each workspace, its members and what it can use", async ({ page }) => {
   await open(page, `/org/teams/${DATA_ENG?.id}`);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("data-eng");
-  const meta = page.getByRole("group", { name: "About this team" });
-  await expect(meta).toContainText(/Members\s*3/);
-  await expect(meta).toContainText(/Workspaces\s*2/);
-  await expect(meta).toContainText(/Created\s*Sep 15, 2026/);
-  const rows = page.getByRole("region", { name: "Members of data-eng" }).getByRole("row");
-  await expect(rows.nth(1).getByRole("cell").nth(0)).toHaveText(/ci-deploy\s*Service principal/);
-  await expect(rows.nth(2).getByRole("cell").nth(0)).toContainText("Lena Fischer");
-  await expect(rows.nth(2).getByRole("cell").nth(1)).toHaveText("Suspended");
-  await expect(rows.nth(3).getByRole("link", { name: "Priya Shah" })).toHaveAttribute(
-    "href",
-    `/org/people/${PRIYA?.id}`,
-  );
-  await expect(rows.nth(3).getByRole("cell").nth(2)).toHaveText("Oct 3, 2026");
-  await expect(page.getByRole("list", { name: "Workspaces" }).getByRole("listitem")).toHaveText([
-    "acme: Operator",
-    "samples: Admin",
-  ]);
+  const roles = page.getByRole("list", { name: "Role of the team" }).getByRole("listitem");
+  await expect(roles).toHaveText([/Role in acme\s*Operator: .*Change/s, /Role in samples\s*Admin: /]);
+  // Asha is admin of acme only.
+  await expect(roles.nth(1).getByRole("button")).toHaveCount(0);
+  await expect(memberRows(page)).toHaveText([/ci-deploy\s*Service account/, /Lena Fischer.*uspended/s, /Priya Shah/]);
+  await expect(memberRows(page).nth(2).getByRole("link")).toHaveAttribute("href", `/org/people/${PRIYA?.id}`);
+  await expect(page.getByRole("link", { name: "In acme" })).toHaveAttribute("href", `/w/acme/access/${DATA_ENG?.id}`);
+});
+
+test("Change gives the team another role in that workspace", async ({ page }) => {
+  const role = `/api/v1/w/${WORKSPACE_ID}/role-bindings/${DATA_ENG?.id}`;
+  const stubs = await open(page, `/org/teams/${DATA_ENG?.id}`, { [`PUT ${role}`]: { json: { items: [] } } });
+  await page.getByRole("button", { name: "Change role in acme" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("radio", { name: /Operator/ })).toBeChecked();
+  await dialog.getByRole("radio", { name: /Viewer/ }).check();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("status")).toContainText("data-eng has a new role in acme: Viewer");
+  expect(sentTo(stubs, "PUT", role).map((s) => s.request.postDataJSON())).toEqual([{ roles: ["viewer"] }]);
+});
+
+test("Give access opens for the team, from its menu", async ({ page }) => {
+  await open(page, `/org/teams/${DATA_ENG?.id}`);
+  await choose(page, "data-eng", "Give access");
+  await expect(page.getByRole("dialog", { name: /Give access/ })).toBeVisible();
 });
 
 test("Add people offers the active and invited people not yet in it and adds the one chosen", async ({ page }) => {
@@ -252,16 +265,9 @@ test("a delete made stale says so and stays on the team", async ({ page }) => {
 test("an empty team says so, and its delete says nobody is in it", async ({ page }) => {
   await open(page, `/org/teams/${ON_CALL?.id}`);
   await expect(page.getByText("Nobody is in this team yet.")).toBeVisible();
-  await expect(page.getByText("The team is not a member of any workspace.")).toBeVisible();
+  await expect(page.getByText("No role yet")).toBeVisible();
   await choose(page, "on-call", "Delete");
   await expect(page.getByRole("dialog")).toContainText("Nobody is in it;");
-});
-
-test("a team on a person's page opens the team", async ({ page }) => {
-  await open(page, `/org/people/${PRIYA?.id}?tab=teams`);
-  await page.getByRole("list", { name: "Teams of Priya Shah" }).getByRole("link", { name: "data-eng" }).click();
-  await expect(page).toHaveURL(`/org/teams/${DATA_ENG?.id}`);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("data-eng");
 });
 
 test("an unknown team says so and links back to the list", async ({ page }) => {
@@ -283,7 +289,7 @@ test("a rename that answers after its page went to another team leaves that team
     await route.fallback();
   });
   await page.getByRole("link", { name: "Teams" }).first().click();
-  await page.getByRole("region", { name: "Teams" }).getByRole("link", { name: "data-eng" }).click();
+  await teamRows(page).getByRole("link", { name: "data-eng" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("data-eng");
   await choose(page, "data-eng", "Rename");
   await page.getByRole("textbox", { name: "New name" }).fill("data-platform");
@@ -318,7 +324,7 @@ test("a stale rename refused after its page went to another team says nothing on
     await route.fallback();
   });
   await page.getByRole("link", { name: "Teams" }).first().click();
-  await page.getByRole("region", { name: "Teams" }).getByRole("link", { name: "data-eng" }).click();
+  await teamRows(page).getByRole("link", { name: "data-eng" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("data-eng");
   await choose(page, "data-eng", "Rename");
   await page.getByRole("textbox", { name: "New name" }).fill("data-platform");

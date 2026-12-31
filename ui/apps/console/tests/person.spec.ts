@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// One person: the head with state, email, when added and the last sign-in; teams, direct workspace roles and what
-// they own; Rename with If-Match (a 412 says so); Suspend asks who takes over what they own; Reset sign-in
-// and Reset second step show their link once; Sign out everywhere; the actions an admin has not got on themself; an unknown id.
+// One person: when they were last here, their role in each workspace and their teams, each changed in a small window;
+// what they can use and own; Give access; Rename with If-Match (a 412 says so); Suspend asks who takes over what they
+// own; the resets and a new invitation show their link once; Sign out everywhere; Restore; the server's refusals; what
+// an admin has not got on themself; an unknown id.
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
-import { NOW, PEOPLE, RESET_CODE, stubApi, type Overrides } from "./stubs";
+import { NOW, ONE_WORKSPACE, PEOPLE, RESET_CODE, stubApi, WORKSPACE, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 const ASHA = PEOPLE.items[0];
+const LENA = PEOPLE.items[1];
 const MEERA = PEOPLE.items[2];
 const PRIYA = PEOPLE.items[3];
 
@@ -26,48 +28,130 @@ async function choose(page: Page, person: string, item: string) {
   await page.getByRole("menuitem", { name: item }).click();
 }
 
-const tab = (page: Page, name: string) =>
-  page.getByRole("navigation", { name: "Workspaces, teams and owned things" }).getByRole("link", { name }).click();
+/** Presses the button of a row. */
+const press = (page: Page, name: string) => page.getByRole("main").getByRole("button", { name, exact: true }).click();
+const about = (page: Page) => page.getByRole("list", { name: "About this person" }).getByRole("listitem");
+const part = (page: Page, name: string) => page.getByRole("region", { name, exact: true }).getByRole("listitem");
+const ACME = WORKSPACE.id;
 
 const sentTo = (stubs: Awaited<ReturnType<typeof open>>, method: string, path: string) =>
   stubs.sent.filter((s) => s.method === method && s.path === path);
 
-test("the page shows the person's state, email, dates, teams, workspaces and what they own", async ({ page }) => {
+test("the page shows when the person was last here, their roles, teams, what they can use and what they own", async ({
+  page,
+}) => {
   await open(page);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Priya Shah");
-  const meta = page.getByRole("group", { name: "About this person" });
-  await expect(page.getByText("Active", { exact: true })).toBeVisible();
-  await expect(page.getByText("Needs a new sign-in", { exact: true })).toBeVisible();
-  await expect(meta).toContainText("priya.shah@example.com");
-  await expect(meta).toContainText(/Added\s*Oct 3, 2026/);
-  await expect(meta).toContainText(/Last sign-in\s*Yesterday/);
-  await expect(page.getByText("Not a member of any workspace in their own right.")).toBeVisible();
-  await tab(page, "Teams");
-  await expect(page.getByRole("list", { name: "Teams of Priya Shah" }).getByRole("listitem")).toHaveText([
-    "analytics",
-    "data-eng",
+  await expect(page.getByText("priya.shah@example.com, needs a new sign-in")).toBeVisible();
+  await expect(about(page)).toHaveText([
+    /Role in acme\s*Operator, through data-eng\s*Change$/,
+    /Role in samples\s*Admin, through data-eng\s*$/,
+    /Teams\s*analytics, data-eng\s*Change$/,
   ]);
-  await tab(page, "Owned");
-  await expect(page).toHaveURL(/[?]tab=owned$/);
-  await expect(page.getByText("3 things")).toBeVisible();
-  const rows = page.getByRole("region", { name: "Owned by Priya Shah" }).getByRole("row");
-  await expect(rows.nth(1).getByRole("cell")).toHaveText(["nightly-stats", "Job", "acme"]);
-  await expect(rows.nth(2).getByRole("cell")).toHaveText(["etl-m", "Compute", "acme"]);
-  await expect(rows.nth(2).getByRole("link", { name: "etl-m" })).toHaveAttribute("href", "/w/acme/computes/etl-m");
-  // A workspace the first page of workspaces does not hold shows its id.
-  await expect(rows.nth(3).getByRole("cell")).toHaveText(["archive", "Job", "ws_01jde6x3rgf8xsrbaebxn7q39z"]);
+  await expect(part(page, "Can use").getByRole("link", { name: "In acme" })).toHaveAttribute(
+    "href",
+    `/w/acme/access/${PRIYA?.id}`,
+  );
+  const owns = part(page, "Owns");
+  await expect(owns).toHaveText([
+    /nightly-stats\s*Job in acme/,
+    /etl-m\s*Compute in acme/,
+    // A workspace the first page of workspaces does not hold is not named.
+    /archive\s*Job\s*$/,
+  ]);
+  await expect(owns.getByRole("link", { name: "etl-m" })).toHaveAttribute("href", "/w/acme/computes/etl-m");
+  await expect(owns.getByRole("link", { name: "nightly-stats" })).toHaveAttribute("href", "/w/acme/jobs/nightly-stats");
+  await expect(owns.getByRole("link", { name: "archive" })).toHaveCount(0);
+  await expect(part(page, "Sign-in").getByRole("button")).toHaveText(["Sign out", "Reset", "Reset", "Suspend"]);
+  await fitsEverywhere(page, page.getByRole("main"));
 });
 
-test("the last sign-in moves from Yesterday to its date past midnight while the page is open", async ({ page }) => {
+test("with one workspace no row names it", async ({ page }) => {
+  await open(page, LENA?.id, ONE_WORKSPACE);
+  await expect(about(page).first()).toHaveText(/^\s*Role\s*Operator: adds data and runs jobs\s*Change$/);
+  await expect(page.getByRole("main")).not.toContainText("acme");
+});
+
+test("the last sign-in moves from yesterday to its date past midnight while the page is open", async ({ page }) => {
   await page.clock.install({ time: new Date(NOW) });
-  const stubs = await stubApi(page);
+  const stubs = await stubApi(page, {
+    [`GET /api/v1/org/people/${PRIYA?.id}`]: { json: { ...PRIYA, needs_reset: false } },
+  });
   await page.goto(`/org/people/${PRIYA?.id ?? ""}`);
   await stubs.settled();
-  const meta = page.getByRole("group", { name: "About this person" });
-  await expect(meta).toContainText(/Last sign-in\s*Yesterday/);
+  await expect(page.getByText(/signed in yesterday at/)).toBeVisible();
   // 17:41 UTC to 00:01 the next day: the minute tick reads the new day.
   await page.clock.fastForward("06:20:00");
-  await expect(meta).toContainText(/Last sign-in\s*Nov 27, 2026/);
+  await expect(page.getByText("signed in on Nov 27, 2026")).toBeVisible();
+});
+
+test("Change role makes who is no member one, then sets the role", async ({ page }) => {
+  const stubs = await open(page, PRIYA?.id, {
+    ...ONE_WORKSPACE,
+    [`POST /api/v1/w/${ACME}/members`]: { status: 201, json: {} },
+    [`PUT /api/v1/w/${ACME}/role-bindings/${PRIYA?.id}`]: { json: { roles: ["admin"] } },
+  });
+  await press(page, "Change role");
+  const dialog = page.getByRole("dialog", { name: "Role of Priya Shah" });
+  await fitsEverywhere(page, dialog, { modal: true });
+  await expect(dialog).toContainText("Through data-eng they stay at least Operator.");
+  await dialog.getByRole("radio", { name: /^Admin/ }).check();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("status")).toHaveText("Priya Shah has a new role: Admin.");
+  await expect(dialog).toHaveCount(0);
+  expect(stubs.sent.filter((s) => s.method !== "GET").map((s) => [s.method, s.path, s.request.postDataJSON()])).toEqual(
+    [
+      ["POST", `/api/v1/w/${ACME}/members`, { principal: PRIYA?.id }],
+      ["PUT", `/api/v1/w/${ACME}/role-bindings/${PRIYA?.id}`, { roles: ["admin"] }],
+    ],
+  );
+});
+
+test("a member's role is set without adding them again, and a refusal stays in the window", async ({ page }) => {
+  const stubs = await open(page, LENA?.id, {
+    ...ONE_WORKSPACE,
+    [`PUT /api/v1/w/${ACME}/role-bindings/${LENA?.id}`]: { status: 403, json: ERROR("forbidden") },
+  });
+  await press(page, "Change role");
+  const dialog = page.getByRole("dialog", { name: "Role of Lena Fischer" });
+  await expect(dialog.getByRole("radio", { name: /^Operator/ })).toBeChecked();
+  await dialog.getByRole("radio", { name: /^Viewer/ }).check();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  expect(sentTo(stubs, "POST", `/api/v1/w/${ACME}/members`)).toHaveLength(0);
+});
+
+test("Change teams sends only what changed; a team that refuses is named and tried again alone", async ({ page }) => {
+  const platform = "/api/v1/org/teams/team_01jde6x3rgf8xsrbaebxn7q36a/members";
+  const left = `/api/v1/org/teams/team_01jde6x3rgf8xsrbaebxn7q36c/members/${PRIYA?.id}`;
+  const overrides: Overrides = {
+    [`DELETE ${left}`]: { status: 204 },
+    [`POST ${platform}`]: { status: 403, json: ERROR("forbidden") },
+  };
+  const stubs = await open(page, PRIYA?.id, overrides);
+  await press(page, "Change teams");
+  const dialog = page.getByRole("dialog", { name: "Teams of Priya Shah" });
+  await expect(dialog.getByRole("checkbox", { checked: true })).toHaveCount(2);
+  await dialog.getByRole("checkbox", { name: "analytics" }).uncheck();
+  await dialog.getByRole("checkbox", { name: "platform" }).check();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("platform was not added:");
+  overrides[`POST ${platform}`] = { status: 201, json: {} };
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("status")).toHaveText("The teams of Priya Shah are saved.");
+  expect(sentTo(stubs, "DELETE", left)).toHaveLength(1);
+  expect(sentTo(stubs, "POST", platform)).toHaveLength(2);
+});
+
+test("Give access opens with the person filled in, and asks for the data before it sends", async ({ page }) => {
+  const stubs = await open(page, PRIYA?.id, ONE_WORKSPACE);
+  await press(page, "Give access");
+  const dialog = page.getByRole("dialog", { name: "Give access" });
+  await expect(dialog.getByRole("combobox", { name: "Person, team or service account" })).toHaveValue("Priya Shah");
+  await dialog.getByRole("button", { name: "Give access" }).click();
+  await expect(dialog.getByText("Choose a name from the list.")).toBeVisible();
+  await fitsEverywhere(page, dialog, { modal: true });
+  expect(stubs.sent.filter((s) => s.method !== "GET")).toHaveLength(0);
 });
 
 test("a name in the people list opens the person's page", async ({ page }) => {
@@ -133,7 +217,7 @@ test("Suspend waits for what the person owns: an unread list offers Try again, n
   const owned = `GET /api/v1/org/people/${PRIYA?.id}/owned`;
   const overrides: Overrides = { [owned]: { status: 500, json: ERROR("internal") } };
   await open(page, PRIYA?.id, overrides);
-  await choose(page, "Priya Shah", "Suspend");
+  await press(page, "Suspend");
   const dialog = page.getByRole("dialog", { name: "Suspend Priya Shah?" });
   await expect(dialog.getByRole("button", { name: "Suspend" })).toBeDisabled();
   await expect(dialog.getByRole("button", { name: "Try again" })).toBeVisible();
@@ -147,7 +231,7 @@ test("Suspend asks who takes over what they own, keeping the owner by default, a
   page,
 }) => {
   const stubs = await open(page);
-  await choose(page, "Priya Shah", "Suspend");
+  await press(page, "Suspend");
   const dialog = page.getByRole("dialog", { name: "Suspend Priya Shah?" });
   const owner = dialog.getByRole("combobox", { name: "New owner of what they own" });
   await expect(owner).toHaveValue("");
@@ -171,7 +255,7 @@ test("a new owner who is not in every owning workspace is said in the page's wor
       json: ERROR("reassign_not_member", { workspaces: ["ws_01jde6x3rgf8xsrbaebxn7q37c", "ws_unknown"] }),
     },
   });
-  await choose(page, "Priya Shah", "Suspend");
+  await press(page, "Suspend");
   const dialog = page.getByRole("dialog", { name: "Suspend Priya Shah?" });
   await dialog
     .getByRole("combobox", { name: "New owner of what they own" })
@@ -184,13 +268,15 @@ test("a new owner who is not in every owning workspace is said in the page's wor
 
 test("Reset sign-in asks first and shows the reset link once", async ({ page }) => {
   const stubs = await open(page);
-  await choose(page, "Priya Shah", "Reset sign-in");
+  await press(page, "Reset sign-in");
   const dialog = page.getByRole("dialog", { name: "Reset sign-in for Priya Shah?" });
   await fitsEverywhere(page, dialog, { modal: true });
   await expect(dialog).toContainText("every session and token of theirs ends");
   await dialog.getByRole("button", { name: "Reset sign-in" }).click();
   await expect(page.getByRole("textbox", { name: "Reset link for Priya Shah" })).toHaveValue(RESET_CODE.url);
-  await expect(page.getByText("The link works once, until Dec 8, 2026.")).toBeVisible();
+  await expect(
+    page.getByText("Send this link to priya.shah@example.com. It works once, until December 8."),
+  ).toBeVisible();
   const sent = sentTo(stubs, "POST", `/api/v1/org/people/${PRIYA?.id}:reset-credentials`);
   expect(sent).toHaveLength(1);
   expect(await sent[0]?.request.headerValue("Idempotency-Key")).toBeTruthy();
@@ -202,19 +288,18 @@ test("a reset the identity provider owns is said in the page's words", async ({ 
   await open(page, PRIYA?.id, {
     [`POST /api/v1/org/people/${PRIYA?.id}:reset-credentials`]: { status: 409, json: ERROR("reset_oidc_only") },
   });
-  await choose(page, "Priya Shah", "Reset sign-in");
+  await press(page, "Reset sign-in");
   await page.getByRole("dialog").getByRole("button", { name: "Reset sign-in" }).click();
   await expect(page.getByRole("alert")).toHaveText(/^Priya Shah signs in with single sign-on/);
 });
 
 test("Reset second step asks first, says what stays, and shows the reset link once", async ({ page }) => {
   const stubs = await open(page);
-  await choose(page, "Priya Shah", "Reset second step");
+  await press(page, "Reset second step");
   const dialog = page.getByRole("dialog", { name: "Reset the second step for Priya Shah?" });
   await fitsEverywhere(page, dialog, { modal: true });
   await expect(dialog).toContainText("Their password stays, and their API tokens keep working");
   await dialog.getByRole("button", { name: "Reset second step" }).click();
-  await expect(page.getByText("Second step reset for Priya Shah. Copy their link now.")).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Reset link for Priya Shah" })).toHaveValue(RESET_CODE.url);
   const sent = sentTo(stubs, "POST", `/api/v1/org/people/${PRIYA?.id}:reset-second-step`);
   expect(sent).toHaveLength(1);
@@ -228,7 +313,7 @@ test("a second step of someone without a password is not reset alone, and the pa
   await open(page, PRIYA?.id, {
     [`POST /api/v1/org/people/${PRIYA?.id}:reset-second-step`]: { status: 409, json: ERROR("reset_no_password") },
   });
-  await choose(page, "Priya Shah", "Reset second step");
+  await press(page, "Reset second step");
   await page.getByRole("dialog").getByRole("button", { name: "Reset second step" }).click();
   await expect(page.getByRole("alert")).toHaveText(
     /^Priya Shah has no password to keep.* Use Reset sign-in instead\.$/,
@@ -237,7 +322,7 @@ test("a second step of someone without a password is not reset alone, and the pa
 
 test("Sign out everywhere asks first and ends their sessions and tokens", async ({ page }) => {
   const stubs = await open(page);
-  await choose(page, "Priya Shah", "Sign out everywhere");
+  await press(page, "Sign out");
   const dialog = page.getByRole("dialog", { name: "Sign Priya Shah out everywhere?" });
   await dialog.getByRole("button", { name: "Sign out everywhere" }).click();
   await expect(page.getByRole("status")).toHaveText("Priya Shah is signed out everywhere.");
@@ -246,25 +331,69 @@ test("Sign out everywhere asks first and ends their sessions and tokens", async 
   expect(await sent[0]?.request.headerValue("Idempotency-Key")).toBeTruthy();
 });
 
-test("on their own page an admin can rename themself but not suspend, reset or sign themself out", async ({ page }) => {
+test("on their own page an admin can rename themself, and finds their sign-in in their account", async ({ page }) => {
   await open(page, ASHA?.id);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Asha Rao (you)");
-  await expect(page.getByRole("list", { name: "Workspaces of Asha Rao" })).toContainText("acme: Admin");
+  await expect(about(page).first()).toHaveText(/Role in acme\s*Admin: manages people and settings/);
+  await expect(part(page, "Sign-in").getByRole("button")).toHaveCount(0);
+  await expect(part(page, "Sign-in").getByRole("link")).toHaveAttribute("href", "/me");
+  await expect(page.getByRole("button", { name: "Give access" })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Owns" })).toHaveCount(0);
   await page.getByRole("button", { name: "More actions: Asha Rao" }).click();
   await expect(page.getByRole("menuitem")).toHaveText(["Rename"]);
-  await page.keyboard.press("Escape");
-  await tab(page, "Owned");
-  await expect(page.getByText("Owns nothing.")).toBeVisible();
 });
 
-test("an invited person gets Resend, with the new link once, and no Reset sign-in", async ({ page }) => {
-  await open(page, MEERA?.id);
-  await page.getByRole("button", { name: "More actions: Meera Kapoor" }).click();
-  await expect(page.getByRole("menuitem")).toHaveText(["Rename", "Sign out everywhere", "Suspend"]);
-  await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Resend" }).click();
-  await expect(page.getByRole("textbox", { name: /Meera Kapoor/ })).toHaveValue(
+test("an invited person gets a new link, shown once, and no reset", async ({ page }) => {
+  const stubs = await open(page, MEERA?.id);
+  await expect(page.getByText("meera.kapoor@example.com, invited")).toBeVisible();
+  await expect(part(page, "Sign-in").getByRole("button")).toHaveText(["New link", "Suspend"]);
+  await press(page, "New link");
+  const dialog = page.getByRole("dialog", { name: "Invitation ready" });
+  await expect(dialog).toContainText("The earlier link no longer works");
+  await expect(dialog.getByRole("textbox", { name: "Invitation link for Meera Kapoor" })).toHaveValue(
     "https://console.example.com/invite/inv-again",
+  );
+  const sent = sentTo(stubs, "POST", `/api/v1/org/people/${MEERA?.id}:reinvite`);
+  expect(sent).toHaveLength(1);
+  expect(sent[0]?.request.headers()["idempotency-key"]).toMatch(/^[0-9a-f-]{36}$/);
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await expect(dialog).toHaveCount(0);
+});
+
+test("a suspended person is restored with one click", async ({ page }) => {
+  const stubs = await open(page, LENA?.id);
+  await expect(page.getByRole("button", { name: "Give access" })).toHaveCount(0);
+  await expect(part(page, "Sign-in").last()).toContainText("Lena Fischer cannot sign in");
+  await press(page, "Restore");
+  await expect(page.getByRole("status")).toHaveText("Lena Fischer is active again.");
+  expect(sentTo(stubs, "POST", `/api/v1/org/people/${LENA?.id}:reactivate`)).toHaveLength(1);
+});
+
+test("Suspend without a new owner moves nothing they own", async ({ page }) => {
+  const stubs = await open(page);
+  await press(page, "Suspend");
+  const dialog = page.getByRole("dialog", { name: "Suspend Priya Shah?" });
+  await fitsEverywhere(page, dialog, { modal: true });
+  await expect(dialog).toContainText("Jobs keep running either way.");
+  await dialog.getByRole("button", { name: "Suspend" }).click();
+  await expect(page.getByRole("status")).toHaveText("Priya Shah is suspended.");
+  const sent = sentTo(stubs, "POST", `/api/v1/org/people/${PRIYA?.id}:deactivate`);
+  expect(sent.map((s) => s.request.postDataJSON())).toEqual([{}]);
+});
+
+test("the server's own refusals are said in the page's words", async ({ page }) => {
+  await open(page, MEERA?.id, {
+    [`POST /api/v1/org/people/${MEERA?.id}:reinvite`]: { status: 409, json: ERROR("person_not_pending") },
+    [`POST /api/v1/org/people/${MEERA?.id}:deactivate`]: { status: 409, json: ERROR("last_admin") },
+  });
+  await press(page, "New link");
+  await expect(page.getByRole("alert")).toHaveText(
+    "Meera Kapoor has already accepted the invitation, so there is nothing to resend.",
+  );
+  await press(page, "Suspend");
+  await page.getByRole("dialog", { name: "Suspend Meera Kapoor?" }).getByRole("button", { name: "Suspend" }).click();
+  await expect(page.getByRole("alert")).toHaveText(
+    "Meera Kapoor is the organization's last admin. Make someone else an admin first.",
   );
 });
 

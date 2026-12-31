@@ -27,6 +27,7 @@
   import Lazy from "#lib/states/Lazy.svelte";
   import SupportId from "#lib/states/SupportId.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import { initialsOf } from "#lib/ui/initials.ts";
   import { backTo } from "./back-to.ts";
   import Dropdown from "./Dropdown.svelte";
   import { consolePath, loadPart, openPath } from "#lib/nav.ts";
@@ -145,14 +146,7 @@
   /** The workspace that the top bar names: only where there are several, and not in the organization's own area. */
   const named = $derived(several && area.kind !== "org" ? menuWs : undefined);
   const theme = $derived(asTheme(me.data?.theme));
-  const initials = $derived(
-    (me.data?.name ?? "")
-      .split(/\s+/)
-      .filter(Boolean)
-      .slice(0, 2)
-      .map((w) => w[0]?.toUpperCase())
-      .join(""),
-  );
+  const initials = $derived(initialsOf(me.data?.name ?? ""));
 
   $effect(() => applyTheme(theme));
   $effect(() => setTimeZone(me.data?.time_zone));

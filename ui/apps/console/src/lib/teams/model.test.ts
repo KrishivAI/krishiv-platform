@@ -3,16 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "#lib/api/client.ts";
 import type { Person } from "#lib/people/model.ts";
-import {
-  addable,
-  filterTeams,
-  kindWord,
-  type Member,
-  nameProblem,
-  nameRefusal,
-  type Team,
-  workspaceRoles,
-} from "./model";
+import { addable, filterTeams, kindWord, type Member, nameProblem, nameRefusal, type Team } from "./model";
 
 const team = (name: string, workspaces: Team["workspaces"] = []): Team => ({
   id: `team_${name}`,
@@ -56,38 +47,12 @@ describe("filterTeams", () => {
   });
 });
 
-describe("workspaceRoles", () => {
-  it("names each workspace with the team's role, by workspace name", () => {
-    const t = team("data-eng", [
-      { id: "ws_2", name: "prod", role: "operator" },
-      { id: "ws_1", name: "dev", role: "admin" },
-    ]);
-    expect(workspaceRoles(t)).toEqual([
-      { id: "ws_1", text: "dev: Admin" },
-      { id: "ws_2", text: "prod: Operator" },
-    ]);
-  });
-  it("without names is the roles alone, two alike told apart by the workspace's id", () => {
-    const t = team("data-eng", [
-      { id: "ws_2", name: "prod", role: "admin" },
-      { id: "ws_1", name: "dev", role: "admin" },
-    ]);
-    expect(workspaceRoles(t, false)).toEqual([
-      { id: "ws_1", text: "Admin" },
-      { id: "ws_2", text: "Admin" },
-    ]);
-  });
-  it("is empty for a team in no workspace", () => {
-    expect(workspaceRoles(team("x"))).toEqual([]);
-  });
-});
-
 describe("kindWord", () => {
   it("says the four kinds and passes an unknown one through", () => {
     expect(kindWord("team")).toBe("Team");
     expect(kindWord("agent")).toBe("Agent");
     expect(kindWord("person")).toBe("Person");
-    expect(kindWord("service_principal")).toBe("Service principal");
+    expect(kindWord("service_principal")).toBe("Service account");
     expect(kindWord("robot")).toBe("robot");
   });
 });

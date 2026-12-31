@@ -10,6 +10,7 @@ export const loading = (): string => msg("states", "loading", "Loading");
 export const loadingStage = (values: { stage: string | number }): string => msg("states", "loadingStage", "Loading: {stage}", values);
 export const stillWorking = (): string => msg("states", "stillWorking", "Still working on it. You can wait or cancel.");
 export const cancel = (): string => msg("states", "cancel", "Cancel");
+export const close = (): string => msg("states", "close", "Close");
 export const partNotLoaded = (): string => msg("states", "partNotLoaded", "This part of the page did not load");
 export const retry = (): string => msg("states", "retry", "Try again");
 export const reload = (): string => msg("states", "reload", "Reload");
@@ -28,3 +29,7 @@ export const laterTitle = (): string => msg("states", "laterTitle", "Not availab
 export const laterBody = (): string => msg("states", "laterBody", "This part of the console is not available yet.");
 export const notFoundTitle = (): string => msg("states", "notFoundTitle", "Not found");
 export const notFoundBody = (): string => msg("states", "notFoundBody", "This page does not exist, or you cannot see it.");
+export const comboSearching = (): string => msg("states", "comboSearching", "Searching…");
+export const comboFailed = (): string => msg("states", "comboFailed", "The search failed. Type on to try again.");
+export const comboNone = (): string => msg("states", "comboNone", "Nothing matches.");
+export const comboMore = (): string => msg("states", "comboMore", "There are more. Keep typing.");

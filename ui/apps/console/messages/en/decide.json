@@ -1,0 +1,13 @@
+{
+  "title": "{name} asks for access",
+  "quoted": "“{message}” {when}",
+  "asked": "Asked {when}",
+  "give": "Give access",
+  "decline": "Decline",
+  "pick": "Choose what they can do.",
+  "choose": "Choose",
+  "given": "{name} can use {object} now.",
+  "givenClosed": "{name} was given {object}, but still cannot open {parents}. {reason}",
+  "declined": "{name} was not given {object}.",
+  "answered": "Somebody else has answered this already."
+}

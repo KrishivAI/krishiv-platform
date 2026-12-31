@@ -1,0 +1,42 @@
+{
+  "title": "[Îñvîté péöplé ····]",
+  "email": "[Émáîl ·]",
+  "emailHint": "[Möré tháñ öñé: püt á çömmá bétwééñ thém ··············]",
+  "emailRequired": "[Éñtér áñ émáîl áddréšš. ········]",
+  "tooMany": "[Thát îš {count} péöplé. Åt möšt {max} át á tîmé. ··················]",
+  "badAddress": "[\"{text}\": {reason} ······]",
+  "where": "[Wörkšpáçé ··]",
+  "nowhere": "[Ñöñé ýét ··]",
+  "role": "[Rölé ·]",
+  "viewerLine": "[Réádš dátá áñd dášhböárdš šháréd wîth thém ···············]",
+  "operatorLine": "[Ålšö áddš dátá áñd rüñš jöbš ··········]",
+  "adminLine": "[Ålšö máñágéš péöplé áñd šéttîñgš ···········]",
+  "noRole": "[Théý çáñ šîgñ îñ, büt šéé ñöthîñg üñtîl áñ ádmîñ gîvéš thém á rölé. ·························]",
+  "make": {
+    "one": "[Máké thé îñvîtátîöñ ······]",
+    "other": "[Máké {count} îñvîtátîöñš ········]"
+  },
+  "making": "[Mákîñg {done} öf {count}… ········]",
+  "ready": {
+    "one": "[Îñvîtátîöñ réádý ·····]",
+    "other": "[{count} îñvîtátîöñš réádý ········]"
+  },
+  "send": "[Šéñd thîš lîñk tö {email}. Ît wörkš öñçé, üñtîl {date}. ····················]",
+  "sendAll": "[Šéñd éáçh péršöñ théîr öwñ lîñk. Éáçh wörkš öñçé, üñtîl {date}. ························]",
+  "linkFor": "[Îñvîtátîöñ lîñk för {name} ·········]",
+  "copy": "[Çöpý ·]",
+  "copyAll": "[Çöpý áll lîñkš ····]",
+  "copied": "[Çöpîéd ·]",
+  "copyAllLine": "[{name} <{email}>: {url} ········]",
+  "once": "[Thé lîñk îš šhöwñ öñlý ñöw. Yöü çáñ máké á ñéw öñé látér. ·····················]",
+  "onceAll": "[Thé lîñkš áré šhöwñ öñlý ñöw. Yöü çáñ máké ñéw öñéš látér. ······················]",
+  "done": "[Döñé ·]",
+  "failed": {
+    "one": "[{count} péršöñ wáš ñöt îñvîtéd: ···········]",
+    "other": "[{count} péöplé wéré ñöt îñvîtéd: ···········]"
+  },
+  "failedLine": "[{email}: {reason} ·····]",
+  "joinFailed": "[Îñvîtéd, büt ñöt évérýthîñg wáš gîvéñ: ··············]",
+  "joinFailedLine": "[{email}, {what}: {reason} ········]",
+  "whatData": "[áççéšš tö {name} ·····]"
+}

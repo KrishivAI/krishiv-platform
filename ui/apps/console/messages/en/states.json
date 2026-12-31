@@ -3,6 +3,7 @@
   "loadingStage": "Loading: {stage}",
   "stillWorking": "Still working on it. You can wait or cancel.",
   "cancel": "Cancel",
+  "close": "Close",
   "partNotLoaded": "This part of the page did not load",
   "retry": "Try again",
   "reload": "Reload",
@@ -20,5 +21,9 @@
   "laterTitle": "Not available yet",
   "laterBody": "This part of the console is not available yet.",
   "notFoundTitle": "Not found",
-  "notFoundBody": "This page does not exist, or you cannot see it."
+  "notFoundBody": "This page does not exist, or you cannot see it.",
+  "comboSearching": "Searching…",
+  "comboFailed": "The search failed. Type on to try again.",
+  "comboNone": "Nothing matches.",
+  "comboMore": "There are more. Keep typing."
 }

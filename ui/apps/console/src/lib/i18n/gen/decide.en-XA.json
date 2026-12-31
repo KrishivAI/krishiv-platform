@@ -1,0 +1,13 @@
+{
+  "title": "[{name} áškš för áççéšš ·······]",
+  "quoted": "[“{message}” {when} ······]",
+  "asked": "[Åškéd {when} ···]",
+  "give": "[Gîvé áççéšš ···]",
+  "decline": "[Déçlîñé ·]",
+  "pick": "[Çhööšé whát théý çáñ dö. ········]",
+  "choose": "[Çhööšé ·]",
+  "given": "[{name} çáñ üšé {object} ñöw. ··········]",
+  "givenClosed": "[{name} wáš gîvéñ {object}, büt štîll çáññöt öpéñ {parents}. {reason} ··························]",
+  "declined": "[{name} wáš ñöt gîvéñ {object}. ··········]",
+  "answered": "[Šömébödý élšé háš áñšwéréd thîš álréádý. ··············]"
+}

@@ -631,7 +631,7 @@ test("a tab whose code does not load says so without reloading the page, and off
   await expect(page.getByRole("heading", { name: "This part of the page did not load" })).toBeVisible();
   // Each file of the tab is asked for once: no retry behind the reader's back.
   expect(refused.length).toBeGreaterThan(0);
-  expect(new Set(refused).size).toBe(refused.length);
+  expect(refused.filter((path, i) => refused.indexOf(path) !== i)).toEqual([]);
   failing = false;
   await page.getByRole("main").getByRole("button", { name: "Reload" }).click();
   await expect(page.getByRole("combobox", { name: "Who" })).toBeVisible();
@@ -687,13 +687,10 @@ test("people added to acme from People show here when the page is next open, wit
   await page.getByRole("main").getByRole("link", { name: "People", exact: true }).click();
   await expect(page).toHaveURL(/\/org\/people$/);
   await page.getByRole("button", { name: "Invite", exact: true }).click();
-  await page.getByLabel("People, one per line").fill("ana@example.com");
-  await page.getByText("More options").click();
-  await page
-    .getByRole("dialog", { name: "Invite people" })
-    .getByLabel("Workspace", { exact: true })
-    .selectOption({ label: "acme" });
-  await page.getByRole("button", { name: "Invite 1 person" }).click();
+  const invite = page.getByRole("dialog", { name: "Invite people" });
+  await invite.getByLabel("Email").fill("ana@example.com");
+  await invite.getByLabel("Workspace", { exact: true }).selectOption({ label: "acme" });
+  await invite.getByRole("button", { name: "Make the invitation" }).click();
   await expect(page.getByLabel("Invitation link for ana")).toBeVisible();
   const ana = { id: "usr_anaexamplecom", name: "ana", email: "ana@example.com" };
   const row = { ...ana, principal: { id: ana.id, kind: "person", name: ana.name }, added_at: NOW };

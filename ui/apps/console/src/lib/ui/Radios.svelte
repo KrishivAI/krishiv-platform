@@ -16,10 +16,12 @@
   }: {
     label: string;
     help?: string;
-    options: readonly { value: T; label: string }[];
+    /** With a `line` under each, the choices stand below one another. */
+    options: readonly { value: T; label: string; line?: string }[];
     value: T;
     disabled?: boolean;
   } = $props();
+  const lines = $derived(options.some((o) => o.line));
 </script>
 
 <div class="k-field" role="radiogroup" aria-labelledby="{id}-label" aria-describedby={help ? `${id}-help` : undefined}>
@@ -27,10 +29,12 @@
     <span class="k-label" id="{id}-label">{label}</span>
     {#if help}<HelpTip topic={label} id="{id}-help" {help} />{/if}
   </div>
-  <div class="k-radios">
+  <div class={["k-radios", lines && "k-radios--lines"]}>
     {#each options as option (option.value)}
       <label class="k-check">
-        <input type="radio" name={id} value={option.value} bind:group={value} {disabled} />{option.label}
+        <input type="radio" name={id} value={option.value} bind:group={value} {disabled} />{#if lines}<span>
+            <b>{option.label}</b>{#if option.line}<span class="line">{option.line}</span>{/if}
+          </span>{:else}{option.label}{/if}
       </label>
     {/each}
   </div>

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// People of the organization: the list's filters, and the Add people box read as one person per
-// line.
+// People of the organization: the list's search, their roles, and the addresses typed to invite them.
 import type { components } from "#lib/api/schema.gen.ts";
 import { api, ApiError, body } from "#lib/api/client.ts";
 import * as m from "#lib/i18n/gen/people.ts";
@@ -26,59 +25,34 @@ export type AddedPerson = components["schemas"]["AddedPerson"];
 export type OneUseCode = components["schemas"]["OneUseCode"];
 export type OwnedObject = components["schemas"]["OwnedObject"];
 
-/** The filter chips, in the wireframe's order; `any` shows everyone. */
-export const STATE_FILTERS = ["any", "pending", "active", "deactivated"] as const;
-export type StateFilter = (typeof STATE_FILTERS)[number];
-
 /** The most lines one Add takes: each is its own request and its own invitation link. */
 export const MAX_LINES = 100;
 
-export function filterWord(f: StateFilter): string {
-  return f === "any" ? m.filterAny() : stateWord(f);
-}
-
-/** The people in the chosen state whose name or email holds the search text (any case, spaces at the ends
- * ignored). */
-export function filterPeople(people: readonly Person[], state: StateFilter, search: string): Person[] {
+/** The people whose name, email or state holds the search text (any case, spaces at the ends ignored). */
+export function filterPeople(people: readonly Person[], search: string): Person[] {
   const q = search.trim().toLocaleLowerCase();
-  return people.filter(
-    (p) =>
-      (state === "any" || p.state === state) &&
-      (q === "" || p.name.toLocaleLowerCase().includes(q) || p.email.toLocaleLowerCase().includes(q)),
+  if (q === "") return [...people];
+  return people.filter((p) =>
+    [p.name, p.email, p.state === "active" ? "" : stateWord(p.state)].some((t) => t.toLocaleLowerCase().includes(q)),
   );
 }
 
-/** How many people each chip would show. */
-export function stateCounts(people: readonly Person[]): Record<StateFilter, number> {
-  const out: Record<StateFilter, number> = { any: people.length, pending: 0, active: 0, deactivated: 0 };
-  for (const p of people)
-    if (p.state === "pending" || p.state === "active" || p.state === "deactivated") out[p.state]++;
-  return out;
-}
+/** The strongest role somebody has in one workspace: their `own`, or one that only `teams` of theirs give them. */
+export type Held = { id: string; name: string; role: string; teams: string[]; own: boolean };
 
-/** The teams column: the names, by name; empty when the person is in none. */
-export function teamsText(p: Person): string {
-  return p.teams
-    .map((t) => t.name)
-    .sort((a, b) => a.localeCompare(b))
-    .join(", ");
-}
-
-/** The workspaces column, one `workspace: role` per workspace, by name: the strongest role there, whether the person's
- * own or one of their teams'. A role only teams give names those teams, since it is changed there. The role alone where
- * workspaces are not `named`. The id is the workspace's: two can have the same text. */
-export function workspaceRoles(
-  p: Pick<Person, "workspaces" | "teams">,
+/** Where somebody has a role, by the workspace's name: the strongest one there, whether their own or one of their
+ * teams'. A role only teams give names those teams, since it is changed there. */
+export function heldRoles(
+  p: { workspaces: readonly HeldRole[]; teams: readonly { id: string }[] },
   teams: readonly { id: string; name: string; workspaces: readonly HeldRole[] }[] = [],
-  named = true,
-): { id: string; text: string }[] {
+): Held[] {
   const mine = new Set(p.teams.map((t) => t.id));
   const held = [
     ...p.workspaces.map((w) => ({ ...w, team: undefined })),
     ...teams.filter((t) => mine.has(t.id)).flatMap((t) => t.workspaces.map((w) => ({ ...w, team: t.name }))),
   ];
   const rank = (role: string) => (ADD_ROLES as readonly string[]).indexOf(role);
-  const byId = new Map<string, { id: string; name: string; role: string; teams: string[]; own: boolean }>();
+  const byId = new Map<string, Held>();
   for (const w of held) {
     const best = byId.get(w.id);
     if (!best || rank(w.role) > rank(best.role))
@@ -91,14 +65,25 @@ export function workspaceRoles(
       });
     else if (w.role === best.role && w.team !== undefined) best.teams.push(w.team);
   }
-  return [...byId.values()]
-    .sort((a, b) => a.name.localeCompare(b.name))
-    .map((w) => {
-      const role = named ? m.workspaceRole({ workspace: w.name, role: roleWord(w.role) }) : roleWord(w.role);
-      if (w.own) return { id: w.id, text: role };
-      const through = w.teams.sort((a, b) => a.localeCompare(b)).join(", ");
-      return { id: w.id, text: m.roleThrough({ role, teams: through }) };
-    });
+  for (const w of byId.values()) w.teams.sort((a, b) => a.localeCompare(b));
+  return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** `heldRoles` in words, one `workspace: role` each. The role alone where workspaces are not `named`; without
+ * `nameTeams`, no team is named. The id is the workspace's: two can have the same text. */
+export function workspaceRoles(
+  p: Pick<Person, "workspaces" | "teams">,
+  teams: Parameters<typeof heldRoles>[1] = [],
+  named = true,
+  nameTeams = true,
+): { id: string; text: string }[] {
+  return heldRoles(p, teams).map((w) => {
+    const role = named ? m.workspaceRole({ workspace: w.name, role: roleWord(w.role) }) : roleWord(w.role);
+    return {
+      id: w.id,
+      text: w.own || !nameTeams ? role : m.roleThrough({ role, teams: w.teams.join(", ") }),
+    };
+  });
 }
 
 /** Suspend's new owner, for its refusals: their name, a workspace's name by id (the id when unknown), and whether
@@ -160,8 +145,8 @@ export type ParsedLines = { people: NewPerson[]; errors: LineError[] };
 const EMAIL = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/;
 
 /**
- * The Add people box, one person per line: `Name <email>`, `Name, email` or `email, Name` (a CSV row; a header
- * row `name,email` is skipped), or a bare `email`, whose name is then the part before the @. Blank lines are
+ * The Invite box, several addresses with commas between them or one person per line: `Name <email>`, `Name, email` or
+ * `email, Name` (a CSV row; a header row `name,email` is skipped), or a bare `email`, whose name is then the part before the @. Blank lines are
  * skipped; an address given twice is added once; a line without one valid address is an error that names it.
  */
 export function parseLines(text: string): ParsedLines {
@@ -173,17 +158,26 @@ export function parseLines(text: string): ParsedLines {
     const line = raw.trim();
     if (line === "") return;
     if (/^"?name"?\s*[,;\t]\s*"?e-?mail"?$|^"?e-?mail"?\s*[,;\t]\s*"?name"?$/i.test(line)) return;
-    const person = parseLine(line);
-    if (typeof person === "string") {
-      errors.push({ line: i + 1, text: line, reason: person });
-      return;
+    for (const part of peopleOf(line)) {
+      const person = parseLine(part);
+      if (typeof person === "string") {
+        errors.push({ line: i + 1, text: part, reason: person });
+        continue;
+      }
+      const key = person.email.toLocaleLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      people.push(person);
     }
-    const key = person.email.toLocaleLowerCase();
-    if (seen.has(key)) return;
-    seen.add(key);
-    people.push(person);
   });
   return { people, errors };
+}
+
+/** Several people on one line: each part between commas has an address of its own. Any other line is one person's. */
+function peopleOf(line: string): string[] {
+  const parts = splitFields(line).filter((f) => f !== "");
+  const own = parts.filter((f) => /<[^<>]*@[^<>]*>$/.test(f) || (f.lastIndexOf("@") > 0 && !/\s/.test(f)));
+  return parts.length > 1 && own.length === parts.length ? parts : [line];
 }
 
 /** One line as a person, or the reason it is not one. */

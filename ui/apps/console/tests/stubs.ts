@@ -2162,6 +2162,23 @@ export type Answer = { status?: number; json?: unknown };
  */
 export type Overrides = Record<string, Answer | Answer[]>;
 
+/** Nobody has a role anywhere but in acme, the only workspace there is. */
+export const ONE_WORKSPACE: Overrides = (() => {
+  const only = <T extends { workspaces: { id: string }[] }>(x: T): T => ({
+    ...x,
+    workspaces: x.workspaces.filter((w) => w.id === WORKSPACE.id),
+  });
+  const people = PEOPLE.items.map(only);
+  const teams = TEAMS.items.map(only);
+  return {
+    "GET /api/v1/org/workspaces": { json: { items: [WORKSPACE] } },
+    "GET /api/v1/org/people": { json: { items: people } },
+    "GET /api/v1/org/teams": { json: { items: teams } },
+    ...Object.fromEntries(people.map((p) => [`GET /api/v1/org/people/${p.id}`, { json: p }])),
+    ...Object.fromEntries(teams.map((t) => [`GET /api/v1/org/teams/${t.id}`, { json: t }])),
+  };
+})();
+
 /** The page's clock at NOW, its timers still running; call it before the page loads, then `nextPoll` to let the
  * console read again what it watches. */
 export const runningClock = (page: Page) => page.clock.install({ time: new Date(NOW) });

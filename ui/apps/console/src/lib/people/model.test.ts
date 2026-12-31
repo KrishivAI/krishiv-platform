@@ -18,10 +18,8 @@ import {
   notMemberOf,
   refusal,
   splitFields,
-  stateCounts,
   stateTone,
   stateWord,
-  teamsText,
   workspaceRoles,
 } from "./model";
 
@@ -57,21 +55,16 @@ describe("stateWord and stateTone", () => {
   });
 });
 
-describe("filterPeople and stateCounts", () => {
-  it("keeps the chosen state and the search text in the name or the email, in any case", () => {
-    expect(filterPeople(PEOPLE, "active", "").map((p) => p.name)).toEqual(["Dana Ito", "Priya Shah"]);
-    expect(filterPeople(PEOPLE, "any", "  KAPOOR ").map((p) => p.name)).toEqual(["Meera Kapoor"]);
-    expect(filterPeople(PEOPLE, "any", "lena.f").map((p) => p.name)).toEqual(["Lena Fischer"]);
-    expect(filterPeople(PEOPLE, "pending", "dana")).toEqual([]);
-  });
-
-  it("counts each chip, an unknown state only under Any", () => {
-    expect(stateCounts([...PEOPLE, person("X", "x@acme.com", "merged")])).toEqual({
-      any: 5,
-      pending: 1,
-      active: 2,
-      deactivated: 1,
-    });
+describe("filterPeople", () => {
+  const found = (search: string) => filterPeople(PEOPLE, search).map((p) => p.name);
+  it("finds the text in the name, the email or the state, in any case", () => {
+    expect(found(" ")).toHaveLength(4);
+    expect(found("  KAPOOR ")).toEqual(["Meera Kapoor"]);
+    expect(found("lena.f")).toEqual(["Lena Fischer"]);
+    expect(found("suspended")).toEqual(["Lena Fischer"]);
+    expect(found("invit")).toEqual(["Meera Kapoor"]);
+    // The state a row does not say finds nobody.
+    expect(found("active")).toEqual([]);
   });
 });
 
@@ -109,17 +102,27 @@ describe("parseLines", () => {
   });
 
   it("names each line without one valid address, by its number", () => {
-    expect(parseLines("Meera Kapoor\n\nnot@domain\na@x.io, b@x.io").errors).toEqual([
+    expect(parseLines("Meera Kapoor\n\nnot@domain\na@x.io, b@x.io, Ann Lee").errors).toEqual([
       { line: 1, text: "Meera Kapoor", reason: "no email address" },
       { line: 3, text: "not@domain", reason: '"not@domain" is not an email address' },
-      { line: 4, text: "a@x.io, b@x.io", reason: "more than one email address" },
+      { line: 4, text: "a@x.io, b@x.io, Ann Lee", reason: "more than one email address" },
     ]);
   });
 
-  it("refuses two angled addresses on one line, and keeps a name with an @ between words", () => {
-    expect(parseLines("A <a@x.io>, B <b@x.io>")).toEqual({
+  it("takes several people on one line, and names only the one that is wrong", () => {
+    expect(parseLines("a@x.io, B Lee <b@x.io>; c@x")).toEqual({
+      people: [
+        { name: "a", email: "a@x.io" },
+        { name: "B Lee", email: "b@x.io" },
+      ],
+      errors: [{ line: 1, text: "c@x", reason: '"c@x" is not an email address' }],
+    });
+  });
+
+  it("refuses two angled addresses without a comma, and keeps a name with an @ between words", () => {
+    expect(parseLines("A <a@x.io> B <b@x.io>")).toEqual({
       people: [],
-      errors: [{ line: 1, text: "A <a@x.io>, B <b@x.io>", reason: "more than one email address" }],
+      errors: [{ line: 1, text: "A <a@x.io> B <b@x.io>", reason: "more than one email address" }],
     });
     expect(parseLines('"Support @ Acme", support@acme.com\nSupport @ Acme <help@acme.com>').people).toEqual([
       { name: "Support @ Acme", email: "support@acme.com" },
@@ -131,7 +134,7 @@ describe("parseLines", () => {
     expect(parseLines("@alice, alice@example.com").people).toEqual([{ name: "@alice", email: "alice@example.com" }]);
     expect(parseLines("@alice\nalice@, bob@example.com").errors).toEqual([
       { line: 1, text: "@alice", reason: "no email address" },
-      { line: 2, text: "alice@, bob@example.com", reason: "more than one email address" },
+      { line: 2, text: "alice@", reason: '"alice@" is not an email address' },
     ]);
     expect(parseLines("@alice@example.com").errors).toEqual([
       { line: 1, text: "@alice@example.com", reason: '"@alice@example.com" is not an email address' },
@@ -153,12 +156,10 @@ describe("the row's teams, workspaces and last sign-in", () => {
   };
 
   it("names the teams and the workspaces with the role, by name", () => {
-    expect(teamsText(p)).toBe("analytics, data-eng");
     expect(workspaceRoles(p)).toEqual([
       { id: "ws_a", text: "acme-prod: Operator" },
       { id: "ws_b", text: "samples: Viewer" },
     ]);
-    expect(teamsText(person("A", "a@x.io", "active"))).toBe("");
     expect(workspaceRoles(person("A", "a@x.io", "active"))).toEqual([]);
   });
 
@@ -191,6 +192,8 @@ describe("the row's teams, workspaces and last sign-in", () => {
       id: "ws_c",
       text: "lab: Operator",
     });
+    // A short line leaves the teams out.
+    expect(workspaceRoles(p, teams, false, false).map((w) => w.text)).toEqual(["Operator", "Operator", "Admin"]);
     // Without names a team's role still says which team gives it.
     expect(workspaceRoles(p, teams, false).map((w) => w.text)).toEqual([
       "Operator",
