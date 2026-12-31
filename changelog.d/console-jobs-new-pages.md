@@ -6,8 +6,8 @@
 - Changed: console, a run's page is named by its time. A failed run says first what broke and in which step, with "Change
   this step", which opens the job at the statement that failed, and "Repair" beside it (at the bottom of the screen on a
   phone); a run that went well has "Run again", with the same values for the parameters the job still has. The steps
-  are one list, and a step's attempts and log open under it. The job's other runs are at the left, what the run ran with
-  at the right.
+  are one list, and a step's attempts, with the error class of the earlier ones, and its log open under it. The job's
+  other runs are at the left, what the run ran with at the right.
 - Changed: console, "Repair" shows every step of the job: which run again, which run after them and which stay as they
   are.
 - Added: console, "New" on Jobs asks what should run. A query is typed and scheduled in one window and saved as a job;

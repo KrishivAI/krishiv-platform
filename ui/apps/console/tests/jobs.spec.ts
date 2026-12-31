@@ -21,6 +21,7 @@ import { BACKFILL_SERVED, REPLAY_SERVED } from "../src/lib/jobs/served";
 import { fitsEverywhere } from "./widths";
 
 const WS = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
+const RUN_PAGE = "/w/acme/jobs/daily_device_stats/runs/run_212";
 const ASHA = { kind: "person", id: "usr_asha", name: "Asha Rao" };
 
 async function open(page: Page, path: string, overrides: Overrides = {}) {
@@ -464,6 +465,110 @@ test("Run again starts the job with the values this run had, and links to the ne
   expect(keys[1]).toBe(keys[0]);
 });
 
+test("Run again after a lost answer sends the same write, also when the job has dropped a parameter since", async ({
+  page,
+}) => {
+  const parameters = { day: "2026-11-27", region: "eu" };
+  const declares = (of: object) => ({ json: { ...DAILY, definition: { ...DAILY.definition, parameters: of } } });
+  const stubs = await open(page, "/w/acme/jobs/daily_device_stats/runs/run_211", {
+    [`GET ${WS}/runs/run_211`]: { json: fullRun(211, "succeeded", { parameters }) },
+    [`GET ${WS}/jobs/job_daily_device_stats`]: [declares({ day: "today", region: "eu" }), declares({ day: "today" })],
+    [`POST ${WS}/jobs/job_daily_device_stats:run`]: [
+      { status: 503, json: { error: { code: "unavailable", message: "Try again." } } },
+      { status: 400, json: { error: { code: "invalid", message: "The job has no parameter region." } } },
+      { status: 202, json: fullRun(215, "queued", { ended_at: null }) },
+    ],
+  });
+  const posts = () => stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith(":run"));
+  const again = page.getByRole("button", { name: "Run again" });
+  for (const n of [1, 2, 3]) {
+    await again.click();
+    await expect.poll(() => posts().length).toBe(n);
+    await expect(again).toBeEnabled();
+    // The job is read again once its last read is stale.
+    await page.clock.setFixedTime(new Date(Date.parse(NOW) + n * 600_000));
+  }
+  await expect(page.getByRole("link", { name: "Open the new run" })).toHaveAttribute("href", /\/runs\/run_215$/);
+  const keys = posts().map((s) => s.request.headers()["idempotency-key"]);
+  // The second is the first once more. Its values were refused, so the third takes those the job has now.
+  expect(posts().map((s) => s.request.postDataJSON())).toEqual([
+    { parameters },
+    { parameters },
+    { parameters: { day: "2026-11-27" } },
+  ]);
+  expect(keys[1]).toBe(keys[0]);
+  expect(keys[2]).not.toBe(keys[0]);
+});
+
+for (const [what, path, read] of [
+  ["run", RUN_PAGE, `GET ${WS}/runs/run_212`],
+  ["job", "/w/acme/jobs/job_daily_device_stats", `GET ${WS}/jobs/job_daily_device_stats`],
+] as const) {
+  test(`a ${what} that may no longer be read leaves nothing of it beside the page`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open(page, path, {
+      [read]: [
+        { json: what === "run" ? fullRun(212, "failed") : DAILY },
+        { status: 404, json: { error: { code: "not_found", message: "Not found." } } },
+      ],
+    });
+    await expect(page.locator(".jb-set")).toBeVisible();
+    await page.clock.setFixedTime(new Date(Date.parse(NOW) + 600_000));
+    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+    await expect(page.getByRole("heading", { level: 1, name: `No such ${what}` })).toBeVisible();
+    await expect(page.locator(".jb-set")).toHaveCount(0);
+  });
+}
+
+test("a run repaired with a newer version shows only the steps the job has now", async ({ page }) => {
+  const [first] = RUN_212_TASKS.items;
+  const attempt = (task_key: string, state: string, repair_pass: number) => ({
+    ...first,
+    id: `att_${task_key}_${repair_pass}`,
+    task_key,
+    state,
+    repair_pass,
+    error_class: null,
+  });
+  const repaired = fullRun(212, "succeeded", { repair_pass: 1, job_version: DAILY.current_version });
+  await open(page, "/w/acme/jobs/job_daily_device_stats", {
+    [`GET ${WS}/runs`]: { json: { items: [repaired] } },
+    [`GET ${WS}/runs/run_212/tasks`]: {
+      json: {
+        items: [
+          attempt("removed_step", "failed", 0),
+          attempt("extract", "succeeded", 1),
+          attempt("aggregate", "succeeded", 1),
+        ],
+      },
+    },
+  });
+  const steps = page.getByRole("region", { name: "Steps", exact: true });
+  await expect(steps).toContainText("extract");
+  await expect(steps).toContainText("1 minute");
+  await expect(steps).not.toContainText("removed_step");
+});
+
+test("a failed attempt the top of the page does not explain says its error class", async ({ page }) => {
+  await open(page, `${RUN_PAGE}?task=extract`);
+  const attempts = page.getByRole("region", { name: "Step extract" }).getByRole("listitem");
+  await expect(attempts.filter({ hasText: "Attempt 1" })).toContainText("TABLE_OR_VIEW_NOT_FOUND");
+  await expect(attempts.filter({ hasText: "Attempt 2" })).toBeVisible();
+});
+
+test("New opened right after typing a search stays open, and the search is asked for", async ({ page }) => {
+  await open(page, "/w/acme/jobs", {
+    [`GET ${WS}/me/capabilities`]: { json: CAPABILITIES_CREATE_JOB },
+  });
+  const add = page.getByRole("link", { name: "New", exact: true });
+  await expect(add).toBeVisible();
+  await page.getByRole("searchbox").fill("daily");
+  // Within the wait of the search.
+  await add.evaluate((el) => (el as HTMLElement).click());
+  await expect(page).toHaveURL(/\?q=daily&new=job$/);
+  await expect(page.getByRole("dialog", { name: "New job" })).toBeVisible();
+});
+
 test("Run now again after an answer that did not come sends the same key; the run after it has its own", async ({
   page,
 }) => {
@@ -840,7 +945,6 @@ test("a running run: how long it has run, Cancel moves it to cancelling", async 
   ).toBe(true);
 });
 
-const RUN_PAGE = "/w/acme/jobs/daily_device_stats/runs/run_212";
 const API = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
 /** The bodies of the POSTs to `path`. */
 const posted = (stubs: Awaited<ReturnType<typeof open>>, path: string) =>

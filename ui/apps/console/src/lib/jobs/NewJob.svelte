@@ -3,6 +3,7 @@
 <!-- "New" on the Jobs page, `?new=job`: what should run. A query is asked for in a second window (`?new=query`) and
      saved with `POST …/jobs` as a job of one step; several steps and a pipeline have pages of their own. -->
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { createMutation, useQueryClient } from "@tanstack/svelte-query";
@@ -39,13 +40,17 @@
   const client = useQueryClient();
   const STEP = "/definition/tasks/0";
   const zones = $derived(zoneChoices(Intl.supportedValuesOf("timeZone"), [ownZone()]));
-  let values = $state({ ...emptyJobForm(), triggers: [emptyTrigger(ownZone())] });
+  const empty = () => ({ ...emptyJobForm(), triggers: [emptyTrigger(ownZone())] });
+  let values = $state(empty());
   followOwnZone(() => values.triggers);
   const task = $derived(values.tasks[0]);
   const trigger = $derived(values.triggers[0]);
 
+  // Back and Escape work while the job is saved. Its page then opens only for someone who still waits for it here.
+  let left = false;
+  onDestroy(() => (left = true));
   const create = createMutation(() => ({
-    mutationFn: async () => {
+    mutationFn: async (ws: string) => {
       const sent = $state.snapshot(values);
       return body(
         await api.POST("/api/v1/w/{ws}/jobs", {
@@ -54,8 +59,15 @@
         }),
       );
     },
-    onSuccess: async (job: { id: string }) => {
+    onSuccess: async (job: { id: string }, ws: string) => {
       await client.invalidateQueries({ queryKey: jobKeys.jobs(ws) });
+      if (left) return;
+      if (view !== "query") {
+        // Saved: the window starts empty the next time, so that the same job is not made twice.
+        values = empty();
+        tried = false;
+        return;
+      }
       await goto(resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: job.id }));
     },
   }));
@@ -73,7 +85,7 @@
 
   function send() {
     tried = true;
-    if (Object.keys(check(values)).length === 0) create.mutate();
+    if (Object.keys(check(values)).length === 0) create.mutate(ws);
   }
 </script>
 

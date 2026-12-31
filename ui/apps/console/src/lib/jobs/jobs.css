@@ -144,7 +144,7 @@
   padding: var(--space-2);
 }
 /* An error class is one long word: it breaks where it must, so its table fits a 768 px tablet. */
-.k-grid td.jb-error {
+:is(.k-grid td, .jb-detail code).jb-error {
   white-space: normal;
   overflow-wrap: anywhere;
 }

@@ -106,8 +106,9 @@
   // The address holds the id: the name shows once the job is read.
   const shown = $derived(base?.name ?? name);
   const path = $derived(resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: name }));
+  // The form itself and not the patch, which has no place for what is half typed, such as a parameter without a name.
   const changed = $derived(
-    values !== undefined && base !== undefined && Object.keys(patchOf($state.snapshot(values), base)).length > 0,
+    values !== undefined && base !== undefined && JSON.stringify(values) !== JSON.stringify(jobForm(base)),
   );
 
   const confirm = () => import("#lib/computes/Confirm.svelte");
