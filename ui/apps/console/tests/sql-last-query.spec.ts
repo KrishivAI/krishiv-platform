@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// The SQL page: the person's last query, offered while the editor has run nothing.
-import { expect, test } from "@playwright/test";
-import { queryRow, type Overrides } from "./stubs";
-import { fitsEverywhere } from "./widths";
-import { type Json, WS, open } from "./sql-page";
+// The SQL page: the person's own queries of the last week, under History.
+import { expect, test, type Page } from "@playwright/test";
+import { NOW, queryRow, type Overrides } from "./stubs";
+import { type Json, WS, open, statement, typeSql } from "./sql-page";
 
 const LAST_TEXT = "SELECT region, count(*) FROM samples.fleet.devices WHERE model = ? GROUP BY region";
 
@@ -22,95 +21,139 @@ const lastList = (...items: unknown[]): Overrides => ({
   [`GET ${WS}/queries`]: { json: { items, next_page_token: null } },
 });
 
-test("an editor that has run nothing offers the person's last query and its result", async ({ page }) => {
+/** Opens History from the page's menu. */
+async function history(page: Page) {
+  await page.getByRole("button", { name: "More actions: New query" }).click();
+  await page.getByRole("menuitem", { name: "History" }).click();
+  return page.getByRole("complementary", { name: "History" });
+}
+
+test("History shows the result of a query that ran before, without a new run", async ({ page }) => {
   const calls = await open(page, {}, lastList(lastRow()));
-  const last = page.getByRole("region", { name: "Your last query here" });
-  await expect(last).toContainText(LAST_TEXT);
-  await expect(last).toContainText("Succeeded");
-  await fitsEverywhere(page, page.locator(".sqlx-res"));
-  await last.getByRole("button", { name: "Show its result" }).click();
+  const past = await history(page);
+  await past.getByRole("button", { name: LAST_TEXT }).click();
   await expect(page.getByRole("region", { name: "Result rows" }).getByRole("row")).toHaveCount(4);
-  await expect(last).toHaveCount(0);
   expect(calls.filter((c) => c.method === "POST")).toEqual([]);
 });
 
-test("a last query whose result is gone says so and still offers its text", async ({ page }) => {
+test("on a phone History opens over the page and fits it", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
   await open(page, {}, lastList(lastRow()));
-  await page.route(
-    (url) => url.pathname === `${WS}/statements/st-1`,
-    (route) => route.fulfill({ status: 404, json: { error: { code: "KRISHIV_NOT_FOUND", message: "gone" } } }),
-  );
-  const last = page.getByRole("region", { name: "Your last query here" });
-  await last.getByRole("button", { name: "Show its result" }).click();
-  await expect(last.getByRole("alert")).toHaveText("Its result is no longer kept. Open its text to run it again.");
-  await expect(last.getByRole("button", { name: "Show its result" })).toHaveCount(0);
-  await expect(last.getByRole("button", { name: "Open its text" })).toBeEnabled();
+  await page.getByRole("button", { name: "More actions: New query" }).click();
+  await page.getByRole("menuitem", { name: "History" }).click();
+  const past = page.getByRole("dialog", { name: "History" });
+  await expect(past.getByRole("button", { name: LAST_TEXT })).toBeInViewport();
+  await past.getByRole("button", { name: LAST_TEXT }).click();
+  await expect(past).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Result rows" })).toBeVisible();
 });
 
-test("a newer last query does not keep what the one before it answered", async ({ page }) => {
-  const live = lastRow({ phase: "live", source: "other", state: "running" });
-  await open(page, {}, lastList(live));
-  await page.route(
-    (url) => url.pathname === `${WS}/statements/st-1`,
-    (route) => route.fulfill({ status: 404, json: { error: { code: "KRISHIV_NOT_FOUND", message: "gone" } } }),
-  );
-  const last = page.getByRole("region", { name: "Your last query here" });
-  await last.getByRole("button", { name: "Show its result" }).click();
-  await expect(last.getByRole("alert")).toBeVisible();
-  // A live query is read again while it runs, so the next read brings the newer one.
-  const newer = lastRow({ query_id: "q_newer", statement_id: "st-2", statement_text: "SELECT 2" });
+for (const [status, code] of [
+  [404, "KRISHIV_NOT_FOUND"],
+  [410, "KRISHIV_STATEMENT_EXPIRED"],
+] as const) {
+  test(`a query whose result is gone (${status}) says so and offers its text, which does not run`, async ({ page }) => {
+    // The text is the list's own: the bare query id may name another compute's query.
+    const other = lastRow({ statement_text: "SELECT 'another compute'" });
+    const calls = await open(page, {}, { ...lastList(lastRow()), [`GET ${WS}/queries/q_last`]: { json: other } });
+    await page.route(
+      (url) => url.pathname === `${WS}/statements/st-1`,
+      (route) => route.fulfill({ status, json: { error: { code, message: "gone" } } }),
+    );
+    const past = await history(page);
+    await past.getByRole("button", { name: LAST_TEXT }).click();
+    await expect(past.getByRole("alert")).toHaveText("Its result is no longer kept. Open its text to run it again.");
+    await past.getByRole("button", { name: "Open its text" }).click();
+    await expect(page.getByRole("textbox", { name: /SQL/ })).toContainText(LAST_TEXT);
+    expect(calls.filter((c) => c.method === "POST")).toEqual([]);
+  });
+}
+
+test("two computes' queries with one query id are two rows, each with its own result", async ({ page }) => {
+  const other = lastRow({
+    id: "cmp-3/s-1/q_last",
+    compute_id: "cmp-3",
+    statement_text: "SELECT 7",
+    statement_id: null,
+  });
+  await open(page, {}, lastList(lastRow({ id: "cmp-2/s-1/q_last" }), other));
+  const past = await history(page);
+  await past.getByRole("button", { name: "SELECT 7" }).click();
+  await expect(past.getByRole("alert")).toHaveCount(1);
+  await expect(past.getByRole("listitem").filter({ hasText: "SELECT 7" }).getByRole("alert")).toBeVisible();
+});
+
+test("History reads its list again when a query is sent and when it ends", async ({ page }) => {
+  let state = "running";
+  await open(page, { state: () => statement(state, { row_count: 3, elapsed_ms: 10 }) }, lastList());
+  let reads = 0;
   await page.route(
     (url) => url.pathname === `${WS}/queries`,
-    (route) => route.fulfill({ json: { items: [newer], next_page_token: null } }),
+    (route) => {
+      reads++;
+      return route.fulfill({ json: { items: reads < 3 ? [] : [lastRow()], next_page_token: null } });
+    },
   );
-  await expect(last).toContainText("SELECT 2", { timeout: 20_000 });
-  await expect(last.getByRole("alert")).toHaveCount(0);
-  await expect(last.getByRole("button", { name: "Show its result" })).toBeEnabled();
+  const past = await history(page);
+  await expect(past).toContainText("You ran no query in the last week.");
+  expect(reads).toBe(1);
+  await typeSql(page, LAST_TEXT);
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect.poll(() => reads).toBe(2);
+  state = "succeeded";
+  await expect(past.getByRole("button", { name: LAST_TEXT })).toBeVisible();
+  expect(reads).toBe(3);
 });
 
-test("an expired result of the last query offers its text, never a run of the masked text", async ({ page }) => {
+test("a query that ended while the list was read is one row, and one whose text comes later is read again", async ({
+  page,
+}) => {
+  const live = lastRow({ phase: "live", state: "running", ended_at: null });
+  const late = { id: "cmp-2/s-1/q_late", query_id: "q_late", ended_at: NOW };
+  await open(page, {}, lastList());
+  let reads = 0;
+  await page.route(
+    (url) => url.pathname === `${WS}/queries`,
+    (route) => {
+      reads++;
+      const text = reads < 2 ? null : "SELECT 'late'";
+      const items = [...(reads < 2 ? [live] : []), lastRow(), lastRow({ ...late, statement_text: text })];
+      return route.fulfill({ json: { items, next_page_token: null } });
+    },
+  );
+  const past = await history(page);
+  await expect(past.getByRole("button", { name: LAST_TEXT })).toHaveCount(1);
+  await expect(past.getByRole("button", { name: "SELECT 'late'" })).toBeVisible({ timeout: 15_000 });
+  await expect(past.getByRole("listitem")).toHaveCount(2);
+});
+
+test("text that cannot be opened says so, and can be asked for again", async ({ page }) => {
   const calls = await open(
     page,
+    {},
     {
-      result: () => ({
-        status: 410,
-        json: { error: { code: "KRISHIV_STATEMENT_EXPIRED", message: "expired", support_id: "sup-410" } },
-      }),
-    },
-    {
-      ...lastList(lastRow()),
-      [`GET ${WS}/queries/q_last`]: { status: 503, json: { error: { code: "KRISHIV_UNAVAILABLE", message: "no" } } },
+      ...lastList(lastRow({ statement_id: null })),
+      [`POST ${WS}/tickets`]: { status: 503, json: { error: { code: "KRISHIV_UNAVAILABLE", message: "no" } } },
     },
   );
-  await page.getByRole("button", { name: "Show its result" }).click();
-  await expect(page.getByRole("heading", { name: "This result has expired" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Run again" })).toHaveCount(0);
-  await page.getByRole("button", { name: "Open its text" }).click();
-  await expect(page.locator(".sqlx-res").getByRole("alert")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Open its text" })).toBeVisible();
+  const past = await history(page);
+  await past.getByRole("button", { name: LAST_TEXT }).click();
+  await past.getByRole("button", { name: "Open its text" }).click();
+  await expect(past.getByRole("alert")).toHaveCount(2);
+  await expect(past.getByRole("button", { name: "Open its text" })).toBeEnabled();
   expect(calls.filter((c) => c.method === "POST")).toEqual([]);
 });
 
-test("the last query's text opens in the editor as its record keeps it, and does not run", async ({ page }) => {
-  const calls = await open(page, {}, { ...lastList(lastRow()), [`GET ${WS}/queries/q_last`]: { json: lastRow() } });
-  const last = page.getByRole("region", { name: "Your last query here" });
-  await last.getByRole("button", { name: "Open its text" }).click();
-  await expect(page.getByRole("textbox", { name: /SQL/ })).toContainText(LAST_TEXT);
-  expect(calls.filter((c) => c.method === "POST")).toEqual([]);
-});
-
-test("without a last query, or when the history cannot be read, the empty panel stays as it is", async ({ page }) => {
+test("History says when there is none, and when it cannot be read", async ({ page }) => {
   await open(page, {}, lastList());
-  await expect(page.locator(".sqlx-res h2, .sqlx-res h3").first()).toBeVisible();
-  await expect(page.locator(".sqlx-last")).toHaveCount(0);
+  const past = await history(page);
+  await expect(past).toContainText("You ran no query in the last week.");
   await page.route(
     (url) => url.pathname === `${WS}/queries`,
-    (route) => route.fulfill({ status: 503, json: { error: { code: "KRISHIV_UNAVAILABLE", message: "no" } } }),
+    (route) => route.fulfill({ status: 403, json: { error: { code: "KRISHIV_FORBIDDEN", message: "no" } } }),
   );
-  const answered = page.waitForResponse((r) => new URL(r.url()).pathname === `${WS}/queries`);
   await page.reload();
-  await answered;
-  await expect(page.locator(".sqlx-res h2, .sqlx-res h3").first()).toBeVisible();
-  await expect(page.locator(".sqlx-res").getByRole("alert")).toHaveCount(0);
-  await expect(page.locator(".sqlx-last")).toHaveCount(0);
+  const again = await history(page);
+  await expect(again.getByRole("alert")).toHaveText("The history did not load.");
+  await expect(again.getByRole("button", { name: "Try again" })).toBeVisible();
 });

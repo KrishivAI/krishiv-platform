@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 // What the Data page says about a table: how many rows, when its data last changed, who uses it and who may read it.
 import type { components } from "#lib/api/schema.gen.ts";
-import { bringsData, rowCount, type StatsItem } from "#lib/catalog/tablestats.ts";
+import { rowCount, type StatsItem } from "#lib/catalog/tablestats.ts";
 import * as m from "#lib/i18n/gen/data-table.ts";
 import { atText, daysFrom } from "#lib/jobs/when.ts";
 
@@ -35,6 +35,15 @@ export function updatedText(iso: string, now: number, locale?: string): string {
   const year = new Date(t).getFullYear() === new Date(now).getFullYear() ? undefined : ("numeric" as const);
   return new Intl.DateTimeFormat(locale, { day: "numeric", month: "long", ...(year ? { year } : {}) }).format(t);
 }
+
+const DATA = new Set(["append", "overwrite", "delete"]);
+
+/**
+ * Whether a commit counts as a data change, by the server's rule for loads: an append, overwrite or delete does, and
+ * so does publishing a branch (`forward`). A compaction does not, nor does a rollback: it changes the rows a reader
+ * sees, but brings back older data.
+ */
+const bringsData = (s: StatsItem): boolean => (s.moved == null ? DATA.has(s.operation ?? "") : s.moved === "forward");
 
 /** The rows now and the last change of the data, from a table's commits, newest first. Either may not be known. */
 export function stateOf(commits: readonly StatsItem[]): { rows?: number; at?: string } {

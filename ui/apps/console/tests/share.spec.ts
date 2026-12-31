@@ -123,8 +123,9 @@ test("Share is there for whoever manages the object and opens the dialog; Copy l
   page,
 }) => {
   await open(page, {}, { query: "" });
-  await expect(page.getByRole("button", { name: "Copy link" })).toBeVisible();
-  await page.getByRole("button", { name: "Share", exact: true }).click();
+  await page.getByRole("button", { name: "More actions: main.sales.order" }).click();
+  await expect(page.getByRole("menuitem", { name: "Copy link" })).toBeVisible();
+  await page.getByRole("menuitem", { name: "Share", exact: true }).click();
   await expect(dialog(page)).toBeVisible();
   await expect(page).toHaveURL(/\?share=1$/);
   await expect(dialog(page).getByText("Omar Haddad")).toBeVisible();
@@ -132,13 +133,14 @@ test("Share is there for whoever manages the object and opens the dialog; Copy l
   await page.keyboard.press("Escape");
   await expect(dialog(page)).toBeHidden();
   await expect(page).toHaveURL(new RegExp(`${PAGE}$`));
-  await expect(page.getByRole("button", { name: "Share", exact: true })).toBeFocused();
+  await expect(page.getByRole("button", { name: "More actions: main.sales.order" })).toBeFocused();
 });
 
-test("without MANAGE there is no Share button, also with ?share=1 in the address", async ({ page }) => {
+test("without MANAGE there is no Share, also with ?share=1 in the address", async ({ page }) => {
   await open(page, {}, { manages: () => false });
-  await expect(page.getByRole("button", { name: "Copy link" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Share", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "More actions: main.sales.order" }).click();
+  await expect(page.getByRole("menuitem", { name: "Copy link" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Share", exact: true })).toHaveCount(0);
   await expect(dialog(page)).toHaveCount(0);
 });
 
@@ -263,9 +265,11 @@ test("one's own Can manage goes only after asking", async ({ page }) => {
   await ask.getByRole("button", { name: "Change my access" }).click();
   // Sharing went with it: the dialog and its button leave, and the address and the focus are as after a close.
   await expect(dialog(page)).toBeHidden();
-  await expect(page.getByRole("button", { name: "Share", exact: true })).toHaveCount(0);
   await expect(page).toHaveURL(new RegExp(`${PAGE}$`));
-  await expect(page.getByRole("button", { name: "Copy link" })).toBeFocused();
+  await expect(page.getByRole("button", { name: "More actions: main.sales.order" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menuitem", { name: "Copy link" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Share", exact: true })).toHaveCount(0);
   expect(writes.map((w) => w.method)).toEqual(["POST", "DELETE"]);
 });
 

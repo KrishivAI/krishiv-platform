@@ -15,8 +15,10 @@ export const UNTITLED = "Untitled";
 /** A create stops looking for a free name after this many taken ones (then it says it could not save). */
 export const UNTITLED_TRIES = 20;
 
-/** Where a tab stands with its file; `idle` is a tab with no file and nothing typed yet. */
-/** `unserved`: the server does not serve files (0.1): the tab keeps its text, nothing is written or held. */
+/**
+ * Where a tab stands with its file; `idle` is a tab with no file and nothing typed yet. `unserved`: the server does not
+ * serve files: nothing is written, the tab keeps its text and it counts as unsaved.
+ */
 export type SaveState = "idle" | "saved" | "dirty" | "saving" | "failed" | "conflict" | "unserved";
 
 /** A write's ticket was answered `404`: this server does not serve My files (0.1 has no files route). */
@@ -72,8 +74,8 @@ export function encodePath(path: string): string {
 /** The answer that means "someone wrote this file (or made one at this path) since you read it". */
 export function isChanged(e: unknown): boolean {
   if (typeof e !== "object" || e === null) return false;
-  const o = e as { status?: number; code?: string };
-  return o.code === "KRISHIV_FILE_CHANGED" || o.status === 412;
+  const o = e as { status?: number; code?: string; errorClass?: string };
+  return o.errorClass === "KRISHIV_FILE_CHANGED" || o.code === "KRISHIV_FILE_CHANGED" || o.status === 412;
 }
 
 export type SaveIo = {
@@ -236,7 +238,7 @@ export class Autosave {
 
   /** Whether leaving now would lose typing. */
   get unsaved(): boolean {
-    return this.#state !== "unserved" && this.#text !== this.#saved;
+    return this.#text !== this.#saved;
   }
 
   /** Stops every timer and every later write (the tab is gone or its typing is dropped); a write in flight

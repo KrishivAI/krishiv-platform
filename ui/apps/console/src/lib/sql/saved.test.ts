@@ -17,6 +17,14 @@ import {
 
 const changed = { status: 409, code: "KRISHIV_FILE_CHANGED" };
 
+describe("isChanged", () => {
+  it("knows the refusal by its class, as the server sends it, or by its code", () => {
+    expect(isChanged({ status: 409, code: "conflict", errorClass: "KRISHIV_FILE_CHANGED" })).toBe(true);
+    expect(isChanged(changed)).toBe(true);
+    expect(isChanged({ status: 409, code: "conflict", errorClass: "KRISHIV_FILE_BUSY" })).toBe(false);
+  });
+});
+
 describe("file paths", () => {
   it("checks the catalog's rules before a call", () => {
     expect(pathProblem("late devices.sql")).toBeNull();
@@ -194,7 +202,7 @@ describe("autosave", () => {
     expect(h.calls[1]?.token).toBe("t0");
   });
 
-  it("a server without files: no Couldn't save, no further writes, nothing holds the page (rc.1 audit)", async () => {
+  it("a server without files: no Couldn't save, no further writes, and the text counts as unsaved (rc.1 audit, EX-P1)", async () => {
     const h = harness(() => {
       throw new FilesNotServed();
     });
@@ -203,7 +211,7 @@ describe("autosave", () => {
     expect(h.calls).toHaveLength(1);
     expect(h.save.state).toBe("unserved");
     expect(h.states).not.toContain("failed");
-    expect(h.save.unsaved).toBe(false);
+    expect(h.save.unsaved).toBe(true);
     h.save.change("SELECT 22");
     await h.save.flush();
     await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS * 3);

@@ -41,8 +41,7 @@ pageGates([
     ready: "order",
     longReady: "order",
     controls: 34,
-    // The last change is a read of its own, answered after the page.
-    part: '[aria-labelledby="o-connected"] li:nth-child(3)',
+    part: ".cols li:nth-child(2)",
     overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...TABLE_HISTORY },
   },
   {

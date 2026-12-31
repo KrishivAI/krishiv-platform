@@ -14,25 +14,53 @@ The SQL itself is the engine's, which follows Spark SQL: see the
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/console/sql/editor-dark.png">
-  <img src="../assets/console/sql/editor-light.png" alt="The SQL editor. The Catalog pane is on the left. A query that counts customers by region is above its result of five rows, and the compute picker is beside Run.">
+  <img src="../assets/console/sql/editor-light.png" alt="The SQL editor. Tables and saved queries are on the left. A query that counts customers by region is above its result of five rows.">
 </picture>
 
 - `Ctrl Enter` (`Cmd Enter` on a Mac) or **Run** runs the statement. With text selected, only the selection runs.
   While the list of computes is still loading, the statement waits and runs once it is there.
-- The text is saved to **My files** two seconds after your last keystroke. A new query becomes `Untitled.sql`, or
-  `Untitled 2.sql` and on while the name is taken.
+- A new query is not saved by itself yet: the server does not take files from the editor. Its text stays while you move
+  about in the console, and the browser asks before you close or refresh the page. Choose **Save** to keep it.
 - Each open file has a tab. `Alt Shift T` opens the tab you closed last.
 - If someone else saved the file after you opened it, your text is not saved over theirs. Open their version, or save
   yours as a copy.
-- The **Catalog** pane lists what you may use. Choosing a name puts it in the statement at the cursor. If a part of
-  the catalog cannot be read, the pane says so, with **Retry** and, when there is one, a support id to give to
-  whoever runs the install.
+- The left section lists the tables you may use and, below them, the queries and notebooks. Choosing a table's name puts
+  it in the statement at the cursor. The buttons in the top bar show and hide the section, and its border can be
+  dragged. If a part of the catalog cannot be read, the section says so, with **Retry** and, when there is one, a
+  support id to give to whoever runs the install.
+
+### Save a query
+
+**Save** keeps the query under a name in the workspace, where others find it in the left section. From then on your
+changes are saved as you type. If someone else changed the query after you opened it, your text is not saved over
+theirs. For now only an admin can save queries.
+
+### Schedule a query
+
+A schedule is a job, so **Schedule** shows only when the server has Jobs open.
+
+**Schedule** makes a job that runs the text you see. Give it a name, choose when it runs, and the window shows the next
+times before you confirm. Later changes to the text do not change the job.
+
+If the last statement gives rows, the window also asks what each run does with them:
+
+| Choice | What each run does |
+|---|---|
+| Replace a table | Deletes the rows in the table and writes the new ones |
+| Add to a table | Adds the new rows to the table |
+| Only check | Keeps no rows. The run fails when the query gives any, so you hear about it |
+
+The table must exist already. Give its full name: catalog, schema and table.
+
+The page then says when the query runs, with a link to the job. Only the browser you scheduled it in remembers this:
+other people find the job under **Jobs**.
 
 ## Choose a compute
 
-The picker beside **Run** lists the computes you may run queries on. It starts at the one you chose last in this
-workspace, or at the workspace's default. With no compute shared with you, the editor is read-only: ask a
-workspace admin for one.
+With one compute that you may use, queries run on it and nothing is asked. Its name stands beside **Run**, with its
+state when it is not running. With two or more, the name is a picker. It starts at the compute you chose last in this
+workspace, or at the workspace's default. With no compute shared with you, the editor is read-only: ask a workspace
+admin for one.
 
 A statement sent to a stopped compute starts it and waits. While it waits, the results area says what for:
 
@@ -87,9 +115,17 @@ transfer fails before the end: discard that partial file. A CSV value that start
 as it is, and a spreadsheet can run it as a formula: import such a column as text. Each download is recorded in the
 audit log.
 
-**Results** holds the rows, **Plan** the physical plan once the query's record is written, and **Messages** the
-statement's steps with their times and figures. A failed statement shows its error and, when the engine gives one, the
-line and column to go to.
+**Chart** draws the rows, **Plan** shows the physical plan once the query's record is written, and **Messages** the
+statement's steps with their times and figures. **Rows** leads back to the result.
+
+A failed statement says what went wrong. When the engine names the place, the line is marked in the editor and a button
+goes to it. For a division by zero the button is **Use try_divide**: it rewrites that division as `try_divide(a, b)`,
+which gives an empty value where the divisor is zero. Run the statement again to use it; `Ctrl Z` takes the change
+back. **Details for support** holds the error class and the support id.
+
+On a phone the same menu has **Choose the compute**, which shows the choice again after a run.
+
+**History**, in the menu with three dots, lists the queries you ran in the last week.
 
 A query goes on when you leave the page. When you come back, the results area offers your last query of the past 24
 hours: **Show its result** while the result is kept, or **Open its text**, which opens it as a new file. The text has
