@@ -375,6 +375,7 @@ describe("autosave", () => {
     h.save.opened("a.sql", "SELECT 1", "t0");
     h.save.change("SELECT 2");
     const first = h.save.flush();
+    await vi.advanceTimersByTimeAsync(0); // the write is on its way
     h.save.change("SELECT 3");
     const waiting = h.save.flush();
     h.save.dispose();
@@ -389,6 +390,7 @@ describe("autosave", () => {
     h.save.opened("a.sql", "SELECT 1", "t0");
     h.save.change("SELECT 2");
     const first = h.save.flush();
+    await vi.advanceTimersByTimeAsync(0); // the write is on its way
     h.save.change("SELECT 3");
     const waiting = h.save.flush();
     fail(changed);

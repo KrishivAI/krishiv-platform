@@ -114,8 +114,8 @@
         await client.fetchQuery({ ...lookupQuery(sent.ws, sent.table, "table"), retry: false }).catch((e: unknown) => {
           throw e instanceof ApiError && e.status === 404 ? new NoSuchTable() : e;
         });
-        await mine();
       }
+      await mine();
       return body(await api.POST("/api/v1/w/{ws}/jobs", { params: { path: { ws: sent.ws } }, body: sent.job }));
     },
     onSuccess: (job: { id: string; name: string }, sent: Sent) => {
