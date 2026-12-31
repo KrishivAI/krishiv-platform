@@ -238,7 +238,9 @@
       ? em.summaryManual()
       : second
         ? em.formSchedules({ count: values.triggers.length })
-        : repeatText(first.expression, locale());
+        : first.saved
+          ? em.summaryEvent()
+          : repeatText(first.expression, locale());
     return `${when} · ${computeText(values.compute)}`;
   });
 

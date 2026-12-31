@@ -32,10 +32,12 @@ export function overlapText(triggers: readonly Trigger[]): string | undefined {
 }
 
 /** How often a failed step is tried again. One that runs for each item of a list has none of its own: what it runs for
- *  an item is tried again. */
-export function retryText(tasks: readonly { retries?: TaskDef["retries"]; task?: unknown }[]): string {
+ *  an item is tried again. A condition has none at all, so it does not count. */
+export function retryText(tasks: readonly { kind?: string; retries?: TaskDef["retries"]; task?: unknown }[]): string {
   const counts = new Set(
-    tasks.map((t) => (t.task as { retries?: number } | null | undefined)?.retries ?? t.retries ?? 0),
+    tasks
+      .filter((t) => t.kind !== "condition")
+      .map((t) => (t.task as { retries?: number } | null | undefined)?.retries ?? t.retries ?? 0),
   );
   if (counts.size > 1) return m.setRetryVaries();
   const [count = 0] = counts;

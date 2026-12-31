@@ -239,7 +239,7 @@
   bind:open={() => open === "replay", (on) => (open = on ? "replay" : undefined)}
   title={m.replayTitle({ run: run.id })}
   action={m.replayAction()}
-  busy={replay.isPending || job.isError || !current || split.runs.length === 0}
+  busy={replay.isPending || job.isError || !current || !attempts || split.runs.length === 0}
   onconfirm={() => replay.mutate(sent({ from_task: from }))}
 >
   {#if open === "replay"}

@@ -10,6 +10,7 @@ import * as em from "#lib/i18n/gen/jobs-edit.ts";
 
 export type JobDefinition = components["schemas"]["JobDefinition"];
 type TaskDefinition = components["schemas"]["TaskDefinition"];
+type TriggerDefinition = components["schemas"]["TriggerDefinition"];
 
 /** Most tasks and triggers of one job and most retries of one task (the server's `definition.rs`). */
 export const MAX_TASKS = 100;
@@ -48,7 +49,13 @@ export type TaskValues = {
     "run_if" | "parameters" | "items" | "concurrency" | "task" | "capture_result" | "ingest"
   >;
 };
-export type TriggerValues = { expression: string; timeZone: string; overlap: Overlap };
+export type TriggerValues = {
+  expression: string;
+  timeZone: string;
+  overlap: Overlap;
+  /** A saved trigger that is no schedule (a file arrives, another job ends): sent back as it came. */
+  saved?: TriggerDefinition;
+};
 export type ParameterValues = { name: string; value: string };
 export type JobFormValues = {
   name: string;
@@ -143,12 +150,9 @@ export function definitionOf(v: JobFormValues): JobDefinition {
       retry_backoff_seconds: whole(t.backoff, 0) ?? DEFAULT_BACKOFF,
       timeout_seconds: t.timeoutMin.trim() === "" ? null : (seconds(t.timeoutMin) ?? null),
     })),
-    triggers: v.triggers.map((t) => ({
-      kind: "cron",
-      expression: t.expression.trim(),
-      time_zone: t.timeZone,
-      overlap: t.overlap,
-    })),
+    triggers: v.triggers.map(
+      (t) => t.saved ?? { kind: "cron", expression: t.expression.trim(), time_zone: t.timeZone, overlap: t.overlap },
+    ),
     parameters,
     timeout_seconds: v.timeoutMin.trim() === "" ? null : (seconds(v.timeoutMin) ?? null),
     compute: v.compute.trim() === "" ? "auto" : v.compute.trim(),
@@ -211,7 +215,7 @@ export function check(v: JobFormValues): Problems {
   if (v.triggers.length > MAX_TRIGGERS) p["/definition/triggers"] = em.problemTooManyTriggers({ max: MAX_TRIGGERS });
   if (!COMPUTE.test(definitionOf(v).compute ?? "auto")) p["/definition/compute"] = em.problemCompute();
   v.triggers.forEach((t, i) => {
-    if (t.expression.trim() === "") p[`/definition/triggers/${i}/expression`] = em.problemCronEmpty();
+    if (!t.saved && t.expression.trim() === "") p[`/definition/triggers/${i}/expression`] = em.problemCronEmpty();
   });
   v.parameters.forEach((q, i) => {
     const name = q.name.trim();

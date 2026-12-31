@@ -139,7 +139,8 @@
   {/if}
 {/snippet}
 
-{#if values && base && !missing && !job.isError}
+<!-- A refresh that failed keeps the form and what is typed in it. -->
+{#if values && base && !missing}
   {@const before = base}
   <JobForm
     bind:values
