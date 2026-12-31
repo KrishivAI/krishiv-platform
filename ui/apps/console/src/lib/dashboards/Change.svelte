@@ -349,7 +349,8 @@
 {/if}
 <span class="sr-only" aria-live="polite">{said}</span>
 
-<div class="db-arrange">
+<!-- What is changed while it is being saved would be lost with the answer. -->
+<div class="db-arrange" inert={saving}>
   {#if d.panels.length === 0}
     <Empty title={m.noPanelsTitle()} body={e.emptyChange()} icon="dash" />
   {:else}
@@ -446,6 +447,7 @@
     {now}
     {draftOf}
     noCompute={!compute && !usable.isPending}
+    waiting={waiting !== null}
     start={(source) => (compute ? start(source) : (waiting = source))}
     {add}
     close={() => (adding = null)}

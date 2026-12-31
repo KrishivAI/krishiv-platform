@@ -114,6 +114,7 @@ test("a panel from a saved query shows its rows before the save, and the save se
   await expect(panel(page).getByLabel("Title")).toBeFocused();
   await panel(page).getByLabel("Title").fill("Who waits");
   await panel(page).getByRole("combobox", { name: "Saved query" }).selectOption("late_orders_by_customer");
+  await panel(page).getByRole("button", { name: "Run", exact: true }).click();
   const made = page.getByRole("region", { name: "Who waits", exact: true });
   await expect(made.getByText("Lindqvist AB")).toBeVisible();
   const ran = stubs.sent.find((s) => s.path === `${WS}/statements` && s.request.method() === "POST");

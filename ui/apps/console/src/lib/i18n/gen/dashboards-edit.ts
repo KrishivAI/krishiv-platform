@@ -76,7 +76,9 @@ export const narrowTitle = (): string => msg("dashboards-edit", "narrowTitle", "
 export const needName = (): string => msg("dashboards-edit", "needName", "Give it a name.");
 export const needNumbers = (): string => msg("dashboards-edit", "needNumbers", "This query has no column with numbers. Show it as a table.");
 export const needQuery = (): string => msg("dashboards-edit", "needQuery", "Choose a query.");
+export const needReads = (): string => msg("dashboards-edit", "needReads", "This query may change data, and a chart only reads. Choose another query.");
 export const needRows = (): string => msg("dashboards-edit", "needRows", "A chart needs the query's rows first. Show it as a table, or open the query in the SQL editor.");
+export const needRun = (): string => msg("dashboards-edit", "needRun", "Run the query first.");
 export const needText = (): string => msg("dashboards-edit", "needText", "Write the text.");
 export const needValue = (): string => msg("dashboards-edit", "needValue", "This query reads a value this dashboard does not have. Add a filter with its name first.");
 export const needWait = (): string => msg("dashboards-edit", "needWait", "The rows are still being read.");

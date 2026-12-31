@@ -109,16 +109,6 @@
   const named = (p: Panel) =>
     p.source.type === "saved_query" ? p.source.name !== "" : p.source.type === "sql" && p.source.sql.trim() !== "";
 
-  $effect(() => {
-    if (!compute) return;
-    for (const p of d.panels) {
-      if (!hasRows(p) || p.source.type !== "saved_query" || !named(p) || inSaved(p)) continue;
-      untrack(() => {
-        if (!drafts.of(p.source, compute)) void drafts.start(p.source, compute);
-      });
-    }
-  });
-
   type Preview = { run?: PanelRun; hint?: string };
   function preview(p: Panel): Preview {
     if (!hasRows(p)) return {};
@@ -137,9 +127,10 @@
       }
     }
     if (!compute) return usable.isPending ? {} : { hint: e.hintNoCompute() };
-    if (!draft) return p.source.type === "sql" ? { hint: e.hintRun() } : {};
+    if (!draft) return { hint: e.hintRun() };
     if (draft.state === "starting") return {};
     if (draft.state === "parameters") return { hint: e.hintSave() };
+    if (draft.state === "writes") return { hint: e.needReads() };
     return { run: { panel: p.id, ...draft.run } };
   }
   function again(p: Panel) {

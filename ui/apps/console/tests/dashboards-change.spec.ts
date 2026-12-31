@@ -139,6 +139,11 @@ test("a chart from a saved query shows its rows first, and is on the dashboard a
   await expect(dialog.getByRole("alert")).toHaveText("Choose a query.");
   await dialog.getByLabel("Query").selectOption({ label: "Late orders by customer" });
   await expect(dialog.getByLabel("Name")).toHaveValue("Late orders by customer");
+  // Choosing one runs nothing: the arrow keys pass others on the way.
+  await dialog.getByRole("button", { name: "Add" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("Run the query first.");
+  expect(stubs.sent.filter((s) => s.path === `${WS}/statements`)).toHaveLength(0);
+  await dialog.getByRole("button", { name: "Run" }).click();
   // Bars of the first number that is not an id, by customer.
   await expect(dialog.getByRole("group", { name: /bar chart, 3 bars/ })).toContainText("Lindqvist AB");
   await fitsEverywhere(page, dialog, { modal: true });
@@ -161,6 +166,36 @@ test("a chart from a saved query shows its rows first, and is on the dashboard a
   });
 });
 
+test("a query that may write is not run and cannot be a chart", async ({ page }) => {
+  const sql = "WITH old AS (SELECT * FROM late) INSERT INTO kept SELECT * FROM old";
+  const { stubs } = await open(page, {
+    ...editPage(),
+    [`GET ${WS}/saved-queries/${LATE}`]: { json: { ...held(1, { version: 1, title: "Late", sql }), id: LATE } },
+  });
+  await button(page, "New chart from a query").click();
+  const dialog = page.getByRole("dialog", { name: "New chart" });
+  await dialog.getByLabel("Query").selectOption({ label: "Late orders by customer" });
+  await dialog.getByRole("button", { name: "Run" }).click();
+  await expect(dialog.getByRole("group", { name: "Preview" })).toContainText("This query may change data");
+  await dialog.getByRole("button", { name: "Add" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("a chart only reads");
+  expect(stubs.sent.filter((s) => s.path === `${WS}/statements`)).toHaveLength(0);
+});
+
+test("nothing can be moved while it is being saved", async ({ page }) => {
+  let answer = () => {};
+  await open(page);
+  await page.route(`**${ONE}`, async (route) => {
+    if (route.request().method() === "PATCH") await new Promise<void>((go) => (answer = go));
+    return route.fallback();
+  });
+  await button(page, "Remove: About").click();
+  await button(page, "Done").click();
+  await expect(page.locator(".db-arrange")).toHaveAttribute("inert");
+  answer();
+  await expect(page).toHaveURL(SALES_PAGE);
+});
+
 test("a chart that reads the period gives a new dashboard its period", async ({ page }) => {
   const late = `GET ${WS}/saved-queries/${LATE}`;
   const sql = "SELECT * FROM late WHERE at >= :time_from AND at < :time_to";
@@ -172,6 +207,7 @@ test("a chart that reads the period gives a new dashboard its period", async ({ 
   await button(page, "New chart from a query").click();
   const dialog = page.getByRole("dialog", { name: "New chart" });
   await dialog.getByLabel("Query").selectOption({ label: "Late orders by customer" });
+  await dialog.getByRole("button", { name: "Run" }).click();
   await expect(dialog.getByRole("group", { name: /bar chart, 3 bars/ })).toBeVisible();
   const ran = stubs.sent.find((s) => s.path === `${WS}/statements` && s.request.method() === "POST");
   const { text } = ran?.request.postDataJSON() as { text: string };
@@ -188,6 +224,7 @@ test("which number a new chart shows is asked when its query has several", async
   await button(page, "New chart from a query").click();
   const dialog = page.getByRole("dialog", { name: "New chart" });
   await dialog.getByLabel("Query").selectOption({ label: "Late orders by customer" });
+  await dialog.getByRole("button", { name: "Run" }).click();
   const number = dialog.getByLabel("Number", { exact: true });
   await expect(number).toHaveValue("days_late");
   await number.selectOption("order_id");

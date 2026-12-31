@@ -271,8 +271,13 @@ export type RunningRow = {
   target: Target;
 };
 
-/** The runs that run (only those are asked for), then the caller's queries that do not belong to one of them. */
-export function runningRows(queries: readonly QueryRecord[], runs: readonly Run[]): RunningRow[] {
+/** The runs that run (only those are asked for), then the caller's queries that do not belong to one of them. The statements of
+ * Home's own charts are left out: they are no work of the person's. */
+export function runningRows(
+  queries: readonly QueryRecord[],
+  runs: readonly Run[],
+  own: ReadonlySet<string>,
+): RunningRow[] {
   const shown = new Set(runs.map((r) => r.id));
   return [
     ...runs.map((run): RunningRow => {
@@ -287,7 +292,7 @@ export function runningRows(queries: readonly QueryRecord[], runs: readonly Run[
       };
     }),
     ...queries
-      .filter((q) => !q.job_run_id || !shown.has(q.job_run_id))
+      .filter((q) => (!q.job_run_id || !shown.has(q.job_run_id)) && !own.has(q.statement_id ?? ""))
       .map((q): RunningRow => {
         return {
           id: q.id,

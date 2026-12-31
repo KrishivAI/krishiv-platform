@@ -101,10 +101,14 @@ describe("runningRows", () => {
   it("shows a query of a run that is shown once, as the run", () => {
     const other = { ...record, id: "k2", job_run_id: "run_1" };
     const elsewhere = { ...record, id: "k3", job_run_id: "run_2" };
-    expect(runningRows([record, other, elsewhere], [run]).map((r) => r.id)).toEqual(["run_1", "k1", "k3"]);
+    expect(runningRows([record, other, elsewhere], [run], new Set()).map((r) => r.id)).toEqual(["run_1", "k1", "k3"]);
+  });
+  it("leaves out the statements of Home's own charts", () => {
+    const chart = { ...record, id: "k4", statement_id: "s4" };
+    expect(runningRows([record, chart], [], new Set(["s4"])).map((r) => r.id)).toEqual(["k1"]);
   });
   it("has the compute of a query and no start before it starts", () => {
-    const [row] = runningRows([{ ...record, state: "queued", started_at: null } as QueryRecord], []);
+    const [row] = runningRows([{ ...record, state: "queued", started_at: null } as QueryRecord], [], new Set());
     expect(row).toMatchObject({ title: "Late devices", word: "Queued", on: "default" });
     expect(row).not.toHaveProperty("since");
   });

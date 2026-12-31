@@ -22,6 +22,7 @@
     now,
     draftOf,
     noCompute,
+    waiting,
     start,
     add,
     close,
@@ -32,6 +33,8 @@
     draftOf: (source: Source) => Draft | undefined;
     /** No compute can run it. */
     noCompute: boolean;
+    /** It runs as soon as the compute is known. */
+    waiting: boolean;
     start: (source: Source) => void;
     add: (panel: { title: string; source: Source; viz: Viz }) => void;
     close: () => void;
@@ -77,7 +80,9 @@
   const hint = $derived.by(() => {
     if (name === "") return e.previewEmpty();
     if (noCompute) return e.hintNoCompute();
-    if (draft?.state === "parameters") return e.needValue();
+    if (!draft) return waiting ? undefined : e.hintRun();
+    if (draft.state === "writes") return e.needReads();
+    if (draft.state === "parameters") return e.needValue();
     return columns && !drawn ? e.needNumbers() : undefined;
   });
   /** Why it cannot be added yet. */
@@ -85,6 +90,8 @@
     if (name === "") return e.needQuery();
     if (title.trim() === "") return e.needName();
     if (draft?.state === "parameters") return e.needValue();
+    if (draft?.state === "writes") return e.needReads();
+    if (!draft && !waiting && !noCompute) return e.needRun();
     if (drawn) return "";
     if (columns) return e.needNumbers();
     return failed || noCompute ? e.needRows() : e.needWait();
@@ -95,7 +102,6 @@
     name = next;
     number = null;
     sent = false;
-    if (!draftOf({ type: "saved_query", name: next })) start({ type: "saved_query", name: next });
   }
 
   const FORMS: readonly [Form, () => string][] = [
@@ -133,6 +139,17 @@
       </select>
       <Icon name="cd" small />
     </span>
+    <!-- The run is asked for: arrow keys in the list pass queries nobody means to run. -->
+    <div>
+      <button
+        type="button"
+        class="k-btn k-btn--sm"
+        disabled={name === "" || noCompute || waiting || draft?.state === "starting"}
+        onclick={() => start(source)}
+      >
+        <Icon name="play" small />{waiting || draft?.state === "starting" ? e.running() : e.run()}
+      </button>
+    </div>
     {#if queries.data?.length === 0}<span class="help">{e.noQueriesYet()}</span>{/if}
   </div>
   {#if queries.isError}<ErrorState error={queries.error} onRetry={() => queries.refetch()} />{/if}

@@ -44,7 +44,7 @@
     /** Fields guessed from the columns: not a step to undo. */
     fill: (viz: Viz) => void;
     place: (grid: Grid) => void;
-    /** Runs the panel's SQL; undefined when no compute can. */
+    /** Runs the panel's query; undefined when no compute can. */
     start: (() => void) | undefined;
     remove: () => void;
     back: () => void;
@@ -156,6 +156,14 @@
   </div>
 {/snippet}
 
+{#snippet runs(ready: boolean)}
+  <div>
+    <button type="button" class="k-btn k-btn--sm" disabled={running || !start || !ready} onclick={() => start?.()}>
+      <Icon name="play" small />{running ? e.running() : e.run()}
+    </button>
+  </div>
+{/snippet}
+
 <header class="de-head">
   <h2>{e.panelSettings()}</h2>
   <button class="k-btn k-btn--ghost k-btn--sm" onclick={back}>{e.back()}</button>
@@ -208,16 +216,7 @@
           value={sql}
           oninput={(event) => patch({ source: { type: "sql", sql: event.currentTarget.value } }, `sql ${panel.id}`)}
         ></textarea>
-        <div>
-          <button
-            type="button"
-            class="k-btn k-btn--sm"
-            disabled={running || !start || sql.trim() === ""}
-            onclick={() => start?.()}
-          >
-            <Icon name="play" small />{running ? e.running() : e.run()}
-          </button>
-        </div>
+        {@render runs(sql.trim() !== "")}
       </div>
     {:else}
       {@const name = panel.source.type === "saved_query" ? panel.source.name : ""}
@@ -239,6 +238,7 @@
           </select>
           <Icon name="cd" small />
         </span>
+        {@render runs(name !== "")}
         {#if queries?.length === 0}<span class="help">{e.queriesNone()}</span>{/if}
       </div>
       {#if queriesError}<ErrorState error={queriesError} />{/if}

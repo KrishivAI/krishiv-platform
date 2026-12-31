@@ -122,7 +122,8 @@
     ),
     ...toDecide.slice(0, ROWS_SHOWN),
   ]);
-  const now = $derived(runningRows(live.data ?? [], running.data ?? []).slice(0, ROWS_SHOWN));
+  const chartIds = $derived(new Set(charts.data?.panels.flatMap((p) => (p.statement_id ? [p.statement_id] : []))));
+  const now = $derived(runningRows(live.data ?? [], running.data ?? [], chartIds).slice(0, ROWS_SHOWN));
   // The rows wait for the dashboards, whose own statements are no work of the person's.
   const recent = $derived(
     boards.isLoading
@@ -134,7 +135,7 @@
           ),
           queries.data ?? [],
           {
-            ids: new Set(charts.data?.panels.flatMap((p) => (p.statement_id ? [p.statement_id] : []))),
+            ids: chartIds,
             texts: boardTexts(boards.data ?? []),
           },
         ),
