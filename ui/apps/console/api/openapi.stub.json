@@ -10682,6 +10682,62 @@
         }
       }
     },
+    "/api/v1/w/{ws}/computes/{compute}:resize": {
+      "post": {
+        "operationId": "computeResize",
+        "summary": "Another size (MANAGE); answers 202 with an operation. A running compute starts again.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "compute",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComputeResize"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Operation"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/w/{ws}/computes/{compute}:stop": {
       "post": {
         "operationId": "computeStop",
@@ -33380,6 +33436,15 @@
           },
           "limits": {
             "$ref": "#/components/schemas/ComputeLimits"
+          }
+        }
+      },
+      "ComputeResize": {
+        "type": "object",
+        "required": ["size"],
+        "properties": {
+          "size": {
+            "type": "string"
           }
         }
       },

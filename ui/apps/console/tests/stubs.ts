@@ -2830,7 +2830,9 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
   }
   if (
     method === "POST" &&
-    /^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/computes\/[^/]+(:start|:stop|\/sessions\/[^/]+:close)$/.test(path)
+    /^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/computes\/[^/]+(:start|:stop|:resize|\/sessions\/[^/]+:close)$/.test(
+      path,
+    )
   )
     return { id: "op-1", kind: "compute.start", state: "pending", created_at: NOW, finished_at: null };
   if (method === "POST" && path === "/api/v1/me/tokens")

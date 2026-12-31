@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
+import { WORKSPACE_PAGES } from "#lib/frame/menu.ts";
 import { activityPages, activityTabs, asked, filtersOn, opened, type ActivityTab } from "./tabs.ts";
 
 const of = (search: string) => new URLSearchParams(search);
@@ -11,7 +12,9 @@ describe("the tabs of Activity", () => {
     activityTabs(activityPages(menu, requests)).map((t) => t.id);
   it("are those the report names, with all of them first", () => {
     expect(ids(["queries", "alerts", "monitoring"])).toEqual(["activity", "queries", "alerts", "requests"]);
-    expect(ids(undefined)).toEqual(["activity", "queries", "alerts", "requests"]);
+    // Runs come with the Jobs page.
+    const runs = WORKSPACE_PAGES.has("jobs") ? ["runs"] : [];
+    expect(ids(undefined)).toEqual(["activity", "queries", ...runs, "alerts", "requests"]);
   });
   it("have no page of all where there is one kind only", () => {
     expect(ids(["queries"], false)).toEqual(["queries"]);

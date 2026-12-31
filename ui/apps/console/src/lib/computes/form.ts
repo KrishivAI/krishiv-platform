@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// The create and edit form's values and checks: a name is a DNS label of 1 to 63 characters and not `default`; the
+// The values and checks of a new compute and of the edit form: a name is a DNS label of 1 to 63 characters and not `default`; the
 // idle stop is seconds or null (always on); the engine a channel or a pin; limits above 0 or empty (the engine's
 // default): concurrency whole, memory in GiB and the time limit in minutes with up to 3 decimals, shown exactly
 // where they can be. An edit sends, and checks, only the fields the person changed. The server checks again and
@@ -8,7 +8,6 @@
 import type { components } from "#lib/api/schema.gen.ts";
 import * as fm from "#lib/i18n/gen/computes-form.ts";
 import type { Compute } from "./model";
-import { IDLE_DEFAULT } from "./model";
 
 export type ComputeChange = components["schemas"]["ComputeChange"];
 
@@ -53,20 +52,6 @@ function shown(value: number, scale: number): string {
   return String(Number((value / scale).toFixed(3)));
 }
 
-export function emptyForm(firstSize = ""): FormValues {
-  return {
-    name: "",
-    size: firstSize,
-    idle: IDLE_DEFAULT,
-    channel: "stable",
-    pin: "",
-    concurrency: "",
-    memoryGib: "",
-    timeLimitMin: "",
-    backend: "local",
-  };
-}
-
 export function formFrom(c: Compute): FormValues {
   const channel = (CHANNELS as readonly string[]).includes(c.engine_setting) ? (c.engine_setting as Channel) : "pin";
   const l = c.limits;
@@ -83,18 +68,23 @@ export function formFrom(c: Compute): FormValues {
   };
 }
 
-/** The field errors of a form; an empty object means it may be sent. `editing` skips the fields an edit keeps;
- * `initial` (an edit's start) skips a limit the person did not change, so a value set through the API or the CLI
- * that the form cannot write (256 MiB is 0.25 GiB; 100 s is 1.667 min) never blocks a save. */
-export function validate(v: FormValues, editing: boolean, initial?: FormValues): FieldErrors {
+/** What a new compute is asked for; the server fills in the rest. */
+export type NewValues = { name: string; size: string; idle_timeout: number | null };
+
+export function checkNew(v: NewValues): { name?: string; size?: string } {
+  const e: { name?: string; size?: string } = {};
+  if (v.name === "") e.name = fm.nameRequired();
+  else if (!NAME.test(v.name)) e.name = fm.nameInvalid();
+  else if (v.name === "default") e.name = fm.nameReserved();
+  if (v.size === "") e.size = fm.sizeRequired();
+  return e;
+}
+
+/** The field errors of an edit; an empty object means it may be sent. `initial` (the edit's start) skips a limit the
+ * person did not change, so a value set through the API or the CLI that the form cannot write (256 MiB is 0.25 GiB;
+ * 100 s is 1.667 min) never blocks a save. */
+export function validate(v: FormValues, initial?: FormValues): FieldErrors {
   const e: FieldErrors = {};
-  if (!editing) {
-    const name = v.name.trim();
-    if (name === "") e.name = fm.nameRequired();
-    else if (!NAME.test(name)) e.name = fm.nameInvalid();
-    else if (name === "default") e.name = fm.nameReserved();
-    if (v.size === "") e.size = fm.sizeRequired();
-  }
   if (v.channel === "pin" && !VERSION.test(v.pin.trim())) e.pin = fm.pinInvalid();
   for (const k of LIMITS) {
     const s = v[k].trim();
@@ -111,17 +101,6 @@ export function validate(v: FormValues, editing: boolean, initial?: FormValues):
 }
 
 const num = (s: string, scale: number) => (s.trim() === "" ? null : Math.round(Number(s.trim()) * scale));
-
-/** The body of `POST …/computes`. */
-export function createBody(v: FormValues): ComputeChange {
-  return {
-    name: v.name.trim(),
-    size: v.size,
-    kind: "shared",
-    backend: v.backend,
-    ...editable(v),
-  };
-}
 
 /** The JSON merge patch of `PATCH …/computes/{c}`: only the fields the person changed against the form as it
  * opened (`formFrom(before)`), a limit only when its own field changed, so a value the form shows rounded is never
@@ -244,3 +223,7 @@ export function fieldOfError(code: string): keyof FieldErrors | null {
       return null;
   }
 }
+
+/** The field a refusal belongs to: the server names the error in its class, older ones in the code. */
+export const refusedField = (e: { code: string; errorClass: string }): keyof FieldErrors | null =>
+  fieldOfError(e.errorClass) ?? fieldOfError(e.code);
