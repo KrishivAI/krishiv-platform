@@ -37,6 +37,8 @@ theirs. For now only an admin can save queries; everyone's text is still kept in
 
 ### Schedule a query
 
+A schedule is a job, so **Schedule** shows only when the server has Jobs open.
+
 **Schedule** makes a job that runs the text you see. Give it a name, choose when it runs, and the window shows the next
 times before you confirm. Later changes to the text do not change the job.
 

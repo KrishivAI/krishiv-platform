@@ -4,7 +4,7 @@
 // the version read, and a schedule makes a job of its text. The list beside the editor holds the saved queries.
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { statement, statements, typeSql, WS, type Json } from "./sql-page";
-import { NOW, stubApi } from "./stubs";
+import { CAPABILITIES, NOW, stubApi } from "./stubs";
 
 const NAME = "volume_by_symbol";
 const TITLE = "Volume by symbol";
@@ -206,6 +206,24 @@ test("a new query that is not saved is scheduled: the page says when it runs", a
   await expect(dialog).toHaveCount(0);
   await expect(heading(page)).toHaveText("New query");
   await expect(state(page).getByRole("link", { name: "Monday to Friday, 06:30" })).toBeVisible();
+});
+
+test("a server that does not have Jobs open: no Schedule, on a wide screen or a phone", async ({ page }) => {
+  const pages = CAPABILITIES.pages.filter((p) => p !== "jobs");
+  await stubApi(page, { [`GET ${WS}/me/capabilities`]: { json: { ...CAPABILITIES, pages } } });
+  await statements(page, {});
+  const answered = page.waitForResponse((r) => r.url().endsWith("/me/capabilities"));
+  await page.goto("/w/acme/sql");
+  await answered;
+  for (const size of [
+    { width: 1440, height: 900 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(size);
+    await expect(actions(page).getByRole("button", { name: "Run", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Save", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Schedule" })).toHaveCount(0);
+  }
 });
 
 const RESULT = {

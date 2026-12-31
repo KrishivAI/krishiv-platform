@@ -82,7 +82,7 @@
   import { Autosave, encodePath, pathProblem, tabName, type SaveIo, type SaveState } from "#lib/sql/saved.ts";
   import FileTabs from "#lib/sql/FileTabs.svelte";
   import { closeTab, DRAFT, openTab, parseTabs, pushClosed, renameTab, reopen, storeTabs } from "#lib/sql/tabs.ts";
-  import { workspaceIdQuery } from "#lib/session.ts";
+  import { capabilitiesQuery, workspaceIdQuery } from "#lib/session.ts";
   import { rememberSqlJobs, rememberSqlTabs, sqlJobs, sqlTabs } from "#lib/prefs.ts";
   import CatalogTree from "#lib/catalog/CatalogTree.svelte";
   import type { QueryRecord } from "#lib/queries/model.ts";
@@ -108,6 +108,9 @@
 
   const workspaceId = createQuery(() => workspaceIdQuery(ws));
   const usable = createQuery(() => usableComputesQuery(ws));
+  // A schedule is a job: it is offered once the server names Jobs, as Home reads it.
+  const caps = createQuery(() => capabilitiesQuery(ws));
+  const canSchedule = $derived(caps.data?.menu.includes("jobs") ?? false);
   const wsDefault = createQuery(() => defaultComputeQuery(ws));
   const compute = $derived(pickCompute(usable.data?.items ?? [], storedChoice(ws), wsDefault.data));
   const noCompute = $derived(usable.isSuccess && !wsDefault.isPending && compute === null);
@@ -899,7 +902,7 @@
 {/snippet}
 
 {#snippet schedule()}
-  {#if !fileBlocked && !made}
+  {#if canSchedule && !fileBlocked && !made}
     <button type="button" class="k-btn" aria-haspopup="dialog" onclick={() => ask("schedule")}>
       {#if !phone.current}<Icon name="jobs" small />{/if}{q.schedule()}
     </button>
