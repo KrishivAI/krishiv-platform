@@ -117,14 +117,15 @@ test.describe("one workspace or several", () => {
   const LIST = "GET /api/v1/org/workspaces";
   const ONE = { json: { items: [WORKSPACE] } };
   const PAGE = `/org/workspaces/${WORKSPACE.id}`;
-  const admin = (page: Page) => page.getByRole("navigation", { name: "Settings" });
+  const SETTINGS = "/w/acme/settings";
+  const settings = (page: Page) => page.getByRole("main");
 
   test("with one, the settings have no Workspaces, its pages are not found and the address still opens it", async ({
     page,
   }) => {
     const stubs = await stubApi(page, { [LIST]: ONE });
-    await page.goto("/org/people");
-    await expect(admin(page).getByRole("link", { name: "People" })).toBeVisible();
+    await page.goto(SETTINGS);
+    await expect(settings(page).getByRole("link", { name: "People" })).toBeVisible();
     // The list is answered: what is absent below is absent because of it.
     await stubs.idle();
     await expect(page.getByRole("link", { name: "Workspaces" })).toHaveCount(0);
@@ -170,8 +171,8 @@ test.describe("one workspace or several", () => {
 
   test("with two, the settings have Workspaces and the names are shown", async ({ page }) => {
     await stubApi(page);
-    await page.goto("/org/people");
-    await admin(page).getByRole("link", { name: "Workspaces" }).click();
+    await page.goto(SETTINGS);
+    await settings(page).getByRole("link", { name: "Workspaces" }).click();
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Workspaces");
     await expect(page.getByRole("main").getByRole("link", { name: "acme" })).toBeVisible();
     await page.goto("/w/acme/catalog");
@@ -185,11 +186,12 @@ test.describe("one workspace or several", () => {
   test("a list with a next page, or one that cannot be read, hides nothing", async ({ page }) => {
     const overrides: Overrides = { [LIST]: { json: { items: [WORKSPACE], next_page_token: "p2" } } };
     await stubApi(page, overrides);
-    await page.goto("/org/people");
-    await expect(admin(page).getByRole("link", { name: "Workspaces" })).toBeVisible();
+    await page.goto(SETTINGS);
+    await expect(settings(page).getByRole("link", { name: "Workspaces" })).toBeVisible();
     overrides[LIST] = { status: 403, json: {} };
     await page.reload();
-    await expect(admin(page).getByRole("link", { name: "Workspaces" })).toBeVisible();
+    await expect(settings(page).getByRole("link", { name: "Workspaces" })).toBeVisible();
+    await page.goto("/org/people");
     await expect(page.getByRole("columnheader", { name: "Workspaces" })).toBeVisible();
   });
 });

@@ -626,8 +626,6 @@ test("a tab whose code does not load says so without reloading the page, and off
   });
   await open(page);
   await expect(tab(page, "Who can reach what")).toBeVisible();
-  // The area's menu is a part of its own: it is there before the rest is refused.
-  await expect(page.getByRole("complementary", { name: "Settings" }).getByRole("link").first()).toBeVisible();
   failing = true;
   await tab(page, "Who can reach what").click();
   await expect(page.getByRole("heading", { name: "This part of the page did not load" })).toBeVisible();
@@ -685,8 +683,8 @@ test("people added to acme from People show here when the page is next open, wit
   const before = reads();
   await page.getByRole("button", { name: "Signed in as Asha Rao. Profile and sign out" }).click();
   await page.getByRole("menuitem", { name: "Settings" }).click();
-  await expect(page).toHaveURL(/\/org$/);
-  await page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "People", exact: true }).click();
+  await expect(page).toHaveURL(/\/w\/acme\/settings$/);
+  await page.getByRole("main").getByRole("link", { name: "People", exact: true }).click();
   await expect(page).toHaveURL(/\/org\/people$/);
   await page.getByRole("button", { name: "Invite", exact: true }).click();
   await page.getByLabel("People, one per line").fill("ana@example.com");
@@ -703,7 +701,7 @@ test("people added to acme from People show here when the page is next open, wit
     json: { ...WS_MEMBERS, items: [...WS_MEMBERS.items, row] },
   };
   await page.goBack();
-  await expect(page).toHaveURL(/\/org$/);
+  await expect(page).toHaveURL(/\/w\/acme\/settings$/);
   await page.goBack();
   await expect(page).toHaveURL(/\/w\/acme\/access$/);
   await expect.poll(reads).toBeGreaterThan(before);

@@ -134,8 +134,8 @@ test("Access, Settings and Queries render and ask the server for themselves when
   const report = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities";
   const stubs = await stubApi(page, { [`GET ${report}`]: NOT_SERVED });
   for (const [path, menu, entry] of [
-    ["access", "Settings", "Access"],
-    ["settings", "Settings", "General"],
+    ["access", "Workspace", "Home"],
+    ["settings", "Workspace", "Home"],
     ["queries", "Workspace", "Home"],
   ] as const) {
     const before = stubs.sent.length;
