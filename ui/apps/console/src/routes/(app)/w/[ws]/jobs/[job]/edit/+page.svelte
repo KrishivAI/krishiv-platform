@@ -58,15 +58,16 @@
   // Set by a `412`: the version someone else saved.
   let conflict = $state<number | undefined>();
   // Set by a refused `run_as`: the save to send again as the caller once they say yes.
-  let asking = $state<{ v: JobFormValues; before: Job } | undefined>();
+  let asking = $state<Save | undefined>();
   let askOpen = $state(false);
 
-  type Save = { v: JobFormValues; before: Job; asMe?: boolean };
+  /** `at`: the key the page read the job by, which holds the address's name or id. */
+  type Save = { v: JobFormValues; before: Job; at: readonly unknown[]; asMe?: boolean };
   let saved = $state(false);
   let left = false;
   onDestroy(() => (left = true));
   const save = createMutation(() => ({
-    mutationFn: async ({ v, before, asMe = false }: Save): Promise<Job> => {
+    mutationFn: async ({ v, before, at, asMe = false }: Save): Promise<Job> => {
       conflict = undefined;
       const patch = patchOf(v, before);
       if (Object.keys(patch).length === 0) return before;
@@ -86,7 +87,7 @@
           error.status === 403 &&
           error.code === "KRISHIV_JOB_RUN_AS_NOT_ALLOWED"
         ) {
-          asking = { v, before };
+          asking = { v, before, at };
           askOpen = true;
         }
         if (error instanceof ApiError && error.status === 412) {
@@ -99,10 +100,12 @@
         throw error;
       }
     },
-    onSuccess: async (j: Job) => {
-      keepAnswer(client, jobKeys.job(ws, j.id), j);
+    onSuccess: async (j: Job, { at }: Save) => {
+      // The job's page reads by id. When this page's own read says the job is gone, nothing leads there.
+      const kept = keepAnswer(client, at, j);
+      if (kept) keepAnswer(client, jobKeys.job(ws, j.id), j);
       await client.invalidateQueries({ queryKey: jobKeys.jobs(ws) });
-      if (left || base?.id !== j.id) return;
+      if (!kept || left || base?.id !== j.id) return;
       saved = true;
       await goto(resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: j.id }));
     },
@@ -169,7 +172,7 @@
     readonly={isManaged(before)}
     error={conflict !== undefined || askOpen ? null : save.error}
     {notes}
-    onsubmit={async () => values && save.mutateAsync({ v: $state.snapshot(values), before })}
+    onsubmit={async () => values && save.mutateAsync({ v: $state.snapshot(values), before, at: jobKeys.job(ws, name) })}
   />
 {:else}
   <div class="k-page">
