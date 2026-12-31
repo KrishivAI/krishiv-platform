@@ -60,7 +60,6 @@
     job: m.paletteNewJob,
     pipeline: m.paletteNewPipeline,
     alert: m.paletteNewAlert,
-    compute: m.paletteNewCompute,
   };
   // The page under the palette, as it is when the palette opens.
   const origin = $derived(open && ws !== undefined ? originOf(client, ws, new URL(location.href)) : {});

@@ -842,10 +842,15 @@ code {
     min-height: 44px;
   }
 }
+@media (max-width: 767px) {
+  .k-page-tabs {
+    gap: var(--space-4);
+  }
+}
 /* The narrowest phones (360 px): tabs stand closer, so a page's tabs stay in one row. */
 @media (max-width: 389px) {
-  .k-tabs .k-tab {
-    padding: 0 6px;
+  .k-page-tabs {
+    gap: var(--space-3);
   }
 }
 
@@ -1413,7 +1418,7 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
 /* ---------- Tabs, segmented ---------- */
 .k-tabs {
   display: flex;
-  gap: var(--space-1);
+  gap: var(--space-6);
   border-bottom: 1px solid var(--border);
   overflow-x: auto;
   scrollbar-width: none;
@@ -1424,12 +1429,12 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   align-items: center;
   gap: 6px;
   height: 40px;
-  padding: 0 12px;
+  padding: 0;
   flex: none;
   background: none;
   border: 0;
   color: var(--muted);
-  font-weight: 600;
+  font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
   text-decoration: none;
@@ -1443,8 +1448,8 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
 .k-tab:is([aria-selected="true"], [aria-current="page"])::after {
   content: "";
   position: absolute;
-  left: 8px;
-  right: 8px;
+  left: 0;
+  right: 0;
   bottom: -1px;
   height: 2px;
   background: var(--accent);
