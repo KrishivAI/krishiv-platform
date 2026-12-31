@@ -318,7 +318,7 @@ grants.
 | To | You need |
 |---|---|
 | See the connection with its host, port and database, and use it | `USE` on the connection |
-| Test it as it is saved | `USE` on the connection |
+| Test it as it is saved | `USE` on the connection, and to be a member of the workspace or hold a role there |
 | Test it with changes that are not saved | The rights that saving these changes needs |
 | See and change every option, rename it, delete it | `MANAGE` on the connection |
 | Rotate its password | `MANAGE` on the connection and on the secret with the password, and `USE` on the workspace |

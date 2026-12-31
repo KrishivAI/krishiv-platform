@@ -245,7 +245,9 @@ impl Bench {
         }
         assert_eq!(status, StatusCode::OK, "{body}");
         assert_eq!(body["kind"], "test");
-        assert_eq!(body["expires_in_seconds"], 30);
+        // Whole seconds, without the time that the claim itself took.
+        let left = body["expires_in_seconds"].as_u64().unwrap_or_default();
+        assert!((1..30).contains(&left), "{body}");
         operation_of(&body["task"]).map(Some)
     }
 
@@ -970,7 +972,195 @@ async fn what_happens_while_the_password_opens_decides_who_gets_it() -> TestResu
     let (status, body) = told?;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
     assert!(!body.to_string().contains(MARK));
-    b.assert_failed(id, "KRISHIV_CONNECTION_CHANGED").await
+    b.assert_failed(id, "KRISHIV_CONNECTION_CHANGED").await?;
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_organization_that_comes_while_the_password_opens_keeps_it_back() -> TestResult {
+    let mut b = bench().await?;
+    let slow = Slow(RootConnectionSecrets::new(Some(Arc::clone(&b.keys))));
+    b.external = External::new(b.w.db.store.clone(), Arc::new(slow)).with_wait(Duration::ZERO);
+    let id = b.begun().await?;
+    assert_eq!(b.claim(ONE).await?, Some(id));
+    let come = async {
+        until_released(&b, id).await?;
+        b.edit(
+            "INSERT INTO organizations (id, name, name_key) VALUES ($1, 'p', 'p')",
+            Uuid::new_v4(),
+        )
+        .await
+    };
+    let (told, come) = tokio::join!(b.resolve(id, ONE), come);
+    come?;
+    let (status, body) = told?;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(!body.to_string().contains(MARK));
+    // Nobody has the password, so no test passes with it.
+    assert_eq!(b.finish(id, ONE, all_passed()).await?, StatusCode::CONFLICT);
+    Ok(())
+}
+
+#[tokio::test]
+async fn no_change_crosses_a_password_that_is_handed_out() -> TestResult {
+    const COME: &str = "INSERT INTO organizations (id, name, name_key) VALUES ($1, 'p', 'p')";
+    let mut b = bench().await?;
+    let slow = Slow(RootConnectionSecrets::new(Some(Arc::clone(&b.keys))));
+    b.external = External::new(b.w.db.store.clone(), Arc::new(slow)).with_wait(Duration::ZERO);
+
+    // While the password is being handed out, no organization comes: not made, and not back from its deletion. And
+    // the connection, its workspace and its organization stay.
+    let gone = Uuid::new_v4();
+    b.edit(COME, gone).await?;
+    b.edit(
+        "UPDATE organizations SET deleted_at = now() WHERE id = $1",
+        gone,
+    )
+    .await?;
+    let id = b.begun().await?;
+    assert_eq!(b.claim(ONE).await?, Some(id));
+    let mut row = b.w.db.connect_admin().await?;
+    let mut late = b.w.db.connect_admin().await?;
+    sqlx::query("SET lock_timeout = '200ms'")
+        .execute(&mut late)
+        .await?;
+    let come = async {
+        until_released(&b, id).await?;
+        sqlx::query("BEGIN").execute(&mut row).await?;
+        sqlx::query("SELECT 1 FROM connection_tasks WHERE id = $1 FOR UPDATE")
+            .bind(id)
+            .execute(&mut row)
+            .await?;
+        b.w.until_one_waits().await?;
+        let mut refused = Vec::new();
+        for (sql, org) in [
+            (COME, Uuid::new_v4()),
+            (
+                "UPDATE organizations SET deleted_at = NULL WHERE id = $1",
+                gone,
+            ),
+            (
+                "DELETE FROM connections WHERE id = (SELECT connection_id FROM connection_tasks WHERE id = $1)",
+                id,
+            ),
+            (
+                "UPDATE workspaces SET state = 'deleting' WHERE id = $1",
+                b.w.ws,
+            ),
+            (
+                "UPDATE organizations SET deleted_at = now() WHERE id = $1",
+                b.w.org,
+            ),
+        ] {
+            let tried = sqlx::query(sql).bind(org).execute(&mut late).await;
+            let code = tried
+                .err()
+                .and_then(|e| Some(e.as_database_error()?.code()?.into_owned()));
+            refused.push(code);
+        }
+        sqlx::query("COMMIT").execute(&mut row).await?;
+        Ok::<_, Box<dyn Error>>(refused)
+    };
+    let (told, refused) = tokio::join!(b.resolve(id, ONE), come);
+    // `lock_not_available`: each waited for the hand-over.
+    let waited = Some("55P03".to_owned());
+    assert_eq!(refused?, vec![waited; 5]);
+    assert_eq!(told?.0, StatusCode::OK);
+    assert_eq!(
+        b.finish(id, ONE, all_passed()).await?,
+        StatusCode::NO_CONTENT
+    );
+
+    // One that is coming is waited for, and then the password stays.
+    let id = b.begun().await?;
+    assert_eq!(b.claim(ONE).await?, Some(id));
+    sqlx::query("BEGIN").execute(&mut row).await?;
+    sqlx::query(COME)
+        .bind(Uuid::new_v4())
+        .execute(&mut row)
+        .await?;
+    let come = async {
+        b.w.until_one_waits().await?;
+        sqlx::query("COMMIT").execute(&mut row).await?;
+        TestResult::Ok(())
+    };
+    let (told, come) = tokio::join!(b.resolve(id, ONE), come);
+    come?;
+    let (status, body) = told?;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(!body.to_string().contains(MARK));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_password_whose_commit_outlasts_the_task_goes_nowhere() -> TestResult {
+    let b = bench().await?;
+    let mut admin = b.w.db.connect_admin().await?;
+    // The commit that marks the value as open takes until the deadline is over.
+    sqlx::raw_sql(
+        "CREATE FUNCTION slow_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN \
+             PERFORM pg_sleep(extract(epoch FROM NEW.deadline - clock_timestamp()) + 0.2); RETURN NULL; END $$; \
+         CREATE CONSTRAINT TRIGGER slow_commit AFTER UPDATE ON connection_tasks DEFERRABLE INITIALLY DEFERRED \
+             FOR EACH ROW WHEN (OLD.opened_at IS NULL AND NEW.opened_at IS NOT NULL) EXECUTE FUNCTION slow_commit()",
+    )
+    .execute(&mut admin)
+    .await?;
+    let id = b.begun().await?;
+    assert_eq!(b.claim(ONE).await?, Some(id));
+    b.edit(
+        "UPDATE connection_tasks SET deadline = clock_timestamp() + interval '5 seconds' WHERE id = $1",
+        id,
+    )
+    .await?;
+    let (status, body) = b.resolve(id, ONE).await?;
+    let opened =
+        "SELECT count(*) FROM connection_tasks WHERE id = $1::uuid AND opened_at IS NOT NULL";
+    assert_eq!(b.w.count(opened, &id.to_string()).await?, 1);
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert!(!body.to_string().contains(MARK));
+    assert_eq!(
+        b.finish(id, ONE, all_passed()).await?,
+        StatusCode::NOT_FOUND
+    );
+    b.keep_house().await?;
+    b.assert_failed(id, "KRISHIV_CONNECTION_TEST_LOST").await
+}
+
+#[tokio::test]
+async fn a_wait_for_the_tasks_row_is_not_taken_off_twice() -> TestResult {
+    let mut b = bench().await?;
+    let slow = Slow(RootConnectionSecrets::new(Some(Arc::clone(&b.keys))));
+    b.external = External::new(b.w.db.store.clone(), Arc::new(slow)).with_wait(Duration::ZERO);
+    let id = b.begun().await?;
+    assert_eq!(b.claim(ONE).await?, Some(id));
+    let mut held = b.w.db.connect_admin().await?;
+    let hold = async {
+        until_released(&b, id).await?;
+        sqlx::query("BEGIN").execute(&mut held).await?;
+        sqlx::query("SELECT 1 FROM connection_tasks WHERE id = $1 FOR UPDATE")
+            .bind(id)
+            .execute(&mut held)
+            .await?;
+        b.w.until_one_waits().await?;
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        sqlx::query("COMMIT").execute(&mut held).await?;
+        TestResult::Ok(())
+    };
+    let (told, hold) = tokio::join!(b.resolve(id, ONE), hold);
+    hold?;
+    let (status, target) = told?;
+    assert_eq!(status, StatusCode::OK);
+    let told = target["expires_in_seconds"].as_f64().unwrap_or_default();
+    // Asked later than the answer was made, so never more than was left then.
+    let left: f64 = sqlx::query_scalar(
+        "SELECT extract(epoch FROM deadline - clock_timestamp())::float8 FROM connection_tasks WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_one(&mut held)
+    .await?;
+    assert!(told <= 22.0 && told > left - 2.0, "{told} of {left}");
+    Ok(())
 }
 
 #[tokio::test]
@@ -1052,6 +1242,12 @@ async fn an_organization_admin_tests_only_from_inside_the_workspace() -> TestRes
     let told = b.test(admin, None).await?.answer;
     assert_eq!(code(&told), (403, "permission_denied"), "{}", told.body);
     let all = "SELECT count(*) FROM connection_tasks WHERE kind = $1";
+    assert_eq!(b.w.count(all, "test").await?, 0);
+
+    // A grant on the workspace does not let them read its operations either.
+    b.w.grant(admin, "USE", "", "workspace", b.w.ws).await?;
+    let told = b.test(admin, None).await?.answer;
+    assert_eq!(code(&told), (403, "permission_denied"), "{}", told.body);
     assert_eq!(b.w.count(all, "test").await?, 0);
 
     b.edit(
