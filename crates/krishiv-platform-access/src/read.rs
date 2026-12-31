@@ -87,7 +87,7 @@ pub struct Stamp {
     /// `principals.event_seq` of the principal, 0 when it has no row.
     pub principal: i64,
     /// `principals.version` of the principal, 0 when it has no row: every writer of its `state` raises it
-    /// (`oidc_callback`'s activation among them; a sign-in's `last_sign_in_at` does not, and no decision reads
+    /// (`provider_sign_in`'s activation among them; a sign-in's `last_sign_in_at` does not, and no decision reads
     /// that), so a state change that does not raise `event_seq` still changes the stamp.
     pub principal_version: i64,
 }

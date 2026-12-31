@@ -11,7 +11,7 @@
 //!   stays `pending`, and their restricted session lives only as long as the code ([`session::find`]); a new code
 //!   ends the sessions opened with the earlier one.
 //! - **`oidc_only`:** answers the provider's address and sets the state cookie, as `/auth/oidc/{provider}:begin`.
-//!   The first sign-in there uses the code up (`crate::oidc_callback`).
+//!   The first sign-in there uses the code up (`crate::provider_sign_in`).
 //!
 //! **Refusals.** An unknown, malformed, used or expired code, and one whose person is no longer in the state the
 //! code is for, answer the same `404`, as `GET /auth/invitations/{code}` does. The route is public and limited per

@@ -224,8 +224,7 @@ fn identity(claims: &IdClaims) -> Identity {
     }
 }
 
-/// [`provider_sign_in::bind`] for an OIDC provider, under the provider row's issuer, which `redeem` checked the
-/// token's against: a later caller cannot bind under an issuer the provider row does not have.
+/// The bind of [`crate::provider_sign_in`] for an OIDC provider, under the provider row's issuer and not the claims'.
 ///
 /// # Errors
 /// A database refusal.

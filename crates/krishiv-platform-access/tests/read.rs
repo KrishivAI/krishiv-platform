@@ -443,7 +443,7 @@ async fn a_cache_that_missed_the_event_does_not_serve_past_a_raised_version() ->
     Ok(())
 }
 
-/// A state change that raises only the row's `version` (as `oidc_callback`'s activation does), not `event_seq`,
+/// A state change that raises only the row's `version` (as `provider_sign_in`'s activation does), not `event_seq`,
 /// still changes the stamp.
 #[tokio::test]
 async fn a_state_change_that_raises_only_the_row_version_is_not_served_from_the_cache() -> TestResult

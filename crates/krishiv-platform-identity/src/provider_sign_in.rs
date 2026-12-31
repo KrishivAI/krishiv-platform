@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! The part of a sign-in through a provider that is the same for every sign-in method: what follows once the method
-//! has proven who the person is ([`Identity`]), and what a refusal writes and answers. A method (OpenID Connect:
+//! has proven who the person is (`Identity`), and what a refusal writes and answers. A method (OpenID Connect:
 //! [`crate::oidc_callback`]) checks its provider's answer; it names no person and opens no session.
 //!
 //! **The bind (section 2 rule 3), in one transaction with the session and the record.** A subject already bound signs
@@ -41,6 +41,7 @@ use sha2::{Digest, Sha256};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use crate::oidc_sign_in::check_next;
 use crate::routes::{AuthApi, Caller, action, commit, internal, store_failure};
 use crate::session::{self, Origin, Stage};
 
@@ -54,6 +55,7 @@ pub const UNAVAILABLE: &str = "/login?error=unavailable";
 pub const START_AGAIN: &str = "/login?error=start_again";
 
 /// Why a callback signed nobody in: the audit record's reason word. The browser is told only [`Refusal::location`].
+/// The words that name a `code`, a token or a nonce are OpenID Connect's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
     /// No `state`, a malformed query, a `state` this install did not sign or that has lapsed, or no key.
@@ -147,7 +149,7 @@ impl From<Refusal> for Stop {
 
 /// Who a method proved the person to be, as the provider says it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Identity {
+pub(crate) struct Identity {
     /// The provider's lasting id of the person.
     pub subject: String,
     /// Their address.
@@ -156,12 +158,15 @@ pub struct Identity {
     pub email_verified: Option<bool>,
 }
 
-/// The provider a person was proven by, from its row.
+/// The provider a person was proven by. All of it is from the provider's row, never from the provider's answer: an
+/// issuer taken from an answer would let one provider sign in the people of another.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Prover<'a> {
     /// Its name.
     pub name: &'a str,
-    /// The text its subjects are kept under (`oidc_subjects.issuer`).
+    /// The text its subjects are kept under (`oidc_subjects.issuer`). All methods share that column, so the text must
+    /// be one no provider of another method can have: OpenID Connect's is the issuer's address, and another method
+    /// needs a form that is no `http` or `https` address.
     pub issuer: &'a str,
     /// Whether it owns its email domains.
     pub owns_email_domains: bool,
@@ -187,12 +192,20 @@ pub(crate) struct Attempt<'a> {
 
 impl Attempt<'_> {
     /// Signs the proven person in, or refuses: the bind, the session and the record in one transaction.
+    ///
+    /// The method has done its own checks before this: the browser is the one that began, the provider's answer is
+    /// genuine, meant for this install and not used before, and the provider is enabled. `prover` and
+    /// [`Attempt::provider_id`] are of the same provider row. `next` is checked here, whatever the method did.
     pub(crate) async fn finish(
         &self,
         prover: &Prover<'_>,
         identity: &Identity,
         next: Option<&str>,
     ) -> Result<Response, HttpError> {
+        let location = match landing(next) {
+            Ok(location) => location,
+            Err(refusal) => return self.refuse(refusal).await,
+        };
         let mut tx = self
             .api
             .store()
@@ -263,7 +276,6 @@ impl Attempt<'_> {
             .map_err(|e| store_failure(&e))?;
         commit(tx).await?;
 
-        let location = next.unwrap_or("/");
         see_other(
             location,
             &self.clear_cookie,
@@ -340,13 +352,12 @@ impl Attempt<'_> {
 }
 
 /// Section 2 rule 3 in the caller's organization transaction (the module doc): the person a subject signs in, or
-/// why none. `issuer` is the text the provider's subjects are kept under, from the provider's row and never from the
-/// answer alone. A refusal may follow writes ([`Refusal::Raced`] comes after the subject's insert): a caller rolls the
+/// why none. `issuer` is [`Prover::issuer`]. A refusal may follow writes ([`Refusal::Raced`] comes after the subject's insert): a caller rolls the
 /// transaction back on any refusal.
 ///
 /// # Errors
 /// A database refusal.
-pub async fn bind(
+pub(crate) async fn bind(
     conn: &mut PgConnection,
     org_id: Uuid,
     issuer: &str,
@@ -459,6 +470,13 @@ async fn bound_person(
     }))
 }
 
+/// Where a sign-in lands: `next` when it is a path of this origin ([`check_next`]), `/` when there is none.
+fn landing(next: Option<&str>) -> Result<&str, Refusal> {
+    let next = next.unwrap_or("/");
+    check_next(next).map_err(|_| Refusal::Next)?;
+    Ok(next)
+}
+
 /// `303` to `location`, clearing the sign-in's cookie, and setting `session` when given.
 fn see_other(
     location: &str,
@@ -514,6 +532,20 @@ mod tests {
             Refusal::TokenRefused,
         ] {
             assert_eq!(other.location(), START_AGAIN, "{other:?}");
+        }
+    }
+
+    #[test]
+    fn a_sign_in_lands_on_a_path_of_this_origin_only() {
+        assert_eq!(landing(None), Ok("/"));
+        assert_eq!(landing(Some("/w/one?tab=2")), Ok("/w/one?tab=2"));
+        for other in [
+            "",
+            "https://other.example",
+            "//other.example",
+            "/\\other.example",
+        ] {
+            assert_eq!(landing(Some(other)), Err(Refusal::Next), "{other:?}");
         }
     }
 
