@@ -8,7 +8,7 @@ use std::process::Command;
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{PipelineId, PlatformId as _};
-use platformd::backup::pipelines::{CONFIRM, start_each};
+use platformd::backup::pipelines::{CONFIRM, start_each, start_one};
 use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -106,5 +106,44 @@ async fn all_goes_on_after_a_refusal_and_says_which_wait() -> TestResult {
     assert!(done.whole().is_ok());
     let done = start_each(&mut owner).await?;
     assert_eq!(done.to_string(), "No pipeline waits.\n");
+    Ok(())
+}
+
+/// One word is for one pipeline: an id that two workspaces have starts neither.
+#[tokio::test]
+async fn an_id_of_two_workspaces_starts_neither() -> TestResult {
+    let db = TestDb::new().await?;
+    let mut admin = db.connect_admin().await?;
+    sqlx::query("SET session_replication_role = replica")
+        .execute(&mut admin)
+        .await?;
+    let (id, other) = (Uuid::now_v7(), Uuid::now_v7());
+    for (workspace, name) in [(id, "a"), (other, "b")] {
+        sqlx::query(
+            "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region) \
+             VALUES ($1, $1, $2, $2, $2, 'local')",
+        )
+        .bind(workspace)
+        .bind(name)
+        .execute(&mut admin)
+        .await?;
+        sqlx::query(
+            "INSERT INTO pipelines (org_id, workspace_id, id, name, name_key, owner_principal, storage_uri, \
+             current_version_id, created_by, writer_unproven) \
+             VALUES ($1, $1, $2, 'p', 'p', $1, $1::text, $1, $1, true)",
+        )
+        .bind(workspace)
+        .bind(id)
+        .execute(&mut admin)
+        .await?;
+    }
+    let mut owner = db.connect(Role::Owner).await?;
+    let refused = start_one(&mut owner, id).await;
+    assert!(
+        matches!(&refused, Err(e) if e.to_string().contains("more than one workspace")),
+        "{refused:?}"
+    );
+    assert_eq!(start_each(&mut owner).await?.started.len(), 2);
+    assert!(start_one(&mut owner, id).await.is_err(), "it waits no more");
     Ok(())
 }

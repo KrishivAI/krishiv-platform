@@ -96,12 +96,30 @@ pub async fn waiting(var: impl Fn(&str) -> Option<String>) -> Result<Waiting, Se
 /// As [`waiting`]; also when no such pipeline waits, the install is held, or a run of it may still be at work.
 pub async fn start(var: impl Fn(&str) -> Option<String>, id: Uuid) -> Result<(), ServeError> {
     let mut conn = connect(var).await?;
-    if pipelines::start(&mut conn, id).await? {
+    start_one(&mut conn, id).await
+}
+
+/// [`start`] over an open connection of the owner role.
+///
+/// # Errors
+/// As [`start`]; also when pipelines of two workspaces have this id, for the word is given for one of them.
+pub async fn start_one(conn: &mut PgConnection, id: Uuid) -> Result<(), ServeError> {
+    let mut waiting = pipelines::marked(conn).await?;
+    waiting.retain(|pipeline| pipeline.id == id);
+    let shown = PipelineId::from_uuid(id);
+    if let [_, _, ..] = waiting.as_slice() {
+        return Err(ServeError::Config(format!(
+            "pipelines of more than one workspace have the id {shown}; use --all once the old runs of every pipeline \
+             are stopped"
+        )));
+    }
+    if let Some(pipeline) = waiting.first()
+        && pipelines::start(conn, pipeline).await?
+    {
         return Ok(());
     }
     Err(ServeError::Config(format!(
-        "no pipeline {} waits since a restore",
-        PipelineId::from_uuid(id)
+        "no pipeline {shown} waits since a restore"
     )))
 }
 
@@ -121,7 +139,7 @@ pub async fn start_all(var: impl Fn(&str) -> Option<String>) -> Result<Done, Ser
 pub async fn start_each(conn: &mut PgConnection) -> Result<Done, ServeError> {
     let mut done = Done::default();
     for pipeline in pipelines::marked(conn).await? {
-        match pipelines::start(conn, pipeline.id).await {
+        match pipelines::start(conn, &pipeline).await {
             Ok(true) => done.started.push(pipeline),
             // Another command was first.
             Ok(false) => {}

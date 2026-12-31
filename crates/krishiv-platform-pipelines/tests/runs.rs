@@ -1407,7 +1407,7 @@ impl Running {
     async fn confirm_stopped(&self) -> Fallible {
         let mut owner = self.case.db.connect(Role::Owner).await?;
         for pipeline in marked(&mut owner).await? {
-            assert!(start(&mut owner, pipeline.id).await?);
+            assert!(start(&mut owner, &pipeline).await?);
         }
         Ok(())
     }
