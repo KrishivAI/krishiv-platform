@@ -318,8 +318,9 @@ schema, or to be a workspace admin. The schema cannot be one of a foreign catalo
 - **Drop it** with `DELETE /api/v1/w/{ws}/objects/{id}`. A dropped secret does not go to **Recently deleted**.
 
 An answer `503` with the class `KRISHIV_SECRET_KEY_UNAVAILABLE` says that the install has no
-[root key](../reference/install.md#the-root-key), or cannot read it. With the class `KRISHIV_SECRET_KEY_REFUSED`, the key that protects your organization's secrets
-refused: ask whoever manages that key to allow it again. Nothing was stored in either case.
+[root key](../reference/install.md#the-root-key), or cannot read it. With the class
+`KRISHIV_SECRET_KEY_REFUSED`, the key service that protects your organization's secrets refused to use the key: ask
+whoever manages it to allow it again. Nothing was stored in either case.
 
 ### Create one
 

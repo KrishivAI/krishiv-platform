@@ -95,7 +95,7 @@ impl SecretVault for Turned {
             }
             let left = self
                 .stale
-                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
             match left {
                 Ok(_) => Ok(Box::new(Old) as Box<dyn VaultKey>),
                 Err(_) => self.vault.ready(organization).await,
@@ -932,7 +932,11 @@ async fn a_key_replaced_before_the_write_is_taken_again() -> TestResult {
     // One that is always replaced ends the call, and nothing is changed.
     w.turn(usize::MAX, false)?;
     let (status, _, body) = w.rotate(w.boss, id, json!({"value": "x"})).await?;
-    assert!(status >= 409, "{status} {body}");
+    assert_eq!(
+        (status, &body["error"]["code"]),
+        (500, &json!("internal")),
+        "{body}"
+    );
     w.turn(0, true)?;
     let (status, _, body) = w.rotate(w.boss, id, json!({"value": "x"})).await?;
     assert_eq!(
@@ -1012,6 +1016,8 @@ async fn a_secret_of_another_workspace_is_absent() -> TestResult {
     .await?;
     tx.commit().await?;
     w.ws = other;
+    // The caller may use the other workspace: what follows is absent, not refused.
+    assert_eq!(names(&w.ok(w.boss, "secrets").await?), [""; 0]);
     let (status, ..) = w.rotate(w.boss, id, json!({"value": "w"})).await?;
     assert_eq!(status, 404);
     let path = format!("secrets/{id}");

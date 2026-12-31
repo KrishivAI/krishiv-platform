@@ -4,5 +4,5 @@
   to the first two.
 - Upgrade: an install from before the root key has none; make it before you store a secret (`docs/reference/install.md`,
   "The root key").
-- Fixed: a request that carries a password or a one-time code (`password:change`, `totp:finish`) ignores its
-  `Idempotency-Key`, so no hash of the secret is kept, not even while the call runs.
+- Fixed: a request that carries a password or a one-time code (`password:change`, `totp:finish`, the sign-ins) ignores
+  its `Idempotency-Key`, so no hash of the secret is kept, not even while the call runs.

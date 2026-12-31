@@ -21,10 +21,9 @@
 //!
 //! **A `Public` entry is never keyed**. A `Public` route has no
 //! `Idempotency-Key` in its document, yet some answer a secret (`/auth/token`'s `access_token`, the device sign-in
-//! codes) and some read a credential the request carries (`sign-out` reads the session). The frame keys a `POST` by
-//! whether the request carries a `Caller`; so the authentication layer never puts a `Caller` on a `Public` entry's
-//! request (or the middleware skips a `Public` entry), or a client that still holds a token and sends a key to
-//! `/auth/token` gets the new token stored for 24 hours. That switch is owed with the one above (#10b).
+//! codes) and some read a credential the request carries (`sign-out` reads the session). The frame leaves the key
+//! layer off a `Public` entry, so a client that still holds a token and sends a key to `/auth/token` has neither the
+//! new token nor a hash of the request stored.
 //! [`PUBLIC_SECRET_ANSWERS`] lists the `Public` `POST`s whose answer carries a secret, and `tests/openapi.rs` fails
 //! in both directions against it.
 //!
