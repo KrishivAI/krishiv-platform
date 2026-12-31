@@ -777,6 +777,32 @@ fn preflight_names_everything_missing_in_one_line_and_writes_nothing() {
 }
 
 #[test]
+fn without_ss_the_ports_are_read_from_proc_and_an_lsof_that_always_succeeds_is_not_asked() {
+    let m = Machine::new("ao1-preflight-no-ss");
+    ok(std::fs::remove_file(m.bin.join("ss")));
+    // BusyBox's lsof: it ignores what it is asked for and succeeds.
+    write_exec(&m.bin.join("lsof"), "#!/bin/sh\nexit 0\n");
+    ok(std::fs::create_dir_all(m.stub.join("proc/net")));
+    // 8470 listens on IPv4 and 8473 on IPv6; 8471 is only one end of a connection.
+    ok(std::fs::write(
+        m.stub.join("proc/net/tcp"),
+        "  sl  local_address rem_address   st\n   0: 0100007F:2116 00000000:0000 0A\n   1: 0100007F:2117 0100007F:9C40 01\n",
+    ));
+    ok(std::fs::write(
+        m.stub.join("proc/net/tcp6"),
+        "  sl  local_address remote_address st\n   0: 00000000000000000000000000000000:2119 00000000000000000000000000000000:0000 0A\n",
+    ));
+    m.set("df_avail", "1000");
+    let o = m.install(&["--form", "compose"]);
+    assert_eq!(code(&o), 2, "{}", stderr(&o));
+    let dir = m.dir().display().to_string();
+    assert_eq!(
+        stderr(&o).trim_end(),
+        format!("missing: port 8470 in use | port 8473 in use | 10 GB free disk in {dir}")
+    );
+}
+
+#[test]
 fn the_binary_form_is_refused_and_a_machine_without_docker_is_asked_for_it() {
     let m = Machine::new("ao1-no-binary");
     for args in [

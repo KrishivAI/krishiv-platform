@@ -225,6 +225,10 @@ say "form: $form"
 port_in_use() {
   if have ss; then
     ss -ltn 2>/dev/null | awk 'NR > 1 { print $4 }' | grep -Eq "[:.]$1\$"
+  elif [ -r "$PROC/net/tcp" ]; then
+    # Before lsof: BusyBox's ignores its arguments and succeeds for every port. State 0A is LISTEN.
+    cat "$PROC/net/tcp" "$PROC/net/tcp6" 2>/dev/null |
+      awk -v p="$(printf '%04X' "$1")" '$4 == "0A" && $2 ~ (":" p "$") { found = 1 } END { exit !found }'
   elif have lsof; then
     lsof -nP "-iTCP:$1" -sTCP:LISTEN >/dev/null 2>&1
   elif have nc; then
