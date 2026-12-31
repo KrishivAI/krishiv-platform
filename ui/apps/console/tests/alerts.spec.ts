@@ -76,9 +76,9 @@ test("a person who may not create alerts is offered none, and the form's page sa
   await expect(create(page)).toHaveCount(0);
 });
 
-test("every alert page says that alerts are not checked on a schedule yet", async ({ page }) => {
+test("every alert page says that alerts send no messages yet", async ({ page }) => {
   await open(page, "/w/acme/alerts");
-  const said = page.getByText("Alerts are not checked on a schedule yet. Open one to evaluate it.");
+  const said = page.getByText("Alerts do not send messages yet. Open one to see its state.");
   for (const path of ["/w/acme/alerts", "/w/acme/alerts/new", LATE_PAGE, `${LATE_PAGE}/edit`]) {
     await page.goto(path);
     await expect(said, path).toBeVisible();
@@ -106,12 +106,19 @@ test("a workspace without alerts, and an alert that is not there", async ({ page
   await expect(page.getByText("No such alert")).toBeVisible();
 });
 
+test("an alert that is off keeps no compute running", async ({ page }) => {
+  await open(page, LATE_PAGE, alertPages({ enabled: false }));
+  const cost = page.getByRole("region", { name: "What it runs on" });
+  await expect(cost).toContainText("It stops again after");
+  await expect(cost).not.toContainText("keeps the compute running");
+});
+
 test("an alert says its condition, what it runs, what that costs and how it went", async ({ page }) => {
   await open(page, LATE_PAGE);
   await expect(title(page, "Late orders")).toBeVisible();
   const condition = page.getByRole("region", { name: "Condition" });
   await expect(condition).toContainText("Triggers when the highest value of late is above 100.");
-  await expect(condition).toContainText("Every 5 minutes, not running yet");
+  await expect(condition).toContainText("Every 5 minutes");
   await expect(condition).toContainText("The condition has held for 10 minutes");
   await expect(condition).toContainText("A panel of sales");
   await expect(page.getByRole("region", { name: "Query", exact: true }).last()).toContainText("FROM sales.orders");
@@ -176,11 +183,7 @@ test("turning off and on names the version read, and somebody else's change is r
   const { sent, bodies } = await open(page, LATE_PAGE, overrides);
   overrides[`GET ${ONE}`] = { json: off };
   await page.getByRole("button", { name: "Turn off" }).click();
-  await expect(
-    page.getByText(
-      "This alert is off. Once alerts are checked on a schedule, this one is left out until you turn it on.",
-    ),
-  ).toBeVisible();
+  await expect(page.getByText("This alert is off, so it is not checked until you turn it on.")).toBeVisible();
   expect(bodies("PATCH", ONE)).toEqual([{ enabled: false }]);
   expect(sent("PATCH", ONE)[0]?.match).toContain("3");
 
@@ -244,7 +247,7 @@ test("a new alert: what is missing is named, then it is made of the text the for
   await page.getByLabel("Evaluate every (minutes)").fill("5");
   const summary = page.getByRole("complementary", { name: "Summary" });
   await expect(summary).toContainText("Triggers when the first value of late is above 100.");
-  await expect(summary).toContainText("Every 5 minutes, not running yet");
+  await expect(summary).toContainText("Every 5 minutes");
   await expect(summary).toContainText("It runs as you, with your rights.");
 
   overrides[`POST ${WS}/alerts`] = refusal(409, "KRISHIV_OBJECT_NAME_TAKEN");
