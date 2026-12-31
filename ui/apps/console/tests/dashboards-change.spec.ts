@@ -313,6 +313,66 @@ test("a new chart runs again on the compute that somebody else gave the dashboar
   await expect(added.getByRole("group", { name: /bar chart, 3 bars/ })).toBeVisible();
 });
 
+/** The saved query reads the region, and a chart of it is added with EU chosen. */
+async function addByRegion(page: Page) {
+  const overrides = editPage();
+  const list = (overrides[`GET ${WS}/saved-queries`] as { json: { items: object[] } }).json.items;
+  const sql = "SELECT * FROM late WHERE region = :region";
+  const document = { version: 1, title: "Late", sql, parameters: [{ name: "region", type: "string" }] };
+  overrides[`GET ${WS}/saved-queries/${LATE}`] = { json: { ...list[0], document } };
+  const opened = await open(page, overrides, `${SALES_PAGE}?v.region=EU&change=1`);
+  await button(page, "New chart from a query").click();
+  const dialog = page.getByRole("dialog", { name: "New chart" });
+  await dialog.getByLabel("Query").selectOption({ label: "Late orders by customer" });
+  await dialog.getByRole("button", { name: "Run" }).click();
+  await expect(dialog.getByRole("group", { name: /bar chart, 3 bars/ })).toBeVisible();
+  await dialog.getByLabel("Name").fill("Who waits");
+  await dialog.getByRole("button", { name: "Add" }).click();
+  await expect(dialog).toHaveCount(0);
+  const regions = () =>
+    opened.stubs.sent
+      .filter((s) => s.path === `${WS}/statements` && s.request.method() === "POST")
+      .map(
+        (s) =>
+          (s.request.postDataJSON() as { parameters: Record<string, { value: unknown }> }).parameters.region?.value,
+      );
+  /** Somebody else saves these filters first. */
+  const saveFirst = async (variables: object[]) => {
+    overrides[`PATCH ${ONE}`] = { status: 412, json: { error: { code: "PRECONDITION_FAILED", message: "stale" } } };
+    overrides[`GET ${ONE}`] = { json: held(5, { ...DOCUMENT, variables }) };
+    await button(page, "Done").click();
+    await expect(page.getByRole("alert").filter({ hasText: "Somebody else saved this dashboard" })).toBeVisible();
+    delete overrides[`PATCH ${ONE}`];
+  };
+  return { ...opened, regions, saveFirst };
+}
+
+test("a new chart runs again when somebody else takes the chosen value out of its filter", async ({ page }) => {
+  const { regions, saveFirst } = await addByRegion(page);
+  expect(regions()).toEqual(["EU"]);
+  await saveFirst(
+    DOCUMENT.variables.map((v) => (v.name === "region" ? { ...v, kind: { type: "list", values: ["US"] } } : v)),
+  );
+  // Without the choice the filter means all.
+  await expect.poll(regions).toEqual(["EU", null]);
+});
+
+test("a new chart whose filter somebody else removed says so, and is not saved", async ({ page }) => {
+  const { sent, saveFirst } = await addByRegion(page);
+  await saveFirst(DOCUMENT.variables.filter((v) => v.name !== "region"));
+  const added = page.getByRole("region", { name: "Who waits", exact: true });
+  await expect(added).toContainText("This query reads a value this dashboard does not have.");
+  await expect(added.getByRole("group", { name: /bar chart/ })).toHaveCount(0);
+  const before = sent.length;
+  await button(page, "Done").click();
+  await expect(page.getByRole("alert").filter({ hasText: "Not saved yet" })).toContainText(
+    "Who waits: it reads a value this dashboard does not have.",
+  );
+  expect(sent).toHaveLength(before);
+  await button(page, "Remove: Who waits").click();
+  await expect(page.getByRole("alert").filter({ hasText: "Not saved yet" })).toHaveCount(0);
+});
+
 test("nothing can be moved while it is being saved", async ({ page }) => {
   let answer = () => {};
   const gate = new Promise<void>((go) => (answer = go));

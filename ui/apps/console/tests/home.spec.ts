@@ -4,7 +4,7 @@
 // first day before there is a table; and a person who can open no data.
 import { expect, test, type Page } from "@playwright/test";
 import { LATE_PAGE } from "./alerts-stubs";
-import { DASHBOARDS, DOCUMENT, SALES, SALES_PAGE } from "./dashboards-stubs";
+import { DASHBOARDS, DOCUMENT, MINE, SALES, SALES_PAGE } from "./dashboards-stubs";
 import { BUSY_HOME, FIRST_DAY, INVITED } from "./home-stubs";
 import {
   ACCESS_REQUESTS_PAGE,
@@ -265,7 +265,7 @@ test("a compute that is about to stop is left to stop", async ({ page }) => {
 });
 
 test("many empty schemas are still a first day, and a table in the last of them is found", async ({ page }) => {
-  const schemas = Array.from({ length: 24 }, (_, i) => ({
+  const schemas = Array.from({ length: 240 }, (_, i) => ({
     id: `sch_${i}`,
     catalog_id: CATALOGS.items[0]?.id,
     name: `s${i}`,
@@ -283,7 +283,7 @@ test("many empty schemas are still a first day, and a table in the last of them 
   await page.goto("/w/acme");
   await expect(main(page).getByRole("heading", { name: "There is no data yet" })).toBeVisible();
   const table = { json: { items: [{ id: "obj_t", name: "t", kind: "table" }] } };
-  await stubApi(page, { ...day, [at("schemas/sch_23/objects")]: table });
+  await stubApi(page, { ...day, [at("schemas/sch_239/objects")]: table });
   await page.reload();
   await expect(main(page).getByText("Nothing needs you, and nothing is running.")).toBeVisible();
   await expect(main(page).getByRole("heading", { name: "There is no data yet" })).toHaveCount(0);
@@ -372,13 +372,22 @@ test("the page says nothing runs only after every list has answered", async ({ p
 });
 
 test("a query list that cannot be read says so and leaves the recent work without names", async ({ page }) => {
-  await stubApi(page, { [at("queries")]: FAILS });
+  await stubApi(page);
+  // What runs now has a state in its request; the history alone fails.
+  let failed = 0;
+  await page.route(/\/api\/v1\/w\/[^/]+\/queries\?/, (route) => {
+    if (new URL(route.request().url()).searchParams.has("status")) return route.fallback();
+    failed += 1;
+    return route.fulfill(FAILS);
+  });
   await page.goto("/w/acme");
   // The read is repeated twice first.
   await expect(main(page).getByRole("alert")).toHaveCount(1, { timeout: 15_000 });
+  // The fourth of the recent work runs now, which was read: it is shown there and not twice.
   const recent = rows(page, "Continue");
-  await expect(recent).toHaveCount(4);
+  await expect(recent).toHaveCount(3);
   await expect(recent.first()).toContainText("Query");
+  expect(failed).toBe(3);
   await expect(main(page).getByText("Nothing needs you, and nothing is running.")).toHaveCount(0);
 });
 
@@ -466,4 +475,29 @@ test("the charts are of the dashboard changed last, not of the first by name", a
   });
   await page.goto("/w/acme");
   await expect(main(page).locator(".db-panel").first()).toBeVisible();
+});
+
+test("a chart of another dashboard does not show the rows of the last one", async ({ page }) => {
+  const overrides: Overrides = { ...BUSY_HOME };
+  await stubApi(page, overrides);
+  let asked = 0;
+  await page.route(`**/dashboards/${MINE.id}:run`, () => {
+    asked += 1; // It is not answered: the charts wait.
+  });
+  await page.goto("/w/acme");
+  const tile = (name: string) => main(page).getByRole("region", { name, exact: true });
+  await expect(tile("Orders by day").locator("svg").first()).toBeVisible({ timeout: 15_000 });
+  // The other one is saved last now, with charts under the same ids.
+  const panels = DOCUMENT.panels.map((p) => ({ ...p, title: `Loaded ${p.title}` }));
+  const document = { ...DOCUMENT, compute: null, title: MINE.title, panels };
+  overrides[at("dashboards")] = {
+    json: { items: DASHBOARDS.items.map((d) => (d.id === MINE.id ? { ...d, updated_at: NOW } : d)) },
+  };
+  overrides[at(`dashboards/${MINE.id}`)] = { json: { ...MINE, document } };
+  await page.clock.setFixedTime(Date.parse(NOW) + 6 * 60_000);
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect(tile("Loaded Orders by day")).toBeVisible();
+  await expect.poll(() => asked).toBe(1);
+  await expect(tile("Loaded Orders by day").locator(".db-body")).toHaveAttribute("aria-busy", "true");
+  await expect(tile("Loaded Orders by day").getByRole("group")).toHaveCount(0);
 });
