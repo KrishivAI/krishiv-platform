@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The shapes of the alerts' routes: alerts with their evaluations. `alert_routes` holds the handlers. Nothing evaluates
-//! a saved alert on its schedule yet, only `:evaluate` does when a person asks: the console says so on its alert pages.
+//! The shapes of the alerts' routes: alerts with their evaluations. `alert_routes` holds the handlers.
 
 use krishiv_platform_api::openapi::{Answer, Doc, page_of, request_schema, schema};
 use krishiv_platform_api::{Audit, Credential, Method, RouteEntry, VersionField};
@@ -138,8 +137,8 @@ pub static CREATE_ALERT: RouteEntry = RouteEntry::new(
 .doc(Doc {
     operation_id: "create_alert",
     summary: "Creates an alert on a saved query the caller may read; it runs as the caller, in the version of the \
-              query the body names (another is current: `409`). Alerts are not evaluated on their \
-              schedule yet, only by `:evaluate`.",
+              query the body names (another is current: `409`). The server \
+              evaluates an enabled alert every `every_minutes`.",
     request: Some(request_schema::<CreateAlert>),
     answers: &[Answer::json(201, "The alert.", schema::<AlertObject>)],
 });

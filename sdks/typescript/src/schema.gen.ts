@@ -1870,7 +1870,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** What the workspace's alert rules and the tables' freshness and volume rules found, newest first. An event whose subject the caller may not see is in the list without the subject and its figures, with `subject_hidden`; a table's figures need `READ` on it, and no row filter or column mask that applies to the caller. */
+        /** What the workspace's alert rules and the tables' freshness and volume rules found, newest first. An event whose subject the caller may not see is in the list without the subject and its figures, with `subject_hidden`; a table's figures need `READ` on it, and no row filter or column mask that applies to the caller. An alert's event is named to who may read the alert. */
         get: operations["list_alert_events"];
         put?: never;
         post?: never;
@@ -1927,7 +1927,7 @@ export interface paths {
         /** The workspace's alerts the caller may read, by name, with their states. */
         get: operations["list_alerts"];
         put?: never;
-        /** Creates an alert on a saved query the caller may read; it runs as the caller, in the version of the query the body names (another is current: `409`). Alerts are not evaluated on their schedule yet, only by `:evaluate`. */
+        /** Creates an alert on a saved query the caller may read; it runs as the caller, in the version of the query the body names (another is current: `409`). The server evaluates an enabled alert every `every_minutes`. */
         post: operations["create_alert"];
         delete?: never;
         options?: never;
@@ -6257,7 +6257,7 @@ export interface components {
         /** @description `GET /alert-events` item: one finding of an alert rule or of a table's freshness and volume rules. */
         AlertEventItem: {
             /**
-             * @description The numbers the rule compared, by kind; `null` when the caller may not read them (a table's need `READ`,
+             * @description The numbers the rule compared, by kind, none for an alert; `null` when the caller may not read them (a table's need `READ`,
              *     and no row filter or column mask that applies to the caller).
              */
             figures?: Record<string, never> | null;
@@ -6268,19 +6268,22 @@ export interface components {
              * @description The event's id.
              */
             id: number;
-            /** @description What was found, such as `table_late`, `table_volume_drop` or `table_small_load`. */
+            /** @description What was found, such as `table_late`, `table_volume_drop`, `table_small_load`, or `chart` for an alert. */
             kind: string;
             /** @description When it ended, `null` while it is open. */
             resolved_at?: string | null;
-            /** @description The rule that fired; the table's own id for a table rule. `null` when it is a subject the caller may not see. */
+            /** @description The rule that fired; the table's own id for a table rule, the alert's for an alert. `null` when it is a subject the caller may not see. */
             rule_id?: string | null;
-            /** @description The rule's name (`Late`, `Volume drop` or `Small load` for a table rule), `null` as `rule_id` is. */
+            /** @description The rule's name (`Late`, `Volume drop` or `Small load` for a table rule, the alert's name for an alert), `null` as `rule_id` is. */
             rule_name?: string | null;
             /** @description `true` when the caller may not see the subject: the event is listed without what would name it. */
             subject_hidden: boolean;
             /** @description What the event is about, `null` when the caller may not see it. */
             subject_id?: string | null;
-            /** @description What `subject_id` names, such as `table`. */
+            /**
+             * @description What `subject_id` names: `table`, or for an alert `alert` (its condition triggered) or `alert_run_as` (who it
+             *     runs as may not run it).
+             */
             subject_kind: string;
         };
         /** @description What an alert is about. */
@@ -7044,6 +7047,8 @@ export interface components {
             cores_missing_sizes: string[];
             /** @description The sizes that ran and have no rate. */
             cost_missing_sizes: string[];
+            /** @description What the amounts of a `cost` budget are in, as three capital letters; null when the operator set no currency. */
+            currency?: string | null;
             /**
              * Format: int64
              * @description The cancels that got no answer. They are tried again.
@@ -12774,6 +12779,8 @@ export interface components {
              *     work it out).
              */
             cost?: number | null;
+            /** @description What `cost` is in, as three capital letters; null when the operator set no currency. */
+            currency?: string | null;
             /** @description When it ended. */
             ended_at?: string | null;
             /** @description The logical fire time of a cron run. */
@@ -14261,6 +14268,8 @@ export interface components {
             cost?: number | null;
             /** @description The sizes that ran and have no rate. */
             cost_missing_sizes: string[];
+            /** @description What `cost` is in, as three capital letters; null when the operator set no currency. */
+            currency?: string | null;
             /**
              * Format: date-time
              * @description The range's start (RFC 3339), inclusive.
@@ -14309,6 +14318,8 @@ export interface components {
         UsageForecast: {
             /** @description The sizes that ran this month and have no rate. */
             cost_missing_sizes: string[];
+            /** @description What the amounts are in, as three capital letters; null when the operator set no currency. */
+            currency?: string | null;
             /**
              * Format: int64
              * @description The cost at the month's end: `spent`, and the median daily cost of the last full days for each day after today.
