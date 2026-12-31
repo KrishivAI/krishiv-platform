@@ -12,6 +12,7 @@
   "notFoundTitle": "This invitation link does not work",
   "notFoundBody": "It may have ended or been used already. Ask the person who invited you to send a new one.",
   "notYou": "Not you, or not expecting this? Close the page: nothing happens until you accept.",
+  "emailHelp": "Part of the address is hidden until you continue. Is it not yours? Ask {inviter}.",
   "invalid": "This invitation link did not work. Ask the person who invited you to send a new one.",
   "loading": "Opening the invitation…",
   "submitProvider": "Continue with your organization's provider",

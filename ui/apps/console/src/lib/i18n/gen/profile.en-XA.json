@@ -101,6 +101,7 @@
   "passwordNew": "[Ñéw páššwörd ···]",
   "passwordRepeat": "[Ñéw páššwörd ágáîñ ······]",
   "passwordShort": "[Åt léášt {count} çháráçtérš. ··········]",
+  "passwordBlank": "[Üšé á páššwörd thát îš ñöt öñlý špáçéš. ··············]",
   "passwordMismatch": "[Thé ñéw páššwördš dö ñöt mátçh. ···········]",
   "passwordWrong": "[Thát îš ñöt ýöür çürréñt páššwörd. ············]",
   "passwordOff": "[Yöür örgáñîzátîöñ šîgñš îñ wîthöüt páššwördš. ················]",

@@ -12,6 +12,7 @@
     "/": "home-or-list",
     "/(public)/login": "home-or-list",
     "/(app)/w/[ws]": "home-or-list",
+    "/(public)/setup": "home-or-list",
     "/(public)/setup/[code]": "home-or-list",
     "/(public)/invite/[code]": "home-or-list",
     "/(public)/enrol": "home-or-list",

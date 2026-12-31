@@ -124,7 +124,8 @@
       enrolled(answer, m.passkeyAdded());
       addPasskey.reset();
     },
-    onError: (error: unknown) => fail(m.passkeyFailed({ reason: signInError(error, "passkey") }), error),
+    onError: (error: unknown) =>
+      fail(m.passkeyFailed({ reason: signInError(error, "passkey", undefined, undefined, true) }), error),
     onSettled: refreshCredentials,
   }));
 

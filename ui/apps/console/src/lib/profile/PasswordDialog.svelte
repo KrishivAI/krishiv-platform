@@ -7,7 +7,7 @@
   import { untrack } from "svelte";
   import { api, ApiError } from "#lib/api/client.ts";
   import { SECRET } from "#lib/api/secret.ts";
-  import { MIN_PASSWORD, tooShort } from "#lib/auth/password.ts";
+  import { MIN_PASSWORD, onlySpaces, tooShort } from "#lib/auth/password.ts";
   import * as m from "#lib/i18n/gen/profile.ts";
   import Field from "#lib/ui/Field.svelte";
   import FormDialog from "#lib/ui/FormDialog.svelte";
@@ -74,6 +74,7 @@
   function confirmPassword() {
     if (current === "") refuse("pw-now", m.passwordCurrentNeeded());
     else if (tooShort(next)) refuse("pw-new", m.passwordShort({ count: MIN_PASSWORD }));
+    else if (onlySpaces(next)) refuse("pw-new", m.passwordBlank());
     else if (next !== repeat) refuse("pw-again", m.passwordMismatch());
     else changePassword.mutate({ current, new: next });
   }

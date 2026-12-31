@@ -8,13 +8,16 @@
      after "Use a recovery code", one of the ten recovery codes (letters and digits, `abcd-efgh-…`, which the server
      takes in any case, with or without the dashes): someone who lost their phone must be able to type one on a phone.
      Without an app the field opens only then. A refused recovery code has its own sentence, and the page says who
-     helps when both are gone. -->
+     helps when both are gone. At another address than the console's own (`consoleUrl`, address.ts) the passkey is not
+     offered: the page says where to sign in for it. -->
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import { api, body } from "#lib/api/client.ts";
   import * as m from "#lib/i18n/gen/auth.ts";
   import Field from "#lib/ui/Field.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import { consolePath } from "#lib/nav.ts";
+  import { atOwnAddress } from "./address";
   import AuthHead from "./AuthHead.svelte";
   import { signWithPasskey } from "./ceremony";
   import type { Credential } from "./errors";
@@ -22,13 +25,25 @@
   import { offered, type SignIn } from "./flow";
   import { AUTHENTICATOR_APP_SERVED, RECOVERY_CODES_SERVED } from "./served";
   import { passkeysAvailable } from "./webauthn";
+  import WrongAddress from "./WrongAddress.svelte";
 
-  let { onStep, steps }: { onStep: (step: SignIn) => void; steps?: readonly string[] } = $props();
+  let {
+    onStep,
+    steps,
+    consoleUrl,
+  }: { onStep: (step: SignIn) => void; steps?: readonly string[]; consoleUrl?: string | undefined } = $props();
 
   // Fixed for the life of the page: a new answer is a new stage.
   const enrolled = offered(untrack(() => steps));
   const app = AUTHENTICATOR_APP_SERVED && enrolled.app;
-  const passkey = enrolled.passkey && passkeysAvailable();
+  // The sign-in so far holds at this address only: there, it starts again.
+  const elsewhere = enrolled.passkey
+    ? atOwnAddress(
+        untrack(() => consoleUrl),
+        consolePath("/login"),
+      )
+    : undefined;
+  const passkey = enrolled.passkey && !elsewhere && passkeysAvailable();
   let code = $state("");
   let recovery = $state(false);
   let field: HTMLInputElement | undefined = $state();
@@ -71,7 +86,9 @@
 </script>
 
 <AuthHead title={m.secondTitle()} lead={m.secondBody()} />
-{#if !passkey && !app}
+{#if elsewhere}
+  <WrongAddress href={elsewhere} />
+{:else if !passkey && !app}
   <p role="alert">{m.passkeyRequired()}</p>
 {/if}
 {#if passkey}
@@ -105,7 +122,7 @@
     {m.useRecoveryCode()}
   </button>
 {/if}
-{#if error !== undefined}<FormError {error} credential={failedWith} />{/if}
+{#if error !== undefined}<FormError {error} credential={failedWith} onlyWay={!app && !RECOVERY_CODES_SERVED} />{/if}
 <div class="auth-foot">
   <p>{app ? m.noRecovery() : RECOVERY_CODES_SERVED ? m.noRecoveryPasskey() : m.recoverHow()}</p>
 </div>

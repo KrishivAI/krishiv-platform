@@ -1131,7 +1131,10 @@ async fn an_invited_person_registers_a_passkey_and_only_then_is_active() -> Test
     // The page closed after the first accept: the same link opens a second session.
     let first = world.post(&uri, None, None, None).await?;
     assert_eq!(first.status, StatusCode::OK, "{}", first.body);
-    assert_eq!(first.body, json!({"state": "enrol"}));
+    assert_eq!(
+        first.body,
+        json!({"state": "enrol", "email": "bo@example.com"})
+    );
     let left = first.cookie(session::COOKIE).ok_or("no cookie")?.to_owned();
     let second = world.post(&uri, None, None, Some(json!({}))).await?;
     assert_eq!(second.status, StatusCode::OK, "{}", second.body);

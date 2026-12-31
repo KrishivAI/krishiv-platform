@@ -543,7 +543,7 @@ pub(crate) async fn install_org(api: &AuthApi) -> Result<Option<Uuid>, HttpError
 }
 
 /// Whether the organization's row exists (the setup link was redeemed): its audit and count rows reference it.
-async fn set_up(tx: &mut TenantTx, org_id: Uuid) -> Result<bool, HttpError> {
+pub(crate) async fn set_up(tx: &mut TenantTx, org_id: Uuid) -> Result<bool, HttpError> {
     sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM organizations WHERE id = $1)")
         .bind(org_id)
         .fetch_one(&mut **tx)

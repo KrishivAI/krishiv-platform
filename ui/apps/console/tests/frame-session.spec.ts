@@ -100,3 +100,18 @@ test("a restricted session's 403 opens the enrolment, then the page it came for"
  * `fixed`, the new files are there once the page loads from the server again (a real release); without, they
  * stay missing.
  */
+
+test("a sign-out in one tab takes this browser's other tabs to the sign-in page", async ({ page, context }) => {
+  const other = await context.newPage();
+  await stubApi(other);
+  await other.goto("/w/acme");
+  await expect(other.getByRole("button", { name: /^Signed in as Asha Rao/ })).toBeVisible();
+  const stubs = await stubApi(page);
+  await page.goto("/w/acme");
+  await stubs.settled();
+  await page.getByRole("button", { name: /^Signed in as Asha Rao/ }).click();
+  await page.getByRole("menuitem", { name: "Sign out", exact: true }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(other).toHaveURL(/\/login/);
+  await expect(other.getByRole("heading", { level: 1 })).toHaveText("Sign in");
+});

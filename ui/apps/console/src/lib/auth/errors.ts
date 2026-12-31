@@ -21,21 +21,26 @@ export function waitMinutes(error: ApiError): number | undefined {
   return seconds !== undefined && seconds > 0 ? Math.ceil(seconds / 60) : undefined;
 }
 
-/** The sentence for `error`; `credential` picks the `401` wording, `invalid` the page's sentence for a `400`, `taken` for a `409`. */
+/**
+ * The sentence for `error`; `credential` picks the `401` wording, `invalid` the page's sentence for a `400`, `taken` for
+ * a `409`. `onlyWay`: the page offers nothing besides the passkey, so its sentences name no other way.
+ */
 export function signInError(
   error: unknown,
   credential: Credential = "password",
   invalid?: string,
   taken?: string,
+  onlyWay = false,
 ): string {
-  if (error instanceof PasskeyCancelled) return m.passkeyCancelled();
+  const wrongPasskey = () => (onlyWay ? m.wrongPasskeyOnly() : m.wrongPasskey());
+  if (error instanceof PasskeyCancelled) return onlyWay ? m.passkeyCancelledOnly() : m.passkeyCancelled();
   if (!(error instanceof ApiError)) return m.failed();
   switch (error.status) {
     case 401:
       if (credential === "code") return m.wrongCode();
       if (credential === "recovery") return m.wrongRecovery();
       if (credential === "provider") return m.failed();
-      return credential === "passkey" ? m.wrongPasskey() : m.wrongPassword();
+      return credential === "passkey" ? wrongPasskey() : m.wrongPassword();
     case 429: {
       const minutes = waitMinutes(error);
       return minutes === undefined ? m.rateLimitedLater() : m.rateLimited({ count: minutes });
@@ -44,7 +49,7 @@ export function signInError(
       if (invalid !== undefined) return invalid;
       if (credential === "code") return m.wrongCode();
       if (credential === "recovery") return m.wrongRecovery();
-      return credential === "passkey" ? m.wrongPasskey() : m.failed();
+      return credential === "passkey" ? wrongPasskey() : m.failed();
     case 409:
       return taken ?? m.failed();
     default:

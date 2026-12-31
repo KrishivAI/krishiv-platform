@@ -3,8 +3,8 @@
 // The only module that touches browser storage (ESLint refuses it elsewhere). It holds layout state and nothing
 // secret: the last workspace, the compute chosen in each workspace's picker, the SQL editor's open tabs in each
 // workspace (file paths, never a query's text), the level last given in the Share dialog for each kind of object, the
-// columns chosen in each table, the one-reload flag of a missing chunk, and the workspaces whose setup page Home already
-// opened since the last sign-in.
+// columns chosen in each table, the one-reload flag of a missing chunk, that a sign-in in this tab waits for its second
+// step, and the workspaces whose setup page Home already opened since the last sign-in.
 // Storage may be off (a private window, a policy), so every call survives an exception.
 
 const LAST_WORKSPACE = "krishiv.lastWorkspace";
@@ -14,6 +14,7 @@ const SQL_TABS = "krishiv.sqlTabs.";
 const SQL_SIDE = "krishiv.sqlSide";
 const SHARE_LEVEL = "krishiv.shareLevel.";
 const COLUMNS = "krishiv.columns.";
+const SIGN_IN_OPEN = "krishiv.signInOpen";
 const SETUP_SHOWN = "krishiv.setupShown";
 
 function read(store: () => Storage, key: string): string | null {
@@ -108,6 +109,18 @@ export function takeChunkReload(url: string): boolean {
 /** `url` loaded: a later failure there may reload once again. */
 export function chunkLoaded(url: string): void {
   if (read(session, CHUNK_RELOADED) === url) write(session, CHUNK_RELOADED, null);
+}
+
+/** Remembers in this tab whether a sign-in waits for its second step: the page keeps that step only in memory. */
+export function rememberSignInOpen(open: boolean): void {
+  write(session, SIGN_IN_OPEN, open ? "1" : null);
+}
+
+/** Whether a sign-in of this tab was left at its second step (a reload); true once. */
+export function takeSignInOpen(): boolean {
+  const open = read(session, SIGN_IN_OPEN) !== null;
+  if (open) write(session, SIGN_IN_OPEN, null);
+  return open;
 }
 
 /** The workspaces already redirected in this page load: the answer when storage is off (once per load at worst). */

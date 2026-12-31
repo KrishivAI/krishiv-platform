@@ -13,6 +13,7 @@ export const newPassword = (): string => msg("auth", "newPassword", "New passwor
 export const passwordHelp = (): string => msg("auth", "passwordHelp", "8 characters or more.");
 export const passwordShort = (): string => msg("auth", "passwordShort", "Use 8 characters or more.");
 export const passwordLong = (): string => msg("auth", "passwordLong", "Use a shorter password.");
+export const passwordBlank = (): string => msg("auth", "passwordBlank", "Use a password that is not only spaces.");
 export const wrongPassword = (): string => msg("auth", "wrongPassword", "That email and password do not match an account here.");
 export const wrongCode = (): string => msg("auth", "wrongCode", "That code did not work. Codes change every 30 seconds, so type the one your app shows now.");
 export const rateLimited = (values: { count: number }): string => plural("auth", "rateLimited", {"one":"Too many attempts. Try again in {count} minute.","other":"Too many attempts. Try again in {count} minutes."} as { other: string }, values);
@@ -20,6 +21,7 @@ export const rateLimitedLater = (): string => msg("auth", "rateLimitedLater", "T
 export const failed = (): string => msg("auth", "failed", "That did not work. Try again.");
 export const failedServer = (): string => msg("auth", "failedServer", "This could not be done right now. Try again in a moment.");
 export const passkeyCancelled = (): string => msg("auth", "passkeyCancelled", "The passkey prompt was closed. Try again, or use another way.");
+export const passkeyCancelledOnly = (): string => msg("auth", "passkeyCancelledOnly", "The passkey prompt was closed. Try again.");
 export const secondTitle = (): string => msg("auth", "secondTitle", "Two-step sign-in");
 export const secondBody = (): string => msg("auth", "secondBody", "Confirm it is you with your second step.");
 export const codeLabel = (): string => msg("auth", "codeLabel", "Code from your authenticator app");
@@ -54,9 +56,12 @@ export const codesDone = (): string => msg("auth", "codesDone", "I have saved th
 export const unknownStep = (): string => msg("auth", "unknownStep", "This page cannot finish signing you in. Reload it and try again.");
 export const provider = (values: { provider: string | number }): string => msg("auth", "provider", "Continue with {provider}", values);
 export const wrongPasskey = (): string => msg("auth", "wrongPasskey", "That passkey was not accepted here. Try again, or use another way.");
+export const wrongPasskeyOnly = (): string => msg("auth", "wrongPasskeyOnly", "That passkey was not accepted here. Try again with a passkey you added to Krishiv.");
 export const passkeyNeeded = (): string => msg("auth", "passkeyNeeded", "This organization signs in only with passkeys, and this browser cannot add one. Open this page in a browser that can.");
 export const recoverHow = (): string => msg("auth", "recoverHow", "Lost your passkey? Whoever runs the Krishiv server can make you a recovery link with “krishiv admin init --recover”: it adds you again, as a new admin with another email address.");
 export const passkeyRequired = (): string => msg("auth", "passkeyRequired", "Krishiv signs in with a passkey, and this browser cannot use one. Open this page in a browser that can.");
+export const wrongAddress = (): string => msg("auth", "wrongAddress", "Passkeys do not work at this address: they belong to the console's own address. To use one, open");
+export const signInAs = (values: { email: string | number }): string => msg("auth", "signInAs", "You sign in as {email}.", values);
 export const stepAccountOfTwo = (): string => msg("auth", "stepAccountOfTwo", "Step 1 of 2: your account");
 export const stepSecondOfTwo = (): string => msg("auth", "stepSecondOfTwo", "Step 2 of 2: your passkey");
 export const enrolPasskeyBody = (): string => msg("auth", "enrolPasskeyBody", "Add a passkey on this device. You use it each time you sign in, after your password.");

@@ -105,6 +105,7 @@ export const passwordCurrentNeeded = (): string => msg("profile", "passwordCurre
 export const passwordNew = (): string => msg("profile", "passwordNew", "New password");
 export const passwordRepeat = (): string => msg("profile", "passwordRepeat", "New password again");
 export const passwordShort = (values: { count: number }): string => msg("profile", "passwordShort", "At least {count} characters.", values);
+export const passwordBlank = (): string => msg("profile", "passwordBlank", "Use a password that is not only spaces.");
 export const passwordMismatch = (): string => msg("profile", "passwordMismatch", "The new passwords do not match.");
 export const passwordWrong = (): string => msg("profile", "passwordWrong", "That is not your current password.");
 export const passwordOff = (): string => msg("profile", "passwordOff", "Your organization signs in without passwords.");

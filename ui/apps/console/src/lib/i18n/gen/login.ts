@@ -19,3 +19,6 @@ export const loading = (): string => msg("login", "loading", "Loading the ways t
 export const unavailable = (): string => msg("login", "unavailable", "The sign-in page could not load. Try again in a moment.");
 export const sessionEnded = (): string => msg("login", "sessionEnded", "You did not finish adding a second step. Sign in again to finish it.");
 export const sessionEndedLink = (): string => msg("login", "sessionEndedLink", "Adding a passkey was not finished. Open your invitation or reset link again to continue.");
+export const restarted = (): string => msg("login", "restarted", "You had not finished signing in, so it starts again here.");
+export const setupTitle = (): string => msg("login", "setupTitle", "Krishiv is not set up yet");
+export const setupBody = (): string => msg("login", "setupBody", "Nobody can sign in until the first admin is added. Open the setup link that the server printed. No link? Whoever runs the server can make one with the command “krishiv admin init”.");

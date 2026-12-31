@@ -7335,6 +7335,10 @@ export interface components {
       authenticator_app: boolean;
       oidc: components["schemas"]["OidcChoice"][];
       device: boolean;
+      /** @description The install waits for its first admin: nobody can sign in before the setup link is used. Left out once it is. */
+      setup_needed?: boolean;
+      /** @description The console's own address: a passkey works at no other one. */
+      console_url?: string;
     };
     /** @description Where a sign-in stands (section 6a rule 5 (a)). Open value (TA4a.3). */
     SignInState: ("signed_in" | "second_step" | "enrol") | string;
@@ -7351,6 +7355,8 @@ export interface components {
     Accepted: {
       authorization_url?: string;
       state?: components["schemas"]["SignInState"];
+      /** @description The address the person signs in with, whole; only with a `state`. */
+      email?: string;
     };
     /** @description The caller's credentials. */
     Credentials: {

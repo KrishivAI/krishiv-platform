@@ -275,6 +275,9 @@ fn change_refusal(error: ChangeError) -> HttpError {
             ),
             "The new password is not accepted.",
         ),
+        ChangeError::Credential(CredentialError::PasswordBlank) => {
+            field("new", "is only spaces", "The new password is not accepted.")
+        }
         ChangeError::Credential(e) => credential_failure(e),
         ChangeError::Store(e) => store_failure(&e),
     }
@@ -374,6 +377,11 @@ mod tests {
             ),
             (
                 ChangeError::Credential(CredentialError::PasswordTooLong),
+                ErrorCode::InvalidRequest,
+                "The new password is not accepted.",
+            ),
+            (
+                ChangeError::Credential(CredentialError::PasswordBlank),
                 ErrorCode::InvalidRequest,
                 "The new password is not accepted.",
             ),

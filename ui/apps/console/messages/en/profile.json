@@ -101,6 +101,7 @@
   "passwordNew": "New password",
   "passwordRepeat": "New password again",
   "passwordShort": "At least {count} characters.",
+  "passwordBlank": "Use a password that is not only spaces.",
   "passwordMismatch": "The new passwords do not match.",
   "passwordWrong": "That is not your current password.",
   "passwordOff": "Your organization signs in without passwords.",

@@ -133,17 +133,21 @@ pub fn hash(password: &str) -> Result<String, CredentialError> {
 }
 
 /// Checks a password a person chooses (setup, password change) before it is hashed: at least
-/// [`MIN_PASSWORD_CHARS`] characters, at most [`MAX_PASSWORD_BYTES`] bytes. A stored password re-hashed at sign-in
+/// [`MIN_PASSWORD_CHARS`] characters, at most [`MAX_PASSWORD_BYTES`] bytes, not only white space. A stored password re-hashed at sign-in
 /// is not checked again.
 ///
 /// # Errors
-/// [`CredentialError::PasswordTooShort`] or [`CredentialError::PasswordTooLong`].
+/// [`CredentialError::PasswordTooShort`], [`CredentialError::PasswordTooLong`] or
+/// [`CredentialError::PasswordBlank`].
 pub fn check_new(password: &str) -> Result<(), CredentialError> {
     if password.len() > MAX_PASSWORD_BYTES {
         return Err(CredentialError::PasswordTooLong);
     }
     if password.chars().count() < MIN_PASSWORD_CHARS {
         return Err(CredentialError::PasswordTooShort);
+    }
+    if password.trim().is_empty() {
+        return Err(CredentialError::PasswordBlank);
     }
     Ok(())
 }
@@ -273,6 +277,14 @@ mod tests {
         ));
         assert!(check_new("eight888").is_ok());
         assert!(check_new("éééééééé").is_ok());
+        // Spaces count, but a password of nothing else is refused, an ideographic or no-break space too.
+        assert!(check_new("a b c d ").is_ok());
+        for blank in [" ".repeat(8), "\u{3000}\u{a0} \t ".repeat(2)] {
+            assert!(matches!(
+                check_new(&blank),
+                Err(CredentialError::PasswordBlank)
+            ));
+        }
         let long = "x".repeat(MAX_PASSWORD_BYTES + 1);
         assert!(matches!(
             check_new(&long),

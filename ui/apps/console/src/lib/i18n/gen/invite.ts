@@ -19,6 +19,7 @@ export const submit = (): string => msg("invite", "submit", "Set password and co
 export const notFoundTitle = (): string => msg("invite", "notFoundTitle", "This invitation link does not work");
 export const notFoundBody = (): string => msg("invite", "notFoundBody", "It may have ended or been used already. Ask the person who invited you to send a new one.");
 export const notYou = (): string => msg("invite", "notYou", "Not you, or not expecting this? Close the page: nothing happens until you accept.");
+export const emailHelp = (values: { inviter: string | number }): string => msg("invite", "emailHelp", "Part of the address is hidden until you continue. Is it not yours? Ask {inviter}.", values);
 export const invalid = (): string => msg("invite", "invalid", "This invitation link did not work. Ask the person who invited you to send a new one.");
 export const loading = (): string => msg("invite", "loading", "Opening the invitation…");
 export const submitProvider = (): string => msg("invite", "submitProvider", "Continue with your organization's provider");

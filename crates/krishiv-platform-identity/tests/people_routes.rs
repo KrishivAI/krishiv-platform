@@ -1789,7 +1789,10 @@ async fn an_invited_person_sets_a_password_once_and_gets_an_enrolment_session() 
 
     let done = accept(&w, &code, json!({"password": NEW_PASSWORD})).await?;
     assert_eq!(done.status, StatusCode::OK, "{}", done.body);
-    assert_eq!(done.body, json!({"state": "enrol"}));
+    assert_eq!(
+        done.body,
+        json!({"state": "enrol", "email": "bo@example.com"})
+    );
     let cookie = done.cookie.as_deref().ok_or("no cookie")?;
     assert!(
         cookie.starts_with(&format!("{}=kses_", session::COOKIE)),
@@ -1840,7 +1843,10 @@ async fn a_reset_code_sets_a_new_password_for_an_active_person() -> TestResult {
     let code = text(&reset.body, "/code")?.to_owned();
     let done = accept(&w, &code, json!({"password": "another good long password"})).await?;
     assert_eq!(done.status, StatusCode::OK, "{}", done.body);
-    assert_eq!(done.body, json!({"state": "enrol"}));
+    assert_eq!(
+        done.body,
+        json!({"state": "enrol", "email": "bo@example.com"})
+    );
     let (state, _, window, passwords) = person_row(&w, "bo@example.com").await?;
     assert_eq!((state.as_str(), window, passwords), ("active", true, 1));
     let records = accepts(&w).await?;
@@ -2033,7 +2039,10 @@ async fn a_second_step_reset_keeps_the_password_and_the_tokens() -> TestResult {
 
     let right = accept(&w, &code, json!({"password": NEW_PASSWORD})).await?;
     assert_eq!(right.status, StatusCode::OK, "{}", right.body);
-    assert_eq!(right.body, json!({"state": "enrol"}));
+    assert_eq!(
+        right.body,
+        json!({"state": "enrol", "email": "bo@example.com"})
+    );
     let (state, _, window, passwords) = person_row(&w, "bo@example.com").await?;
     assert_eq!((state.as_str(), window, passwords), ("active", true, 1));
     assert_eq!(read(&w, &code).await?.status, StatusCode::NOT_FOUND);

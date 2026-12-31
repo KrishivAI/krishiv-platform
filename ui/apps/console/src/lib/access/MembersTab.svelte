@@ -45,6 +45,9 @@
     ),
   );
   let done = $state("");
+  // Whether `r` is the only one, person or group, with the role admin here (an organization admin is not one).
+  const lastAdmin = (r: Row) =>
+    r.role === "admin" && roles.isSuccess && !roles.data.some((b) => b.id !== r.id && b.roles.includes("admin"));
 
   // A membership or a role changes the two lists, what anyone may do here, and the organization's pages of them.
   const refresh = () =>
@@ -260,17 +263,19 @@
 
 {#if leaving}
   {@const r = leaving}
+  {@const self = r.id === me.data?.id}
   <Lazy load={question}>
     {#snippet children(Confirm)}
       <Confirm
         bind:open={leaveOpen}
-        title={m.removeTitle({ name: r.name })}
+        title={self ? m.removeSelfTitle() : m.removeTitle({ name: r.name })}
         action={m.remove()}
         danger
         busy={leave.isPending}
         onconfirm={() => leave.mutate(r)}
       >
-        <p>{m.removeBody({ name: r.name })}</p>
+        <p>{self ? m.removeSelfBody() : m.removeBody({ name: r.name })}</p>
+        {#if lastAdmin(r)}<p>{m.removeLastAdmin()}</p>{/if}
       </Confirm>
     {/snippet}
   </Lazy>

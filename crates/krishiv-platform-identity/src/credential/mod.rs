@@ -27,6 +27,9 @@ pub enum CredentialError {
     /// A new password shorter than [`password::MIN_PASSWORD_CHARS`] characters.
     #[error("the password is shorter than {min} characters", min = password::MIN_PASSWORD_CHARS)]
     PasswordTooShort,
+    /// A new password with nothing but white space.
+    #[error("the password is only spaces")]
+    PasswordBlank,
     /// The hash function refused its input or parameters.
     #[error("hashing failed: {0}")]
     Hash(String),

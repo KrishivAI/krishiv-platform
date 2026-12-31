@@ -10,7 +10,9 @@
      serves no one-time codes (`served.ts`), a passkey is the only second step: no choice, no recovery codes (the
      server's are not shown, since nothing takes them), a two-page setup, and one line on getting back in after a
      lost passkey; a browser without passkeys is told to use one that has them. `app` is whether this install takes an
-     authenticator app now (`authenticator_app` of the sign-in methods); without one a passkey is the only choice. -->
+     authenticator app now (`authenticator_app` of the sign-in methods); without one a passkey is the only choice.
+     `consoleUrl` is the console's own address: at another one no passkey can be added (address.ts), and the page says
+     where. `email` is the address the account signs in with, told after an invitation, which had it masked. -->
 <script lang="ts">
   import { untrack } from "svelte";
   import { api, body } from "#lib/api/client.ts";
@@ -18,12 +20,15 @@
   import * as m from "#lib/i18n/gen/auth.ts";
   import Field from "#lib/ui/Field.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import { consolePath } from "#lib/nav.ts";
+  import { atOwnAddress } from "./address";
   import AuthHead from "./AuthHead.svelte";
   import { begin, enrolPasskey, otpauthUri, SessionEnded } from "./ceremony";
   import type { Credential } from "./errors";
   import FormError from "./FormError.svelte";
   import { AUTHENTICATOR_APP_SERVED, RECOVERY_CODES_SERVED } from "./served";
   import { passkeysAvailable } from "./webauthn";
+  import WrongAddress from "./WrongAddress.svelte";
 
   type Kind = "passkey" | "totp";
   type Enrolment = components["schemas"]["TotpEnrolment"];
@@ -35,9 +40,24 @@
     onSessionEnded,
     steps = false,
     app = true,
-  }: { kind?: Kind; onDone: () => void; onSessionEnded: () => void; steps?: boolean; app?: boolean } = $props();
+    consoleUrl,
+    email,
+  }: {
+    kind?: Kind;
+    onDone: () => void;
+    onSessionEnded: () => void;
+    steps?: boolean;
+    app?: boolean;
+    consoleUrl?: string | undefined;
+    email?: string | undefined;
+  } = $props();
 
-  const canPasskey = passkeysAvailable();
+  // The session holds at this address only: there, the person signs in first and lands on this step again.
+  const elsewhere = atOwnAddress(
+    untrack(() => consoleUrl),
+    consolePath("/login"),
+  );
+  const canPasskey = !elsewhere && passkeysAvailable();
   const apps = AUTHENTICATOR_APP_SERVED && untrack(() => app);
   // A page passes `passkey` when the person chose it (only offered where the browser can) or when the install allows
   // nothing else (`passkey_only`, rule 3). On a browser without passkeys the second case cannot go on: say so.
@@ -148,12 +168,15 @@
   </form>
 {:else if passkeyNeeded}
   <AuthHead title={m.enrolTitle()} step={second}>
-    <p role="alert">{apps ? m.passkeyNeeded() : m.passkeyRequired()}</p>
+    {#if !elsewhere}<p role="alert">{apps ? m.passkeyNeeded() : m.passkeyRequired()}</p>{/if}
   </AuthHead>
+  {#if elsewhere}<WrongAddress href={elsewhere} />{/if}
 {:else}
   <AuthHead title={m.enrolTitle()} step={second} lead={apps ? m.enrolBody() : m.enrolPasskeyBody()}>
+    {#if email}<p>{m.signInAs({ email })}</p>{/if}
     {#if !AUTHENTICATOR_APP_SERVED}<p class="muted">{m.recoverHow()}</p>{/if}
   </AuthHead>
+  {#if elsewhere}<WrongAddress href={elsewhere} />{/if}
   <form class="stack" onsubmit={start}>
     {#if !chosen && canPasskey && apps}
       <fieldset class="auth-choice">
@@ -171,4 +194,4 @@
     </button>
   </form>
 {/if}
-{#if error !== undefined}<FormError {error} credential={failedWith} />{/if}
+{#if error !== undefined}<FormError {error} credential={failedWith} onlyWay={!apps || chosen !== undefined} />{/if}

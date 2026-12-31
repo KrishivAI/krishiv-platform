@@ -4,11 +4,12 @@
 // an unknown name and a wrong password, the wait of a rate limit) and the typed device code (device-code.ts).
 import { describe, expect, it } from "vitest";
 import { ApiError } from "#lib/api/client.ts";
+import { atOwnAddress } from "./address";
 import { begin, httpsUrl, otpauthUri, SessionEnded, UnsafeAddress } from "./ceremony";
 import { normalizeUserCode } from "./device-code";
 import { signInError, supportIdOf, waitMinutes } from "./errors";
 import { offered, stageOf } from "./flow";
-import { tooLong, tooShort } from "./password";
+import { onlySpaces, tooLong, tooShort } from "./password";
 import { innerOptions, PasskeyCancelled, passkeysAvailable } from "./webauthn";
 
 const err = (status: number, retryAfter?: number) =>
@@ -45,6 +46,13 @@ describe("signInError", () => {
     );
     expect(signInError(err(401), "passkey")).toBe("That passkey was not accepted here. Try again, or use another way.");
     expect(signInError(err(401), "provider")).toBe("That did not work. Try again.");
+  });
+
+  it("names no other way where the passkey is the only one", () => {
+    const only = (error: unknown) => signInError(error, "passkey", undefined, undefined, true);
+    expect(only(new PasskeyCancelled())).toBe("The passkey prompt was closed. Try again.");
+    expect(only(err(401))).toBe("That passkey was not accepted here. Try again with a passkey you added to Krishiv.");
+    expect(only(err(400))).toBe(only(err(401)));
   });
 
   it("names the wait of a rate limit in whole minutes", () => {
@@ -144,5 +152,30 @@ describe("innerOptions", () => {
     const options = { challenge: "Y2g", rpId: "localhost" };
     expect(innerOptions(options)).toBe(options);
     expect(innerOptions({ publicKey: null, challenge: "Y2g" })).toEqual({ publicKey: null, challenge: "Y2g" });
+  });
+});
+
+describe("onlySpaces", () => {
+  it("is white space of any kind and length, never an empty field", () => {
+    expect(onlySpaces(" \t\u00a0\u3000")).toBe(true);
+    expect(onlySpaces("")).toBe(false);
+    expect(onlySpaces("   a   ")).toBe(false);
+  });
+});
+
+describe("atOwnAddress", () => {
+  const own = "https://console.example.com";
+  it("is the same page at the console's own origin, only from another one", () => {
+    expect(atOwnAddress(own, "/login?next=%2Fw", "https://10.0.0.4")).toBe(`${own}/login?next=%2Fw`);
+    expect(atOwnAddress("http://localhost:8080", "/login", "http://127.0.0.1:8080")).toBe(
+      "http://localhost:8080/login",
+    );
+    expect(atOwnAddress(own, "/login", own)).toBeUndefined();
+    expect(atOwnAddress(`${own}/`, "/login", own)).toBeUndefined();
+  });
+  it("is nothing when the server names no address a browser can open", () => {
+    for (const url of [undefined, "", "console", "data:text/html,x"]) {
+      expect(atOwnAddress(url, "/login", own)).toBeUndefined();
+    }
   });
 });

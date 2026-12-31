@@ -240,3 +240,29 @@ test("passkey only on a browser without passkeys: the invitation says so before 
   await expect(page.getByRole("button", { name: "Accept and add a passkey" })).toHaveCount(0);
   expect(accepts).toEqual([]);
 });
+
+test("a password of spaces only is refused before any call", async ({ page }) => {
+  const stubs = await stubApi(page);
+  await page.goto("/invite/c0de");
+  await page.getByLabel("New password", { exact: true }).fill(" ".repeat(12));
+  await page.getByRole("button", { name: "Set password and continue" }).click();
+  await expect(page.getByText("Use a password that is not only spaces.")).toBeVisible();
+  expect(stubs.sent.some((s) => s.path.endsWith(":accept"))).toBe(false);
+});
+
+test("the masked address is explained, and shown whole once the invitation is accepted", async ({ page }) => {
+  await standInPasskey(page);
+  await stubApi(page);
+  await answerWith(page, "POST", "/api/v1/auth/invitations/c0de:accept", {
+    json: { state: "enrol", email: "maria@example.com" },
+  });
+  await page.goto("/invite/c0de");
+  await page.getByRole("button", { name: "Help: Email" }).click();
+  await expect(
+    page.getByText("Part of the address is hidden until you continue. Is it not yours? Ask Dana Ito."),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByLabel("New password", { exact: true }).fill("a long enough password");
+  await page.getByRole("button", { name: "Set password and continue" }).click();
+  await expect(page.getByText("You sign in as maria@example.com.")).toBeVisible();
+});

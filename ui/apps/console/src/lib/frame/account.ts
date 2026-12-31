@@ -8,6 +8,7 @@ import type { components } from "#lib/api/schema.gen.ts";
 import { frameKeys as keys } from "#lib/frame-query.ts";
 import * as m from "#lib/i18n/gen/frame.ts";
 import { consolePath } from "#lib/nav.ts";
+import { tellSessionEnded } from "#lib/session-end.ts";
 import { applyTheme, asTheme, type Theme } from "#lib/theme.ts";
 
 export function themeLabel(t: Theme): string {
@@ -42,7 +43,8 @@ export async function setTheme(client: QueryClient, next: Theme): Promise<void> 
 /**
  * Signs out, then loads the sign-in page from the server, so nothing of the session stays in this tab's memory. It
  * leaves only once the server ended the session (or answers `401`: there was none); a failed call keeps the page and
- * tells `failed` the error, for the frame to say the session is still open.
+ * tells `failed` the error, for the frame to say the session is still open. This browser's other tabs are told, and
+ * leave too.
  */
 export async function signOut(
   client: QueryClient,
@@ -60,5 +62,6 @@ export async function signOut(
     }
   }
   client.clear();
+  tellSessionEnded();
   location.assign(consolePath("/login"));
 }

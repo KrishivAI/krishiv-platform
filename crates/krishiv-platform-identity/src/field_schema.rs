@@ -176,7 +176,7 @@ pub fn new_password() -> RefOr<Schema> {
     read(serde_json::json!({
         "type": "string",
         "format": "password",
-        "description": "At least 8 characters, at most 1,024 bytes.",
+        "description": "At least 8 characters, at most 1,024 bytes, not only spaces.",
         "minLength": MIN_PASSWORD_CHARS,
         "maxLength": MAX_PASSWORD_BYTES / 4,
     }))

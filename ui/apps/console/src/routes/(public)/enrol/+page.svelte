@@ -43,6 +43,7 @@
     <Enrol
       kind={methods.data?.password === false ? "passkey" : undefined}
       app={methods.data?.authenticator_app !== false}
+      consoleUrl={methods.data?.console_url}
       onDone={() => void done()}
       onSessionEnded={() =>
         void goto(sessionEndedHref(next ?? "/", methods.data?.password !== false), { replaceState: true })}

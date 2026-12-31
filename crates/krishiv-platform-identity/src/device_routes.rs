@@ -252,12 +252,18 @@ async fn issue(
         Ok(counted) => counted,
         Err(refused) => return Ok(refused.into_response()),
     };
-    if body.grant_type == GrantType::TokenExchange {
+    if body.grant_type == Some(GrantType::TokenExchange) {
         let support = support.map(|Extension(id)| id.to_string());
         return crate::token_exchange::exchange(&api, support.as_deref(), &from, counted, &body)
             .await;
     }
-    if body.grant_type == GrantType::AuthorizationCode {
+    if body.grant_type.is_none() {
+        return Err(grant_error(
+            UNSUPPORTED_GRANT_TYPE,
+            "This server does not know that grant_type.",
+        ));
+    }
+    if body.grant_type == Some(GrantType::AuthorizationCode) {
         return Err(grant_error(
             UNSUPPORTED_GRANT_TYPE,
             "This install does not redeem a browser flow's code yet; use the device flow.",

@@ -312,7 +312,7 @@ test("a passkey the server refuses reads as the passkey's sentence, not the pass
   await page.goto("/login");
   await page.getByRole("button", { name: "Sign in with a passkey" }).click();
   await expect(page.getByRole("alert")).toHaveText(
-    "That passkey was not accepted here. Try again, or use another way.",
+    "That passkey was not accepted here. Try again with a passkey you added to Krishiv.",
   );
 });
 
@@ -451,4 +451,46 @@ test.describe("pseudo-locale", () => {
     expect(untranslated).toEqual([]);
     expect(await page.title()).toMatch(/^\[Šîgñ îñ ·+\] · \[Krîšhîv Çöñšölé ·+\]$/);
   });
+});
+
+test("where the passkey is the only way, a closed prompt names no other one", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "credentials", {
+      value: { get: async () => Promise.reject(new DOMException("closed", "NotAllowedError")) },
+    });
+  });
+  await stubApi(page, { "GET /api/v1/auth/methods": { json: { ...PASSKEY_METHODS, password: false } } });
+  await answerWith(page, "POST", "/api/v1/auth/passkey:begin", { json: CHALLENGE({ challenge: "Y2hhbGxlbmdl" }) });
+  await page.goto("/login");
+  await page.getByRole("button", { name: "Sign in with a passkey" }).click();
+  await expect(page.getByRole("alert")).toHaveText("The passkey prompt was closed. Try again.");
+});
+
+test("before the install is set up the page says how to go on, without a form", async ({ page }) => {
+  await stubApi(page, { "GET /api/v1/auth/methods": { json: { ...AUTH_METHODS, setup_needed: true } } });
+  await page.goto("/login");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Krishiv is not set up yet");
+  await expect(page.locator("main")).toContainText("“krishiv admin init”");
+  await expect(page.locator("main").getByRole("textbox")).toHaveCount(0);
+  await expect(page.locator("main").getByRole("button")).toHaveCount(0);
+});
+
+test("a reload at the second step starts over and says so once", async ({ page }) => {
+  await standInPasskey(page);
+  await stubApi(page);
+  await answerWith(page, "POST", "/api/v1/auth/password", {
+    json: { state: "second_step", second_steps: ["passkey"] },
+  });
+  const said = page.getByText("You had not finished signing in, so it starts again here.");
+  await page.goto("/login");
+  await expect(page.getByLabel("Email")).toBeVisible();
+  await expect(said).toHaveCount(0);
+  await signIn(page);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Two-step sign-in");
+  await page.reload();
+  await expect(said).toBeVisible();
+  await expect(page.getByLabel("Email")).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel("Email")).toBeVisible();
+  await expect(said).toHaveCount(0);
 });

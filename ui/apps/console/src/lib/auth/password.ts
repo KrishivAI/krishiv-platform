@@ -13,6 +13,11 @@ export function tooShort(password: string): boolean {
   return [...password].length < MIN_PASSWORD;
 }
 
+/** Whether `password` is nothing but white space, which the server refuses at any length. */
+export function onlySpaces(password: string): boolean {
+  return password !== "" && password.trim() === "";
+}
+
 /** The most UTF-8 bytes a password has (the server refuses a longer one). */
 export const MAX_PASSWORD_BYTES = 1024;
 

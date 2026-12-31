@@ -6,7 +6,9 @@
      provider's callback comes back with `?error=not_added` for a person nobody added: "ask your organization's
      administrator", never a person's name (the route is public) and never "invalid
      credentials". Who resets a forgotten password stands under the password. Signed in, the page goes to `next` (nav.ts safeNext) or
-     `/`. -->
+     `/`. Before the install is set up (`setup_needed`) nobody can sign in: the page says so and how to go on, without
+     a form. At another address than the console's own no passkey is offered (address.ts). A reload at the second step
+     starts over, and says that. -->
 <script lang="ts">
   /* eslint-disable svelte/no-navigation-without-resolve -- `next` is a checked path of this origin (safeNext) */
   import { goto } from "$app/navigation";
@@ -15,6 +17,7 @@
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, ApiError, body } from "#lib/api/client.ts";
   import AuthCard from "#lib/auth/AuthCard.svelte";
+  import { atOwnAddress } from "#lib/auth/address.ts";
   import Enrol from "#lib/auth/Enrol.svelte";
   import FormError from "#lib/auth/FormError.svelte";
   import SecondStep from "#lib/auth/SecondStep.svelte";
@@ -22,12 +25,13 @@
   import { stageOf, type SignIn, type Stage } from "#lib/auth/flow.ts";
   import { httpsUrl, signWithPasskey } from "#lib/auth/ceremony.ts";
   import { passkeysAvailable } from "#lib/auth/webauthn.ts";
+  import WrongAddress from "#lib/auth/WrongAddress.svelte";
   import * as auth from "#lib/i18n/gen/auth.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/login.ts";
   import * as states from "#lib/i18n/gen/states.ts";
   import { openPath, safeNext } from "#lib/nav.ts";
-  import { forgetSetupRedirects } from "#lib/prefs.ts";
+  import { forgetSetupRedirects, rememberSignInOpen, takeSignInOpen } from "#lib/prefs.ts";
   import { keys } from "#lib/query.ts";
   import Loading from "#lib/states/Loading.svelte";
   import SupportId from "#lib/states/SupportId.svelte";
@@ -36,6 +40,7 @@
 
   // Every session ends here (sign out, revoke all, a `401`): the next person in this tab gets their own first run.
   forgetSetupRedirects();
+  const restarted = takeSignInOpen();
 
   const queryClient = useQueryClient();
   const methods = createQuery(() => ({
@@ -51,7 +56,12 @@
   const reopenLink = $derived(!ended && page.url.searchParams.get("session") === "reopen");
   const providers = $derived(methods.data?.oidc ?? []);
   const password = $derived(methods.data?.password === true);
-  const passkey = $derived(methods.data?.passkey === true && passkeysAvailable());
+  const elsewhere = $derived(
+    methods.data?.passkey === true
+      ? atOwnAddress(methods.data.console_url, page.url.pathname + page.url.search)
+      : undefined,
+  );
+  const passkey = $derived(methods.data?.passkey === true && !elsewhere && passkeysAvailable());
 
   let stage: Stage | undefined = $state();
   let email = $state("");
@@ -67,6 +77,7 @@
 
   function onStep(step: SignIn) {
     const s = stageOf(step);
+    rememberSignInOpen(s.kind === "second_step");
     if (s.kind === "signed_in") void signedIn();
     else stage = s;
   }
@@ -114,11 +125,12 @@
 <svelte:head><title>{m.title()} · {frame.productName()}</title></svelte:head>
 <AuthCard>
   {#if stage?.kind === "second_step"}
-    <SecondStep {onStep} steps={stage.steps} />
+    <SecondStep {onStep} steps={stage.steps} consoleUrl={methods.data?.console_url} />
   {:else if stage?.kind === "enrol"}
     <Enrol
       kind={password ? undefined : "passkey"}
       app={methods.data?.authenticator_app !== false}
+      consoleUrl={methods.data?.console_url}
       onDone={() => void signedIn()}
       onSessionEnded={() => {
         stage = undefined;
@@ -141,12 +153,20 @@
         <div><button class="k-btn" type="button" onclick={() => methods.refetch()}>{states.retry()}</button></div>
       </div>
     </div>
+  {:else if methods.data.setup_needed}
+    <h1>{m.setupTitle()}</h1>
+    <p>{m.setupBody()}</p>
   {:else}
     <h1>{m.title()}</h1>
     {#if sessionEnded || reopenLink}
       <div class="k-callout k-callout--warn" role="status">
         <Icon name="warn" />
         <p>{reopenLink ? m.sessionEndedLink() : m.sessionEnded()}</p>
+      </div>
+    {:else if restarted}
+      <div class="k-callout k-callout--warn" role="status">
+        <Icon name="warn" />
+        <p>{m.restarted()}</p>
       </div>
     {/if}
     {#if returned === "not_added"}
@@ -199,10 +219,12 @@
         <Icon name="lock" />{m.passkey()}
       </button>
     {/if}
+    {#if elsewhere}<WrongAddress href={elsewhere} />{/if}
     {#if error !== undefined}<FormError
         {error}
         credential={failedWith}
         invalid={failedWith === "password" ? m.invalid() : undefined}
+        onlyWay={!password && !providers.length}
       />{/if}
   {/if}
 </AuthCard>

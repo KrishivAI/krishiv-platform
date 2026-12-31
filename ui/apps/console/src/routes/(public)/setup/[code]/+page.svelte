@@ -2,7 +2,7 @@
 <!-- Copyright 2026 Krishiv AI -->
 <!-- First start, `/setup/{code}` (setup.html): the one-use link `krishiv admin init`
      prints. GET /api/v1/auth/setup/{code} says how long the link lasts (shown as a
-     local time, never the host or the build);
+     local day and time with its zone, never the host or the build);
      one form, one call (`POST /api/v1/auth/setup`: code, organization, name, email, password) makes the
      organization and you its first person. A `400` names the refused field in `details` (setup.rs: the organization's
      name a setup link needs, a name or address out of shape, the password): its sentence goes under that field, which
@@ -17,21 +17,24 @@
      without the organization field (the server refuses one there) and adds one more organization admin: on a
      one-person install it is the way back in after a lost passkey. While this release serves no one-time codes
      (`served.ts`), or the install takes no authenticator app (`authenticator_app` of the sign-in methods), the second
-     step is a passkey, set up on the next page; a browser that cannot add one is told so before the link is used. -->
+     step is a passkey, set up on the next page; a browser that cannot add one, or a page open at another address than
+     the console's own (address.ts), is told so before the link is used. -->
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, ApiError, body } from "#lib/api/client.ts";
+  import { atOwnAddress } from "#lib/auth/address.ts";
   import AuthCard from "#lib/auth/AuthCard.svelte";
   import AuthHead from "#lib/auth/AuthHead.svelte";
-  import { tooLong, tooShort } from "#lib/auth/password.ts";
+  import { onlySpaces, tooLong, tooShort } from "#lib/auth/password.ts";
   import Enrol from "#lib/auth/Enrol.svelte";
   import FormError from "#lib/auth/FormError.svelte";
   import { stageOf, type Stage } from "#lib/auth/flow.ts";
   import { AUTHENTICATOR_APP_SERVED, RECOVERY_CODES_SERVED } from "#lib/auth/served.ts";
   import { passkeysAvailable } from "#lib/auth/webauthn.ts";
+  import WrongAddress from "#lib/auth/WrongAddress.svelte";
   import * as auth from "#lib/i18n/gen/auth.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/setup.ts";
@@ -63,7 +66,9 @@
   const apps = $derived(AUTHENTICATOR_APP_SERVED && methods.data?.authenticator_app === true);
   // Without the authenticator app the second step is a passkey: a browser that cannot add one stops here, for a setup
   // link and a recovery link alike, and the link stays unused.
-  const noPasskey = $derived(!apps && !passkeysAvailable());
+  const elsewhere = $derived(atOwnAddress(methods.data?.console_url, page.url.pathname));
+  const canPasskey = $derived(!elsewhere && passkeysAvailable());
+  const noPasskey = $derived(!apps && !canPasskey);
   // A clock the page reads, so an open page turns to "soon", and then to the ended link, as time passes.
   let now = $state(Date.now());
   $effect(() => {
@@ -84,16 +89,20 @@
   let usedOnSend = $state(false);
   // The open form can no longer be sent: the link ended, or a refetch found it gone.
   const closed = $derived(ended || gone);
-  // The expiry is a time of day in the person's zone, not a countdown; under 5 minutes (unrounded) it is "soon".
+  // The expiry is a day and time with the person's zone, not a countdown (the link is often opened later or elsewhere); under 5 minutes (unrounded) it is "soon".
   const expiry = $derived.by(() => {
     const at = link.data?.expires_at;
     if (!at || msLeft === undefined || msLeft === 0) return undefined;
     if (msLeft < SOON_MS) return recover ? m.recoverExpiresSoon() : m.expiresSoon();
-    const when = new Date(at);
-    const day = (d: Date) => new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "short" }).format(d);
-    const style: Intl.DateTimeFormatOptions =
-      day(when) === day(new Date(now)) ? { timeStyle: "short" } : { dateStyle: "medium", timeStyle: "short" };
-    const time = new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), ...style }).format(when);
+    const time = new Intl.DateTimeFormat(locale(), {
+      timeZone: timeZone(),
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      timeZoneName: "short",
+    }).format(new Date(at));
     return recover ? m.recoverExpiresAt({ time }) : m.expiresAt({ time });
   });
 
@@ -102,7 +111,7 @@
   let email = $state("");
   let password = $state("");
   let choice: "passkey" | "totp" = $state("passkey");
-  const second = $derived(!apps ? "passkey" : passkeysAvailable() ? choice : "totp");
+  const second = $derived(!apps ? "passkey" : canPasskey ? choice : "totp");
   let tried = $state(false);
   let busy = $state(false);
   let error: unknown = $state(undefined);
@@ -140,6 +149,7 @@
         return email.trim() === "" ? m.missingEmail() : undefined;
       default:
         if (tooShort(password)) return auth.passwordShort();
+        if (onlySpaces(password)) return auth.passwordBlank();
         return tooLong(password) ? auth.passwordLong() : undefined;
     }
   }
@@ -222,7 +232,14 @@
 <svelte:head><title>{title} · {frame.productName()}</title></svelte:head>
 <AuthCard>
   {#if stage?.kind === "enrol"}
-    <Enrol kind={second} app={apps} steps onDone={home} onSessionEnded={signInAgain} />
+    <Enrol
+      kind={second}
+      app={apps}
+      consoleUrl={methods.data?.console_url}
+      steps
+      onDone={home}
+      onSessionEnded={signInAgain}
+    />
   {:else if stage !== undefined && stage.kind !== "signed_in"}
     <h1>{title}</h1>
     <p role="alert">{auth.unknownStep()}</p>
@@ -236,6 +253,7 @@
       <div>
         <strong>{m.expiredTitle()}</strong>
         <p>{recover ? m.recoverExpiredBody() : m.expiredBody()}</p>
+        <p>{m.incompleteLink()}</p>
       </div>
     </div>
     <a class="k-btn k-btn--primary" href={resolve("/(public)/login")}>{m.signIn()}</a>
@@ -256,7 +274,12 @@
     >
       {#if expiry}<p class="muted">{expiry}</p>{/if}
     </AuthHead>
-    {#if noPasskey}<p class="k-callout k-callout--warn" role="alert">{auth.passkeyRequired()}</p>{/if}
+    {#if elsewhere}<WrongAddress href={elsewhere} />{:else if noPasskey}<p
+        class="k-callout k-callout--warn"
+        role="alert"
+      >
+        {auth.passkeyRequired()}
+      </p>{/if}
     {#if closed}
       <div class="k-callout k-callout--warn" role="alert">
         <Icon name="warn" />
@@ -292,7 +315,7 @@
           <input {...at} class="k-input" type="password" autocomplete="new-password" bind:value={password} required />
         {/snippet}
       </Field>
-      {#if passkeysAvailable() && apps}
+      {#if canPasskey && apps}
         <fieldset class="auth-choice auth-choice--framed">
           <legend class="k-label">{auth.enrolLegend()}</legend>
           <label class="k-check">

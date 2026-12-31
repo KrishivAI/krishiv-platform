@@ -6,6 +6,7 @@
   "passwordHelp": "[8 çháráçtérš ör möré. ·······]",
   "passwordShort": "[Üšé 8 çháráçtérš ör möré. ········]",
   "passwordLong": "[Üšé á šhörtér páššwörd. ········]",
+  "passwordBlank": "[Üšé á páššwörd thát îš ñöt öñlý špáçéš. ··············]",
   "wrongPassword": "[Thát émáîl áñd páššwörd dö ñöt mátçh áñ áççöüñt héré. ····················]",
   "wrongCode": "[Thát çödé dîd ñöt wörk. Çödéš çháñgé évérý 30 šéçöñdš, šö týpé thé öñé ýöür ápp šhöwš ñöw. ··································]",
   "rateLimited": {
@@ -16,6 +17,7 @@
   "failed": "[Thát dîd ñöt wörk. Trý ágáîñ. ··········]",
   "failedServer": "[Thîš çöüld ñöt bé döñé rîght ñöw. Trý ágáîñ îñ á möméñt. ·····················]",
   "passkeyCancelled": "[Thé pášškéý prömpt wáš çlöšéd. Trý ágáîñ, ör üšé áñöthér wáý. ·······················]",
+  "passkeyCancelledOnly": "[Thé pášškéý prömpt wáš çlöšéd. Trý ágáîñ. ···············]",
   "secondTitle": "[Twö-štép šîgñ-îñ ·····]",
   "secondBody": "[Çöñfîrm ît îš ýöü wîth ýöür šéçöñd štép. ··············]",
   "codeLabel": "[Çödé fröm ýöür áüthéñtîçátör ápp ···········]",
@@ -50,9 +52,12 @@
   "unknownStep": "[Thîš págé çáññöt fîñîšh šîgñîñg ýöü îñ. Rélöád ît áñd trý ágáîñ. ························]",
   "provider": "[Çöñtîñüé wîth {provider} ········]",
   "wrongPasskey": "[Thát pášškéý wáš ñöt áççéptéd héré. Trý ágáîñ, ör üšé áñöthér wáý. ·························]",
+  "wrongPasskeyOnly": "[Thát pášškéý wáš ñöt áççéptéd héré. Trý ágáîñ wîth á pášškéý ýöü áddéd tö Krîšhîv. ·······························]",
   "passkeyNeeded": "[Thîš örgáñîzátîöñ šîgñš îñ öñlý wîth pášškéýš, áñd thîš bröwšér çáññöt ádd öñé. Öpéñ thîš págé îñ á bröwšér thát çáñ. ·············································]",
   "recoverHow": "[Löšt ýöür pášškéý? Whöévér rüñš thé Krîšhîv šérvér çáñ máké ýöü á réçövérý lîñk wîth “krîšhîv ádmîñ îñît --réçövér”: ît áddš ýöü ágáîñ, áš á ñéw ádmîñ wîth áñöthér émáîl áddréšš. ······································································]",
   "passkeyRequired": "[Krîšhîv šîgñš îñ wîth á pášškéý, áñd thîš bröwšér çáññöt üšé öñé. Öpéñ thîš págé îñ á bröwšér thát çáñ. ········································]",
+  "wrongAddress": "[Pášškéýš dö ñöt wörk át thîš áddréšš: théý bélöñg tö thé çöñšölé'š öwñ áddréšš. Tö üšé öñé, öpéñ ·····································]",
+  "signInAs": "[Yöü šîgñ îñ áš {email}. ········]",
   "stepAccountOfTwo": "[Štép 1 öf 2: ýöür áççöüñt ········]",
   "stepSecondOfTwo": "[Štép 2 öf 2: ýöür pášškéý ········]",
   "enrolPasskeyBody": "[Ådd á pášškéý öñ thîš dévîçé. Yöü üšé ît éáçh tîmé ýöü šîgñ îñ, áftér ýöür páššwörd. ································]"

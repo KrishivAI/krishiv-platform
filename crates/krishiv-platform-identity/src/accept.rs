@@ -64,6 +64,8 @@ struct Coded {
     person: Uuid,
     /// `invite` or `reset`.
     kind: String,
+    /// Their address, which they sign in with.
+    email: Option<String>,
 }
 
 /// `POST /api/v1/auth/invitations/{code}:accept`.
@@ -315,6 +317,7 @@ impl Accepting<'_> {
         let mut response = ApiJson(Accepted {
             state: None,
             authorization_url: Some(started.authorization_url),
+            email: None,
         })
         .into_response();
         append_cookie(&mut response, &started.cookie)?;
@@ -430,6 +433,7 @@ impl Accepting<'_> {
         let mut response = ApiJson(Accepted {
             state: Some(SignInState::Enrol),
             authorization_url: None,
+            email: coded.email.clone(),
         })
         .into_response();
         append_cookie(
@@ -480,8 +484,8 @@ async fn live(
     org_id: Uuid,
     code: &str,
 ) -> Result<Option<Coded>, sqlx::Error> {
-    let row: Option<(Uuid, String)> = sqlx::query_as(
-        "SELECT p.id, i.kind FROM invitations i \
+    let row: Option<(Uuid, String, Option<String>)> = sqlx::query_as(
+        "SELECT p.id, i.kind, p.email FROM invitations i \
          JOIN principals p ON p.org_id = i.org_id AND p.id = i.principal_id AND p.kind = 'person' \
          WHERE i.org_id = $1 AND i.hash = $2 AND i.used_at IS NULL AND i.expires_at > clock_timestamp() \
            AND p.state = CASE i.kind WHEN 'invite' THEN 'pending' ELSE 'active' END",
@@ -490,7 +494,11 @@ async fn live(
     .bind(hash(code).as_slice())
     .fetch_optional(conn)
     .await?;
-    Ok(row.map(|(person, kind)| Coded { person, kind }))
+    Ok(row.map(|(person, kind, email)| Coded {
+        person,
+        kind,
+        email,
+    }))
 }
 
 /// The person's password hash, if they have a password.

@@ -67,6 +67,7 @@ use crate::auth::{self, OidcBegin, OidcChoice, Redirect, SignInMethods};
 use crate::credential::passkey::OIDC_ONLY;
 use crate::credential::random_bytes;
 pub use crate::org::ProviderCheck;
+use crate::passkey_routes::set_up;
 use crate::routes::{AuthApi, Caller, action, commit, field, internal, store_failure};
 use crate::sign_in::PASSWORD_METHOD;
 
@@ -394,6 +395,8 @@ pub(crate) async fn methods(State(api): State<AuthApi>) -> Result<Response, Http
             authenticator_app: api.seed_sealer().is_some(),
             oidc: Vec::new(),
             device: true,
+            setup_needed: true,
+            console_url: Some(api.origin()),
         },
         Some(identity) => {
             let mut tx = api
@@ -405,8 +408,13 @@ pub(crate) async fn methods(State(api): State<AuthApi>) -> Result<Response, Http
             let answer = sign_in_methods(&mut tx, identity.org_id, passkeys, apps)
                 .await
                 .map_err(|_| internal("the sign-in methods did not load"))?;
+            let set_up = set_up(&mut tx, identity.org_id).await?;
             commit(tx).await?;
-            answer
+            SignInMethods {
+                setup_needed: !set_up,
+                console_url: Some(api.origin()),
+                ..answer
+            }
         }
     };
     Ok(ApiJson(answer).into_response())
@@ -446,6 +454,8 @@ pub(crate) async fn sign_in_methods(
         authenticator_app: method == PASSWORD_METHOD && apps && allowed.totp,
         oidc,
         device: true,
+        setup_needed: false,
+        console_url: None,
     })
 }
 

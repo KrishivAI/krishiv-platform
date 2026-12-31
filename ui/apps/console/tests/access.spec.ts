@@ -296,6 +296,20 @@ test("Remove asks, then ends the membership; a refusal says why", async ({ page 
   await expect(page.getByText(/Lena Fischer was not removed/)).toBeVisible();
 });
 
+test("Remove says what removing yourself ends, and when no admin would be left", async ({ page }) => {
+  const me = { "GET /api/v1/me": { json: { ...ME, id: id("Asha Rao") } } };
+  await open(page, "", me);
+  await askRemove(page, "Lena Fischer");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("Lena Fischer");
+  await expect(dialog).not.toContainText("No one else here has the role admin");
+  await page.keyboard.press("Escape");
+  await askRemove(page, "Asha Rao");
+  await expect(dialog.getByRole("heading")).toHaveText("Remove yourself from this workspace?");
+  await expect(dialog).toContainText("You lose the membership here");
+  await expect(dialog).toContainText("No one else here has the role admin.");
+});
+
 test("an object's grants show their source, the owner and the warnings; only a direct row is removable", async ({
   page,
 }) => {

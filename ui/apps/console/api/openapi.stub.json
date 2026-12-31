@@ -33500,6 +33500,14 @@
           },
           "device": {
             "type": "boolean"
+          },
+          "setup_needed": {
+            "description": "The install waits for its first admin: nobody can sign in before the setup link is used. Left out once it is.",
+            "type": "boolean"
+          },
+          "console_url": {
+            "description": "The console's own address: a passkey works at no other one.",
+            "type": "string"
           }
         }
       },
@@ -33562,6 +33570,10 @@
           },
           "state": {
             "$ref": "#/components/schemas/SignInState"
+          },
+          "email": {
+            "description": "The address the person signs in with, whole; only with a `state`.",
+            "type": "string"
           }
         }
       },

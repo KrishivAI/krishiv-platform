@@ -11,5 +11,8 @@
   "loading": "Loading the ways to sign in…",
   "unavailable": "The sign-in page could not load. Try again in a moment.",
   "sessionEnded": "You did not finish adding a second step. Sign in again to finish it.",
-  "sessionEndedLink": "Adding a passkey was not finished. Open your invitation or reset link again to continue."
+  "sessionEndedLink": "Adding a passkey was not finished. Open your invitation or reset link again to continue.",
+  "restarted": "You had not finished signing in, so it starts again here.",
+  "setupTitle": "Krishiv is not set up yet",
+  "setupBody": "Nobody can sign in until the first admin is added. Open the setup link that the server printed. No link? Whoever runs the server can make one with the command “krishiv admin init”."
 }

@@ -11,6 +11,7 @@
   import { enrolHref, loginHref, setOpening } from "#lib/nav.ts";
   import { chunkLoaded } from "#lib/prefs.ts";
   import { makeQueryClient } from "#lib/frame-query.ts";
+  import { onSessionEnded } from "#lib/session-end.ts";
 
   let { children } = $props();
 
@@ -22,6 +23,8 @@
     void goto(href(page.url.pathname + page.url.search), { replaceState: true });
   };
   const queryClient = makeQueryClient(leaveFor(loginHref), leaveFor(enrolHref));
+  // Signed out in another tab: this one leaves as for a `401`, without waiting for a call to say so.
+  $effect(() => onSessionEnded(leaveFor(loginHref)));
 
   beforeNavigate(({ to, willUnload, complete }) => {
     // Another site, or closing the tab: no page of this build is being opened.

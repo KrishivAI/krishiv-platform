@@ -11,5 +11,8 @@
   "loading": "[Löádîñg thé wáýš tö šîgñ îñ… ··········]",
   "unavailable": "[Thé šîgñ-îñ págé çöüld ñöt löád. Trý ágáîñ îñ á möméñt. ····················]",
   "sessionEnded": "[Yöü dîd ñöt fîñîšh áddîñg á šéçöñd štép. Šîgñ îñ ágáîñ tö fîñîšh ît. ··························]",
-  "sessionEndedLink": "[Åddîñg á pášškéý wáš ñöt fîñîšhéd. Öpéñ ýöür îñvîtátîöñ ör réšét lîñk ágáîñ tö çöñtîñüé. ··································]"
+  "sessionEndedLink": "[Åddîñg á pášškéý wáš ñöt fîñîšhéd. Öpéñ ýöür îñvîtátîöñ ör réšét lîñk ágáîñ tö çöñtîñüé. ··································]",
+  "restarted": "[Yöü hád ñöt fîñîšhéd šîgñîñg îñ, šö ît štártš ágáîñ héré. ·····················]",
+  "setupTitle": "[Krîšhîv îš ñöt šét üp ýét ········]",
+  "setupBody": "[Ñöbödý çáñ šîgñ îñ üñtîl thé fîršt ádmîñ îš áddéd. Öpéñ thé šétüp lîñk thát thé šérvér prîñtéd. Ñö lîñk? Whöévér rüñš thé šérvér çáñ máké öñé wîth thé çömmáñd “krîšhîv ádmîñ îñît”. ······································································]"
 }

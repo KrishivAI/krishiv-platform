@@ -584,6 +584,24 @@ async fn two_polls_at_once_redeem_one_token() -> TestResult {
 #[tokio::test]
 async fn bad_requests_are_400_and_a_pending_poll_after_the_interval_is_pending() -> TestResult {
     let w = World::new().await?;
+    // A name nobody knows is an unsupported grant; no name at all is a malformed body.
+    for (body, expected) in [
+        (
+            json!({"grant_type": "password"}),
+            Some(UNSUPPORTED_GRANT_TYPE),
+        ),
+        (json!({"device_code": "x"}), None),
+        (json!({"grant_type": 7}), None),
+    ] {
+        let (status, answer) = w
+            .call("POST", "/api/v1/auth/token", As::Nobody, Some(body))
+            .await?;
+        assert_eq!(
+            (status, class(&answer)),
+            (StatusCode::BAD_REQUEST, expected),
+            "{answer}"
+        );
+    }
     for name in ["", "   ", &"x".repeat(201)] {
         let (status, body) = w
             .call(

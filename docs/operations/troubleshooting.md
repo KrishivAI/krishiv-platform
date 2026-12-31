@@ -43,7 +43,8 @@ The last line says what failed. The exit code says which kind of failure it is:
 |---|---|
 | The setup page does not open; `krishiv setup --open` says `no browser found` | Run `./krishiv setup --print` and open the link yourself |
 | `setup already done` | Someone has used the setup link. Sign in with that account |
-| The passkey does not work on `127.0.0.1` | Open `http://localhost:8470`. A passkey belongs to the host name |
+| “Passkeys do not work at this address” | Follow the link on the page. A passkey belongs to the console's own address, `http://localhost:8470` unless you set another; at `127.0.0.1` no passkey works |
+| “Krishiv is not set up yet” | Nobody has used the setup link. Open the link that the server printed, or make one with `krishiv admin init` |
 | The passkey is lost | [Make another admin](../reference/install.md#a-lost-passkey) |
 | Too many attempts, for everyone at once | Behind a proxy without its settings, all people share one limit of 50 requests in 10 minutes. [Set the trusted proxy](../reference/reverse-proxy.md) |
 

@@ -489,7 +489,8 @@ async fn methods_follow_the_setting_and_list_the_enabled_providers_by_name() -> 
     assert_eq!(before.status, StatusCode::OK);
     assert_eq!(
         before.body,
-        json!({"password": true, "passkey": true, "authenticator_app": false, "oidc": [], "device": true})
+        json!({"password": true, "passkey": true, "authenticator_app": false, "oidc": [], "device": true,
+            "setup_needed": true, "console_url": "https://krishiv.example.com"})
     );
 
     let org = world.organization().await?;
@@ -514,14 +515,16 @@ async fn methods_follow_the_setting_and_list_the_enabled_providers_by_name() -> 
     let default = world.call("GET", "/api/v1/auth/methods", None).await?;
     assert_eq!(
         default.body,
-        json!({"password": true, "passkey": true, "authenticator_app": false, "oidc": listed, "device": true})
+        json!({"password": true, "passkey": true, "authenticator_app": false, "oidc": listed, "device": true,
+            "console_url": "https://krishiv.example.com"})
     );
 
     world.setting(org, "oidc_only").await?;
     let oidc_only = world.call("GET", "/api/v1/auth/methods", None).await?;
     assert_eq!(
         oidc_only.body,
-        json!({"password": false, "passkey": false, "authenticator_app": false, "oidc": listed, "device": true})
+        json!({"password": false, "passkey": false, "authenticator_app": false, "oidc": listed, "device": true,
+            "console_url": "https://krishiv.example.com"})
     );
     // The answer names no person.
     assert!(!oidc_only.body.to_string().contains("Asha"));
@@ -536,8 +539,36 @@ async fn methods_under_passkey_only_offer_no_password() -> TestResult {
     let answer = world.call("GET", "/api/v1/auth/methods", None).await?;
     assert_eq!(
         answer.body,
-        json!({"password": false, "passkey": true, "authenticator_app": false, "oidc": [], "device": true})
+        json!({"password": false, "passkey": true, "authenticator_app": false, "oidc": [], "device": true,
+            "console_url": "https://krishiv.example.com"})
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn methods_say_that_setup_is_needed_until_the_link_is_used() -> TestResult {
+    let world = World::new().await?;
+    let mut tx = world.db.store.cross_organization().await?;
+    let identity = init_identity(&mut tx, Uuid::new_v4(), Some("eu-1"), None).await?;
+    let link = mint_link(&mut tx, identity.org_id, LinkKind::Setup).await?;
+    tx.commit().await?;
+    let waiting = world.call("GET", "/api/v1/auth/methods", None).await?;
+    assert_eq!(waiting.status, StatusCode::OK);
+    assert_eq!(waiting.body["setup_needed"], json!(true));
+    let made = redeem(
+        &world.db.store,
+        &SetupRequest {
+            code: &link.secret,
+            organization: Some("Acme"),
+            name: "Asha Rao",
+            email: "asha@example.com",
+            password: "a long enough password",
+        },
+    )
+    .await?;
+    made.tx.commit().await?;
+    let done = world.call("GET", "/api/v1/auth/methods", None).await?;
+    assert_eq!(done.body.get("setup_needed"), None, "{}", done.body);
     Ok(())
 }
 

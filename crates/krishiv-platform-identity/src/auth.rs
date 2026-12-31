@@ -9,6 +9,7 @@
 
 use krishiv_platform_api::openapi::{Answer, Doc, schema};
 use krishiv_platform_api::{Audit, Method, OwnErrors, QueryParam, RouteEntry};
+use serde::de::IntoDeserializer as _;
 use serde::{Deserialize, Serialize};
 
 use crate::common::PUBLIC;
@@ -191,13 +192,23 @@ pub enum GrantType {
     TokenExchange,
 }
 
+/// A grant's name, `None` when it names none of [`GrantType`]. A missing or non-text one stays a malformed body.
+fn known_grant<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<GrantType>, D::Error> {
+    let name = String::deserialize(from)?;
+    let known: Result<GrantType, serde::de::value::Error> =
+        GrantType::deserialize(name.as_str().into_deserializer());
+    Ok(known.ok())
+}
+
 /// `POST /api/v1/auth/token`: the CLI redeems a device code or an authorization code, or a pipeline exchanges an
 /// outside token for a service principal's token (RFC 8693).
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TokenRequest {
-    /// Which grant.
-    pub grant_type: GrantType,
+    /// Which grant; `None` for a name this server does not know, which answers `KRISHIV_UNSUPPORTED_GRANT_TYPE`.
+    #[serde(deserialize_with = "known_grant")]
+    #[schema(value_type = GrantType)]
+    pub grant_type: Option<GrantType>,
     /// For `device_code`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
@@ -400,6 +411,15 @@ pub struct SignInMethods {
     pub oidc: Vec<OidcChoice>,
     /// Whether the device flow is on.
     pub device: bool,
+    /// `true` while the install has no organization yet: nobody can sign in before its setup link is used. Absent
+    /// after that, and on an invitation.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub setup_needed: bool,
+    /// The address the console is configured with, without a trailing `/`. A passkey works only there. Absent on an
+    /// invitation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub console_url: Option<String>,
 }
 
 /// What an invitation's code is for (`invitations.kind`): the page words a reset as a reset, never as "you were
@@ -470,6 +490,11 @@ pub struct Accepted {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub authorization_url: Option<String>,
+    /// The person's whole address, which they sign in with from now on: the code's page shows it masked. Absent under
+    /// `oidc_only`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub email: Option<String>,
 }
 
 /// The `platform` key set: a JWKS (RFC 7517 section 5).

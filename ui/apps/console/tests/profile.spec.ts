@@ -273,6 +273,9 @@ test("a password change checks the new one twice, says a wrong current one, then
   await dialog.getByRole("button", { name: "Change password" }).click();
   await expect(dialog.locator(".k-field-msg").getByText("At least 8 characters.")).toBeVisible();
   await expect(dialog.getByLabel("New password", { exact: true })).toBeFocused();
+  await dialog.getByLabel("New password", { exact: true }).fill(" ".repeat(12));
+  await dialog.getByRole("button", { name: "Change password" }).click();
+  await expect(dialog.getByText("Use a password that is not only spaces.")).toBeVisible();
   await dialog.getByLabel("New password", { exact: true }).fill("a long new password");
   await dialog.getByRole("button", { name: "Change password" }).click();
   await expect(dialog.getByText("The new passwords do not match.")).toBeVisible();
