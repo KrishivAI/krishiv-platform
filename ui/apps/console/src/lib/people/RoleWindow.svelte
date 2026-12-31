@@ -10,6 +10,7 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import FormDialog from "#lib/ui/FormDialog.svelte";
   import Radios from "#lib/ui/Radios.svelte";
+  import { join } from "./join.ts";
   import { addRoleWord, roleWord } from "./state.ts";
 
   type Role = "viewer" | "operator" | "admin";
@@ -42,10 +43,7 @@
 
   const save = createMutation(() => ({
     mutationFn: async (next: Role) => {
-      if (own === undefined)
-        body(
-          await api.POST("/api/v1/w/{ws}/members", { params: { path: { ws: place.id } }, body: { principal: who.id } }),
-        );
+      if (own === undefined) await join(place.id, who.id);
       body(
         await api.PUT("/api/v1/w/{ws}/role-bindings/{principal}", {
           params: { path: { ws: place.id, principal: who.id } },
@@ -63,6 +61,7 @@
       Promise.all([
         client.invalidateQueries({ queryKey: keys.personAll() }),
         client.invalidateQueries({ queryKey: keys.teamAll() }),
+        client.invalidateQueries({ queryKey: keys.servicePrincipalAll() }),
         // Access reads under the name its links use; `{ws}` takes the id or the name.
         ...[place.id, place.name].flatMap((at) => [
           client.invalidateQueries({ queryKey: keys.accessMembers(at) }),

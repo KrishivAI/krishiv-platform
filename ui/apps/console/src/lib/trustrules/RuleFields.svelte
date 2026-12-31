@@ -1,15 +1,16 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- The new trust rule's form. The fields follow the provider; a refused field takes the focus and says why beside
-     it. What it sends is `ruleBody`'s answer: a pasted private key never leaves the browser. -->
+<!-- The fields of a new trust rule, for the window around them to send (`submit`). They follow the provider; a refused
+     field takes the focus and says why beside it. What goes out is `ruleBody`'s answer: a pasted private key never
+     leaves the browser. What few people set is under "More choices". -->
 <script lang="ts">
   import { createQuery } from "@tanstack/svelte-query";
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import { severalWorkspaces } from "#lib/frame/several.svelte.ts";
+  import * as a from "#lib/i18n/gen/accountpage.ts";
   import * as m from "#lib/i18n/gen/trustrules.ts";
   import * as tk from "#lib/i18n/gen/tokens.ts";
   import { meQuery, workspacesQuery } from "#lib/session.ts";
-  import ErrorState from "#lib/states/ErrorState.svelte";
   import { defaultLifetime, lifetimeChoices, SCOPES, scopeWord } from "#lib/tokens/model.ts";
   import {
     type Draft,
@@ -28,20 +29,7 @@
   } from "#lib/trustrules/model.ts";
   import Icon from "#lib/ui/Icon.svelte";
 
-  let {
-    pending,
-    error,
-    errorTitle,
-    onsubmit,
-    oncancel,
-  }: {
-    pending: boolean;
-    /** The server's refusal, `null` without one. */
-    error: unknown;
-    errorTitle: string;
-    onsubmit: (rule: NewTrustRule) => void;
-    oncancel: () => void;
-  } = $props();
+  let { onsubmit }: { onsubmit: (rule: NewTrustRule) => void } = $props();
 
   const me = createQuery(meQuery);
   const workspaces = createQuery(() => workspacesQuery());
@@ -51,6 +39,8 @@
 
   let draft = $state<Draft>(emptyDraft(untrack(() => defaultLifetime(max))));
   let problems = $state<Problems>({});
+  let more = $state(false);
+  const RARE: readonly Field[] = ["environment", "workflow", "uid", "keys"];
 
   // A later `/me` can take the chosen lifetime away: fall back to the default.
   $effect(() => {
@@ -64,17 +54,18 @@
     problems = {};
   }
 
-  function submit(e: SubmitEvent) {
-    e.preventDefault();
+  export async function submit() {
     const read = ruleBody($state.snapshot(draft), Date.now());
-    if ("problems" in read) {
-      problems = read.problems;
-      const first = FIELDS.find((field) => read.problems[field]);
-      document.getElementById(`${id}-${first}`)?.focus();
+    if (!("problems" in read)) {
+      problems = {};
+      onsubmit(read.body);
       return;
     }
-    problems = {};
-    onsubmit(read.body);
+    problems = read.problems;
+    if (RARE.some((field) => read.problems[field])) more = true;
+    await tick();
+    const first = FIELDS.find((field) => read.problems[field]);
+    document.getElementById(`${id}-${first}`)?.focus();
   }
 
   const lifeLabel = (life: RuleLife) =>
@@ -136,18 +127,14 @@
   </div>
 {/snippet}
 
-<form class="k-card t-form stack k-measure" onsubmit={submit} aria-labelledby="{id}-f" novalidate>
-  <h3 id="{id}-f">{m.newRule()}</h3>
-  {#if error}<ErrorState {error} title={errorTitle} />{/if}
+<div class="stack t-form">
   <div class="k-field">
-    <label for="{id}-provider">{m.provider()}</label>
-    <!-- svelte-ignore a11y_autofocus -->
+    <label for="{id}-provider">{a.connectTo()}</label>
     <span class="k-select-wrap">
       <select
         id="{id}-provider"
         class="k-select"
         bind:value={() => draft.provider, (next) => ((draft.provider = next), changeProvider())}
-        autofocus
       >
         {#each PROVIDERS as p (p)}<option value={p}>{providerName(p)}</option>{/each}
       </select>
@@ -159,9 +146,6 @@
     {@render field("repositoryId", m.repositoryId(), m.repositoryIdHelp())}
     {@render field("ownerId", m.ownerId(), m.ownerIdHelp())}
     {@render field("ref", m.ref(), m.refHelpGithub())}
-    {@render field("environment", m.environment(), m.environmentHelp())}
-    {@render field("workflow", m.workflow(), m.workflowHelp())}
-    {@render startedBy(m.event(), "event", m.eventUsualGithub(), GITHUB_EVENTS)}
   {:else if draft.provider === "gitlab"}
     {@render field("issuer", m.issuer(), m.issuerHelpGitlab())}
     {@render field("projectId", m.projectId(), m.projectIdHelp())}
@@ -185,26 +169,10 @@
         <p class="help" id="{id}-any-ref">{m.anyRefHelp()}</p>
       </div>
     {/if}
-    {@render field("environment", m.environment(), m.environmentHelp())}
-    {#if draft.environment.trim() !== ""}
-      <div>
-        <label class="k-check">
-          <input
-            type="checkbox"
-            bind:checked={draft.anyEnvironment}
-            aria-describedby="{id}-any-env"
-          />{m.anyEnvironment()}
-        </label>
-        <p class="help" id="{id}-any-env">{m.anyEnvironmentHelp()}</p>
-      </div>
-    {/if}
-    {@render startedBy(m.event(), "source", m.eventUsualGitlab(), GITLAB_SOURCES)}
   {:else}
     {@render field("issuer", m.issuer(), m.issuerHelpKubernetes())}
     {@render field("namespace", m.namespace(), "")}
     {@render field("account", m.account(), "")}
-    {@render field("uid", m.uid(), m.uidHelp())}
-    {@render field("keys", m.keys(), m.keysHelp(), true)}
   {/if}
 
   <div class="k-field">
@@ -217,39 +185,63 @@
     </span>
     <p class="help" id="{id}-scope-h">{m.scopeHelp()}</p>
   </div>
-  {#if severalWorkspaces()}
-    <div class="k-field">
-      <label for="{id}-ws">{m.workspace()}</label>
-      <span class="k-select-wrap">
-        <select id="{id}-ws" class="k-select" bind:value={draft.workspace} aria-describedby="{id}-ws-h">
-          <option value="">{m.allWorkspaces()}</option>
-          {#each workspaces.data?.items ?? [] as w (w.id)}<option value={w.id}>{w.name}</option>{/each}
-        </select>
-        <Icon name="cd" small />
-      </span>
-      <p class="help" id="{id}-ws-h">{m.workspaceHelp()}</p>
+  <details class="t-more" bind:open={more}>
+    <summary>{a.moreChoices()}</summary>
+    <div class="stack">
+      {#if draft.provider === "github"}
+        {@render field("environment", m.environment(), m.environmentHelp())}
+        {@render field("workflow", m.workflow(), m.workflowHelp())}
+        {@render startedBy(m.event(), "event", m.eventUsualGithub(), GITHUB_EVENTS)}
+      {:else if draft.provider === "gitlab"}
+        {@render field("environment", m.environment(), m.environmentHelp())}
+        {#if draft.environment.trim() !== ""}
+          <div>
+            <label class="k-check">
+              <input
+                type="checkbox"
+                bind:checked={draft.anyEnvironment}
+                aria-describedby="{id}-any-env"
+              />{m.anyEnvironment()}
+            </label>
+            <p class="help" id="{id}-any-env">{m.anyEnvironmentHelp()}</p>
+          </div>
+        {/if}
+        {@render startedBy(m.event(), "source", m.eventUsualGitlab(), GITLAB_SOURCES)}
+      {:else}
+        {@render field("uid", m.uid(), m.uidHelp())}
+        {@render field("keys", m.keys(), m.keysHelp(), true)}
+      {/if}
+      {#if severalWorkspaces()}
+        <div class="k-field">
+          <label for="{id}-ws">{m.workspace()}</label>
+          <span class="k-select-wrap">
+            <select id="{id}-ws" class="k-select" bind:value={draft.workspace} aria-describedby="{id}-ws-h">
+              <option value="">{m.allWorkspaces()}</option>
+              {#each workspaces.data?.items ?? [] as w (w.id)}<option value={w.id}>{w.name}</option>{/each}
+            </select>
+            <Icon name="cd" small />
+          </span>
+          <p class="help" id="{id}-ws-h">{m.workspaceHelp()}</p>
+        </div>
+      {/if}
+      <div class="k-field">
+        <label for="{id}-minutes">{m.minutes()}</label>
+        <span class="k-select-wrap">
+          <select id="{id}-minutes" class="k-select" bind:value={draft.minutes}>
+            {#each TOKEN_MINUTES as count (count)}<option value={count}>{m.minutesCount({ count })}</option>{/each}
+          </select>
+          <Icon name="cd" small />
+        </span>
+      </div>
+      <div class="k-field">
+        <label for="{id}-life">{m.life()}</label>
+        <span class="k-select-wrap">
+          <select id="{id}-life" class="k-select" bind:value={draft.life}>
+            {#each lives as life (life)}<option value={life}>{lifeLabel(life)}</option>{/each}
+          </select>
+          <Icon name="cd" small />
+        </span>
+      </div>
     </div>
-  {/if}
-  <div class="k-field">
-    <label for="{id}-minutes">{m.minutes()}</label>
-    <span class="k-select-wrap">
-      <select id="{id}-minutes" class="k-select" bind:value={draft.minutes}>
-        {#each TOKEN_MINUTES as count (count)}<option value={count}>{m.minutesCount({ count })}</option>{/each}
-      </select>
-      <Icon name="cd" small />
-    </span>
-  </div>
-  <div class="k-field">
-    <label for="{id}-life">{m.life()}</label>
-    <span class="k-select-wrap">
-      <select id="{id}-life" class="k-select" bind:value={draft.life}>
-        {#each lives as life (life)}<option value={life}>{lifeLabel(life)}</option>{/each}
-      </select>
-      <Icon name="cd" small />
-    </span>
-  </div>
-  <div class="t-form-actions">
-    <button class="k-btn k-btn--primary" disabled={pending}>{pending ? m.creating() : m.create()}</button>
-    <button type="button" class="k-btn" disabled={pending} onclick={oncancel}>{m.cancel()}</button>
-  </div>
-</form>
+  </details>
+</div>

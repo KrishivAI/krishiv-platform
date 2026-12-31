@@ -523,9 +523,23 @@ code {
 .k-part {
   margin-top: var(--space-8);
 }
-.k-part > h2 {
-  margin-bottom: var(--space-3);
+.k-part > h2,
+.k-part-head > h2 {
   font: var(--t-section);
+}
+.k-part > h2,
+.k-part-head {
+  margin-bottom: var(--space-3);
+}
+/* The heading with the part's one button at its right. The button does not make the line higher. */
+.k-part-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.k-part-head > .k-btn {
+  margin-block: -6px;
 }
 /* Text lines stay readable however wide the page is; a callout is a box, as wide as its neighbours. */
 .k-main p:where(:not(.k-callout)) {

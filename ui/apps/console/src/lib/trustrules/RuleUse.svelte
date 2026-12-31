@@ -7,11 +7,10 @@
   import * as m from "#lib/i18n/gen/trustrules.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
-  import { audience, example, ruleName, type TrustRule } from "#lib/trustrules/model.ts";
+  import { audience, example, type TrustRule } from "#lib/trustrules/model.ts";
   import Icon from "#lib/ui/Icon.svelte";
 
-  let { rule, servicePrincipal, onclose }: { rule: TrustRule; servicePrincipal: string; onclose: () => void } =
-    $props();
+  let { rule, servicePrincipal }: { rule: TrustRule; servicePrincipal: string } = $props();
 
   const organization = createQuery(() => organizationQuery());
   const aud = $derived(organization.data && audience(location.origin, organization.data.id));
@@ -29,11 +28,7 @@
   }
 </script>
 
-<div class="k-card stack" role="group" aria-labelledby="{id}-t">
-  <div class="t-head">
-    <h3 id="{id}-t">{m.useTitle({ name: ruleName(rule) })}</h3>
-    <button class="k-btn k-btn--sm" onclick={onclose}>{m.close()}</button>
-  </div>
+<div class="stack">
   <p>{m.useIntro()}</p>
   {#if organization.isError}
     <ErrorState error={organization.error} onRetry={() => organization.refetch()} />
@@ -49,7 +44,7 @@
           aria-describedby="{id}-aud-h"
           onfocus={(e) => e.currentTarget.select()}
         />
-        <button class="k-btn" onclick={() => copy("audience", aud)}>
+        <button type="button" class="k-btn" onclick={() => copy("audience", aud)}>
           <Icon name={copied === "audience" ? "check" : "copy"} />
           {copied === "audience" ? m.copied() : m.copyAudience()}
         </button>
@@ -61,7 +56,7 @@
       <pre class="k-code" tabindex="0" role="region" aria-label={m.example()}>{text}</pre>
     </div>
     <div>
-      <button class="k-btn" onclick={() => copy("example", text)}>
+      <button type="button" class="k-btn" onclick={() => copy("example", text)}>
         <Icon name={copied === "example" ? "check" : "copy"} />
         {copied === "example" ? m.copied() : m.copyExample()}
       </button>

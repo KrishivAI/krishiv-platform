@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- An agent's credentials: two at most, each with a secret that is shown once. Mount it anew for each agent. -->
+<!-- How an AI agent signs in: its credentials, two at most, each with a secret that is shown once. Mount it anew for
+     each agent. -->
 <script lang="ts">
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import {
@@ -14,22 +15,27 @@
   import { api, ApiError, body } from "#lib/api/client.ts";
   import { SECRET } from "#lib/api/secret.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
+  import * as p from "#lib/i18n/gen/accountpage.ts";
   import * as m from "#lib/i18n/gen/agents.ts";
   import * as tk from "#lib/i18n/gen/tokens.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
+  import { momentText } from "#lib/moment.ts";
+  import CopyLink from "#lib/people/CopyLink.svelte";
   import { keys } from "#lib/query.ts";
   import { meQuery } from "#lib/session.ts";
-  import Empty from "#lib/states/Empty.svelte";
+  import { dayText } from "#lib/serviceprincipals/ways.ts";
+  import { joined } from "#lib/settings/lines.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
-  import { defaultLifetime, expiry, lifetimeChoices } from "#lib/tokens/model.ts";
-  import "#lib/tokens/tokens.css";
+  import { defaultLifetime, lifetimeChoices, SOON_DAYS } from "#lib/tokens/model.ts";
   import Field from "#lib/ui/Field.svelte";
   import FormDialog from "#lib/ui/FormDialog.svelte";
-  import HelpTip from "#lib/ui/HelpTip.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import ListRow from "#lib/ui/ListRow.svelte";
+  import MoreMenu from "#lib/ui/MoreMenu.svelte";
 
-  let { agent }: { agent: Agent } = $props();
+  let { agent, now }: { agent: Agent; now: number } = $props();
+  const id = $props.id();
 
   const client = useQueryClient();
   const me = createQuery(meQuery);
@@ -40,23 +46,24 @@
   const max = $derived(me.data?.max_token_lifetime_days ?? 365);
   const choices = $derived(lifetimeChoices(max));
   const lifetimeLabel = (d: number | null) => (d === null ? tk.orgLongest() : tk.days({ count: d }));
-  const date = $derived(new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium" }));
-  const dateTime = $derived(
-    new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium", timeStyle: "short" }),
-  );
-
-  let now = $state(Date.now());
-  $effect(() => {
-    const timer = setInterval(() => (now = Date.now()), 60_000);
-    return () => clearInterval(timer);
-  });
+  const day = (iso: string) => dayText(iso, now, locale(), timeZone());
+  const line = (c: AgentCredential) =>
+    joined([
+      !c.expires_at
+        ? p.worksAlways()
+        : Date.parse(c.expires_at) <= now
+          ? p.ended({ date: day(c.expires_at) })
+          : p.worksUntil({ date: day(c.expires_at) }),
+      c.last_used_at ? p.usedWhen({ when: momentText(c.last_used_at, now) }) : p.notUsed(),
+    ]);
+  const soon = (c: AgentCredential) => !!c.expires_at && Date.parse(c.expires_at) - now < SOON_DAYS * 86_400_000;
 
   const refresh = () => client.invalidateQueries({ queryKey: keys.agentCredentials(agent.id) });
 
   let formOpen = $state(false);
   let days = $state<number | null>(null);
-  let made = $state<NewCredential | undefined>();
-  let copied = $state<"id" | "secret" | "">("");
+  let made = $state.raw<NewCredential | undefined>();
+  let secretOpen = $state(false);
 
   const create = createMutation(() => ({
     ...SECRET,
@@ -69,8 +76,8 @@
       ),
     onSuccess(answer: NewCredential) {
       made = answer;
-      copied = "";
       formOpen = false;
+      secretOpen = true;
       create.reset();
     },
     onError(error: unknown) {
@@ -91,15 +98,6 @@
     create.reset();
     days = defaultLifetime(max);
     formOpen = true;
-  }
-
-  async function copy(what: "id" | "secret", text: string) {
-    try {
-      await navigator.clipboard.writeText(text);
-      copied = what;
-    } catch {
-      copied = ""; // The text stays in its field, to select by hand.
-    }
   }
 
   let deleting = $state<AgentCredential | undefined>();
@@ -125,51 +123,15 @@
   }));
 </script>
 
-<div class="t-head">
-  <h2 class="t-title">{m.credentials()}<HelpTip topic={m.credentials()} help={m.credentialsIntro()} /></h2>
-  {#if !full}
-    <button class="k-btn k-btn--sm" disabled={!list.data || !me.data} onclick={openForm}>
-      <Icon name="plus" />{m.newCredential()}
-    </button>
-  {/if}
-</div>
-<div class="stack">
-  {#if full}<p class="sub">{m.credentialLimit({ count: items.length })}</p>{/if}
+{#snippet start()}
+  <button type="button" class="k-btn k-btn--ghost" disabled={!me.data} onclick={openForm}>{m.newCredential()}</button>
+{/snippet}
 
-  {#if made}
-    {@const one = made}
-    <div class="k-callout k-callout--ok t-secret" role="status">
-      <Icon name="check" />
-      <div class="stack">
-        <p>{m.credentialMade()}</p>
-        <div class="t-secret-row">
-          <input
-            class="k-input mono"
-            readonly
-            value={one.client_id}
-            aria-label={m.clientId()}
-            onfocus={(e) => e.currentTarget.select()}
-          />
-          <button class="k-btn" onclick={() => copy("id", one.client_id)}>
-            <Icon name={copied === "id" ? "check" : "copy"} />{copied === "id" ? m.copied() : m.copyId()}
-          </button>
-        </div>
-        <div class="t-secret-row">
-          <input
-            class="k-input mono"
-            readonly
-            value={one.client_secret}
-            aria-label={m.clientSecret()}
-            onfocus={(e) => e.currentTarget.select()}
-          />
-          <button class="k-btn" onclick={() => copy("secret", one.client_secret)}>
-            <Icon name={copied === "secret" ? "check" : "copy"} />{copied === "secret" ? m.copied() : m.copySecret()}
-          </button>
-        </div>
-        <div><button class="k-btn" onclick={() => (made = undefined)}>{m.done()}</button></div>
-      </div>
-    </div>
-  {/if}
+<section class="k-part" aria-labelledby="{id}-h">
+  <div class="k-part-head">
+    <h2 id="{id}-h">{p.signsIn()}</h2>
+    {#if items.length > 0 && !full}{@render start()}{/if}
+  </div>
   {#if deleted}
     <div class="k-callout k-callout--plain" role="status">
       <Icon name="check" />{m.credentialDeleted({ id: deleted })}
@@ -178,62 +140,47 @@
   {#if remove.isError}
     <ErrorState error={remove.error} title={m.credentialDeleteFailed({ reason: refusalText(remove.error) })} />
   {/if}
-
   {#if list.isPending}
     <Loading lines={2} />
-  {:else if list.isError}
+  {:else if list.isLoadingError}
     <ErrorState read error={list.error} onRetry={() => list.refetch()} />
+  {:else}
+    <ul class="k-list" aria-labelledby="{id}-h">
+      {#each items as c (c.id)}
+        {#snippet end()}
+          <MoreMenu name={c.client_id}>
+            {#snippet items(close)}
+              <button
+                type="button"
+                role="menuitem"
+                class="danger"
+                disabled={remove.isPending}
+                onclick={() => {
+                  close();
+                  deleting = c;
+                  remove.reset();
+                  deleteOpen = true;
+                }}
+              >
+                {m.credentialDelete()}
+              </button>
+            {/snippet}
+          </MoreMenu>
+        {/snippet}
+        <ListRow
+          icon="key"
+          name={p.credential({ id: c.client_id })}
+          line={line(c)}
+          tone={soon(c) ? "warn" : undefined}
+          {end}
+        />
+      {:else}
+        <ListRow icon="key" name={m.noCredentials()} line={m.noCredentialsBody()} end={start} />
+      {/each}
+    </ul>
+    {#if full}<p class="muted">{m.credentialLimit({ count: items.length })}</p>{/if}
   {/if}
-  {#if list.data && items.length === 0}
-    <Empty title={m.noCredentials()} body={m.noCredentialsBody()} icon="key" />
-  {:else if items.length}
-    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-    <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.credentialsLabel({ name: agent.name })}>
-      <table class="k-grid k-grid--cards">
-        <thead>
-          <tr>
-            <th>{m.colClient()}</th>
-            <th>{m.colMade()}</th>
-            <th>{m.colLastUsed()}</th>
-            <th>{m.colExpires()}</th>
-            <th><span class="sr-only">{m.colActions()}</span></th>
-          </tr>
-        </thead>
-        <tbody>
-          {#each items as c (c.id)}
-            {@const ends = expiry(c.expires_at, now, date)}
-            <tr>
-              <td class="lead mono c-id" data-label={m.colClient()}>{c.client_id}</td>
-              <td data-label={m.colMade()}>{date.format(Date.parse(c.created_at))}</td>
-              <td class="t-wrap" data-label={m.colLastUsed()}>
-                {c.last_used_at ? dateTime.format(Date.parse(c.last_used_at)) : m.neverUsed()}
-              </td>
-              <td data-label={m.colExpires()}>
-                {#if ends.tone === "plain"}{ends.text}{:else}
-                  <span class="k-badge {ends.tone === 'soon' ? 'k-badge--warn' : 'k-badge--err'}">{ends.text}</span>
-                {/if}
-              </td>
-              <td>
-                <button
-                  class="k-btn k-btn--sm"
-                  aria-label={m.credentialDeleteName({ id: c.client_id })}
-                  disabled={remove.isPending}
-                  onclick={() => {
-                    deleting = c;
-                    remove.reset();
-                    deleteOpen = true;
-                  }}
-                >
-                  {m.credentialDelete()}
-                </button>
-              </td>
-            </tr>
-          {/each}
-        </tbody>
-      </table>
-    </div>
-  {/if}
-</div>
+</section>
 
 <FormDialog
   bind:open={formOpen}
@@ -259,6 +206,28 @@
   </Field>
 </FormDialog>
 
+<!-- Closing it drops the secret. -->
+<FormDialog
+  bind:open={secretOpen}
+  look="small"
+  quiet
+  other={null}
+  title={m.newCredential()}
+  action={m.done()}
+  onsubmit={() => (secretOpen = false)}
+  onclose={() => (made = undefined)}
+>
+  {#if made}
+    <p>{m.credentialMade()}</p>
+    <div class="k-field">
+      <span class="k-label">{m.clientId()}</span><CopyLink url={made.client_id} label={m.clientId()} />
+    </div>
+    <div class="k-field">
+      <span class="k-label">{m.clientSecret()}</span><CopyLink url={made.client_secret} label={m.clientSecret()} main />
+    </div>
+  {/if}
+</FormDialog>
+
 <Confirm
   bind:open={deleteOpen}
   title={m.credentialDeleteTitle()}
@@ -269,14 +238,3 @@
 >
   <p>{m.credentialDeleteBody({ id: deleting?.client_id ?? "" })}</p>
 </Confirm>
-
-<style>
-  /* Between the cards (under 768 px) and 1200 px the table must fit beside the menu and the section: the id wraps. */
-  @media (min-width: 768px) and (max-width: 1199px) {
-    .c-id {
-      white-space: normal;
-      overflow-wrap: anywhere;
-      min-width: 10rem;
-    }
-  }
-</style>

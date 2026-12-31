@@ -1,10 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- One service principal, `/org/service-principals/{service_principal}`: its state and when it was
-     created; Rename (a merge patch with `If-Match`, a `412` says someone else changed it, a `409` that another has the
-     name); Delete (asks first, `If-Match`; its tokens, roles and grants go with it);
-     Suspend (asks first: its tokens are deleted) and Reactivate; the workspaces it has a role in; its tokens, the
-     secret shown once (`Tokens`); its trust rules (`TrustRules`). -->
+<!-- One service account, `/org/service-principals/{service_principal}`: its role, how it signs in, what it can use,
+     and Suspend. Rename and Delete are in its menu: Rename is a merge patch with `If-Match` (a `412` says someone else
+     changed it, a `409` that another has the name), Delete asks first. -->
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
@@ -13,12 +11,12 @@
   import { untrack } from "svelte";
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
   import { getLive } from "#lib/api/live.svelte.ts";
+  import * as w from "#lib/i18n/gen/accountpage.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/serviceprincipals.ts";
-  import * as tk from "#lib/i18n/gen/tokens.ts";
-  import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
-  import "#lib/people/people.css";
+  import { momentText } from "#lib/moment.ts";
   import { keys } from "#lib/query.ts";
+  import CanUse from "#lib/serviceprincipals/CanUse.svelte";
   import {
     nameProblem,
     nameRefusal,
@@ -28,33 +26,48 @@
     servicePrincipalQuery,
     TRUST_RULE_EVENTS,
   } from "#lib/serviceprincipals/model.ts";
+  import RoleRows from "#lib/serviceprincipals/RoleRows.svelte";
+  import SignsIn from "#lib/serviceprincipals/SignsIn.svelte";
+  import { lastUsedAt } from "#lib/serviceprincipals/ways.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import { serviceTokens } from "#lib/tokens/model.ts";
+  import { trustRulesQuery } from "#lib/trustrules/model.ts";
   import Icon from "#lib/ui/Icon.svelte";
+  import ListRow from "#lib/ui/ListRow.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
 
   const spId = $derived(page.params.service_principal ?? "");
-  const TABS = ["trust-rules", "access"];
-  const tab = $derived(TABS.find((t) => t === page.url.searchParams.get("tab")) ?? "tokens");
-  const back = { href: resolve("/(app)/org/service-principals"), label: m.title() };
+  const back = { href: resolve("/(app)/org/service-principals"), label: w.back() };
   const one = createQuery(() => servicePrincipalQuery(spId));
   const client = useQueryClient();
-  const id = $props.id();
 
   $effect(() => getLive()?.watch([...SERVICE_PRINCIPAL_EVENTS, ...SERVICE_TOKEN_EVENTS, ...TRUST_RULE_EVENTS]));
 
   const s = $derived(one.data);
   const missing = $derived(one.error instanceof ApiError && one.error.status === 404);
   const forbidden = $derived(one.error instanceof ApiError && one.error.status === 403);
-  const date = $derived(new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium" }));
   const reason = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
 
-  const trustRules = () => import("#lib/trustrules/TrustRules.svelte");
-  const access = () => import("#lib/serviceprincipals/Access.svelte");
+  // When it was last used is on its tokens and trust rules.
+  const tokens = createQuery(() => ({ ...serviceTokens(spId).query, enabled: s !== undefined }));
+  const rules = createQuery(() => ({ ...trustRulesQuery(spId), enabled: s !== undefined }));
+  let now = $state(Date.now());
+  $effect(() => {
+    const tick = setInterval(() => (now = Date.now()), 60_000);
+    return () => clearInterval(tick);
+  });
+  const lead = $derived.by(() => {
+    if (!tokens.data || !rules.data) return undefined;
+    const ways = [...tokens.data, ...rules.data];
+    const at = lastUsedAt(ways);
+    // Without a way to sign in, the list says so.
+    return at ? w.lastUsed({ when: momentText(at, now) }) : ways.length > 0 ? w.neverUsed() : undefined;
+  });
+  const seenNow = (el: HTMLElement) => el.scrollIntoView({ block: "center" });
 
   let done = $state("");
 
@@ -212,69 +225,40 @@
 </script>
 
 <svelte:head>
-  <title>{s?.name ?? m.title()} · {frame.areaOrganization()} · {frame.productName()}</title>
+  <title>{s?.name ?? w.back()} · {frame.areaOrganization()} · {frame.productName()}</title>
 </svelte:head>
-{#snippet tabs()}
-  {@const here = resolve("/(app)/org/service-principals/[service_principal]", { service_principal: spId })}
-  <a class="k-tab" href={here} aria-current={tab === "tokens" ? "page" : undefined}>{m.tokens()}</a>
-  <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- `here` is resolved -->
-  <a class="k-tab" href="{here}?tab=trust-rules" aria-current={tab === "trust-rules" ? "page" : undefined}>
-    {m.trustRules()}
-  </a>
-  <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- `here` is resolved -->
-  <a class="k-tab" href="{here}?tab=access" aria-current={tab === "access" ? "page" : undefined}>{m.access()}</a>
-{/snippet}
-
 <div class="k-page">
   {#if missing}
-    <PageHead title={m.notFoundTitle()} {back} />
-    <Empty heading={2} title={m.notFoundTitle()} body={m.notFoundBody()} icon="key">
+    <PageHead title={w.notFoundTitle()} {back} />
+    <Empty heading={2} title={w.notFoundTitle()} body={w.notFoundBody()} icon="key">
       {#snippet actions()}<a class="k-btn" href={resolve("/(app)/org/service-principals")}>
-          {m.backToList()}
+          {w.toList()}
         </a>{/snippet}
     </Empty>
   {:else if forbidden}
-    <PageHead title={m.title()} {back} />
+    <PageHead title={w.back()} {back} />
     <Empty heading={2} title={m.forbiddenTitle()} body={m.forbiddenBody()} icon="lock" />
   {:else if one.isError && !s}
-    <PageHead title={m.title()} {back} />
+    <PageHead title={w.back()} {back} />
     <ErrorState error={one.error} onRetry={() => one.refetch()} />
   {:else if !s}
-    <PageHead title={m.title()} {back} />
+    <PageHead title={w.back()} {back} />
     <Loading lines={5} />
   {:else}
-    <PageHead
-      title={s.name}
-      {back}
-      lead={m.madeOn({ date: date.format(Date.parse(s.created_at)) })}
-      {tabs}
-      tabsLabel={m.views()}
-    >
-      {#snippet badge()}
-        <span class="k-badge {s.deactivated ? 'k-badge--nodot' : 'k-badge--ok'}">
-          {s.deactivated ? m.stateDeactivated() : m.stateActive()}
-        </span>
-      {/snippet}
+    <PageHead title={s.name} {back} {lead}>
       {#snippet actions()}
-        <button class="k-btn" onclick={openRename}>{m.rename()}</button>
-        {#if s.deactivated}
-          <button class="k-btn" disabled={change.isPending} onclick={() => change.mutate({ one: s, suspend: false })}>
-            {m.reactivate()}
-          </button>
-        {:else}
-          <button
-            class="k-btn"
-            disabled={change.isPending}
-            onclick={() => {
-              asked = true;
-              suspendOpen = true;
-            }}
-          >
-            {m.suspend()}
-          </button>
-        {/if}
         <MoreMenu name={s.name}>
           {#snippet items(close)}
+            <button
+              type="button"
+              role="menuitem"
+              onclick={() => {
+                close();
+                openRename();
+              }}
+            >
+              {m.rename()}
+            </button>
             <button
               type="button"
               role="menuitem"
@@ -293,12 +277,12 @@
       {/snippet}
     </PageHead>
 
-    <!-- A later read that fails leaves the page as it is: a secret in Tokens is shown only once. -->
+    <!-- A later read that fails leaves the page as it is: a secret in a window is shown only once. -->
     {#if one.isError}
       <ErrorState error={one.error} onRetry={() => one.refetch()} />
     {/if}
     {#if done}
-      <div class="k-callout k-callout--plain" role="status"><Icon name="check" />{done}</div>
+      <div class="k-callout k-callout--plain" role="status" {@attach seenNow}><Icon name="check" />{done}</div>
     {/if}
     {#if deleteStale}
       <div class="k-callout k-callout--warn" role="alert"><Icon name="warn" />{m.deleteStale({ name: s.name })}</div>
@@ -313,58 +297,47 @@
         title={change.variables?.suspend ? m.suspendFailed(args) : m.reactivateFailed(args)}
       />
     {/if}
-    {#if s.deactivated}
-      <div class="k-callout k-callout--warn"><Icon name="warn" />{m.suspendedNotice()}</div>
-    {/if}
 
-    <section class="p-section" aria-labelledby="{id}-t" hidden={tab !== "tokens"}>
-      <!-- Loaded on its own, like the trust rules: the page keeps its size budget. -->
-      {#await import("#lib/tokens/Tokens.svelte")}
-        <Loading lines={3} />
-      {:then { default: Tokens }}
-        {#key s.id}
-          <Tokens
-            source={serviceTokens(s.id)}
-            texts={{
-              scopeHelp: m.tokenScopeHelp(),
-              allWorkspaces: m.tokenAllWorkspaces(),
-              emptyTitle: m.tokensEmptyTitle(),
-              emptyBody: m.tokensEmptyBody(),
-              listLabel: m.tokensLabel({ name: s.name }),
-              maxLine: m.tokensMaxLine,
+    {#key s.id}
+      <RoleRows who={s} onsaved={(text) => (done = text)} />
+      <SignsIn account={s} {now} />
+      <CanUse who={{ id: s.id, name: s.name, kind: "service_principal" }} ongiven={(text) => (done = text)} />
+    {/key}
+
+    <section class="k-part">
+      <ul class="k-list">
+        {#snippet suspendIt()}
+          <button
+            type="button"
+            class="k-btn k-btn--ghost"
+            disabled={change.isPending}
+            onclick={() => {
+              asked = true;
+              suspendOpen = true;
             }}
           >
-            {#snippet head({ open, ready })}
-              <div class="t-head">
-                <h2 id="{id}-t">{m.tokens()}</h2>
-                <button class="k-btn k-btn--sm" disabled={!ready} onclick={open}>
-                  <Icon name="plus" />{tk.newToken()}
-                </button>
-              </div>
-            {/snippet}
-          </Tokens>
-        {/key}
-      {:catch error}
-        <ErrorState {error} />
-      {/await}
-    </section>
-
-    <!-- Both tabs stay on the page: a secret or a rule's setup that was just made is still there on the way back. -->
-    <div hidden={tab !== "trust-rules"}>
-      <Lazy load={trustRules} loading={Loading}>
-        {#snippet children(TrustRules)}
-          {#key s.id}<TrustRules servicePrincipal={s} />{/key}
+            {w.suspend()}
+          </button>
         {/snippet}
-      </Lazy>
-    </div>
-
-    {#if tab === "access"}
-      {#key s.id}
-        <Lazy load={access}>
-          {#snippet children(Access)}<Access id={s.id} name={s.name} />{/snippet}
-        </Lazy>
-      {/key}
-    {/if}
+        {#snippet resumeIt()}
+          <button
+            type="button"
+            class="k-btn k-btn--ghost"
+            disabled={change.isPending}
+            onclick={() => change.mutate({ one: s, suspend: false })}
+          >
+            {w.resume()}
+          </button>
+        {/snippet}
+        <ListRow
+          icon="x"
+          tone={s.deactivated ? "warn" : undefined}
+          name={s.deactivated ? w.suspendedRow() : w.suspend()}
+          line={s.deactivated ? w.suspendedLine() : w.suspendLine()}
+          end={s.deactivated ? resumeIt : suspendIt}
+        />
+      </ul>
+    </section>
 
     {#if opened > 0}
       <!-- Loaded when the form is first opened; it then stays, with what was typed. -->
