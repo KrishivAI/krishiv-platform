@@ -7970,7 +7970,10 @@ export interface components {
              * @description When it was submitted.
              */
             submitted_at?: string | null;
-            /** @description Its text, cut and masked by the engine; absent when the engine has none. */
+            /**
+             * @description Its text, which the engine may have cut, with every literal as `?`; absent when the engine has none. A text
+             *     whose literals cannot be told apart is `?` as a whole.
+             */
             text?: string | null;
         };
         /** @description A page of a compute's running and queued queries, the oldest first. */

@@ -3940,7 +3940,11 @@ mod engine_views {
         assert_eq!(state("theirs").as_deref(), Some("open"));
         assert_eq!(
             audit(&w).await?.0,
-            [json!(["compute.session_close", "denied", "not_found"])]
+            [json!([
+                "compute.session_close",
+                "denied",
+                "permission_denied"
+            ])]
         );
         let (status, _, body) = w.post(&close("mine")).await?;
         assert!(status.is_success(), "{status}: {body}");
@@ -4002,7 +4006,11 @@ mod engine_views {
         let (short, records) = audit(&w).await?;
         assert_eq!(
             short,
-            [json!(["compute.query_cancel", "denied", "not_found"])]
+            [json!([
+                "compute.query_cancel",
+                "denied",
+                "permission_denied"
+            ])]
         );
         assert_eq!(records[0]["object"][0], "compute", "{records:?}");
         // Nor is a query of another session than the one named; one that is not there leaves no record.
