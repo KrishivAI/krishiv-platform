@@ -94,6 +94,8 @@ pub(crate) struct Row {
     pub(crate) from_name: String,
     pub(crate) version: i64,
     pub(crate) set_at: String,
+    /// The day that the count is of, and once an email is reserved the day it counts for.
+    count_day: Option<String>,
 }
 
 impl Row {
@@ -126,7 +128,8 @@ impl Row {
 macro_rules! columns {
     () => {
         "host, port, encryption, username, password, from_address, from_name, version, \
-         to_char(set_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS set_at"
+         to_char(set_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS set_at, \
+         count_day::text AS count_day"
     };
 }
 
@@ -178,14 +181,15 @@ async fn reserve(
     })
 }
 
-/// Takes back one email of today that [`reserve`] counted.
-async fn uncount(store: &Store, org_id: Uuid) -> Result<(), StoreError> {
+/// Takes back one email that [`reserve`] counted on `day`; a day that is over needs none back.
+async fn uncount(store: &Store, org_id: Uuid, day: Option<&str>) -> Result<(), StoreError> {
     let mut tx = store.organization(org_id).await?;
     sqlx::query(
         "UPDATE org_mail SET day_count = day_count - 1 \
-         WHERE org_id = $1 AND day_count > 0 AND count_day = (clock_timestamp() AT TIME ZONE 'UTC')::date",
+         WHERE org_id = $1 AND day_count > 0 AND count_day::text = $2",
     )
     .bind(org_id)
+    .bind(day)
     .execute(&mut *tx)
     .await?;
     tx.commit().await
@@ -235,10 +239,11 @@ impl OrgMailer {
                 Ok(row) => row,
                 Err(stopped) => return Ok(stopped),
             };
+            let day = row.count_day.clone();
             let (result, maybe_taken) = self.speak(org_id, row, mail).await;
             if self.for_alerts
                 && !maybe_taken
-                && let Err(error) = uncount(store, org_id).await
+                && let Err(error) = uncount(store, org_id, day.as_deref()).await
             {
                 // One email less today.
                 tracing::warn!(cause = %krishiv_platform_api::store_cause(&error), "an email that was not sent stays counted");

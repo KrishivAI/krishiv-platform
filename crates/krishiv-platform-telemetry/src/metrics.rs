@@ -539,8 +539,8 @@ pub static ALERT_MAILS: MetricDef = MetricDef {
     kind: MetricKind::Counter,
     labels: &[Label::Result],
     help: "Emails of alerts, counted by the copy that handled them; `result` is `sent` (the organization's mail server \
-           took it), `retried` (it did not, and the email is tried again), `failed` (not tried again) or `skipped` \
-           (the organization has no mail server, the person may not get it any more, or was not told that the alert \
+           took it), `retried` (it did not, or the day's emails are used up, and the email is tried again), `failed` \
+           (not tried again) or `skipped` (the organization has no mail server, the person may not get it any more, or was not told that the alert \
            triggered). An email that is tried again counts at each attempt.",
 };
 

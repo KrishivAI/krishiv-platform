@@ -66,9 +66,15 @@ pub(super) fn letter(facts: &Facts, mail: &Taken, console_url: &str) -> Mail {
     }
 }
 
-/// `text` on one line.
+/// `text` on one line, without the characters that break one or turn its direction.
 fn line(text: &str) -> String {
-    text.replace(char::is_control, " ")
+    text.replace(
+        |c: char| {
+            c.is_control()
+                || matches!(c, '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        },
+        " ",
+    )
 }
 
 /// `text` as one segment of an address.
@@ -91,9 +97,13 @@ mod tests {
     use super::*;
 
     fn of(about_run_as: bool, change: Change) -> Mail {
+        named("few_orders", about_run_as, change)
+    }
+
+    fn named(alert: &str, about_run_as: bool, change: Change) -> Mail {
         let facts = Facts {
             to: "ana@example.com".to_owned(),
-            alert: "few_orders".to_owned(),
+            alert: alert.to_owned(),
             about_run_as,
             at: "2026-12-31 04:05 UTC".to_owned(),
             workspace: "a & b/ü".to_owned(),
@@ -104,6 +114,7 @@ mod tests {
             change,
             alert: Uuid::from_u128(7),
             attempts: 1,
+            old: false,
         };
         letter(&facts, &mail, "https://console.example")
     }
@@ -123,6 +134,24 @@ mod tests {
         }
         assert!(mail.html.contains("a &amp; b/ü"), "{}", mail.html);
         assert!(!mail.html.contains("a & b"), "{}", mail.html);
+    }
+
+    #[test]
+    fn a_name_brings_no_markup_no_line_and_no_turned_text() {
+        let mail = named(
+            "<a href=\"https://evil.example\">x</a>\r\nBcc: eve@example.com\u{2028}\u{202e}y",
+            false,
+            Change::Opened,
+        );
+        assert_eq!(
+            mail.subject,
+            "Alert <a href=\"https://evil.example\">x</a>  Bcc: eve@example.com  y triggered"
+        );
+        assert!(!mail.html.contains("evil.example\">"), "{}", mail.html);
+        assert!(mail.html.contains("&lt;a href="), "{}", mail.html);
+        for text in [&mail.text, &mail.html] {
+            assert!(!text.contains(['\r', '\u{2028}', '\u{202e}']), "{text}");
+        }
     }
 
     #[test]

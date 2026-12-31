@@ -55,6 +55,9 @@ const PAUSES: [Duration; 4] = [
 ];
 /// The most attempts of an email.
 const ATTEMPTS: i32 = 5;
+/// The pause of an email that finds the day's emails used up. It is not an attempt; the email waits so for at most a day
+/// ([`Taken::old`]), and the count starts again within it.
+const NEXT_DAY: Duration = Duration::from_hours(1);
 
 /// What came of handing an email to the organization's mail server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,6 +66,8 @@ pub enum Delivery {
     Sent,
     /// The organization has no mail server.
     NoServer,
+    /// The organization's emails of the day are used up; the server was not asked.
+    UsedUp,
     /// It was not taken.
     Failed {
         /// Why, in a word of the platform's.
@@ -186,6 +191,7 @@ impl AlertMails {
     ) -> Result<bool, StoreError> {
         let lease = Uuid::now_v7();
         let mut tx = self.store.workspace(at.0, at.1).await?;
+        rows::one_copy(&mut tx, at.1).await?;
         let (skipped, failed) = rows::settle(&mut tx, at, ATTEMPTS).await?;
         let taken = rows::claim(&mut tx, at, lease, LEASE, OF_A_WORKSPACE).await?;
         tx.commit().await?;
@@ -224,15 +230,17 @@ impl AlertMails {
                 reason: "timeout",
                 again: true,
             });
-        Ok(outcome(delivery, mail.attempts))
+        Ok(outcome(delivery, mail.attempts, mail.old))
     }
 }
 
-/// What an email's row says after its attempt number `attempts`.
-fn outcome(delivery: Delivery, attempts: i32) -> Outcome {
+/// What an email's row says after its attempt number `attempts`; `old` is [`Taken::old`].
+fn outcome(delivery: Delivery, attempts: i32, old: bool) -> Outcome {
     match delivery {
         Delivery::Sent => Outcome::Sent,
         Delivery::NoServer => Outcome::Skipped("no_mail_server"),
+        Delivery::UsedUp if old => Outcome::Failed("daily_limit"),
+        Delivery::UsedUp => Outcome::Waits("daily_limit", NEXT_DAY),
         Delivery::Failed { reason, again } => {
             let pause = usize::try_from(attempts - 1)
                 .ok()
@@ -257,16 +265,31 @@ mod tests {
         };
         for (attempts, minutes) in [(1, 1), (2, 5), (3, 15), (4, 60)] {
             assert_eq!(
-                outcome(failed(true), attempts),
+                outcome(failed(true), attempts, true),
                 Outcome::Again("connect", Duration::from_mins(minutes))
             );
         }
-        assert_eq!(outcome(failed(true), ATTEMPTS), Outcome::Failed("connect"));
-        assert_eq!(outcome(failed(false), 1), Outcome::Failed("connect"));
-        assert_eq!(outcome(Delivery::Sent, 1), Outcome::Sent);
         assert_eq!(
-            outcome(Delivery::NoServer, 1),
+            outcome(failed(true), ATTEMPTS, false),
+            Outcome::Failed("connect")
+        );
+        assert_eq!(outcome(failed(false), 1, false), Outcome::Failed("connect"));
+        assert_eq!(outcome(Delivery::Sent, 1, false), Outcome::Sent);
+        assert_eq!(
+            outcome(Delivery::NoServer, 1, false),
             Outcome::Skipped("no_mail_server")
+        );
+    }
+
+    #[test]
+    fn an_email_waits_for_the_next_days_emails_and_not_for_ever() {
+        assert_eq!(
+            outcome(Delivery::UsedUp, ATTEMPTS, false),
+            Outcome::Waits("daily_limit", NEXT_DAY)
+        );
+        assert_eq!(
+            outcome(Delivery::UsedUp, 1, true),
+            Outcome::Failed("daily_limit")
         );
     }
 }

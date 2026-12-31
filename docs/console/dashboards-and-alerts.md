@@ -183,8 +183,8 @@ Each of them gets one email when an event opens and one when it closes:
 - someone changed the alert or turned it off while an event was open.
 
 A check that changes nothing sends nothing. The email has the alert's name, the workspace, the time and a link. It does
-not have the value that the alert found, or anything else from the query. The link opens the alert only for those who
-may read it.
+not have the value that the alert found, or anything else from the query. Everyone the alert names learns its name from
+the email, but the link opens the alert only for those who may read it.
 
 Emails need the organization's mail server, which an administrator sets with `PUT /api/v1/org/mail`. Without one, no
 email is sent, and none is sent later for what happened before. When the server cannot be reached, an email is tried
@@ -194,7 +194,7 @@ while it sends, or when the server takes an email but answers too late.
 When an alert triggers again while an email about the time before still waits, that older email is not sent.
 
 Alerts can use four fifths of the organization's emails a day. The rest is kept for invitations and sign-in resets.
-Beyond that, an alert's email is not sent. An attempt that the server did not take is not counted. The limit is
+Beyond that, an alert's email waits for the next day (UTC) and is dropped after a day of waiting. An attempt that the server did not take is not counted. The limit is
 `daily_limit` in the [install reference](../reference/install.md).
 
 Someone who leaves the workspace or is deactivated gets no more emails. When they come back they get them again, unless

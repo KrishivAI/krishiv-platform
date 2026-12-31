@@ -28,6 +28,8 @@ pub(super) struct Taken {
     pub(super) alert: Uuid,
     /// How often it was tried, with this time.
     pub(super) attempts: i32,
+    /// It was written more than a day ago.
+    pub(super) old: bool,
 }
 
 /// What a letter needs.
@@ -50,6 +52,8 @@ pub(super) enum Outcome {
     Failed(&'static str),
     /// It is tried again after the pause.
     Again(&'static str, Duration),
+    /// It was not tried; it is after the pause.
+    Waits(&'static str, Duration),
 }
 
 impl Outcome {
@@ -59,7 +63,7 @@ impl Outcome {
             Self::Sent => "sent",
             Self::Skipped(_) => "skipped",
             Self::Failed(_) => "failed",
-            Self::Again(..) => "retried",
+            Self::Again(..) | Self::Waits(..) => "retried",
         }
     }
 }
@@ -155,6 +159,16 @@ macro_rules! other_event {
     };
 }
 
+/// Lets one copy at a time settle and claim the workspace's emails, until the transaction ends. A claim that another
+/// copy has not committed yet cannot be seen, and an email of a newer event would go out beside an older one's.
+pub(super) async fn one_copy(tx: &mut TenantTx, workspace: Uuid) -> Result<(), StoreError> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('alert_mails:' || $1::text, 0))")
+        .bind(workspace)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
 /// Ends the due emails that are not to be sent, and answers how many it skipped and failed: one that a newer event of
 /// the alert has overtaken, since what it says is not so any more; a closing whose opening the person did not get; and
 /// one whose last of `attempts` attempts ended with the copy that made it.
@@ -224,7 +238,8 @@ pub(super) async fn claim(
          SET attempts = attempts + 1, lease = $4, next_at = now() + make_interval(secs => $5) FROM due \
          WHERE m.org_id = $1 AND m.workspace_id = $2 AND m.event_id = due.event_id \
            AND m.principal_id = due.principal_id AND m.change = due.change \
-         RETURNING m.event_id AS event, m.principal_id AS person, m.change, m.alert_id AS alert, m.attempts"
+         RETURNING m.event_id AS event, m.principal_id AS person, m.change, m.alert_id AS alert, m.attempts, \
+                   m.created_at < now() - interval '1 day' AS old"
     ))
     .bind(at.0)
     .bind(at.1)
@@ -297,14 +312,16 @@ pub(super) async fn end(
     lease: Uuid,
     outcome: Outcome,
 ) -> Result<bool, StoreError> {
-    let (state, reason, pause) = match outcome {
-        Outcome::Sent => ("sent", None, Duration::ZERO),
-        Outcome::Skipped(reason) => ("skipped", Some(reason), Duration::ZERO),
-        Outcome::Failed(reason) => ("failed", Some(reason), Duration::ZERO),
-        Outcome::Again(reason, pause) => ("pending", Some(reason), pause),
+    let (state, reason, pause, tried) = match outcome {
+        Outcome::Sent => ("sent", None, Duration::ZERO, true),
+        Outcome::Skipped(reason) => ("skipped", Some(reason), Duration::ZERO, true),
+        Outcome::Failed(reason) => ("failed", Some(reason), Duration::ZERO, true),
+        Outcome::Again(reason, pause) => ("pending", Some(reason), pause, true),
+        Outcome::Waits(reason, pause) => ("pending", Some(reason), pause, false),
     };
     let ended = sqlx::query(
-        "UPDATE alert_mails SET state = $7, reason = $8, lease = NULL, next_at = now() + make_interval(secs => $9) \
+        "UPDATE alert_mails SET state = $7, reason = $8, lease = NULL, next_at = now() + make_interval(secs => $9), \
+                attempts = CASE WHEN $10 THEN attempts ELSE attempts - 1 END \
          WHERE org_id = $1 AND workspace_id = $2 AND event_id = $3 AND principal_id = $4 AND change = $5 \
            AND lease = $6 AND state = 'pending'",
     )
@@ -317,6 +334,7 @@ pub(super) async fn end(
     .bind(state)
     .bind(reason)
     .bind(pause.as_secs_f64())
+    .bind(tried)
     .execute(&mut **tx)
     .await?;
     let kept = ended.rows_affected() == 1;

@@ -33,15 +33,15 @@ impl MailOut for AlertMailOut {
     }
 }
 
-/// Another attempt does not help when the day's emails are used up or the server refused for good (5xx).
+/// Another attempt does not help when the server refused for good (5xx).
 fn delivery(result: EmailResult) -> Delivery {
     match result.outcome {
         EmailOutcome::Sent => Delivery::Sent,
         EmailOutcome::NotConfigured => Delivery::NoServer,
+        EmailOutcome::Failed if result.reason == Some(EmailReason::DailyLimit) => Delivery::UsedUp,
         EmailOutcome::Failed => Delivery::Failed {
             reason: result.reason.map_or("failed", EmailReason::as_str),
-            again: result.reason != Some(EmailReason::DailyLimit)
-                && result.smtp_code.is_none_or(|code| code < 500),
+            again: result.smtp_code.is_none_or(|code| code < 500),
         },
     }
 }
@@ -54,11 +54,14 @@ mod tests {
     fn only_what_may_pass_is_tried_again() {
         assert_eq!(delivery(EmailResult::sent()), Delivery::Sent);
         assert_eq!(delivery(EmailResult::not_configured()), Delivery::NoServer);
+        assert_eq!(
+            delivery(EmailResult::failed(EmailReason::DailyLimit)),
+            Delivery::UsedUp
+        );
         for (reason, smtp_code, again) in [
             (EmailReason::Connect, None, true),
             (EmailReason::RecipientRefused, Some(451), true),
             (EmailReason::RecipientRefused, Some(550), false),
-            (EmailReason::DailyLimit, None, false),
         ] {
             let result = EmailResult {
                 smtp_code,
