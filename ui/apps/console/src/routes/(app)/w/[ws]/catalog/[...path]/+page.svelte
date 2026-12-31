@@ -83,8 +83,8 @@
   let more = $state.raw<{ label: string; href: string }[]>([]);
   let ask = $state.raw<{ what: "comment" | "rename" | "drop" }>();
   const waits = $derived(lead === undefined && segments.length > 2 && !lookup.isError && (plain || lookup.isPending));
-  let menu = $state<HTMLElement>();
-  const toMenu = () => menu?.querySelector("button")?.focus();
+  let shown = $state<HTMLElement>();
+  const toMenu = () => shown?.querySelector<HTMLElement>(".k-page-head .actions > :last-child > button")?.focus();
   const queryHref = $derived(
     `${resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: "" })}?from=${encodeURIComponent(name ?? "")}`,
   );
@@ -174,7 +174,7 @@
     {/snippet}
   </Lazy>
 {:else}
-  <div class="k-page" class:o-plain={plain}>
+  <div class="k-page" class:o-plain={plain} bind:this={shown}>
     <PageHead title={segments.at(-1) ?? ""} {...back ? { back } : { crumbs }} lead={waits ? "…" : (lead ?? "")}>
       {#snippet badge()}
         {#if found}
@@ -201,67 +201,65 @@
             <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved above -->
             <a class="k-btn k-btn--primary o-query" href={queryHref}>{m.query()}</a>
           {/if}
-          <span bind:this={menu}>
-            <MoreMenu name={found.full_name}>
-              {#snippet items(close)}
-                {#if plain}
-                  {#if manages.data === true}
-                    <button role="menuitem" onclick={() => (close(), share())}>{b.share()}</button>
-                  {/if}
-                  <button role="menuitem" onclick={() => (close(), void copyLink())}>{b.copyLink()}</button>
+          <MoreMenu name={found.full_name}>
+            {#snippet items(close)}
+              {#if plain}
+                {#if manages.data === true}
+                  <button role="menuitem" onclick={() => (close(), share())}>{b.share()}</button>
                 {/if}
+                <button role="menuitem" onclick={() => (close(), void copyLink())}>{b.copyLink()}</button>
+              {/if}
+              <button
+                role="menuitem"
+                onclick={() => {
+                  close();
+                  void copyName(name ?? "");
+                }}
+              >
+                {m.copyName()}
+              </button>
+              {#if plain}
+                <button role="menuitem" onclick={() => (close(), (ask = { what: "comment" }))}>
+                  {m.commentEdit()}
+                </button>
+              {/if}
+              {#if markable && certifies.data === true && marks.data}
                 <button
                   role="menuitem"
                   onclick={() => {
                     close();
-                    void copyName(name ?? "");
+                    certifySaid = "";
+                    certifyFor = { object: markable, time: certifyFor.time + 1 };
+                    certifying = true;
                   }}
                 >
-                  {m.copyName()}
+                  {m.certify()}
                 </button>
-                {#if plain}
-                  <button role="menuitem" onclick={() => (close(), (ask = { what: "comment" }))}>
-                    {m.commentEdit()}
-                  </button>
-                {/if}
-                {#if markable && certifies.data === true && marks.data}
-                  <button
-                    role="menuitem"
-                    onclick={() => {
-                      close();
-                      certifySaid = "";
-                      certifyFor = { object: markable, time: certifyFor.time + 1 };
-                      certifying = true;
-                    }}
-                  >
-                    {m.certify()}
-                  </button>
-                {/if}
-                {#each more as view (view.label)}
-                  <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- this page's own tabs -->
-                  <a role="menuitem" href={view.href} onclick={close}>{view.label}</a>
-                {/each}
-                {#if plain && LINEAGE_SERVED && HAS_LINEAGE.includes(found.kind)}
-                  <button role="menuitem" onclick={() => (close(), (ask = { what: "rename" }))}>{l.rename()}</button>
-                  <button role="menuitem" class="danger" onclick={() => (close(), (ask = { what: "drop" }))}>
-                    {l.drop()}
-                  </button>
-                {/if}
-                {#if isFolder}
-                  <!-- eslint-disable svelte/no-navigation-without-resolve -- Recently deleted resolved, plus its query string -->
-                  <a
-                    role="menuitem"
-                    href={resolve("/(app)/w/[ws]/catalog/[...path]", { ws, path: "__deleted" }) +
-                      droppedSearch({ parent: found.id, name })}
-                    onclick={close}
-                  >
-                    {m.folderDeleted()}
-                  </a>
-                  <!-- eslint-enable svelte/no-navigation-without-resolve -->
-                {/if}
-              {/snippet}
-            </MoreMenu>
-          </span>
+              {/if}
+              {#each more as view (view.label)}
+                <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- this page's own tabs -->
+                <a role="menuitem" href={view.href} onclick={close}>{view.label}</a>
+              {/each}
+              {#if plain && LINEAGE_SERVED && HAS_LINEAGE.includes(found.kind)}
+                <button role="menuitem" onclick={() => (close(), (ask = { what: "rename" }))}>{l.rename()}</button>
+                <button role="menuitem" class="danger" onclick={() => (close(), (ask = { what: "drop" }))}>
+                  {l.drop()}
+                </button>
+              {/if}
+              {#if isFolder}
+                <!-- eslint-disable svelte/no-navigation-without-resolve -- Recently deleted resolved, plus its query string -->
+                <a
+                  role="menuitem"
+                  href={resolve("/(app)/w/[ws]/catalog/[...path]", { ws, path: "__deleted" }) +
+                    droppedSearch({ parent: found.id, name })}
+                  onclick={close}
+                >
+                  {m.folderDeleted()}
+                </a>
+                <!-- eslint-enable svelte/no-navigation-without-resolve -->
+              {/if}
+            {/snippet}
+          </MoreMenu>
         {/if}
       {/snippet}
     </PageHead>
@@ -373,10 +371,10 @@
       background: var(--bg);
     }
   }
-  /* All five tabs in one row, none cut. */
-  @media (max-width: 479px) {
-    .o-plain :global(.k-tabs .k-tab) {
-      padding: 0 7px;
+  /* The narrowest phones: all five tabs in one row, none cut. */
+  @media (max-width: 389px) {
+    .o-plain :global(.k-tabs) {
+      gap: var(--space-3);
     }
   }
 </style>

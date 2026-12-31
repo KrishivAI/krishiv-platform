@@ -238,4 +238,13 @@ test.describe("Catalog explorer and object pages", () => {
   test.fixme("Details: snapshots and the time-travel period once the catalog API names their fields", () => {});
 
   test.fixme("schema and catalog pages: storage and quotas", () => {});
+
+  for (const width of [360, 390])
+    test(`all five tabs stand in one row at ${width} px, none cut`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 844 });
+      await open(page, ORDER_PAGE, LOOKUP);
+      const row = page.locator(".k-page-tabs");
+      await expect(row.locator(".k-tab")).toHaveCount(5);
+      expect(await row.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    });
 });
