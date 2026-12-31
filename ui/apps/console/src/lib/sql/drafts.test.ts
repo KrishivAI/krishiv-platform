@@ -1,7 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { expect, it } from "vitest";
-import { addToDraft, drafts, onDraftAdded, startDraft, starterOf, startText } from "./drafts.ts";
+import { personIs } from "#lib/person.ts";
+import {
+  addToDraft,
+  drafts,
+  draftValues,
+  givenValues,
+  onDraftAdded,
+  startDraft,
+  starterOf,
+  startText,
+} from "./drafts.ts";
 
 it("a text given to the new query never replaces what the person typed", () => {
   addToDraft("acme", "SELECT 1\n");
@@ -41,4 +51,37 @@ it("a table's query takes the place of the console's own text, and goes under ty
   drafts["gamma"] = "starter";
   startDraft("gamma", "SELECT d", "starter");
   expect(drafts["gamma"]).toBe("SELECT d");
+});
+
+it("a text that is only a part of the typed one is added all the same", () => {
+  drafts["delta"] = "SELECT 10";
+  expect(startDraft("delta", "SELECT 1", "starter")).toBe(false);
+  expect(drafts["delta"]).toBe("SELECT 10\n\nSELECT 1");
+  startDraft("delta", "SELECT 1", "starter");
+  expect(drafts["delta"]).toBe("SELECT 10\n\nSELECT 1");
+});
+
+it("says whether another text took the place of the console's own", () => {
+  expect(startDraft("eps", "SELECT a", "starter")).toBe(true);
+  expect(startDraft("eps", "SELECT a", "starter")).toBe(false);
+  expect(startDraft("eps", "SELECT b", "starter")).toBe(true);
+});
+
+it("keeps what was typed for the same person, and drops it when another one is known or nobody is", () => {
+  const values = {} as (typeof givenValues)[string];
+  const type = () => {
+    drafts["zeta"] = "SELECT mine";
+    draftValues["zeta"] = values;
+    givenValues["zeta\nquery:a"] = values;
+  };
+  const held = () => [drafts["zeta"], draftValues["zeta"], givenValues["zeta\nquery:a"]];
+  type();
+  personIs({ id: "asha" });
+  personIs({ id: "asha" });
+  expect(held()).toEqual(["SELECT mine", values, values]);
+  personIs({ id: "ben" });
+  expect(held()).toEqual([undefined, undefined, undefined]);
+  type();
+  personIs(null);
+  expect(held()).toEqual([undefined, undefined, undefined]);
 });

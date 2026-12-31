@@ -26,3 +26,7 @@
 - Fixed: a time without seconds or with a space for the `T` is taken as a parameter's value, "Copy to edit" starts with
   that query's own defaults, and a copy made after a conflict keeps the values given to it. A query that you may only
   read links to its job.
+- Fixed: when another person signs in after a session ended, the text and values typed before are gone. A saved edit is
+  the text a dashboard uses at once. "Copy to edit" adds a query whose text is only a part of yours, and does not take
+  over the schedule of the query before. A query that you may only read offers the line of a division by zero, not a
+  correction. A statement without rows says its cost again.

@@ -3,8 +3,9 @@
 // "Save" and "Schedule" on the SQL page: a new query gets a name and opens as a saved query, its edits are saved over
 // the version read, and a schedule makes a job of its text. The list beside the editor holds the saved queries.
 import { expect, test, type Page, type Route } from "@playwright/test";
+import { editPage, SALES_PAGE } from "./dashboards-stubs";
 import { gate, statement, statements, typeSql, WS, type Json } from "./sql-page";
-import { CAPABILITIES, followLink, NOW, queryRow, stubApi } from "./stubs";
+import { CAPABILITIES, followLink, ME, NOW, queryRow, stubApi } from "./stubs";
 
 const NAME = "volume_by_symbol";
 const TITLE = "Volume by symbol";
@@ -805,3 +806,108 @@ for (const width of [390, 1440, 3440]) {
     });
   }
 }
+
+test("a division by zero in a query that may only be read offers the line, not a change", async ({ page }) => {
+  await stubApi(page);
+  await statements(page, {
+    state: () =>
+      statement("failed", {
+        error: {
+          code: "KRISHIV_STATEMENT_FAILED",
+          class: "DIVIDE_BY_ZERO",
+          sqlstate: "22012",
+          message: "Division by zero.",
+          position: { start: 17, stop: 27 },
+        },
+      }),
+  });
+  const text = "SELECT id,\n  sum(price / qty) AS paid\nFROM trades";
+  await savedQueries(page, { [NAME]: { ...saved(NAME, TITLE, text), privileges: ["READ"] } });
+  await page.goto(`/w/acme/sql/query:${NAME}`);
+  await expect(state(page)).toContainText("Read only");
+  await actions(page).getByRole("button", { name: "Run", exact: true }).click();
+  const alert = page.getByRole("alert");
+  await expect(alert.getByRole("heading")).toHaveText("Division by zero");
+  await expect(alert.getByRole("button")).toHaveText(["Go to line 2"]);
+});
+
+test("a second copy to edit does not take the schedule of the first", async ({ page }) => {
+  await stubApi(page, { ...SCHEDULING });
+  await statements(page, {});
+  await savedQueries(page, {
+    [NAME]: { ...saved(NAME, TITLE, SQL), privileges: ["READ"] },
+    other: { ...saved("other", "Other", "SELECT 2"), privileges: ["READ"] },
+  });
+  const copy = state(page).getByRole("button", { name: "Copy to edit" });
+  await page.goto(`/w/acme/sql/query:${NAME}`);
+  await copy.click();
+  await expect(heading(page)).toHaveText("New query");
+  const schedule = actions(page).getByRole("button", { name: "Schedule" });
+  await schedule.click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox", { name: "Name" }).fill(NAME);
+  await dialog.getByRole("combobox", { name: "Table" }).fill(TABLE);
+  await dialog.getByRole("button", { name: "Schedule" }).click();
+  const link = page.getByRole("link", { name: "Monday to Friday, 06:30" });
+  await expect(link).toBeVisible();
+  await followLink(page, "/w/acme/sql/query:other");
+  await copy.click();
+  await expect(page.getByRole("textbox", { name: "SQL statement" })).toContainText("SELECT 2");
+  await expect(heading(page)).toHaveText("New query");
+  await expect(schedule).toBeVisible();
+  await expect(link).toHaveCount(0);
+});
+
+test("a saved edit is the text a dashboard copies from the query", async ({ page }) => {
+  await stubApi(page, editPage());
+  await statements(page, {});
+  const writes = await savedQueries(page, { [NAME]: saved(NAME, TITLE, SQL) });
+  await page.goto(`/w/acme/sql/query:${NAME}`);
+  await expect(heading(page)).toHaveText(TITLE);
+  await typeSql(page, "SELECT 'edited'");
+  await expect.poll(() => writes.length).toBe(1);
+  await expect(state(page)).toHaveText("Saved");
+
+  await followLink(page, `${SALES_PAGE}/edit`);
+  await page.getByRole("button", { name: "Add a panel" }).first().click();
+  const panel = page.getByRole("complementary", { name: "Panel settings" });
+  await panel.getByRole("combobox", { name: "Saved query" }).selectOption(NAME);
+  await panel.getByRole("button", { name: "SQL", exact: true }).click();
+  await expect(panel.getByRole("textbox", { name: "SQL" })).toHaveValue("SELECT 'edited'");
+});
+
+for (const who of ["the same person", "another person"])
+  test(`after a session ended, ${who} signs in: what was typed is ${who === "the same person" ? "kept" : "gone"}`, async ({
+    page,
+  }) => {
+    const answers: NonNullable<Parameters<typeof stubApi>[1]> = {
+      "GET /api/v1/auth/methods": { json: { password: true, passkey: false, oidc: [] } },
+      "POST /api/v1/auth/password": { json: { state: "signed_in" } },
+    };
+    await stubApi(page, answers);
+    await statements(page, {});
+    await savedQueries(page, { [NAME]: withValues() });
+    const editor = page.getByRole("textbox", { name: "SQL statement" });
+    const least = page.getByRole("textbox", { name: "least" });
+    await page.goto("/w/acme/sql");
+    await typeSql(page, "SELECT 'private'");
+    await followLink(page, `/w/acme/sql/query:${NAME}`);
+    await least.fill("5");
+
+    const out = { status: 401, json: { error: { code: "KRISHIV_UNAUTHENTICATED", message: "x" } } };
+    answers[`GET ${WS}/alerts`] = out;
+    await followLink(page, "/w/acme/alerts").catch(() => {});
+    await expect(page).toHaveURL(/\/login/);
+    delete answers[`GET ${WS}/alerts`];
+    if (who === "another person") answers["GET /api/v1/me"] = { json: { ...ME, id: "usr_ben" } };
+    await page.getByLabel("Email").fill("someone@example.test");
+    await page.getByLabel("Password", { exact: true }).fill("a long pass phrase");
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(page).toHaveURL(/\/w\/acme\/alerts/);
+    await followLink(page, `/w/acme/sql/query:${NAME}`);
+    await expect(least).toHaveValue(who === "the same person" ? "5" : "");
+    await followLink(page, "/w/acme/sql?from=main.sales.order");
+    await expect(editor).toContainText("FROM main.sales.`order`");
+    if (who === "the same person") await expect(editor).toContainText("private");
+    else await expect(editor).not.toContainText("private");
+  });

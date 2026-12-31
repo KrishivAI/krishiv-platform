@@ -106,6 +106,15 @@ test("a statement without rows says it is done", async ({ page }) => {
   });
   await page.getByRole("button", { name: "Run", exact: true }).click();
   await expect(page.locator(".sqlx-strip").getByRole("status")).toHaveText("Done in 220 ms");
+  await expect(page.locator(".sqlx-strip")).not.toContainText("credit");
+});
+
+test("a statement without rows says what it cost", async ({ page }) => {
+  await open(page, {
+    state: () => statement("succeeded", { statement_kind: "command", elapsed_ms: 220, credits: 0.25 }),
+  });
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.locator(".sqlx-strip")).toContainText("0.25 credits");
 });
 
 test("without a compute the editor is read-only and there is no Run", async ({ page }) => {
