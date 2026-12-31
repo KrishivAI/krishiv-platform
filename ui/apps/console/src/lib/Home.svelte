@@ -17,6 +17,7 @@
   import "#lib/dashboards/dashboards.css";
   import type { Panel } from "#lib/dashboards/document.ts";
   import { dashboardQuery, dashboardsKey, runQuery } from "#lib/dashboards/queries.ts";
+  import { savedTextsQuery } from "#lib/dashboards/saved.ts";
   import {
     agoStart,
     agoText,
@@ -100,6 +101,7 @@
   // Two charts of the dashboard changed last. They run on its compute, so only while that runs: opening Home starts none.
   const boards = createQuery(() => homeBoardsQuery(ws, opens("dashboards")));
   const board = $derived(boards.data?.find((b) => b.charts.length > 0));
+  const texts = createQuery(() => savedTextsQuery(ws, board?.charts ?? [], client));
   const compute = $derived(board?.board.compute ?? home.data?.compute?.name);
   const elsewhere = $derived(compute !== undefined && compute !== home.data?.compute?.name);
   const computes = createQuery(() => ({ ...usableComputesQuery(ws), enabled: elsewhere && home.data !== undefined }));
@@ -189,7 +191,7 @@
   const now = $derived(runningRows(live.data ?? [], running.data ?? [], chartIds).slice(0, ROWS_SHOWN));
   // The rows wait for the dashboards, whose own statements are no work of the person's.
   const recent = $derived(
-    boards.isLoading
+    boards.isLoading || texts.isLoading
       ? []
       : continueRows(
           // What still runs has a part of its own.
@@ -199,7 +201,7 @@
           queries.data ?? [],
           {
             ids: chartIds,
-            texts: chartTexts(board?.charts ?? []),
+            texts: chartTexts(board?.charts ?? [], texts.data),
           },
         ),
   );
@@ -215,8 +217,9 @@
   const unread = $derived([home, me, alerts, live, running, failed, holds, requests].filter((q) => q.isError));
   // Nothing is said to be missing before every list that is read has answered; one that is not read stays idle.
   const reading = $derived(
-    [home, caps, me, alerts, live, running, failed, holds, requests, fires, boards, queries].some((q) => q.isLoading) ||
-      [alerts, requests].some((q) => q.hasNextPage && !q.isError),
+    [home, caps, me, alerts, live, running, failed, holds, requests, fires, boards, texts, queries].some(
+      (q) => q.isLoading,
+    ) || [alerts, requests].some((q) => q.hasNextPage && !q.isError),
   );
 
   const mayBring = $derived(mayCreate("connection") || !sampleRefused(caps.data));

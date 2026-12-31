@@ -10,7 +10,7 @@
   import * as m from "#lib/i18n/gen/dashboards.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import FormDialog from "#lib/ui/FormDialog.svelte";
-  import { createNamed } from "./edit-queries.ts";
+  import { createNamed, type Try } from "./edit-queries.ts";
   import { dashboardQuery, dashboardsKey } from "./queries.ts";
 
   let { ws, open = $bindable() }: { ws: string; open: boolean } = $props();
@@ -23,8 +23,8 @@
 
   /** Counts the times the dialog opened: a creation sent before it was closed and opened again does not close it. */
   let opened = 0;
-  /** The keys of tries without an answer: they outlive the window, which may be closed and opened again. */
-  const held = new Map<string, string>();
+  /** The tries without an answer: they outlive the window, which may be closed and opened again. */
+  const held = new Map<string, Try>();
   const create = createMutation(() => ({
     mutationFn: (o: { title: string; opened: number }) => createNamed(ws, o.title, held),
     onSuccess: async (made, o) => {

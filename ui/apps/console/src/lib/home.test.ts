@@ -266,10 +266,12 @@ describe("soonText", () => {
 });
 
 describe("chartTexts", () => {
-  it("has the statements of the charts themselves, not a saved query's name", () => {
+  it("has the statements of the charts, also of the saved queries that could be read", () => {
     const chart = (source: object) => ({ id: "a", viz: { type: "bar" }, source }) as unknown as Panel;
     const charts = [chart({ type: "sql", sql: " SELECT 1\n" }), chart({ type: "saved_query", name: "late" })];
     expect([...chartTexts(charts)]).toEqual(["SELECT 1"]);
+    expect([...chartTexts(charts, new Map([["late", { sql: "SELECT 2 " }]]))]).toEqual(["SELECT 1", "SELECT 2"]);
+    expect([...chartTexts(charts, new Map<string, unknown>([["late", null]]))]).toEqual(["SELECT 1"]);
   });
 });
 

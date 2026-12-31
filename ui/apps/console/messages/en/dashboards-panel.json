@@ -9,6 +9,7 @@
   "noQueryTitle": "The saved query is missing",
   "noQueryBody": "It does not exist, or you may not read it.",
   "failedTitle": "This chart failed",
+  "onlyReads": "A chart only reads tables by their names. Its query does something else.",
   "cancelledBody": "Its query was cancelled.",
   "expiredBody": "Its result is no longer kept. Refresh the dashboard to read it again.",
   "unknownTitle": "This chart needs a newer console",

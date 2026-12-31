@@ -74,6 +74,12 @@ export const runQuery = (
   retry: false,
 });
 
+/** The class of a statement that did something else than read tables, where only that is allowed. */
+export const NOT_A_READ = "KRISHIV_STATEMENT_READ_ONLY";
+
+/** Whether a run was refused because the dashboard has a newer version than the one it names. */
+export const savedSince = (error: unknown): boolean => error instanceof ApiError && error.status === 412;
+
 /** A panel's statement, read often at first, as most panels answer from the cache, then every 2 s. */
 export const panelStatementQuery = (ws: string, id: string | undefined) => ({
   queryKey: [...dashboardsKey(ws), "statement", id ?? ""] as const,

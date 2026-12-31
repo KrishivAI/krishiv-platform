@@ -13,20 +13,32 @@ export const POLL_MS = 2_000;
 
 /**
  * Runs `text`. `key`, when given, is the Idempotency-Key: a retry of the same statement passes its first one. `tag`,
- * when not blank, is the query's tag.
+ * when not blank, is the query's tag. `readOnly`: the server refuses it when it would change anything.
  */
 export async function runStatement(
   ws: string,
   text: string,
   compute: string,
-  { key, tag, parameters }: { key?: string; tag?: string | undefined; parameters?: Record<string, unknown> } = {},
+  {
+    key,
+    tag,
+    parameters,
+    readOnly = false,
+  }: { key?: string; tag?: string | undefined; parameters?: Record<string, unknown>; readOnly?: boolean } = {},
 ): Promise<Statement> {
   const query_tag = tag?.trim();
   const named = parameters && Object.keys(parameters).length > 0;
   return body(
     await api.POST("/api/v1/w/{ws}/statements", {
       params: { path: { ws } },
-      body: { text, compute, wait_timeout: 0, ...(query_tag ? { query_tag } : {}), ...(named ? { parameters } : {}) },
+      body: {
+        text,
+        compute,
+        wait_timeout: 0,
+        ...(query_tag ? { query_tag } : {}),
+        ...(named ? { parameters } : {}),
+        ...(readOnly ? { read_only: true } : {}),
+      },
       ...(key === undefined ? {} : { headers: { "Idempotency-Key": key } }),
     }),
   );

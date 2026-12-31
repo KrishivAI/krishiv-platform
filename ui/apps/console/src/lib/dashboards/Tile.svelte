@@ -15,7 +15,7 @@
   import { hasRows, type Panel, type PanelRun } from "./document.ts";
   import type { Lines } from "./flow.ts";
   import { placed } from "./placed.ts";
-  import { expired, panelRowsQuery, panelStatementQuery } from "./queries.ts";
+  import { expired, NOT_A_READ, panelRowsQuery, panelStatementQuery } from "./queries.ts";
   import { chartData, MAX_BARS, MOST, numberData, overTime } from "./rows.ts";
   import { clockText, notAllowed } from "./text.ts";
 
@@ -161,6 +161,8 @@
         {@render note(m.noAccessTitle(), m.noAccessBody())}
       {:else if failure.class === "KRISHIV_SAVED_QUERY_REFERENCE_NOT_FOUND"}
         {@render note(m.noQueryTitle(), m.noQueryBody())}
+      {:else if failure.class === NOT_A_READ}
+        {@render note(m.failedTitle(), m.onlyReads())}
       {:else}
         {@render note(m.failedTitle(), failure.message, failure.class)}
       {/if}

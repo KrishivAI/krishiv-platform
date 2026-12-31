@@ -36,7 +36,7 @@
     type Viz,
   } from "./document.ts";
   import { Drafts } from "./drafts.svelte.ts";
-  import { savedQueryQuery, saveDashboard } from "./edit-queries.ts";
+  import { saveDashboard } from "./edit-queries.ts";
   import { MAX_PANELS, panelsOf, same, type Raw } from "./edit.ts";
   import * as flow from "./flow.ts";
   import { merge } from "./merge.ts";
@@ -45,6 +45,7 @@
   import { problemText } from "./problem-text.ts";
   import { ranFor, valuesOf, type Versions } from "./ran.ts";
   import { dashboardQuery } from "./queries.ts";
+  import { savedQueryQuery } from "./saved.ts";
   import { noCompute } from "./text.ts";
   import Tile from "./Tile.svelte";
 
@@ -115,8 +116,9 @@
   const drafts = new Drafts(
     untrack(() => ws),
     async (name, of) => {
-      const { document } = await client.fetchQuery(savedQueryQuery(ws, name));
-      return withValues(document, { ...of, time_range: periodWith(document, of) }, choices, Date.now());
+      const { document, version } = await client.fetchQuery({ ...savedQueryQuery(ws, name), staleTime: 0 });
+      const bound = withValues(document, { ...of, time_range: periodWith(document, of) }, choices, Date.now());
+      return { version, bound };
     },
     // A chart keeps the rows of its preview when adding it gives the dashboard its first period.
     (of) => valuesOf({ ...of, time_range: of.time_range ?? FIRST_PERIOD }),
@@ -132,6 +134,15 @@
     const source = waiting;
     waiting = null;
     untrack(() => start(source));
+  });
+  // What was run here and is not saved runs again when a newer version gives it another compute or other values.
+  $effect(() => {
+    if (!compute) return;
+    for (const p of d.panels) {
+      if (!drafts.asked(p.source) || draftOf(p.source)) continue;
+      if (savedD.panels.some((one) => one.id === p.id && same(one.source, p.source))) continue;
+      untrack(() => start(p.source));
+    }
   });
   function runOf(p: Panel): PanelRun | undefined {
     const part = ranFor(run, versions, savedD, p);

@@ -33,7 +33,7 @@
     type Viz,
   } from "./document.ts";
   import { Drafts } from "./drafts.svelte.ts";
-  import { savedQueriesQuery, savedQueryQuery, saveDashboard } from "./edit-queries.ts";
+  import { savedQueriesQuery, saveDashboard } from "./edit-queries.ts";
   import * as edit from "./edit.ts";
   import type { Raw } from "./edit.ts";
   import EditTile from "./EditTile.svelte";
@@ -41,7 +41,8 @@
   import PanelSettings from "./PanelSettings.svelte";
   import { problemText } from "./problem-text.ts";
   import { ranFor, valuesOf, type Versions } from "./ran.ts";
-  import { dashboardQuery, dashboardsKey, runDashboard, runQuery } from "./queries.ts";
+  import { dashboardQuery, dashboardsKey, runDashboard, runQuery, savedSince } from "./queries.ts";
+  import { savedQueryQuery } from "./saved.ts";
   import { noCompute } from "./text.ts";
 
   let { ws, object }: { ws: string; /** As it was when the editor opened. */ object: DashboardObject } = $props();
@@ -89,7 +90,8 @@
   const usable = createQuery(() => usableComputesQuery(ws));
   const names = $derived(usable.data?.items.map((c) => c.name) ?? []);
   const compute = $derived(computeOf(d, names));
-  const request = $derived(runBody(readChoices(new URLSearchParams(), savedD)));
+  /** It names the version, so that a newer one, which may have other queries and another compute, starts nothing. */
+  const request = $derived({ ...runBody(readChoices(new URLSearchParams(), savedD)), version: saved.version });
   const run = createQuery(() => ({
     ...runQuery(ws, id, {
       version: saved.version,
@@ -110,8 +112,8 @@
   const drafts = new Drafts(
     untrack(() => ws),
     async (name, of) => {
-      const query = await client.fetchQuery(savedQueryQuery(ws, name));
-      return withValues(query.document, of, readChoices(new URLSearchParams(), of), Date.now());
+      const { document, version } = await client.fetchQuery({ ...savedQueryQuery(ws, name), staleTime: 0 });
+      return { version, bound: withValues(document, of, readChoices(new URLSearchParams(), of), Date.now()) };
     },
   );
 
@@ -122,7 +124,7 @@
   /** Whether it also gives the query the values that are set here. */
   const sameValues = $derived(valuesOf(d) === valuesOf(savedD));
   /** Somebody saved since: with nothing changed here theirs is taken at once, otherwise at the save. */
-  const newer = $derived(run.data !== undefined && run.data.version > saved.version);
+  const newer = $derived(savedSince(run.error));
   $effect(() => {
     if (newer && !dirty && !saving) untrack(() => void takeTheirs());
   });
@@ -156,7 +158,6 @@
     if (!draft) return { hint: e.hintRun() };
     if (draft.state === "starting") return {};
     if (draft.state === "parameters") return { hint: e.hintSave() };
-    if (draft.state === "writes") return { hint: e.needReads() };
     return { run: { panel: p.id, ...draft.run } };
   }
   function again(p: Panel) {
@@ -175,9 +176,9 @@
       if (saved.version === version) alone = { ...alone, [which]: own };
     };
     try {
-      give(await runDashboard(ws, id, { ...request, panels: [which], version }));
+      give(await runDashboard(ws, id, { ...request, panels: [which] }));
     } catch (error) {
-      if (error instanceof ApiError && error.status === 412) {
+      if (savedSince(error)) {
         give({ hint: e.hintNewer() });
         if (!dirty) await takeTheirs();
       } else if (noCompute(error)) give({ hint: e.hintNoCompute() });
@@ -403,7 +404,7 @@
     </ul>
   </div>
 {/if}
-{#if run.isError && !noCompute(run.error)}
+{#if run.isError && !newer && !noCompute(run.error)}
   <ErrorState error={run.error} onRetry={runAll} />
 {/if}
 

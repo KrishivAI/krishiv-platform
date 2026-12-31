@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+// The saved queries that panels and filters name, read by those names.
+import type { QueryClient } from "@tanstack/svelte-query";
+import { api, ApiError, body } from "#lib/api/client.ts";
+import type { components } from "#lib/api/schema.gen.ts";
+import type { Panel } from "./document.ts";
+
+type Schemas = components["schemas"];
+
+/** One saved query by its name, which is what a document holds. The server reads one by its id, so the id is asked
+ * for first. */
+export const savedQueryQuery = (ws: string, name: string) => ({
+  queryKey: ["w", ws, "saved-query", "one", name] as const,
+  queryFn: async (): Promise<Schemas["SavedQueryObject"]> => {
+    const { items } = body(
+      await api.GET("/api/v1/w/{ws}/saved-queries", { params: { path: { ws }, query: { name, page_size: 1 } } }),
+    );
+    const id = items.find((q) => q.name === name)?.id;
+    if (id === undefined) throw new ApiError(404, undefined);
+    return body(
+      await api.GET("/api/v1/w/{ws}/saved-queries/{saved_query}", { params: { path: { ws, saved_query: id } } }),
+    );
+  },
+  staleTime: 60_000,
+});
+
+/** The text of a saved query. */
+export const sqlOf = (q: Schemas["SavedQueryObject"]): string => {
+  const { sql } = q.document as { sql?: unknown };
+  return typeof sql === "string" ? sql : "";
+};
+
+/** The documents of the saved queries the panels name; one the reader may not see is left out. */
+export function savedTextsQuery(ws: string, panels: readonly Panel[], client: QueryClient) {
+  const names = [...new Set(panels.flatMap((p) => (p.source.type === "saved_query" ? [p.source.name] : [])))].sort();
+  return {
+    queryKey: ["w", ws, "saved-query", "texts", names] as const,
+    queryFn: async () => {
+      const read = await Promise.allSettled(names.map((name) => client.fetchQuery(savedQueryQuery(ws, name))));
+      return new Map<string, unknown>(
+        read.flatMap((r, i) => (r.status === "fulfilled" ? [[names[i] ?? "", r.value.document] as const] : [])),
+      );
+    },
+    enabled: names.length > 0,
+    staleTime: 60_000,
+  };
+}

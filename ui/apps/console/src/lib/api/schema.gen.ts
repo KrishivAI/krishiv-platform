@@ -7416,6 +7416,11 @@ export interface components {
        *     control characters.
        */
       query_tag?: string | null;
+      /**
+       * @description The statement may only read, whatever you may do: one that would change anything is refused and changes
+       *     nothing.
+       */
+      read_only?: boolean;
     };
     /** @enum {string} */
     StatementState: "pending" | "running" | "succeeded" | "failed" | "cancelled";

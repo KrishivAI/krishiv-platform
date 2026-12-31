@@ -14,12 +14,13 @@
   import { ApiError } from "#lib/api/client.ts";
   import { choiceSearch, readChoices, runBody, type Choices } from "#lib/dashboards/choices.ts";
   import { hasRows, readDashboard } from "#lib/dashboards/document.ts";
-  import { fixedPanels, savedTextsQuery } from "#lib/dashboards/fixed.ts";
+  import { fixedPanels } from "#lib/dashboards/fixed.ts";
   import { fills, flows, linesOf, WIDE_COLUMNS } from "#lib/dashboards/flow.ts";
   import Filters from "#lib/dashboards/Filters.svelte";
   import PageMenu from "#lib/dashboards/PageMenu.svelte";
   import Period from "#lib/dashboards/Period.svelte";
-  import { dashboardQuery, dashboardsKey, runQuery } from "#lib/dashboards/queries.ts";
+  import { dashboardQuery, dashboardsKey, runQuery, savedSince } from "#lib/dashboards/queries.ts";
+  import { savedTextsQuery } from "#lib/dashboards/saved.ts";
   import { clockText, isMe, noCompute, refreshText } from "#lib/dashboards/text.ts";
   import Tile from "#lib/dashboards/Tile.svelte";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
@@ -44,30 +45,36 @@
   const me = createQuery(() => meQuery());
   const d = $derived(object.data ? readDashboard(object.data.document) : undefined);
   const choices = $derived<Choices>(d ? readChoices(page.url.searchParams, d) : { range: null, variables: {} });
+  const version = $derived(object.data?.version);
   const run = createQuery(() => ({
     ...runQuery(ws, id, {
-      version: object.data?.version,
+      version,
       refresh: d?.refresh ?? "off",
       enabled: d !== undefined && d.panels.some(hasRows),
-      request: runBody(choices),
+      // A newer version may have other queries and another compute: its run is refused, not taken for this one's.
+      request: { ...runBody(choices), ...(version === undefined ? {} : { version }) },
     }),
     // The panels keep their last rows while the next choice is read; another dashboard starts empty.
     placeholderData: (before, query) => (query?.queryKey[3] === id ? before : undefined),
   }));
-  /** Somebody saved between the read and the run: the rows are of a version that is not shown yet, so it is read. */
-  const newer = $derived(object.data !== undefined && run.data !== undefined && run.data.version > object.data.version);
-  // Once for each run: a later one tries again, when that read failed.
+  /** Somebody saved between the read and the run: nothing ran, and the version that is stored now is read. */
+  const newer = $derived(savedSince(run.error));
+  // Once for each refusal: a later one tries again, when that read failed.
   let readAfter = "";
+  let looked = $state("");
+  const refusal = $derived(`${id} ${run.errorUpdatedAt}`);
   $effect(() => {
-    const answer = `${id} ${run.dataUpdatedAt}`;
+    const answer = refusal;
     if (!newer || answer === readAfter) return;
     readAfter = answer;
-    untrack(() => void object.refetch());
+    untrack(() => void object.refetch().then(() => (looked = answer)));
   });
+  /** That refusal is no failure while its cause is looked for, nor once the new version runs. */
+  const runError = $derived(newer && (object.isError || looked !== refusal) ? null : run.error);
   /** Its panels run by themselves once it is there. */
   const unread = $derived(newer && object.isError);
   const refresh = () => void (newer ? object.refetch() : run.refetch());
-  const parts = $derived(new Map(newer ? [] : run.data?.panels.map((p) => [p.panel, p])));
+  const parts = $derived(new Map(run.data?.panels.map((p) => [p.panel, p])));
   const phone = new MediaQuery("(max-width: 767px)");
   const panels = $derived(d?.panels ?? []);
   const lines = $derived(linesOf(panels));
@@ -87,7 +94,7 @@
   let now = $state(Date.now());
 
   const client = useQueryClient();
-  const texts = createQuery(() => savedTextsQuery(ws, d, client));
+  const texts = createQuery(() => savedTextsQuery(ws, d && d.time_range !== null ? d.panels : [], client));
   /** The charts that stay as they are when another period is chosen: each says so. */
   const fixed = $derived(d && d.time_range !== null ? fixedPanels(d, texts.data ?? new Map()) : new Set<string>());
   const history = $derived(page.url.searchParams.has("history"));
@@ -161,7 +168,7 @@
               object={object.data}
               {choices}
               run={run.data}
-              error={run.error}
+              error={runError}
               {now}
               retry={refresh}
               back={home + search}
@@ -254,9 +261,9 @@
     {:else if refused}
       <Empty title={m.noComputeTitle()} body={m.noComputeBody()} icon="lock" actions={toList} />
     {:else}
-      {#if run.isError}<ErrorState error={run.error} onRetry={() => run.refetch()} />{/if}
+      {#if runError}<ErrorState error={runError} onRetry={() => run.refetch()} />{/if}
       {#if unread}<ErrorState error={object.error} onRetry={refresh} />{/if}
-      {#if (!run.isError || run.data) && !unread}
+      {#if (!runError || run.data) && !unread}
         <div class="db-wide">
           <div class={["db-flow", widens ? "db-flow--18" : "db-flow--placed"]}>
             {#each panels as p (`${id}/${p.id}`)}

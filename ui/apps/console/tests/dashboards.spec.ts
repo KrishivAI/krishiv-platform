@@ -123,7 +123,7 @@ test("every form of panel shows its rows, and a broken one fails alone", async (
   // A run answers with statements, and a query's page reads by the engine's query: there is no way to it from here.
   await expect(margin.getByRole("link")).toHaveCount(0);
   await expect(tile(page, "About").getByRole("link")).toHaveCount(0);
-  expect(runs()).toEqual([{ variables: {} }]);
+  expect(runs()).toEqual([{ version: 3, variables: {} }]);
 });
 
 test("a panel the caller may not read says so without the engine's text", async ({ page }) => {
@@ -199,17 +199,17 @@ test("the choices are in the address and go to the run", async ({ page }) => {
   const { runs } = await open(page, `${SALES_PAGE}?v.region=EU&v.region2=x&range=nonsense`);
   await expect(tile(page, "Orders")).toContainText("1,284");
   await expect(filters(page).getByRole("combobox", { name: "Region" })).toHaveValue("EU");
-  expect(runs().at(-1)).toEqual({ variables: { region: "EU" } });
+  expect(runs().at(-1)).toEqual({ version: 3, variables: { region: "EU" } });
 
   await period(page).selectOption({ label: "Last 24 h" });
   await expect(page).toHaveURL(/range=last_24h/);
   await expect(period(page)).toHaveValue("last_24h");
-  await expect.poll(() => runs().at(-1)).toEqual({ variables: { region: "EU" }, time_range: "last_24h" });
+  await expect.poll(() => runs().at(-1)).toEqual({ version: 3, variables: { region: "EU" }, time_range: "last_24h" });
 
   await filters(page).getByRole("combobox", { name: "Region" }).selectOption("All");
   await filters(page).getByRole("textbox", { name: "Shop" }).fill("Köln 1");
   await filters(page).getByRole("textbox", { name: "Shop" }).press("Enter");
-  await expect.poll(() => runs().at(-1)).toEqual({ variables: { shop: "Köln 1" }, time_range: "last_24h" });
+  await expect.poll(() => runs().at(-1)).toEqual({ version: 3, variables: { shop: "Köln 1" }, time_range: "last_24h" });
 
   await period(page).selectOption({ label: "Last 7 days" });
   await expect(page).toHaveURL(/\?v\.shop=K%C3%B6ln(\+|%20)1$/);
@@ -310,7 +310,7 @@ test("a newer version that cannot be read is said, and Refresh reads it again", 
     object,
     { status: 500, json: { error: { code: "INTERNAL", message: "no" } } },
   ];
-  overrides[`POST ${RUN}`] = { json: { ...run.json, version: newer.version } };
+  overrides[`POST ${RUN}`] = { status: 412, json: { error: { code: "stale_version", message: "it changed" } } };
   const { stubs } = await open(page, SALES_PAGE, overrides);
   const failed = page.getByRole("main").getByRole("alert");
   await expect(failed).toBeVisible({ timeout: 15_000 });
@@ -318,9 +318,27 @@ test("a newer version that cannot be read is said, and Refresh reads it again", 
   expect(stubs.sent.filter((s) => s.path === `${WS}/dashboards/${SALES}`)).toHaveLength(4);
   await expect(tile(page, "Orders")).toHaveCount(0);
   overrides[`GET ${WS}/dashboards/${SALES}`] = { json: newer };
+  overrides[`POST ${RUN}`] = { json: { ...run.json, version: newer.version } };
   await choose(page, "Sales", "Refresh");
   await expect(tile(page, "Orders")).toContainText("1,284");
   await expect(failed).toHaveCount(0);
+});
+
+test("a dashboard saved between its read and its run is read again and run as it is now", async ({ page }) => {
+  const overrides = salesPage();
+  const object = overrides[`GET ${WS}/dashboards/${SALES}`] as { json: { version: number } };
+  const run = overrides[`POST ${RUN}`] as { json: object };
+  const version = object.json.version + 1;
+  overrides[`GET ${WS}/dashboards/${SALES}`] = [object, { json: { ...object.json, version } }];
+  overrides[`POST ${RUN}`] = [
+    { status: 412, json: { error: { code: "stale_version", message: "it changed" } } },
+    { json: { ...run.json, version } },
+  ];
+  const { stubs } = await open(page, SALES_PAGE, overrides);
+  await expect(tile(page, "Orders")).toContainText("1,284");
+  await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
+  const runs = stubs.sent.filter((s) => s.path === RUN).map((s) => s.request.postDataJSON() as object);
+  expect(runs).toMatchObject([{ version: version - 1 }, { version }]);
 });
 
 for (const mode of ["", "?change=1"])
@@ -374,7 +392,7 @@ test("on a phone the filters are behind one button that counts them, in one row 
   await button.click();
   await filters(page).getByRole("combobox", { name: "Region" }).selectOption("EU");
   await expect(button).toHaveText("Filters (1)");
-  await expect.poll(() => runs().at(-1)).toEqual({ variables: { region: "EU" } });
+  await expect.poll(() => runs().at(-1)).toEqual({ version: 3, variables: { region: "EU" } });
   await button.click();
   await expect(filters(page)).toBeHidden();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);

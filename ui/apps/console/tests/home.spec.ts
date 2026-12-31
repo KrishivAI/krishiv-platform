@@ -4,7 +4,7 @@
 // first day before there is a table; and a person who can open no data.
 import { expect, test, type Page } from "@playwright/test";
 import { LATE_PAGE } from "./alerts-stubs";
-import { DASHBOARDS, SALES, SALES_PAGE } from "./dashboards-stubs";
+import { DASHBOARDS, DOCUMENT, SALES, SALES_PAGE } from "./dashboards-stubs";
 import { BUSY_HOME, FIRST_DAY, INVITED } from "./home-stubs";
 import {
   ACCESS_REQUESTS_PAGE,
@@ -110,6 +110,25 @@ test("a normal day has what needs the person, two charts of a dashboard, and wha
   const reads = stubs.sent.map((s) => new URL(s.request.url()));
   expect(reads.find((u) => u.pathname.endsWith("/alerts"))?.searchParams.get("created_by")).toBe("me");
   expect(reads.find((u) => u.pathname.endsWith("/queries"))?.searchParams.get("person")).toBe("m-1");
+});
+
+test("a chart's own statement is no work to continue, also when its query is a saved one", async ({ page }) => {
+  const saved = { id: "sqry_01jf01ate00000000000000000", name: "late_devices", title: "Late devices" };
+  const sql = "-- Which devices reported late yesterday?\nSELECT d.device_id FROM samples.fleet.readings r";
+  const panels = DOCUMENT.panels.map((p) =>
+    p.id === "by_day" ? { ...p, source: { type: "saved_query", name: saved.name } } : p,
+  );
+  const board = BUSY_HOME[at(`dashboards/${SALES}`)] as { json: object };
+  await stubApi(page, {
+    ...BUSY_HOME,
+    [at(`dashboards/${SALES}`)]: { json: { ...board.json, document: { ...DOCUMENT, compute: null, panels } } },
+    [at("saved-queries")]: { json: { items: [saved] } },
+    [at(`saved-queries/${saved.id}`)]: { json: { ...saved, version: 1, document: { version: 1, title: "x", sql } } },
+  });
+  await page.goto("/w/acme");
+  await expect(main(page).locator(".db-panel svg").first()).toBeVisible({ timeout: 15_000 });
+  await expect(rows(page, "Continue").first()).toBeVisible();
+  await expect(rows(page, "Continue").filter({ hasText: "Which devices reported late" })).toHaveCount(0);
 });
 
 test("the run each of the person's own failing jobs failed with needs them, the last ended first", async ({ page }) => {

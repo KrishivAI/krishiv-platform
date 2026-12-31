@@ -53,16 +53,14 @@ use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_types::names;
 use krishiv_platform_types::{
     ApiError, BackfillId, ErrorCode, FieldProblem, JobId, Page, PageSize, PageToken, PersonId,
-    PlatformId, RunId, ServicePrincipalId, TeamId, VolumeId, WorkspaceId, has_id_form,
+    PlatformId, ServicePrincipalId, TeamId, VolumeId, WorkspaceId, has_id_form,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::Row as _;
 use uuid::Uuid;
 
-use crate::api::{
-    CreateJob, Job, JobPrincipal, JobTeam, JobVersion, PatchJob, RunBrief, run_state_text,
-};
+use crate::api::{CreateJob, Job, JobPrincipal, JobTeam, JobVersion, PatchJob};
 use crate::backfill::{CANCEL_BACKFILL, advance};
 use crate::charge;
 use crate::cron::Schedule;
@@ -78,9 +76,11 @@ use crate::record::By;
 use crate::runs::{CANCEL_RUN, actor, holder};
 use crate::scheduler::{ACTIVE, DATABASE_NOW};
 
+mod briefs;
 pub(crate) mod checks;
 mod mount;
 
+use briefs::{briefs, last_ended};
 pub(crate) use checks::{
     checked_definition, definition_json, definition_problems, object_body, parameters_fit,
 };
@@ -350,15 +350,6 @@ pub(crate) struct Row {
     pub(crate) next_run_us: Option<i64>,
 }
 
-/// A run of [`Row::recent_runs`] or [`Row::last_ended_run`], as [`ROW_SELECT`] writes it.
-#[derive(Deserialize)]
-struct StoredBrief {
-    id: Uuid,
-    state: String,
-    queued_us: i64,
-    ended_us: Option<i64>,
-}
-
 /// Whether job `j`'s latest ended run ended `failed` or `timed_out`: a run still in
 /// progress after a failed one does not clear it, nor does a skipped fire; a repaired run counts by its latest pass's
 /// end.
@@ -443,29 +434,6 @@ pub(crate) fn principal(id: Uuid, kind: Option<&str>, name: Option<String>) -> J
             name,
         },
     }
-}
-
-/// [`Row::recent_runs`] in the API's form.
-fn briefs(text: &str) -> Result<Vec<RunBrief>, ApiError> {
-    let stored: Vec<StoredBrief> =
-        serde_json::from_str(text).map_err(|_| internal("a job's recent runs do not parse"))?;
-    stored.into_iter().map(brief).collect()
-}
-
-/// [`Row::last_ended_run`] in the API's form.
-fn last_ended(text: &str) -> Result<RunBrief, ApiError> {
-    let stored = serde_json::from_str(text)
-        .map_err(|_| internal("a job's last ended run does not parse"))?;
-    brief(stored)
-}
-
-fn brief(run: StoredBrief) -> Result<RunBrief, ApiError> {
-    Ok(RunBrief {
-        id: RunId::from_uuid(run.id).to_string(),
-        state: run_state_text(&run.state).to_owned(),
-        queued_at: time_text(run.queued_us)?,
-        ended_at: run.ended_us.map(time_text).transpose()?,
-    })
 }
 
 fn run_as_not_allowed(message: &'static str, hint: &'static str) -> ApiError {

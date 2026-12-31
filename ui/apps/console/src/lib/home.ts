@@ -457,9 +457,17 @@ export const chartsOf = (panels: readonly Panel[]): Panel[] =>
  * The statements of the charts Home shows, as their runs write them. A query's record does not say that a dashboard ran
  * it, so one of an earlier visit is known by its text, and one the person ran with the very same text is taken for it.
  * Other panels are not Home's: their queries stay in "Continue", or the person's own work with that text would go.
+ * `saved`: the documents of the saved queries the charts name, those that could be read.
  */
-export const chartTexts = (charts: readonly Panel[]): Set<string> =>
-  new Set(charts.flatMap((p) => (p.source.type === "sql" ? [p.source.sql.trim()] : [])));
+export const chartTexts = (charts: readonly Panel[], saved: ReadonlyMap<string, unknown> = new Map()): Set<string> =>
+  new Set(
+    charts.flatMap(({ source }) => {
+      if (source.type === "sql") return [source.sql.trim()];
+      if (source.type !== "saved_query") return [];
+      const { sql } = (saved.get(source.name) ?? {}) as { sql?: unknown };
+      return typeof sql === "string" ? [sql.trim()] : [];
+    }),
+  );
 
 /**
  * How many columns each part takes, of 12 and in a very wide window of 18, so that every row is full: "Needs you" takes

@@ -12985,6 +12985,11 @@ export interface components {
              *     control characters.
              */
             query_tag?: string | null;
+            /**
+             * @description The statement may only read, whatever you may do: one that would change anything is refused and changes
+             *     nothing.
+             */
+            read_only?: boolean;
             /** @description The session's current schema. Engine 0.3.2 refuses a statement with it, as with `catalog`. */
             schema?: string | null;
             /** @description The statement. */

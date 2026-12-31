@@ -10,7 +10,8 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import type { Grid, Panel, PanelRun, Source, Viz } from "./document.ts";
-  import { savedQueryQuery, sqlOf, type SavedQuerySummary } from "./edit-queries.ts";
+  import type { SavedQuerySummary } from "./edit-queries.ts";
+  import { savedQueryQuery, sqlOf } from "./saved.ts";
   import { filledIn, showable, vizAs, type Form, type PanelPatch, type Raw } from "./edit.ts";
   import { panelRowsQuery, panelStatementQuery } from "./queries.ts";
   import { MAX_SERIES, MOST } from "./rows.ts";

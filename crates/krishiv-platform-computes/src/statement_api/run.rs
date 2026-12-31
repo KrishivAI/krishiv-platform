@@ -38,7 +38,8 @@ use crate::statements::{
     StatementState, Submitting, Unsubmitted, Waiting,
 };
 
-/// `POST /api/v1/w/{ws}/statements`. With a token, only the scope `write` lets the statement write.
+/// `POST /api/v1/w/{ws}/statements`. A request with `read_only` cannot write; with a token, only the scope `write` lets
+/// the statement write.
 pub(super) async fn run(
     State(api): State<StatementApi>,
     caught: Caught,
@@ -68,7 +69,8 @@ pub(super) async fn run(
     let key = idempotency_key(&headers)?;
 
     let compute = allowed(&api, &caller, &recorder, workspace_id, &request.compute).await?;
-    let only_reads = cap.is_some_and(|Extension(cap)| cap.scope != CapScope::Write);
+    let only_reads =
+        request.read_only || cap.is_some_and(|Extension(cap)| cap.scope != CapScope::Write);
     let request_hash = request_hash(&request, compute.id, only_reads);
     let row = begin(
         &api,
@@ -406,8 +408,8 @@ fn idempotency_key(headers: &HeaderMap) -> Result<String, HttpError> {
 
 /// SHA-256 of the request as the route reads it: the text, the compute, the catalog, the schema, and the parameters
 /// and the tag as sent (each only when there is one, so a request without any hashes as it did before they were
-/// taken). The wait is not part of it (a repeat may wait another time). A token that only reads is: a repeat with a
-/// token of another scope is another request, never the first one run in the other mode.
+/// taken). The wait is not part of it (a repeat may wait another time). That it only reads is, by its `read_only` or its
+/// token's scope: a repeat that may write is another request, never the first one run in the other mode.
 fn request_hash(request: &RunRequest, compute_id: Uuid, only_reads: bool) -> [u8; 32] {
     let mut canonical = serde_json::json!({
         "text": request.text,

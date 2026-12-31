@@ -79,7 +79,7 @@ export const needName = (): string => msg("dashboards-edit", "needName", "Give i
 export const needNumbers = (): string => msg("dashboards-edit", "needNumbers", "This query has no column with numbers. Show it as a table.");
 export const needQuery = (): string => msg("dashboards-edit", "needQuery", "Choose a query.");
 export const needCompute = (): string => msg("dashboards-edit", "needCompute", "This dashboard has no compute to run the query on. Choose one first, under “Filters, SQL and compute”.");
-export const needReads = (): string => msg("dashboards-edit", "needReads", "This query may change data, and a chart only reads. Choose another query.");
+export const needReads = (): string => msg("dashboards-edit", "needReads", "A chart only reads tables, and this query does something else. Choose another query.");
 export const needRows = (): string => msg("dashboards-edit", "needRows", "A chart needs the query's rows first. Show it as a table, or run it again.");
 export const needRun = (): string => msg("dashboards-edit", "needRun", "Run the query first.");
 export const needText = (): string => msg("dashboards-edit", "needText", "Write the text.");
@@ -137,6 +137,7 @@ export const run = (): string => msg("dashboards-edit", "run", "Run");
 export const runAgain = (): string => msg("dashboards-edit", "runAgain", "Run again");
 export const running = (): string => msg("dashboards-edit", "running", "Running…");
 export const save = (): string => msg("dashboards-edit", "save", "Save");
+export const queryChanged = (): string => msg("dashboards-edit", "queryChanged", "Somebody changed this query meanwhile. Run it again to see its rows.");
 export const saveFailed = (): string => msg("dashboards-edit", "saveFailed", "The dashboard was not saved");
 export const savedNow = (): string => msg("dashboards-edit", "savedNow", "Saved");
 export const saving = (): string => msg("dashboards-edit", "saving", "Saving…");

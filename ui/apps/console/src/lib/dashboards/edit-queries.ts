@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// The dashboard editor's calls: create, save with the version it was read at, and the saved queries its panels and
-// filters name.
+// The dashboard editor's calls: create, save with the version it was read at, and the saved queries to choose from.
 import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
 import type { components, paths } from "#lib/api/schema.gen.ts";
 import type { DashboardObject } from "./document.ts";
@@ -34,25 +33,34 @@ const TRIES = 8;
 /** The server's longest name. */
 const MAX_NAME = 64;
 
+/** A dashboard's creation that has no answer yet: how many names were taken before this one, and its key. */
+export type Try = { n: number; key: string };
+
 /** Creates an empty dashboard from its title. The server also wants a name of its own kind: where the one made from
  * the title is taken, the next one is tried; a title without a Latin letter gives the same name as every other such one,
- * so counting on would end somewhere. `held` keeps each try's name and key until one succeeds: when no answer came, the
- * dashboard may have been made, and the same try again then gets that one and not a second. */
-export async function createNamed(ws: string, title: string, held: Map<string, string>): Promise<DashboardObject> {
+ * so counting on would end somewhere. `held` keeps the last try of each title until it is answered: when no answer
+ * came, the dashboard may have been made, and the same try again then gets that one and not a second. The names before
+ * it are not tried again: one that is free by then would make a second. */
+export async function createNamed(ws: string, title: string, held: Map<string, Try>): Promise<DashboardObject> {
   const base = nameOf(title) || "dashboard";
-  for (let n = 1; ; n += 1) {
-    const of = JSON.stringify([ws, title, n]);
-    const key = held.get(of) ?? crypto.randomUUID();
-    held.set(of, key);
+  const of = JSON.stringify([ws, title]);
+  let last = held.get(of) ?? { n: 1, key: crypto.randomUUID() };
+  for (;;) {
+    held.set(of, last);
+    const { n, key } = last;
     // The end is taken from the key, so the same try has the same name.
     const end = n === 1 ? "" : `_${n <= NUMBERED ? n : key.slice(0, 8)}`;
     const name = base.slice(0, MAX_NAME - end.length).replace(/_+$/, "") + end;
     try {
       const made = await createDashboard(ws, name, blankDocument(title), key);
-      held.clear();
+      held.delete(of);
       return made;
     } catch (error) {
-      if (n >= TRIES || !nameTaken(error)) throw error;
+      if (!nameTaken(error)) throw error;
+      // It is known now that this try made nothing: after the last one the names begin again.
+      held.delete(of);
+      if (n >= TRIES) throw error;
+      last = { n: n + 1, key: crypto.randomUUID() };
     }
   }
 }
@@ -93,26 +101,3 @@ export const savedQueriesQuery = (ws: string) => ({
     return held.sort((a, b) => (a.title || a.name).localeCompare(b.title || b.name));
   },
 });
-
-/** One saved query by its name, which is what a document holds. The server reads one by its id, so the id is asked
- * for first. */
-export const savedQueryQuery = (ws: string, name: string) => ({
-  queryKey: ["w", ws, "saved-query", "one", name] as const,
-  queryFn: async (): Promise<Schemas["SavedQueryObject"]> => {
-    const { items } = body(
-      await api.GET("/api/v1/w/{ws}/saved-queries", { params: { path: { ws }, query: { name, page_size: 1 } } }),
-    );
-    const id = items.find((q) => q.name === name)?.id;
-    if (id === undefined) throw new ApiError(404, undefined);
-    return body(
-      await api.GET("/api/v1/w/{ws}/saved-queries/{saved_query}", { params: { path: { ws, saved_query: id } } }),
-    );
-  },
-  staleTime: 60_000,
-});
-
-/** The text of a saved query. */
-export const sqlOf = (q: Schemas["SavedQueryObject"]): string => {
-  const { sql } = q.document as Raw;
-  return typeof sql === "string" ? sql : "";
-};

@@ -4014,6 +4014,7 @@ class RunRequest(TypedDict):
     parameters: NotRequired[Union[dict[str, Any], None]]
     positional_parameters: NotRequired[Union[list[Any], None]]
     query_tag: NotRequired[Union[str, None]]
+    read_only: NotRequired[bool]
     schema: NotRequired[Union[str, None]]
     text: Required[str]
     wait_timeout: NotRequired[Union[int, None]]

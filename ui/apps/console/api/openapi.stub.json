@@ -33716,6 +33716,10 @@
             "maxLength": 128,
             "minLength": 1,
             "type": ["string", "null"]
+          },
+          "read_only": {
+            "description": "The statement may only read, whatever you may do: one that would change anything is refused and changes\nnothing.",
+            "type": "boolean"
           }
         }
       },

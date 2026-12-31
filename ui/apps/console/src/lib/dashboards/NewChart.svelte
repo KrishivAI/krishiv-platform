@@ -11,11 +11,12 @@
   import Icon from "#lib/ui/Icon.svelte";
   import type { Panel, Source, Viz } from "./document.ts";
   import type { Draft } from "./drafts.svelte.ts";
-  import { savedQueriesQuery, savedQueryQuery } from "./edit-queries.ts";
+  import { savedQueriesQuery } from "./edit-queries.ts";
   import { showable, SIZES, vizAs, type Form } from "./edit.ts";
   import { isNumeric } from "#lib/sql/cells.ts";
-  import { expired, panelRowsQuery, panelStatementQuery } from "./queries.ts";
+  import { expired, NOT_A_READ, panelRowsQuery, panelStatementQuery } from "./queries.ts";
   import { MOST } from "./rows.ts";
+  import { savedQueryQuery } from "./saved.ts";
   import Tile from "./Tile.svelte";
 
   let {
@@ -63,9 +64,15 @@
   const query = $derived(queries.data?.find((q) => q.name === name));
   const title = $derived(typed ?? (query ? query.title || query.name : ""));
   /** Whether it reads the period is in its text, which a run or the dashboard may not have read yet. */
-  const saved = createQuery(() => ({ ...savedQueryQuery(ws, name), enabled: name !== "" }));
+  const saved = createQuery(() => ({ ...savedQueryQuery(ws, name), staleTime: 0, enabled: name !== "" }));
   const source = $derived<Source>({ type: "saved_query", name });
-  const draft = $derived(name === "" ? undefined : draftOf(source));
+  /** Somebody saved the query since it was run: its rows are not those of the chart that would be added. */
+  const outdated = (of: Draft, version: number | undefined) =>
+    of.state !== "starting" && of.version !== undefined && version !== undefined && of.version !== version;
+  const draft = $derived.by(() => {
+    const held = name === "" ? undefined : draftOf(source);
+    return held && outdated(held, saved.data?.version) ? undefined : held;
+  });
   const run = $derived(draft?.state === "ran" ? { panel: "new", ...draft.run } : undefined);
   const id = $derived(run?.statement_id ?? undefined);
   const statement = createQuery(() => panelStatementQuery(ws, id));
@@ -92,12 +99,12 @@
       statement.data?.state === "failed" ||
       statement.data?.state === "cancelled",
   );
+  const writes = $derived(statement.data?.error?.class === NOT_A_READ);
   /** What is said in place of the rows. */
   const hint = $derived.by(() => {
     if (name === "") return e.previewEmpty();
     if (noCompute) return e.hintNoCompute();
     if (!draft) return waiting ? undefined : e.hintRun();
-    if (draft.state === "writes") return e.needReads();
     if (draft.state === "parameters") return e.needValue();
     return columns && !drawn ? e.needNumbers() : undefined;
   });
@@ -111,6 +118,7 @@
   });
   let preview = $state<HTMLElement>();
   function ask() {
+    refused = "";
     // The button goes once there are rows; who pressed it with the keyboard stays where they come.
     preview?.focus();
     start(source);
@@ -120,7 +128,7 @@
     if (name === "") return e.needQuery();
     if (title.trim() === "") return e.needName();
     if (draft?.state === "parameters") return e.needValue();
-    if (draft?.state === "writes") return e.needReads();
+    if (writes) return e.needReads();
     if (!saved.data) return saved.isError ? e.needRows() : e.needWait();
     if (draft?.state === "starting" || (waiting && !noCompute)) return e.needWait();
     // Its text is only checked by a run, so a table is not added without one either.
@@ -142,10 +150,20 @@
     if (adding) return;
     sent = true;
     refused = "";
-    if (wrong !== "") return;
+    if (wrong !== "" || !draft) return;
+    const seen = draft;
+    const made = { title: title.trim(), source, viz };
     adding = true;
-    refused = await add({ title: title.trim(), source, viz }, saved.data?.document, () => open);
-    adding = false;
+    try {
+      // What is added is what the server has: the rows shown must be of that version.
+      const { data, isError } = await saved.refetch();
+      if (!open) return;
+      if (isError || !data) refused = e.needRows();
+      else if (outdated(seen, data.version)) refused = e.queryChanged();
+      else refused = await add(made, data.document, () => open);
+    } finally {
+      adding = false;
+    }
   }
 
   const FORMS: readonly [Form, () => string][] = [

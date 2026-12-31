@@ -287,12 +287,18 @@ test("a run of somebody else's newer version brings that version into the editor
   const overrides = editPage();
   const theirs = DOCUMENT.panels.map((p) => (p.id === "orders" ? { ...p, title: "Paid orders" } : p));
   const run = `POST ${ONE}:run`;
-  overrides[run] = { json: { ...(overrides[run] as { json: object }).json, version: 5 } };
+  overrides[run] = [
+    { status: 412, json: { error: { code: "stale_version", message: "it changed" } } },
+    { json: { ...(overrides[run] as { json: object }).json, version: 5 } },
+  ];
   overrides[`GET ${ONE}`] = [{ json: held(3, DOCUMENT) }, { json: held(5, { ...DOCUMENT, panels: theirs }) }];
-  await open(page, overrides);
+  const { stubs } = await open(page, overrides);
   await expect(handle(page, "Paid orders")).toBeVisible();
   await expect(page.getByRole("region", { name: "Late orders", exact: true }).getByText("Lindqvist AB")).toBeVisible();
   await expect(save(page)).toBeDisabled();
+  // Each run names the version it is for: the server refused the first, and nothing of theirs ran unseen.
+  const runs = stubs.sent.filter((s) => s.path === `${ONE}:run`).map((s) => s.request.postDataJSON() as object);
+  expect(runs).toMatchObject([{ version: 3 }, { version: 5 }]);
 });
 
 test("Run on a saved panel runs that panel alone, at the version that is open", async ({ page }) => {

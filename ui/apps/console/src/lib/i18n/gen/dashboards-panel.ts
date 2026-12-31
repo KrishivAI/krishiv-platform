@@ -16,6 +16,7 @@ export const noAccessBody = (): string => msg("dashboards-panel", "noAccessBody"
 export const noQueryTitle = (): string => msg("dashboards-panel", "noQueryTitle", "The saved query is missing");
 export const noQueryBody = (): string => msg("dashboards-panel", "noQueryBody", "It does not exist, or you may not read it.");
 export const failedTitle = (): string => msg("dashboards-panel", "failedTitle", "This chart failed");
+export const onlyReads = (): string => msg("dashboards-panel", "onlyReads", "A chart only reads tables by their names. Its query does something else.");
 export const cancelledBody = (): string => msg("dashboards-panel", "cancelledBody", "Its query was cancelled.");
 export const expiredBody = (): string => msg("dashboards-panel", "expiredBody", "Its result is no longer kept. Refresh the dashboard to read it again.");
 export const unknownTitle = (): string => msg("dashboards-panel", "unknownTitle", "This chart needs a newer console");

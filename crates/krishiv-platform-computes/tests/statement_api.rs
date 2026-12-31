@@ -923,6 +923,41 @@ async fn a_token_without_the_scope_write_runs_statements_that_only_read() -> Tes
     Ok(())
 }
 
+/// A request with `read_only` cannot write, whatever its caller may do: the engine refuses it, and the member is not
+/// asked whether it takes writes. The same key without the field is another request.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_that_only_reads_cannot_write() -> TestResult {
+    let w = World::new("stmtreadonly").await?;
+    serving(&w).await?;
+    w.access
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(w.key.compute_id, RunDecision::Allowed { may_write: true });
+    {
+        let mut script = w.engine.script();
+        script.takes_writes = true;
+        script.refuse_writes_that_only_read = true;
+    }
+    let request = |read_only: Value| json!({"text": "INSERT INTO t VALUES (1)", "compute": "ETL", "wait_timeout": SETTLE_WAIT, "read_only": read_only});
+    let (status, body) = w.run(request(json!(true)), Some("same")).await?;
+    assert_eq!((status, &body["state"]), (StatusCode::OK, &json!("failed")));
+    assert_eq!(body["error"]["class"], "TEST_WRITE_IN_READ_ONLY", "{body}");
+    {
+        let script = w.engine.script();
+        let modes: Vec<_> = script.submitted.iter().map(|s| s.target.mode).collect();
+        assert_eq!((modes, script.modes_asked), (vec![SessionMode::Read], 0));
+    }
+    let (status, body) = w.run(request(json!(false)), Some("same")).await?;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["error"]["code"], "idempotency_mismatch");
+    // Anything but true or false is refused, not read as false.
+    let (status, body) = w.run(request(json!("yes")), None).await?;
+    assert!(status.is_client_error(), "{status}: {body}");
+    assert_eq!(w.engine.script().submitted.len(), 1);
+    Ok(())
+}
+
 /// What a token's scope lets a statement do is part of its request: the same key and text sent with a token that may
 /// write does not answer the statement that could only read.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

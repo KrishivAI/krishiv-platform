@@ -3,7 +3,7 @@
 // A dashboard being arranged in place: order and width with the buttons, the keys and the pointer, a chart from a saved
 // query, a text, one saved version at Done, and a save that is refused, late or left out.
 import { expect, test, type Page } from "@playwright/test";
-import { ALL_RIGHTS, DOCUMENT, editPage, LATE, MEERA, SALES, SALES_PAGE, WS } from "./dashboards-stubs";
+import { ALL_RIGHTS, DOCUMENT, editPage, LATE, MEERA, panelState, SALES, SALES_PAGE, WS } from "./dashboards-stubs";
 import { COMPUTES, NOW, stubApi, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
@@ -170,7 +170,7 @@ test("a chart from a saved query shows its rows first, and is on the dashboard a
   await fitsEverywhere(page, dialog, { modal: true });
   const ran = stubs.sent.filter((s) => s.path === `${WS}/statements` && s.request.method() === "POST");
   expect(ran.map((s) => s.request.postDataJSON() as object)).toMatchObject([
-    { text: "SELECT * FROM late", compute: "bi" },
+    { text: "SELECT * FROM late", compute: "bi", read_only: true },
   ]);
   await dialog.getByLabel("Name").fill("Who waits");
   await dialog.getByRole("button", { name: "Add" }).click();
@@ -209,20 +209,73 @@ test("Run stands where the rows come, and is there again only when it failed", a
   await expect(run).toHaveCount(0);
 });
 
-test("a query that may write is not run and cannot be a chart", async ({ page }) => {
-  const sql = "WITH old AS (SELECT * FROM late) INSERT INTO kept SELECT * FROM old";
-  const { stubs } = await open(page, {
-    ...editPage(),
-    [`GET ${WS}/saved-queries/${LATE}`]: { json: { ...held(1, { version: 1, title: "Late", sql }), id: LATE } },
-  });
+test("a query that the server does not take as a read cannot be a chart", async ({ page }) => {
+  const error = { class: "KRISHIV_STATEMENT_READ_ONLY", message: "Writing needs a request without `read_only`" };
+  const { stubs } = await open(page, { ...editPage(), ...panelState("late", { state: "failed", error }) });
   await button(page, "New chart from a query").click();
   const dialog = page.getByRole("dialog", { name: "New chart" });
   await dialog.getByLabel("Query").selectOption({ label: "Late orders by customer" });
   await dialog.getByRole("button", { name: "Run" }).click();
-  await expect(dialog.getByRole("group", { name: "Preview" })).toContainText("This query may change data");
+  await expect(dialog.getByRole("group", { name: "Preview" })).toContainText("A chart only reads tables");
   await dialog.getByRole("button", { name: "Add" }).click();
-  await expect(dialog.getByRole("alert")).toContainText("a chart only reads");
-  expect(stubs.sent.filter((s) => s.path === `${WS}/statements`)).toHaveLength(0);
+  await expect(dialog.getByRole("alert")).toContainText("A chart only reads tables");
+  await expect(order(page)).toHaveCount(DOCUMENT.panels.length);
+  const ran = stubs.sent.find((s) => s.path === `${WS}/statements` && s.request.method() === "POST");
+  expect(ran?.request.postDataJSON()).toMatchObject({ read_only: true });
+});
+
+test("a query somebody saved after it was run is run again before it is added", async ({ page }) => {
+  const overrides = editPage();
+  const { stubs } = await open(page, overrides);
+  await button(page, "New chart from a query").click();
+  const dialog = page.getByRole("dialog", { name: "New chart" });
+  const preview = dialog.getByRole("group", { name: /bar chart, 3 bars/ });
+  await dialog.getByLabel("Query").selectOption({ label: "Late orders by customer" });
+  await dialog.getByRole("button", { name: "Run" }).click();
+  await expect(preview).toBeVisible();
+  const sql = "SELECT * FROM late WHERE days_late > 3";
+  overrides[`GET ${WS}/saved-queries/${LATE}`] = {
+    json: { ...held(9, { version: 1, title: "Late", sql }), id: LATE },
+  };
+  await dialog.getByRole("button", { name: "Add" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "Somebody changed this query meanwhile. Run it again to see its rows.",
+  );
+  await expect(preview).toHaveCount(0);
+  await expect(order(page)).toHaveCount(DOCUMENT.panels.length);
+  await dialog.getByRole("button", { name: "Run" }).click();
+  await expect(preview).toBeVisible();
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  const ran = stubs.sent.filter((s) => s.path === `${WS}/statements` && s.request.method() === "POST");
+  expect(ran.map((s) => (s.request.postDataJSON() as { text: string }).text)).toEqual(["SELECT * FROM late", sql]);
+  await dialog.getByRole("button", { name: "Add" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(order(page)).toHaveCount(DOCUMENT.panels.length + 1);
+});
+
+test("a new chart runs again on the compute that somebody else gave the dashboard", async ({ page }) => {
+  const overrides = editPage();
+  const { stubs } = await open(page, overrides);
+  await button(page, "New chart from a query").click();
+  const dialog = page.getByRole("dialog", { name: "New chart" });
+  await dialog.getByLabel("Query").selectOption({ label: "Late orders by customer" });
+  await dialog.getByRole("button", { name: "Run" }).click();
+  await expect(dialog.getByRole("group", { name: /bar chart, 3 bars/ })).toBeVisible();
+  await dialog.getByLabel("Name").fill("Who waits");
+  await dialog.getByRole("button", { name: "Add" }).click();
+  await expect(dialog).toHaveCount(0);
+  overrides[`PATCH ${ONE}`] = { status: 412, json: { error: { code: "PRECONDITION_FAILED", message: "stale" } } };
+  overrides[`GET ${ONE}`] = { json: held(5, { ...DOCUMENT, compute: "etl-m" }) };
+  await button(page, "Done").click();
+  await expect(page.getByRole("alert").filter({ hasText: "Somebody else saved this dashboard" })).toBeVisible();
+  const added = page.getByRole("region", { name: "Who waits", exact: true });
+  await expect(added.getByRole("group", { name: /bar chart, 3 bars/ })).toBeVisible();
+  const ran = () =>
+    stubs.sent
+      .filter((s) => s.path === `${WS}/statements` && s.request.method() === "POST")
+      .map((s) => (s.request.postDataJSON() as { compute: string }).compute);
+  await expect.poll(ran).toEqual(["bi", "etl-m"]);
+  await expect(added.getByRole("group", { name: /bar chart, 3 bars/ })).toBeVisible();
 });
 
 test("nothing can be moved while it is being saved", async ({ page }) => {
@@ -368,8 +421,10 @@ test("rows of somebody else's newer version are not shown under a changed dashbo
   const held5 = new Promise<void>((done) => (answer = done));
   const late5 = () =>
     page.route(`**${ONE}:run`, async (route) => {
+      const { version } = route.request().postDataJSON() as { version: number };
+      if (version === 5) return route.fulfill({ json: { ...run, version: 5 } });
       await held5;
-      return route.fulfill({ json: { ...run, version: 5 } });
+      return route.fulfill({ status: 412, json: { error: { code: "stale_version", message: "it changed" } } });
     });
   await open(page, overrides, CHANGE, async () => void (await late5()));
   await button(page, "Remove: About").click();
