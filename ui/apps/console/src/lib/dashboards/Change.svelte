@@ -91,8 +91,8 @@
   /** The charts and filters whose own times the period of the other side's changes replaces. */
   let retimed = $state.raw<readonly string[]>([]);
   let checked = $state(false);
-  /** The new charts, by name, whose query reads a value that the dashboard does not have any more. */
-  let lacking = $state.raw<readonly string[]>([]);
+  /** The new charts, by name, that cannot be saved with their query as it is now, and why. */
+  let lacking = $state.raw<readonly { title: string; problem: string }[]>([]);
   /** Why a removed panel could not come back. */
   let full = $state("");
 
@@ -357,13 +357,23 @@
     versions = { ...versions, [next.version]: readDashboard(next.document) };
     client.setQueryData(dashboardQuery(ws, id).queryKey, next);
   }
-  /** Read again right before the save: a filter may have gone with somebody else's version after the chart was added. */
-  async function lackingNow(): Promise<string[]> {
+  /**
+   * Read again right before the save. A filter or the period may have gone with somebody else's version after the chart
+   * was added; it is checked with the period that is saved, not with one chosen on the page. And the query itself may
+   * have changed: the chart's columns were chosen from the rows of the older one, so it runs again to be looked at.
+   */
+  async function lackingNow(): Promise<{ title: string; problem: string }[]> {
     const found = await Promise.all(
       d.panels.map(async (p) => {
         if (p.source.type !== "saved_query" || stored(p)) return [];
         try {
-          return complete((await readQuery(p.source.name, d)).bound) ? [] : [nameOf(p)];
+          const query = await client.fetchQuery({ ...savedQueryQuery(ws, p.source.name), staleTime: 0 });
+          const bound = withValues(query.document, d, { ...choices, range: null }, Date.now());
+          if (!complete(bound)) return [{ title: nameOf(p), problem: e.problemLacks() }];
+          const draft = draftOf(p.source);
+          if (!compute || !draft || draft.state === "starting" || draft.saved === savedMark(query)) return [];
+          await drafts.start(p.source, compute, d);
+          return [{ title: nameOf(p), problem: e.problemChanged() }];
         } catch {
           // Its tile says why it has no rows; that is no reason to lose the other changes.
           return [];
@@ -510,7 +520,7 @@
     <b>{e.problemsTitle()}</b>
     <ul>
       {#each wrong as p, i (i)}<li>{problemText(p, d)}</li>{/each}
-      {#each lacking as title, i (i)}<li>{e.goToPanel({ title, problem: e.problemLacks() })}</li>{/each}
+      {#each lacking as one, i (i)}<li>{e.goToPanel(one)}</li>{/each}
     </ul>
   </div>
 {/if}

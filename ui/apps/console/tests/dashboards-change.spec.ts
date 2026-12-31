@@ -313,6 +313,18 @@ test("a new chart runs again on the compute that somebody else gave the dashboar
   await expect(added.getByRole("group", { name: /bar chart, 3 bars/ })).toBeVisible();
 });
 
+/** A chart of the saved query of late orders, added and not saved. */
+async function addLate(page: Page) {
+  await button(page, "New chart from a query").click();
+  const dialog = page.getByRole("dialog", { name: "New chart" });
+  await dialog.getByLabel("Query").selectOption({ label: "Late orders by customer" });
+  await dialog.getByRole("button", { name: "Run" }).click();
+  await expect(dialog.getByRole("group", { name: /bar chart, 3 bars/ })).toBeVisible();
+  await dialog.getByLabel("Name").fill("Who waits");
+  await dialog.getByRole("button", { name: "Add" }).click();
+  await expect(dialog).toHaveCount(0);
+}
+
 /** The saved query reads the region, and a chart of it is added with EU chosen. */
 async function addByRegion(page: Page) {
   const overrides = editPage();
@@ -489,6 +501,67 @@ test("a chart that reads the period gives a new dashboard its period", async ({ 
   await button(page, "Done").click();
   await expect(page.getByRole("combobox", { name: "Period" })).toHaveValue("last_7d");
   expect(sent[0]?.document).toMatchObject({ time_range: "last_7d" });
+});
+
+test("a new chart whose period somebody else removed says so, and is not saved", async ({ page }) => {
+  const sql = "SELECT * FROM late WHERE at >= :time_from";
+  const parameters = [{ name: "time_from", type: "timestamp" }];
+  const overrides = editPage({ time_range: "last_7d" });
+  overrides[`GET ${WS}/saved-queries/${LATE}`] = {
+    json: { ...held(1, { version: 1, title: "Late", sql, parameters }), id: LATE },
+  };
+  const { sent } = await open(page, overrides);
+  await addLate(page);
+  overrides[`PATCH ${ONE}`] = { status: 412, json: { error: { code: "PRECONDITION_FAILED", message: "stale" } } };
+  overrides[`GET ${ONE}`] = { json: held(5, { ...DOCUMENT, time_range: null }) };
+  await button(page, "Done").click();
+  await expect(page.getByRole("alert").filter({ hasText: "Somebody else saved this dashboard" })).toBeVisible();
+  delete overrides[`PATCH ${ONE}`];
+  const before = sent.length;
+  await button(page, "Done").click();
+  await expect(page.getByRole("alert").filter({ hasText: "Not saved yet" })).toContainText(
+    "Who waits: it reads a value this dashboard does not have.",
+  );
+  expect(sent).toHaveLength(before);
+});
+
+test("a chart whose query somebody changed after it was added is looked at again before it is saved", async ({
+  page,
+}) => {
+  const overrides = editPage();
+  const { stubs, sent } = await open(page, overrides);
+  await addLate(page);
+  const sql = "SELECT * FROM late WHERE days_late > 3";
+  overrides[`GET ${WS}/saved-queries/${LATE}`] = {
+    json: { ...held(9, { version: 1, title: "Late", sql }), id: LATE },
+  };
+  await button(page, "Done").click();
+  const alert = page.getByRole("alert").filter({ hasText: "Not saved yet" });
+  await expect(alert).toContainText("Who waits: somebody changed its query.");
+  expect(sent).toHaveLength(0);
+  const ran = stubs.sent.filter((s) => s.path === `${WS}/statements` && s.request.method() === "POST");
+  expect(ran.map((s) => (s.request.postDataJSON() as { text: string }).text)).toEqual(["SELECT * FROM late", sql]);
+  await expect(
+    page.getByRole("region", { name: "Who waits", exact: true }).getByRole("group", { name: /bar chart, 3 bars/ }),
+  ).toBeVisible();
+  await button(page, "Done").click();
+  await expect(page).toHaveURL(SALES_PAGE);
+  expect(sent).toHaveLength(1);
+});
+
+test("rows that could not be fetched are tried again while the panels are arranged", async ({ page }) => {
+  const overrides = editPage();
+  const kept = overrides[`GET ${WS}/statements/st-by_day/result`];
+  overrides[`GET ${WS}/statements/st-by_day/result`] = { status: 500, json: { error: { code: "INTERNAL" } } };
+  const { stubs } = await open(page, overrides);
+  const again = page.locator(".db-flow--change").getByRole("button", { name: "Try again" });
+  await expect(again).toHaveCount(1);
+  const runs = () => stubs.sent.filter((s) => s.path === `${ONE}:run`).length;
+  const before = runs();
+  // As a person does: a part that is inert takes no pointer.
+  overrides[`GET ${WS}/statements/st-by_day/result`] = kept as NonNullable<typeof kept>;
+  await again.click();
+  await expect.poll(runs).toBe(before + 1);
 });
 
 test("the period a chart brought goes with it when it is removed", async ({ page }) => {

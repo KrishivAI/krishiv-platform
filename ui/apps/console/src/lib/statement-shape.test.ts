@@ -14,6 +14,7 @@ describe("shapeOf", () => {
     ["SELECT /*+ BROADCAST(t) */ x'1F' FROM t", "SELECT /*+ BROADCAST ( t ) */ x ? FROM t"],
     ["SELECT 'it''s' AS x", "SELECT ? AS x"],
     ["SELECT 'no end", "SELECT ?"],
+    ["SELECT /* a /* b */ 'c' */ 1", "SELECT ?"],
   ])("makes one shape of %j and its masked text", (sql, masked) => {
     expect(shapeOf(sql)).toBe(shapeOf(masked));
     expect(shapeOf(masked)).toBe(masked.replaceAll(" ", ""));

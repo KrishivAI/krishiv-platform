@@ -83,6 +83,8 @@
     return s?.state === "cancelled" ? { class: "", message: m.cancelledBody() } : null;
   });
   const gone = $derived(expired(rows.error));
+  /** Its rows could not be fetched: the button that tries again works also while the panels are arranged. */
+  const unread = $derived(hasRows(panel) && !hint && !failure && !gone && (statement.isError || rows.isError));
   const dim = $derived(renewing || rows.isPlaceholderData);
   const at = $derived(statement.data?.finished_at ?? statement.data?.submitted_at);
   const headId = $derived(`panel-${panel.id}`);
@@ -144,7 +146,7 @@
   </header>
   <div
     class={["db-body", dim && "db-body--old"]}
-    inert={still}
+    inert={still && !unread}
     aria-busy={hasRows(panel) && !rows.data && !failure && !hint}
   >
     {#if panel.viz.type === "text"}
@@ -168,7 +170,7 @@
       {/if}
     {:else if gone}
       {@render note(m.failedTitle(), m.expiredBody())}
-    {:else if statement.isError || rows.isError}
+    {:else if unread}
       <ErrorState error={statement.error ?? rows.error} onRetry={retry} />
     {:else if !rows.data}
       <span class="sr-only">{m.loadingPanel({ title })}</span>

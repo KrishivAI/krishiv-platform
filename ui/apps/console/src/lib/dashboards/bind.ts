@@ -3,6 +3,7 @@
 // The dashboard's values for a saved query, to look at its rows before the panel is saved. A dashboard's run gives them
 // to its queries on the server (`values.rs`); the preview is a statement of its own, which takes the same values beside
 // its text, never in it. The rules follow the server's; a query it would refuse is not run here.
+import { BLOCK_COMMENT } from "#lib/sql-comment.ts";
 import { readRange, utcOf, type Choices } from "./choices.ts";
 import type { Dashboard } from "./document.ts";
 
@@ -68,11 +69,25 @@ function valueOf(p: Fields, d: Dashboard, c: Choices, now: number): Value | null
 
 const isPeriod = (name: string) => name === "time_from" || name === "time_to";
 
-const PARTS = /'(?:[^'\\]|\\[^])*'|"(?:[^"\\]|\\[^])*"|`[^`]*`|--[^\n]*|\/\*[^]*?\*\/|(?<![:\w]):([A-Za-z_]\w*)/g;
+/** What a name can stand in without being read: texts, names in backticks and comments, as the engine's lexer splits
+ * them. One that does not end goes to the end of the text. */
+const PARTS = new RegExp(
+  [
+    // `r'…'` has no escapes.
+    String.raw`(?<!\w)[rR](?:'[^']*'|"[^"]*")`,
+    String.raw`'(?:[^'\\]|\\[^])*(?:'|\\?$)|"(?:[^"\\]|\\[^])*(?:"|\\?$)`,
+    String.raw`\$(?<tag>[A-Za-z]*)\$[^]*?(?:\$\k<tag>\$|$)`,
+    "`[^`]*(?:`|$)",
+    String.raw`--[^\n]*`,
+    BLOCK_COMMENT,
+    String.raw`(?<![:\w]):(?<name>[A-Za-z_]\w*)`,
+  ].join("|"),
+  "g",
+);
 
 /** The names a text reads values by (`:region`), those in its texts and comments left out. */
 export const namesIn = (sql: string): Set<string> =>
-  new Set([...sql.matchAll(PARTS)].flatMap(([, name]) => (name === undefined ? [] : [name])));
+  new Set([...sql.matchAll(PARTS)].flatMap(({ groups }) => (groups?.name === undefined ? [] : [groups.name])));
 
 const declared = (document: unknown): Fields[] => {
   const { parameters } = fields(document);

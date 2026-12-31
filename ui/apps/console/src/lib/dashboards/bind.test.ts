@@ -71,8 +71,25 @@ describe("namesIn", () => {
       "SELECT 1 -- :x",
       "SELECT /* :x */ `:y`",
       "SELECT m[1:2]",
+      "SELECT $$:x$$ AS a, $q$ $$ :y $q$",
+      "SELECT /* a /* b */ :x */ 1",
+      "SELECT /* a /*+ b :x */ 1",
+      "SELECT 1 /* no end /* :x */",
+      "SELECT ':x",
     ])
       expect([...namesIn(sql)], sql).toEqual([]);
+  });
+  it("goes on after a text or a comment where the engine does", () => {
+    for (const sql of [
+      "SELECT $$:x$$, :a",
+      "SELECT $ :a",
+      "SELECT /* /* :x */ */ :a",
+      "SELECT /* /*+ :x */ :a",
+      String.raw`SELECT r'\', :a, ':x'`,
+      String.raw`SELECT r'\' || 'b', :a`,
+      "SELECT 'it''s :x', :a",
+    ])
+      expect([...namesIn(sql)], sql).toEqual(["a"]);
   });
 });
 

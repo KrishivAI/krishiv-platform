@@ -100,6 +100,7 @@ export const previewEmpty = (): string => msg("dashboards-edit", "previewEmpty",
 export const previewLabel = (): string => msg("dashboards-edit", "previewLabel", "Preview");
 export const problemAcross = (): string => msg("dashboards-edit", "problemAcross", "choose what runs across");
 export const problemDefault = (): string => msg("dashboards-edit", "problemDefault", "the first value is not in the list");
+export const problemChanged = (): string => msg("dashboards-edit", "problemChanged", "somebody changed its query. It runs again: look at its rows, then press Done");
 export const problemLacks = (): string => msg("dashboards-edit", "problemLacks", "it reads a value this dashboard does not have. Remove the chart, or add a filter with that name");
 export const problemName = (): string => msg("dashboards-edit", "problemName", "a name is a small letter, then small letters, digits or _ (at most 64)");
 export const problemOnly = (values: { problem: string | number }): string => msg("dashboards-edit", "problemOnly", "The dashboard: {problem}", values);

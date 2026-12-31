@@ -182,7 +182,7 @@ describe("requestRows", () => {
 });
 
 describe("continueRows", () => {
-  const none = { ids: new Set<string>(), shapes: new Set<string>() };
+  const none = { ids: new Set<string>(), shapes: new Set<string>(), compute: "default" };
   const query = (n: number, text: string, submitted_at: string, more: object = {}) =>
     ({
       id: `k${n}`,
@@ -225,11 +225,22 @@ describe("continueRows", () => {
   it("leaves out what Home's own charts ran, by its statement or its shape", () => {
     const rows = continueRows(
       [item({ id: "stmt_1" }), item({ id: "stmt_8" }), item({ id: "stmt_9" })],
-      [query(1, "SELECT total > ?", AT)],
-      { ids: new Set(["stmt_8"]), shapes: new Set(["SELECTtotal>?"]) },
+      [query(1, "SELECT total > ?", AT, { compute_name: "default", source: "sql_editor" })],
+      { ids: new Set(["stmt_8"]), shapes: new Set(["SELECTtotal>?"]), compute: "default" },
     );
     // Nor one without a record: it has no name and no page.
     expect(rows).toEqual([]);
+  });
+  it("keeps the person's own query of a chart's shape that no dashboard can have run", () => {
+    const chart = { compute_name: "default", source: "sql_editor" };
+    const skipped = { ids: new Set<string>(), shapes: new Set(["SELECT?"]), compute: "default" };
+    const shown = (more: object, of: { compute: string | undefined } = skipped) =>
+      continueRows([], [query(1, "SELECT ?", AT, { ...chart, ...more })], { ...skipped, ...of }).length;
+    expect(shown({})).toBe(0);
+    expect(shown({ compute_name: "etl" })).toBe(1);
+    expect(shown({ source: "notebook" })).toBe(1);
+    expect(shown({ query_tag: "mine" })).toBe(1);
+    expect(shown({}, { compute: undefined })).toBe(1);
   });
   it("has four rows at most", () => {
     const many = Array.from({ length: 9 }, (_, i) => item({ id: `stmt_${i + 20}` }));
