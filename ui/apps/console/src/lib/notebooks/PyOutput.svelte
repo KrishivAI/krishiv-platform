@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- A Python cell's output: its run state, streams, results as plain text,
-     errors with their traceback, tables, PNG images, Markdown (`render.ts` picks the form), the count of messages lost
-     while the page was away, lines that are not stored (a later run took the cell's stored output), an output too
-     large to keep, results of an earlier version of the cell (greyed), and outputs stored in the file (`note`). -->
+<!-- A Python cell's output: streams, results as plain text, an error in one line with its traceback folded, tables, PNG
+     images, Markdown (`render.ts` picks the form), the count of messages lost while the page was away, lines that are
+     not stored (a later run took the cell's stored output), an output too large to keep, results of an earlier version
+     of the cell (greyed), and outputs stored in the file (`note`). How the run goes stands in the cell's own line. -->
 <script lang="ts">
   import * as m from "#lib/i18n/gen/notebook.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
@@ -11,7 +11,10 @@
   import { plainTraceback } from "#lib/notebooks/outputs.ts";
   import type { CellRun } from "#lib/notebooks/pykernel.svelte.ts";
   import Markdown from "#lib/notebooks/Markdown.svelte";
+  import CellTable from "#lib/notebooks/CellTable.svelte";
+  import { INTERRUPTED, pyError } from "#lib/notebooks/py-error.ts";
   import { rendering } from "#lib/notebooks/render.ts";
+  import Icon from "#lib/ui/Icon.svelte";
 
   let {
     out,
@@ -29,34 +32,19 @@
     note?: string;
   } = $props();
 
-  const runText = $derived.by(() => {
-    switch (run?.state) {
-      case "waiting":
-        return m.cellWaiting();
-      case "running":
-        return m.running();
-      case "ok":
-        return m.cellDone();
-      case "error":
-        return m.failed();
-      case "aborted":
-        return m.cellAborted();
-      case "unknown":
-        return m.cellUnknown();
-      default:
-        return undefined;
-    }
-  });
-
+  // The suggested name is code; the words around it are the message's.
+  const tipParts = (name: string) => {
+    const said = m.errorTip({ name });
+    const at = said.indexOf(name);
+    return at < 0 ? { before: said, after: "" } : { before: said.slice(0, at), after: said.slice(at + name.length) };
+  };
   const show = (i: Extract<OutputItem, { type: "data" }>) => rendering(i.data, i.meta, m.imageOutput());
   const notStoredAt = $derived(out?.items.findIndex((i) => i.notStored) ?? -1);
 </script>
 
-{#if runText || (out && (out.items.length > 0 || out.lost > 0 || out.lostSome || out.tooLarge))}
-  <div class="nb-out" class:is-earlier={earlier} aria-live="polite" aria-label={label} role="region">
-    {#if runText}
-      <p class="nb-status" class:is-err={run?.state === "error"}>{runText}</p>
-    {/if}
+{#if run?.state === "unknown" || (out && (out.items.length > 0 || out.lost > 0 || out.lostSome || out.tooLarge))}
+  <div class="nb-out" class:is-earlier={earlier} aria-label={label} role="region">
+    {#if run?.state === "unknown"}<p class="nb-quiet">{m.cellUnknown()}</p>{/if}
     {#if note}<p class="nb-quiet nb-from">{note}</p>{/if}
     {#if earlier}<p class="nb-quiet nb-earlier">{m.earlierVersion()}</p>{/if}
     {#if out?.tooLarge}<p class="k-callout k-callout--warn nb-lost">{m.outputTooLarge()}</p>{/if}
@@ -71,29 +59,30 @@
         {#if item.type === "stream"}
           <pre class="nb-text" class:is-stderr={item.name === "stderr"}>{item.text}</pre>
         {:else if item.type === "error"}
-          <pre class="nb-text is-err">{item.traceback.length > 0
-              ? plainTraceback(item.traceback)
-              : `${item.ename}: ${item.evalue}`}</pre>
+          <!-- A run the person stopped is no error: the cell's line says "stopped". -->
+          {#if item.ename !== INTERRUPTED}
+            {@const e = pyError(item)}
+            <div class="k-error" role="group" aria-label={e.title}>
+              <Icon name="err" />
+              <h2>{e.title}</h2>
+              {#if e.line !== undefined || e.tip}
+                <p>
+                  {#if e.line !== undefined}{m.errorLine({ line: String(e.line) })}{/if}
+                  {#if e.tip}{@const tip = tipParts(e.tip)}{tip.before}<code>{e.tip}</code>{tip.after}{/if}
+                </p>
+              {/if}
+              {#if item.traceback.length > 0}
+                <details>
+                  <summary>{m.errorFull()}</summary>
+                  <pre class="nb-text">{plainTraceback(item.traceback)}</pre>
+                </details>
+              {/if}
+            </div>
+          {/if}
         {:else}
           {@const r = show(item)}
           {#if r.kind === "table"}
-            <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-            <div class="k-grid-wrap nb-grid" tabindex="0" role="region" aria-label={label}>
-              <table class="k-grid">
-                <thead>
-                  <tr>
-                    {#each r.columns as col, ci (ci)}<th scope="col">{col}</th>{/each}
-                  </tr>
-                </thead>
-                <tbody>
-                  {#each r.rows as row, ri (ri)}
-                    <tr>
-                      {#each row as v, ci (ci)}<td class:nb-null={v === null}>{v ?? m.nullValue()}</td>{/each}
-                    </tr>
-                  {/each}
-                </tbody>
-              </table>
-            </div>
+            <CellTable columns={r.columns} types={r.types} rows={r.rows} {label} />
             {#if r.total > r.rows.length}
               <p class="nb-quiet">
                 {m.rowsShown({

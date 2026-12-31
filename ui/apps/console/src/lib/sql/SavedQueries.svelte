@@ -18,11 +18,17 @@
   let {
     ws,
     active,
+    openFile,
+    bare = false,
     onleave,
   }: {
     ws: string;
     /** The open query: a file of My files, `query:<name>`, or "" for a new one. */
     active: string;
+    /** The open notebook's file id. */
+    openFile?: string;
+    /** Without its own heading, where the section around it has one. */
+    bare?: boolean;
     /** A row was followed (the drawer closes). */
     onleave?: () => void;
   } = $props();
@@ -64,19 +70,23 @@
   </li>
 {/snippet}
 
-<section class="sqlx-qs" aria-labelledby="{id}-t">
-  <div class="sqlx-side-h">
-    <h2 id="{id}-t">{m.queries()}</h2>
-    <a
-      class="k-btn k-btn--sm k-btn--icon k-btn--ghost"
-      href={resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: "" })}
-      aria-label={m.newQuery()}
-      title={m.newQuery()}
-      onclick={() => onleave?.()}
-    >
-      <Icon name="plus" small />
-    </a>
-  </div>
+<section
+  class={["sqlx-qs", bare && "sqlx-qs--bare"]}
+  aria-label={bare ? m.queries() : undefined}
+  aria-labelledby={bare ? undefined : `${id}-t`}
+>
+  {#if !bare}<div class="sqlx-side-h">
+      <h2 id="{id}-t">{m.queries()}</h2>
+      <a
+        class="k-btn k-btn--sm k-btn--icon k-btn--ghost"
+        href={resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: "" })}
+        aria-label={m.newQuery()}
+        title={m.newQuery()}
+        onclick={() => onleave?.()}
+      >
+        <Icon name="plus" small />
+      </a>
+    </div>{/if}
   {#if queries.isError}
     <p class="sqlx-qs-n">
       <span role="alert">{m.queriesFailed()}</span>
@@ -92,7 +102,7 @@
     {/each}
     {#each mine as f (f.path)}
       {#if /\.ipynb$/i.test(f.path)}
-        {@render row(notebook(f.file_id), "file", f.path.replace(/\.ipynb$/i, ""), false)}
+        {@render row(notebook(f.file_id), "file", f.path.replace(/\.ipynb$/i, ""), f.file_id === openFile)}
       {:else}
         {@render row(sql(f.path), "file", f.path, f.path === active)}
       {/if}

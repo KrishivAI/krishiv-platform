@@ -45,6 +45,10 @@ export interface CellRun {
   state: "waiting" | "running" | "ok" | "error" | "aborted" | "unknown";
   /** The kernel's execution count (`[n]`), from its `execute_input`. */
   count?: number;
+  /** When it began, by the page's clock. */
+  started?: number;
+  /** How long it took, once it ended. */
+  ms?: number;
 }
 
 /** How often the page reads the session while the kernel starts (until `kernel.state` is on the stream). */
@@ -59,6 +63,16 @@ export interface PythonKernelOptions {
   onSql?: (cells: StoredCell[]) => void;
   /** Tests pass their own socket. */
   open?: (url: string, protocol: string) => SocketLike;
+}
+
+/**
+ * When a run began, by the page's clock. A run this page sent begins now; one it hears of again after a while began
+ * when the kernel says.
+ */
+function startOf(run: CellRun | undefined, said: unknown): number {
+  if (run?.started !== undefined && run.state === "running") return run.started;
+  const at = typeof said === "string" ? Date.parse(said) : NaN;
+  return run?.state === "waiting" || !Number.isFinite(at) ? Date.now() : Math.min(at, Date.now());
 }
 
 const isGone = (e: unknown) => e instanceof ApiError && (e.status === 404 || e.status === 410);
@@ -89,6 +103,9 @@ export class PythonKernel {
   #requests: Record<string, string> = {};
   /** Cell id -> its latest `execute_request`: only that one's reply ends the cell's run. */
   #latest: Record<string, string> = {};
+  /** Runs the person took back before the kernel was there to run them. */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- not shown on the page
+  #takenBack = new Set<string>();
   /** The last replay answer's cell table, by cell id. */
   #table: Record<string, CellTableRow> = {};
   /** `execute_request` msg id -> what its run's end calls, with whether it ended well. */
@@ -144,11 +161,21 @@ export class PythonKernel {
       if (this.#latest[cellId] === req.header.msg_id) delete this.runs[cellId];
       return false;
     }
-    // The kernel may have stopped between its start and here.
-    if (!this.#conn) return false;
+    // The kernel may have stopped between its start and here, or the person took the run back.
+    if (!this.#conn || this.#takenBack.delete(req.header.msg_id)) return false;
     const ended = new Promise<boolean>((resolve) => (this.#ends[req.header.msg_id] = resolve));
     this.#conn.send(req);
     return ended;
+  }
+
+  /** Takes back the runs that still wait for the kernel to start: they are not sent. */
+  takeBack(): void {
+    for (const [cell, id] of Object.entries(this.#latest)) {
+      if (this.runs[cell]?.state !== "waiting" || id in this.#ends) continue;
+      this.#takenBack.add(id);
+      delete this.#latest[cell];
+      delete this.runs[cell];
+    }
   }
 
   /**
@@ -391,7 +418,11 @@ export class PythonKernel {
     if (!cell) return;
     if (t === "execute_input" || t === "krishiv_execution_start") {
       const count = typeof m.content.execution_count === "number" ? m.content.execution_count : undefined;
-      this.runs[cell] = { state: "running", count: count ?? this.runs[cell]?.count };
+      this.runs[cell] = {
+        state: "running",
+        count: count ?? this.runs[cell]?.count,
+        started: startOf(this.runs[cell], m.header.date),
+      };
       this.#running[cell] = n?.execution ?? parent;
     } else if (t === "execute_reply") {
       const status = m.content.status;
@@ -401,6 +432,7 @@ export class PythonKernel {
         this.runs[cell] = {
           state: status === "ok" ? "ok" : status === "aborted" ? "aborted" : "error",
           count: typeof m.content.execution_count === "number" ? m.content.execution_count : prev?.count,
+          ms: prev?.started === undefined ? undefined : Math.max(0, Date.now() - prev.started),
         };
       }
       if (parent !== undefined) this.#end(parent, status === "ok");

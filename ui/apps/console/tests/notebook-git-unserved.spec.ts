@@ -25,7 +25,7 @@ test("a notebook in a working copy offers no Git, with nothing asked", async ({ 
   );
   await page.goto(`/w/acme/notebooks/${NB_FILE}`);
   await stubs.settled();
-  await page.getByRole("button", { name: "More notebook actions" }).click();
+  await page.getByRole("button", { name: "More actions: late devices" }).click();
   await expect(page.getByRole("menuitem", { name: "Versions" })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: "Git" })).toHaveCount(0);
   expect(asked).toEqual([]);

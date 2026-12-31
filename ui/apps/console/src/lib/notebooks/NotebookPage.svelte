@@ -11,21 +11,23 @@
      read-only and restores it as a new head, with the head's token as `if_version`. "Git"
      (a notebook in one of the person's working copies) pulls, commits, pushes and settles conflicts. -->
 <script lang="ts">
+  import "#lib/sql/sql.css";
   import "#lib/notebooks/notebook.css";
   import { onDestroy, tick, untrack } from "svelte";
+  import { MediaQuery } from "svelte/reactivity";
   import { resolve } from "$app/paths";
   import { createQuery } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
   import ComputePicker from "#lib/computes/ComputePicker.svelte";
   import { storedChoice } from "#lib/computes/current.svelte.ts";
-  import Dropdown from "#lib/frame/Dropdown.svelte";
-  import { price } from "#lib/computes/model.ts";
   import { pickCompute } from "#lib/computes/picker.ts";
   import { defaultComputeQuery, usableComputesQuery } from "#lib/computes/queries.ts";
-  import { computeSizesQuery } from "#lib/computes/sizes.ts";
+  import { layout } from "#lib/frame/section-layout.svelte.ts";
+  import { showSection } from "#lib/frame/sections.svelte.ts";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/notebook.ts";
+  import * as sectionWords from "#lib/i18n/gen/sections.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { NotebookSaver, type NotebookSaveState } from "#lib/notebooks/autosave.ts";
   import {
@@ -61,11 +63,16 @@
   import { GIT_SERVED } from "#lib/notebooks/served.ts";
   import CellEditor from "#lib/notebooks/CellEditor.svelte";
   import KernelBar from "#lib/notebooks/KernelBar.svelte";
+  import { pythonLine, sqlLine } from "#lib/notebooks/line.ts";
+  import { markdown } from "#lib/notebooks/markdown.ts";
+  import Markdown from "#lib/notebooks/Markdown.svelte";
   import { emptyOutput, fileOutputs, sourceHash, type OutputItem } from "#lib/notebooks/outputs.ts";
+  import { INTERRUPTED } from "#lib/notebooks/py-error.ts";
   import PyOutput from "#lib/notebooks/PyOutput.svelte";
   import { PythonKernel } from "#lib/notebooks/pykernel.svelte.ts";
-  import Versions from "#lib/notebooks/Versions.svelte";
+  import type Versions from "#lib/notebooks/Versions.svelte";
   import {
+    cellChart,
     changeKind,
     codeKindNear,
     commandKey,
@@ -75,6 +82,8 @@
     notebookName,
     readNotebook,
     serializeNotebook,
+    withChart,
+    type CellChart,
     type CellKind,
     type Notebook,
     type NotebookCell,
@@ -91,11 +100,15 @@
     type StoreNote,
   } from "#lib/notebooks/sqlstore.ts";
   import Empty from "#lib/states/Empty.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import { offerOf } from "#lib/requests/offer.ts";
   import Refused from "#lib/requests/Refused.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import { isNumeric } from "#lib/sql/cells.ts";
+  import { cancelStatement } from "#lib/sql/queries.ts";
   import Icon from "#lib/ui/Icon.svelte";
+  import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
 
   const props: { ws: string; file: string } = $props();
@@ -104,10 +117,8 @@
 
   const usable = createQuery(() => usableComputesQuery(ws));
   const wsDefault = createQuery(() => defaultComputeQuery(ws));
-  const sizes = createQuery(() => computeSizesQuery(ws));
   const compute = $derived(pickCompute(usable.data?.items ?? [], storedChoice(ws), wsDefault.data));
   const noCompute = $derived(usable.isSuccess && !wsDefault.isPending && compute === null);
-  const cost = $derived(price(sizes.data?.items.find((z) => z.name === compute?.size)));
 
   // The open notebook.
   let loading = $state(true);
@@ -134,12 +145,15 @@
   let pendingD = false;
   const cellEls: Record<string, HTMLElement> = {};
   const editors: Record<string, CellEditor> = {};
-  // Each SQL cell's last run: its counter ([n], per page as Jupyter's; none for a run another visit started and this
-  // page follows), the source it ran, and what there is to say about its stored result.
+  // The text cell whose text is open in its editor; the others show what they say.
+  let editing = $state<string>();
+  // Each SQL cell's last run: its number on this page (none for a run another visit started and this page follows),
+  // when it began, the source it ran, and what there is to say about its stored result.
   type CellRun = SqlRun & {
     no: number;
     n?: number;
     busy: boolean;
+    started?: number;
     source?: string;
     sourceHash?: string;
     note?: StoreNote | "not-kept";
@@ -310,9 +324,32 @@
     }
   }
 
-  // Versions: the panel, the earlier version open read-only, and what the last restore left to say.
-  let versionsOpen = $state(false);
+  // Versions: the list at the right (over the page on a phone), the earlier version open read-only, and what the last
+  // restore left to say.
+  const phone = new MediaQuery("(max-width: 767px)");
+  let versionsOver = $state(false);
+  let drawer = $state<HTMLDialogElement>();
   let versionsPanel = $state<Versions>();
+  let versionsTimer: ReturnType<typeof setTimeout> | undefined;
+  showSection("left", () => (phone.current ? undefined : { label: m.files(), body: others }));
+  showSection("right", () => (phone.current || !nb ? undefined : { label: m.versions(), body: past }));
+  $effect(() => {
+    if (versionsOver) drawer?.showModal();
+  });
+  $effect(() => {
+    if (!phone.current) versionsOver = false;
+  });
+
+  function showVersions(): void {
+    if (phone.current) versionsOver = true;
+    else layout.show("right");
+  }
+
+  /** The list a while after a save: not once for each save while the person types. */
+  function versionsSoon(): void {
+    clearTimeout(versionsTimer);
+    versionsTimer = setTimeout(() => versionsPanel?.refresh(true), 5_000);
+  }
   let viewing = $state<{ v: FileVersion; nb: Notebook }>();
   let viewNo = 0;
   let restoring = $state(false);
@@ -366,8 +403,8 @@
       if (token === undefined) return; // no head to restore over: `editable` hid the button
       await restoreVersion(ws, meta.volume, meta.path, v.version, token);
       viewing = undefined;
-      versionsOpen = false;
       await reload();
+      versionsPanel?.refresh();
       versionNote = { text: m.restored({ time: versionTime(v.committed_at) }) };
     } catch (e) {
       if (isNamed(e, FILE_CHANGED)) versionNote = { text: m.restoreChanged(), reload: true };
@@ -453,6 +490,9 @@
       storedSaved = false;
       hashes = {};
       selected = 0;
+      editing = undefined;
+      picks = {};
+      said = "";
       saveState = { kind: "saved" };
       saver?.dispose();
       saver =
@@ -463,7 +503,10 @@
                 storedSaved = true;
                 return t;
               },
-              onState: (s) => (saveState = s),
+              onState: (s) => {
+                saveState = s;
+                if (s.kind === "saved") versionsSoon();
+              },
               text: serializeNotebook(nb),
               token: doc.version_token,
             })
@@ -605,10 +648,17 @@
     if (!nb || nb.cells.length === 0) return;
     selected = Math.max(0, Math.min(i, nb.cells.length - 1));
     await tick();
-    const id = nb.cells[selected]?.id;
-    if (!id) return;
-    if (edit && editable) editors[id]?.focus();
-    else cellEls[id]?.focus();
+    const c = nb.cells[selected];
+    if (!c) return;
+    if (!edit || !editable) {
+      cellEls[c.id]?.focus();
+      return;
+    }
+    if (isText(c)) {
+      editing = c.id;
+      await tick();
+    }
+    editors[c.id]?.focus();
   }
 
   function add(kind: CellKind, where: "above" | "below" = "below", at = selected): void {
@@ -622,7 +672,12 @@
   async function execute(c: NotebookCell): Promise<boolean> {
     if ((c.kind !== "sql" && c.kind !== "python") || c.raw || c.source.trim() === "") return true;
     if (moving) return false;
-    if (c.kind === "python") return session ? ((await py?.run(c.id, c.source)) ?? false) : false;
+    said = "";
+    if (c.kind === "python") {
+      const ok = session ? ((await py?.run(c.id, c.source)) ?? false) : false;
+      if (!gone && py?.runs[c.id]) tell(c);
+      return ok;
+    }
     // The session's compute, so SQL and Python cells run on one (a refused move keeps the old one); SQL needs no
     // session: it runs where kernels are off too.
     const on = session?.compute ?? compute?.name;
@@ -631,7 +686,7 @@
     const no = ++runNo;
     const id = c.id;
     const source = c.source;
-    const of = { no, n, source };
+    const of = { no, n, source, started: Date.now() };
     delete sqlStored[id];
     runs[id] = { ...of, busy: true };
     const stopped = () => runs[id]?.no !== no || gone;
@@ -643,12 +698,15 @@
       (step) => {
         runs[id] = { ...step, ...of, busy: true };
         const execution = step.statement?.id;
+        if (execution !== undefined && stopWhenKnown.delete(no)) void cancel(execution);
         if (execution !== undefined) to ??= sourceHash(source).then((h) => store.begin(id, execution, h));
       },
       stopped,
     );
     if (stopped()) return false;
     runs[id] = { ...r, ...of, busy: false };
+    stopWhenKnown.delete(no);
+    tell(c);
     void to?.then((t) => storeEnd(id, no, r, t));
     return r.statement?.state === "succeeded";
   }
@@ -656,11 +714,13 @@
   async function runCell(i: number, advance: boolean): Promise<void> {
     const c = nb?.cells[i];
     if (!c) return;
+    const wasText = editing === c.id;
+    if (wasText) editing = undefined;
     void execute(c);
     if (advance) {
       if (i === (nb?.cells.length ?? 0) - 1 && editable) add(c.kind === "markdown" ? "sql" : c.kind, "below", i);
       else await focusCell(i + 1);
-    }
+    } else if (wasText) await focusCell(i);
   }
 
   let runningAll = $state(false);
@@ -669,10 +729,11 @@
   async function runAll(): Promise<void> {
     if (!nb || runningAll) return;
     runningAll = true;
+    stopRunAll = false;
     const load = loadNo;
     try {
       for (const id of nb.cells.map((c) => c.id)) {
-        if (gone || load !== loadNo) return;
+        if (gone || stopRunAll || load !== loadNo) return;
         // Read now: the person may have changed or deleted the cell while those above it ran.
         const c = nb?.cells.find((x) => x.id === id);
         if (c && !(await execute(c))) return;
@@ -681,6 +742,116 @@
       runningAll = false;
     }
   }
+
+  let stopRunAll = false;
+  /** Runs stopped before the server gave them an id, by their number. */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- not shown on the page
+  const stopWhenKnown = new Set<number>();
+  // How the last run ended, for a screen reader.
+  let said = $state("");
+
+  /** Something runs or waits to: "Run all" is "Stop". */
+  const working = $derived(
+    runningAll ||
+      Object.values(runs).some((r) => r.busy) ||
+      Object.values(py?.runs ?? {}).some((r) => r.state === "waiting" || r.state === "running") ||
+      (py !== undefined && py.ready && py.busy),
+  );
+  let now = $state(Date.now());
+  $effect(() => {
+    if (!working) return;
+    now = Date.now();
+    const clock = setInterval(() => (now = Date.now()), 1_000);
+    return () => clearInterval(clock);
+  });
+
+  async function cancel(statement: string): Promise<void> {
+    try {
+      await cancelStatement(ws, statement);
+    } catch (e) {
+      // 409: it ended meanwhile.
+      if (!(e instanceof ApiError && e.status === 409)) outputNote = m.stopSome();
+    }
+  }
+
+  /** "Stop": every cell that runs or waits. */
+  function stopAll(): void {
+    outputNote = undefined;
+    stopRunAll = true;
+    for (const r of Object.values(runs)) {
+      if (!r.busy) continue;
+      if (r.statement) void cancel(r.statement.id);
+      else stopWhenKnown.add(r.no);
+    }
+    py?.takeBack();
+    if (py?.interruptible) py.interrupt();
+  }
+
+  /** The small line under a cell: its kind and how its last run went. */
+  function lineOf(c: NotebookCell): string {
+    if (c.raw || c.kind === "markdown") return kindName(c);
+    if (c.kind === "sql") {
+      const kept = sqlStored[c.id];
+      return sqlLine(runs[c.id], kept && storedSql(kept), now, locale());
+    }
+    const stopped = py?.outputs[c.id]?.items.some((i) => i.type === "error" && i.ename === INTERRUPTED) ?? false;
+    return pythonLine(py?.runs[c.id], stopped, now, locale());
+  }
+
+  function tell(c: NotebookCell): void {
+    const i = nb?.cells.findIndex((x) => x.id === c.id) ?? -1;
+    if (i >= 0) said = m.cellLabel({ n: i + 1, kind: lineOf(c) });
+  }
+
+  // Charts chosen in a notebook that this person cannot change: on this page only.
+  let picks = $state<Record<string, CellChart | undefined>>({});
+  const chartOf = (c: NotebookCell) => (c.id in picks ? picks[c.id] : cellChart(c.metadata));
+
+  /** The cell shows rows with a number to draw against another column. */
+  function canChart(c: NotebookCell): boolean {
+    const r = runs[c.id];
+    const kept = sqlStored[c.id];
+    const table = r || !kept ? undefined : storedSql(kept).table;
+    const types = r ? (r.page?.columns.map((x) => x.type) ?? []) : (table?.types ?? []);
+    const rows = r ? (r.page?.rows.length ?? 0) : (table?.rows.length ?? 0);
+    return c.kind === "sql" && rows > 0 && types.length > 1 && types.some(isNumeric);
+  }
+
+  function setChart(id: string, chart: CellChart | undefined): void {
+    const c = nb?.cells.find((x) => x.id === id);
+    if (!c) return;
+    if (!editable) {
+      picks[id] = chart;
+      return;
+    }
+    c.metadata = withChart(c.metadata, chart);
+    changed();
+  }
+
+  const isText = (c: NotebookCell) => c.kind === "markdown" && !c.raw;
+  const isCode = (c: NotebookCell) => c.kind !== "markdown" && !c.raw;
+
+  /** The focus went from a text cell to another place of the page: it shows what it says again. */
+  function onCellLeft(e: FocusEvent & { currentTarget: HTMLElement }, c: NotebookCell): void {
+    if (editing !== c.id || !document.hasFocus()) return;
+    if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))) editing = undefined;
+  }
+
+  let kernelBar = $state<KernelBar>();
+  const kernelHere = $derived(py?.kernel !== undefined && py.kernel.state !== "stopped");
+
+  const list = resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: "" });
+  /** The folder of the notebook's file, on the Files page. */
+  const folder = $derived(
+    meta &&
+      resolve("/(app)/w/[ws]/files/[...volume]", {
+        ws,
+        volume: meta.volume.split(".").map(encodeURIComponent).join("/"),
+      }) +
+        (meta.path.includes("/")
+          ? `?prefix=${encodeURIComponent(meta.path.slice(0, meta.path.lastIndexOf("/") + 1))}`
+          : ""),
+  );
 
   function onCellKey(e: KeyboardEvent, i: number): void {
     // Only command mode: keys typed inside the editor are its own.
@@ -746,6 +917,7 @@
     if (gone) return;
     gone = true;
     clearInterval(renewTimer);
+    clearTimeout(versionsTimer);
     py?.dispose();
     const s = saver;
     const editing = right === "edit";
@@ -796,7 +968,61 @@
 <svelte:head>
   <title>{title} · {inWorkspace(ws)}{frame.productName()}</title>
 </svelte:head>
-<div class="k-page">
+
+{#snippet item(label: string, close: () => void, act: () => void, disabled = false, danger = false)}
+  <button
+    type="button"
+    role="menuitem"
+    class={[danger && "danger"]}
+    {disabled}
+    onclick={() => {
+      close();
+      act();
+    }}
+  >
+    {label}
+  </button>
+{/snippet}
+
+{#snippet text(c: NotebookCell)}
+  <div class="nb-t">
+    {#if c.source.trim() === ""}
+      <p class="nb-quiet">{m.noText()}</p>
+    {:else}
+      <Markdown blocks={markdown(c.source)} under={1} />
+    {/if}
+  </div>
+{/snippet}
+
+{#snippet others()}
+  <Lazy load={() => import("#lib/sql/SavedQueries.svelte")} loading={Loading}>
+    {#snippet children(SavedQueries)}<SavedQueries {ws} active="" openFile={file} bare />{/snippet}
+  </Lazy>
+{/snippet}
+
+{#snippet past()}
+  {#if meta}
+    {@const { volume, path } = meta}
+    <Lazy load={() => import("#lib/notebooks/Versions.svelte")} loading={Loading}>
+      {#snippet children(Part)}
+        <Part
+          bind:this={versionsPanel}
+          {ws}
+          vol={volume}
+          {path}
+          open={viewing?.v.version}
+          onOpen={(v) => {
+            drawer?.close();
+            if (v) void openVersion(v);
+            else backToCurrent();
+          }}
+        />
+      {/snippet}
+    </Lazy>
+  {/if}
+{/snippet}
+
+<div class="k-page nb-page">
   {#if loading && !nb}
     <h1 class="sr-only">{m.loading()}</h1>
     <Loading lines={6} />
@@ -810,22 +1036,66 @@
     <h1 class="sr-only">{m.title()}</h1>
     <ErrorState read title={m.openFailed()} error={openError} onRetry={() => void open()} />
   {:else if nb && meta}
-    {#snippet saved()}
-      {#if editable || saveState.kind !== "saved"}
-        <span class="nb-saved" role="status" aria-live="polite">
-          {#if saveState.kind === "saved"}
-            <Icon name="check" small />{m.saved()}
-          {:else if saveState.kind === "saving"}
-            {m.saving()}
-          {:else if saveState.kind === "dirty"}
-            {m.notSavedYet()}
-          {:else if saveState.kind === "retrying"}
-            {m.retrying()}
+    {#snippet lead()}
+      <span class="nb-lead">
+        <span role="status">
+          {#if editable || saveState.kind !== "saved"}
+            {#if saveState.kind === "saved"}
+              {m.saved()}
+            {:else if saveState.kind === "saving"}
+              {m.saving()}
+            {:else if saveState.kind === "dirty"}
+              {m.notSavedYet()}
+            {:else if saveState.kind === "retrying"}
+              {m.retrying()}
+            {/if}
           {/if}
         </span>
-      {/if}
+        {#if noCompute}
+          <span>{m.noCompute()}</span>
+        {:else}
+          <span class="nb-on">
+            {#if compute}{working ? m.runningOn() : m.runsOn()}{/if}
+            <ComputePicker {ws} compact />
+          </span>
+        {/if}
+      </span>
     {/snippet}
-    <PageHead {title} lead={m.inVolume({ path: meta.path, volume: meta.volume })} badge={saved} />
+    {#snippet actions()}
+      {#if !viewing && (working || !noCompute)}
+        <!-- One button, so that the focus stays on it. The second click of a double click does not stop the run. -->
+        <button
+          type="button"
+          class={["k-btn", !working && "k-btn--primary"]}
+          disabled={!working && (moving || !nb?.cells.some((c) => isCode(c) && canRun(c)))}
+          onclick={(e) => {
+            if (e.detail > 1) return;
+            if (working) stopAll();
+            else void runAll();
+          }}
+        >
+          <Icon name={working ? "x" : "play"} small />{working ? m.stop() : m.runAll()}
+        </button>
+      {/if}
+      <MoreMenu name={title}>
+        {#snippet items(close)}
+          {#if !viewing}
+            {@render item(m.clearAll(), close, () => void clearOut())}
+            {@render item(m.downloadMine(), close, () => void downloadMine())}
+          {/if}
+          {@render item(m.versions(), close, showVersions)}
+          <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- `folder` is resolved above -->
+          {#if folder}<a role="menuitem" href={folder} onclick={close}>{m.openFolder()}</a>{/if}
+          {#if !viewing}
+            {#if place}{@render item(m.git(), close, () => (gitOpen = true))}{/if}
+            {#if py?.ready}{@render item(m.restartKernel(), close, () => void py?.restart())}{/if}
+            {#if kernelHere}{@render item(m.stopKernel(), close, () => kernelBar?.stop())}{/if}
+          {/if}
+        {/snippet}
+      </MoreMenu>
+    {/snippet}
+    <PageHead {title} back={{ href: list, label: m.files() }} {lead} help={m.keysHint()} {actions} bar />
+    <p class="sr-only" role="status">{said}</p>
 
     {#if saveState.kind === "changed"}
       <div class="k-callout k-callout--warn nb-alert" role="alert">
@@ -862,19 +1132,6 @@
       <p class="k-callout nb-note" role="note"><Icon name="info" /><span>{m.idsNote()}</span></p>
     {/if}
 
-    {#if versionsOpen}
-      <Versions
-        bind:this={versionsPanel}
-        {ws}
-        vol={meta.volume}
-        path={meta.path}
-        onOpen={(v) => void openVersion(v)}
-        onClose={() => {
-          versionsOpen = false;
-          backToCurrent();
-        }}
-      />
-    {/if}
     {#if gitOpen && place}
       <GitPanel
         {ws}
@@ -924,87 +1181,23 @@
       </div>
       <ol class="nb-cells" aria-label={m.cells()}>
         {#each viewing.nb.cells as c, i (`${v.version}:${c.id}`)}
-          <li class="nb-cell" aria-label={m.cellLabel({ n: i + 1, kind: kindName(c) })}>
-            <div class="nb-cell-bar"><span class="k-badge k-badge--nodot">{kindName(c)}</span></div>
-            <CellEditor initial={c.source} kind={c.kind} label={m.editorLabel({ n: i + 1 })} readOnly />
+          <li
+            class={["nb-cell", isText(c) && "nb-cell--text"]}
+            aria-label={m.cellLabel({ n: i + 1, kind: kindName(c) })}
+          >
+            {#if isText(c)}
+              {@render text(c)}
+            {:else}
+              <CellEditor initial={c.source} kind={c.kind} label={m.editorLabel({ n: i + 1 })} readOnly />
+              <div class="nb-k"><span>{kindName(c)}</span></div>
+            {/if}
           </li>
         {/each}
       </ol>
     {:else}
-      <div class="nb-toolbar" role="toolbar" aria-label={m.toolbar()}>
-        {#if noCompute}
-          <span class="nb-nocompute" title={m.noComputeTitle()}>{m.noCompute()}</span>
-        {:else}
-          <button
-            type="button"
-            class="k-btn k-btn--primary"
-            onclick={() => void runAll()}
-            disabled={!nb.cells.some(canRun) || moving || runningAll}
-          >
-            <Icon name="play" small />{m.runAll()}
-          </button>
-          <ComputePicker {ws} compact />
-          {#if cost}<span class="nb-cost hide-phone">{m.priceLine({ price: cost })}</span>{/if}
-          {#if py && (py.kernel || nb.cells.some((c) => c.kind === "python"))}<KernelBar kernel={py} />{/if}
-        {/if}
-        <div class="nb-tools">
-          {#if editable}
-            <span class="nb-add">
-              <span class="nb-add-label">{m.addCell()}</span>
-              <button type="button" class="k-btn" onclick={() => add("sql")}>{m.addSql()}</button>
-              <button type="button" class="k-btn" onclick={() => add("python")}>{m.addPython()}</button>
-              <button type="button" class="k-btn" onclick={() => add("markdown")}>{m.addMarkdown()}</button>
-            </span>
-          {/if}
-          <Dropdown label={m.more()}>
-            {#snippet button()}<Icon name="more" small />{/snippet}
-            {#snippet items(close)}
-              <button
-                type="button"
-                role="menuitem"
-                onclick={() => {
-                  close();
-                  void clearOut();
-                }}
-              >
-                {m.clearAll()}
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                onclick={() => {
-                  close();
-                  void downloadMine();
-                }}
-              >
-                {m.downloadMine()}
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                onclick={() => {
-                  close();
-                  versionsOpen = true;
-                }}
-              >
-                {m.versions()}
-              </button>
-              {#if place}
-                <button
-                  type="button"
-                  role="menuitem"
-                  onclick={() => {
-                    close();
-                    gitOpen = true;
-                  }}
-                >
-                  {m.git()}
-                </button>
-              {/if}
-            {/snippet}
-          </Dropdown>
-        </div>
-      </div>
+      {#if py && !noCompute && (py.kernel || nb.cells.some((c) => c.kind === "python"))}
+        <KernelBar bind:this={kernelBar} kernel={py} />
+      {/if}
       {#if moveFailed}
         <p class="k-callout k-callout--warn nb-note" role="alert">
           <Icon name="warn" /><span>{m.moveFailed(moveFailed)}</span>
@@ -1024,97 +1217,96 @@
           {/snippet}
         </Empty>
       {:else}
-        <p class="nb-keys hide-phone">{m.keysHint()}</p>
         <ol class="nb-cells" aria-label={m.cells()}>
           {#each nb.cells as c, i (`${loadNo}:${c.id}`)}
             {@const r = runs[c.id]}
-            {@const count = c.kind === "python" ? py?.runs[c.id] : undefined}
+            {@const run = c.kind === "python" ? py?.runs[c.id] : undefined}
+            {@const query = c.kind === "sql" ? r?.statement?.query_id : undefined}
+            {@const shown = isText(c) && editing !== c.id}
             <!-- Jupyter's command mode: the cell itself takes the focus and the keys (A, B, M, Y, D D, Enter). -->
             <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
             <li
-              class="nb-cell"
-              class:is-selected={i === selected}
+              class={["nb-cell", isText(c) && "nb-cell--text", i === selected && "is-selected"]}
               tabindex="0"
               aria-label={m.cellLabel({ n: i + 1, kind: kindName(c) })}
               aria-current={i === selected ? "true" : undefined}
               bind:this={cellEls[c.id]}
               onkeydown={(e) => onCellKey(e, i)}
               onfocus={() => (selected = i)}
+              onfocusout={(e) => onCellLeft(e, c)}
+              ondblclick={(e) => {
+                const onControl = e.target instanceof Element && e.target.closest("a, button") !== null;
+                if (shown && editable && !onControl) void focusCell(i, true);
+              }}
             >
-              <div class="nb-cell-bar">
-                <span class="nb-count" aria-hidden="true">
-                  [{count?.state === "waiting" || count?.state === "running" ? "*" : (count?.count ?? r?.n ?? " ")}]
-                </span>
-                <span class="k-badge k-badge--nodot">{kindName(c)}</span>
-                {#if c.kind === "sql" || c.kind === "python"}
-                  <button
-                    type="button"
-                    class="k-btn k-btn--ghost k-btn--sm"
-                    aria-label={m.runCell()}
-                    title={m.runCell()}
-                    disabled={!canRun(c) || r?.busy || count?.state === "waiting"}
-                    onclick={() => void runCell(i, false)}
-                  >
-                    <Icon name="play" small />
-                  </button>
-                {/if}
-                {#if hasOutput(c.id)}
-                  <button
-                    type="button"
-                    class="k-btn k-btn--ghost k-btn--sm"
-                    aria-label={m.clearCell()}
-                    title={m.clearCell()}
-                    disabled={r?.busy}
-                    onclick={() => void clearOut(c.id)}
-                  >
-                    <Icon name="erase" small />
-                  </button>
-                {/if}
-                {#if editable}
-                  <span class="nb-cell-tools">
-                    <button
-                      type="button"
-                      class="k-btn k-btn--ghost k-btn--sm nb-up"
-                      aria-label={m.moveUp()}
-                      title={m.moveUp()}
-                      disabled={i === 0}
-                      onclick={() => move(i, -1)}
-                    >
-                      <Icon name="cd" small />
-                    </button>
-                    <button
-                      type="button"
-                      class="k-btn k-btn--ghost k-btn--sm"
-                      aria-label={m.moveDown()}
-                      title={m.moveDown()}
-                      disabled={i === nb.cells.length - 1}
-                      onclick={() => move(i, 1)}
-                    >
-                      <Icon name="cd" small />
-                    </button>
-                    <button
-                      type="button"
-                      class="k-btn k-btn--ghost k-btn--sm"
-                      aria-label={m.deleteCell()}
-                      title={m.deleteCell()}
-                      onclick={() => remove(i)}
-                    >
-                      <Icon name="x" small />
-                    </button>
+              {#if isCode(c)}
+                <button
+                  type="button"
+                  class="k-btn k-btn--icon k-btn--ghost nb-run"
+                  aria-label={m.runCell()}
+                  title={m.runCell()}
+                  disabled={!canRun(c) || r?.busy || run?.state === "waiting" || run?.state === "running"}
+                  onclick={() => void runCell(i, false)}
+                >
+                  <Icon name="play" />
+                </button>
+              {/if}
+              {#if shown}
+                {@render text(c)}
+              {:else}
+                <CellEditor
+                  bind:this={editors[c.id]}
+                  initial={c.source}
+                  kind={c.kind}
+                  label={m.editorLabel({ n: i + 1 })}
+                  readOnly={!editable || c.raw === true}
+                  onChange={(t) => onCellText(c.id, t)}
+                  onRun={(advance) => void runCell(i, advance)}
+                  onEscape={() => {
+                    editing = undefined;
+                    void focusCell(i);
+                  }}
+                  onFocus={() => (selected = i)}
+                />
+              {/if}
+              <div class="nb-k">
+                {#if !isText(c)}<span>{lineOf(c)}</span>{/if}
+                {#if editable || hasOutput(c.id) || query}
+                  <span class="nb-more">
+                    <MoreMenu name={m.cellActions({ n: i + 1 })}>
+                      {#snippet items(close)}
+                        {#if shown && editable}
+                          {@render item(m.editText(), close, () => void focusCell(i, true))}
+                        {/if}
+                        {#if editable}
+                          {@render item(m.moveUp(), close, () => move(i, -1), i === 0)}
+                          {@render item(m.moveDown(), close, () => move(i, 1), i === (nb?.cells.length ?? 0) - 1)}
+                        {/if}
+                        {#if canChart(c)}
+                          {#if chartOf(c)}
+                            {@render item(m.asTable(), close, () => setChart(c.id, undefined))}
+                          {:else}
+                            {@render item(m.asChart(), close, () => setChart(c.id, { x: "", y: "" }))}
+                          {/if}
+                        {/if}
+                        {#if query}
+                          <a
+                            role="menuitem"
+                            href={resolve("/(app)/w/[ws]/queries/[id]", { ws, id: query })}
+                            onclick={close}
+                          >
+                            {m.profile()}
+                          </a>
+                        {/if}
+                        {#if hasOutput(c.id)}
+                          {@render item(m.clearCell(), close, () => void clearOut(c.id), r?.busy)}
+                        {/if}
+                        {#if editable}{@render item(m.deleteCell(), close, () => remove(i), false, true)}{/if}
+                      {/snippet}
+                    </MoreMenu>
                   </span>
                 {/if}
               </div>
-              <CellEditor
-                bind:this={editors[c.id]}
-                initial={c.source}
-                kind={c.kind}
-                label={m.editorLabel({ n: i + 1 })}
-                readOnly={!editable || c.raw === true}
-                onChange={(t) => onCellText(c.id, t)}
-                onRun={(advance) => void runCell(i, advance)}
-                onEscape={() => void focusCell(i)}
-                onFocus={() => (selected = i)}
-              />
               {#if c.kind === "python" && py}
                 <PyOutput
                   out={py.outputs[c.id]}
@@ -1134,19 +1326,50 @@
               {#if c.kind === "sql" && (r || sqlStored[c.id])}
                 {@const kept = sqlStored[c.id]}
                 <SqlOutput
-                  {ws}
                   run={r}
                   stored={kept && storedSql(kept)}
                   label={m.result({ n: i + 1 })}
                   earlier={earlier(c)}
                   note={r?.note}
                   sessionState={r?.statement?.state === "succeeded" && startsSessionState(r.source ?? c.source)}
+                  chart={canChart(c) ? chartOf(c) : undefined}
+                  onpick={(p) => setChart(c.id, p)}
                 />
               {/if}
             </li>
           {/each}
         </ol>
+        {#if editable}
+          <div class="nb-foot" role="group" aria-label={m.addCell()}>
+            <button type="button" class="k-btn" onclick={() => add("sql")}>
+              <Icon name="plus" small />{m.addSql()}
+            </button>
+            <button type="button" class="k-btn" onclick={() => add("python")}>
+              <Icon name="plus" small />{m.addPython()}
+            </button>
+            <button type="button" class="k-btn" onclick={() => add("markdown")}>
+              <Icon name="plus" small />{m.addMarkdown()}
+            </button>
+          </div>
+        {/if}
       {/if}
     {/if}
   {/if}
 </div>
+
+{#if versionsOver}
+  <dialog bind:this={drawer} class="sqlx-drawer" aria-label={m.versions()} onclose={() => (versionsOver = false)}>
+    <header>
+      <h2>{m.versions()}</h2>
+      <button
+        type="button"
+        class="k-btn k-btn--icon k-btn--ghost"
+        aria-label={sectionWords.close()}
+        onclick={() => drawer?.close()}
+      >
+        <Icon name="x" />
+      </button>
+    </header>
+    {@render past()}
+  </dialog>
+{/if}

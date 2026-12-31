@@ -32,8 +32,8 @@
     back?: { href: string; label: string; onclick?: (e: MouseEvent) => void };
     /** The steps above this page, the outermost first; the title is the last one. */
     crumbs?: readonly { href: string; label: string }[];
-    /** One line of at most 90 characters that says what is here, never a rule. */
-    lead?: string;
+    /** One line of at most 90 characters that says what is here, never a rule; a snippet where it holds a control. */
+    lead?: string | Snippet;
     help?: string | Snippet;
     /** The documentation page "Learn more" opens, in the help. */
     docs?: string;
@@ -70,7 +70,7 @@
       {#if help}<HelpTip topic={title} {help} {docs} />{/if}
       {@render badge?.()}
     </div>
-    {#if lead}<p class="sub">{lead}</p>{/if}
+    {#if typeof lead === "string"}<p class="sub">{lead}</p>{:else if lead}<div class="sub">{@render lead()}</div>{/if}
   </div>
   {#if actions}<div class={["actions", bar && "actions--bar"]}>{@render actions()}</div>{/if}
 </div>

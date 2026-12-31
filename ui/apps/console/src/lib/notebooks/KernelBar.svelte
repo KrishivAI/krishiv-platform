@@ -1,9 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- The notebook's Python kernel: its state next to the toolbar,
-     Interrupt, Restart and Stop kernel while it runs, the five start stages with their times while it starts, a
-     stopped kernel's reason with "Start kernel" or "Restart kernel", and the reconnect note while the socket is down.
-     Outputs and the file always stay. -->
+<!-- What there is to say about the notebook's Python: the five stages while it starts, why it stopped with the button
+     that starts it, a start or stop that failed, and the lost connection. Nothing while it runs. Outputs and the file
+     always stay. -->
 <script lang="ts">
   import { durationText } from "#lib/format.ts";
   import * as m from "#lib/i18n/gen/notebook.ts";
@@ -12,23 +11,11 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Icon from "#lib/ui/Icon.svelte";
 
-  let { kernel, disabled = false }: { kernel: PythonKernel; disabled?: boolean } = $props();
+  let { kernel }: { kernel: PythonKernel } = $props();
 
   const k = $derived(kernel.kernel);
   const conn = $derived(kernel.connection);
-  let stopping = $state(false);
   let stopError = $state<unknown>();
-
-  const label = $derived.by(() => {
-    if (!k) return m.kernelNone();
-    if (k.state === "starting") return m.kernelStarting();
-    if (k.state === "restarting") return m.kernelRestarting();
-    if (k.state === "stopped") return m.kernelStopped();
-    return kernel.busy ? m.kernelBusy() : m.kernelReady();
-  });
-  const dot = $derived(
-    !k || k.state === "stopped" ? "" : k.state === "ready" && !kernel.busy ? "k-dot--ok" : "k-dot--warn",
-  );
 
   const stageName: Record<Stage, () => string> = {
     queued: m.stageQueued,
@@ -53,48 +40,20 @@
     }
   });
 
-  async function stop(): Promise<void> {
-    stopping = true;
+  /** "Stop Python" of the page's menu. */
+  export async function stop(): Promise<void> {
     stopError = undefined;
     try {
       await kernel.stop();
     } catch (e) {
       stopError = e;
-    } finally {
-      stopping = false;
     }
   }
 </script>
 
-<div class="nb-kernel">
-  <span class="nb-kernel-state" role="status" aria-live="polite">
-    <span class="k-dot {dot}" aria-hidden="true"></span>{label}
-  </span>
-  {#if k && (k.state === "ready" || k.state === "restarting")}
-    <span class="nb-kernel-tools">
-      <button
-        type="button"
-        class="k-btn k-btn--sm"
-        disabled={disabled || !kernel.interruptible}
-        onclick={() => kernel.interrupt()}
-      >
-        {m.interrupt()}
-      </button>
-      <button
-        type="button"
-        class="k-btn k-btn--sm"
-        disabled={disabled || !kernel.ready}
-        onclick={() => kernel.restart()}
-      >
-        {m.restart()}
-      </button>
-      <button type="button" class="k-btn k-btn--sm" disabled={disabled || stopping} onclick={() => void stop()}>
-        {m.stopKernel()}
-      </button>
-    </span>
-  {/if}
-</div>
-
+<p class="nb-quiet nb-kernel" role="status">
+  {#if k?.state === "starting"}{m.kernelStarting()}{:else if k?.state === "restarting"}{m.kernelRestarting()}{/if}
+</p>
 {#if k?.state === "starting" && kernel.stages.length > 0}
   <div class="nb-stages" role="group" aria-label={m.kernelStages()}>
     <ol>
@@ -125,7 +84,7 @@
     <div>
       <p>{k.outputs_lost ? `${stoppedText} ${m.stoppedOutputsLost()}` : stoppedText}</p>
       <p>
-        <button type="button" class="k-btn k-btn--sm" {disabled} onclick={() => void kernel.ensure()}>
+        <button type="button" class="k-btn k-btn--sm" onclick={() => void kernel.ensure()}>
           {k.reason === "user" || k.reason === "idle" ? m.startKernel() : m.restartKernel()}
         </button>
       </p>
