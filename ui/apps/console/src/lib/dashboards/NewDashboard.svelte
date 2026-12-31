@@ -8,7 +8,7 @@
   import { createMutation, useQueryClient } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
   import { boardCompute, onlyCompute } from "#lib/computes/only.ts";
-  import { addressOf, usableComputesNow } from "#lib/computes/queries.ts";
+  import { addressOf, usableComputesNow } from "#lib/computes/saving.ts";
   import * as e from "#lib/i18n/gen/dashboards-edit.ts";
   import * as m from "#lib/i18n/gen/dashboards.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";

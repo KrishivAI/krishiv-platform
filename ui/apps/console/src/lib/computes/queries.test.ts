@@ -3,7 +3,8 @@
 import { QueryClient, QueryObserver } from "@tanstack/svelte-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { api, workspaceIds } from "#lib/api/client.ts";
-import { addressOf, usableComputesNow, usableComputesQuery } from "./queries";
+import { usableComputesQuery } from "./queries";
+import { addressOf, savingIn, usableComputesNow } from "./saving";
 
 const X = "ws_01jde6x3rgf8xsrbaebxn7q37a";
 
@@ -54,4 +55,14 @@ it("the address after a save has the name only while it is this workspace's", as
   expect(await addressOf("acme", X)).toBe(X);
   idOf.mockRejectedValue(new Error("offline"));
   expect(await addressOf("acme", X)).toBe(X);
+});
+
+it("a save to a name that no workspace has fails, and sends nothing", async () => {
+  const idOf = vi.spyOn(workspaceIds, "idOf").mockResolvedValue("acme");
+  const get = vi.spyOn(api, "GET");
+  await expect(savingIn("acme")).rejects.toMatchObject({ status: 404 });
+  await expect(usableComputesNow(new QueryClient(), "acme")).rejects.toMatchObject({ status: 404 });
+  expect(get).not.toHaveBeenCalled();
+  idOf.mockResolvedValue(X);
+  expect(await savingIn("acme")).toBe(X);
 });

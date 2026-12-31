@@ -911,20 +911,40 @@ for (const from of ["/w/acme/jobs?new=query", "/w/acme/jobs/new"])
     await expect(page).toHaveURL(new RegExp(`/w/${id}/jobs/job_nightly_stats$`));
   });
 
-test("the only compute is a choice while it waits for a person to start it", async ({ page }) => {
-  const stopped = {
-    json: { items: only("etl-m").json.items.map((c) => ({ ...c, start_refusal: "stopped_by_user" })) },
-  };
-  const stubs = await open(page, "/w/acme/jobs?new=query", { ...POST_JOB, [`GET ${COMPUTES_PATH}`]: stopped });
+test("a job is not saved when no workspace has the name any more", async ({ page }) => {
+  const stubs = await open(page, "/w/acme/jobs?new=query", { ...POST_JOB, [`GET ${COMPUTES_PATH}`]: only("etl-m") });
   await fill(page, "?new=query");
-  const runsOn = page.getByRole("dialog", { name: "New job" }).getByRole("combobox", { name: "Runs on" });
-  await expect(runsOn).toHaveValue("auto");
-  await expect(runsOn.getByRole("option", { name: "etl-m" })).toBeAttached();
+  const names = "/api/v1/org/workspaces";
+  await page.route(
+    (url) => url.pathname === names,
+    (route) => route.fulfill({ json: { items: [{ ...WORKSPACES.items[0], name: "acme-old" }] } }),
+  );
+  const read = page.waitForResponse((r) => new URL(r.url()).pathname === names);
+  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await (await read).finished();
   await page.getByRole("button", { name: "Create", exact: true }).click();
-  await expect(page).toHaveURL(/\/jobs\/job_nightly_stats$/);
-  const post = stubs.sent.find((s) => s.method === "POST" && s.path.endsWith("/jobs"));
-  expect(post?.request.postDataJSON()).toMatchObject({ definition: { compute: "auto" } });
+  await expect(page.getByRole("alert").filter({ hasText: "Nothing was saved" })).toBeVisible();
+  expect(stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith("/jobs"))).toHaveLength(0);
 });
+
+const CHOICES = [
+  ["waits for a person to start it", { start_refusal: "stopped_by_user" }],
+  ["is a registered server", { backend: "registered" }],
+] as const;
+for (const [why, change] of CHOICES)
+  test(`the only compute is a choice while it ${why}`, async ({ page }) => {
+    const stopped = { json: { items: only("etl-m").json.items.map((c) => ({ ...c, ...change })) } };
+    const stubs = await open(page, "/w/acme/jobs?new=query", { ...POST_JOB, [`GET ${COMPUTES_PATH}`]: stopped });
+    await fill(page, "?new=query");
+    const runsOn = page.getByRole("dialog", { name: "New job" }).getByRole("combobox", { name: "Runs on" });
+    await expect(runsOn).toHaveValue("auto");
+    await expect(runsOn.getByRole("option", { name: "etl-m" })).toBeAttached();
+    await page.getByRole("button", { name: "Create", exact: true }).click();
+    await expect(page).toHaveURL(/\/jobs\/job_nightly_stats$/);
+    const post = stubs.sent.find((s) => s.method === "POST" && s.path.endsWith("/jobs"));
+    expect(post?.request.postDataJSON()).toMatchObject({ definition: { compute: "auto" } });
+  });
 
 test("a refusal of the only compute takes the focus and is read with it", async ({ page }) => {
   const problem = "no such compute";

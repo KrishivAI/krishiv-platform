@@ -13,9 +13,10 @@
   import { onDestroy, untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
-  import { api, body, workspaceIds } from "#lib/api/client.ts";
+  import { api, body } from "#lib/api/client.ts";
   import { newJobCompute } from "#lib/computes/only.ts";
-  import { addressOf, usableComputesNow, usableComputesQuery } from "#lib/computes/queries.ts";
+  import { usableComputesQuery } from "#lib/computes/queries.ts";
+  import { addressOf, savingIn, usableComputesNow } from "#lib/computes/saving.ts";
   import { showSection } from "#lib/frame/sections.svelte.ts";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
@@ -64,7 +65,7 @@
     mutationFn: async ({ to, v }: { to: string; v: JobFormValues }) => {
       const now = v.compute ? undefined : await usableComputesNow(client, to);
       const compute = now ? newJobCompute(now.items) : v.compute;
-      const id = now?.ws ?? (await workspaceIds.idOf(to));
+      const id = now?.ws ?? (await savingIn(to));
       const job = body(
         await api.POST("/api/v1/w/{ws}/jobs", {
           params: { path: { ws: id } },

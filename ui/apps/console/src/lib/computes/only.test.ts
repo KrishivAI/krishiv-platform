@@ -6,6 +6,7 @@ import { boardCompute, boardRunsOn, newJobCompute, onlyCompute, sameCompute } fr
 const compute = (name: string, kind = "shared", privileges = ["USE", "RUN"]) => ({
   name,
   kind,
+  backend: "local",
   privileges,
   start_refusal: null,
 });
@@ -38,6 +39,9 @@ describe("a new job", () => {
     expect(newJobCompute([{ ...compute("etl"), start_refusal: "stopped_by_user" }])).toBe("auto");
     expect(newJobCompute([{ ...compute("etl"), start_refusal: "crash_loop" }])).toBe("auto");
     expect(newJobCompute([{ ...compute("etl"), start_refusal: "quota" }])).toBe("shared:etl");
+  });
+  it("is automatic when the only compute is a registered server", () => {
+    expect(newJobCompute([{ ...compute("etl"), backend: "registered" }])).toBe("auto");
   });
 });
 

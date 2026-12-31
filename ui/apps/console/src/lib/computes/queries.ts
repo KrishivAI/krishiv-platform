@@ -2,8 +2,7 @@
 // Copyright 2026 Krishiv AI
 // The computes pages' reads as query options, keyed under the workspace, so `compute.state` on the workspace
 // stream refreshes them all.
-import type { QueryClient } from "@tanstack/svelte-query";
-import { ApiError, api, body, workspaceIds } from "#lib/api/client.ts";
+import { ApiError, api, body } from "#lib/api/client.ts";
 import { frameKeys as keys } from "#lib/frame-query.ts";
 import { toChoose } from "./only.ts";
 
@@ -41,7 +40,7 @@ async function allPages<T>(
 
 /** Every page of a workspace's computes (500 job computes at once), so the
  * count, the name filter and the picker see each one. */
-const allComputes = (ws: string, usable: boolean) =>
+export const allComputes = (ws: string, usable: boolean) =>
   allPages(async (page) =>
     body(
       await api.GET("/api/v1/w/{ws}/computes", {
@@ -60,27 +59,6 @@ export const usableComputesQuery = (ws: string) => ({
   queryKey: keys.usableComputes(ws),
   queryFn: async () => ({ items: (await allComputes(ws, true)).items.filter(toChoose) }),
 });
-
-/**
- * The same list for a save, always read anew: a compute deleted a moment ago is not saved. A failed read fails the save.
- * `ws` is the workspace's id, for the request that saves: by then its name may be another workspace's.
- */
-export async function usableComputesNow(client: QueryClient, name: string) {
-  const ws = await workspaceIds.idOf(name);
-  const items = (await allComputes(ws, true)).items.filter(toChoose);
-  // What the page shows is older than this, also the answer of a read still on its way: dropped, and read again.
-  const { queryKey } = usableComputesQuery(name);
-  await client.cancelQueries({ queryKey });
-  void client.invalidateQueries({ queryKey });
-  return { ws, items };
-}
-
-/**
- * The workspace's part of the address after a save: its name, or its id when the name is another workspace's by now or
- * the names cannot be read. The console opens both.
- */
-export const addressOf = async (name: string, id: string): Promise<string> =>
-  (await workspaceIds.idOf(name).catch(() => undefined)) === id ? name : id;
 
 /**
  * The id `compute.default` names, or null when the workspace sets none or the read fails: the pickers then go on
