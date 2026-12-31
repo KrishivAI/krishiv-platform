@@ -3,7 +3,9 @@
 import { nameParts } from "#lib/catalog/objects.ts";
 import { qualified } from "#lib/catalog/names.ts";
 import { onOtherPerson } from "#lib/person.ts";
-import type { Made } from "./scheduled.ts";
+import { rememberSqlJobs, sqlJobs } from "#lib/prefs.ts";
+import { parseJobs, storeJobs, withoutJob, type Jobs, type Made } from "./scheduled.ts";
+import { DRAFT } from "./tabs.ts";
 import type { QueryValues } from "./query-values.svelte.ts";
 
 /**
@@ -20,6 +22,34 @@ export const draftJobs: Record<string, Made> = {};
 
 /** The values given to each saved query's parameters, by the query's id, while the console is open. */
 export const givenValues: Record<string, QueryValues> = {};
+
+/** The jobs the browser's storage did not take, by person and workspace: known while the console is open. */
+const unstored: Record<string, Jobs> = {};
+const jobListeners = new Set<() => void>();
+
+/** The jobs `person` made here from the queries of a workspace, by the query's path. */
+export const jobsMade = (person: string, ws: string): Jobs => ({
+  ...(unstored[`${person}\n${ws}`] ?? parseJobs(sqlJobs(person, ws))),
+  ...(draftJobs[ws] && { [DRAFT]: draftJobs[ws] }),
+});
+
+/** Changes them, whether the workspace shows or not, and tells the page that shows. */
+export function changeJobsMade(person: string, ws: string, change: (held: Jobs) => Jobs): void {
+  const next = change(jobsMade(person, ws));
+  if (next[DRAFT]) draftJobs[ws] = next[DRAFT];
+  else delete draftJobs[ws];
+  const stored = storeJobs(next);
+  rememberSqlJobs(person, ws, stored);
+  if (sqlJobs(person, ws) === stored) delete unstored[`${person}\n${ws}`];
+  else unstored[`${person}\n${ws}`] = withoutJob(next, DRAFT);
+  for (const listener of jobListeners) listener();
+}
+
+/** Calls `listener` after each change of the jobs, also one an earlier page asked for. Returns the call that stops it. */
+export function onJobsMade(listener: () => void): () => void {
+  jobListeners.add(listener);
+  return () => void jobListeners.delete(listener);
+}
 
 const added = new Set<(ws: string) => void>();
 
@@ -45,7 +75,7 @@ export const draftTurn = (ws: string): number => turns[ws] ?? first;
 
 onOtherPerson(() => {
   first = ++turn;
-  for (const held of [drafts, draftValues, draftJobs, givenValues, started, under, turns])
+  for (const held of [drafts, draftValues, draftJobs, givenValues, started, under, turns, unstored])
     for (const key in held) delete held[key];
 });
 

@@ -85,7 +85,7 @@
     mutationFn: async (sent: Sent) => {
       const mine = sameSession();
       await tableIsThere(client, sent.ws, sent.table);
-      mine();
+      await mine();
       return body(await api.POST("/api/v1/w/{ws}/jobs", { params: { path: { ws: sent.ws } }, body: sent.job }));
     },
     onSuccess: (job: { id: string; name: string }, sent: Sent) => {

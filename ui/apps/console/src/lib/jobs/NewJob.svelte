@@ -119,7 +119,7 @@
       const id = await idIn(into);
       await tableIsThere(client, id, table);
       if (sent.compute === "") sent.compute = newJobCompute(await usableComputesNow(client, into, id));
-      mine();
+      await mine();
       const job = body(
         await api.POST("/api/v1/w/{ws}/jobs", {
           params: { path: { ws: id } },
