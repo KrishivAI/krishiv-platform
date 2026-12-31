@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 [package]
 name = "krishiv-platform-ext-tests"
-description = "Krishiv Data Platform extension-point suites (test-only, TA3.7): the StorageBackend suite and the storage isolation tests on MinIO"
+description = "Krishiv Data Platform extension-point suites (test-only, TA3.7): the StorageBackend suite, the storage isolation tests on MinIO and a test plug-in"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -19,8 +19,21 @@ tokio = { workspace = true, features = ["net", "io-util", "time"] }
 uuid = { workspace = true }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
-uuid = { workspace = true, features = ["v4"] }
+axum = { workspace = true }
+krishiv-platform-api = { workspace = true }
+krishiv-platform-computes = { workspace = true }
+krishiv-platform-http = { workspace = true }
+krishiv-platform-identity = { workspace = true }
+krishiv-platform-outbound = { workspace = true }
+krishiv-platform-store = { workspace = true }
+krishiv-platform-tenancy = { workspace = true }
+krishiv-platform-testkit = { workspace = true }
+platformd = { path = "../platformd", features = ["ext-suite"] }
+serde = { workspace = true, features = ["derive"] }
+sqlx = { workspace = true, features = ["migrate"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
+utoipa = { workspace = true }
+uuid = { workspace = true, features = ["v4", "v7"] }
 
 [lints]
 workspace = true
