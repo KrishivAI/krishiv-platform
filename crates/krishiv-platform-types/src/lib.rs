@@ -47,9 +47,9 @@ pub use id::{
     McpClientId, NotebookSessionId, NoticeId, OidcProviderId, OperationId, OrgId, PersonId,
     PipelineId, PipelineUpdateId, PipelineVersionId, PlatformId, ProjectDeploymentId,
     ProjectPlanId, ProposalId, ReportTokenId, ResultShareId, RunId, SandboxId, SavedQueryId,
-    ServicePrincipalId, SessionId, StatementId, StorageCredentialId, TableId, TagAssignmentId,
-    TagId, TagPolicyId, TeamId, TokenId, TriggerId, TrustRuleId, VolumeId, WebhookId, WorkspaceId,
-    has_id_form,
+    ServicePrincipalId, SessionId, SignInProviderId, StatementId, StorageCredentialId, TableId,
+    TagAssignmentId, TagId, TagPolicyId, TeamId, TokenId, TriggerId, TrustRuleId, VolumeId,
+    WebhookId, WorkspaceId, has_id_form,
 };
 pub use money::{
     CREDIT_MS_MILLI_PER_CREDIT, CREDIT_MS_MILLI_PER_MICRO_CREDIT, Cents, CreditMsMilli, Currency,

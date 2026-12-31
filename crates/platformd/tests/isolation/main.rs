@@ -625,6 +625,15 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         &[org, provider],
     )
     .await?;
+    exec(
+        db,
+        org,
+        None,
+        "INSERT INTO sign_in_providers (org_id, id, method, issuer, name) \
+         VALUES ($1, gen_random_uuid(), 'other', 'idp', 'Other')",
+        &[org],
+    )
+    .await?;
     let mut tx = db.store.organization(org).await?;
     let made = token::create(
         &mut tx,

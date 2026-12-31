@@ -352,6 +352,8 @@ const IDENTITY_ORG_ROWS: &str = "\
     VALUES ({org}, gen_random_uuid(), {p}, 'password', '\\x00'); \
     INSERT INTO oidc_providers (org_id, id, name, issuer, client_id, client_secret_ref) \
     VALUES ({org}, gen_random_uuid(), 'idp', 'https://idp.example', 'c', 'secret/c'); \
+    INSERT INTO sign_in_providers (org_id, id, method, issuer, name) \
+    VALUES ({org}, gen_random_uuid(), 'other', 'idp', 'idp'); \
     INSERT INTO oidc_subjects (org_id, issuer, subject, principal_id) \
     VALUES ({org}, 'https://idp.example', 's', {p}); \
     INSERT INTO sessions (org_id, id, hash, principal_id, expires_at) \
@@ -872,6 +874,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("maintenance_policies", "org_id", "expiry_enabled = false"),
     ("credentials", "org_id", "name = 'renamed'"),
     ("oidc_providers", "org_id", "name = 'renamed'"),
+    ("sign_in_providers", "org_id", "name = 'renamed'"),
     ("oidc_subjects", "org_id", "bound_at = now()"),
     ("sessions", "org_id", "client = 'renamed'"),
     ("notices", "org_id", "dismissed_at = now()"),
@@ -2362,6 +2365,7 @@ async fn the_cross_organization_role_reads_no_secret_column() -> TestResult {
         ("credentials", "parameters", "principal_id"),
         ("oidc_providers", "client_secret_ref", "id"),
         ("oidc_providers", "client_id", "id"),
+        ("sign_in_providers", "issuer", "id"),
         ("sessions", "hash", "expires_at"),
         ("sign_in_steps", "hash", "expires_at"),
         ("passkey_ceremonies", "state", "expires_at"),

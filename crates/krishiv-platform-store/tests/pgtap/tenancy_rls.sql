@@ -581,6 +581,9 @@ LANGUAGE sql IMMUTABLE AS $fn$
         ('oidc_providers', 'org_id', 'organization',
          'INSERT INTO oidc_providers (org_id, id, name, issuer, client_id, client_secret_ref) VALUES ({org}, gen_random_uuid(), ''x'', ''https://x'', ''x'', ''x'')',
          'name = ''renamed''', false, NULL, false, NULL),
+        ('sign_in_providers', 'org_id', 'organization',
+         'INSERT INTO sign_in_providers (org_id, id, method, issuer, name) VALUES ({org}, gen_random_uuid(), ''other'', ''x'', ''x'')',
+         'name = ''renamed''', false, NULL, false, NULL),
         ('oidc_subjects', 'org_id', 'organization',
          'INSERT INTO oidc_subjects (org_id, issuer, subject, principal_id) VALUES ({org}, ''https://idp'', ''other'', ''00000000-0000-4000-8000-0000000000c1'')',
          'bound_at = now()', false, NULL, false, NULL),
@@ -1363,6 +1366,8 @@ BEGIN
     SELECT tap_tests.id(o), gen_random_uuid(), tap_tests.id('p' || o), 'x', 'x', 'x' FROM unnest(ARRAY['a', 'b']) AS o;
     INSERT INTO oidc_providers (org_id, id, name, issuer, client_id, client_secret_ref)
     SELECT tap_tests.id(o), gen_random_uuid(), o, 'https://idp', o, 'secret/' || o FROM unnest(ARRAY['a', 'b']) AS o;
+    INSERT INTO sign_in_providers (org_id, id, method, issuer, name)
+    SELECT tap_tests.id(o), gen_random_uuid(), 'other', 'idp', o FROM unnest(ARRAY['a', 'b']) AS o;
     INSERT INTO oidc_subjects (org_id, issuer, subject, principal_id)
     SELECT tap_tests.id(o), 'https://idp', o, tap_tests.id('p' || o) FROM unnest(ARRAY['a', 'b']) AS o;
     INSERT INTO sessions (org_id, id, hash, principal_id, expires_at)

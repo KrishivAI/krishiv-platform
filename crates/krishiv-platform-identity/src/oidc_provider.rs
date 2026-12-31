@@ -10,30 +10,31 @@
 //!
 //! **An admin keeps a way in (section 6a rule 1a).** Under `oidc_only`, deleting or disabling a provider is
 //! [`Refused::AdminsWouldLoseAccess`] when an active organization admin signs in through it today and through no
-//! other enabled provider afterwards. An admin with no way in before the change does not refuse it (the change
-//! takes nothing from them; the people page shows them as `needs_reset`). A subject counts only through an
-//! enabled provider of its issuer, here and in [`crate::people`]'s `needs_reset`: a disabled or deleted provider's
-//! subjects stay bound but are no way in. The organization's provider rows are locked first, so two changes
-//! cannot each leave the other's provider the last.
+//! other enabled provider afterwards, OIDC or of an added method ([`crate::sign_in_provider`]). An
+//! admin with no way in before the change does not refuse it (the change takes nothing from them; the people page
+//! shows them as `needs_reset`). A subject counts only through an enabled provider of its issuer, here and in
+//! [`crate::people`]'s `needs_reset`: a disabled or deleted provider's subjects stay bound but are no way in. The
+//! organization's provider rows are locked first, so two changes cannot each leave the other's provider the last.
 //!
 //! **The contract of the other writer of rule 1a**: the `PUT` of `sign_in.methods` ([`crate::org_setting_routes`])
-//! takes the same lock (`SELECT ... FROM oidc_providers WHERE org_id = $1 ORDER BY id FOR UPDATE`) before its check
-//! and counts a subject only through an enabled provider; with read-committed transactions, whichever of it and a
-//! change here waits reads the other's commit in its next statement, so a provider delete under the password
-//! setting and a `PUT oidc_only` cannot both go through on stale reads. A new `org_admin` binding
-//! (`/org/role-bindings`) takes it as well ([`krishiv_platform_store::ways_in`]) and is refused for an active person
-//! with no way in.
+//! takes the same locks ([`ways_in::lock_providers`]) before its check and counts a subject only through an
+//! enabled provider; with read-committed transactions, whichever of it and a change here waits reads the other's
+//! commit in its next statement, so a provider delete under the password setting and a `PUT oidc_only` cannot both
+//! go through on stale reads. A new `org_admin` binding (`/org/role-bindings`) takes it as well
+//! ([`krishiv_platform_store::ways_in`]) and is refused for an active person with no way in.
 //!
 //! **The issuer** is an `https` address without a query, a fragment or user information, as OpenID Connect
 //! Discovery 1.0 section 4 requires of the issuer it compares; one trailing `/` is kept as given, since the
 //! provider's tokens name the issuer byte for byte.
 
 use krishiv_platform_api::IfMatch;
+use krishiv_platform_store::ways_in;
 use krishiv_platform_types::{OidcProviderId, PersonId, PlatformId as _};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::org::{NewOidcProvider, OidcProvider, OidcProviderPatch};
+use crate::sign_in_provider::losing_access;
 
 /// The longest issuer, client id or secret reference, in bytes.
 pub const MAX_FIELD_BYTES: usize = 2_048;
@@ -243,7 +244,7 @@ pub async fn update_changed(
         Err(refused) => return Ok(Err(refused)),
     };
     if patch.enabled == Some(false) && current.enabled {
-        let admins = losing_access(conn, org_id, id).await?;
+        let admins = losing_access(conn, org_id, id.as_uuid()).await?;
         if !admins.is_empty() {
             return Ok(Err(Refused::AdminsWouldLoseAccess(admins)));
         }
@@ -294,7 +295,7 @@ pub async fn delete(
         Err(refused) => return Ok(Err(refused)),
     };
     if current.enabled {
-        let admins = losing_access(conn, org_id, id).await?;
+        let admins = losing_access(conn, org_id, id.as_uuid()).await?;
         if !admins.is_empty() {
             return Ok(Err(Refused::AdminsWouldLoseAccess(admins)));
         }
@@ -307,23 +308,16 @@ pub async fn delete(
     Ok(Ok(current))
 }
 
-/// Locks every provider row of the organization (in id order, so two changes wait rather than deadlock) and
-/// answers the one of `id`, its version checked against `if_match`.
+/// Locks the organization's provider rows ([`ways_in::lock_providers`]) and answers the one of `id`, its version
+/// checked against `if_match`.
 async fn locked(
     conn: &mut PgConnection,
     org_id: Uuid,
     id: OidcProviderId,
     if_match: &IfMatch,
 ) -> Result<Result<OidcProvider, Refused>, sqlx::Error> {
-    let rows: Vec<Row> = sqlx::query_as(concat!(
-        "SELECT ",
-        columns!(),
-        " FROM oidc_providers WHERE org_id = $1 ORDER BY id FOR UPDATE"
-    ))
-    .bind(org_id)
-    .fetch_all(&mut *conn)
-    .await?;
-    let Some(current) = rows.into_iter().map(provider).find(|p| p.id == id) else {
+    ways_in::lock_providers(conn, org_id).await?;
+    let Some(current) = get(conn, org_id, id).await? else {
         return Ok(Err(Refused::NotFound));
     };
     if if_match
@@ -335,42 +329,7 @@ async fn locked(
     Ok(Ok(current))
 }
 
-/// Under `oidc_only`, the active organization admins who sign in through provider `id` today and through no other
-/// enabled provider; empty under any other setting. The caller holds the provider rows' locks.
-async fn losing_access(
-    conn: &mut PgConnection,
-    org_id: Uuid,
-    id: OidcProviderId,
-) -> Result<Vec<AdminRef>, sqlx::Error> {
-    if crate::sign_in::methods(conn, org_id).await? != "oidc_only" {
-        return Ok(Vec::new());
-    }
-    let rows: Vec<(Uuid, String)> = sqlx::query_as(
-        "SELECT p.id, p.name FROM principals p \
-         JOIN org_role_bindings b ON b.org_id = p.org_id AND b.principal_id = p.id AND b.role = 'org_admin' \
-         WHERE p.org_id = $1 AND p.kind = 'person' AND p.state = 'active' \
-           AND EXISTS (SELECT 1 FROM oidc_subjects s JOIN oidc_providers o \
-                         ON o.org_id = s.org_id AND o.issuer = s.issuer \
-                       WHERE s.org_id = p.org_id AND s.principal_id = p.id AND o.id = $2 AND o.enabled) \
-           AND NOT EXISTS (SELECT 1 FROM oidc_subjects s JOIN oidc_providers o \
-                             ON o.org_id = s.org_id AND o.issuer = s.issuer \
-                           WHERE s.org_id = p.org_id AND s.principal_id = p.id AND o.id <> $2 AND o.enabled) \
-         ORDER BY p.name_key, p.id",
-    )
-    .bind(org_id)
-    .bind(id.as_uuid())
-    .fetch_all(&mut *conn)
-    .await?;
-    Ok(rows
-        .into_iter()
-        .map(|(id, name)| AdminRef {
-            id: PersonId::from_uuid(id),
-            name,
-        })
-        .collect())
-}
-
-fn valid_text(field: &'static str, value: &str) -> Result<(), Refused> {
+pub(crate) fn valid_text(field: &'static str, value: &str) -> Result<(), Refused> {
     if value.is_empty()
         || value.len() > MAX_FIELD_BYTES
         || value.chars().any(|c| c.is_control() || c.is_whitespace())

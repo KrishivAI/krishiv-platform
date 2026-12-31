@@ -303,6 +303,8 @@ ids! {
     ExternalLocationId => "xlc", "external location";
     /// An organization's OIDC provider (the prefix is ours, SH1-1).
     OidcProviderId => "idp", "oidc provider";
+    /// An organization's provider of an added sign-in method.
+    SignInProviderId => "sip", "sign-in provider";
     /// One grant row of a workspace or of the organization (the prefix is ours, SH1-1).
     GrantId => "grt", "grant";
     /// A job.

@@ -59,6 +59,7 @@ pub mod service_principal_routes;
 pub mod session;
 pub mod setup;
 pub mod sign_in;
+pub mod sign_in_provider;
 pub mod signer;
 pub mod statement_token;
 pub mod team;

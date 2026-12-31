@@ -3,13 +3,15 @@
 //! The pools and the three entry points (the note's rules 1.1.1 to 1.1.3).
 //!
 //! Module code never sees a pool. A request's transaction comes from [`Store::workspace`] or
-//! [`Store::organization`], which set `krishiv.org_id` and `krishiv.workspace_id` with `set_config(.., true)` as the
-//! transaction's first statement, so both end with it (also behind a pooler in transaction mode). Work that crosses
-//! organizations uses [`Store::cross_organization`] or [`Store::position`]: each connects as its own role through
-//! its own pool, and the policies that see every organization are granted `TO` that role only. The partition
-//! functions run on a fourth pool of one connection, the housekeeping role's ([`Store::partition_housekeeping`]).
+//! [`Store::organization`], which set `krishiv.org_id`, `krishiv.workspace_id` and `krishiv.sign_in_methods` with
+//! `set_config(.., true)` as the transaction's first statement, so all end with it (also behind a pooler in
+//! transaction mode). Work that crosses organizations uses [`Store::cross_organization`] or [`Store::position`]:
+//! each connects as its own role through its own pool, and the policies that see every organization are granted
+//! `TO` that role only. The partition functions run on a fourth pool of one connection, the housekeeping role's
+//! ([`Store::partition_housekeeping`]).
 
 use std::ops::{Deref, DerefMut};
+use std::sync::Arc;
 
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{Connection, PgConnection, PgPool, Postgres, Transaction};
@@ -76,6 +78,8 @@ pub struct Store {
     position: PgPool,
     housekeeping: PgPool,
     identities: Identities,
+    /// The added sign-in methods, joined by commas.
+    sign_in_methods: Arc<str>,
 }
 
 /// Each pool's connection options with the role it must log in as, for [`Store::verify`]. Its `Debug` prints the
@@ -152,7 +156,26 @@ impl Store {
                 (config.position.clone(), Role::Position),
                 (config.housekeeping.clone(), Role::Housekeeping),
             ]),
+            sign_in_methods: Arc::from(""),
         }
+    }
+
+    /// Names the sign-in methods this program has besides OIDC. Every tenant transaction tells them to the database, so
+    /// a provider of another method is no way in ([`crate::ways_in`]).
+    ///
+    /// # Errors
+    /// [`StoreError::Refused`] for a name [`crate::ways_in::valid_method`] does not take, or one given twice.
+    pub fn with_sign_in_methods(mut self, methods: &[&str]) -> Result<Self, StoreError> {
+        for (at, method) in methods.iter().enumerate() {
+            if !crate::ways_in::valid_method(method) || methods.iter().take(at).any(|m| m == method)
+            {
+                return Err(StoreError::Refused(format!(
+                    "`{method}` is not a name for a sign-in method, or is taken"
+                )));
+            }
+        }
+        self.sign_in_methods = methods.join(",").into();
+        Ok(self)
     }
 
     /// Opens one connection with each pool's options and checks it as [`Store::connect_lazy`] says, then closes
@@ -481,9 +504,11 @@ impl Store {
         let workspace = workspace_id.map(|w| w.to_string()).unwrap_or_default();
         sqlx::query!(
             "SELECT set_config('krishiv.org_id', $1, true) AS org, \
-             set_config('krishiv.workspace_id', $2, true) AS workspace",
+             set_config('krishiv.workspace_id', $2, true) AS workspace, \
+             set_config('krishiv.sign_in_methods', $3, true) AS methods",
             org,
             workspace,
+            &*self.sign_in_methods,
         )
         .fetch_one(&mut *tx)
         .await?;

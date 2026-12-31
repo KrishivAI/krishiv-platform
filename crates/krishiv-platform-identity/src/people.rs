@@ -94,8 +94,8 @@ macro_rules! has_credentials {
     SELECT bool_or(c.kind = 'passkey') IS TRUE AS passkey, \
            bool_or(c.kind = 'password') IS TRUE AS password, \
            bool_or(c.kind = 'totp') IS TRUE AS totp, \
-           EXISTS (SELECT 1 FROM oidc_subjects o JOIN oidc_providers v \
-                     ON v.org_id = o.org_id AND v.issuer = o.issuer AND v.enabled \
+           EXISTS (SELECT 1 FROM oidc_subjects o JOIN enabled_sign_in_providers v \
+                     ON v.org_id = o.org_id AND v.subject_issuer = o.issuer \
                    WHERE o.org_id = p.org_id AND o.principal_id = p.id) AS oidc \
     FROM credentials c WHERE c.org_id = p.org_id AND c.principal_id = p.id) has "
     };

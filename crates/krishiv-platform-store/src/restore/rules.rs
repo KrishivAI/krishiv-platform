@@ -513,6 +513,7 @@ pub const RULES: &[TableRule] = &[
     table("schema_compat", Rule::Keep),
     table("secret_versions", Rule::Keep),
     table("secrets", Rule::Keep),
+    table("sign_in_providers", Rule::Keep),
     // As the sessions they signed are gone, they only sign new ones.
     table("signing_keys", Rule::Keep),
     table("storage_credentials", Rule::Keep),

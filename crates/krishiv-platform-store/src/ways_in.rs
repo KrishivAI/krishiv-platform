@@ -7,13 +7,15 @@
 //!
 //! **The locks.** Each change first takes the organization's advisory lock `ways_in`, which it holds until its
 //! transaction ends, so whichever of the two waits sees the other's commit in its next statement: a grant reads the
-//! new setting, and a change of the setting counts the new admin. Then come the provider rows, and the credential
-//! rows of those counted, in id order; a grant takes the person's row before the credentials, as a reset does.
-//! A grant locks the credentials `FOR KEY SHARE`: that holds off a delete and not a sign-in, which writes
-//! `last_used_at` and then the person's row, the other way round.
+//! new setting, and a change of the setting counts the new admin. Then come the provider rows
+//! ([`lock_providers`]), and the credential rows of those counted, in id order; a grant takes the person's row
+//! before the credentials, as a reset does. A grant locks the credentials `FOR KEY SHARE`: that holds off a delete
+//! and not a sign-in, which writes `last_used_at` and then the person's row, the other way round.
 //!
 //! **A way in** is a passkey, or a password with a one-time code, or a password inside the enrolment window
-//! (`password_and_second_step`, where a passkey or a code counts only if `sign_in.second_steps` allows it); a passkey (`passkey_only`); a subject of an enabled provider (`oidc_only`).
+//! (`password_and_second_step`, where a passkey or a code counts only if `sign_in.second_steps` allows it); a passkey
+//! (`passkey_only`); a subject of an enabled provider (`oidc_only`), of OIDC or of an added sign-in method this
+//! program has: the view `enabled_sign_in_providers` has them all.
 
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -98,17 +100,41 @@ pub async fn methods(conn: &mut PgConnection, org_id: Uuid) -> Result<String, sq
     Ok(set.unwrap_or_else(|| DEFAULT_METHODS.to_owned()))
 }
 
+/// Whether `name` can name an added sign-in method: 1 to 31 lower-case letters, digits and `_`, a letter first. `oidc`
+/// is built in, and `http` and `https` begin the issuers of OIDC in `oidc_subjects`, where another method's issuer
+/// begins with the method's name.
+#[must_use]
+pub fn valid_method(name: &str) -> bool {
+    name.len() <= 31
+        && name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        && !matches!(name, "oidc" | "http" | "https")
+}
+
+/// Locks every provider row of the organization until the transaction ends, OIDC's first and each table in id order,
+/// so two changes wait rather than deadlock, and cannot each leave the other's provider the last.
+///
+/// # Errors
+/// The database failed.
+pub async fn lock_providers(conn: &mut PgConnection, org_id: Uuid) -> Result<(), sqlx::Error> {
+    for lock in [
+        "SELECT id FROM oidc_providers WHERE org_id = $1 ORDER BY id FOR UPDATE",
+        "SELECT id FROM sign_in_providers WHERE org_id = $1 ORDER BY id FOR UPDATE",
+    ] {
+        sqlx::query(lock).bind(org_id).execute(&mut *conn).await?;
+    }
+    Ok(())
+}
+
 /// The advisory lock, then the organization's provider rows.
 async fn lock_organization(conn: &mut PgConnection, org_id: Uuid) -> Result<(), sqlx::Error> {
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('ways_in:' || $1::text, 0))")
         .bind(org_id)
         .execute(&mut *conn)
         .await?;
-    sqlx::query("SELECT id FROM oidc_providers WHERE org_id = $1 ORDER BY id FOR UPDATE")
-        .bind(org_id)
-        .execute(conn)
-        .await?;
-    Ok(())
+    lock_providers(conn, org_id).await
 }
 
 /// Locks what [`without`] counts for the organization's admins, until the transaction ends (module doc).
@@ -199,8 +225,8 @@ async fn query(
              SELECT bool_or(c.kind = 'passkey') IS TRUE AS passkey, \
                     bool_or(c.kind = 'password') IS TRUE AS password, \
                     bool_or(c.kind = 'totp') IS TRUE AS totp, \
-                    EXISTS (SELECT 1 FROM oidc_subjects o JOIN oidc_providers v \
-                              ON v.org_id = o.org_id AND v.issuer = o.issuer AND v.enabled \
+                    EXISTS (SELECT 1 FROM oidc_subjects o JOIN enabled_sign_in_providers v \
+                              ON v.org_id = o.org_id AND v.subject_issuer = o.issuer \
                             WHERE o.org_id = p.org_id AND o.principal_id = p.id) AS oidc \
              FROM credentials c WHERE c.org_id = p.org_id AND c.principal_id = p.id) has \
          CROSS JOIN ( \
@@ -249,7 +275,7 @@ pub fn locked_out<'a>(names: impl ExactSizeIterator<Item = &'a str>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::locked_out;
+    use super::{locked_out, valid_method};
 
     #[test]
     fn a_change_that_locks_admins_out_names_the_first_three() {
@@ -261,5 +287,29 @@ mod tests {
             locked_out(["Asha", "Ravi", "Dana", "Lee", "Kim"].into_iter()),
             "5 organization admins could no longer sign in: Asha, Ravi, Dana and 2 more."
         );
+    }
+
+    #[test]
+    fn a_method_name_is_a_short_word_that_begins_no_oidc_issuer() {
+        for good in ["a", "ldap", "my_method2", &"a".repeat(31)] {
+            assert!(valid_method(good), "{good}");
+        }
+        for bad in [
+            "",
+            "oidc",
+            "http",
+            "https",
+            "Ldap",
+            "2fa",
+            "_a",
+            "a-b",
+            "a,b",
+            "a:b",
+            "a b",
+            "é",
+            &"a".repeat(32),
+        ] {
+            assert!(!valid_method(bad), "{bad}");
+        }
     }
 }
