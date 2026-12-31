@@ -36,7 +36,8 @@ const TYPES: Readonly<Record<string, { sql: string; accepts: RegExp; read: (text
   timestamp: {
     sql: "TIMESTAMP",
     accepts: /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/,
-    read: same,
+    // The server's run cuts a finer time to microseconds; a statement of its own is refused for one.
+    read: (text) => text.replace(/(\.\d{6})\d+/, "$1"),
   },
 };
 

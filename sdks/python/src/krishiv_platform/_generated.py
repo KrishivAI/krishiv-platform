@@ -3963,6 +3963,7 @@ class Run(TypedDict):
 class RunBrief(TypedDict):
     """A run in [`Job::recent_runs`]."""
 
+    ended_at: NotRequired[Union[str, None]]
     id: Required[str]
     queued_at: Required[str]
     state: Required[str]
@@ -3971,6 +3972,7 @@ class RunBrief(TypedDict):
 class RunDashboard(TypedDict):
     """`POST /dashboards/{dashboard}:run`: one statement a panel, each run as the caller."""
 
+    only_running: NotRequired[bool]
     panels: NotRequired[Union[list[str], None]]
     time_range: NotRequired[Union[str, None]]
     variables: NotRequired[dict[str, str]]

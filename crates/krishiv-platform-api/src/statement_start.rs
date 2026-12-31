@@ -39,6 +39,8 @@ pub struct StartStatements<'a> {
     pub workspace_id: Uuid,
     /// The compute's name; the workspace's default compute when absent.
     pub compute: Option<&'a str>,
+    /// Only on a compute that takes statements now: a stopped one is not started, and each statement is refused.
+    pub only_running: bool,
     /// What a refusal's audit record takes from the request.
     pub recorder: &'a Recorder,
     /// The statements.

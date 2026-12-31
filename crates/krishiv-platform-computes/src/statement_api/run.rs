@@ -33,7 +33,7 @@ use crate::refusal::GateRefusal;
 use crate::start::{AskError, AskedStart, Outside};
 use crate::statement_history::keep_error;
 use crate::statements::{
-    self, End, ErrorDetail, Inserted, NewStatement, NotRun, OUTCOME_UNKNOWN,
+    self, End, ErrorDetail, Inserted, NOT_RUN, NewStatement, NotRun, OUTCOME_UNKNOWN,
     OUTCOME_UNKNOWN_MESSAGE, Origin, Owner, RESUBMIT_WINDOW, Statement, StatementError,
     StatementState, Submitting, Unsubmitted, Waiting,
 };
@@ -82,6 +82,7 @@ pub(super) async fn run(
             parameters,
             query_tag: request.query_tag,
             only_reads,
+            only_running: false,
         },
     )
     .await?;
@@ -190,6 +191,8 @@ pub(super) struct NewRun {
     pub(super) query_tag: Option<String>,
     /// Whether it only reads, whatever its owner may: its session is then never one that writes.
     pub(super) only_reads: bool,
+    /// Whether it is refused where it would start its compute.
+    pub(super) only_running: bool,
 }
 
 /// Commits the statement's row and hands its submit to a task of its own; the row, or the gate's refusal.
@@ -236,6 +239,7 @@ pub(super) async fn begin(
         schema: run.schema,
         parameters: run.parameters,
         may_write: new.may_write,
+        only_running: run.only_running,
     };
     go_on(api, owner, allowed.outside, &row, text, now).await?;
     Ok(row)
@@ -253,6 +257,8 @@ pub(super) struct RunText {
     pub(super) parameters: Parameters,
     /// Whether it may write.
     pub(super) may_write: bool,
+    /// Whether it is refused where it would start its compute.
+    pub(super) only_running: bool,
 }
 
 /// A committed row's way on: the start gate, then its submit in a task of its own. A refusal ends the row and is the
@@ -273,9 +279,16 @@ pub(super) async fn go_on(
             workspace_id: owner.workspace_id,
             compute_id: row.compute_id,
         };
-        match statements::start_for_statement(&api.store, &compute, &outside, &api.admission).await
-        {
-            Ok(_) => {
+        let asked = if run.only_running {
+            statements::serves_statements(&api.store, &compute, &outside).await
+        } else {
+            statements::start_for_statement(&api.store, &compute, &outside, &api.admission)
+                .await
+                .map(|_| ())
+        };
+        match asked {
+            Ok(()) => {
+                // The task waits and never asks for a start: a compute that stops now ends the row.
                 let task = Task {
                     api: api.clone(),
                     owner: *owner,
@@ -356,8 +369,18 @@ pub(super) async fn go_on(
                 }
             }
             Err(AskError::Store(e)) => return Err(store_internal(e)),
-            // Only a `:restart` answers it.
-            Err(AskError::NotRunning) => return Err(internal(crate::start::STOPPED)),
+            Err(AskError::NotRunning) => {
+                statements::not_run(&api.store, owner, row.id, NotRun::NoMember, now)
+                    .await
+                    .map_err(store_internal)?;
+                return Err(HttpError(
+                    ApiError::new(
+                        ErrorCode::NotReady,
+                        "The compute does not run, and the statement was not to start it: it did not run.",
+                    )
+                    .with_class(NOT_RUN, None),
+                ));
+            }
         }
     }
     Ok(())

@@ -131,6 +131,26 @@ test("the pointer drags a panel by its head and its edge", async ({ page }) => {
   await expect(width(page, "Orders by day")).toHaveAttribute("aria-valuenow", "6");
 });
 
+test("a panel that goes to the next row while it is made wider follows the pointer", async ({ page }) => {
+  const half = DOCUMENT.panels.slice(0, 2).map((p, i) => ({ ...p, grid: { x: 6 * i, y: 0, w: 6, h: 4 } }));
+  await open(page, editPage({ panels: half }));
+  const second = width(page, half[1]?.title ?? "");
+  const edge = await second.boundingBox();
+  const grid = await page.locator(".db-flow--change").boundingBox();
+  if (!edge || !grid) throw new Error("the edge is not on the page");
+  const [x, y, column] = [edge.x + edge.width / 2, edge.y + edge.height / 2, grid.width / 12];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  // Wider than the row has room for: it starts the next one, at the left.
+  await page.mouse.move(x + column, y, { steps: 4 });
+  await expect(second).toHaveAttribute("aria-valuenow", "7");
+  await page.mouse.move(x + column + 4, y, { steps: 2 });
+  await expect(second).toHaveAttribute("aria-valuenow", "7");
+  await page.mouse.move(x - column, y, { steps: 4 });
+  await page.mouse.up();
+  await expect(second).toHaveAttribute("aria-valuenow", "5");
+});
+
 test("a chart from a saved query shows its rows first, and is on the dashboard after Done", async ({ page }) => {
   test.setTimeout(120_000);
   const { stubs, sent } = await open(page);
@@ -228,39 +248,44 @@ test("a move made while it is being saved goes on once it is saved, and not when
   await expect(page).toHaveURL("/w/acme/dashboards");
 });
 
-test("a chart that needs a period is not added while another chart has times of its own", async ({ page }) => {
-  const own = "sqry_01jf0wnt1me500000000000000";
-  const list = (editPage()[`GET ${WS}/saved-queries`] as { json: { items: object[] } }).json.items;
-  const at = { name: "time_from", type: "timestamp" };
-  const sql = "SELECT * FROM late WHERE at >= :time_from";
-  const kept = { ...DOCUMENT.panels[0], id: "kept", title: "Orders since May" };
-  const { sent } = await open(page, {
-    ...editPage({
-      panels: [{ ...kept, source: { type: "saved_query", name: "own_times" } }],
-      variables: [],
-      time_range: null,
-    }),
-    [`GET ${WS}/saved-queries/${LATE}`]: {
-      json: { ...held(1, { version: 1, title: "Late", sql, parameters: [at] }), id: LATE },
-    },
-    [`GET ${WS}/saved-queries`]: { json: { items: [...list, { ...list[0], id: own, name: "own_times" }] } },
-    [`GET ${WS}/saved-queries/${own}`]: {
-      json: {
-        ...held(1, { version: 1, title: "Own", sql, parameters: [{ ...at, default: "2026-05-01T00:00:00Z" }] }),
-        id: own,
+for (const gone of [false, true])
+  test(`a chart that needs a period is not added while another chart ${gone ? "has a query this person cannot read" : "has times of its own"}`, async ({
+    page,
+  }) => {
+    const own = "sqry_01jf0wnt1me500000000000000";
+    const list = (editPage()[`GET ${WS}/saved-queries`] as { json: { items: object[] } }).json.items;
+    const at = { name: "time_from", type: "timestamp" };
+    const sql = "SELECT * FROM late WHERE at >= :time_from";
+    const kept = { ...DOCUMENT.panels[0], id: "kept", title: "Orders since May" };
+    const { sent } = await open(page, {
+      ...editPage({
+        panels: [{ ...kept, source: { type: "saved_query", name: "own_times" } }],
+        variables: [],
+        time_range: null,
+      }),
+      [`GET ${WS}/saved-queries/${LATE}`]: {
+        json: { ...held(1, { version: 1, title: "Late", sql, parameters: [at] }), id: LATE },
       },
-    },
+      [`GET ${WS}/saved-queries`]: {
+        json: { items: [...list, ...(gone ? [] : [{ ...list[0], id: own, name: "own_times" }])] },
+      },
+      [`GET ${WS}/saved-queries/${own}`]: {
+        json: {
+          ...held(1, { version: 1, title: "Own", sql, parameters: [{ ...at, default: "2026-05-01T00:00:00Z" }] }),
+          id: own,
+        },
+      },
+    });
+    await button(page, "New chart from a query").click();
+    const dialog = page.getByRole("dialog", { name: "New chart" });
+    await dialog.getByLabel("Query").selectOption({ label: "Late orders by customer" });
+    await dialog.getByRole("button", { name: "Run" }).click();
+    await expect(dialog.getByRole("group", { name: /bar chart, 3 bars/ })).toBeVisible();
+    await dialog.getByRole("button", { name: "Add" }).click();
+    await expect(dialog.getByRole("alert")).toContainText("these would then show other rows: Orders since May.");
+    await expect(order(page)).toHaveCount(1);
+    expect(sent).toHaveLength(0);
   });
-  await button(page, "New chart from a query").click();
-  const dialog = page.getByRole("dialog", { name: "New chart" });
-  await dialog.getByLabel("Query").selectOption({ label: "Late orders by customer" });
-  await dialog.getByRole("button", { name: "Run" }).click();
-  await expect(dialog.getByRole("group", { name: /bar chart, 3 bars/ })).toBeVisible();
-  await dialog.getByRole("button", { name: "Add" }).click();
-  await expect(dialog.getByRole("alert")).toContainText("these would then show other rows: Orders since May.");
-  await expect(order(page)).toHaveCount(1);
-  expect(sent).toHaveLength(0);
-});
 
 test("a chart that reads the period gives a new dashboard its period", async ({ page }) => {
   const late = `GET ${WS}/saved-queries/${LATE}`;
@@ -420,6 +445,48 @@ test("somebody else saved first: both changes are kept, and Done saves against t
   await expect(page).toHaveURL(SALES_PAGE);
   expect(sent.at(-1)?.match).toMatch(/^"?5"?$/);
   expect(read(sent.at(-1)?.document)).not.toContain("about");
+});
+
+test("a chart somebody else added meanwhile is named when a new period replaces its own times", async ({ page }) => {
+  const own = "sqry_01jf0wnt1me500000000000000";
+  const list = (editPage()[`GET ${WS}/saved-queries`] as { json: { items: object[] } }).json.items;
+  const at = { name: "time_from", type: "timestamp" };
+  const sql = "SELECT * FROM late WHERE at >= :time_from";
+  const empty = { panels: [], variables: [], time_range: null };
+  const overrides: Overrides = {
+    ...editPage(empty),
+    [`GET ${WS}/saved-queries/${LATE}`]: {
+      json: { ...held(1, { version: 1, title: "Late", sql, parameters: [at] }), id: LATE },
+    },
+    [`GET ${WS}/saved-queries`]: { json: { items: [...list, { ...list[0], id: own, name: "own_times" }] } },
+    [`GET ${WS}/saved-queries/${own}`]: {
+      json: {
+        ...held(1, { version: 1, title: "Own", sql, parameters: [{ ...at, default: "2026-05-01T00:00:00Z" }] }),
+        id: own,
+      },
+    },
+  };
+  const { sent } = await open(page, overrides);
+  await button(page, "New chart from a query").click();
+  const dialog = page.getByRole("dialog", { name: "New chart" });
+  await dialog.getByLabel("Query").selectOption({ label: "Late orders by customer" });
+  await dialog.getByRole("button", { name: "Run" }).click();
+  await expect(dialog.getByRole("group", { name: /bar chart, 3 bars/ })).toBeVisible();
+  await dialog.getByRole("button", { name: "Add" }).click();
+  await expect(order(page)).toHaveCount(1);
+  const source = { type: "saved_query", name: "own_times" };
+  const theirs = { ...DOCUMENT.panels[0], id: "kept", title: "Orders since May", source };
+  overrides[`PATCH ${ONE}`] = { status: 412, json: { error: { code: "PRECONDITION_FAILED", message: "stale" } } };
+  overrides[`GET ${ONE}`] = { json: held(5, { ...DOCUMENT, ...empty, panels: [theirs] }) };
+  await button(page, "Done").click();
+  await expect(page.getByRole("alert").filter({ hasText: "Somebody else saved this dashboard" })).toContainText(
+    "these show other rows with it than with their own times: Orders since May.",
+  );
+  await expect(order(page)).toHaveCount(2);
+  delete overrides[`PATCH ${ONE}`];
+  await button(page, "Done").click();
+  await expect(page).toHaveURL(SALES_PAGE);
+  expect(sent.at(-1)?.document).toMatchObject({ time_range: "last_7d" });
 });
 
 for (const [what, answer] of [

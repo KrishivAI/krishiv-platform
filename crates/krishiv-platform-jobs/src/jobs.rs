@@ -355,6 +355,7 @@ struct StoredBrief {
     id: Uuid,
     state: String,
     queued_us: i64,
+    ended_us: Option<i64>,
 }
 
 /// Whether job `j`'s latest ended run ended `failed` or `timed_out`: a run still in
@@ -377,8 +378,9 @@ const ROW_SELECT: &str = "\
            (extract(epoch FROM j.updated_at) * 1000000)::bigint AS updated_us, \
            v.number, v.id AS version_id, v.definition::text AS definition, \
            (SELECT coalesce(json_agg(json_build_object('id', b.id, 'state', b.state, 'queued_us', \
-                       (extract(epoch FROM b.queued_at) * 1000000)::bigint) ORDER BY b.queued_at DESC, b.id DESC), '[]') \
-            FROM (SELECT r.id, r.state, r.queued_at FROM runs r \
+                       (extract(epoch FROM b.queued_at) * 1000000)::bigint, 'ended_us', \
+                       (extract(epoch FROM b.ended_at) * 1000000)::bigint) ORDER BY b.queued_at DESC, b.id DESC), '[]') \
+            FROM (SELECT r.id, r.state, r.queued_at, r.ended_at FROM runs r \
                   WHERE r.org_id = j.org_id AND r.workspace_id = j.workspace_id AND r.job_id = j.id \
                   ORDER BY r.queued_at DESC, r.id DESC LIMIT 10) b)::text AS recent_runs, \
             (SELECT (extract(epoch FROM min(t.next_fire_at)) * 1000000)::bigint FROM job_triggers t \
@@ -446,6 +448,7 @@ fn briefs(text: &str) -> Result<Vec<RunBrief>, ApiError> {
                 id: RunId::from_uuid(run.id).to_string(),
                 state: run_state_text(&run.state).to_owned(),
                 queued_at: time_text(run.queued_us)?,
+                ended_at: run.ended_us.map(time_text).transpose()?,
             })
         })
         .collect()

@@ -259,6 +259,8 @@ impl StatementStarts for Starts {
             .map(|s| match s.text.as_str() {
                 "REFUSED" => Err(ApiError::new(ErrorCode::NotReady, "Stopped.")
                     .with_class("KRISHIV_COMPUTE_STOPPED", None)),
+                _ if request.only_running => Err(ApiError::new(ErrorCode::NotReady, "Not run.")
+                    .with_class("KRISHIV_STATEMENT_NOT_RUN", None)),
                 _ => Ok(StatementId::from_uuid(Uuid::now_v7())),
             })
             .collect();
@@ -1015,6 +1017,16 @@ async fn a_run_starts_one_statement_a_panel() -> TestResult {
     assert!(!f.starts.was_asked());
     let current = send(&app, "POST", &uri, Some(asked_for(1)), None).await?;
     assert_eq!(current.status, StatusCode::OK, "{}", current.body);
+    assert_eq!(f.starts.asked().len(), 1);
+
+    // One only for a running compute says so of each panel when it does not run.
+    let only_running = json!({"panels": ["d"], "only_running": true});
+    let run = send(&app, "POST", &uri, Some(only_running), None).await?;
+    assert_eq!(run.status, StatusCode::OK, "{}", run.body);
+    assert_eq!(
+        run.body["panels"][0]["error_class"],
+        "KRISHIV_STATEMENT_NOT_RUN"
+    );
     assert_eq!(f.starts.asked().len(), 1);
 
     // Only the panels asked for; a text panel starts nothing, and then no compute is asked.

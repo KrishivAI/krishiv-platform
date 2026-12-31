@@ -1643,6 +1643,11 @@ async fn a_job_shows_its_last_ten_runs_and_its_principals_names() -> Result<(), 
     )
     .await?;
     assert_eq!(strip[1]["queued_at"], run.body["queued_at"]);
+    assert_eq!(strip[1]["ended_at"], json!(null));
+    let ended = format!("/api/v1/w/{}/runs/{}", f.ws, runs[0]);
+    let ended = send(&owner, "GET", &ended, None, None).await?;
+    assert!(ended.body["ended_at"].is_string(), "{}", ended.body);
+    assert_eq!(strip[0]["ended_at"], ended.body["ended_at"]);
     assert_eq!(run.body["actor"]["name"], "Asha Rao");
     let versions = send(
         &owner,

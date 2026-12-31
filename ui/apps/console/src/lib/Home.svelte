@@ -11,6 +11,7 @@
   import { alertsQuery } from "#lib/alerts/queries.ts";
   import { ApiError } from "#lib/api/client.ts";
   import { TABLE_LOADS_SERVED } from "#lib/catalog/served.ts";
+  import { COMPUTE_STOPPED } from "#lib/computes/model.ts";
   import { usableComputesQuery } from "#lib/computes/queries.ts";
   import { readChoices, runBody } from "#lib/dashboards/choices.ts";
   import "#lib/dashboards/dashboards.css";
@@ -102,6 +103,8 @@
   const compute = $derived(board?.board.compute ?? home.data?.compute?.name);
   const elsewhere = $derived(compute !== undefined && compute !== home.data?.compute?.name);
   const computes = createQuery(() => ({ ...usableComputesQuery(ws), enabled: elsewhere && home.data !== undefined }));
+  /** What a panel's run says when the compute did not run any more. */
+  const ASLEEP = ["KRISHIV_STATEMENT_NOT_RUN", COMPUTE_STOPPED];
   /** The compute was about to stop when the charts were to run: they stay away for this visit. */
   let stopping = $state(false);
   const awake = $derived(
@@ -111,8 +114,8 @@
   );
   /**
    * What is known here may be minutes old, and a run starts a compute that sleeps: both are read again right before
-   * it, and one that is to stop within a minute is left to stop. The run itself cannot ask for that, so a compute that
-   * somebody stops in between is still started. The run names the version, so that a dashboard which changed in between,
+   * it, and one that is to stop within a minute is left to stop. The run itself asks for a compute that runs, so one that
+   * stops in between is not started either. The run names the version, so that a dashboard which changed in between,
    * and may have another compute, starts nothing. A read that differs lands in the cache, which takes the charts away or
    * runs those of the newer version.
    */
@@ -143,6 +146,7 @@
             ...runBody(readChoices(new URLSearchParams(), of.board)),
             panels: of.charts.map((p) => p.id),
             version: of.version,
+            only_running: true,
           }
         : {},
     });
@@ -151,7 +155,14 @@
       queryFn: async () => {
         if (of) await stillRuns(of);
         try {
-          return await run.queryFn();
+          const ran = await run.queryFn();
+          if (ran.panels.some((p) => ASLEEP.includes(p.error_class ?? ""))) {
+            void client.invalidateQueries({ queryKey: homeQuery(ws).queryKey });
+            void client.invalidateQueries({ queryKey: usableComputesQuery(ws).queryKey });
+            stopping = true;
+            throw new Error("the compute stopped before the charts ran");
+          }
+          return ran;
         } catch (error) {
           if (error instanceof ApiError && error.status === 412)
             void client.invalidateQueries({ queryKey: [...dashboardsKey(ws), "home"] });

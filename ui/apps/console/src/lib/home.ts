@@ -66,24 +66,27 @@ const FAILED = ["failed", "timed_out"];
 /** How many jobs are asked for their failed run. */
 const JOBS_ASKED = 2 * ROWS_SHOWN;
 
+/** A failed run as a row needs it. */
+export type FailedRun = Pick<Run, "id" | "job_id" | "job_name" | "state" | "queued_at" | "ended_at">;
+
 /**
- * When a failing job's last failure was queued, and how it ended. A job has its ten newest runs with it; where none of
- * them failed (they were skipped, or still run), it was before the oldest of them.
+ * The run a failing job failed with, when it is one of the ten newest that a job has with it. It is not when they were
+ * skipped or still run, or when one that was queued before them ended last.
  */
-function lastFailure({ recent_runs: runs = [] }: Job): { at: number; state?: string } {
-  const run = runs.find((r) => FAILED.includes(r.state));
-  if (run) return { at: Date.parse(run.queued_at), state: run.state };
-  return { at: Math.min(...runs.map((r) => Date.parse(r.queued_at))) };
+function lastFailure({ id, name, recent_runs: runs = [] }: Job): FailedRun | undefined {
+  const [last] = newest(runs.filter((r) => r.ended_at && r.state !== "skipped"));
+  if (!last || !FAILED.includes(last.state)) return undefined;
+  return { ...last, state: last.state as Run["state"], job_id: id, job_name: name };
 }
 
 /**
  * The caller's jobs whose last run failed, each as that run, newest first. Home's own `failed_runs` is always empty, and
- * the run list has no filter for the caller's jobs, so the jobs that failed last are asked for that run. The job list
- * has its own order, so all of the failing ones are read.
+ * the run list has no filter for the caller's jobs, so each job gives its own; one whose newest runs do not have it is
+ * asked for it. The job list has its own order, so all of the failing ones are read.
  */
 export const failedRunsQuery = (ws: string, enabled: boolean) => ({
   queryKey: ["w", ws, "run", "list", "home", "failed"],
-  queryFn: async (): Promise<Run[]> => {
+  queryFn: async (): Promise<FailedRun[]> => {
     const path = { ws };
     const jobs: Job[] = [];
     let token: string | undefined;
@@ -94,29 +97,31 @@ export const failedRunsQuery = (ws: string, enabled: boolean) => ({
       token = page.next_page_token ?? undefined;
       if (!token) break;
     }
-    const last = jobs
-      .map((job) => ({ job: job.id, ...lastFailure(job) }))
-      .sort((a, b) => b.at - a.at)
-      .slice(0, JOBS_ASKED);
-    const newest = (runs: Run[]) => runs.sort((a, b) => Date.parse(endOf(b)) - Date.parse(endOf(a)));
+    const known = jobs.flatMap((job) => lastFailure(job) ?? []);
     const runs = await Promise.all(
-      last.map(async ({ job, state }) => {
-        const found = await Promise.all(
-          (state ? [state] : FAILED).map(async (one) => {
-            const query = { job, state: one as Run["state"], page_size: 1 };
-            return body(await api.GET("/api/v1/w/{ws}/runs", { params: { path, query } })).items;
-          }),
-        );
-        return newest(found.flat()).slice(0, 1);
-      }),
+      jobs
+        .filter((job) => !known.some((run) => run.job_id === job.id))
+        .slice(0, JOBS_ASKED)
+        .map(async ({ id }) => {
+          const found = await Promise.all(
+            FAILED.map(async (state) => {
+              const query = { job: id, state: state as Run["state"], page_size: 1 };
+              return body(await api.GET("/api/v1/w/{ws}/runs", { params: { path, query } })).items;
+            }),
+          );
+          return newest(found.flat()).slice(0, 1);
+        }),
     );
-    return newest(runs.flat());
+    return newest([...known, ...runs.flat()]);
   },
   enabled,
   staleTime: 0,
   refetchInterval: 60_000,
 });
-const endOf = (run: Run) => run.ended_at ?? run.queued_at;
+type Ended = Pick<Run, "queued_at" | "ended_at">;
+const endOf = (run: Ended) => run.ended_at ?? run.queued_at;
+const newest = <T extends Ended>(runs: readonly T[]): T[] =>
+  [...runs].sort((a, b) => Date.parse(endOf(b)) - Date.parse(endOf(a)));
 
 const STEPS: readonly [Intl.RelativeTimeFormatUnit, number][] = [
   ["day", 86_400_000],
@@ -166,10 +171,14 @@ export type AttentionRow = {
   target: Target;
 };
 
-const runTarget = (run: Run): Target => ({ kind: "run", job: run.job_id, run: run.id });
+const runTarget = (run: FailedRun): Target => ({ kind: "run", job: run.job_id, run: run.id });
 
 /** The caller's firing alerts, newest first, then the failed runs of their jobs. */
-export function attentionRows(alerts: readonly AlertObject[], failed: readonly Run[], locale?: string): AttentionRow[] {
+export function attentionRows(
+  alerts: readonly AlertObject[],
+  failed: readonly FailedRun[],
+  locale?: string,
+): AttentionRow[] {
   const firing = alerts
     .filter((a) => a.enabled && a.state === "triggered")
     .map((a): AttentionRow => {

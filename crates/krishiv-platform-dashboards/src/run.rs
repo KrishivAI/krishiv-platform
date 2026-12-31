@@ -60,6 +60,9 @@ pub struct RunDashboard {
     /// whichever it is, when absent.
     #[serde(default)]
     pub version: Option<u64>,
+    /// Only while the compute runs: a stopped compute is not started, and each panel says that it did not run.
+    #[serde(default)]
+    pub only_running: bool,
 }
 
 /// The answer of a run: what each panel reads its rows from.
@@ -277,6 +280,7 @@ impl Dashboards {
             let request = StartStatements {
                 workspace_id: ws,
                 compute: dashboard.compute.as_deref(),
+                only_running: body.only_running,
                 recorder: act.recorder,
                 statements,
             };

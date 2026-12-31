@@ -34705,7 +34705,7 @@
       },
       "RunBrief": {
         "type": "object",
-        "description": "A run in a job's strip of recent runs. Not yet in the jobs routes: the console's proposal.",
+        "description": "A run in a job's strip of recent runs.",
         "properties": {
           "id": {
             "type": "string"
@@ -34716,6 +34716,10 @@
           },
           "queued_at": {
             "type": "string",
+            "format": "date-time"
+          },
+          "ended_at": {
+            "type": ["string", "null"],
             "format": "date-time"
           }
         },
@@ -36866,6 +36870,10 @@
         "additionalProperties": false,
         "description": "`POST /dashboards/{dashboard}:run`: one statement a panel, each run as the caller.",
         "properties": {
+          "only_running": {
+            "description": "Only while the compute runs: a stopped compute is not started, and each panel says that it did not run.",
+            "type": "boolean"
+          },
           "panels": {
             "description": "Only these panels, by `id`; every panel when absent.",
             "items": {

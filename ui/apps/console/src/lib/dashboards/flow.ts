@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // A dashboard as a person arranges it: panels in an order, each with a width, that fill rows from the left. The
-// server keeps cells (x, y, w, h); every change here lays all panels out again, so that the order read from the
-// cells is the order shown. A document nobody changed keeps its cells. Like `edit.ts` it works on the stored
-// document and returns a new one, and fields this console does not know stay.
+// server keeps cells (x, y, w, h). A panel that is moved or made wider lays all of them out again, so that the order
+// read from the cells is the order shown; one added or removed leaves the others where somebody put them. Like
+// `edit.ts` it works on the stored document and returns a new one, and fields this console does not know stay.
 import { GRID_COLUMNS, readGrid, type Source, type Viz } from "./document.ts";
-import { freeName, MAX_PANELS, MAX_ROWS, panelsOf, same, SIZES, type Raw } from "./edit.ts";
+import { freeName, MAX_PANELS, MAX_ROWS, overlap, panelsOf, same, SIZES, type Raw } from "./edit.ts";
 
 /** The narrowest a person can make a panel: a quarter of the page. */
 export const LEAST_WIDTH = 3;
@@ -66,18 +66,29 @@ export function setWidth(doc: Raw, id: string, width: number): Raw {
   );
 }
 
-export const without = (doc: Raw, id: string): Raw =>
-  laidOut(
-    doc,
-    inOrder(doc).filter((p) => p.id !== id),
-  );
+/** The document without a panel. Rows that only follow each other close its hole; cells somebody placed stay. */
+export function without(doc: Raw, id: string): Raw {
+  const panels = inOrder(doc);
+  const rest = panels.filter((p) => p.id !== id);
+  const flows = panelsOf(laidOut(doc, panels)).every((p, i) => p === panels[i]);
+  return flows ? laidOut(doc, rest) : { ...doc, panels: rest };
+}
 
-/** The document with a panel at the end as it was stored, under its own id. Null when there is no room. */
+/**
+ * The document with a panel at the end, under its own id: beside the last one where that is free, else in a row of its
+ * own under all of them. No other panel moves. Null when there is no room.
+ */
 export function append(doc: Raw, panel: Raw): Raw | null {
   const panels = inOrder(doc);
   if (panels.length >= MAX_PANELS || idsOf(panels).includes(panel.id)) return null;
-  const next = laidOut(doc, [...panels, panel]);
-  return next === doc ? null : next;
+  const held = panels.map((p) => readGrid(p.grid));
+  const { w, h } = readGrid(panel.grid);
+  const last = held.at(-1);
+  const beside = { x: last ? last.x + last.w : 0, y: last?.y ?? 0, w, h };
+  const free = beside.x + w <= GRID_COLUMNS && !held.some((g) => overlap(g, beside));
+  const at = free ? beside : { x: 0, y: Math.max(0, ...held.map((g) => g.y + g.h)), w, h };
+  if (at.y + h > MAX_ROWS) return null;
+  return { ...doc, panels: [...panels, { ...panel, grid: { ...(panel.grid as Raw), ...at } }] };
 }
 
 /** The same with a new panel, and its id. `taken`: ids that are not in the document but may come back. */

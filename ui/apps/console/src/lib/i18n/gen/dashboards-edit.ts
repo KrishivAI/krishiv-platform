@@ -19,6 +19,7 @@ export const chartQuery = (): string => msg("dashboards-edit", "chartQuery", "Qu
 export const chooseQuery = (): string => msg("dashboards-edit", "chooseQuery", "Choose a saved query");
 export const clashBody = (values: { names: string | number }): string => msg("dashboards-edit", "clashBody", "Both of you changed these, and yours are kept here: {names}. Everything else of theirs is in. Check the dashboard, then save again.", values);
 export const clashNone = (): string => msg("dashboards-edit", "clashNone", "Their changes are in, beside yours. Check the dashboard, then save again.");
+export const clashPeriod = (values: { names: string | number }): string => msg("dashboards-edit", "clashPeriod", "The dashboard now has a period, and these show other rows with it than with their own times: {names}.", values);
 export const clashTitle = (): string => msg("dashboards-edit", "clashTitle", "Somebody else saved this dashboard");
 export const columnLabel = (): string => msg("dashboards-edit", "columnLabel", "Column");
 export const columnsHelp = (): string => msg("dashboards-edit", "columnsHelp", "The query has not run here, so type its column names.");

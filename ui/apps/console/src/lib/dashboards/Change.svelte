@@ -87,6 +87,8 @@
   let saving = $state(false);
   let failed = $state.raw<unknown>(null);
   let clashes = $state.raw<readonly string[] | null>(null);
+  /** The charts and filters whose own times the period of the other side's changes replaces. */
+  let retimed = $state.raw<readonly string[]>([]);
   let checked = $state(false);
   /** Why a removed panel could not come back. */
   let full = $state("");
@@ -195,9 +197,14 @@
   }
   /**
    * The charts and filters, by name, whose query has times of its own: a first period would take their place and change
-   * their rows. One whose query cannot be read may be such a one; one whose query is gone has no rows to change.
+   * their rows. One whose query cannot be read may be such a one: others may read it, and the server answers this
+   * person as if it were gone.
    */
-  async function ownTimes(panels: readonly Panel[], variables: Dashboard["variables"] = []): Promise<string[]> {
+  async function ownTimes(
+    panels: readonly Panel[],
+    variables: Dashboard["variables"] = [],
+    of: Dashboard = d,
+  ): Promise<string[]> {
     const reads = [
       ...panels.flatMap((p) => (p.source.type === "saved_query" ? [{ name: nameOf(p), query: p.source.name }] : [])),
       ...variables.flatMap((v) => (v.kind.type === "query" ? [{ name: v.label, query: v.kind.saved_query }] : [])),
@@ -205,9 +212,9 @@
     const found = await Promise.all(
       reads.map(async ({ name, query }) => {
         try {
-          return ownPeriod((await client.fetchQuery(savedQueryQuery(ws, query))).document, d) ? [name] : [];
-        } catch (error) {
-          return error instanceof ApiError && error.status === 404 ? [] : [name];
+          return ownPeriod((await client.fetchQuery(savedQueryQuery(ws, query))).document, of) ? [name] : [];
+        } catch {
+          return [name];
         }
       }),
     );
@@ -263,7 +270,8 @@
   }
 
   let grid = $state<HTMLElement>();
-  let held = $state.raw<{ id: string; what: "move" | "width" } | null>(null);
+  /** `x` and `width`: the pointer's place and the panel's width when it was taken. */
+  let held = $state.raw<{ id: string; what: "move" | "width"; x: number; width: number } | null>(null);
   const panelAt = (element: Element | null | undefined) =>
     element?.closest(".db-panel")?.getAttribute("aria-labelledby")?.slice("panel-".length);
 
@@ -277,7 +285,8 @@
     if (what === "width") (on.closest(".db-width") as HTMLElement).focus();
     // The grid holds the pointer: the panel under it moves in the page, and would lose it.
     grid?.setPointerCapture(event.pointerId);
-    held = { id: which, what };
+    const { width = 0 } = on.closest(".db-panel")?.getBoundingClientRect() ?? {};
+    held = { id: which, what, x: event.clientX, width };
   }
   function pull(event: PointerEvent) {
     if (!held || !grid) return;
@@ -286,7 +295,8 @@
     if (held.what === "width") {
       const gap = parseFloat(getComputedStyle(grid).columnGap) || 0;
       const column = (grid.clientWidth + gap) / GRID_COLUMNS;
-      doc = flow.setWidth(doc, held.id, (event.clientX - own.getBoundingClientRect().left + gap) / column);
+      // Not from where its left edge is now: that jumps when the panel goes to the next row.
+      doc = flow.setWidth(doc, held.id, (held.width + event.clientX - held.x + gap) / column);
       return;
     }
     const over = document
@@ -314,6 +324,7 @@
     change(saved.doc);
     failed = null;
     clashes = null;
+    retimed = [];
   }
 
   // ---- Saving ----
@@ -326,6 +337,7 @@
     if (saving) return;
     failed = null;
     clashes = null;
+    retimed = [];
     target = null;
     if (dirty) {
       checked = problems(doc).length > 0;
@@ -352,11 +364,27 @@
     // eslint-disable-next-line svelte/no-navigation-without-resolve -- the page's own address, from the page
     else await goto(back, { replace: true, reset: false });
   }
+  /**
+   * What only one side added while the other gave the dashboard its first period: nobody has compared the two, so those
+   * with times of their own are named.
+   */
+  async function retimedBy(theirs: Dashboard, both: Dashboard): Promise<string[]> {
+    const without = [d, theirs].find((side) => side.time_range === null);
+    if (savedD.time_range !== null || both.time_range === null || !without) return [];
+    const panels = without.panels.filter(
+      (p) => !savedD.panels.some((was) => was.id === p.id && same(was.source, p.source)),
+    );
+    const variables = without.variables.filter(
+      (v) => !savedD.variables.some((was) => was.name === v.name && same(was.kind, v.kind)),
+    );
+    return ownTimes(panels, variables, both);
+  }
   /** Somebody saved meanwhile: their version with the changes made here on top, to be looked at and saved again. */
   async function takeIn() {
     try {
       const theirs = await client.fetchQuery({ ...dashboardQuery(ws, id), staleTime: 0 });
       const both = merge(saved.doc, doc, theirs.document as Raw);
+      retimed = await retimedBy(readDashboard(theirs.document), readDashboard(both.doc));
       doc = both.doc;
       clashes = both.clashes.map((c) => c.name);
       keep(theirs);
@@ -427,6 +455,7 @@
   <div class="k-callout k-callout--warn stack" role="alert">
     <b>{e.clashTitle()}</b>
     <span>{clashes.length ? e.clashBody({ names: clashes.join(", ") }) : e.clashNone()}</span>
+    {#if retimed.length}<span>{e.clashPeriod({ names: retimed.join(", ") })}</span>{/if}
   </div>
 {/if}
 {#if full}<div class="k-callout k-callout--warn stack" role="alert"><b>{full}</b></div>{/if}

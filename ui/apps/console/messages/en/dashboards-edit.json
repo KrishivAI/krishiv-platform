@@ -12,6 +12,7 @@
   "chooseQuery": "Choose a saved query",
   "clashBody": "Both of you changed these, and yours are kept here: {names}. Everything else of theirs is in. Check the dashboard, then save again.",
   "clashNone": "Their changes are in, beside yours. Check the dashboard, then save again.",
+  "clashPeriod": "The dashboard now has a period, and these show other rows with it than with their own times: {names}.",
   "clashTitle": "Somebody else saved this dashboard",
   "columnLabel": "Column",
   "columnsHelp": "The query has not run here, so type its column names.",

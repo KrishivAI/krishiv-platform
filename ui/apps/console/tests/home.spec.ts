@@ -112,15 +112,25 @@ test("a normal day has what needs the person, two charts of a dashboard, and wha
   expect(reads.find((u) => u.pathname.endsWith("/queries"))?.searchParams.get("person")).toBe("m-1");
 });
 
-test("the newest failed run of each of the person's own failing jobs needs them", async ({ page }) => {
+test("the run each of the person's own failing jobs failed with needs them, the last ended first", async ({ page }) => {
   // The job list has an order of its own: the job that failed last is on its second page.
   const names = Array.from("abcdefghijkl");
-  const ended = (name: string) => `2026-11-28T${names.indexOf(name) + 10}:00:00Z`;
-  const failing = (name: string) => ({
-    ...job(name, ["failed"]),
-    // Only skipped runs are left of one job's newest: it is asked for either end.
-    recent_runs: [{ id: `r_${name}`, state: name === "k" ? "skipped" : "timed_out", queued_at: ended(name) }],
-  });
+  const at10 = (name: string) => names.indexOf(name) + 10;
+  const ended = (name: string) => `2026-11-28T${at10(name)}:00:00Z`;
+  // The last to end was queued long before all the others.
+  const queued = (name: string) => (name === "l" ? "2026-11-20T10:00:00Z" : `2026-11-28T${at10(name) - 1}:00:00Z`);
+  const failing = (name: string) => {
+    const run = { id: `run_${name}`, state: "timed_out", queued_at: queued(name), ended_at: ended(name) };
+    const later = { id: `r_${name}`, queued_at: "2026-11-28T22:00:00Z" };
+    return {
+      ...job(name, ["failed"]),
+      // Only skipped runs are left of one job's newest: it is asked for either end.
+      recent_runs:
+        name === "k"
+          ? [{ ...later, state: "skipped", ended_at: later.queued_at }]
+          : [{ ...later, state: "running" }, run],
+    };
+  };
   const stubs = await stubApi(page, {
     [at("jobs")]: {
       json: (params: URLSearchParams) => {
@@ -133,11 +143,10 @@ test("the newest failed run of each of the person's own failing jobs needs them"
       json: (params: URLSearchParams) => {
         const id = params.get("job");
         const state = params.get("state");
-        if (!id || !state) return { items: [] };
-        const name = id.slice(4);
-        const of = { job_id: id, job_name: name, id: `${id}_${state}` };
-        const ended_at = state === "timed_out" ? ended(name) : "2026-11-27T10:00:00Z";
-        return { items: [fullRun(1, state, { ...of, ended_at })] };
+        if (id !== "job_k" || !state) return { items: [] };
+        const ended_at = state === "timed_out" ? ended("k") : "2026-11-27T10:00:00Z";
+        const id_ = state === "timed_out" ? "run_k" : "run_k_before";
+        return { items: [fullRun(1, state, { job_id: id, job_name: "k", id: id_, ended_at })] };
       },
     },
   });
@@ -148,7 +157,7 @@ test("the newest failed run of each of the person's own failing jobs needs them"
   for (const [i, name] of ["l", "k", "j", "i"].entries())
     await expect(needs.nth(i).getByRole("link", { name: `Open: ${name} timed out` })).toHaveAttribute(
       "href",
-      `/w/acme/jobs/job_${name}/runs/job_${name}_timed_out`,
+      `/w/acme/jobs/job_${name}/runs/run_${name}`,
     );
   await expect(main(page).getByRole("link", { name: "All failed jobs" })).toHaveAttribute(
     "href",
@@ -156,8 +165,7 @@ test("the newest failed run of each of the person's own failing jobs needs them"
   );
   await stubs.idle();
   const asked = stubs.sent.map((s) => new URL(s.request.url())).filter((u) => u.searchParams.has("job"));
-  expect(asked.filter((u) => u.searchParams.get("job") === "job_k")).toHaveLength(2);
-  expect(new Set(asked.map((u) => u.searchParams.get("job"))).size).toBe(8);
+  expect(asked.map((u) => u.searchParams.get("job"))).toEqual(["job_k", "job_k"]);
 });
 
 test("a dashboard that changed right before its charts run is read again, and the newer one runs", async ({ page }) => {
@@ -208,6 +216,25 @@ test("a compute that stopped since Home was read is not started by the charts", 
   await stubs.idle();
   expect(runsOf(stubs)).toHaveLength(0);
   await expect(main(page).locator(".db-panel")).toHaveCount(0);
+});
+
+test("a compute that stops right before the run is not started, and the charts go away", async ({ page }) => {
+  const stubs = await stubApi(page, { ...BUSY_HOME });
+  const asked: unknown[] = [];
+  await page.route("**/dashboards/*:run", (route) => {
+    const sent = route.request().postDataJSON() as { panels: string[]; version: number };
+    asked.push(sent);
+    const error = { state: "failed", error_class: "KRISHIV_STATEMENT_NOT_RUN", message: "It did not run." };
+    return route.fulfill({
+      json: { version: sent.version, compute: "default", panels: sent.panels.map((panel) => ({ panel, ...error })) },
+    });
+  });
+  await page.goto("/w/acme");
+  await expect.poll(() => asked.length).toBe(1);
+  await expect(main(page).locator(".db-panel")).toHaveCount(0);
+  await expect(rows(page, "Next runs")).toHaveCount(2);
+  await stubs.idle();
+  expect(asked).toEqual([expect.objectContaining({ only_running: true })]);
 });
 
 test("a compute that is about to stop is left to stop", async ({ page }) => {

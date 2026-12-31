@@ -2776,6 +2776,7 @@ async fn another_module_starts_statements_as_the_caller() -> TestResult {
     let request = |compute| StartStatements {
         workspace_id: w.key.workspace_id,
         compute,
+        only_running: false,
         recorder: &recorder,
         statements: ["SELECT :a", "SELECT 2"]
             .map(|text| StartStatement {
@@ -2845,6 +2846,7 @@ async fn another_module_starts_statements_as_the_caller() -> TestResult {
     let write = StartStatements {
         workspace_id: w.key.workspace_id,
         compute: Some("etl"),
+        only_running: false,
         recorder: &recorder,
         statements: vec![StartStatement {
             text: "INSERT INTO t VALUES (1)".to_owned(),
@@ -2885,6 +2887,7 @@ async fn a_stopped_compute_refuses_each_statement_started() -> TestResult {
     let request = StartStatements {
         workspace_id: w.key.workspace_id,
         compute: Some("etl"),
+        only_running: false,
         recorder: &recorder,
         statements: vec![StartStatement {
             text: "SELECT 1".to_owned(),
@@ -2897,6 +2900,52 @@ async fn a_stopped_compute_refuses_each_statement_started() -> TestResult {
         .map(|s| s.as_ref().err().and_then(ApiError::class))
         .collect();
     assert_eq!(classes, [Some("KRISHIV_COMPUTE_STOPPED")]);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_statement_only_for_a_running_compute_does_not_start_it() -> TestResult {
+    let w = World::new("stmtapionlyrun").await?;
+    let api = StatementApi::new(
+        w.db.store.clone(),
+        w.access.clone(),
+        w.engine.clone(),
+        w.clock.clone(),
+    );
+    let caller = Caller {
+        org_id: w.key.org_id,
+        principal_id: w.principal,
+    };
+    let recorder = Recorder::default();
+    let request = |only_running| StartStatements {
+        workspace_id: w.key.workspace_id,
+        compute: Some("etl"),
+        only_running,
+        recorder: &recorder,
+        statements: vec![StartStatement {
+            text: "SELECT 1".to_owned(),
+            parameters: Parameters::None,
+        }],
+    };
+    let class = |started: &[Result<_, ApiError>]| {
+        let error = started.first().and_then(|s| s.as_ref().err());
+        error.and_then(ApiError::class).map(str::to_owned)
+    };
+    let not_run = Some("KRISHIV_STATEMENT_NOT_RUN".to_owned());
+
+    let started = api.start(&caller, request(true)).await?;
+    assert_eq!(class(&started), not_run);
+    assert_eq!(desired(&w).await?, "stopped");
+    // Without the flag the same statement asks for the start; one that comes while it waits is still refused.
+    let started = api.start(&caller, request(false)).await?;
+    assert_eq!(class(&started), None);
+    assert_eq!(desired(&w).await?, "queued");
+    let started = api.start(&caller, request(true)).await?;
+    assert_eq!(class(&started), not_run);
+
+    serving(&w).await?;
+    let started = api.start(&caller, request(true)).await?;
+    assert_eq!(class(&started), None);
     Ok(())
 }
 

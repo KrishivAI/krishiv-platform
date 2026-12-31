@@ -108,6 +108,8 @@ pub struct RunBrief {
     pub state: String,
     /// When it was queued.
     pub queued_at: String,
+    /// When it ended.
+    pub ended_at: Option<String>,
 }
 
 /// A job as the API answers it.

@@ -17810,6 +17810,13 @@
       "RunBrief": {
         "description": "A run in [`Job::recent_runs`].",
         "properties": {
+          "ended_at": {
+            "description": "When it ended.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
             "description": "`run_…`.",
             "type": "string"
@@ -17834,6 +17841,10 @@
         "additionalProperties": false,
         "description": "`POST /dashboards/{dashboard}:run`: one statement a panel, each run as the caller.",
         "properties": {
+          "only_running": {
+            "description": "Only while the compute runs: a stopped compute is not started, and each panel says that it did not run.",
+            "type": "boolean"
+          },
           "panels": {
             "description": "Only these panels, by `id`; every panel when absent.",
             "items": {

@@ -114,6 +114,13 @@ describe("withValues", () => {
     expect(value("boolean", "false")).toEqual({ value: false, type: "BOOLEAN" });
     for (const at of ["2026-12-01 09:30:00Z", "2026-12-01T09:30+01:00", "2026-12-01T09:30:00.5Z"])
       expect(value("timestamp", at)).toEqual({ value: at, type: "TIMESTAMP" });
+    // As the server's run reads it: to the microsecond, cut and not rounded.
+    for (const [at, cut] of [
+      ["2026-12-01T09:30:00.123456Z", "2026-12-01T09:30:00.123456Z"],
+      ["2026-12-01T09:30:00.1234567Z", "2026-12-01T09:30:00.123456Z"],
+      ["2026-12-01T09:30:00.999999999+01:00", "2026-12-01T09:30:00.999999+01:00"],
+    ] as const)
+      expect(value("timestamp", at)).toEqual({ value: cut, type: "TIMESTAMP" });
     for (const at of ["2026-12-01", "2026-12-01T09:30:00", "2026-12-01T:::Z"])
       expect(value("timestamp", at), at).toBeUndefined();
   });

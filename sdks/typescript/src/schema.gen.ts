@@ -12882,6 +12882,8 @@ export interface components {
         };
         /** @description A run in [`Job::recent_runs`]. */
         RunBrief: {
+            /** @description When it ended. */
+            ended_at?: string | null;
             /** @description `run_…`. */
             id: string;
             /** @description When it was queued. */
@@ -12891,6 +12893,8 @@ export interface components {
         };
         /** @description `POST /dashboards/{dashboard}:run`: one statement a panel, each run as the caller. */
         RunDashboard: {
+            /** @description Only while the compute runs: a stopped compute is not started, and each panel says that it did not run. */
+            only_running?: boolean;
             /** @description Only these panels, by `id`; every panel when absent. */
             panels?: string[] | null;
             /**

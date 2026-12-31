@@ -31,19 +31,22 @@ const nameTaken = (error: unknown) => error instanceof ApiError && error.errorCl
 const NUMBERED = 5;
 /** How many names are tried before the server's refusal is shown. */
 const TRIES = 8;
+/** The server's longest name. */
+const MAX_NAME = 64;
 
 /** Creates an empty dashboard from its title. The server also wants a name of its own kind: where the one made from
  * the title is taken, the next one is tried; a title without a Latin letter gives the same name as every other such one,
  * so counting on would end somewhere. `held` keeps each try's name and key until one succeeds: when no answer came, the
  * dashboard may have been made, and the same try again then gets that one and not a second. */
 export async function createNamed(ws: string, title: string, held: Map<string, string>): Promise<DashboardObject> {
-  const base = nameOf(title).slice(0, 60) || "dashboard";
+  const base = nameOf(title) || "dashboard";
   for (let n = 1; ; n += 1) {
     const of = JSON.stringify([ws, title, n]);
     const key = held.get(of) ?? crypto.randomUUID();
     held.set(of, key);
     // The end is taken from the key, so the same try has the same name.
-    const name = n === 1 ? base : `${base}_${n <= NUMBERED ? n : key.slice(0, 8)}`;
+    const end = n === 1 ? "" : `_${n <= NUMBERED ? n : key.slice(0, 8)}`;
+    const name = base.slice(0, MAX_NAME - end.length).replace(/_+$/, "") + end;
     try {
       const made = await createDashboard(ws, name, blankDocument(title), key);
       held.clear();

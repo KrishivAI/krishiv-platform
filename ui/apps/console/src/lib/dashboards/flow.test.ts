@@ -76,6 +76,23 @@ describe("adding and removing", () => {
     expect(added && cells(added.doc)).toEqual(["a 0,0 12x4", "c 0,4 6x4", "panel_1 6,4 6x2"]);
   });
 
+  it("leaves cells somebody placed where they are", () => {
+    // Two half-width panels under each other, a gap, and one at the right.
+    const placed = doc([panel("a", 0, 0), panel("b", 0, 4), panel("c", 6, 12)]);
+    expect(cells(without(placed, "a"))).toEqual(["b 0,4 6x4", "c 6,12 6x4"]);
+    expect(cells(without(placed, "c"))).toEqual(["a 0,0 6x4", "b 0,4 6x4"]);
+    const note = { title: "Note", source: { type: "none" }, viz: { type: "text", markdown: "x" } } as const;
+    const added = appendNew(placed, note);
+    expect(added && cells(added.doc)).toEqual(["a 0,0 6x4", "b 0,4 6x4", "c 6,12 6x4", "panel_1 0,16 6x2"]);
+    const beside = appendNew(without(placed, "c"), note);
+    expect(beside && cells(beside.doc)).toEqual(["a 0,0 6x4", "b 0,4 6x4", "panel_1 6,4 6x2"]);
+    // The place beside the last is taken by a tall one of the row before.
+    const tall = doc([panel("a", 6, 0, 6, 9), panel("b", 0, 4)]);
+    const under = appendNew(tall, note);
+    expect(under && cells(under.doc)).toEqual(["a 6,0 6x9", "b 0,4 6x4", "panel_1 0,9 6x2"]);
+    for (const one of [added, beside, under]) expect(problems(one?.doc ?? {})).toEqual([]);
+  });
+
   it("stops at the server's number of panels", () => {
     const full = doc(Array.from({ length: MAX_PANELS }, (_, i) => panel(`p${i}`, 0, i, 12, 1)));
     expect(appendNew(full, { title: "x", source: { type: "none" }, viz: { type: "text", markdown: "x" } })).toBeNull();
