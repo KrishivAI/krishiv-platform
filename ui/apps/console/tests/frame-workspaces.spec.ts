@@ -135,7 +135,7 @@ test.describe("one workspace or several", () => {
     await page.goto("/w/acme/catalog");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Data");
     await stubs.idle();
-    await expect(page).toHaveTitle("Catalog · Krishiv Console");
+    await expect(page).toHaveTitle("Tables · Krishiv Console");
     await expect(page.getByRole("banner")).toContainText("Acme Data");
     await expect(page.locator("body")).not.toContainText(/\bacme\b/);
   });
@@ -175,7 +175,7 @@ test.describe("one workspace or several", () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Workspaces");
     await expect(page.getByRole("main").getByRole("link", { name: "acme" })).toBeVisible();
     await page.goto("/w/acme/catalog");
-    await expect(page).toHaveTitle("Catalog · acme · Krishiv Console");
+    await expect(page).toHaveTitle("Tables · acme · Krishiv Console");
     for (const width of [1280, 1000]) {
       await page.setViewportSize({ width, height: 800 });
       await expect(page.getByRole("banner").getByText("acme", { exact: true })).toBeVisible();

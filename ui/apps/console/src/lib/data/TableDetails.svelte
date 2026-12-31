@@ -80,12 +80,7 @@
   <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- addressOf writes a resolved address -->
   <a class="k-btn" href={addressOf(ws, ...names)}>{m.open()}</a>
   {#if mayQuery}
-    <button
-      class={["k-btn", phone && "k-btn--primary"]}
-      type="button"
-      disabled={query.isPending}
-      onclick={() => query.mutate({ ws, names })}
-    >
+    <button class="k-btn" type="button" disabled={query.isPending} onclick={() => query.mutate({ ws, names })}>
       {m.query()}
     </button>
   {/if}
@@ -145,7 +140,6 @@
     overflow-wrap: anywhere;
   }
   .columns td {
-    font-family: var(--mono);
-    font-size: var(--t-data);
+    font: var(--t-data);
   }
 </style>

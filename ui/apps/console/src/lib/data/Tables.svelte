@@ -143,6 +143,7 @@
 
 <style>
   h2 {
-    margin: var(--space-6) 0 var(--space-2);
+    margin: var(--space-8) 0 var(--space-2);
+    font: var(--t-section);
   }
 </style>
