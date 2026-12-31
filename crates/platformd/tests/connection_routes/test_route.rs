@@ -966,7 +966,14 @@ async fn what_happens_while_the_password_opens_decides_who_gets_it() -> TestResu
     assert!(!body.to_string().contains(MARK));
     b.assert_failed(id, "KRISHIV_CONNECTION_CHANGED").await?;
 
-    // Another organization came. The last one here: the install keeps it.
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_organization_that_comes_while_the_password_opens_keeps_it_back() -> TestResult {
+    let mut b = bench().await?;
+    let slow = Slow(RootConnectionSecrets::new(Some(Arc::clone(&b.keys))));
+    b.external = External::new(b.w.db.store.clone(), Arc::new(slow)).with_wait(Duration::ZERO);
     let id = b.begun().await?;
     assert_eq!(b.claim(ONE).await?, Some(id));
     let come = async {
