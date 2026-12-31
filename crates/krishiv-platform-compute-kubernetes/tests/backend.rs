@@ -137,6 +137,13 @@ impl Cluster for Fake {
         name: &str,
     ) -> Result<Option<KrishivCluster>, ApiError> {
         let mut state = self.state();
+        // `platformd` has rights only in the organizations' namespaces: elsewhere the answer is 403, not 404.
+        if !state.namespaces.is_empty() && !state.namespaces.contains_key(namespace) {
+            return Err(ApiError::Status {
+                code: 403,
+                message: format!("{name} is forbidden in the namespace {namespace}"),
+            });
+        }
         let found = state.objects.get(name).filter(|o| is_in(o, namespace));
         let found = found.cloned();
         if std::mem::take(&mut state.vanish) {
@@ -909,8 +916,9 @@ async fn a_namespace_that_is_not_the_organizations_own_gets_no_member() -> Resul
             fake.state().namespaces.insert(home.clone(), labels);
         }
         let made = b.create(&of(ORG_B, 10)).await;
+        let says = format!("namespace {home} does not ");
         assert!(
-            matches!(&made, Err(BackendError::Unavailable { reason }) if reason.contains(&home)),
+            matches!(&made, Err(BackendError::Unavailable { reason }) if reason.contains(&says)),
             "{made:?}"
         );
         assert!(fake.state().objects.is_empty() && fake.state().secrets.is_empty());

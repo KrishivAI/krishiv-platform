@@ -527,11 +527,12 @@ impl<C: Cluster, P: ReadyProbe> ComputeBackend for KubernetesBackend<C, P> {
             member: spec.member_id,
         };
         let made = reference(at.member, &at.namespace);
+        // First: in a namespace that is not made yet, `platformd` has no rights, and a read there only says 403.
+        self.check_namespace(&at.namespace, spec.org_id).await?;
         if self.get(&at).await?.is_some() {
             return Ok(made);
         }
         let object = self.object(spec)?;
-        self.check_namespace(&at.namespace, spec.org_id).await?;
         match self.write_all(&at, spec, &object).await {
             Ok(()) => Ok(made),
             Err(e) => {
