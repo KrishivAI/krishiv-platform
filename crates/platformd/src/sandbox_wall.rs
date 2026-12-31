@@ -88,6 +88,7 @@ pub fn wall_ports(
         backup: _,
         jobs: _,
         mail: _,
+        compute: _,
     } = config;
     let listeners = [
         ("public", Some(public)),
@@ -171,6 +172,7 @@ mod tests {
             computes: None,
             jobs: JobSettings::default(),
             mail: MailSettings::default(),
+            compute: Default::default(),
             storage_root: None,
             samples_dir: None,
             egress: Egress::default(),

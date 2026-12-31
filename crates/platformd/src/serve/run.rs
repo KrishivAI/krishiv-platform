@@ -11,7 +11,6 @@ use std::sync::atomic::Ordering;
 use krishiv_platform_api::serve::{serve_tcp, serve_unix};
 use krishiv_platform_catalog::branches::expiry::BranchExpiry;
 use krishiv_platform_catalog::trash::{HARD_KINDS, ROWS_ONLY_KINDS};
-use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_computes::statement_api::{BudgetStops, EngineReattach};
 use krishiv_platform_computes::statements::statements_work;
 use krishiv_platform_computes::{router_stream::ChangesRemoval, wake_route};
@@ -123,7 +122,7 @@ impl Started {
         // The diagnoses of failed and cancelled queries (OP-1 piece 6), with the size list the computes run at.
         let diagnoses = Diagnoses::new(
             self.store.clone(),
-            memory_of_size(SizeList::open_default()),
+            memory_of_size(self.sizes.clone()),
             Arc::clone(&counters),
             Arc::new(log_diagnoses_failure),
         );
@@ -138,7 +137,7 @@ impl Started {
         .chain([Arc::new(diagnoses) as _, Arc::new(alerts) as _])
         .chain(krishiv_platform_api::housekeeping::api_work())
         .chain([
-            Arc::new(UsageSplit::new(self.store.clone(), size_cores())) as _,
+            Arc::new(UsageSplit::new(self.store.clone(), size_cores(&self.sizes))) as _,
             Arc::new(UsageLate::new(self.store.clone(), counters.clone())) as _,
             Arc::new(UsageExpire::default()) as _,
             Arc::new(ReportExpire::default()) as _,
@@ -146,8 +145,8 @@ impl Started {
             Arc::new(BudgetWatch::new(
                 self.store.clone(),
                 Sizes {
-                    cores: size_cores(),
-                    rates: size_rates(),
+                    cores: size_cores(&self.sizes),
+                    rates: size_rates(&self.sizes),
                 },
             )) as _,
         ])
@@ -376,6 +375,7 @@ impl Started {
                 keys: Some(self.keys),
             };
             let admission = self.admission;
+            let sizes = self.sizes;
             let ingest = self.ingest;
             let metrics = Arc::clone(&self.ready.metrics);
             let setup = match (self.computes, self.authority.clone()) {
@@ -403,6 +403,7 @@ impl Started {
                         storage_folder,
                         readers,
                         admission,
+                        sizes,
                         metrics,
                         ingest,
                         listener_names,

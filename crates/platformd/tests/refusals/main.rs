@@ -194,6 +194,7 @@ impl World {
             limits: RequestLimits::default(),
             jobs: JobSettings::default(),
             mail: MailSettings::default(),
+            compute: Default::default(),
             storage_root: None,
             samples_dir: None,
             mcp_spool_dir: None,

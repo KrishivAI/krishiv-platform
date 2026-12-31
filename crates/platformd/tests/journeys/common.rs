@@ -37,7 +37,7 @@ use platformd::managed::StorageRoot;
 use platformd::object_store::ObjectStoreConfig;
 use platformd::programs_tls::ProgramsTlsConfig;
 use platformd::serve::{ServeConfig, ServeError, start};
-use platformd::settings_file::{JobSettings, MailSettings};
+use platformd::settings_file::{ComputeSettings, JobSettings, MailSettings};
 use serde_json::{Value, json};
 use tokio::net::TcpStream;
 use tokio::runtime::Handle;
@@ -226,7 +226,7 @@ impl Install {
     ) -> Result<Self, Box<dyn Error>> {
         let engine = std::env::var("KRISHIV_PLATFORM_TEST_ENGINE")
             .map_err(|e| format!("KRISHIV_PLATFORM_TEST_ENGINE: {e}"))?;
-        Self::configured(None, Some((engine, ports))).await
+        Self::configured(None, Some((engine, ports)), ComputeSettings::default()).await
     }
 
     /// [`Install::start_with_engine`] with an engine binary that is not there: the scheduler starts runs, and no compute
@@ -234,7 +234,12 @@ impl Install {
     pub(crate) async fn start_without_engine(
         ports: RangeInclusive<u16>,
     ) -> Result<Self, Box<dyn Error>> {
-        Self::configured(None, Some(("/nonexistent/krishiv".to_owned(), ports))).await
+        Self::configured(
+            None,
+            Some(("/nonexistent/krishiv".to_owned(), ports)),
+            ComputeSettings::default(),
+        )
+        .await
     }
 
     /// [`Install::start`] with an object store. The test's store is on loopback, which serves a console opened on this
@@ -242,12 +247,18 @@ impl Install {
     pub(crate) async fn start_with(
         object_store: Option<ObjectStoreConfig>,
     ) -> Result<Self, Box<dyn Error>> {
-        Self::configured(object_store, None).await
+        Self::configured(object_store, None, ComputeSettings::default()).await
+    }
+
+    /// [`Install::start`] with this `[compute]` section.
+    pub(crate) async fn start_priced(compute: ComputeSettings) -> Result<Self, Box<dyn Error>> {
+        Self::configured(None, None, compute).await
     }
 
     async fn configured(
         object_store: Option<ObjectStoreConfig>,
         engine: Option<(String, RangeInclusive<u16>)>,
+        compute: ComputeSettings,
     ) -> Result<Self, Box<dyn Error>> {
         let origin = if object_store.is_some() {
             "http://localhost:8470"
@@ -343,6 +354,7 @@ impl Install {
             limits: RequestLimits::default(),
             jobs: JobSettings::default(),
             mail: MailSettings::default(),
+            compute,
             egress: Egress::default(),
             oidc_secrets: EnvOrFile::env_only(),
         })

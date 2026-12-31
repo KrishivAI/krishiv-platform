@@ -601,6 +601,7 @@ class BudgetStatus(TypedDict):
     cancelled: Required[int]
     cores_missing_sizes: Required[list[str]]
     cost_missing_sizes: Required[list[str]]
+    currency: NotRequired[Union[str, None]]
     failed: Required[int]
     forecast: NotRequired[Union[int, None]]
     forecast_date: NotRequired[Union[str, None]]
@@ -3960,6 +3961,7 @@ class Run(TypedDict):
 
     actor: NotRequired[Union["JobPrincipal", None]]
     cost: NotRequired[Union[int, None]]
+    currency: NotRequired[Union[str, None]]
     ended_at: NotRequired[Union[str, None]]
     fire_time: NotRequired[Union[str, None]]
     first_job_version: NotRequired[Union[int, None]]
@@ -4756,6 +4758,7 @@ UsageBody = TypedDict(
         "cores_missing_sizes": "Required[list[str]]",
         "cost": "NotRequired[Union[int, None]]",
         "cost_missing_sizes": "Required[list[str]]",
+        "currency": "NotRequired[Union[str, None]]",
         "from": "Required[str]",
         "group_by": "Required[list[str]]",
         "groups": "Required[list[\"Group\"]]",
@@ -4779,6 +4782,7 @@ class UsageForecast(TypedDict):
     """What the present month has cost and is expected to cost."""
 
     cost_missing_sizes: Required[list[str]]
+    currency: NotRequired[Union[str, None]]
     expected: NotRequired[Union[int, None]]
     month: Required[str]
     pace_days: NotRequired[Union[int, None]]

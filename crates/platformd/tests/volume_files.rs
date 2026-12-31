@@ -197,6 +197,7 @@ impl World {
             limits: RequestLimits::default(),
             jobs: JobSettings::default(),
             mail: MailSettings::default(),
+            compute: Default::default(),
         })
     }
 

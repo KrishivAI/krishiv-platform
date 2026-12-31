@@ -665,6 +665,13 @@ pub const XORG_COLUMN_GRANTS: &[XorgColumnGrant] = &[
         ],
         why: "the sandbox manager's claim and the fenced writes of a pass (sandboxes.md sections 3.1, 3.2, 10)",
     },
+    XorgColumnGrant {
+        table: "alert_states",
+        privilege: "SELECT",
+        columns: &["firing"],
+        why: "the alert evaluator's count of the alerts that fire, a yes or no and never the state, a number or an \
+              identity of a person (T12, DB1-c)",
+    },
 ];
 
 /// Tenant tables whose migration passes `xorg_select` as a column list (a records table: its tenancy columns,

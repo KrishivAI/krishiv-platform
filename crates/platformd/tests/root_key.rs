@@ -68,6 +68,7 @@ fn config(db: &TestDb, root_key: RootKeyFiles) -> ServeConfig {
         admission: Admission::default(),
         jobs: JobSettings::default(),
         mail: MailSettings::default(),
+        compute: Default::default(),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),
         limits: RequestLimits::default(),

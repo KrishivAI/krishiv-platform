@@ -3024,6 +3024,13 @@
             },
             "type": "array"
           },
+          "currency": {
+            "description": "What the amounts of a `cost` budget are in, as three capital letters; null when the operator set no currency.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "failed": {
             "description": "The cancels that got no answer. They are tried again.",
             "format": "int64",
@@ -17801,6 +17808,13 @@
               "null"
             ]
           },
+          "currency": {
+            "description": "What `cost` is in, as three capital letters; null when the operator set no currency.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "ended_at": {
             "description": "When it ended.",
             "type": [
@@ -21233,6 +21247,13 @@
             },
             "type": "array"
           },
+          "currency": {
+            "description": "What `cost` is in, as three capital letters; null when the operator set no currency.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "from": {
             "description": "The range's start (RFC 3339), inclusive.",
             "format": "date-time",
@@ -21345,6 +21366,13 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "currency": {
+            "description": "What the amounts are in, as three capital letters; null when the operator set no currency.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "expected": {
             "description": "The cost at the month's end: `spent`, and the median daily cost of the last full days for each day after today.",
@@ -34595,7 +34623,7 @@
             }
           }
         },
-        "summary": "Creates an alert on a saved query the caller may read; it runs as the caller, in the version of the query the body names (another is current: `409`). Alerts are not evaluated on their schedule yet, only by `:evaluate`.",
+        "summary": "Creates an alert on a saved query the caller may read; it runs as the caller, in the version of the query the body names (another is current: `409`). The server evaluates an enabled alert every `every_minutes`.",
         "x-krishiv-needs": {
           "resource_kind": "alert",
           "verb": "create"

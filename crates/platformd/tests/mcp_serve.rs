@@ -138,6 +138,7 @@ fn config(
         limits: RequestLimits::default(),
         jobs: JobSettings::default(),
         mail: MailSettings::default(),
+        compute: Default::default(),
         computes: Some(Computes::Local(LocalComputes {
             engine: MemberEngine {
                 artifact: EngineArtifact::Binary(engine.into()),
