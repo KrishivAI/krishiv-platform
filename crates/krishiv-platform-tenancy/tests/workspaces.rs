@@ -717,7 +717,7 @@ async fn an_unset_setting_reads_as_its_default_at_version_0() -> TestResult {
         .call(
             f.admin,
             "GET",
-            "/api/v1/w/Sales/settings/run_code",
+            "/api/v1/w/Sales/settings/owner_team.required",
             None,
             None,
         )
@@ -807,7 +807,7 @@ async fn the_sandbox_settings_are_read_together_with_their_defaults() -> TestRes
 async fn a_put_makes_version_1_then_raises_it_and_a_stale_tag_is_412() -> TestResult {
     let f = fixture().await?;
     let ws = f.create_active("sales").await?;
-    let url = setting(ws, "run_code");
+    let url = setting(ws, "owner_team.required");
     let first = f
         .call(
             f.admin,
@@ -837,7 +837,7 @@ async fn a_put_makes_version_1_then_raises_it_and_a_stale_tag_is_412() -> TestRe
         .call(
             f.admin,
             "PUT",
-            &setting(ws, "kernel_secrets"),
+            &setting(ws, "kernel_internet"),
             Some(json!({"value": true})),
             Some("\"4\""),
         )
@@ -851,7 +851,7 @@ async fn a_put_makes_version_1_then_raises_it_and_a_stale_tag_is_412() -> TestRe
         .call(
             f.admin,
             "PUT",
-            &setting(ws, "kernel_secrets"),
+            &setting(ws, "kernel_internet"),
             Some(json!({"value": true})),
             None,
         )
@@ -869,7 +869,7 @@ async fn a_put_makes_version_1_then_raises_it_and_a_stale_tag_is_412() -> TestRe
     assert_eq!(
         f.count(
             "SELECT count(DISTINCT subject_id) FROM outbox WHERE type = 'workspace_setting.set' \
-             AND data::jsonb ->> 'key' = 'run_code'"
+             AND data::jsonb ->> 'key' = 'owner_team.required'"
         )
         .await?,
         1
@@ -884,7 +884,7 @@ async fn a_put_makes_version_1_then_raises_it_and_a_stale_tag_is_412() -> TestRe
     assert_eq!(
         f.count(
             "SELECT count(*) FROM outbox WHERE type = 'workspace_setting.set' \
-             AND data::jsonb ->> 'key' = 'run_code' AND seq = (data::jsonb ->> 'value' = 'false')::int + 1"
+             AND data::jsonb ->> 'key' = 'owner_team.required' AND seq = (data::jsonb ->> 'value' = 'false')::int + 1"
         )
         .await?,
         2
@@ -984,13 +984,13 @@ async fn raced_put(
     let mut other = f.db.store.workspace(f.org, ws).await?;
     sqlx::query(
         "INSERT INTO workspace_settings (org_id, workspace_id, key, value, version) \
-         VALUES ($1, $2, 'run_code', 'true', 1)",
+         VALUES ($1, $2, 'owner_team.required', 'true', 1)",
     )
     .bind(f.org)
     .bind(ws)
     .execute(&mut *other)
     .await?;
-    let url = setting(ws, "run_code");
+    let url = setting(ws, "owner_team.required");
     let (answer, committed) = tokio::join!(
         f.call(
             f.admin,
@@ -1279,15 +1279,20 @@ async fn a_setting_refuses_a_bad_shape_an_unknown_key_and_a_creating_workspace()
         .call(
             f.admin,
             "PUT",
-            &setting(ws, "run_code"),
+            &setting(ws, "owner_team.required"),
             Some(json!({"value": "yes"})),
             None,
         )
         .await?;
     assert_eq!(bad.status, StatusCode::BAD_REQUEST);
     assert_eq!(bad.body["error"]["details"][0]["field"], "value");
-    // `statement.read_threshold_bytes` was on the list while nothing read it.
-    for key in ["colour", "statement.read_threshold_bytes"] {
+    // All but the first were on the list while nothing read them.
+    for key in [
+        "colour",
+        "statement.read_threshold_bytes",
+        "run_code",
+        "kernel_secrets",
+    ] {
         for method in ["GET", "PUT"] {
             let body = (method == "PUT").then(|| json!({"value": true}));
             let unknown = f
@@ -1301,7 +1306,7 @@ async fn a_setting_refuses_a_bad_shape_an_unknown_key_and_a_creating_workspace()
         .call(
             f.admin,
             "PUT",
-            &setting(new, "run_code"),
+            &setting(new, "owner_team.required"),
             Some(json!({"value": true})),
             None,
         )
@@ -1319,7 +1324,11 @@ async fn a_setting_refuses_a_bad_shape_an_unknown_key_and_a_creating_workspace()
         [json!([
             "workspace_setting.set",
             "not_ready",
-            ["workspace_setting", "run_code", "run_code"]
+            [
+                "workspace_setting",
+                "owner_team.required",
+                "owner_team.required"
+            ]
         ])]
     );
     Ok(())
@@ -1333,14 +1342,20 @@ async fn a_member_reads_settings_but_only_an_admin_sets_them() -> TestResult {
     let theirs = f.create_active("theirs").await?;
     f.join(member, mine).await?;
     let read = f
-        .call(member, "GET", &setting(mine, "run_code"), None, None)
+        .call(
+            member,
+            "GET",
+            &setting(mine, "owner_team.required"),
+            None,
+            None,
+        )
         .await?;
     assert_eq!(read.status, StatusCode::OK);
     let refused = f
         .call(
             member,
             "PUT",
-            &setting(mine, "run_code"),
+            &setting(mine, "owner_team.required"),
             Some(json!({"value": true})),
             None,
         )
@@ -1353,7 +1368,7 @@ async fn a_member_reads_settings_but_only_an_admin_sets_them() -> TestResult {
         .call(
             member,
             "PUT",
-            &setting(mine, "run_code"),
+            &setting(mine, "owner_team.required"),
             Some(json!({"value": true})),
             None,
         )
@@ -1362,14 +1377,26 @@ async fn a_member_reads_settings_but_only_an_admin_sets_them() -> TestResult {
     for method in ["GET", "PUT"] {
         let body = (method == "PUT").then(|| json!({"value": true}));
         let hidden = f
-            .call(member, method, &setting(theirs, "run_code"), body, None)
+            .call(
+                member,
+                method,
+                &setting(theirs, "owner_team.required"),
+                body,
+                None,
+            )
             .await?;
         assert_eq!(hidden.status, StatusCode::NOT_FOUND, "{method}");
     }
     // A deleted workspace has no settings to read.
     f.call(f.admin, "DELETE", &path(theirs), None, None).await?;
     let gone = f
-        .call(f.admin, "GET", &setting(theirs, "run_code"), None, None)
+        .call(
+            f.admin,
+            "GET",
+            &setting(theirs, "owner_team.required"),
+            None,
+            None,
+        )
         .await?;
     assert_eq!(gone.status, StatusCode::NOT_FOUND);
     Ok(())
@@ -1598,7 +1625,7 @@ async fn a_workspace_admin_with_no_membership_row_sees_and_renames_it() -> TestR
         .call(
             bound,
             "PUT",
-            &setting(ws, "run_code"),
+            &setting(ws, "owner_team.required"),
             Some(json!({"value": true})),
             None,
         )
@@ -1965,7 +1992,7 @@ async fn every_change_leaves_one_record_and_a_refused_one_leaves_none_allowed() 
         )
         .await?;
     assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.body);
-    let key = "run_code";
+    let key = "owner_team.required";
     let set = f
         .call(
             f.admin,
@@ -2098,7 +2125,7 @@ async fn a_change_that_fails_leaves_one_failed_record_and_no_change() -> TestRes
         ("POST", retry, None, None, 409),
         (
             "PUT",
-            setting(id, "run_code"),
+            setting(id, "owner_team.required"),
             Some(json!({"value": true})),
             stale,
             412,
@@ -2157,7 +2184,11 @@ async fn a_change_that_fails_leaves_one_failed_record_and_no_change() -> TestRes
             of(
                 "workspace_setting.set",
                 "conflict",
-                json!(["workspace_setting", "run_code", "run_code"])
+                json!([
+                    "workspace_setting",
+                    "owner_team.required",
+                    "owner_team.required"
+                ])
             ),
             of(
                 "organization.update",

@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- Change one name, yours or a passkey's. Loaded when first opened, for the page's size budget. -->
+<!-- Change one name, yours, a passkey's or the organization's. Loaded when first opened, for the page's size budget. -->
 <script lang="ts">
   import { createMutation } from "@tanstack/svelte-query";
   import { untrack } from "svelte";
@@ -38,7 +38,12 @@
   function confirm() {
     const name = typed.trim();
     // The server's rule for a trimmed name.
-    if (name === "" || [...name].length > 255) refuse(m.nameRule());
+    const problem = naming.problem
+      ? naming.problem(name)
+      : name === "" || [...name].length > 255
+        ? m.nameRule()
+        : undefined;
+    if (problem) refuse(problem);
     else if (name === naming.current()) open = false;
     else save.mutate(name);
   }

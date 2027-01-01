@@ -23,7 +23,7 @@ export const MAX_DBT_THREADS = 16;
 export const MAX_DBT_MINUTES = 15;
 export const DBT_COMMANDS = ["build", "run", "test", "seed", "snapshot"] as const;
 const MAX_NAME_CHARS = 128;
-export const TASK_KINDS = ["sql", "python", "condition", "run_job", "for_each", "ingest", "dbt"] as const;
+export const TASK_KINDS = ["sql", "python", "condition", "run_job", "for_each", "container", "ingest", "dbt"] as const;
 export type TaskKind = (typeof TASK_KINDS)[number];
 export const OVERLAPS = ["skip", "queue", "replace"] as const;
 export type Overlap = (typeof OVERLAPS)[number];
@@ -67,7 +67,7 @@ export type TaskValues = {
   /** What the saved task says that the form does not show: sent back as it came. */
   saved?: Pick<
     TaskDefinition,
-    "run_if" | "parameters" | "items" | "concurrency" | "task" | "capture_result" | "ingest"
+    "run_if" | "parameters" | "items" | "concurrency" | "task" | "capture_result" | "ingest" | "image" | "command"
   >;
 };
 export type TriggerValues = { expression: string; timeZone: string; overlap: Overlap };
@@ -167,13 +167,25 @@ function ownFields(
   t: TaskValues,
 ): Pick<
   TaskDefinition,
-  "statements" | "file" | "expression" | "job" | "parameters" | "items" | "concurrency" | "task" | "ingest" | "dbt"
+  | "statements"
+  | "file"
+  | "expression"
+  | "job"
+  | "parameters"
+  | "items"
+  | "concurrency"
+  | "task"
+  | "ingest"
+  | "image"
+  | "command"
+  | "dbt"
 > {
   if (t.kind === "sql") return { statements: t.statements.map((s) => s.trim()).filter((s) => s !== "") };
   if (t.kind === "python") return { file: t.file.trim() };
   if (t.kind === "condition") return { expression: t.expression.trim() };
   if (t.kind === "dbt") return { dbt: dbtOf(t.dbt) };
   if (t.kind === "ingest") return { ingest: t.saved?.ingest };
+  if (t.kind === "container") return { image: t.saved?.image, command: t.saved?.command };
   if (t.kind === "run_job")
     return { job: t.job.trim(), ...(t.saved?.parameters ? { parameters: t.saved.parameters } : {}) };
   const { items, concurrency, task } = t.saved ?? {};
@@ -333,7 +345,7 @@ export function unclaimed(p: Problems, v: JobFormValues): [pointer: string, prob
     lists.push(`${at}/after`);
     if (t.kind === "sql") lists.push(`${at}/statements`);
     else if (t.kind === "dbt") for (const f of Object.keys(t.dbt)) own.add(`${at}/dbt/${f}`);
-    else if (t.kind !== "for_each" && t.kind !== "ingest")
+    else if (t.kind !== "for_each" && t.kind !== "ingest" && t.kind !== "container")
       own.add(`${at}/${t.kind === "python" ? "file" : t.kind === "condition" ? "expression" : "job"}`);
   });
   v.triggers.forEach((_, i) => {

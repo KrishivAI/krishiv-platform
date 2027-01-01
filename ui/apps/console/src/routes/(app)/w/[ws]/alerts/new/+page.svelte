@@ -10,7 +10,7 @@
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import AlertForm, { type AlertSave } from "#lib/alerts/AlertForm.svelte";
   import { emptyAlert } from "#lib/alerts/form.ts";
-  import NotScheduled from "#lib/alerts/NotScheduled.svelte";
+  import NotNotified from "#lib/alerts/NotNotified.svelte";
   import { alertKey, alertsKey, createAlert } from "#lib/alerts/queries.ts";
   import { cameFrom } from "#lib/came-from.svelte.ts";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
@@ -47,7 +47,7 @@
     <Empty title={m.newAlert()} body={m.noRightCreate()} icon="lock" />
   {:else}
     <div class="al-stack">
-      <NotScheduled />
+      <NotNotified />
       <AlertForm {ws} bind:values busy={create.isPending} error={create.error} onsubmit={(s) => create.mutateAsync(s)}>
         {#snippet cancel()}
           <a class="k-btn" href={back.path}>{e.cancel()}</a>

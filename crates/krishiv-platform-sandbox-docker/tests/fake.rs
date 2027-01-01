@@ -877,6 +877,25 @@ async fn only_a_task_with_files_lets_the_manager_at_its_data_channel() {
     }
 }
 
+/// The agent tells callers apart by name, so an ingress with the manager's name would control the session.
+#[tokio::test]
+async fn a_session_whose_ingress_has_the_managers_name_is_refused() {
+    let fake = engine();
+    let mut config = config();
+    config.callers.data = Some(config.callers.control.clone());
+    let backend = open(&fake, &config).await;
+    let mut spec = spec(&config);
+    spec.profile = Profile::Session;
+    spec.command = None;
+    spec.ingress_from = Some(IngressRole::KernelRelay);
+    refused(
+        backend.create(&spec).await,
+        "has the name of the caller that controls sandboxes",
+    );
+    assert!(fake.is_empty(), "nothing is left");
+    assert!(fake.state().uploads.is_empty(), "no key was handed out");
+}
+
 #[tokio::test]
 async fn a_failed_create_leaves_nothing() {
     let fake = engine();
@@ -1055,11 +1074,12 @@ async fn the_output_goes_on_behind_its_place_and_is_complete_once_the_container_
             .map(|line| String::from_utf8_lossy(&line.text).into_owned())
             .collect()
     };
+    print(0, "krishiv-sandboxd: ready");
     print(1, "one");
     print(2, "two");
     let first = backend.output(&made, None).await.expect("output");
-    assert_eq!(texts(&first), ["one", "two"]);
-    assert!(!first.complete);
+    assert_eq!(texts(&first), ["krishiv-sandboxd: ready", "one", "two"]);
+    assert!(!first.complete && first.pieces.iter().all(|piece| !piece.lost));
     let place = first.pieces.last().map(|piece| piece.next.clone());
 
     print(3, "three");

@@ -20,7 +20,7 @@ use tokio::time::{Instant, sleep, timeout};
 use super::{Inner, moves_files};
 use crate::backend::{AnyBackend, within};
 use crate::cause;
-use crate::row::{Row, parse_requested_by};
+use crate::row::{RESTORED, Row, parse_requested_by};
 use crate::seams::{Results, ResultsUnavailable};
 
 /// How long one look may take over the output of a running task.
@@ -79,12 +79,16 @@ enum Pass {
 }
 
 impl Inner {
-    /// Whether the output of `row` is kept: that of a job's task.
+    /// Whether the output of `row` is kept: that of a job's task. One that a restore ended belongs to the time after
+    /// the backup, and the log its run has now is of the time before.
     pub(super) fn ships(&self, row: &Row) -> bool {
         self.way(row).is_some()
     }
 
     fn way<'a>(&'a self, row: &'a Row) -> Option<Way<'a>> {
+        if row.problem.as_ref().is_some_and(|p| p.class == RESTORED) {
+            return None;
+        }
         let requested_by = parse_requested_by(&row.requested_by)
             .ok()
             .filter(moves_files)?;

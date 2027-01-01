@@ -71,15 +71,15 @@ test.describe("palette", () => {
   test("its code does not load: the message goes with the next page", async ({ page }) => {
     const chunks = await refuseNewChunks(page);
     const stubs = await stubApi(page);
-    await page.goto("/w/acme/computes");
+    await page.goto("/w/acme/queries");
     await stubs.settled();
     await page.goto("/w/acme");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Good (morning|afternoon|evening), Asha$/);
     chunks.failing = true;
     await page.keyboard.press("Control+k");
     await expect(page.getByRole("heading", NOT_LOADED)).toBeVisible();
-    await page.getByRole("navigation").getByRole("link", { name: "Computes" }).click();
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Computes");
+    await page.getByRole("navigation").getByRole("link", { name: "Activity" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Activity");
     await expect(page.getByRole("heading", NOT_LOADED)).toHaveCount(0);
   });
 

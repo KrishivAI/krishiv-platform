@@ -94,6 +94,7 @@ export const colTimeout = (): string => msg("jobs", "colTimeout", "Time limit");
 export const kindSql = (): string => msg("jobs", "kindSql", "SQL");
 export const kindPython = (): string => msg("jobs", "kindPython", "Python");
 export const kindCondition = (): string => msg("jobs", "kindCondition", "Condition");
+export const kindContainer = (): string => msg("jobs", "kindContainer", "Container");
 export const kindIngest = (): string => msg("jobs", "kindIngest", "Ingest");
 export const kindDbt = (): string => msg("jobs", "kindDbt", "dbt");
 export const kindRunJob = (): string => msg("jobs", "kindRunJob", "Run a job");

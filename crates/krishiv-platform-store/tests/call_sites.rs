@@ -76,6 +76,12 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-pipelines/src/pipelines.rs",
         "AssertSqlSafe",
     ),
+    // The check before a pipeline starts again after a restore holds the constant condition `MEMBER_MAY_RUN`; the
+    // pipeline's id is a bound `$1`, never statement text.
+    (
+        "crates/krishiv-platform-store/src/restore/pipelines.rs",
+        "AssertSqlSafe",
+    ),
     // The deploy of a pipeline and its settling read a version through a constant column list or a constant `SELECT`;
     // the ids are bound `$n`, never statement text.
     (
@@ -149,6 +155,12 @@ const ALLOWED: &[(&str, &str)] = &[
     ),
     // Who may read a watched volume: the dynamic texts join a constant and a constant.
     ("crates/platformd/src/job_volumes.rs", "AssertSqlSafe"),
+    // The advice on compute sizes reads `query_history` in its caller's workspace transaction: the text holds the two
+    // constant conditions `USAGE` and `MEASURED`, and every value is bound.
+    (
+        "crates/krishiv-platform-cost/src/size_advice.rs",
+        "AssertSqlSafe",
+    ),
     // The jobs event triggers: the search for triggers with an event to read, over every organization. The
     // dynamic texts join constants only.
     (
@@ -449,6 +461,12 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-computes/src/stored_limits.rs",
         ".cross_organization()",
     ),
+    // The same command's list of the computes set to an engine version the release does not have: ids, the name and
+    // the setting, read with no holder set and rolled back.
+    (
+        "crates/krishiv-platform-computes/src/stored_engines.rs",
+        ".cross_organization()",
+    ),
     // The job computes not removed yet, of every organization: ids only, no content; each is then removed in its
     // own workspace's transaction (computes.md section 6.4).
     (
@@ -635,6 +653,26 @@ fn cross_organization_entry_points_and_unchecked_sql_are_listed() -> Result<(), 
     assert!(
         unlisted.is_empty(),
         "add these to ALLOWED, with a reason in review: {unlisted:?}"
+    );
+    Ok(())
+}
+
+/// An alert's statement runs as the alert's run-as principal, so only the evaluator, which asks first whether that
+/// principal may still run, builds one (T12 DB1-c).
+#[test]
+fn only_the_evaluator_builds_an_alert_statement() -> Result<(), Box<dyn Error>> {
+    let mut found: Vec<_> = library_files()?
+        .into_iter()
+        .filter(|(_, library)| library.contains("AlertStatement {"))
+        .map(|(relative, _)| relative)
+        .collect();
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            "crates/krishiv-platform-api/src/alert_statement.rs",
+            "crates/krishiv-platform-dashboards/src/evaluator.rs",
+        ]
     );
     Ok(())
 }

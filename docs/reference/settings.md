@@ -118,15 +118,43 @@ ready for use: [Kubernetes](../operations/kubernetes.md) says what is missing.
 |---|---|
 | `KRISHIV_PLATFORM_OIDC_SECRET_<org>_<NAME>` | The client secret that `env:NAME` refers to. `<org>` is the organization's id as 32 upper-case hex digits, without hyphens |
 | `KRISHIV_PLATFORM_OIDC_SECRETS_DIR` | The directory with the client secrets that `file:NAME` refers to, at `<organization id>/<NAME>`. It must exist when this is set |
-| `KRISHIV_EGRESS_PRIVATE_HOSTS` | Host names, separated by commas, that may be at a private address: a provider on your company network. Its certificate must still come from a public authority |
+| `KRISHIV_EGRESS_PRIVATE_HOSTS` | Host names, separated by commas, that may be at a private address: an identity provider or a mail server on your company network. Its certificate must still come from a public authority. An organization admin can choose any of these hosts as mail server, on port 25, 465, 587 or 2525, and there without encryption |
 | `KRISHIV_EGRESS_CELL_RANGES` | CIDR ranges, separated by commas, that `platformd` refuses to call for every host. Set it to the networks Krishiv itself runs on |
 
 [Single sign-on](identity/index.md#single-sign-on) explains when you need them.
 
 ## The settings file
 
-`KRISHIV_PLATFORMD_CONFIG` is the path of `platformd.toml`. Its sections `[admission]`, `[jobs]` and `[limits]` are
-described in [What an install starts](install.md#computes).
+`KRISHIV_PLATFORMD_CONFIG` is the path of `platformd.toml`. Its sections `[admission]`, `[jobs]`, `[limits]` and
+`[mail]` are described in [What an install starts](install.md#computes), and `[compute]` here.
+
+### Cost rates
+
+The `[compute]` section says what an hour of each compute size costs. With it, usage, job runs and budgets show a cost
+beside the hours. Without it they show hours only.
+
+```toml
+[compute]
+currency = "EUR"
+
+[compute.cost_per_hour]
+XS = 30
+S = 60
+M = 120
+L = 240
+XL = 480
+```
+
+| Key | Meaning |
+|---|---|
+| `currency` | Three capital letters, such as `EUR`. Needed when there are rates |
+| `cost_per_hour.<size>` | The cost of one hour of one compute of that size, in the smallest unit of the currency (cents for `EUR`): a whole number from 0 to 1,000,000,000. `0` means free |
+
+A size may be left out. The cost of anything that ran on it is then unknown, never zero, and the answers name the size.
+A budget in cost needs a rate for every size.
+
+`platformd` reads the file when it starts, and costs are worked out when they are read. A new rate therefore also
+changes what past hours cost.
 
 ## Development
 

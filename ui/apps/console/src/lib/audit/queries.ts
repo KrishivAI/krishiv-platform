@@ -6,7 +6,10 @@ import { api, body } from "#lib/api/client.ts";
 import { paramsOf, type AuditEntry, type AuditFilters, type AuditPage } from "./model.ts";
 
 /** Reads one page of a trail: a workspace's, the organization's, or the installation's. */
-export type ReadPage = (query: ReturnType<typeof paramsOf>, page_token: string | undefined) => Promise<AuditPage>;
+export type ReadPage = (
+  query: ReturnType<typeof paramsOf> & { page_size?: number },
+  page_token: string | undefined,
+) => Promise<AuditPage>;
 
 /** Reads one record of a trail by its id. */
 export type ReadRecord = (record: string) => Promise<AuditEntry>;

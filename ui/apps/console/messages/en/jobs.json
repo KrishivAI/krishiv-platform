@@ -87,6 +87,7 @@
   "kindSql": "SQL",
   "kindPython": "Python",
   "kindCondition": "Condition",
+  "kindContainer": "Container",
   "kindIngest": "Ingest",
   "kindDbt": "dbt",
   "kindRunJob": "Run a job",

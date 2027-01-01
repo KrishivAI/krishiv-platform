@@ -2414,6 +2414,34 @@ async fn signed_urls_name_the_public_address_and_one_object() {
         .part_url(&upload, &staging, "id", &spec, 60)
         .await
         .unwrap();
+    let put = backend
+        .put_url(&upload, &staging, 3, "c2hh", 60)
+        .await
+        .unwrap();
+    assert!(
+        put.url
+            .starts_with("https://files.example.com:9443/lake/root/o/o1/w/w1/v/v1/.staging/h1?"),
+        "{}",
+        put.url
+    );
+    assert!(
+        put.url.contains(
+            "X-Amz-SignedHeaders=content-length%3Bhost%3Bif-none-match%3Bx-amz-checksum-sha256"
+        ),
+        "{}",
+        put.url
+    );
+    for (name, value) in [
+        ("content-length", "3"),
+        ("if-none-match", "*"),
+        ("x-amz-checksum-sha256", "c2hh"),
+    ] {
+        assert!(
+            put.headers.iter().any(|(n, v)| n == name && v == value),
+            "{name}: {:?}",
+            put.headers
+        );
+    }
     assert!(
         part.url
             .starts_with("https://files.example.com:9443/lake/root/o/o1/w/w1/v/v1/.staging/h1?"),
@@ -2450,6 +2478,10 @@ async fn signed_urls_name_the_public_address_and_one_object() {
         Err(StorageError::NoPublicAddress { .. })
     ));
     assert!(matches!(
+        backend.put_url(&upload, &staging, 1, "x", 60).await,
+        Err(StorageError::NoPublicAddress { .. })
+    ));
+    assert!(matches!(
         backend.start_upload(&upload, &staging).await,
         Err(StorageError::NoPublicAddress { .. })
     ));
@@ -2473,6 +2505,10 @@ async fn signed_urls_name_the_public_address_and_one_object() {
     ));
     assert!(matches!(
         backend.part_url(&upload, &staging, "id", &spec, 60).await,
+        Err(StorageError::NoPublicAddress { .. })
+    ));
+    assert!(matches!(
+        backend.put_url(&upload, &staging, 1, "x", 60).await,
         Err(StorageError::NoPublicAddress { .. })
     ));
     assert!(matches!(

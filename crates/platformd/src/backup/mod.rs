@@ -12,6 +12,7 @@ pub mod health;
 pub mod init;
 mod keep_file;
 pub mod load;
+pub mod pipelines;
 pub mod restore;
 pub mod routes;
 pub mod targets;

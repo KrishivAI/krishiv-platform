@@ -49,7 +49,15 @@ export function jobForm(job: Job): JobFormValues {
       retries: String(t.retries ?? 0),
       backoff: t.retry_backoff_seconds == null ? "" : String(t.retry_backoff_seconds),
       timeoutMin: minutes(t.timeout_seconds),
-      ...(t.run_if || t.capture_result || t.parameters || t.items || t.concurrency || t.task || t.ingest
+      ...(t.run_if ||
+      t.capture_result ||
+      t.parameters ||
+      t.items ||
+      t.concurrency ||
+      t.task ||
+      t.ingest ||
+      t.image ||
+      t.command
         ? {
             saved: {
               run_if: t.run_if,
@@ -59,6 +67,8 @@ export function jobForm(job: Job): JobFormValues {
               ...(t.items ? { items: t.items } : {}),
               ...(t.concurrency ? { concurrency: t.concurrency } : {}),
               ...(t.task ? { task: t.task } : {}),
+              ...(t.image ? { image: t.image } : {}),
+              ...(t.command ? { command: [...t.command] } : {}),
             },
           }
         : {}),

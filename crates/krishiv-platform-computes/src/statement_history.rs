@@ -57,7 +57,8 @@ pub(crate) async fn keep_error(store: &Store, owner: &Owner, id: Uuid, failure: 
     }
 }
 
-/// One row under the query's key, for an open statement of `owner` that reached a member.
+/// One row under the query's key, for an open statement of `owner` that reached a member. Not for a `lineage`, `check`
+/// or `alert` row: nobody waits for an alert's answer, and its message can quote a value.
 async fn insert_error(
     store: &Store,
     owner: &Owner,
@@ -73,7 +74,8 @@ async fn insert_error(
              $5, $6 \
          FROM console_statements \
          WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND owner_principal = $4 \
-           AND state IN ('pending', 'running') AND member_id IS NOT NULL AND origin NOT IN ('lineage', 'check')",
+           AND state IN ('pending', 'running') AND member_id IS NOT NULL \
+           AND origin NOT IN ('lineage', 'check', 'alert')",
     )
     .bind(owner.org_id)
     .bind(owner.workspace_id)
@@ -131,8 +133,8 @@ fn history_state(state: &str) -> Option<&'static str> {
 fn source(origin: &str) -> &'static str {
     match origin {
         "mcp" => "agent",
-        // A table load, or the platform's look at a view: no client of the list ran it.
-        "load" | "lineage" | "check" => "other",
+        // A table load, an alert's evaluation, or the platform's look at a view: no client of the list ran it.
+        "load" | "alert" | "lineage" | "check" => "other",
         _ => "sql_editor",
     }
 }
@@ -322,6 +324,7 @@ mod tests {
         assert_eq!(source("console"), "sql_editor");
         assert_eq!(source("load"), "other");
         assert_eq!(source("lineage"), "other");
+        assert_eq!(source("alert"), "other");
         assert_eq!(source("mcp"), "agent");
     }
 }

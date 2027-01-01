@@ -10,8 +10,6 @@
 //!
 //! | Key | Value | Default |
 //! |---|---|---|
-//! | `run_code` | boolean | `false` (`notebooks.md` section 5.2) |
-//! | `kernel_secrets` | boolean | `false` (the same section) |
 //! | `kernel_internet` | boolean | `true` (`sandboxes.md` TM7) |
 //! | `kernel_internet.hosts` | a list of at most 200 hosts, `name` or `name:port` | empty (`sandboxes.md` TM7) |
 //! | `sandbox.min_isolation` | `none`, `process`, `gvisor`, `microvm`, `vm`, or `null` | `null` (`sandboxes.md` 4.3) |
@@ -117,8 +115,6 @@ pub enum Initial {
 
 /// The settings a workspace has: key, shape and default (module doc).
 pub const KEYS: &[(&str, Shape, Initial)] = &[
-    ("run_code", Shape::Bool, Initial::Bool(false)),
-    ("kernel_secrets", Shape::Bool, Initial::Bool(false)),
     ("kernel_internet", Shape::Bool, Initial::Bool(true)),
     (
         "kernel_internet.hosts",
@@ -537,7 +533,10 @@ mod tests {
 
     #[test]
     fn the_list_is_closed_and_every_key_has_a_default_of_its_shape() {
-        assert_eq!(default_of("run_code"), Some(Value::Bool(false)));
+        assert_eq!(
+            default_of(OWNER_TEAM_REQUIRED_KEY),
+            Some(Value::Bool(false))
+        );
         assert_eq!(default_of("kernel_internet"), Some(Value::Bool(true)));
         assert_eq!(default_of("compute.default"), Some(Value::Null));
         assert_eq!(

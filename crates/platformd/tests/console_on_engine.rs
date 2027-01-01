@@ -21,7 +21,7 @@ use platformd::compute_loop::{Computes, LocalComputes};
 use platformd::compute_specs::MemberEngine;
 use platformd::init::{self, parse_args};
 use platformd::serve::{ServeConfig, start};
-use platformd::settings_file::JobSettings;
+use platformd::settings_file::{JobSettings, MailSettings};
 use tokio::process::Command;
 use tokio::sync::oneshot;
 
@@ -115,6 +115,8 @@ async fn a_new_install_answers_a_query_in_the_browser() -> TestResult {
         admission: Admission::default(),
         backup: platformd::backup::targets::BackupSettings::default(),
         jobs: JobSettings::default(),
+        mail: MailSettings::default(),
+        compute: Default::default(),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),
         root_key: None,

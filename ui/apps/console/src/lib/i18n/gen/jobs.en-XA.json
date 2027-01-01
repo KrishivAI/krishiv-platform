@@ -87,6 +87,7 @@
   "kindSql": "[ŠQL ·]",
   "kindPython": "[Pýthöñ ·]",
   "kindCondition": "[Çöñdîtîöñ ··]",
+  "kindContainer": "[Çöñtáîñér ··]",
   "kindIngest": "[Îñgéšt ·]",
   "kindDbt": "[dbt ·]",
   "kindRunJob": "[Rüñ á jöb ··]",

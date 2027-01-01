@@ -681,8 +681,8 @@ impl StatementAccess for DecisionStatements {
         })
     }
 
-    fn outside<'a>(&'a self, caller: &'a Caller) -> BoxFuture<'a, Result<Outside, ApiError>> {
-        Box::pin(self.outside_of(caller.org_id))
+    fn outside(&self, org_id: Uuid) -> BoxFuture<'_, Result<Outside, ApiError>> {
+        Box::pin(self.outside_of(org_id))
     }
 }
 
@@ -928,7 +928,7 @@ mod tests {
         )
         .await?;
         assert_eq!(decided, RunDecision::Hidden);
-        let outside = access.outside(&caller).await?;
+        let outside = access.outside(caller.org_id).await?;
         assert_eq!(
             outside,
             Outside {
