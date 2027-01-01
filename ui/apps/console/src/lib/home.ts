@@ -37,7 +37,7 @@ export const homeQuery = (ws: string) => ({
 });
 
 type Source = NonNullable<NonNullable<paths["/api/v1/w/{ws}/queries"]["get"]["parameters"]["query"]>["source"]>;
-/** What a person sends queries with. `other` is what the platform ran in their name (an alert's look, a table load). */
+/** What a person sends queries with. `other` is a client without a name, or the platform in their name (an alert's look). */
 const SENT: readonly Source[] = ["sql_editor", "notebook", "bi_tool", "agent"];
 
 /**
@@ -264,8 +264,10 @@ export function recentRow(item: RecentItem, queries: readonly QueryRecord[]): Re
 /**
  * What the person last worked on, newest first: Home's own answer, then their earlier queries. The same text run again
  * is one row; a query without a record has no name and no page, so it is left out unless none has one. `ran`: the ids of
- * what dashboards ran, which is no work of the person's; nor is what has the source `other`, an alert's look at its
- * query or a table load, which Home's own answer leaves out too. A query that only looks like a chart's stays: it may be theirs.
+ * what dashboards ran, which is no work of the person's; nor is an alert's look at its query or a table load. Both have
+ * the source `other`, as has a query from a client the server does not know by name, which is theirs. Only the platform's
+ * own have a statement, for the hour that it is kept: an older one is known by the text of a newer one.
+ * A query that only looks like a chart's stays: it may be theirs.
  */
 export function continueRows(
   recent: readonly RecentItem[],
@@ -274,9 +276,13 @@ export function continueRows(
 ): RecentRow[] {
   const known = new Set(recent.map((r) => r.id));
   const byId = new Map(queries.map((q) => [recentId(q), q]));
+  const looks = queries.filter((q) => q.source === "other" && q.statement_id);
+  const looked = new Set(looks.map((q) => q.statement_text?.trim()));
+  const platforms = (q: QueryRecord) =>
+    q.source === "other" && (Boolean(q.statement_id) || looked.has(q.statement_text?.trim()));
   const earlier = queries.flatMap((q): RecentItem[] => {
     const id = recentId(q);
-    if (known.has(id) || q.phase === "live" || q.job_run_id || q.source === "other") return [];
+    if (known.has(id) || q.phase === "live" || q.job_run_id || platforms(q)) return [];
     const at = q.submitted_at ?? q.started_at;
     return at ? [{ kind: "query", id, state: q.state, at }] : [];
   });

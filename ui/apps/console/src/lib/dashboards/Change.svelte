@@ -165,7 +165,7 @@
     const part = ranFor(run, versions, savedD, p);
     if (part) return part;
     const draft = draftOf(p.source);
-    return draft?.state === "ran" ? { panel: p.id, ...draft.run } : undefined;
+    return draft?.state === "ran" ? { panel: p.id, ...draft.run, saved: draft.saved } : undefined;
   }
   /** What a panel says in place of its rows when none can come. */
   function hintOf(p: Panel): string | undefined {

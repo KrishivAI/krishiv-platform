@@ -6,7 +6,8 @@ import type { components } from "#lib/api/schema.gen.ts";
 
 export type DashboardSummary = components["schemas"]["ObjectSummary"];
 export type DashboardObject = components["schemas"]["DashboardObject"];
-export type PanelRun = components["schemas"]["PanelRun"];
+/** `saved`: the state of the saved query that ran, by `savedMark`, where the console itself ran it. */
+export type PanelRun = components["schemas"]["PanelRun"] & { saved?: string | undefined };
 export type DashboardRun = components["schemas"]["DashboardRun"];
 
 export const GRID_COLUMNS = 12;

@@ -73,7 +73,7 @@
   const kept = keptRows();
   const rows = createQuery(() => ({
     ...panelRowsQuery(ws, id, MOST[panel.viz.type], done && MOST[panel.viz.type] > 0),
-    placeholderData: kept.of(id, panel.source),
+    placeholderData: kept.of(id, panel.source, run?.saved),
   }));
   const title = $derived(panel.title || m.untitled());
   const chart = $derived(panel.viz.type === "line" || panel.viz.type === "bar");

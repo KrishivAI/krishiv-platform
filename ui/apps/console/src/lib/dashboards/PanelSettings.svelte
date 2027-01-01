@@ -60,7 +60,7 @@
   const kept = keptRows();
   const rows = createQuery(() => ({
     ...panelRowsQuery(ws, id, most, done && most > 0),
-    placeholderData: kept.of(id, panel.source),
+    placeholderData: kept.of(id, panel.source, run?.saved),
   }));
   /** While the SQL is edited the columns of its last run stay to choose from; those of another query do not. */
   const columns = $derived(rows.data && showable(rows.data.columns));

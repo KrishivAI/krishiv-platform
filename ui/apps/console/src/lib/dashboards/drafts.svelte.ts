@@ -15,7 +15,7 @@ export type Draft =
   | { state: "starting" }
   /** It reads a name that nothing here gives a value. */
   | { state: "parameters"; saved?: string | undefined }
-  | { state: "ran"; run: Omit<PanelRun, "panel">; saved?: string | undefined };
+  | { state: "ran"; run: Omit<PanelRun, "panel" | "saved">; saved?: string | undefined };
 
 /** A saved query as it is stored now: its mark, and its text with its values; null when a parameter has none. */
 export type Read = { saved: string; bound: Bound | null };

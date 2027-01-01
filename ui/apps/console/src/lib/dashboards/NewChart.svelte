@@ -73,7 +73,7 @@
     const held = name === "" ? undefined : draftOf(source);
     return held && outdated(held, saved.data) ? undefined : held;
   });
-  const run = $derived(draft?.state === "ran" ? { panel: "new", ...draft.run } : undefined);
+  const run = $derived(draft?.state === "ran" ? { panel: "new", ...draft.run, saved: draft.saved } : undefined);
   const id = $derived(run?.statement_id ?? undefined);
   const statement = createQuery(() => panelStatementQuery(ws, id));
   const rows = createQuery(() => panelRowsQuery(ws, id, MOST[form], statement.data?.state === "succeeded"));
