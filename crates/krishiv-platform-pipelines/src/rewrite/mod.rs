@@ -22,6 +22,8 @@ use std::fmt;
 pub use names::TableName;
 pub use text::{Defines, NoParser, Parsed, SqlParser, Statement, TextRead, TextReads};
 
+use crate::settings::may_set;
+
 use names::{Meaning, Names, parts};
 use plan::Walk;
 use text::Edit;
@@ -734,36 +736,14 @@ fn check_property(key: &str) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// The starts of the settings that the engine or its storage reads. Any other key is the author's own.
-const ENGINE_SETTINGS: [&str; 4] = ["spark.", "krishiv.", "hive.", "fs."];
-
-/// The engine's settings that change neither what a name means nor where files are, in lower case.
-const HARMLESS_SETTINGS: [&str; 9] = [
-    "spark.sql.ansi.enabled",
-    "spark.sql.autobroadcastjointhreshold",
-    "spark.sql.files.maxpartitionbytes",
-    "spark.sql.legacy.timeparserpolicy",
-    "spark.sql.mapkeydeduppolicy",
-    "spark.sql.session.timezone",
-    "spark.sql.shuffle.partitions",
-    "spark.sql.storeassignmentpolicy",
-    "spark.sql.timestamptype",
-];
-
-/// Refuses each setting of the engine that is not known to be harmless: some change what a name means
-/// (`spark.sql.defaultCatalog`, `spark.sql.caseSensitive`), others where files are (`spark.sql.warehouse.dir`,
-/// `spark.sql.streaming.checkpointLocation`).
+/// Refuses each setting of the engine that is not known to be harmless.
 fn check_setting(key: &str) -> Result<(), Refusal> {
-    let lower = key.trim().to_ascii_lowercase();
-    let of_the_engine = ENGINE_SETTINGS.iter().any(|start| lower.starts_with(start));
-    let harmless =
-        HARMLESS_SETTINGS.contains(&lower.as_str()) || lower.starts_with("spark.sql.adaptive.");
-    if of_the_engine && !harmless {
-        return Err(Refusal::new(format!(
-            "the setting {key} may change which tables or files it uses"
-        )));
+    if may_set(key) {
+        return Ok(());
     }
-    Ok(())
+    Err(Refusal::new(format!(
+        "the setting {key} may change which tables or files it uses"
+    )))
 }
 
 /// The key of an entry of a map from strings.

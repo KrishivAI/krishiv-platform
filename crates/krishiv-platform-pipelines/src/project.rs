@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use krishiv_platform_types::{ApiError, ErrorCode, FieldProblem};
 use serde_json::Value;
 
+use crate::settings::{may_set, refused_set};
 use crate::storage::StorageUri;
 
 /// The project file, at the root.
@@ -34,7 +35,7 @@ const KEYS: [&str; 7] = [
     "configuration",
     "libraries",
 ];
-/// The settings the platform decides on, in lower case.
+/// The settings the platform decides on, in lower case. [`may_set`] refuses them too; they have a message of their own.
 const OWNED_SETTINGS: [&str; 3] = [
     "krishiv.pipeline.id",
     "krishiv.pipeline.member",
@@ -43,7 +44,7 @@ const OWNED_SETTINGS: [&str; 3] = [
 
 /// The class of a project that is not valid.
 pub const DEFINITION_INVALID: &str = "KRISHIV_PIPELINE_DEFINITION_INVALID";
-/// The class of a platform-owned setting in the project file.
+/// The class of a setting that a pipeline may not set.
 pub const CONF_NOT_SETTABLE: &str = "KRISHIV_PIPELINE_CONF_NOT_SETTABLE";
 /// The class of a project over a limit.
 pub const LIMIT_EXCEEDED: &str = "KRISHIV_PIPELINE_LIMIT_EXCEEDED";
@@ -126,7 +127,7 @@ fn path_problem(path: &str) -> Option<&'static str> {
 ///
 /// # Errors
 /// `KRISHIV_PIPELINE_DEFINITION_INVALID` for a missing file, a file that is not YAML, or a wrong key or value;
-/// `KRISHIV_PIPELINE_CONF_NOT_SETTABLE` for a setting the platform decides on.
+/// `KRISHIV_PIPELINE_CONF_NOT_SETTABLE` for a setting that a pipeline may not set.
 pub fn checked_project(files: &Files) -> Result<Option<StorageUri>, ApiError> {
     let (text, project) = parsed(files)?;
     let mut problems = Vec::new();
@@ -182,11 +183,15 @@ pub fn checked_project(files: &Files) -> Result<Option<StorageUri>, ApiError> {
     if !problems.is_empty() {
         return Err(invalid("The project file is not valid.", problems));
     }
-    if let Some(key) = settings
-        .into_iter()
-        .find(|key| OWNED_SETTINGS.contains(&key.to_ascii_lowercase().as_str()))
-    {
-        return Err(not_settable(text, key));
+    if let Some(key) = settings.into_iter().find(|key| !may_set(key)) {
+        let line = text.lines().position(|line| line.contains(key));
+        let field = format!("{PROJECT_FILE}: configuration.{key}");
+        return Err(not_settable(
+            PROJECT_FILE,
+            field,
+            line.map(|at| at + 1),
+            key,
+        ));
     }
     Ok(storage)
 }
@@ -233,7 +238,8 @@ pub struct Definition {
 /// A file named twice is defined once.
 ///
 /// # Errors
-/// As [`checked_project`]; and `KRISHIV_PIPELINE_DEFINITION_INVALID` for a chosen file that is not SQL.
+/// As [`checked_project`], also for a `SET` in a chosen file; and `KRISHIV_PIPELINE_DEFINITION_INVALID` for a chosen
+/// file that is not SQL.
 pub fn definition(files: &Files) -> Result<Definition, ApiError> {
     checked_project(files)?;
     let (_, project) = parsed(files)?;
@@ -280,6 +286,11 @@ pub fn definition(files: &Files) -> Result<Definition, ApiError> {
             "The pipeline's definition files must be SQL files.",
             problems,
         ));
+    }
+    for (path, text) in &chosen {
+        if let Some((line, key)) = refused_set(text) {
+            return Err(not_settable(path, path.clone(), Some(line), key));
+        }
     }
     Ok(Definition {
         catalog: text("catalog"),
@@ -365,21 +376,28 @@ fn over(message: &'static str) -> ApiError {
         .with_hint("Take out files that the pipeline does not need, or make two pipelines.")
 }
 
-fn not_settable(text: &str, key: &str) -> ApiError {
-    let line = text
-        .lines()
-        .position(|line| line.contains(key))
-        .map(|at| format!(" (line {})", at + 1))
-        .unwrap_or_default();
+fn not_settable(file: &str, field: String, line: Option<usize>, key: &str) -> ApiError {
+    let line = line.map(|at| format!(" (line {at})")).unwrap_or_default();
+    let (problem, hint) = if OWNED_SETTINGS.contains(&key.trim().to_ascii_lowercase().as_str()) {
+        (
+            "is set by the platform",
+            "Remove the setting. The platform asks at a deploy what to do with the data of a changed dataset.",
+        )
+    } else {
+        (
+            "cannot be set in a pipeline",
+            "Remove the setting. The guide to pipelines lists the settings of the engine that a pipeline may use.",
+        )
+    };
     ApiError::invalid_fields(
-        format!("`{key}` in {PROJECT_FILE}{line} is set by the platform."),
+        format!("`{key}` in {file}{line} {problem}."),
         vec![FieldProblem {
-            field: format!("{PROJECT_FILE}: configuration.{key}"),
-            problem: "is set by the platform".to_owned(),
+            field,
+            problem: problem.to_owned(),
         }],
     )
     .with_class(CONF_NOT_SETTABLE, None)
-    .with_hint("Remove the setting. The platform asks at a deploy what to do with the data of a changed dataset.")
+    .with_hint(hint)
 }
 
 #[cfg(test)]
@@ -510,6 +528,47 @@ mod tests {
         let error = checked_project(&project(text)).unwrap_err();
         assert!(format!("{error:?}").contains("(line 3)"));
         assert!(format!("{error:?}").contains(CONF_NOT_SETTABLE));
+    }
+
+    #[test]
+    fn a_pipeline_sets_only_harmless_settings_of_the_engine() {
+        let of = |setting: &str, sql: &str| {
+            let mut files = project(&format!(
+                "name: a\nconfiguration:\n  {setting}: 1\nlibraries: [{{glob: {{include: a.sql}}}}]"
+            ));
+            files.insert("a.sql".to_owned(), sql.to_owned());
+            files
+        };
+        for setting in ["spark.sql.shuffle.partitions", "my.own"] {
+            let files = of(setting, "SET spark.sql.ansi.enabled = true;");
+            assert!(checked_project(&files).is_ok(), "{setting}");
+            assert_eq!(definition(&files).unwrap().settings[setting], "1");
+        }
+        for setting in [
+            "spark.sql.variable.substitute",
+            "Spark.SQL.Variable.Substitute",
+            "krishiv.catalog.main.uri",
+        ] {
+            let files = of(setting, "");
+            // At a save, and before the engine is asked: a project from before this list may hold any setting.
+            for refused in [
+                checked_project(&files).unwrap_err(),
+                definition(&files).unwrap_err(),
+            ] {
+                let error = format!("{refused:?}");
+                assert!(error.contains(CONF_NOT_SETTABLE), "{error}");
+                assert!(error.contains(setting), "{error}");
+                assert!(error.contains("(line 3)"), "{error}");
+            }
+        }
+        let mut files = of("my.own", "\nSET spark.sql.variable.substitute = true;");
+        let error = format!("{:?}", definition(&files).unwrap_err());
+        assert!(error.contains(CONF_NOT_SETTABLE), "{error}");
+        assert!(error.contains("a.sql (line 2)"), "{error}");
+        // A file that is not part of the pipeline does not count.
+        let text = files.remove("a.sql").unwrap();
+        files.insert("b.sql".to_owned(), text);
+        assert!(definition(&files).is_ok());
     }
 
     #[test]
