@@ -1,6 +1,11 @@
 {
   "conflict": "[Šöméöñé šávéd thîš jöb whîlé ýöü wéré édîtîñg. Yöür çháñgéš áré štîll héré: çhéçk thém ágáîñšt véršîöñ {current} öñ thé jöb'š págé, théñ šávé ágáîñ. ··························································]",
-  "twins": "[Théîr véršîöñ háš ñö štép {step} áñý möré, büt ît háš á ñéw öñé: {others}. Îf ît îš thé šámé štép, rémövé öñé öf thém héré. Öthérwîšé böth rüñ. ························································]",
-  "added": "[Yöü böth áddéd á štép {step}. Théîrš îš {other} héré. Îf ît îš thé šámé štép, rémövé öñé öf thém héré. Öthérwîšé böth rüñ. ···············································]",
-  "free": "[Štép {step} ráñ öñlý för öñé réšült öf thé çöñdîtîöñ {up}. Štép {up} îš ñö çöñdîtîöñ áñý möré, šö {step} ñöw rüñš áftér ît éáçh tîmé. Çhéçk thát thîš îš rîght, ör rémövé {step}. ·····································································]"
+  "ask": "[Šöméöñé šávéd véršîöñ {current} öf thîš jöb whîlé ýöü wéré édîtîñg, áñd ýöür çháñgéš çáññöt bé püt öñ ît šáfélý. Yöür förm îš áš ýöü léft ît, áñd ñöthîñg wáš šávéd. Théšé dîffér: {parts}. Çöpý whát ýöü wáñt tö kéép, théñ löád thé šávéd jöb áñd máké ýöür çháñgéš théré. ··········································································································]",
+  "load": "[Dröp mîñé, löád thé šávéd jöb ··········]",
+  "partName": "[thé jöb'š ñámé ····]",
+  "partStep": "[štép {step} ···]",
+  "partSchedules": "[thé šçhédüléš ····]",
+  "partParameter": "[párámétér {name} ·····]",
+  "partTimeLimit": "[thé jöb'š tîmé lîmît ······]",
+  "partCompute": "[thé çömpüté ···]"
 }
