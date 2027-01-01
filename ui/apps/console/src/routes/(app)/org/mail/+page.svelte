@@ -67,15 +67,15 @@
   // The server the form was filled from. A later read never changes it by itself: a password would be typed for the
   // host the person saw, and go to another.
   let base = $state.raw<MailServer | null>();
-  // The newest version the form knows of; a removed server's stays behind, and no later one has it again.
+  // The newest version the form was filled from or that was removed here; a removed server's stays behind, and no later one has it again.
   let seen = $state(0);
   const ready = $derived(base !== undefined);
   $effect.pre(() => {
     // What an earlier page read may be old: the form waits for the read that is on its way.
     if (base === undefined && mail.data !== undefined && !mail.isFetching) hold(mail.data);
   });
-  function hold(now: MailServer | null) {
-    seen = Math.max(seen, now?.version ?? 0, untrack(() => mail.data?.version) ?? 0);
+  function hold(now: MailServer | null, removed = 0) {
+    seen = Math.max(seen, removed, now?.version ?? untrack(() => base?.version) ?? 0);
     base = now;
   }
   const saved = $derived(base ?? null);
@@ -210,9 +210,11 @@
     refusedIn = form;
   }
 
-  function ongone() {
-    client.setQueryData(mailQuery().queryKey, null);
-    take(null);
+  /** A test found no server. Its answer may be late: another may be set by now, so the form goes by what is read. */
+  async function ongone(on: number) {
+    if (saved?.version !== on) return;
+    const read = await mail.refetch();
+    if (read.isSuccess && saved?.version === on && read.data?.version !== on) take(read.data ?? null);
   }
 
   const removeWindow = () => import("#lib/mail/Remove.svelte");
@@ -225,7 +227,7 @@
     removeAsked = removeOpen = true;
   }
   function removed() {
-    hold(null);
+    hold(null, removeOn);
     forget();
     void say(m.removed());
   }
@@ -298,7 +300,7 @@
       {/if}
       <!-- A test uses the saved settings, which are then not those shown. -->
       {#if saved && !newer}
-        {#key saved.version}<TestRow {changed} {ongone} />{/key}
+        {#key saved.version}<TestRow version={saved.version} {changed} {ongone} />{/key}
       {/if}
       <form aria-label={m.formLabel()} novalidate onsubmit={submit}>
         {#if general}

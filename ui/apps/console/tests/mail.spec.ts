@@ -290,6 +290,41 @@ test("a test goes out with the saved settings only, and the answer says to look 
   expect(await posts[0]?.request.headerValue("Idempotency-Key")).toBeTruthy();
 });
 
+test("a test that finds no server shows what is there by now", async ({ page }) => {
+  const overrides: Overrides = { ...mailSet(), [`POST ${MAIL}:test`]: { status: 404, json: ERROR("not_found") } };
+  await open(page, overrides);
+  overrides[`GET ${MAIL}`] = ELSEWHERE;
+  await sendTest(page).click();
+  await expect(page.getByRole("alert")).toContainText("The form shows it as it is now.");
+  await expect(field(page, "Host")).toHaveValue("smtp.example.net");
+  overrides[`GET ${MAIL}`] = { status: 404, json: ERROR("not_found") };
+  await sendTest(page).click();
+  await expect(page.getByRole("alert").filter({ hasText: "was removed while you were here" })).toBeVisible();
+  await expect(field(page, "Host")).toHaveValue("");
+});
+
+test("a late answer that there was no server leaves the one set since", async ({ page }) => {
+  const overrides: Overrides = { ...mailSet(), [`POST ${MAIL}:test`]: { status: 404, json: ERROR("not_found") } };
+  await open(page, overrides);
+  let answer = () => {};
+  const held = new Promise<void>((done) => (answer = done));
+  await page.route(`**${MAIL}:test`, async (route) => {
+    await held;
+    await route.fallback();
+  });
+  await sendTest(page).click();
+  overrides[`GET ${MAIL}`] = ELSEWHERE;
+  await refresh(page);
+  await page.getByRole("button", { name: "Show it as it is now" }).click();
+  await expect(field(page, "Host")).toHaveValue("smtp.example.net");
+  const late = page.waitForResponse(`**${MAIL}:test`);
+  answer();
+  await (await late).finished();
+  await expect(sendTest(page)).toBeEnabled();
+  await expect(field(page, "Host")).toHaveValue("smtp.example.net");
+  await expect(page.getByRole("alert")).toContainText("The form shows it as it is now.");
+});
+
 test("a test that failed says why and what to do; one without an answer in time is not called unsent", async ({
   page,
 }) => {

@@ -2,12 +2,15 @@
 // Copyright 2026 Krishiv AI
 // The way out when a session is over: a page with unsaved changes does not stop it to ask.
 import { consolePath } from "./nav.ts";
+import { tellTabs } from "./person.ts";
 
 let over = false;
 
-/** After a sign-out: loads the sign-in page from the server, so nothing of the session stays in this tab's memory. */
+/** After a sign-out: loads the sign-in page from the server, so nothing of the session stays in this tab's memory. The
+ *  other tabs hear it. */
 export function leaveSession(load: (path: string) => void = (path) => location.assign(path)): void {
   over = true;
+  tellTabs(null);
   load(consolePath("/login"));
 }
 

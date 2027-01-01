@@ -27,6 +27,7 @@
   import * as m from "#lib/i18n/gen/login.ts";
   import * as states from "#lib/i18n/gen/states.ts";
   import { openPath, safeNext } from "#lib/nav.ts";
+  import { tellTabs } from "#lib/person.ts";
   import { forgetSetupRedirects } from "#lib/prefs.ts";
   import { keys } from "#lib/query.ts";
   import Loading from "#lib/states/Loading.svelte";
@@ -62,6 +63,7 @@
 
   async function signedIn() {
     queryClient.clear(); // nothing from before sign-in is kept (TA5.5)
+    tellTabs(null);
     await openPath(next ?? resolve("/"), (path) => goto(path, { replaceState: true }));
   }
 

@@ -4,7 +4,7 @@
 // what they can use and own; Give access; Rename with If-Match (a 412 says so); Suspend asks who takes over what they
 // own; the resets and a new invitation show their link once; Sign out everywhere; Restore; the server's refusals; what
 // an admin has not got on themself; an unknown id.
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
 import {
   ALL_WORKSPACES,
@@ -631,6 +631,80 @@ test("a typed mail password does not stay for another person who signs in in thi
   const password = page.getByLabel("Password", { exact: true });
   await password.fill("not-a-real-password");
   await anotherSignsIn(page, overrides);
+  await expect(page.getByRole("button", { name: /^Signed in as Omar Haddad/ })).toBeVisible();
+  await expect(password).toHaveValue("");
+});
+
+/** The cover over the whole window while it is not known who is signed in. */
+const cover = (page: Page) => page.getByRole("dialog", { name: "Loading" });
+/** What a click or a look at the middle of `what` meets. */
+const metAt = (what: Locator) =>
+  what.evaluate((el) => {
+    const { x, y, width, height } = el.getBoundingClientRect();
+    return document
+      .elementFromPoint(x + width / 2, y + height / 2)
+      ?.closest("dialog")
+      ?.getAttribute("aria-label");
+  });
+
+test("without an answer to who is signed in, a one-use link stays covered; for the same person it is there again", async ({
+  page,
+}) => {
+  const overrides: Overrides = { [`POST ${LINK_FOR}`]: { json: RESET_CODE } };
+  await open(page, PRIYA?.id, overrides);
+  await press(page, "Reset sign-in");
+  await page.getByRole("dialog").getByRole("button", { name: "Reset", exact: true }).click();
+  const link = page.getByRole("textbox", { name: "Reset link for Priya Shah" });
+  await expect(link).toHaveValue(RESET_CODE.url);
+  await link.focus();
+  overrides["GET /api/v1/me"] = { status: 503, json: ERROR("unavailable") };
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  const again = cover(page).getByRole("button", { name: "Try again" });
+  await expect(again).toBeVisible({ timeout: 15_000 });
+  expect(await metAt(link)).toBe("Loading");
+  // Neither Escape nor Tab gets past it.
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(again).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(link).not.toBeFocused();
+  await fitsEverywhere(page, cover(page));
+  overrides["GET /api/v1/me"] = { json: ME };
+  await again.click();
+  await expect(cover(page)).toHaveCount(0);
+  await expect(link).toHaveValue(RESET_CODE.url);
+  await expect(link).toBeFocused();
+});
+
+test("a sign-out in another tab covers a typed password before the server has said who is there now", async ({
+  context,
+  page,
+}) => {
+  const overrides: Overrides = {};
+  const stubs = await stubApi(page, overrides);
+  await page.goto("/org/mail");
+  await stubs.settled();
+  const password = page.getByLabel("Password", { exact: true });
+  await password.fill("not-a-real-password");
+  let answer = () => {};
+  const held = new Promise<void>((done) => (answer = done));
+  await page.route("**/api/v1/me", async (route) => {
+    await held;
+    await route.fallback();
+  });
+
+  const other = await context.newPage();
+  const there = await stubApi(other);
+  await other.goto("/w/acme");
+  await there.settled();
+  await other.getByRole("button", { name: /^Signed in as/ }).click();
+  await other.getByRole("menuitem", { name: "Sign out", exact: true }).click();
+  await expect(other).toHaveURL(/\/login$/);
+
+  await expect(cover(page)).toBeVisible();
+  expect(await metAt(password)).toBe("Loading");
+  overrides["GET /api/v1/me"] = { json: { ...ME, id: "usr_01jde6x3rgf8xsrbaebxn7q35b", name: "Omar Haddad" } };
+  answer();
   await expect(page.getByRole("button", { name: /^Signed in as Omar Haddad/ })).toBeVisible();
   await expect(password).toHaveValue("");
 });

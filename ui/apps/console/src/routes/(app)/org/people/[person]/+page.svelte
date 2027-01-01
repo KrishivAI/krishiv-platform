@@ -11,7 +11,6 @@
   import { getLive } from "#lib/api/live.svelte.ts";
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
   import { SECRET } from "#lib/api/secret.ts";
-  import Confirm from "#lib/computes/Confirm.svelte";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import { severalWorkspaces } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/people.ts";
@@ -103,6 +102,7 @@
   const roleWindow = () => import("#lib/people/RoleWindow.svelte");
   const teamsWindow = () => import("#lib/people/TeamsWindow.svelte");
   const giveWindow = () => import("#lib/people/GiveWindow.svelte");
+  const question = () => import("#lib/computes/Confirm.svelte");
   const resetWindow = () => import("#lib/people/ResetWindow.svelte");
   const linkWindow = () => import("#lib/people/LinkWindow.svelte");
   function show(next: Open) {
@@ -527,35 +527,39 @@
       {@const count = owned.data?.length ?? 0}
       <!-- Suspend waits for what the person owns: an unread list is not an empty one, and owned objects need the
            new-owner choice. -->
-      <Confirm
-        bind:open={askOpen}
-        title={m.suspendTitle({ name: p.name })}
-        action={m.suspend()}
-        danger
-        busy={act.isPending || !owned.isSuccess}
-        onconfirm={() => act.mutate({ person: p, to: "suspend", reassign: reassignTo || undefined })}
-      >
-        {#if owned.isPending}
-          <Loading lines={2} />
-        {:else if owned.isError}
-          <ErrorState error={owned.error} onRetry={() => owned.refetch()} />
-        {:else if count === 0}
-          <p>{m.suspendBody({ name: p.name })}</p>
-        {:else}
-          <p>{m.suspendBodyMove({ name: p.name })}</p>
-          <div class="k-field">
-            <label for="{id}-owner">{m.newOwner()}</label>
-            <span class="k-select-wrap">
-              <select id="{id}-owner" class="k-select" bind:value={reassignTo} aria-describedby="{id}-owner-h">
-                <option value="">{m.keepOwner({ name: p.name })}</option>
-                {#each owners as o (o.id)}<option value={o.id}>{o.name} ({o.email})</option>{/each}
-              </select>
-              <Icon name="cd" small />
-            </span>
-            <p class="help" id="{id}-owner-h">{m.newOwnerHelp({ count, name: p.name })}</p>
-          </div>
-        {/if}
-      </Confirm>
+      <Lazy load={question}>
+        {#snippet children(Confirm)}
+          <Confirm
+            bind:open={askOpen}
+            title={m.suspendTitle({ name: p.name })}
+            action={m.suspend()}
+            danger
+            busy={act.isPending || !owned.isSuccess}
+            onconfirm={() => act.mutate({ person: p, to: "suspend", reassign: reassignTo || undefined })}
+          >
+            {#if owned.isPending}
+              <Loading lines={2} />
+            {:else if owned.isError}
+              <ErrorState error={owned.error} onRetry={() => owned.refetch()} />
+            {:else if count === 0}
+              <p>{m.suspendBody({ name: p.name })}</p>
+            {:else}
+              <p>{m.suspendBodyMove({ name: p.name })}</p>
+              <div class="k-field">
+                <label for="{id}-owner">{m.newOwner()}</label>
+                <span class="k-select-wrap">
+                  <select id="{id}-owner" class="k-select" bind:value={reassignTo} aria-describedby="{id}-owner-h">
+                    <option value="">{m.keepOwner({ name: p.name })}</option>
+                    {#each owners as o (o.id)}<option value={o.id}>{o.name} ({o.email})</option>{/each}
+                  </select>
+                  <Icon name="cd" small />
+                </span>
+                <p class="help" id="{id}-owner-h">{m.newOwnerHelp({ count, name: p.name })}</p>
+              </div>
+            {/if}
+          </Confirm>
+        {/snippet}
+      </Lazy>
     {:else if (asking === "reset" || asking === "reset2") && askOpen}
       {@const to = asking}
       <Lazy load={resetWindow}>
@@ -571,16 +575,20 @@
         {/snippet}
       </Lazy>
     {:else if asking === "signout"}
-      <Confirm
-        bind:open={askOpen}
-        title={m.signOutAllTitle({ name: p.name })}
-        action={m.signOutAll()}
-        danger
-        busy={act.isPending}
-        onconfirm={() => act.mutate({ person: p, to: "signout" })}
-      >
-        <p>{m.signOutAllBody({ name: p.name })}</p>
-      </Confirm>
+      <Lazy load={question}>
+        {#snippet children(Confirm)}
+          <Confirm
+            bind:open={askOpen}
+            title={m.signOutAllTitle({ name: p.name })}
+            action={m.signOutAll()}
+            danger
+            busy={act.isPending}
+            onconfirm={() => act.mutate({ person: p, to: "signout" })}
+          >
+            <p>{m.signOutAllBody({ name: p.name })}</p>
+          </Confirm>
+        {/snippet}
+      </Lazy>
     {/if}
   {/if}
   <!-- Apart from the page's own read: the person now open may still load, or not be there. -->
