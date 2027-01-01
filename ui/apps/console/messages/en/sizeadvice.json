@@ -1,0 +1,21 @@
+{
+  "title": "Advice on sizes",
+  "help": "From the queries of {from} to {to} (UTC). You decide, and change the size on the compute's page. A compute that is not listed has no advice, which does not say that its size is right.",
+  "change": "{size} to {advised}",
+  "outOfMemory": {
+    "one": "{count} query ran out of memory",
+    "other": "{count} queries ran out of memory"
+  },
+  "spilled": {
+    "one": "{count} query spilled to disk",
+    "other": "{count} queries spilled to disk"
+  },
+  "onDays": "on {short} of {days} days",
+  "lowered": {
+    "one": "Auto lowered it to {count} query at a time",
+    "other": "Auto lowered it to {count} queries at a time"
+  },
+  "fits": "Its queries fit in the smaller size, and can take longer there",
+  "costsMore": "Costs {n} more in 30 days",
+  "saves": "Saves at most {n} in 30 days"
+}
