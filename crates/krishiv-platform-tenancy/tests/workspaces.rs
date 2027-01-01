@@ -1127,7 +1127,7 @@ async fn a_workspace_with_a_replication_slot_is_not_deleted() -> TestResult {
     let refused = f.call(f.admin, "DELETE", &path(sales), None, None).await?;
     assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
     assert_eq!(refused.body["error"]["code"], "not_ready");
-    assert_eq!(refused.body["error"]["facts"]["slots"], 1);
+    assert_eq!(refused.body["error"]["details"]["slots"], 1);
     let other = f.call(f.admin, "DELETE", &path(ops), None, None).await?;
     assert!(other.status.is_success(), "{}", other.body);
     let mut tx = f.db.store.workspace(f.admin.org_id, sales).await?;

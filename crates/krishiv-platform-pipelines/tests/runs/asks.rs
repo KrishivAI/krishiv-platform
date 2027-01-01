@@ -37,7 +37,7 @@ async fn committers(it: &Running) -> Fallible<Vec<i64>> {
 }
 
 /// Makes every refusal so far an hour old, so that the run need not wait any longer.
-async fn an_hour_later(it: &Running) -> Fallible {
+pub(super) async fn an_hour_later(it: &Running) -> Fallible {
     it.sql(
         "UPDATE update_asks SET asked_at = asked_at - interval '1 hour', \
          closed_at = closed_at - interval '1 hour'",

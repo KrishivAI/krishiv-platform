@@ -492,7 +492,7 @@ A stream without a first copy (`changes`) cannot be synced again: `KRISHIV_INGES
 
 | Class | What to do |
 |---|---|
-| `KRISHIV_CDC_CONFIRMATION_REQUIRED` | Look at `facts.slots` and send the request again with the confirmation |
+| `KRISHIV_CDC_CONFIRMATION_REQUIRED` | Look at `details.slots` and send the request again with the confirmation |
 | `KRISHIV_CDC_NO_REPLICATION_ROLE` | Give the connection a `replication_user` and a `replication_password` |
 | `KRISHIV_CDC_SLOT_ORPHANED` | Settle the orphaned slot first, as above |
 | `KRISHIV_CDC_SLOT_LOST` | Sync the streams again |

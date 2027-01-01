@@ -3339,6 +3339,40 @@
         ],
         "type": "object"
       },
+      "CdcCheckRequest": {
+        "additionalProperties": false,
+        "description": "What a change stream will need. The role is the connection's `replication_user`.",
+        "properties": {
+          "allow_unbounded_wal": {
+            "description": "Whether a source that sets no limit on the log of a slot is accepted. Its disk can then fill. `false` unless\ngiven.",
+            "type": "boolean"
+          },
+          "publication": {
+            "$ref": "#/components/schemas/PublicationOwner",
+            "description": "Who makes the publication. `provided` unless given."
+          },
+          "publication_name": {
+            "description": "The publication's name.",
+            "type": "string"
+          },
+          "service": {
+            "$ref": "#/components/schemas/SourceService",
+            "description": "Where the source runs. `self_managed` unless given."
+          },
+          "tables": {
+            "description": "The tables to follow: 1 to 1000.",
+            "items": {
+              "$ref": "#/components/schemas/CdcTable"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "publication_name",
+          "tables"
+        ],
+        "type": "object"
+      },
       "CdcScript": {
         "description": "The script.",
         "properties": {
@@ -3404,8 +3438,22 @@
               "null"
             ]
           },
+          "alerts": {
+            "description": "What is wrong with it now.",
+            "items": {
+              "$ref": "#/components/schemas/CdcSlotAlert"
+            },
+            "type": "array"
+          },
           "checked_at": {
             "description": "When the slot was last checked.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "confirmed_lsn": {
+            "description": "The position up to which the source may forget its log, as far as this slot is concerned.",
             "type": [
               "string",
               "null"
@@ -3418,6 +3466,13 @@
           "created_at": {
             "description": "When it was recorded.",
             "type": "string"
+          },
+          "database": {
+            "description": "The database of the source that it is in.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "id": {
             "description": "Its id.",
@@ -3434,8 +3489,43 @@
             "description": "`managed` for a slot that the platform made, `watched` for one that someone else made.",
             "type": "string"
           },
+          "orphan_cause": {
+            "description": "Why it is orphaned: `unreachable`, `in_use`, `check_refused` or `not_ours`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "orphan_field": {
+            "description": "For `check_refused`, what differs from the record: `system_identifier`, `database`, `plugin` or `owner`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "orphaned_at": {
+            "description": "When the platform lost control of it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pipeline_id": {
+            "description": "The pipeline that it was made for.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "publication": {
             "description": "The publication it is read with, when the platform knows it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "publication_mode": {
+            "description": "`managed` when the platform made the publication, and drops it with the slot; else `provided`.",
             "type": [
               "string",
               "null"
@@ -3462,7 +3552,7 @@
             "type": "string"
           },
           "state": {
-            "description": "Where it is in its life.",
+            "description": "Where it is in its life: `creating`, `created`, `active`, `idle`, `lost`, `dropping` or `orphaned`. A slot that\nwas dropped is not listed.",
             "type": "string"
           },
           "wal_bound": {
@@ -3495,7 +3585,49 @@
           "slot_name",
           "origin",
           "state",
+          "alerts",
           "created_at"
+        ],
+        "type": "object"
+      },
+      "CdcSlotAlert": {
+        "description": "Something wrong with a slot, as the API shows it.",
+        "properties": {
+          "bytes": {
+            "description": "The bytes left for `room_left`, and the bytes kept for `unbounded`.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "kind": {
+            "description": "`lost`: the log that the slot needs is gone. `room_left`: the source is near its limit. `unbounded`: the source\nsets no limit and keeps much. `inactive`: nobody reads the slot. `unseen`: the source did not answer.\n`not_created`: no update of the pipeline has made the slot for a day.",
+            "type": "string"
+          },
+          "seconds": {
+            "description": "The seconds until nothing is left, at the present write rate.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "severity": {
+            "description": "`warning` or `critical`.",
+            "type": "string"
+          },
+          "since": {
+            "description": "Since when, where that is known. For `unseen`, when the slot was last seen.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "severity"
         ],
         "type": "object"
       },
@@ -5461,6 +5593,34 @@
           }
         ]
       },
+      "ConfirmCdcSlot": {
+        "additionalProperties": false,
+        "description": "The slot that the caller means, by its name.",
+        "properties": {
+          "slot_name": {
+            "description": "The slot's name, typed again.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slot_name"
+        ],
+        "type": "object"
+      },
+      "ConfirmResync": {
+        "additionalProperties": false,
+        "description": "The yes to what an estimate says.",
+        "properties": {
+          "table_name": {
+            "description": "The `target_table` of the stream, which is emptied and filled again.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "table_name"
+        ],
+        "type": "object"
+      },
       "Connection": {
         "description": "A connection.",
         "properties": {
@@ -5620,6 +5780,13 @@
             "minimum": 1,
             "type": [
               "integer",
+              "null"
+            ]
+          },
+          "replication_user": {
+            "description": "The role that follows changes, for a change stream. It is never the `user` above, as it may drop any replication\nslot of the server. None unless it is given.",
+            "type": [
+              "string",
               "null"
             ]
           },
@@ -7482,6 +7649,13 @@
               "string",
               "null"
             ]
+          },
+          "slot_confirmations": {
+            "description": "A confirmation for each replication slot that the deploy makes or drops on a source's database. The `slots` of\nthe plan list them. `fingerprint` is needed with it.",
+            "items": {
+              "$ref": "#/components/schemas/SlotConfirmation"
+            },
+            "type": "array"
           }
         },
         "type": "object"
@@ -7529,6 +7703,25 @@
           "path",
           "deprecated_since",
           "preview"
+        ],
+        "type": "object"
+      },
+      "DetachStream": {
+        "additionalProperties": false,
+        "description": "Taking a table out of a pipeline's streams.",
+        "properties": {
+          "reason": {
+            "description": "Why: 1 to 500 characters, kept in the audit log.",
+            "type": "string"
+          },
+          "source_object": {
+            "description": "The table in the source, as `schema.table`, to confirm which one.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_object",
+          "reason"
         ],
         "type": "object"
       },
@@ -9777,6 +9970,213 @@
         ],
         "description": "How idle time is known.",
         "x-krishiv-open": true
+      },
+      "IngestError": {
+        "description": "Why a stream stopped. The source's own message is never kept, as it can quote a row.",
+        "properties": {
+          "class": {
+            "description": "The error class.",
+            "type": "string"
+          },
+          "constraint": {
+            "description": "The constraint it concerns.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sqlstate": {
+            "description": "The source's SQLSTATE.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "table": {
+            "description": "The table it concerns.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "class"
+        ],
+        "type": "object"
+      },
+      "IngestEvent": {
+        "description": "Something that happened to a stream.",
+        "properties": {
+          "actor": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PipelinePrincipal",
+                "description": "Who did it; `null` when the platform or the engine did."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "after": {
+            "description": "The state after it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "at": {
+            "description": "When it happened.",
+            "type": "string"
+          },
+          "before": {
+            "description": "The state before it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "description": "What happened: `created`, `state`, `detached` or `unpublished`. More words may come.",
+            "type": "string"
+          },
+          "seq": {
+            "description": "Its number in the stream, from 1.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "update_id": {
+            "description": "The run it happened in.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "seq",
+          "at",
+          "kind"
+        ],
+        "type": "object"
+      },
+      "IngestStream": {
+        "description": "A table whose changes a pipeline reads from a database, and how far it is.",
+        "properties": {
+          "connection_id": {
+            "description": "The connection it is read through.",
+            "type": "string"
+          },
+          "id": {
+            "description": "`ist_…`.",
+            "type": "string"
+          },
+          "lag_bytes": {
+            "description": "How much of the source's log it has still to take in, in bytes.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "lag_seconds": {
+            "description": "How old the newest change is that it has taken in, in seconds.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "last_commit_at": {
+            "description": "When its newest change was written to the target.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_error": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/IngestError",
+                "description": "Why it stopped or has trouble."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mode": {
+            "description": "`snapshot_then_changes`, or `changes` without a first copy.",
+            "type": "string"
+          },
+          "pending_resync_id": {
+            "description": "The sync again that somebody confirmed and that is not over.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pipeline_id": {
+            "description": "The pipeline that reads it.",
+            "type": "string"
+          },
+          "position": {
+            "description": "The position in the source's log that it has taken in, as the source writes it. For people only.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rows_copied": {
+            "description": "The rows of the first copy that are written.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "rows_total": {
+            "description": "The rows that the first copy has, as the source estimates them.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "source_object": {
+            "description": "The table in the source, as `schema.table`.",
+            "type": "string"
+          },
+          "state": {
+            "description": "`pending`, `snapshotting`, `streaming`, `paused`, `degraded`, `failed`, `resync_pending`, `resyncing` or\n`removed`. More words may come.",
+            "type": "string"
+          },
+          "target_table": {
+            "description": "The dataset it is written to.",
+            "type": "string"
+          },
+          "target_table_id": {
+            "description": "The id of that table; `null` before the first run made it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updated_at": {
+            "description": "When something here changed last.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "pipeline_id",
+          "connection_id",
+          "source_object",
+          "target_table",
+          "mode",
+          "state",
+          "rows_copied",
+          "updated_at"
+        ],
+        "type": "object"
       },
       "Invitation": {
         "description": "An invitation or a reset code, as its page shows it.",
@@ -14760,6 +15160,20 @@
         },
         "type": "object"
       },
+      "PausePipeline": {
+        "additionalProperties": false,
+        "description": "The confirmation of a pause.",
+        "properties": {
+          "confirm_slot": {
+            "description": "The name of the pipeline's replication slot, when it has one: the source keeps its log for the slot while the\npipeline is paused.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "Person": {
         "description": "A person of the organization.",
         "properties": {
@@ -15156,6 +15570,13 @@
             "description": "Names the graph that was checked. Send it with the deploy.",
             "type": "string"
           },
+          "slots": {
+            "description": "The replication slots that it makes and drops on the databases it reads the changes of. Each needs a\nconfirmation in the deploy.",
+            "items": {
+              "$ref": "#/components/schemas/PlannedSlot"
+            },
+            "type": "array"
+          },
           "version": {
             "description": "The number of the version that was checked.",
             "format": "int32",
@@ -15166,7 +15587,8 @@
         "required": [
           "version",
           "fingerprint",
-          "datasets"
+          "datasets",
+          "slots"
         ],
         "type": "object"
       },
@@ -15770,6 +16192,60 @@
           "user_code",
           "decisions",
           "full_refresh_may_lose_data"
+        ],
+        "type": "object"
+      },
+      "PlannedSlot": {
+        "description": "What a deploy would do on a source's database.",
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/SlotAction",
+            "description": "What it does."
+          },
+          "connection_id": {
+            "description": "The connection to the source.",
+            "type": "string"
+          },
+          "database": {
+            "description": "The database it is in.",
+            "type": "string"
+          },
+          "publication": {
+            "description": "The publication it reads.",
+            "type": "string"
+          },
+          "publication_mode": {
+            "$ref": "#/components/schemas/PublicationMode",
+            "description": "Who keeps the publication."
+          },
+          "slot_name": {
+            "description": "The slot's name on the source.",
+            "type": "string"
+          },
+          "tables": {
+            "description": "The tables that are read through it, as `schema.table`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "wal_limit_bytes": {
+            "description": "How much log the source keeps for the slot, in bytes; `null` where it is not known or has no bound.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "action",
+          "connection_id",
+          "slot_name",
+          "publication",
+          "publication_mode",
+          "database",
+          "tables"
         ],
         "type": "object"
       },
@@ -16556,6 +17032,22 @@
           "checks"
         ],
         "type": "object"
+      },
+      "PublicationMode": {
+        "anyOf": [
+          {
+            "enum": [
+              "provided",
+              "managed"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "Who keeps a publication.",
+        "x-krishiv-open": true
       },
       "PublicationOwner": {
         "description": "Who makes the publication.",
@@ -17484,6 +17976,8 @@
                   "context item",
                   "connection",
                   "replication slot",
+                  "ingest stream",
+                  "resync request",
                   "storage credential",
                   "external location",
                   "oidc provider",
@@ -17797,6 +18291,124 @@
         ],
         "description": "Where a share is.",
         "x-krishiv-open": true
+      },
+      "ResyncEstimate": {
+        "description": "What a sync again is expected to cost. A value that is not known is `null`.",
+        "properties": {
+          "bytes": {
+            "description": "Their size in the source, in bytes.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "keeps_history": {
+            "description": "Whether the history of changes in the target stays.",
+            "type": "boolean"
+          },
+          "rows": {
+            "description": "The rows to copy.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "seconds": {
+            "description": "How long the last copy of this table took, in seconds.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "keeps_history"
+        ],
+        "type": "object"
+      },
+      "ResyncRequest": {
+        "description": "A table to be synced again.",
+        "properties": {
+          "confirmed_at": {
+            "description": "When somebody confirmed it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "description": "When it was asked for.",
+            "type": "string"
+          },
+          "estimate": {
+            "$ref": "#/components/schemas/ResyncEstimate",
+            "description": "What it is expected to cost."
+          },
+          "expires_at": {
+            "description": "Until when it can be confirmed.",
+            "type": "string"
+          },
+          "id": {
+            "description": "`rsr_…`.",
+            "type": "string"
+          },
+          "last_error_class": {
+            "description": "Why it failed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "description": "`estimated`, `expired`, `confirmed`, `running`, `done`, `failed` or `cancelled`. More words may come.",
+            "type": "string"
+          },
+          "stream_id": {
+            "description": "The stream.",
+            "type": "string"
+          },
+          "update_id": {
+            "description": "The run that does it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "warnings": {
+            "description": "What to tell a person before the confirmation.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "stream_id",
+          "state",
+          "estimate",
+          "warnings",
+          "created_at",
+          "expires_at"
+        ],
+        "type": "object"
+      },
+      "ResyncStream": {
+        "additionalProperties": false,
+        "description": "Asking for a table to be synced again.",
+        "properties": {
+          "reason": {
+            "description": "Why: 1 to 500 characters, kept in the audit log.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "type": "object"
       },
       "Role": {
         "anyOf": [
@@ -19374,6 +19986,56 @@
         ],
         "description": "Why a size is advised.",
         "x-krishiv-open": true
+      },
+      "SlotAction": {
+        "anyOf": [
+          {
+            "enum": [
+              "create",
+              "drop"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "What a deploy does with a slot.",
+        "x-krishiv-open": true
+      },
+      "SlotConfirmation": {
+        "additionalProperties": false,
+        "description": "The yes of a person to one [`PlannedSlot`].",
+        "properties": {
+          "action": {
+            "description": "What the plan does.",
+            "enum": [
+              "create",
+              "drop"
+            ],
+            "type": "string",
+            "x-krishiv-open": true
+          },
+          "connection_id": {
+            "description": "The connection to the source.",
+            "type": "string"
+          },
+          "publication": {
+            "description": "The publication's name, as the plan has it.",
+            "type": "string"
+          },
+          "slot_name": {
+            "description": "The slot's name, as the plan has it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "connection_id",
+          "slot_name",
+          "publication"
+        ],
+        "type": "object"
       },
       "SourceService": {
         "description": "Where the source runs.",
@@ -38056,6 +38718,239 @@
         }
       }
     },
+    "/api/v1/w/{ws}/cdc/slots/{slot}:drop": {
+      "post": {
+        "operationId": "drop_cdc_slot",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "slot",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmCdcSlot"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Operation"
+                }
+              }
+            },
+            "description": "The drop is asked for.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The slot is not orphaned, a drop of it runs, or nothing here can drop it.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Drops an orphaned replication slot on its source, and the publication if the platform made it. It is left alone when it is not the one that was recorded, or while a reader holds it. Needs MANAGE on the connection.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/cdc/slots/{slot}:mark-handled": {
+      "post": {
+        "operationId": "mark_cdc_slot_handled",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "slot",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmCdcSlot"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "It is forgotten.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The slot is not orphaned.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Says that an orphaned slot was dropped by hand. The platform forgets it and does not look at the source: a slot that is still there keeps the source's log. Needs MANAGE on the connection.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
     "/api/v1/w/{ws}/certifications": {
       "get": {
         "operationId": "list_certifications",
@@ -41213,6 +42108,126 @@
           }
         },
         "summary": "Stops watching a slot. The slot stays in the source. Refused for a slot that the platform made. Needs MANAGE on the connection.",
+        "x-krishiv-needs": {
+          "resource_kind": "connection",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/connections/{con}:cdc-check": {
+      "post": {
+        "operationId": "check_cdc_setup",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "con",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CdcCheckRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Operation"
+                }
+              }
+            },
+            "description": "The check is asked for.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The connection has no role that follows changes, or nothing here reaches a source.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Checks that the source is ready for a change stream: its settings, the role, the publication and the tables. It signs in as the connection's `replication_user` and changes nothing. The answer is an operation; when it has succeeded, its `progress` is `{passes, findings, add_tables}`. Needs MANAGE on the connection.",
         "x-krishiv-needs": {
           "resource_kind": "connection",
           "verb": "manage"
@@ -45488,6 +46503,501 @@
           }
         },
         "summary": "The workspace's home: the caller's recent items and failed runs, the first steps, the `default` compute.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/ingest/streams": {
+      "get": {
+        "operationId": "list_ingest_streams",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order created_at, newest first, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only the streams of this pipeline.",
+            "in": "query",
+            "name": "pipeline_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only streams in this state. Without it, removed streams are left out.",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/IngestStream"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "A page of streams. It can be shorter than asked while there are more.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "List the tables whose changes pipelines read from databases",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/ingest/streams/{stream}": {
+      "get": {
+        "operationId": "get_ingest_stream",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "stream",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestStream"
+                }
+              }
+            },
+            "description": "The stream.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Get how one table stands that a pipeline reads the changes of",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/ingest/streams/{stream}/events": {
+      "get": {
+        "operationId": "list_ingest_stream_events",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "stream",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order seq, newest first, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/IngestEvent"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "A page of events.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "List what happened to a stream",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/ingest/streams/{stream}:detach": {
+      "post": {
+        "operationId": "detach_ingest_stream",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "stream",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DetachStream"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestStream"
+                }
+              }
+            },
+            "description": "The stream, now `removed`. The next run takes it out of the replication slot. The target table stays.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Stop reading the changes of one table, while the others of the pipeline go on",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/ingest/streams/{stream}:resync": {
+      "post": {
+        "operationId": "resync_ingest_stream",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "stream",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResyncStream"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResyncRequest"
+                }
+              }
+            },
+            "description": "The request with its estimate. Nothing happens until it is confirmed.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Ask what it costs to sync one table again from the start",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -50719,6 +52229,15 @@
             }
           },
           {
+            "description": "The name of the pipeline's replication slot, which the deletion drops on the source's database. Needed when it has one.",
+            "in": "query",
+            "name": "confirm_slot",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
             "in": "header",
             "name": "If-Match",
@@ -51890,6 +53409,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PausePipeline"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
@@ -55105,6 +56634,177 @@
           "verb": "read"
         },
         "x-krishiv-stability": "preview"
+      }
+    },
+    "/api/v1/w/{ws}/resync-requests/{resync}": {
+      "get": {
+        "operationId": "get_resync_request",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "resync",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResyncRequest"
+                }
+              }
+            },
+            "description": "The request.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Get a request to sync a table again",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/resync-requests/{resync}:confirm": {
+      "post": {
+        "operationId": "confirm_resync_request",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "resync",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmResync"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResyncRequest"
+                }
+              }
+            },
+            "description": "The request, now `confirmed`.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Empty the target table and fill it again from the source, in the next run",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
       }
     },
     "/api/v1/w/{ws}/role-bindings": {

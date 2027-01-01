@@ -472,7 +472,7 @@ fn phase(stream_id: Uuid, phase: StreamPhase) -> StreamReport {
 }
 
 fn facts<'a>(answer: &'a Answer, name: &str) -> &'a Value {
-    &answer.body["error"]["facts"][name]
+    &answer.body["error"]["details"][name]
 }
 
 #[tokio::test]
@@ -718,7 +718,9 @@ async fn a_start_gives_the_permission_to_make_the_slot_once() -> Fallible {
 
     // The same start again: the engine may have made a part of it.
     cdc.it.work.shop().not_yet = false;
-    cdc.it.step(job_run).await?;
+    asks::an_hour_later(&cdc.it).await?;
+    assert_eq!(cdc.it.step(job_run).await?, Progress::Running, "resolved");
+    assert_eq!(cdc.it.step(job_run).await?, Progress::Running, "started");
     let second = cdc.told_one(1)?;
     assert_eq!(second.permission, SlotPermission::ResumeCreation);
     assert_eq!(

@@ -703,10 +703,10 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
         ..action("result_share.read", &["read_result_share"])
     },
     action("result_share.update", &["change_result_share"]),
+    action("resync_request.confirm", &["confirm_resync_request"]),
     action("retention.apply", &[]),
     changing("retention.delete", &[], RETENTION_DAYS),
     changing("retention.update", &[], RETENTION_DAYS),
-    action("resync_request.confirm", &["confirm_resync_request"]),
     action("role_binding.set", &["set_role_binding"]),
     action("run.cancel", &["cancel_run"]),
     action("run.repair", &["repair_run"]),

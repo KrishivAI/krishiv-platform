@@ -92,7 +92,7 @@ tables and the limit on the log. Send each one back with the deploy, with the pl
 }
 ```
 
-Without it the answer is `409` with the class `KRISHIV_CDC_CONFIRMATION_REQUIRED`, and `facts.slots` lists what is left
+Without it the answer is `409` with the class `KRISHIV_CDC_CONFIRMATION_REQUIRED`, and `details.slots` lists what is left
 to confirm. A confirmation that matches nothing in the plan is refused too. The console does not ask for it yet.
 
 A deployed pipeline cannot change to another publication, and a deploy waits for no slot: while the old one is
@@ -160,7 +160,7 @@ that got a new owner is **Waiting for its owner**: only that owner can resume it
 
 While a pipeline with a replication slot is paused, the source keeps its log, and its disk can fill. Pausing it needs the
 slot's name as confirmation: `POST .../pipelines/{pipeline}:pause` with `{"confirm_slot": "krishiv_…"}`. Without it the
-answer is `409`, and `facts.slots` says how much log is kept and when the slot is expected to be lost.
+answer is `409`, and `details.slots` says how much log is kept and when the slot is expected to be lost.
 
 ## Read the versions
 
