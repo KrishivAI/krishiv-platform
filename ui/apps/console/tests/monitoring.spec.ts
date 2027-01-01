@@ -19,7 +19,7 @@ async function open(page: Page, overrides: Overrides = {}) {
   await page.goto("/w/acme/monitoring");
   await health;
   await stubs.settled();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Activity");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Health");
   const reads = () => stubs.sent.filter((s) => s.path === `${WS}/health`).length;
   return { stubs, all, reads };
 }
@@ -168,10 +168,13 @@ test("a first read that fails shows the refusal and no state", async ({ page }) 
   await expect(part(page, "Computes")).toBeVisible();
 });
 
-test("Activity has the tab only when the capability report names it", async ({ page }) => {
-  const entry = page.getByRole("navigation", { name: "Activity" }).getByRole("link", { name: "Health" });
-  const { stubs, all } = await open(page);
-  await expect(entry).toHaveAttribute("aria-current", "page");
+test("Activity leads to it only when the capability report names it", async ({ page }) => {
+  const all: Overrides = { ...MONITORING_OVERRIDES };
+  const stubs = await stubApi(page, all);
+  await page.goto("/w/acme/activity");
+  const more = page.getByRole("button", { name: "More actions: Activity" });
+  await more.click();
+  await expect(page.getByRole("menuitem", { name: "Health" })).toHaveAttribute("href", "/w/acme/monitoring");
   all[`GET ${WS}/me/capabilities`] = { json: CAPABILITIES };
   // `settled()` still holds the first load's answers, and the menu is empty while the report is read: wait for the
   // reloaded report so the absence below is the report's doing.
@@ -179,8 +182,8 @@ test("Activity has the tab only when the capability report names it", async ({ p
   await page.reload();
   await report;
   await stubs.settled();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Health");
-  await expect(entry).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Activity");
+  await expect(more).toHaveCount(0);
 });
 
 const CAUSES = `GET ${WS}/failure-causes`;

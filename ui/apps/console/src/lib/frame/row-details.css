@@ -1,0 +1,24 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Copyright 2026 Krishiv AI */
+/* The details of one row of a list: its facts, a table and its buttons. */
+.rd-set {
+  margin: 0 0 var(--space-3);
+}
+.rd-set > div {
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--border);
+}
+.rd-set dt {
+  color: var(--text-2);
+}
+.rd-set dd {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.rd-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
