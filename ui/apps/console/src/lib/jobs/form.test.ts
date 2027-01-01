@@ -708,6 +708,7 @@ describe("rebase: a save after someone else's", () => {
     const loop = {
       key: "each",
       kind: "for_each",
+      after: ["up"],
       items: ["a", "b"],
       task: { kind: "sql", statements: ["SELECT :item"] },
     };
@@ -732,10 +733,100 @@ describe("rebase: a save after someone else's", () => {
     ] as const) {
       const tasks = definitionOf(out).tasks;
       expect(tasks.map((t) => t.key).sort()).toEqual(["each", "mine", "up"]);
-      expect(tasks.find((t) => t.key === "mine")).toMatchObject({ ...loop, key: "mine", after: [] });
+      expect(tasks.find((t) => t.key === "mine")).toMatchObject({ ...loop, key: "mine" });
       expect(tasks.find((t) => t.key === "each")).toMatchObject({ kind: "sql", statements: [sql], after: ["up"] });
       expect(check(out)).toEqual({});
     }
+  });
+  it("has a loop kept here once when they put it back, also when its list comes from a step renamed here", () => {
+    const before = structuredClone(JOB);
+    const tasks = [
+      { key: "src", kind: "sql", statements: ["SELECT 1"], capture_result: true },
+      {
+        key: "each",
+        kind: "for_each",
+        after: ["src"],
+        items: { task: "src", value: "days" },
+        task: { kind: "sql", statements: ["SELECT :item"] },
+      },
+    ] as unknown as typeof before.definition.tasks;
+    before.definition.tasks = tasks;
+    const on = structuredClone(before);
+    on.definition.tasks.pop();
+    const v = jobForm(before);
+    v.tasks[0]!.key = "mine";
+    settleKeys(v);
+    v.tasks.push({ ...emptyTask("last"), statements: ["SELECT 2"], after: ["each"] });
+    const out = definitionOf(rebase(rebase(v, before, on), on, before)).tasks;
+    expect(out.map((t) => [t.key, t.after])).toEqual([
+      ["mine", []],
+      ["each", ["mine"]],
+      ["last", ["each"]],
+    ]);
+    expect(out[1]?.items).toEqual({ task: "mine", value: "days" });
+  });
+  it("does not take two steps for one that are behind different conditions of one name", () => {
+    const before = structuredClone(JOB);
+    const up = { key: "up", kind: "sql", statements: ["SELECT 1"] };
+    const behind = (key: string, state: string) => [
+      { key, kind: "condition", expression: `tasks.up.state == '${state}'`, after: ["up"] },
+      { key: "load", kind: "sql", statements: ["SELECT 2"], after: [key], when: { [key]: true } },
+    ];
+    const as = (...tasks: unknown[]) => {
+      const job = structuredClone(before);
+      job.definition.tasks = tasks as typeof before.definition.tasks;
+      return job;
+    };
+    const first = as(up, ...behind("ok", "succeeded"));
+    const gone = as(up);
+    const v = jobForm(first);
+    v.tasks[1]!.key = "check";
+    v.tasks[2]!.retries = "3";
+    settleKeys(v);
+    const kept = rebase(v, first, gone);
+    const ends = (on: Job) =>
+      definitionOf(rebase(kept, gone, on))
+        .tasks.slice(1)
+        .map((t) => [t.key, t.expression ?? t.when])
+        .sort();
+    const other = as(up, ...behind("check", "failed"));
+    Object.assign(other.definition.tasks[2]!, { retries: 3 });
+    expect(ends(other)).toEqual([
+      ["check", "tasks.up.state == 'succeeded'"],
+      ["check_2", "tasks.up.state == 'failed'"],
+      ["load", { check: true }],
+      ["load_2", { check_2: true }],
+    ]);
+    // The same condition too, in whatever order they stand: then each is there once.
+    const alike = as(...[up, ...behind("check", "succeeded")].reverse());
+    Object.assign(alike.definition.tasks[0]!, { retries: 3 });
+    expect(ends(alike)).toEqual([
+      ["check", "tasks.up.state == 'succeeded'"],
+      ["load", { check: true }],
+    ]);
+  });
+  it("has a condition once that both renamed and changed alike, also when the step it reads got another name", () => {
+    const as = (up: string, key: string, state: string) => {
+      const job = structuredClone(JOB);
+      job.definition.tasks = [
+        { key: up, kind: "sql", statements: ["SELECT 1"] },
+        { key, kind: "condition", expression: `tasks.${up}.state == '${state}'`, after: [up] },
+      ] as typeof job.definition.tasks;
+      return job;
+    };
+    const was = as("up", "ok", "succeeded");
+    const v = jobForm(was);
+    v.tasks[0]!.key = "mine";
+    v.tasks[1]!.key = "check";
+    settleKeys(v);
+    v.tasks[1]!.expression = "tasks.mine.state == 'failed'";
+    for (const up of ["up", "got"])
+      expect(
+        definitionOf(rebase(v, was, as(up, "check", "failed"))).tasks.map((t) => [t.key, t.after, t.expression]),
+      ).toEqual([
+        ["mine", [], undefined],
+        ["check", ["mine"], "tasks.mine.state == 'failed'"],
+      ]);
   });
   it("takes the branch they put a step on after a condition named constructor", () => {
     const before = structuredClone(JOB);
