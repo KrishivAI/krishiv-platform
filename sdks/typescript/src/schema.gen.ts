@@ -12487,6 +12487,8 @@ export interface components {
             publication: string;
             /** @description Who keeps the publication. */
             publication_mode: components["schemas"]["PublicationMode"];
+            /** @description The server it is on, as `host:port`. */
+            server: string;
             /** @description The slot's name on the source. */
             slot_name: string;
             /** @description The tables that are read through it, as `schema.table`. */
@@ -13335,6 +13337,8 @@ export interface components {
             id: string;
             /** @description Why it failed. */
             last_error_class?: string | null;
+            /** @description What it does with the replication slot on the source. Confirming the request is the yes to it. */
+            slots: components["schemas"]["PlannedSlot"][];
             /** @description `estimated`, `expired`, `confirmed`, `running`, `done`, `failed` or `cancelled`. More words may come. */
             state: string;
             /** @description The stream. */
@@ -14040,8 +14044,12 @@ export interface components {
             action: "create" | "drop";
             /** @description The connection to the source. */
             connection_id: string;
+            /** @description The database that the slot is in, as the plan has it. */
+            database: string;
             /** @description The publication's name, as the plan has it. */
             publication: string;
+            /** @description The server that the slot is on, as the plan has it. */
+            server: string;
             /** @description The slot's name, as the plan has it. */
             slot_name: string;
         };
