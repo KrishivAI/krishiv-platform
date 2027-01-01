@@ -48,7 +48,8 @@
     /** The values each run binds, as they were when the window opened. */
     parameters?: ParameterValues[];
     onclose: () => void;
-    onscheduled: (job: { id: string; name: string; expression: string }) => void;
+    /** `ws`: the id of the workspace the job was made in. */
+    onscheduled: (job: { id: string; name: string; expression: string; ws: string }) => void;
   } = $props();
 
   const AT = "/definition/triggers/0";
@@ -56,7 +57,16 @@
   const client = useQueryClient();
   // The workspace the window was opened in: the job goes there, also when another one has the name by the save.
   const idIn = savingTo();
-  $effect(() => void idIn(ws).catch(() => undefined)); // The save asks again.
+  let pinned = $state<string>();
+  // The save asks again when this fails.
+  $effect(
+    () =>
+      void idIn(ws)
+        .then((id) => (pinned = id))
+        .catch(() => undefined),
+  );
+  /** Where the lists are read from: what they offer must be there when the job runs. */
+  const from = $derived(pinned ?? ws);
   const here = zoneName(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
   const zones = zoneChoices(Intl.supportedValuesOf("timeZone"), [here]);
 
@@ -98,16 +108,17 @@
       // Nobody chose: the only compute there is now, as the window shows it.
       const compute = sent.compute || newJobCompute(await usableComputesNow(client, sent.ws, id));
       await mine();
-      return body(
+      const job = body(
         await api.POST("/api/v1/w/{ws}/jobs", {
           params: { path: { ws: id } },
           body: { ...sent.job, definition: { ...definition, compute } },
         }),
       );
+      return { id: job.id, name: job.name, ws: id };
     },
-    onSuccess: (job: { id: string; name: string }, sent: Sent) => {
+    onSuccess: (job: { id: string; name: string; ws: string }, sent: Sent) => {
       void client.invalidateQueries({ queryKey: jobKeys.jobs(sent.ws) });
-      sent.onscheduled({ id: job.id, name: job.name, expression: sent.expression });
+      sent.onscheduled({ ...job, expression: sent.expression });
     },
   }));
 
@@ -154,7 +165,7 @@
   {#if values.triggers[0]}
     <div class="sch-when">
       <ScheduleFields
-        {ws}
+        ws={from}
         id="{id}-when"
         trigger={values.triggers[0]}
         {zones}
@@ -165,7 +176,7 @@
       />
     </div>
   {/if}
-  <RowsTo {ws} {to} {tried} missing={create.error instanceof NoSuchTable ? create.variables?.table : undefined} />
+  <RowsTo ws={pinned} {to} {tried} missing={create.error instanceof NoSuchTable ? create.variables?.table : undefined} />
   <ComputeSelect
     {ws}
     {idIn}

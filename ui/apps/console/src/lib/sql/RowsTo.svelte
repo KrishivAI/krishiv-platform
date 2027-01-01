@@ -17,7 +17,8 @@
     tried,
     missing,
   }: {
-    ws: string;
+    /** The id of the workspace the job is made in, once it is known: only its tables are offered. */
+    ws: string | undefined;
     to: RowsTo;
     /** The form was sent: a table name that is not whole is said to be wrong. */
     tried: boolean;
@@ -39,7 +40,10 @@
     const rest = setTimeout(() => (typed = now), REST_MS);
     return () => clearTimeout(rest);
   });
-  const names = createQuery(() => ({ ...searchQuery(ws, typed), enabled: to.needsTable && typed !== "" }));
+  const names = createQuery(() => ({
+    ...searchQuery(ws ?? "", typed),
+    enabled: to.needsTable && typed !== "" && ws !== undefined,
+  }));
   const offered = $derived((names.data?.items ?? []).filter((i) => i.kind === "table").map((i) => i.full_name));
   const wrong = $derived(
     tried && !to.complete

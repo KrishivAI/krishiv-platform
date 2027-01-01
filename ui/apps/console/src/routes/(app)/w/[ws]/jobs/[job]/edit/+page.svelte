@@ -129,8 +129,9 @@
   }));
 
   const missing = $derived(job.error instanceof ApiError && job.error.status === 404);
-  // What was read before does not show once the job may no longer be read (`jobQuery`); what is typed is kept for when
-  // it can be again. While the same address is only read again (`forgetOthers`), or that fails, the form stays.
+  // What was read before does not show once the job may no longer be read, by its own read or another's: it is then
+  // `null` until a read succeeds (`jobQuery`, `forgetAll`). What is typed is kept for then. While the same address is
+  // only read again (`forgetOthers`), or that fails, the form stays.
   const held = $derived((job.data === undefined ? from === path : job.data?.id === base?.id) ? base : undefined);
   // The address holds the id: the name shows once the job is read.
   const shown = $derived(held?.name ?? name);

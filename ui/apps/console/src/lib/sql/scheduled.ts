@@ -10,6 +10,8 @@ export type Made = {
   expression: string;
   /** The saved query's id: another one may get its name later. */
   query?: string;
+  /** The id of the workspace the job is in: another one may get its name later. */
+  ws?: string;
 };
 export type Jobs = Readonly<Record<string, Made>>;
 

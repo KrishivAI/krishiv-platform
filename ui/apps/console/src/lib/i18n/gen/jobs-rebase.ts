@@ -8,3 +8,4 @@ register("jobs-rebase", { "en-XA": () => import("./jobs-rebase.en-XA.json") });
 
 export const conflict = (values: { current: string | number }): string => msg("jobs-rebase", "conflict", "Someone saved this job while you were editing. Your changes are still here: check them against version {current} on the job's page, then save again.", values);
 export const twins = (values: { step: string | number; others: string | number }): string => msg("jobs-rebase", "twins", "Their version has no step {step} any more, but it has a new one: {others}. If it is the same step, remove one of them here. Otherwise both run.", values);
+export const added = (values: { step: string | number; other: string | number }): string => msg("jobs-rebase", "added", "You both added a step {step}. Theirs is {other} here. If it is the same step, remove one of them here. Otherwise both run.", values);

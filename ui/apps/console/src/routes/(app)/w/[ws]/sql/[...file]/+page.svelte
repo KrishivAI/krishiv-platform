@@ -317,13 +317,22 @@
   // The new query (or the "Untitled" file its typing went to) is the saved query from now on; any other file stays open.
   // Once the window was cancelled, or another query shows, or the text is another one, the query stays as it is: the
   // saved one is only in the list.
-  async function savedAs(asked: Asked, query: { id: string; name: string }, title: string): Promise<void> {
+  async function savedAs(asked: Asked, query: { id: string; name: string }, title: string, at: string): Promise<void> {
     const { ws: w, from, autosave: a } = asked;
     const path = savedQueryPath(query.name);
     void client.invalidateQueries({ queryKey: ["w", w, "saved-query"] });
     const shows = !gone && asking === asked && w === ws && file === from;
     answered(asked);
     if (!shows || editor?.read().doc !== asked.sql) return;
+    // Another workspace has the name of this page by now: the query opens where it was saved.
+    if (at !== w) {
+      if (from === DRAFT) {
+        a?.drop();
+        endDraft(w);
+        if (a && draftSaves[w] === a) delete draftSaves[w];
+      }
+      return go(at, path);
+    }
     titles[path] = title;
     ids[`${w}\n${path}`] = query.id;
     if (ranFile === from && !reopened) ranFile = path;
@@ -344,7 +353,7 @@
     await go(w, path);
     editor?.focus();
   }
-  function scheduled(asked: Asked, job: { id: string; expression: string }): void {
+  function scheduled(asked: Asked, job: { id: string; expression: string; ws: string }): void {
     answered(asked);
     // Another query took the place of the new one meanwhile: the job does not run that.
     if (asked.from === DRAFT && asked.turn !== draftTurn(asked.ws)) return;
@@ -352,7 +361,7 @@
     const { query } = asked;
     if (idOf(asked.ws, asked.from) !== query) return;
     changeJobs(asked.ws, (held) =>
-      withJob(held, asked.from, { job: job.id, expression: job.expression, ...(query && { query }) }),
+      withJob(held, asked.from, { job: job.id, expression: job.expression, ws: job.ws, ...(query && { query }) }),
     );
   }
 
@@ -731,12 +740,19 @@
     // The replayed move passes once; any other move overtook it, so the next move to that address is held again.
     const replay = passTo !== undefined && to?.url.href === passTo;
     passTo = undefined;
+    // To the sign-in page, as the session ended: a write would be refused, and send the page there once more.
+    const ended = leavesSession(to);
     if (passing || replay || !holds(a) || here || !to) {
-      void a?.flush();
+      if (!ended) void a?.flush();
       return;
     }
     cancel();
     const url = to.url;
+    if (ended) {
+      // eslint-disable-next-line svelte/no-navigation-without-resolve -- the move that was held: Kit resolved its URL already
+      stuck = { move: () => goto(url, { replaceState: true }), saving: false };
+      return;
+    }
     // Back or Forward goes the same steps through history once written, so the stack stays as it was.
     const step = nav.type === "popstate" ? nav.delta : undefined;
     whenWritten(a, () => {

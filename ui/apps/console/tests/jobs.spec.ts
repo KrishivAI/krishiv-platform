@@ -2279,7 +2279,7 @@ for (const at of ["?tab=settings", "?tab=tasks", "", "/runs/run_212"])
     await expect(page.locator(".jb-side")).toBeVisible();
     await expect(noList).toHaveCount(0);
     const refused = { status: 403, json: { error: { code: "forbidden", message: "You may not read this." } } };
-    for (const list of ["jobs", "runs", "job-fires"]) overrides[`GET ${WS}/${list}`] = refused;
+    for (const list of ["jobs", "runs", "jobs/fires"]) overrides[`GET ${WS}/${list}`] = refused;
     await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
     await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
     await expect((at.startsWith("/runs") ? page.getByText("You may not read this.") : noList).first()).toBeVisible();
