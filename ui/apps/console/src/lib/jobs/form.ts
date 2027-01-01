@@ -315,6 +315,12 @@ export const listFrom = (of: TaskValues["saved"]) => {
   return items && "task" in items ? items : undefined;
 };
 
+/** A condition with the steps it reads by the names `name` gives them, all at once; what is in quotes stays. */
+export const named = (expression: string, name: (up: string) => string) =>
+  expression.replace(/(["'])(?:\\.|(?!\1).)*\1|(\btasks\s*\.\s*)(\w+)/g, (all, _quote, tasks?: string, up?: string) =>
+    up ? tasks + name(up) : all,
+  );
+
 /**
  * Lets the `after` lists follow renamed keys. A task whose key another task has too (or whose new key is still the
  * one by which another is known) keeps its old place in the lists until that is corrected, so a typing mistake never
@@ -333,6 +339,7 @@ export function settleKeys(v: JobFormValues): void {
   const to = new Map(moved.map((t) => [t.known, key(t)]));
   for (const t of v.tasks) {
     t.after = t.after.map((k) => to.get(k) ?? k);
+    t.expression = named(t.expression, (k) => to.get(k) ?? k);
     if (t.when) t.when = Object.fromEntries(Object.entries(t.when).map(([k, on]) => [to.get(k) ?? k, on]));
     // A loop's list may be a value of a step it follows.
     const from = listFrom(t.saved);
