@@ -264,14 +264,26 @@ test("an open request behind many answered ones is found, however many pages com
   await page.clock.setFixedTime(new Date(NOW));
   const stubs = await stubApi(page, ONE_WORKSPACE);
   const { json } = asks()[`GET ${REQUESTS}`] as { json: { items: object[] } };
-  const LAST = 7;
+  const SCAN = 1000;
+  const answered = Array.from({ length: SCAN }, (_, i) =>
+    json.items.map((r) => ({ ...r, id: `arq_old_${i}`, state: "declined" })),
+  );
+  const all = [...answered.flat(), ...json.items];
+  // As the server: it reads at most SCAN rows for an answer, and names a next page only when those are more than asked.
   await page.route(
     (url) => url.pathname === REQUESTS,
     async (route) => {
-      const at = Number(new URL(route.request().url()).searchParams.get("page_token") ?? "1");
-      const answered = json.items.map((r) => ({ ...r, id: `arq_old_${at}`, state: "declined" }));
+      const asked = new URL(route.request().url()).searchParams;
+      const from = Number(asked.get("page_token") ?? "0");
+      const size = Number(asked.get("page_size") ?? "50");
+      const read = all.slice(from, from + SCAN);
+      const more = read.length > size;
       await route.fulfill({
-        json: at === LAST ? { items: json.items } : { items: answered, next_page_token: String(at + 1) },
+        json: {
+          items: read.slice(0, size),
+          truncated: !more && from + SCAN < all.length,
+          ...(more && { next_page_token: String(from + size) }),
+        },
       });
     },
   );

@@ -104,7 +104,8 @@
 
   let done = $state("");
   // A change of the members touches the team (its count), the member list and a person's row (their teams), and
-  // what a service account can use through it. The team is the mutation's own, not the page's: the page may show another team by the time it settles.
+  // what a service account can use through it. The team is the mutation's own, not the page's: the page may show
+  // another team by the time it settles.
   const refreshAfterMembers = (team: string) =>
     Promise.all([
       client.invalidateQueries({ queryKey: keys.teamAll() }),

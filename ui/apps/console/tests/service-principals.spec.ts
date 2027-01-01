@@ -454,6 +454,71 @@ test("when a later read of what an account can use fails, that is said and nothi
   await expect(uses.getByRole("alert")).toHaveCount(0);
 });
 
+test("an open Give access keeps its workspaces when a later read fails, and gives where it says", async ({ page }) => {
+  const SAMPLES = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37b";
+  const samples = { ...WORKSPACE, id: "ws_01jde6x3rgf8xsrbaebxn7q37b", name: "samples" };
+  const ci = { id: CI, kind: "service_principal", name: "ci-deploy" };
+  const members = { json: { items: [{ id: CI, principal: ci, name: "ci-deploy", added_at: NOW }] } };
+  const found = (id: string, kind: string, full_name: string) => ({ json: { items: [{ id, kind, full_name }] } });
+  const opens = { grantee: ci, verb: "USE", kind: "", source: "direct", expires_at: null };
+  let given = false;
+  const overrides: Overrides = {
+    "GET /api/v1/org/workspaces": { json: { items: [WORKSPACE, samples] } },
+    [`GET ${SAMPLES}/members`]: members,
+    [`GET ${SAMPLES}/role-bindings`]: { json: { items: [] } },
+    [`GET ${SAMPLES}/search`]: found("tbl_trades", "table", "main.market.trades"),
+    [`GET ${SAMPLES}/lookup?name=main.market&kind=schema`]: found("sch_market", "schema", "main.market"),
+    [`GET ${SAMPLES}/lookup?name=main`]: found("cat_main", "catalog", "main"),
+    // As the server: what was given is in the very next answer.
+    [`GET ${SAMPLES}/grants`]: { json: () => ({ items: given ? [opens] : [] }) },
+    [`POST ${SAMPLES}/grants`]: {
+      status: 201,
+      json: () => {
+        given = true;
+        return {};
+      },
+    },
+    [`POST ${SAMPLES}/access:explain`]: { json: { allowed: true, chain: [] } },
+  };
+  await runningClock(page);
+  const stubs = await stubApi(page, overrides);
+  await page.goto(PAGE);
+  await stubs.settled();
+  const uses = page.getByRole("region", { name: "Can use" });
+  const give = uses.getByRole("button", { name: "Give access" });
+  const dialog = page.getByRole("dialog", { name: "Give access" });
+  const where = dialog.getByRole("combobox", { name: "Workspace" });
+  const gets = dialog.getByRole("list", { name: "What they get" }).getByRole("listitem");
+  const choose = async () => {
+    await give.click();
+    await where.selectOption("samples");
+    await dialog.getByRole("combobox", { name: "Data" }).fill("trades");
+    await dialog.getByRole("option", { name: /^main\.market\.trades/ }).click();
+  };
+  await choose();
+  await expect(gets).toHaveCount(2);
+  overrides[`GET ${SAMPLES}/members`] = { status: 403, json: ERROR("forbidden") };
+  await nextPoll(page);
+  // The window makes the page behind it inert, so its alert has no role there.
+  await expect(page.locator("main [role=alert]")).toHaveCount(1);
+  await expect(where.locator("option")).toHaveText(["acme", "samples"]);
+  await expect(where).toHaveValue(samples.id);
+  await dialog.getByRole("button", { name: "Give access" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(sentTo(stubs, "POST", `${ACME}/grants`)).toHaveLength(0);
+  expect(sentTo(stubs, "POST", `${SAMPLES}/grants`).map((s) => s.request.postDataJSON().object)).toEqual([
+    "table/tbl_trades",
+    "catalog/cat_main",
+    "schema/sch_market",
+  ]);
+  overrides[`GET ${SAMPLES}/members`] = members;
+  await expect(give).toHaveCount(0);
+  await uses.getByRole("button", { name: "Try again" }).click();
+  await choose();
+  // What it can open was read again: opening what holds the data is no longer part of what it gets.
+  await expect(gets).toHaveCount(1);
+});
+
 for (const change of ["is taken out of its team", "loses its team, which is deleted"] as const)
   test(`an account that ${change} no longer shows what the team could use`, async ({ page }) => {
     const superset = { id: SUPERSET, kind: "service_principal", name: "superset" };

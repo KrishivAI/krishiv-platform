@@ -62,10 +62,12 @@
         const items: AccessRequest[] = [];
         let page_token: string | undefined;
         // Every page: the list is newest first and has the answered ones too, so an old open one can be on the last.
+        // No larger page: the server reads 1,000 rows for an answer, and names a next page only when it found more
+        // than the page holds.
         do {
           const answer = body(
             await api.GET("/api/v1/w/{ws}/access-requests", {
-              params: { path: { ws: w.id }, query: { page_size: 1000, ...(page_token && { page_token }) } },
+              params: { path: { ws: w.id }, query: { ...(page_token && { page_token }) } },
             }),
           );
           items.push(...answer.items);
