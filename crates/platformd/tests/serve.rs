@@ -46,7 +46,7 @@ use platformd::serve::{
     CONSOLE_FILES, RELEASE, RouterSettings, ServeConfig, ServeError, Started, XORG_CONNECTIONS,
     public_entries, start,
 };
-use platformd::settings_file::JobSettings;
+use platformd::settings_file::{JobSettings, MailSettings};
 use sqlx::{Connection as _, Executor as _, PgConnection};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
@@ -88,6 +88,7 @@ fn config(db: &TestDb) -> Result<ServeConfig, Box<dyn Error>> {
         backup: platformd::backup::targets::BackupSettings::default(),
         limits: RequestLimits::default(),
         jobs: JobSettings::default(),
+        mail: MailSettings::default(),
         compute: Default::default(),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),
@@ -2411,6 +2412,7 @@ async fn every_loop_on_leaves_free_connections_in_the_cross_organization_pool() 
             access_check: false,
             statements: false,
             pipelines: false,
+            metric_views: false,
         },
         local: LocalConfig {
             root: base.join("computes"),
@@ -3026,6 +3028,7 @@ async fn the_compute_loop_publishes_its_signer_after_init_once_and_retires_a_rem
             access_check: false,
             statements: false,
             pipelines: false,
+            metric_views: false,
         },
         local: LocalConfig {
             root: base.join("computes"),
@@ -3166,6 +3169,7 @@ async fn a_setup_default_compute_starts_a_real_member_that_runs_a_statement() ->
             access_check: false,
             statements: false,
             pipelines: false,
+            metric_views: false,
         },
         local: LocalConfig {
             root: base.join("computes"),

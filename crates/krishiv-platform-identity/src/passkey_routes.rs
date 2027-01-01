@@ -49,7 +49,7 @@ use crate::authn::{Signed, cookie};
 use crate::credential::passkey::{self, Party, PasskeyError, SignInOutcome};
 use crate::me::{self, Enrolled, NewPasskey};
 use crate::notice_routes::credential_enrolled;
-use crate::own::{Context, second_step_not_allowed, session_required, signed};
+use crate::own::{Context, second_step_not_allowed, session_ended, session_required, signed};
 use crate::routes::{
     AuthApi, Caller, action, commit, failed_sign_in, field, internal, signed_in, store_failure,
 };
@@ -571,14 +571,6 @@ async fn finish_error(tx: TenantTx, error: PasskeyError) -> HttpError {
 
 fn database(error: sqlx::Error) -> HttpError {
     store_failure(&StoreError::Database(error))
-}
-
-/// The answer to a request whose session ended while it ran: as to one with no session.
-fn session_ended() -> HttpError {
-    HttpError(ApiError::new(
-        ErrorCode::Unauthenticated,
-        "Sign in to continue.",
-    ))
 }
 
 /// The answer of a [`PasskeyError`].

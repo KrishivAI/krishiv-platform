@@ -224,6 +224,7 @@ impl<'a, H: Harness> Agent<'a, H> {
             .send(&DataRequest::Open(OpenData {
                 version: VERSION,
                 sandbox: self.sandbox.clone(),
+                control: None,
             }))
             .await?;
         let reply: DataReply = connection.next().await?;

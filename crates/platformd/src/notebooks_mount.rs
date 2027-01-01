@@ -22,6 +22,7 @@ use krishiv_platform_api::access::AccessCheck as _;
 use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::{Caller, new_support_id};
 use krishiv_platform_catalog::names::name_key;
+use krishiv_platform_catalog::volumes::api::FileEntry;
 use krishiv_platform_catalog::volumes::commit_read::{CommitError, Target, commit_open};
 use krishiv_platform_catalog::volumes::files::find;
 use krishiv_platform_catalog::volumes::handles::{self, Cut, HandleError, void_older_generations};
@@ -66,6 +67,33 @@ pub(crate) fn notebooks(store: &Store, signer: SignerSlot) -> Notebooks {
         Arc::new(SignerMint(signer)),
         Arc::new(SystemClock),
     )
+}
+
+/// What the notebook routes answer of `found`, which was looked up where `file` was.
+fn contents(
+    file: &FileFacts,
+    found: FileEntry,
+    url: Option<String>,
+    etag: Option<String>,
+) -> Result<ContentsRead, ApiError> {
+    // Another file may have taken the path since it was looked up.
+    if found.file_id.as_uuid() != file.id {
+        return Err(ApiError::not_found());
+    }
+    Ok(ContentsRead {
+        url,
+        etag,
+        path: found.path,
+        size: found.size,
+        version: found.version.to_string(),
+        modified_at: found.modified_at,
+        modified_by: found.modified_by.and_then(|who| {
+            Some(NotebookWriter {
+                id: who.id.to_string(),
+                name: who.name?,
+            })
+        }),
+    })
 }
 
 /// A notebook's bytes out of the volumes' store, as a download of the file.
@@ -225,27 +253,11 @@ impl<B: StorageBackend + 'static> Contents for VolumeContents<B> {
     ) -> SeamFuture<'a, ContentsRead> {
         Box::pin(async move {
             let path = self.path_in_volume(caller, workspace, file).await?;
-            let read = self
+            let (read, etag) = self
                 .files
                 .download(*caller, workspace, file.volume, &path, seconds, recorder)
                 .await?;
-            // Another file may have taken the path since it was looked up.
-            if read.file.file_id.as_uuid() != file.id {
-                return Err(ApiError::not_found());
-            }
-            Ok(ContentsRead {
-                url: Some(read.url),
-                path: read.file.path,
-                size: read.file.size,
-                version: read.file.version.to_string(),
-                modified_at: read.file.modified_at,
-                modified_by: read.file.modified_by.and_then(|who| {
-                    Some(NotebookWriter {
-                        id: who.id.to_string(),
-                        name: who.name?,
-                    })
-                }),
-            })
+            contents(file, read.file, Some(read.url), etag)
         })
     }
 
@@ -257,26 +269,11 @@ impl<B: StorageBackend + 'static> Contents for VolumeContents<B> {
     ) -> SeamFuture<'a, ContentsRead> {
         Box::pin(async move {
             let path = self.path_in_volume(caller, workspace, file).await?;
-            let path = FilePath::new(&path).map_err(|_| ApiError::not_found())?;
-            let mut tx = self
-                .store
-                .workspace(caller.org_id, workspace)
-                .await
-                .map_err(|e| failure(&e))?;
-            let found = find(&mut tx, file.volume, &path).await.map_err(database)?;
-            tx.commit().await.map_err(|e| failure(&e))?;
-            // Another file may have taken the path since it was looked up.
-            let found = found
-                .filter(|found| found.file_id == file.id)
-                .ok_or_else(ApiError::not_found)?;
-            Ok(ContentsRead {
-                url: None,
-                path: found.path,
-                size: u64::try_from(found.size).unwrap_or(0),
-                version: found.version_token.to_string(),
-                modified_at: found.modified_at.to_string(),
-                modified_by: None,
-            })
+            let found = self
+                .files
+                .current(*caller, workspace, file.volume, &path)
+                .await?;
+            contents(file, found, None, None)
         })
     }
 }

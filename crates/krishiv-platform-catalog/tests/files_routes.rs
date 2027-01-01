@@ -7,9 +7,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::body::Body;
+use axum::extract::FromRequestParts as _;
 use axum::http::{Request, StatusCode};
 use axum::{Extension, Router};
 use krishiv_platform_api::access::{AccessCheck, CheckFuture, HoldsCheck, HoldsFuture};
+use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
 use krishiv_platform_catalog::volumes::FilePath;
 use krishiv_platform_catalog::volumes::api::{DeleteAnswer, FileList, FileVersionList, ROUTES};
@@ -393,6 +395,41 @@ async fn a_read_right_after_a_commit_names_the_copied_object() -> TestResult {
     let url = body["url"].as_str().unwrap_or_default();
     let at_path = "http://files.example.com/lake/w/v/1/raw/a.csv?";
     assert!(url.starts_with(at_path), "{url}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn another_modules_read_gets_the_recorded_etag_and_a_look_gets_the_writer() -> TestResult {
+    const COPIED: &str = "UPDATE volume_files SET head_object = 'w/v/1/' || path, copied_etag = '\"e1\"' \
+         WHERE volume_id = $1 AND path = 'raw/a.csv'";
+    let v = volume().await?;
+    person(&v).await?;
+    write(&v, "raw/a.csv").await?;
+    soon(&v, COPIED).await?;
+    let files = Files::new(
+        v.db.store.clone(),
+        Arc::new(StaticBackend::new(s3_store()?)),
+        Arc::new(holds::HoldsAll),
+    );
+    let caller = Caller {
+        org_id: v.org,
+        principal_id: v.person,
+    };
+
+    // A look signs nothing and records nothing, and still says who wrote the version.
+    let file = files.current(caller, v.ws, v.volume, "raw/a.csv").await?;
+    assert_eq!(
+        file.modified_by.and_then(|who| who.name).as_deref(),
+        Some("Ana")
+    );
+    assert!(records(&v).await?.is_empty());
+
+    let (mut parts, ()) = Request::builder().extension(caller).body(())?.into_parts();
+    let recorder = Recorder::from_request_parts(&mut parts, &()).await?;
+    let (_, etag) = files
+        .download(caller, v.ws, v.volume, "raw/a.csv", 60, &recorder)
+        .await?;
+    assert_eq!(etag.as_deref(), Some("\"e1\""));
     Ok(())
 }
 

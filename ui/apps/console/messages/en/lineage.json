@@ -49,11 +49,6 @@
   "usesSingleQueries": "single queries",
   "usesPythonTasks": "Python tasks",
   "usesOutsideClients": "clients outside the platform",
-  "name": "Name",
-  "kind": "Kind",
-  "access": "Access",
-  "accessRead": "Reads it",
-  "accessWrite": "Writes it",
   "check": "Check a change",
   "checkIntro": "See what a change of this object would affect before you make it.",
   "change": "Change",
@@ -91,5 +86,13 @@
   "droppedTrash": "It can be brought back from Recently deleted until its period ends.",
   "droppedGone": "It cannot be brought back.",
   "openDeleted": "Open Recently deleted",
-  "openSchema": "Open the schema"
+  "openSchema": "Open the schema",
+  "comesFrom": "Comes from",
+  "comesFromNone": "No source recorded",
+  "wholePicture": "Whole picture",
+  "kindAnd": "{kind}, {what}",
+  "hiddenBetween": "through objects you cannot see",
+  "droppedSince": "dropped",
+  "readsIt": "reads it",
+  "writesIt": "writes it"
 }

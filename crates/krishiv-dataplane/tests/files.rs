@@ -138,7 +138,8 @@ async fn in_turn(name: &str, answers: Vec<(&'static str, Value)>, stored: &'stat
             let (mut stream, _) = store.accept().await.unwrap();
             let text = request(&mut stream).await;
             log.lock().unwrap().storage.push(text);
-            let _ = stream.write_all(answer("200 OK", stored).as_bytes()).await;
+            let named = answer("200 OK", stored).replacen("\r\n", "\r\netag: \"stored\"\r\n", 1);
+            let _ = stream.write_all(named.as_bytes()).await;
         }
     });
     let client = Client::with_parts(
@@ -160,7 +161,7 @@ async fn in_turn(name: &str, answers: Vec<(&'static str, Value)>, stored: &'stat
 
 fn found(size: usize) -> Value {
     json!({
-        "url": "http://bucket.example/o?sig=secret",
+        "url": "http://bucket.example/o?sig=secret", "etag": "\"stored\"",
         "volume": "main.default.files", "volume_id": "vol_1", "path": "a.ipynb", "size": size, "version": "v7",
         "modified_at": "2026-12-30T00:00:00Z", "modified_by": {"id": "p1", "name": "Ann"},
     })
@@ -276,6 +277,17 @@ async fn bytes_read_while_the_file_moves_are_not_given_to_it() {
     let (_, ticket) = ticket();
     let refused = world.files.open(&ticket, &VersionName::Head, 1024).await;
     assert_eq!(refused.expect_err("moved"), FilesError::Unavailable);
+}
+
+#[tokio::test]
+async fn an_object_the_catalog_did_not_record_is_not_given_the_version() {
+    // Written over in the store itself: the same length, another `ETag`.
+    let mut recorded = found(NOTEBOOK.len());
+    recorded["etag"] = json!("\"before\"");
+    let world = world("outside", "200 OK", recorded, NOTEBOOK).await;
+    let (_, ticket) = ticket();
+    let refused = world.files.open(&ticket, &VersionName::Head, 1024).await;
+    assert_eq!(refused.expect_err("outside"), FilesError::Unavailable);
 }
 
 #[tokio::test]

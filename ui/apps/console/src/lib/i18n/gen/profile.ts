@@ -82,7 +82,7 @@ export const signOutEverywhere = (): string => msg("profile", "signOutEverywhere
 export const everywhereTitle = (): string => msg("profile", "everywhereTitle", "Sign out everywhere?");
 export const everywhereBody = (): string => msg("profile", "everywhereBody", "Every browser on every device signs out, this one too, and so does “krishiv login” on your devices. The tokens under My tokens keep working.");
 export const everywhereFailed = (): string => msg("profile", "everywhereFailed", "Sign-out did not finish: you are still signed in. Try again.");
-export const identityNoteAdmin = (): string => msg("profile", "identityNoteAdmin", "Your organization's admin changes this service principal's name.");
+export const identityNoteAdmin = (): string => msg("profile", "identityNoteAdmin", "Your organization's admin changes this service account's name.");
 export const editName = (): string => msg("profile", "editName", "Change name");
 export const nameTitle = (): string => msg("profile", "nameTitle", "Change your name");
 export const nameLabel = (): string => msg("profile", "nameLabel", "Name");

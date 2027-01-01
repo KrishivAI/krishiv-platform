@@ -84,10 +84,11 @@ async fn a_listed_endpoint_may_have_tls_1_2_only() -> TestResult {
 
 /// The product sources that may accept TLS 1.2, relative to `crates/`: the definitions and one file for each kind of
 /// endpoint in the list on `tls_config_with_tls12`.
-const TLS12_SOURCES: [&str; 5] = [
+const TLS12_SOURCES: [&str; 6] = [
     "krishiv-dataplane/src/files.rs",
     "krishiv-platform-identity/src/exchange_keys.rs",
     "krishiv-platform-identity/src/oidc_client.rs",
+    "krishiv-platform-mail/src/send.rs",
     "krishiv-platform-outbound/src/client.rs",
     "platformd/src/s3_transport.rs",
 ];

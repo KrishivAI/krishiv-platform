@@ -1,27 +1,27 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- One person of the organization, `/org/people/{person}`: state, email, when added and the last sign-in; their
-     direct workspace roles, their teams and what they own, each a tab (`?tab=`). Rename (a merge patch with
-     `If-Match`; a `412` says someone else changed the person) opens in a dialog. Resend, for an invited person, is a
-     button; Sign out everywhere, Reset second step and Reset sign-in (each shows its link once), Restore and Suspend
-     (asking who takes over what they own, or nobody) are in the menu. The API has no Remove. -->
+<!-- One person of the organization, `/org/people/{person}`: their role and teams, what they can use and own, and their
+     sign-in. Every change starts at its row; Give access is the main button. Rename (a merge patch with `If-Match`; a
+     `412` says someone else changed the person) is in the menu. A new invitation and the resets show their link once.
+     Suspend asks who takes over what they own, or nobody. The API has no Remove. -->
 <script lang="ts">
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { getLive } from "#lib/api/live.svelte.ts";
-  import { PEOPLE_TEAM_EVENTS, roleWord } from "#lib/people/state.ts";
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
   import { SECRET } from "#lib/api/secret.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import { severalWorkspaces } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/people.ts";
-  import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
-  import "#lib/people/people.css";
+  import * as t from "#lib/i18n/gen/personpage.ts";
+  import * as seen from "#lib/i18n/gen/personseen.ts";
+  import * as tabs from "#lib/i18n/gen/peopletabs.ts";
   import {
+    type Held,
+    heldRoles,
     kindWord,
-    lastSignIn,
     nameProblem,
     newOwners,
     type OneUseCode,
@@ -30,48 +30,91 @@
     type Person,
     personQuery,
     refusal,
-    stateTone,
-    stateWord,
+    roleWord,
   } from "#lib/people/model.ts";
+  import { inBoth, placesOf, placesQuery } from "#lib/people/places.ts";
+  import { seenText } from "#lib/people/seen.ts";
+  import { PEOPLE_TEAM_EVENTS } from "#lib/people/state.ts";
   import { keys } from "#lib/query.ts";
   import { meQuery, workspacesQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import { teamsQuery } from "#lib/teams/query.ts";
   import Icon from "#lib/ui/Icon.svelte";
+  import ListRow from "#lib/ui/ListRow.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
 
-  const several = $derived(severalWorkspaces() === true);
-
   const personId = $derived(page.params.person ?? "");
-  const tab = $derived.by(() => {
-    const asked = page.url.searchParams.get("tab");
-    return asked === "teams" || asked === "owned" ? asked : "workspaces";
-  });
-  const back = $derived({ href: resolve("/(app)/org/people"), label: m.title() });
+  const back = $derived({ href: resolve("/(app)/org/people"), label: tabs.people() });
   const one = createQuery(() => personQuery(personId));
   $effect(() => getLive()?.watch(PEOPLE_TEAM_EVENTS));
   const owned = createQuery(() => ownedQuery(personId));
   const me = createQuery(meQuery);
   const workspaces = createQuery(workspacesQuery);
+  const teams = createQuery(() => teamsQuery());
+  const every = createQuery(() => placesQuery());
+  const places = $derived(every.data ?? []);
+  const mine = createQuery(() => ({ ...personQuery(me.data?.id ?? ""), enabled: me.data !== undefined }));
   const client = useQueryClient();
   const id = $props.id();
 
   const p = $derived(one.data);
+  // Data is given where both are: only a member finds it, and only a member can use it.
+  const givePlaces = $derived(
+    p && mine.data && teams.data ? inBoth(placesOf(p, teams.data), placesOf(mine.data, teams.data)) : [],
+  );
   const self = $derived(p !== undefined && p.id === me.data?.id);
   const missing = $derived(one.error instanceof ApiError && one.error.status === 404);
-  const date = $derived(new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium" }));
-  // The clock "Today" / "Yesterday" read: a minute tick, so they move past midnight while the page is open.
-  let now = $state(new Date());
+  // A minute's tick, so that "today" is "yesterday" past midnight while the page is open.
+  let now = $state(Date.now());
   $effect(() => {
-    const tick = setInterval(() => (now = new Date()), 60_000);
+    const tick = setInterval(() => (now = Date.now()), 60_000);
     return () => clearInterval(tick);
   });
+
+  // The role in each workspace; where the caller could give the person a first one, that too.
+  const roles = $derived.by((): Held[] => {
+    if (!p) return [];
+    const held = heldRoles(p, teams.data);
+    const none = places.filter((w) => !held.some((h) => h.id === w.id));
+    return [...held, ...none.map((w) => ({ ...w, role: "", teams: [], own: true }))];
+  });
+  /** Whether a place is named: there are several, or a team gives a role in one the list does not show. */
+  const several = $derived(severalWorkspaces() === true || roles.length > 1);
+  function roleLine({ role, teams, own }: Held): string {
+    const words: Record<string, () => string> = { viewer: t.viewer, operator: t.operator, admin: t.admin };
+    if (role === "" || role === "member") return t.member();
+    if (own) return words[role]?.() ?? roleWord(role);
+    return t.through({ role: roleWord(role), teams: teams.join(", ") });
+  }
+  const names = (list: readonly { name: string }[]) =>
+    list
+      .map((x) => x.name)
+      .sort((a, b) => a.localeCompare(b))
+      .join(", ");
+
+  // The windows that change something are read with their first opening.
+  type Open = { is: "role"; at: Held } | { is: "teams" } | { is: "give" };
+  let shown = $state.raw<Open>();
+  const roleWindow = () => import("#lib/people/RoleWindow.svelte");
+  const teamsWindow = () => import("#lib/people/TeamsWindow.svelte");
+  const giveWindow = () => import("#lib/people/GiveWindow.svelte");
+  const linkWindow = () => import("#lib/people/LinkWindow.svelte");
+  function show(next: Open) {
+    done = "";
+    failed = undefined;
+    shown = next;
+  }
+  const mayGive = $derived(!self && p !== undefined && p.state !== "deactivated" && givePlaces.length > 0);
+  /** Brings what a row at the bottom of the page did into sight: it is said at the top. */
+  const seenNow = (el: HTMLElement) => el.scrollIntoView({ block: "center" });
+
   const reason = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
   // An owned object's workspace by id, for its name and the link to it; one the first page of workspaces does not hold
-  // shows its id.
+  // has neither.
   const wsName = (wsId: string) => workspaces.data?.items.find((w) => w.id === wsId)?.name;
 
   // Rename: the name only, based on the version read when the form opened (`base`). Someone else's change in
@@ -162,16 +205,12 @@
   // Suspend's new owner: "" keeps the person as owner (the request sends no `reassign_to`).
   let reassignTo = $state("");
   let done = $state("");
-  let failed = $state<unknown>();
-  // The new owner a refused Suspend named, for its refusal's words.
-  let failedTarget = $state<string | undefined>();
-  let code = $state<{ for: Action; code: OneUseCode } | undefined>();
-  /** What the callout with the link says was done. */
-  function linkSaid(to: Action, name: string): string {
-    if (to === "reset2") return m.resetSecondDone({ name });
-    return to === "reset" ? m.resetDone({ name }) : m.resent({ name });
-  }
-  let copied = $state(false);
+  // A failure carries the person it is about: it can come after the page went to another one. `target` is the new owner
+  // a refused Suspend named.
+  let failed = $state.raw<{ error: unknown; name: string; target: string | undefined } | undefined>();
+  // The link carries the person it was made for: it can answer after the page went to another one, and it cannot be
+  // read again.
+  let code = $state<{ for: Action; code: OneUseCode; person: Person } | undefined>();
   // Another person's page: a link, a notice or a failure shown for the last person never carries over.
   let shownFor: string | undefined;
   $effect(() => {
@@ -180,7 +219,8 @@
       done = "";
       failed = undefined;
       code = undefined;
-      copied = false;
+      shown = undefined;
+      askOpen = false;
     }
     shownFor = current;
   });
@@ -214,18 +254,16 @@
     onSuccess: (answer: OneUseCode | undefined, { person, to }: Act) => {
       askOpen = false;
       // Only a resend and the two resets answer a link.
-      if (answer) {
-        code = { for: to, code: answer };
-        copied = false;
-      } else if (to === "suspend") done = m.suspended({ name: person.name });
+      if (answer) code = { for: to, code: answer, person };
+      else if (to === "suspend") done = m.suspended({ name: person.name });
       else if (to === "restore") done = m.restored({ name: person.name });
       else if (to === "signout") done = m.signedOutAll({ name: person.name });
       act.reset();
     },
-    onError: (error: unknown, { reassign }: Act) => {
+    onError: (error: unknown, { person, reassign }: Act) => {
       askOpen = false;
-      failed = error;
-      failedTarget = reassign === undefined ? undefined : owners.find((o) => o.id === reassign)?.name;
+      const target = reassign === undefined ? undefined : others.data?.find((o) => o.id === reassign)?.name;
+      failed = { error, name: person.name, target };
     },
     onSettled: () => client.invalidateQueries({ queryKey: keys.personAll() }),
   }));
@@ -235,19 +273,10 @@
     reassignTo = "";
     askOpen = true;
   }
-
-  async function copy(text: string) {
-    try {
-      await navigator.clipboard.writeText(text);
-      copied = true;
-    } catch {
-      // No clipboard: the link is in the box to select by hand.
-    }
-  }
 </script>
 
 <svelte:head>
-  <title>{p?.name ?? m.title()} · {frame.areaOrganization()} · {frame.productName()}</title>
+  <title>{p?.name ?? tabs.people()} · {frame.areaOrganization()} · {frame.productName()}</title>
 </svelte:head>
 <div class="k-page">
   {#if missing}
@@ -256,197 +285,202 @@
       {#snippet actions()}<a class="k-btn" href={resolve("/(app)/org/people")}>{m.backToList()}</a>{/snippet}
     </Empty>
   {:else if one.isError || !p}
-    <PageHead title={m.title()} {back} />
+    <PageHead title={tabs.people()} {back} />
     {#if one.isError}
       <ErrorState error={one.error} onRetry={() => one.refetch()} />
     {:else}
       <Loading lines={5} />
     {/if}
   {:else}
-    {@const tone = stateTone(p.state)}
-    <PageHead
-      title={self ? `${p.name}${m.youAfterName()}` : p.name}
-      {back}
-      help={m.workspacesNote()}
-      tabsLabel={several ? m.views() : m.viewsOnly()}
-    >
-      {#snippet badge()}
-        <span class="k-badge {tone === 'plain' ? 'k-badge--nodot' : `k-badge--${tone}`}">{stateWord(p.state)}</span>
-        {#if p.needs_reset}<span class="k-badge k-badge--warn k-badge--nodot">{m.needsReset()}</span>{/if}
-      {/snippet}
-      {#snippet actions()}
-        {#if p.state === "pending"}
-          <button class="k-btn" disabled={act.isPending} onclick={() => act.mutate({ person: p, to: "resend" })}>
-            {m.resend()}
-          </button>
-        {/if}
-        <MoreMenu name={p.name}>
-          {#snippet items(close)}
-            {@const item = (run: () => void) => () => {
+    {#snippet actions()}
+      {#if mayGive}
+        <button class="k-btn k-btn--primary" onclick={() => show({ is: "give" })}>{t.giveAccess()}</button>
+      {/if}
+      <MoreMenu name={p.name}>
+        {#snippet items(close)}
+          <button
+            type="button"
+            role="menuitem"
+            onclick={() => {
               close();
-              run();
+              openRename();
             }}
-            {#snippet asks(to: Action, label: string)}
-              <button type="button" role="menuitem" disabled={act.isPending} onclick={item(() => ask(to))}>
-                {label}
-              </button>
-            {/snippet}
-            <button type="button" role="menuitem" onclick={item(openRename)}>{m.rename()}</button>
-            {#if !self}
-              {@render asks("signout", m.signOutAll())}
-              {#if p.state !== "pending"}
-                {@render asks("reset2", m.resetSecondStep())}
-                {@render asks("reset", m.resetSignIn())}
-              {/if}
-            {/if}
-            {#if p.state === "deactivated"}
-              <button
-                type="button"
-                role="menuitem"
-                disabled={act.isPending}
-                onclick={item(() => act.mutate({ person: p, to: "restore" }))}
-              >
-                {m.restore()}
-              </button>
-            {:else if !self}
-              <button
-                type="button"
-                role="menuitem"
-                class="danger"
-                disabled={act.isPending}
-                onclick={item(() => ask("suspend"))}
-              >
-                {m.suspend()}
-              </button>
-            {/if}
-          {/snippet}
-        </MoreMenu>
-      {/snippet}
-      {#snippet tabs()}
-        {@const here = resolve("/(app)/org/people/[person]", { person: personId })}
-        <a class="k-tab" href={here} aria-current={tab === "workspaces" ? "page" : undefined}>
-          {several ? m.workspaces() : m.role()}
-        </a>
-        <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- `here` is resolved -->
-        <a class="k-tab" href="{here}?tab=teams" aria-current={tab === "teams" ? "page" : undefined}>{m.teams()}</a>
-        <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- `here` is resolved -->
-        <a class="k-tab" href="{here}?tab=owned" aria-current={tab === "owned" ? "page" : undefined}>{m.owned()}</a>
-      {/snippet}
-    </PageHead>
+          >
+            {m.rename()}
+          </button>
+        {/snippet}
+      </MoreMenu>
+    {/snippet}
+    <PageHead
+      title={self ? seen.you({ name: p.name }) : p.name}
+      {back}
+      lead={seen.lead({ email: p.email, seen: seenText(p, now) })}
+      bar={mayGive}
+      {actions}
+    />
 
     {#if done}
-      <div class="k-callout k-callout--plain" role="status"><Icon name="check" />{done}</div>
+      <div class="k-callout k-callout--plain" role="status" {@attach seenNow}><Icon name="check" />{done}</div>
     {/if}
     {#if failed}
-      {@const refused = refusal(failed, p.name, { target: failedTarget, wsName, named: several })}
-      {#if refused}
-        <div class="k-callout k-callout--warn" role="alert"><Icon name="warn" />{refused}</div>
-      {:else}
-        <ErrorState error={failed} title={m.actionFailedPerson({ name: p.name, reason: reason(failed) })} />
-      {/if}
+      {@const refused = refusal(failed.error, failed.name, { target: failed.target, wsName, named: several })}
+      <div {@attach seenNow}>
+        {#if refused}
+          <div class="k-callout k-callout--warn" role="alert"><Icon name="warn" />{refused}</div>
+        {:else}
+          <ErrorState
+            error={failed.error}
+            title={m.actionFailedPerson({ name: failed.name, reason: reason(failed.error) })}
+          />
+        {/if}
+      </div>
     {/if}
-    {#if code}
-      <div class="k-callout k-callout--ok p-links" role="status">
-        <Icon name="check" />
-        <div class="stack">
-          <p>{linkSaid(code.for, p.name)}</p>
-          <span class="p-link-row">
-            <input
-              class="k-input mono"
-              readonly
-              value={code.code.url}
-              aria-label={code.for === "resend" ? m.linkLabel({ name: p.name }) : m.resetLink({ name: p.name })}
-              onfocus={(e) => e.currentTarget.select()}
+
+    {#snippet does(label: string, run: () => void, full = label)}
+      <button type="button" class="k-btn k-btn--ghost" aria-label={full} disabled={act.isPending} onclick={run}>
+        {label}
+      </button>
+    {/snippet}
+
+    <ul class="k-list k-list--facts" aria-label={m.personMeta()}>
+      {#each roles as r (r.id)}
+        {#snippet change()}
+          {@render does(
+            t.change(),
+            () => show({ is: "role", at: r }),
+            several ? t.changeRoleIn({ workspace: r.name }) : t.changeRole(),
+          )}
+        {/snippet}
+        <ListRow
+          icon="user"
+          name={several ? t.roleIn({ workspace: r.name }) : t.role()}
+          line={roleLine(r)}
+          end={places.some((w) => w.id === r.id) ? change : undefined}
+        />
+      {:else}
+        <ListRow icon="user" name={t.role()} line={t.member()} />
+      {/each}
+      {#snippet changeTeams()}{@render does(t.change(), () => show({ is: "teams" }), t.changeTeams())}{/snippet}
+      <ListRow icon="users" name={t.teams()} line={names(p.teams) || t.noTeams()} end={changeTeams} />
+    </ul>
+
+    {@const held = roles.filter((r) => r.role !== "")}
+    {#if held.length > 0}
+      <section class="k-part" aria-labelledby="{id}-use">
+        <h2 id="{id}-use">{t.canUse()}</h2>
+        <ul class="k-list k-list--facts">
+          {#each held as w (w.id)}
+            <ListRow
+              icon="folder"
+              name={several ? t.canUseIn({ workspace: w.name }) : t.canUseRow()}
+              href={resolve("/(app)/w/[ws]/access/[principal]", { ws: w.name, principal: p.id })}
+              line={t.canUseLine()}
             />
-            <button class="k-btn" onclick={() => code && copy(code.code.url)}>
-              <Icon name={copied ? "check" : "copy"} />{copied ? m.copied() : m.copy()}
-            </button>
-          </span>
-          <p class="muted">{m.resetExpires({ date: date.format(Date.parse(code.code.expires_at)) })}</p>
-          <div class="p-form-actions">
-            <button class="k-btn k-btn--ghost" onclick={() => (code = undefined)}>{m.done()}</button>
-          </div>
-        </div>
-      </div>
-    {/if}
-
-    <div role="group" aria-label={m.personMeta()}>
-      <dl class="k-facts">
-        <div>
-          <dt>{m.email()}</dt>
-          <dd>{p.email}</dd>
-        </div>
-        <div>
-          <dt>{m.addedLabel()}</dt>
-          <dd>{date.format(Date.parse(p.created_at))}</dd>
-        </div>
-        <div>
-          <dt>{m.colSignIn()}</dt>
-          <dd>{lastSignIn(p, now, date)}</dd>
-        </div>
-      </dl>
-    </div>
-
-    {#if tab === "workspaces"}
-      {#if p.workspaces.length === 0}
-        <p class="muted">{several ? m.noWorkspaces() : m.noRole()}</p>
-      {:else}
-        <ul class="p-roles" aria-label={several ? m.workspacesLabel({ name: p.name }) : m.roleLabel({ name: p.name })}>
-          {#each [...p.workspaces].sort((a, b) => a.name.localeCompare(b.name)) as w (w.id)}
-            <li>
-              <a href={resolve("/(app)/w/[ws]/access/[principal]", { ws: w.name, principal: p.id })}>
-                {several ? m.workspaceRole({ workspace: w.name, role: roleWord(w.role) }) : roleWord(w.role)}
-              </a>
-            </li>
           {/each}
         </ul>
-      {/if}
-    {:else if tab === "teams"}
-      {#if p.teams.length === 0}
-        <p class="muted">{m.noTeams()}</p>
-      {:else}
-        <ul class="p-roles" aria-label={m.teamsLabel({ name: p.name })}>
-          {#each [...p.teams].sort((a, b) => a.name.localeCompare(b.name)) as t (t.id)}
-            <li><a href={resolve("/(app)/org/teams/[team]", { team: t.id })}>{t.name}</a></li>
-          {/each}
-        </ul>
-      {/if}
-    {:else if owned.isPending}
-      <Loading lines={2} />
-    {:else if owned.isError}
-      <ErrorState error={owned.error} onRetry={() => owned.refetch()} />
-    {:else if owned.data.length === 0}
-      <p class="muted">{m.noOwned()}</p>
-    {:else}
-      <p class="muted">{m.ownedCount({ count: owned.data.length })}</p>
-      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-      <div class="k-grid-wrap k-grid-wrap--bare" tabindex="0" role="region" aria-label={m.ownedLabel({ name: p.name })}>
-        <table class="k-grid k-grid--cards">
-          <thead>
-            <tr>
-              <th>{m.colName()}</th><th>{m.colKind()}</th>{#if several}<th>{m.colWorkspace()}</th>{/if}
-            </tr>
-          </thead>
-          <tbody>
-            {#each owned.data as o (o.id)}
-              {@const ws = wsName(o.workspace)}
-              <tr>
-                <td class="lead" data-label={m.colName()}>
-                  {#if o.kind === "compute" && ws}
-                    <a href={resolve("/(app)/w/[ws]/computes/[compute]", { ws, compute: o.name })}>{o.name}</a>
-                  {:else}
-                    {o.name}
-                  {/if}
-                </td>
-                <td data-label={m.colKind()}>{kindWord(o.kind)}</td>
-                {#if several}<td data-label={m.colWorkspace()}>{ws ?? o.workspace}</td>{/if}
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-      </div>
+      </section>
     {/if}
 
+    {#if owned.isError}
+      <section class="k-part" aria-labelledby="{id}-owns">
+        <h2 id="{id}-owns">{t.owns()}</h2>
+        <ErrorState read error={owned.error} onRetry={() => owned.refetch()} />
+      </section>
+    {:else if owned.data?.length}
+      <section class="k-part" aria-labelledby="{id}-owns">
+        <h2 id="{id}-owns">{t.owns()}</h2>
+        <ul class="k-list k-list--facts">
+          {#each owned.data as o (o.id)}
+            {@const ws = wsName(o.workspace)}
+            <ListRow
+              icon={o.kind === "job" ? "jobs" : o.kind === "compute" ? "cpu" : "file"}
+              name={o.name}
+              href={!ws
+                ? undefined
+                : o.kind === "compute"
+                  ? resolve("/(app)/w/[ws]/computes/[compute]", { ws, compute: o.name })
+                  : o.kind === "job"
+                    ? resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: o.name })
+                    : undefined}
+              line={several && ws ? t.ownsIn({ kind: kindWord(o.kind), workspace: ws }) : kindWord(o.kind)}
+            />
+          {/each}
+        </ul>
+      </section>
+    {/if}
+
+    <section class="k-part" aria-labelledby="{id}-sign">
+      <h2 id="{id}-sign">{t.signIn()}</h2>
+      <ul class="k-list k-list--facts">
+        {#if self}
+          <ListRow icon="key" name={t.ownSignIn()} href={resolve("/(app)/me")} line={t.ownSignInLine()} />
+        {:else}
+          {#if p.state === "deactivated"}
+            <!-- Nobody suspended is signed in, or signs in: only the way back is of use. -->
+            {#snippet restore()}{@render does(m.restore(), () => act.mutate({ person: p, to: "restore" }))}{/snippet}
+            <ListRow icon="x" tone="warn" name={t.suspended()} line={t.suspendedLine({ name: p.name })} end={restore} />
+          {:else if p.state === "pending"}
+            {#snippet newLink()}{@render does(t.newLink(), () => act.mutate({ person: p, to: "resend" }))}{/snippet}
+            <ListRow icon="key" name={t.invitation()} line={t.invitationLine({ name: p.name })} end={newLink} />
+          {:else}
+            {#snippet signOut()}{@render does(t.signOut(), () => ask("signout"))}{/snippet}
+            {#snippet both()}{@render does(t.reset(), () => ask("reset"), m.resetSignIn())}{/snippet}
+            {#snippet second()}{@render does(t.reset(), () => ask("reset2"), m.resetSecondStep())}{/snippet}
+            <ListRow icon="lock" name={m.signOutAll()} line={t.signOutLine()} end={signOut} />
+            <ListRow icon="key" name={t.both()} line={t.bothLine()} end={both} />
+            <ListRow icon="key" name={t.second()} line={t.secondLine()} end={second} />
+          {/if}
+          {#if p.state !== "deactivated"}
+            {#snippet suspend()}{@render does(m.suspend(), () => ask("suspend"))}{/snippet}
+            <ListRow icon="x" name={m.suspend()} line={t.suspendLine()} end={suspend} />
+          {/if}
+        {/if}
+      </ul>
+    </section>
+
+    {#if shown?.is === "role"}
+      {@const at = shown.at}
+      {@const own = p.workspaces.find((w) => w.id === at.id)?.role}
+      {@const through = heldRoles({ workspaces: [], teams: p.teams }, teams.data).find((w) => w.id === at.id)}
+      <Lazy load={roleWindow}>
+        {#snippet children(RoleWindow)}
+          <RoleWindow
+            who={p}
+            place={at}
+            named={several}
+            {own}
+            through={through && through.role !== "member" ? through : undefined}
+            onsaved={(role) =>
+              (done = several
+                ? t.roleSavedIn({ name: p.name, workspace: at.name, role })
+                : t.roleSaved({ name: p.name, role }))}
+            onclose={() => (shown = undefined)}
+          />
+        {/snippet}
+      </Lazy>
+    {:else if shown?.is === "teams"}
+      <Lazy load={teamsWindow}>
+        {#snippet children(TeamsWindow)}
+          <TeamsWindow
+            who={p}
+            member={p.teams}
+            onsaved={() => (done = t.teamsSaved({ name: p.name }))}
+            onclose={() => (shown = undefined)}
+          />
+        {/snippet}
+      </Lazy>
+    {:else if shown?.is === "give"}
+      <Lazy load={giveWindow}>
+        {#snippet children(GiveWindow)}
+          <GiveWindow
+            who={{ id: p.id, name: p.name, kind: "person" }}
+            places={givePlaces}
+            ongiven={(name, data) => (done = t.given({ name, data }))}
+            onclose={() => (shown = undefined)}
+          />
+        {/snippet}
+      </Lazy>
+    {/if}
     {#if opened > 0}
       <!-- Loaded when the form is first opened; it then stays, with what was typed. -->
       <Lazy load={forms}>
@@ -542,5 +576,22 @@
         <p>{m.signOutAllBody({ name: p.name })}</p>
       </Confirm>
     {/if}
+  {/if}
+  <!-- Apart from the page's own read: the person now open may still load, or not be there. -->
+  {#if code}
+    {@const made = code}
+    <Lazy load={linkWindow}>
+      {#snippet children(LinkWindow)}
+        <LinkWindow
+          code={made.code}
+          email={made.person.email}
+          invitation={made.for === "resend"}
+          label={made.for === "resend"
+            ? m.linkLabel({ name: made.person.name })
+            : m.resetLink({ name: made.person.name })}
+          onclose={() => (code = undefined)}
+        />
+      {/snippet}
+    </Lazy>
   {/if}
 </div>

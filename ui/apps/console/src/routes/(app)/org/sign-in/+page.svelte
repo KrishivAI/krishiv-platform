@@ -1,16 +1,17 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- The organization's sign-in settings, `/org/sign-in` ( section 3.3, wireframe signin-settings.html; identity
-     section 6, section 6a): the identity providers, how people sign in, how long a session may be idle and the longest token
-     lifetime. One Save sends what changed, each setting its own `PUT` with `If-Match`; a `412` names the other admin's
-     value beside the field and keeps what was typed; a way to sign in that would lock an organization admin out is
-     refused by the server and said. What a way asks of the admins is shown when it is chosen. Which second steps
-     people may use shows only while the way is a password and a second step, the only one it applies to. Not shown,
-     as phase 1 has no route for them: the session's longest life, scopes people may give a token, and joining by
-     domain. -->
+<!-- How people sign in, `/org/sign-in`, a narrow form as drawn: the way in, when a session without use ends and how long
+     a token may work. Save sends only what changed, each setting its own `PUT` with `If-Match`; a `412` names the other
+     admin's value at the field and keeps the choice made here; a way in that would lock an organization admin out is
+     refused by the server and said. What a way asks of the admins shows when it is chosen. Which second steps people may
+     use is closed under the ways, and only there for a password, the one way it applies to. The company's sign-in
+     (single sign-on) stands under the form, as each change of it is saved by itself. -->
 <script lang="ts">
+  import { resolve } from "$app/paths";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { tick } from "svelte";
+  import { backTo } from "#lib/frame/back-to.ts";
+  import { workspacesQuery } from "#lib/session.ts";
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
   import { getLive } from "#lib/api/live.svelte.ts";
   import { keys } from "#lib/query.ts";
@@ -24,6 +25,7 @@
     methodWord,
     parse,
     SECOND_STEPS,
+    secondStepLine,
     SETTING_FIELDS,
     SETTING_KEYS,
     type SettingField,
@@ -32,21 +34,29 @@
     stepsText,
     stepWord,
     textOf,
+    tokenChoices,
   } from "#lib/signin/model.ts";
   import Lazy from "#lib/states/Lazy.svelte";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Field from "#lib/ui/Field.svelte";
-  import HelpTip from "#lib/ui/HelpTip.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
-  import SaveBar from "#lib/ui/SaveBar.svelte";
+  import Radios from "#lib/ui/Radios.svelte";
   import "#lib/signin/signin.css";
 
   const settings = createQuery(() => settingsQuery());
   const client = useQueryClient();
   const id = $props.id();
+  const spaces = createQuery(() => workspacesQuery());
+  const back = $derived.by(() => {
+    const ws = backTo(spaces.data);
+    return {
+      href: ws === undefined ? resolve("/(app)/org") : resolve("/(app)/w/[ws]/settings", { ws }),
+      label: frame.areaOrganization(),
+    };
+  });
   const forbidden = $derived(settings.error instanceof ApiError && settings.error.status === 403);
 
   $effect(() => {
@@ -72,6 +82,7 @@
   let general = $state("");
   let done = $state("");
   let saved = $state<HTMLElement>();
+  let stepsOpen = $state(false);
 
   const base = (f: SettingField): string => textOf(settings.data?.[f].value);
   const version = (f: SettingField): number => settings.data?.[f].version ?? 0;
@@ -85,6 +96,11 @@
   );
   /** The second steps apply to this way only; under another one they are neither shown nor saved. */
   const TWO_STEPS = "password_and_second_step";
+  const line = (method: string): string => {
+    if (method === TWO_STEPS) return secondStepLine(stepsOf(shown("steps")));
+    if (method === "passkey_only") return m.linePasskey();
+    return method === "oidc_only" ? m.lineSso() : "";
+  };
   const steps = $derived([
     ...SECOND_STEPS,
     ...stepsOf(base("steps")).filter((s) => !(SECOND_STEPS as readonly string[]).includes(s)),
@@ -112,23 +128,11 @@
     const others = stepsOf(shown("steps")).filter((s) => s !== step);
     type("steps", stepsText(on ? [...others, step] : others));
   }
-  async function discard() {
-    const first = changed[0];
-    edits = {};
-    problems = {};
-    general = "";
-    done = "";
-    await tick(); // the save bar is gone: focus goes to the first setting that was changed
-    if (first === "methods") document.querySelector<HTMLElement>(`input[name="${id}-methods"]:checked`)?.focus();
-    else if (first === "steps") document.querySelector<HTMLElement>(`input[name="${id}-steps"]`)?.focus();
-    else if (first) document.getElementById(`${id}-${first}`)?.focus();
-  }
-
   /** A setting's value in words. */
   function said(f: SettingField, value: string): string {
     if (f === "methods") return methodWord(value);
     if (f === "steps") return stepsOf(value).map(stepWord).join(", ");
-    return f === "idle" ? idleWord(Number(value)) : value;
+    return f === "idle" ? idleWord(Number(value)) : m.days({ count: Number(value) });
   }
 
   /** What a refusal leaves at the field; true when there is nothing left to say or save. */
@@ -211,11 +215,12 @@
       if (failures === undefined) return;
       if (failures === 0) {
         done = m.saved();
-        await tick(); // the save bar is gone: focus goes to what it did
+        await tick(); // the button was disabled: focus goes to what it did
         saved?.focus();
         return;
       }
     }
+    if (problems.steps) stepsOpen = true; // a field in a closed part cannot take the focus
     refusedIn = form;
   }
 
@@ -225,62 +230,49 @@
 
 <svelte:head><title>{m.title()} · {frame.areaOrganization()} · {frame.productName()}</title></svelte:head>
 
+{#snippet choice(f: "idle" | "token", label: string, help: string, options: number[], word: (n: number) => string)}
+  <Field id="{id}-{f}" {label} {help} error={problems[f]}>
+    {#snippet control(at)}
+      <span class="k-select-wrap">
+        <select class="k-select" {...at} value={shown(f)} onchange={(e) => type(f, e.currentTarget.value)}>
+          {#each options as n (n)}<option value={String(n)}>{word(n)}</option>{/each}
+        </select>
+        <Icon name="cd" small />
+      </span>
+    {/snippet}
+  </Field>
+{/snippet}
+
 <div class="k-page">
-  <PageHead title={m.title()} lead={m.lead()} help={m.help()} />
-  {#if settings.isPending}
-    <Loading lines={5} />
-  {:else if forbidden}
-    <Empty heading={2} title={m.forbiddenTitle()} body={m.forbiddenBody()} icon="lock" />
-  {:else if settings.isError}
-    <ErrorState read error={settings.error} onRetry={() => settings.refetch()} />
-  {:else}
-    <div class="si-page stack">
-      <Lazy load={providers} loading={Loading}>
-        {#snippet children(Providers)}
-          <Providers />
-        {/snippet}
-      </Lazy>
-      <form class="stack" aria-label={m.formLabel()} novalidate onsubmit={submit}>
+  <div class="si-page">
+    <PageHead title={m.title()} {back} />
+    {#if settings.isPending}
+      <Loading lines={5} />
+    {:else if forbidden}
+      <Empty heading={2} title={m.forbiddenTitle()} body={m.forbiddenBody()} icon="lock" />
+    {:else if settings.isError}
+      <ErrorState read error={settings.error} onRetry={() => settings.refetch()} />
+    {:else}
+      <form aria-label={m.formLabel()} novalidate onsubmit={submit}>
         {#if general}<div class="k-callout k-callout--err" role="alert"><Icon name="warn" />{general}</div>{/if}
-        <fieldset class="k-flow" disabled={save.isPending}>
-          <section class="k-panel" aria-labelledby="{id}-m">
-            <div class="k-panel-head">
-              <h2 id="{id}-m">{m.methods()}</h2>
-              <HelpTip topic={m.methods()} help={m.methodsHelp()} />
-            </div>
-            <div
-              class="k-panel-body si-methods"
-              role="radiogroup"
-              aria-labelledby="{id}-m"
-              aria-invalid={problems.methods ? "true" : undefined}
-              aria-describedby={problems.methods ? `${id}-methods-e` : undefined}
-            >
-              {#each methods as method (method)}
-                <label class="k-check">
-                  <input
-                    type="radio"
-                    name="{id}-methods"
-                    value={method}
-                    checked={shown("methods") === method}
-                    onchange={() => choose(method)}
-                  />
-                  {methodWord(method)}
-                </label>
-              {/each}
-              {#if problems.methods}
-                <p class="k-field-msg" id="{id}-methods-e">{problems.methods}</p>
-              {:else if asks}
-                <div class="k-callout k-callout--warn" role="status"><Icon name="warn" />{asks}</div>
-              {/if}
-            </div>
-            {#if shown("methods") === TWO_STEPS}
+        <fieldset class="stack" disabled={save.isPending}>
+          <Radios
+            label={m.methods()}
+            options={methods.map((value) => ({ value, label: methodWord(value), line: line(value) }))}
+            bind:value={() => shown("methods"), choose}
+            error={problems.methods}
+          />
+          {#if asks && !problems.methods}
+            <div class="k-callout k-callout--warn" role="status"><Icon name="warn" />{asks}</div>
+          {/if}
+          {#if shown("methods") === TWO_STEPS}
+            <details class="si-steps" bind:open={stepsOpen}>
+              <summary>{m.steps()}<Icon name="cd" small /></summary>
               <div
-                class="k-panel-body si-methods si-steps"
                 role="group"
-                aria-labelledby="{id}-s"
+                aria-label={m.steps()}
                 aria-describedby="{id}-steps-h{problems.steps ? ` ${id}-steps-e` : ''}"
               >
-                <h3 id="{id}-s">{m.steps()}</h3>
                 <p class="help" id="{id}-steps-h">{m.stepsHelp()}</p>
                 {#each steps as step (step)}
                   <label class="k-check">
@@ -295,62 +287,29 @@
                     {stepWord(step)}
                   </label>
                 {/each}
-                {#if problems.steps}
-                  <p class="k-field-msg" id="{id}-steps-e">{problems.steps}</p>
-                {/if}
+                {#if problems.steps}<p class="k-field-msg" id="{id}-steps-e">{problems.steps}</p>{/if}
               </div>
-            {/if}
-          </section>
-          <section class="k-panel" aria-labelledby="{id}-l">
-            <div class="k-panel-head"><h2 id="{id}-l">{m.limits()}</h2></div>
-            <div class="k-panel-body stack">
-              <Field id="{id}-idle" label={m.idle()} help={m.idleHelp()} error={problems.idle}>
-                {#snippet control(at)}
-                  <span class="k-select-wrap">
-                    <select
-                      class="k-select"
-                      {...at}
-                      value={shown("idle")}
-                      onchange={(e) => type("idle", e.currentTarget.value)}
-                    >
-                      {#each idleChoices(base("idle")) as minutes (minutes)}
-                        <option value={String(minutes)}>{idleWord(minutes)}</option>
-                      {/each}
-                    </select>
-                    <Icon name="cd" small />
-                  </span>
-                {/snippet}
-              </Field>
-              <Field id="{id}-token" label={m.token()} help={m.tokenHelp()} error={problems.token}>
-                {#snippet control(at)}
-                  <input
-                    class="k-input"
-                    {...at}
-                    inputmode="numeric"
-                    autocomplete="off"
-                    value={shown("token")}
-                    oninput={(e) => type("token", e.currentTarget.value)}
-                  />
-                {/snippet}
-              </Field>
-            </div>
-          </section>
+            </details>
+          {/if}
+          {@render choice("idle", m.idle(), m.idleHelp(), idleChoices(base("idle")), idleWord)}
+          {@render choice("token", m.token(), m.tokenHelp(), tokenChoices(base("token")), (count) => m.days({ count }))}
         </fieldset>
         {#if done}
           <div class="k-callout k-callout--plain" role="status" tabindex="-1" bind:this={saved}>
             <Icon name="check" />{done}
           </div>
         {/if}
-        {#if changed.length > 0 || save.isPending}
-          <SaveBar
-            text={m.unsaved({ count: changed.length })}
-            save={save.isPending ? m.saving() : m.saveChanges()}
-            discard={m.discard()}
-            busy={save.isPending}
-            ondiscard={discard}
-          />
-        {/if}
+        <div class="actions--bar">
+          <button class="k-btn k-btn--primary" disabled={save.isPending}>
+            {save.isPending ? m.saving() : m.save()}
+          </button>
+        </div>
       </form>
-    </div>
-  {/if}
+      <Lazy load={providers} loading={Loading}>
+        {#snippet children(Providers)}
+          <Providers />
+        {/snippet}
+      </Lazy>
+    {/if}
+  </div>
 </div>

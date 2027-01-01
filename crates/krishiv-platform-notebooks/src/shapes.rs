@@ -358,6 +358,9 @@ pub struct NotebookFileRead {
     /// Absent for `check`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
+    /// The `ETag` the object at `url` has, when the catalog records one: bytes with another are not this version's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub etag: Option<String>,
     /// The volume's full name, `<catalog>.<schema>.<volume>`.
     pub volume: String,
     /// The volume's id.

@@ -1,0 +1,42 @@
+{
+  "title": "Invite people",
+  "email": "Email",
+  "emailHint": "More than one: put a comma between them",
+  "emailRequired": "Enter an email address.",
+  "tooMany": "That is {count} people. At most {max} at a time.",
+  "badAddress": "\"{text}\": {reason}",
+  "where": "Workspace",
+  "nowhere": "None yet",
+  "role": "Role",
+  "viewerLine": "Reads data and dashboards shared with them",
+  "operatorLine": "Also adds data and runs jobs",
+  "adminLine": "Also manages people and settings",
+  "noRole": "They can sign in, but see nothing until an admin gives them a role.",
+  "make": {
+    "one": "Make the invitation",
+    "other": "Make {count} invitations"
+  },
+  "making": "Making {done} of {count}…",
+  "ready": {
+    "one": "Invitation ready",
+    "other": "{count} invitations ready"
+  },
+  "send": "Send this link to {email}. It works once, until {date}.",
+  "sendAll": "Send each person their own link. Each works once, until {date}.",
+  "linkFor": "Invitation link for {name}",
+  "copy": "Copy",
+  "copyAll": "Copy all links",
+  "copied": "Copied",
+  "copyAllLine": "{name} <{email}>: {url}",
+  "once": "The link is shown only now. You can make a new one later.",
+  "onceAll": "The links are shown only now. You can make new ones later.",
+  "done": "Done",
+  "failed": {
+    "one": "{count} person was not invited:",
+    "other": "{count} people were not invited:"
+  },
+  "failedLine": "{email}: {reason}",
+  "joinFailed": "Invited, but not everything was given:",
+  "joinFailedLine": "{email}, {what}: {reason}",
+  "whatData": "access to {name}"
+}

@@ -52,6 +52,7 @@ use crate::credential::totp::SeedSealer;
 use crate::exchange_keys::{ExchangeKeys, NoExchangeKeys};
 use crate::oidc_callback;
 use crate::oidc_sign_in::{self, NoOidcClient, OidcClient};
+use crate::org_mail::OrgMailer;
 use crate::session::{self, Origin, Stage};
 use crate::setup::{self, Redemption, SetupCompute, SetupError, SetupRequest};
 use crate::sign_in::{self, Outcome, SignInError};
@@ -90,6 +91,7 @@ pub struct AuthApi {
     clock: Arc<dyn Clock>,
     passkeys: Option<Arc<PasskeyParty>>,
     seed_sealer: Option<Arc<dyn SeedSealer>>,
+    mailer: Option<Arc<OrgMailer>>,
     setup_compute: Option<Arc<dyn SetupCompute>>,
     catalog: Option<Arc<dyn CatalogNames>>,
     mcp_signer: McpSigner,
@@ -121,6 +123,7 @@ impl AuthApi {
             clock: Arc::new(SystemClock),
             passkeys: None,
             seed_sealer: None,
+            mailer: None,
             setup_compute: None,
             catalog: None,
             mcp_signer: McpSigner::default(),
@@ -224,6 +227,14 @@ impl AuthApi {
     #[must_use]
     pub fn with_seed_sealer(mut self, sealer: Arc<dyn SeedSealer>) -> Self {
         self.seed_sealer = Some(sealer);
+        self
+    }
+
+    /// The same state with what sends the organization's emails; without it the mail server's routes answer `503`
+    /// and an invitation is only a link.
+    #[must_use]
+    pub fn with_mailer(mut self, mailer: OrgMailer) -> Self {
+        self.mailer = Some(Arc::new(mailer));
         self
     }
 
@@ -390,6 +401,11 @@ impl AuthApi {
     /// What seals an authenticator app's seed, when the install has a root key.
     pub(crate) fn seed_sealer(&self) -> Option<&dyn SeedSealer> {
         self.seed_sealer.as_deref()
+    }
+
+    /// What sends the organization's emails.
+    pub(crate) fn mailer(&self) -> Option<&OrgMailer> {
+        self.mailer.as_deref()
     }
 
     /// The passkey relying party, when the install has one.

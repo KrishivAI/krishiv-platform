@@ -56,6 +56,8 @@ const STORAGE_TIMEOUT: Duration = Duration::from_secs(60);
 struct Authorized {
     /// Absent from the answer to `check`.
     url: Option<String>,
+    /// The object's `ETag`, when the catalog records one.
+    etag: Option<String>,
     volume: String,
     volume_id: String,
     path: String,
@@ -204,6 +206,17 @@ impl PlatformdFiles {
             return Err(unavailable(
                 &Cause::new("the storage answered status ").number(answer.status.as_u16().into()),
             ));
+        }
+        // An object written outside the platform keeps the path and may keep the length, not the `ETag`.
+        let sent = answer.headers.get(header::ETAG).map(HeaderValue::as_bytes);
+        if found
+            .etag
+            .as_deref()
+            .is_some_and(|etag| sent != Some(etag.as_bytes()))
+        {
+            return Err(unavailable(&Cause::new(
+                "the object is not the one the catalog recorded",
+            )));
         }
         // A URL may name the file's path, which a later save writes over, and after a move another file. So the file
         // is asked for again: the bytes are its own only while it has the same version at the same place (a move keeps

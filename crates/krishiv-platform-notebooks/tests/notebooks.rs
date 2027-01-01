@@ -262,6 +262,7 @@ impl Contents for Fakes {
         Box::pin(async {
             Ok(ContentsRead {
                 url: Some("https://bucket.example/notebook".to_owned()),
+                etag: Some("\"e1\"".to_owned()),
                 path: "a.ipynb".to_owned(),
                 size: 17,
                 version: "v1".to_owned(),
@@ -280,6 +281,7 @@ impl Contents for Fakes {
         Box::pin(async {
             Ok(ContentsRead {
                 url: None,
+                etag: None,
                 path: "a.ipynb".to_owned(),
                 size: 17,
                 version: "v1".to_owned(),
@@ -787,6 +789,7 @@ async fn a_ticket_reads_its_notebook_only_while_its_person_may() -> TestResult {
     let (status, answer) = world.read("relay", file, "anns").await?;
     assert_eq!(status, StatusCode::OK, "{answer}");
     assert_eq!(answer["url"], "https://bucket.example/notebook");
+    assert_eq!(answer["etag"], "\"e1\"");
     assert_eq!(answer["volume"], "main.default.notes");
     assert_eq!(answer["path"], "a.ipynb");
     assert_eq!(answer["version"], "v1");

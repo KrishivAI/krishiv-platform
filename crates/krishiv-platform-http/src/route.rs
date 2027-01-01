@@ -102,6 +102,9 @@ pub enum Stage {
 /// The class of the `403` a restricted session gets on a [`Stage::Full`] route.
 pub const SECOND_FACTOR_REQUIRED: &str = "KRISHIV_SECOND_FACTOR_REQUIRED";
 
+/// The class of the `403` a token gets for what only a console session does.
+pub const SESSION_REQUIRED: &str = "KRISHIV_SESSION_REQUIRED";
+
 /// What a caller must hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Credential {
@@ -241,6 +244,8 @@ pub struct RouteEntry {
     pub object: Option<Object>,
     /// The sign-in stage a session needs ([`Stage::Full`] unless [`RouteEntry::enrol`]).
     pub stage: Stage,
+    /// Only a console session is served ([`RouteEntry::console_session`]).
+    pub session_only: bool,
     /// The request body may be left out (no content and no `Content-Type`); the documents mark it not required.
     /// The handler gives the absent body its meaning ([`RouteEntry::optional_body`]).
     pub body_optional: bool,
@@ -298,6 +303,7 @@ impl RouteEntry {
             callers: &[],
             object: None,
             stage: Stage::Full,
+            session_only: false,
             body_optional: false,
             records_own_denials: false,
             bytes_body: None,
@@ -495,6 +501,14 @@ impl RouteEntry {
     #[must_use]
     pub const fn enrol(mut self) -> Self {
         self.stage = Stage::Enrol;
+        self
+    }
+
+    /// Serves only a console session: a token is `403` with class [`SESSION_REQUIRED`], before a stored answer is
+    /// looked up under its `Idempotency-Key`, so it gets no answer that a session of the same person got.
+    #[must_use]
+    pub const fn console_session(mut self) -> Self {
+        self.session_only = true;
         self
     }
 
@@ -915,6 +929,12 @@ fn check_entry(entry: &RouteEntry) -> Vec<String> {
             && matches!(entry.credential, Credential::Needs { .. }))
     {
         rules.push("only a public entry with a `Needs` credential has the enrol stage".to_owned());
+    }
+    if entry.session_only
+        && !(entry.listener == Listener::Public
+            && matches!(entry.credential, Credential::Needs { .. }))
+    {
+        rules.push("only a public entry with a `Needs` credential asks for a session".to_owned());
     }
     rules.extend(crate::internal::entry_problems(entry));
     let Some(rest) = path.strip_prefix('/') else {
@@ -1593,6 +1613,25 @@ mod tests {
             ["only an internal entry is called by caller kind"]
         );
         assert_eq!(problems(&OPS), ["an ops route takes no credential"]);
+    }
+
+    #[test]
+    fn only_a_public_needs_entry_asks_for_a_session() {
+        static GOOD: RouteEntry =
+            RouteEntry::new(Method::Post, "/api/v1/me/x", READ, Audit::Action("me.x"))
+                .console_session();
+        static OPEN: RouteEntry = RouteEntry::new(
+            Method::Post,
+            "/api/v1/auth/x",
+            Credential::Public,
+            Audit::Action("session.x"),
+        )
+        .console_session();
+        assert!(problems(&GOOD).is_empty(), "{:?}", problems(&GOOD));
+        assert_eq!(
+            problems(&OPEN),
+            ["only a public entry with a `Needs` credential asks for a session"]
+        );
     }
 
     #[test]

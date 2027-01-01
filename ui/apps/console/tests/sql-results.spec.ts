@@ -61,54 +61,54 @@ test("a failed next page is read again only on Try again", async ({ page }) => {
   expect(nextReads()).toBe(2);
 });
 
-test("a finished run shows its cost", async ({ page }) => {
+test("a finished run shows its cost under Messages", async ({ page }) => {
   await open(page, { state: () => statement("succeeded", { row_count: 3, elapsed_ms: 1400, credits: 0.0234 }) });
   await typeSql(page, "SELECT 1");
   await page.keyboard.press("ControlOrMeta+Enter");
-  await expect(page.getByText("3 rows in 1.4 s. 0.023 credits.")).toBeVisible();
+  await expect(page.getByText("3 rows in 1.4 s")).toBeVisible();
+  await page.getByRole("button", { name: "More actions: Result" }).click();
+  await page.getByRole("menuitem", { name: "Messages" }).click();
+  await expect(page.getByRole("region", { name: "Messages" })).toContainText("0.023 credits");
 });
 
 test("the whole result downloads as CSV or Parquet from the rows path, named after the query", async ({ page }) => {
   const calls = await open(page);
   await page.getByRole("button", { name: "Run", exact: true }).click();
-  await expect(page.getByText("3 rows in 1.4 s.")).toBeVisible();
+  await expect(page.getByText("3 rows in 1.4 s")).toBeVisible();
 
-  await page.getByRole("button", { name: "Download" }).click();
-  const csv = page.getByRole("menuitem", { name: "CSV" });
+  const csv = page.getByRole("link", { name: "CSV", exact: true });
   await expect(csv).toHaveAttribute(
     "href",
     "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/st-1/result?download=csv",
   );
-  await expect(page.getByRole("menuitem", { name: "Parquet" })).toHaveAttribute(
-    "href",
-    "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/st-1/result?download=parquet",
-  );
   const [file] = await Promise.all([page.waitForEvent("download"), csv.click()]);
   expect(file.suggestedFilename()).toBe("result.csv");
-  await expect(page.getByRole("menuitem", { name: "CSV" })).toBeHidden();
   // The browser fetches a download itself (page routes do not see it); the download names its address.
   const at = new URL(file.url());
   expect(at.pathname + at.search).toBe("/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/st-1/result?download=csv");
   // The page's own reads stay JSON pages; the download is the browser's, not a page read into the tab.
   expect(calls.filter((c) => c.path.includes("/result") && !c.path.includes("download=")).length).toBe(1);
 
-  await page.getByRole("button", { name: "Download" }).click();
-  const [parquet] = await Promise.all([
-    page.waitForEvent("download"),
-    page.getByRole("menuitem", { name: "Parquet" }).click(),
-  ]);
+  await page.getByRole("button", { name: "More actions: Result" }).click();
+  const other = page.getByRole("menuitem", { name: "Parquet" });
+  await expect(other).toHaveAttribute(
+    "href",
+    "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/st-1/result?download=parquet",
+  );
+  const [parquet] = await Promise.all([page.waitForEvent("download"), other.click()]);
+  await expect(other).toBeHidden();
   expect(parquet.suggestedFilename()).toBe("result.parquet");
   expect(new URL(parquet.url()).search).toBe("?download=parquet");
 });
 
-test("the finished run's line and its download menu fit every screen size, light and dark", async ({ page }) => {
+test("the finished run's line and its menu fit every screen size, light and dark", async ({ page }) => {
   test.setTimeout(90_000);
   await open(page);
   await page.getByRole("button", { name: "Run", exact: true }).click();
-  await expect(page.getByText("3 rows in 1.4 s.")).toBeVisible();
+  await expect(page.getByText("3 rows in 1.4 s")).toBeVisible();
   // Not the whole result: its grid scrolls sideways inside its own region on a narrow screen.
-  await fitsEverywhere(page, page.locator(".sqlx-done"));
-  await page.getByRole("button", { name: "Download" }).click();
+  await fitsEverywhere(page, page.locator(".sqlx-strip"));
+  await page.getByRole("button", { name: "More actions: Result" }).click();
   await fitsEverywhere(page, page.getByRole("menu"));
 });
 
@@ -149,7 +149,7 @@ test("no download is offered while a statement runs, once it is cancelled, or wi
     cancel: () => (state = statement("cancelled")),
     result: () => ({ json: { columns, rows: columns.length > 0 ? ROWS : [] } }),
   });
-  const download = page.locator(".sqlx-res").getByText("Download");
+  const download = page.locator(".sqlx-res").getByRole("link", { name: "CSV" });
   const run = page.getByRole("button", { name: "Run", exact: true });
   await run.click();
   await expect(page.getByRole("region", { name: "Result rows" }).getByText("dev-04417").first()).toBeVisible();
@@ -164,7 +164,7 @@ test("no download is offered while a statement runs, once it is cancelled, or wi
   columns = [];
   state = statement("succeeded", { id: "st-2", row_count: 0, elapsed_ms: 200 });
   await run.click();
-  await expect(page.locator(".sqlx-res").getByText("Succeeded")).toBeVisible();
+  await expect(page.locator(".sqlx-strip").getByRole("status")).toBeVisible();
   await expect(download).toHaveCount(0);
 });
 
@@ -209,7 +209,7 @@ test.describe("rows of a statement that still runs", () => {
     // The grid is the same element through the end of the run: it keeps the focus.
     await grid.focus();
     ended = true;
-    await expect(page.getByText("5 rows in 9 s.")).toBeVisible();
+    await expect(page.getByText("5 rows in 9 s")).toBeVisible();
     await expect(grid.getByRole("row")).toHaveCount(6);
     await expect(grid).toBeFocused();
   });
@@ -303,7 +303,7 @@ test.describe("rows of a statement that still runs", () => {
     await start(page);
     await expect(gridOf(page).getByRole("row")).toHaveCount(4);
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
-    await expect(page.getByText("The statement was cancelled before it finished.")).toBeVisible();
+    await expect(page.locator(".sqlx-strip").getByRole("status")).toHaveText("Cancelled");
     await expect(gridOf(page).getByRole("row")).toHaveCount(4);
     await expect(gridOf(page).getByRole("table")).toHaveAttribute("aria-rowcount", "4");
     const before = reads(calls).length;

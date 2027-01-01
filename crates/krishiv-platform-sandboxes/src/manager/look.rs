@@ -9,6 +9,7 @@ use krishiv_platform_sandbox_backend::{Observed, ObservedState, SandboxError};
 use krishiv_platform_store::StoreError;
 use krishiv_sandbox_protocol::{Credential, Status, UserState};
 
+use super::results::has_results;
 use super::start::{LOOK_EVERY, put_identity};
 use super::{Inner, after, agent_time};
 use crate::backend::{AnyBackend, within};
@@ -321,6 +322,15 @@ impl Inner {
                 return Ok(());
             };
             fenced.ended(end, finished_at).await?;
+            row = fenced.commit().await?;
+        }
+        if has_results(&row) {
+            let kept = self.keep_results(&row).await;
+            // That can take long. The claim starts anew, or another manager has the sandbox.
+            let Some(mut fenced) = self.fence(claim).await? else {
+                return Ok(());
+            };
+            fenced.kept(kept).await?;
             row = fenced.commit().await?;
         }
         let destroyed = match row.backend.as_deref() {

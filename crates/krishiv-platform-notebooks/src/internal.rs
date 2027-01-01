@@ -189,6 +189,7 @@ impl Notebooks {
         };
         Ok(NotebookFileRead {
             url: read.url,
+            etag: read.etag,
             volume: facts.volume_name.clone(),
             volume_id: VolumeId::from_uuid(facts.volume).to_string(),
             path: read.path,
