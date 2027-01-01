@@ -351,5 +351,13 @@ async fn a_closing_line_with_late_output_behind_it_is_not_written_again() -> Tes
         log(&store).close(end, true, CLOSE_WITHIN).await;
     }
     assert_eq!(store.messages()?[count..], ["the task was cancelled"]);
+
+    // The last line is the closing one: one read tells that, however slow the store is.
+    store.lock().slow = CLOSE_WITHIN * 4 / 5;
+    log(&store).close(&End::Succeeded, true, CLOSE_WITHIN).await;
+    assert_eq!(
+        store.messages()?[count..],
+        ["the task was cancelled", "the task succeeded"]
+    );
     Ok(())
 }
