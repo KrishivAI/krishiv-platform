@@ -74,8 +74,8 @@ A query still running after those 5 minutes is ended.
 > the last ten minutes counts as running, and so does an open driver session for as long as its program keeps it alive.
 > Pages of a result that nobody has read for five minutes are lost when the compute is replaced; run the statement
 > again. To have the new catalog at once on a busy compute, choose **Stop**, then **Start**. Do the same for a compute
-> that was started before the platform was upgraded to this version, and for one that an upgrade left on its old engine:
-> neither takes up new catalogs by itself.
+> that was started before the platform was upgraded to this version: it does not take up new catalogs by itself. Like
+> any restart, the replacement also applies saved changes that wait for one, such as a new engine version or new limits.
 
 A compute that stopped by itself because it was idle starts again on the next query. One that a person stopped does
 not.
