@@ -271,6 +271,29 @@ impl Client {
         .map_err(|_| OutboundError::Deadline(self.limits.deadline))?
     }
 
+    /// As [`Client::send_for_status`], but asks `go` once the connection is open (the address resolved, connected, TLS
+    /// done), directly before the request is written; `None` when it says no: then nothing was sent. For a caller that
+    /// may lose the right to send while the connection is made.
+    ///
+    /// # Errors
+    /// As [`Client::send_for_status`]. `go` was not asked when the connection failed.
+    pub async fn send_for_status_if(
+        &self,
+        request: &Request,
+        go: impl FnOnce() -> bool + Send,
+    ) -> Result<Option<StatusCode>, OutboundError> {
+        tokio::time::timeout(self.limits.deadline, async {
+            let (checked, stream) = self.open(request).await?;
+            if !go() {
+                return Ok(None);
+            }
+            let (_driver, answer) = exchange_over(stream, &checked, request).await?;
+            Ok(Some(answer.status()))
+        })
+        .await
+        .map_err(|_| OutboundError::Deadline(self.limits.deadline))?
+    }
+
     /// `GET`s `url`, following at most [`MAX_REDIRECTS`] redirects, each checked as the first address; the
     /// deadline covers all of them.
     ///

@@ -58,6 +58,28 @@ impl Dial for ToLocal {
     }
 }
 
+/// Ends the sender while it connects; the connection is made only if `connects`.
+#[derive(Debug)]
+struct StopsWhileDialing {
+    stop: tokio::sync::watch::Sender<bool>,
+    connects: bool,
+    addr: SocketAddr,
+}
+
+impl Dial for StopsWhileDialing {
+    fn dial(&self, _: SocketAddr) -> DialFuture<'_> {
+        Box::pin(async move {
+            self.stop.send_replace(true);
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            if self.connects {
+                TcpStream::connect(self.addr).await
+            } else {
+                Err(io::ErrorKind::ConnectionRefused.into())
+            }
+        })
+    }
+}
+
 #[derive(Debug)]
 struct Fixed(bool);
 
@@ -285,6 +307,14 @@ impl World {
     }
 
     fn sender(&self, secrets: Arc<dyn SigningSecrets>) -> Result<Sender, Box<dyn Error>> {
+        self.sender_over(secrets, Arc::new(ToLocal(self.addr)))
+    }
+
+    fn sender_over(
+        &self,
+        secrets: Arc<dyn SigningSecrets>,
+        dial: Arc<dyn Dial>,
+    ) -> Result<Sender, Box<dyn Error>> {
         let client = Client::with_parts(
             rules(&Egress {
                 allow_private_hosts: vec!["hooks.example.com".to_owned()],
@@ -292,7 +322,7 @@ impl World {
             }),
             Limits::default(),
             Arc::new(Public),
-            Arc::new(ToLocal(self.addr)),
+            dial,
             tls_config(webpki_roots())?,
         );
         Ok(Sender::new(self.db.store.clone(), client, secrets))
@@ -638,6 +668,40 @@ async fn a_delivery_whose_pass_ended_before_its_post_is_not_sent_and_is_no_attem
 #[tokio::test]
 async fn secrets_that_fail_to_open_after_the_pass_ended_are_no_attempt() -> TestResult {
     ends_while_the_secrets_are_opened(false).await
+}
+
+/// A stop while the connection is made: nothing is written and no attempt is recorded, whether it is made or not.
+async fn ends_while_connecting(connects: bool) -> TestResult {
+    let mut w = World::new("admin", "active").await?;
+    w.publish(1).await?;
+    let (stop, mut stopped) = tokio::sync::watch::channel(false);
+    let dial = StopsWhileDialing {
+        stop,
+        connects,
+        addr: w.addr,
+    };
+    let sender = w.sender_over(Arc::new(Fixed(true)), Arc::new(dial))?;
+    let run = sender.run(async move {
+        let _ = stopped.wait_for(|s| *s).await;
+    });
+    tokio::time::timeout(Duration::from_secs(20), run).await?;
+    assert!(w.receiver.requests().is_empty());
+    assert_eq!(w.attempts().await?, []);
+    // The next sender sends it, as the first attempt.
+    assert_eq!(w.pass(true).await?.delivered, 1);
+    assert_eq!(w.attempts().await?, [(1, Some(200))]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_delivery_whose_pass_ended_while_it_connected_is_not_sent_and_is_no_attempt() -> TestResult
+{
+    ends_while_connecting(true).await
+}
+
+#[tokio::test]
+async fn a_connection_that_fails_after_the_pass_ended_is_no_attempt() -> TestResult {
+    ends_while_connecting(false).await
 }
 
 #[tokio::test]

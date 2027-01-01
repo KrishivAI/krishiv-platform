@@ -15,7 +15,8 @@
 //! of the process ask for the lock again every [`TICK`].
 //! A pass asks for its lock every 2 seconds and waits at most 2 seconds for the answer; once it knows that the lock
 //! is lost, it begins no `POST` any more. Until then, up to 4 seconds, another copy can send the same event, with the
-//! same id. A `POST` that is already connecting when the loss is noticed still goes out.
+//! same id. A connection that is being made when the loss is noticed is closed without its `POST`; only a `POST` that
+//! was already being written still goes out.
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -379,17 +380,29 @@ impl Sender {
     /// One `POST`, unless the pass has ended by then. No status: secret, address, connection or deadline.
     async fn send(&self, endpoint: &Endpoint, event: &Event) -> Sent {
         let request = self.request(endpoint, event).await;
-        // Asked last: the reads before it and the opening of the secrets take their time. Secrets that could not be
-        // opened are no attempt of a pass that has ended.
+        // The reads before it and the opening of the secrets take their time. Secrets that could not be opened are no
+        // attempt of a pass that has ended.
         if self.ended() {
             return Sent::Nothing;
         }
         let Some(request) = request else {
             return Sent::Attempt(None);
         };
+        // Asked again once the connection is open: making it can take up to the exchange's deadline.
+        let mut wrote = false;
+        let sent = self
+            .client
+            .send_for_status_if(&request, || {
+                wrote = !self.ended();
+                wrote
+            })
+            .await;
+        // Nor is a connection that failed an attempt of a pass that has ended.
+        if !wrote && self.ended() {
+            return Sent::Nothing;
+        }
         // The error is not logged: it can hold the address, and a URL's path can hold a token.
-        let status = self.client.send_for_status(&request).await.ok();
-        Sent::Attempt(status.map(|s| s.as_u16()))
+        Sent::Attempt(sent.ok().flatten().map(|s| s.as_u16()))
     }
 
     /// The signed request of `event`; `None` when it cannot be signed.
