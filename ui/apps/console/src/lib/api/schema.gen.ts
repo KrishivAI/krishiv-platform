@@ -1676,126 +1676,6 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  "/api/v1/w/{ws}/settings/agents": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /** The workspace's settings for agents and MCP. */
-    get: operations["get_agent_settings"];
-    /** Sets all of the workspace's settings for agents and MCP. A limit left out is the platform's default. */
-    put: operations["update_agent_settings"];
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/w/{ws}/alert-events": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /** What the workspace's alert rules and the tables' freshness and volume rules found, newest first. An event whose subject the caller may not see is in the list without the subject and its figures, with `subject_hidden`; a table's figures need `READ` on it, and no row filter or column mask that applies to the caller. An alert's event is named to who may read the alert. */
-    get: operations["list_alert_events"];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/w/{ws}/cdc/slots": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /** Lists the replication slots of the connections that the caller sees, by name. */
-    get: operations["list_cdc_slots"];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/w/{ws}/connections/{con}/slots": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** Watches a replication slot that someone else made on the connection's source. The platform reads it and never drops it. Needs MANAGE on the connection. */
-    post: operations["watch_cdc_slot"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/w/{ws}/connections/{con}/slots/{slot}": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    post?: never;
-    /** Stops watching a slot. The slot stays in the source. Refused for a slot that the platform made. Needs MANAGE on the connection. */
-    delete: operations["unwatch_cdc_slot"];
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/w/{ws}/connections/{con}:cdc-script": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** Writes the SQL that the source's admin runs before a change stream: the role, its grants and the publication. The platform never runs it. Needs MANAGE on the connection. */
-    post: operations["cdc_setup_script"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/w/{ws}/usage/size-advice": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /** Which computes of a workspace look too small or too large for their queries. */
-    get: operations["get_size_advice"];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   "/api/v1/w/{ws}/computes": {
     parameters: {
       query?: never;
@@ -5023,6 +4903,126 @@ export interface paths {
     };
     /** Get the daily use of a materialized view or a streaming table */
     get: operations["get_dataset_usage"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/settings/agents": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The workspace's settings for agents and MCP. */
+    get: operations["get_agent_settings"];
+    /** Sets all of the workspace's settings for agents and MCP. A limit left out is the platform's default. */
+    put: operations["update_agent_settings"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/alert-events": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** What the workspace's alert rules and the tables' freshness and volume rules found, newest first. An event whose subject the caller may not see is in the list without the subject and its figures, with `subject_hidden`; a table's figures need `READ` on it, and no row filter or column mask that applies to the caller. An alert's event is named to who may read the alert. */
+    get: operations["list_alert_events"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/cdc/slots": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Lists the replication slots of the connections that the caller sees, by name. */
+    get: operations["list_cdc_slots"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/connections/{con}/slots": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Watches a replication slot that someone else made on the connection's source. The platform reads it and never drops it. Needs MANAGE on the connection. */
+    post: operations["watch_cdc_slot"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/connections/{con}/slots/{slot}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /** Stops watching a slot. The slot stays in the source. Refused for a slot that the platform made. Needs MANAGE on the connection. */
+    delete: operations["unwatch_cdc_slot"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/connections/{con}:cdc-script": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Writes the SQL that the source's admin runs before a change stream: the role, its grants and the publication. The platform never runs it. Needs MANAGE on the connection. */
+    post: operations["cdc_setup_script"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/usage/size-advice": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Which computes of a workspace look too small or too large for their queries. */
+    get: operations["get_size_advice"];
     put?: never;
     post?: never;
     delete?: never;
@@ -18013,367 +18013,6 @@ export interface operations {
       };
     };
   };
-  get_agent_settings: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        /** @description The workspace's id, not its name. */
-        ws: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description The settings. */
-      200: {
-        headers: {
-          /** @description The resource's `version`. */
-          ETag?: string;
-          /** @description The request's support id. */
-          "X-Request-Id"?: string;
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["AgentSettingsAnswer"];
-        };
-      };
-      /** @description An error: `code` is what a program branches on. */
-      default: {
-        headers: {
-          /** @description The request's support id. */
-          "X-Request-Id"?: string;
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorEnvelope"];
-        };
-      };
-    };
-  };
-  update_agent_settings: {
-    parameters: {
-      query?: never;
-      header?: {
-        /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
-        "If-Match"?: string;
-        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
-        "X-Krishiv-Csrf"?: string;
-      };
-      path: {
-        /** @description The workspace's id, not its name. */
-        ws: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["AgentSettings"];
-      };
-    };
-    responses: {
-      /** @description The settings as they are now. */
-      200: {
-        headers: {
-          /** @description The resource's `version`. */
-          ETag?: string;
-          /** @description The request's support id. */
-          "X-Request-Id"?: string;
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["AgentSettingsAnswer"];
-        };
-      };
-      /** @description An error: `code` is what a program branches on. */
-      default: {
-        headers: {
-          /** @description The request's support id. */
-          "X-Request-Id"?: string;
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorEnvelope"];
-        };
-      };
-    };
-  };
-  list_alert_events: {
-    parameters: {
-      query?: {
-        /** @description Items on the page (default 50). */
-        page_size?: number;
-        /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order fired_at, id. */
-        page_token?: string;
-        /** @description Only the events of this rule id; for a table's freshness and volume rules, the table's id. */
-        rule?: string;
-        /** @description Only events that are still open, or only resolved ones. */
-        state?: "open" | "resolved";
-      };
-      header?: never;
-      path: {
-        /** @description The workspace's id, not its name. */
-        ws: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description A page of events. */
-      200: {
-        headers: {
-          /** @description The request's support id. */
-          "X-Request-Id"?: string;
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": {
-            /** @description The items, in the list's stated total order. */
-            items: components["schemas"]["AlertEventItem"][];
-            /** @description The token for the next page; absent on the last. */
-            next_page_token?: components["schemas"]["PageToken"];
-          };
-        };
-      };
-      /** @description No such securable, or the caller cannot see it. */
-      404: {
-        headers: {
-          /** @description The request's support id. */
-          "X-Request-Id"?: string;
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description An error: `code` is what a program branches on. */
-      default: {
-        headers: {
-          /** @description The request's support id. */
-          "X-Request-Id"?: string;
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorEnvelope"];
-        };
-      };
-    };
-  };
-  list_cdc_slots: {
-    parameters: {
-      query?: {
-        /** @description Items on the page (default 50). */
-        page_size?: number;
-        /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order slot_name, id. */
-        page_token?: string;
-      };
-      header?: never;
-      path: {
-        /** @description The workspace's id, not its name. */
-        ws: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description The slots. */
-      200: {
-        headers: {
-          /** @description The request's support id. */
-          "X-Request-Id"?: string;
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": {
-            /** @description The items, in the list's stated total order. */
-            items: components["schemas"]["CdcSlot"][];
-            /** @description The token for the next page; absent on the last. */
-            next_page_token?: components["schemas"]["PageToken"];
-          };
-        };
-      };
-      /** @description An error: `code` is what a program branches on. */
-      default: {
-        headers: {
-          /** @description The request's support id. */
-          "X-Request-Id"?: string;
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorEnvelope"];
-        };
-      };
-    };
-  };
-  watch_cdc_slot: {
-    parameters: {
-      query?: never;
-      header?: {
-        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
-        "Idempotency-Key"?: string;
-        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
-        "X-Krishiv-Csrf"?: string;
-      };
-      path: {
-        /** @description The workspace's id, not its name. */
-        ws: string;
-        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
-        con: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["WatchCdcSlot"];
-      };
-    };
-    responses: {
-      /** @description It is watched. */
-      201: {
-        headers: {
-          /** @description The request's support id. */
-          "X-Request-Id"?: string;
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["CdcSlot"];
-        };
-      };
-      /** @description An error: `code` is what a program branches on. */
-      default: {
-        headers: {
-          /** @description The request's support id. */
-          "X-Request-Id"?: string;
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorEnvelope"];
-        };
-      };
-    };
-  };
-  unwatch_cdc_slot: {
-    parameters: {
-      query?: never;
-      header?: {
-        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
-        "X-Krishiv-Csrf"?: string;
-      };
-      path: {
-        /** @description The workspace's id, not its name. */
-        ws: string;
-        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
-        con: string;
-        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
-        slot: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description It is no longer watched. */
-      204: {
-        headers: {
-          /** @description The request's support id. */
-          "X-Request-Id"?: string;
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description An error: `code` is what a program branches on. */
-      default: {
-        headers: {
-          /** @description The request's support id. */
-          "X-Request-Id"?: string;
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorEnvelope"];
-        };
-      };
-    };
-  };
-  cdc_setup_script: {
-    parameters: {
-      query?: never;
-      header?: {
-        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
-        "Idempotency-Key"?: string;
-        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
-        "X-Krishiv-Csrf"?: string;
-      };
-      path: {
-        /** @description The workspace's id, not its name. */
-        ws: string;
-        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
-        con: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["CdcScriptRequest"];
-      };
-    };
-    responses: {
-      /** @description The script. */
-      200: {
-        headers: {
-          /** @description The request's support id. */
-          "X-Request-Id"?: string;
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["CdcScript"];
-        };
-      };
-      /** @description An error: `code` is what a program branches on. */
-      default: {
-        headers: {
-          /** @description The request's support id. */
-          "X-Request-Id"?: string;
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorEnvelope"];
-        };
-      };
-    };
-  };
-  get_size_advice: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        /** @description The workspace's id, not its name. */
-        ws: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description The advice. */
-      200: {
-        headers: {
-          /** @description The request's support id. */
-          "X-Request-Id"?: string;
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["SizeAdvice"];
-        };
-      };
-      /** @description An error: `code` is what a program branches on. */
-      default: {
-        headers: {
-          /** @description The request's support id. */
-          "X-Request-Id"?: string;
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorEnvelope"];
-        };
-      };
-    };
-  };
   computesList: {
     parameters: {
       query?: {
@@ -28297,6 +27936,367 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["DatasetUsage"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  get_agent_settings: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The settings. */
+      200: {
+        headers: {
+          /** @description The resource's `version`. */
+          ETag?: string;
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AgentSettingsAnswer"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  update_agent_settings: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+        "If-Match"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["AgentSettings"];
+      };
+    };
+    responses: {
+      /** @description The settings as they are now. */
+      200: {
+        headers: {
+          /** @description The resource's `version`. */
+          ETag?: string;
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AgentSettingsAnswer"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  list_alert_events: {
+    parameters: {
+      query?: {
+        /** @description Items on the page (default 50). */
+        page_size?: number;
+        /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order fired_at, id. */
+        page_token?: string;
+        /** @description Only the events of this rule id; for a table's freshness and volume rules, the table's id. */
+        rule?: string;
+        /** @description Only events that are still open, or only resolved ones. */
+        state?: "open" | "resolved";
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description A page of events. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @description The items, in the list's stated total order. */
+            items: components["schemas"]["AlertEventItem"][];
+            /** @description The token for the next page; absent on the last. */
+            next_page_token?: components["schemas"]["PageToken"];
+          };
+        };
+      };
+      /** @description No such securable, or the caller cannot see it. */
+      404: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  list_cdc_slots: {
+    parameters: {
+      query?: {
+        /** @description Items on the page (default 50). */
+        page_size?: number;
+        /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order slot_name, id. */
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The slots. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @description The items, in the list's stated total order. */
+            items: components["schemas"]["CdcSlot"][];
+            /** @description The token for the next page; absent on the last. */
+            next_page_token?: components["schemas"]["PageToken"];
+          };
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  watch_cdc_slot: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        con: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["WatchCdcSlot"];
+      };
+    };
+    responses: {
+      /** @description It is watched. */
+      201: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CdcSlot"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  unwatch_cdc_slot: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        con: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        slot: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description It is no longer watched. */
+      204: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  cdc_setup_script: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        con: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CdcScriptRequest"];
+      };
+    };
+    responses: {
+      /** @description The script. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CdcScript"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  get_size_advice: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The advice. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SizeAdvice"];
         };
       };
       /** @description An error: `code` is what a program branches on. */

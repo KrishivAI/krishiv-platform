@@ -10282,735 +10282,6 @@
         }
       }
     },
-    "/api/v1/w/{ws}/settings/agents": {
-      "get": {
-        "operationId": "get_agent_settings",
-        "parameters": [
-          {
-            "description": "The workspace's id, not its name.",
-            "in": "path",
-            "name": "ws",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentSettingsAnswer"
-                }
-              }
-            },
-            "description": "The settings.",
-            "headers": {
-              "ETag": {
-                "description": "The resource's `version`.",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "X-Request-Id": {
-                "description": "The request's support id.",
-                "schema": {
-                  "pattern": "^[0-9a-f]{32}$",
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "An error: `code` is what a program branches on.",
-            "headers": {
-              "X-Request-Id": {
-                "description": "The request's support id.",
-                "schema": {
-                  "pattern": "^[0-9a-f]{32}$",
-                  "type": "string"
-                }
-              }
-            }
-          }
-        },
-        "summary": "The workspace's settings for agents and MCP.",
-        "x-krishiv-needs": {
-          "resource_kind": "workspace",
-          "verb": "manage"
-        }
-      },
-      "put": {
-        "operationId": "update_agent_settings",
-        "parameters": [
-          {
-            "description": "The workspace's id, not its name.",
-            "in": "path",
-            "name": "ws",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
-            "in": "header",
-            "name": "If-Match",
-            "required": false,
-            "schema": {
-              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
-              "type": "string"
-            }
-          },
-          {
-            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
-            "in": "header",
-            "name": "X-Krishiv-Csrf",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AgentSettings"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentSettingsAnswer"
-                }
-              }
-            },
-            "description": "The settings as they are now.",
-            "headers": {
-              "ETag": {
-                "description": "The resource's `version`.",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "X-Request-Id": {
-                "description": "The request's support id.",
-                "schema": {
-                  "pattern": "^[0-9a-f]{32}$",
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "An error: `code` is what a program branches on.",
-            "headers": {
-              "X-Request-Id": {
-                "description": "The request's support id.",
-                "schema": {
-                  "pattern": "^[0-9a-f]{32}$",
-                  "type": "string"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Sets all of the workspace's settings for agents and MCP. A limit left out is the platform's default.",
-        "x-krishiv-needs": {
-          "resource_kind": "workspace",
-          "verb": "manage"
-        }
-      }
-    },
-    "/api/v1/w/{ws}/alert-events": {
-      "get": {
-        "operationId": "list_alert_events",
-        "parameters": [
-          {
-            "description": "The workspace's id, not its name.",
-            "in": "path",
-            "name": "ws",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "Items on the page (default 50).",
-            "in": "query",
-            "name": "page_size",
-            "required": false,
-            "schema": {
-              "maximum": 1000,
-              "minimum": 1,
-              "type": "integer"
-            }
-          },
-          {
-            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order fired_at, id.",
-            "in": "query",
-            "name": "page_token",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "Only the events of this rule id; for a table's freshness and volume rules, the table's id.",
-            "in": "query",
-            "name": "rule",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "Only events that are still open, or only resolved ones.",
-            "in": "query",
-            "name": "state",
-            "required": false,
-            "schema": {
-              "enum": ["open", "resolved"],
-              "type": "string",
-              "x-krishiv-open": true
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "description": "One page of a list answer.",
-                  "properties": {
-                    "items": {
-                      "description": "The items, in the list's stated total order.",
-                      "items": {
-                        "$ref": "#/components/schemas/AlertEventItem"
-                      },
-                      "type": "array"
-                    },
-                    "next_page_token": {
-                      "$ref": "#/components/schemas/PageToken",
-                      "description": "The token for the next page; absent on the last."
-                    }
-                  },
-                  "required": ["items"],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "A page of events.",
-            "headers": {
-              "X-Request-Id": {
-                "description": "The request's support id.",
-                "schema": {
-                  "pattern": "^[0-9a-f]{32}$",
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No such securable, or the caller cannot see it.",
-            "headers": {
-              "X-Request-Id": {
-                "description": "The request's support id.",
-                "schema": {
-                  "pattern": "^[0-9a-f]{32}$",
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "An error: `code` is what a program branches on.",
-            "headers": {
-              "X-Request-Id": {
-                "description": "The request's support id.",
-                "schema": {
-                  "pattern": "^[0-9a-f]{32}$",
-                  "type": "string"
-                }
-              }
-            }
-          }
-        },
-        "summary": "What the workspace's alert rules and the tables' freshness and volume rules found, newest first. An event whose subject the caller may not see is in the list without the subject and its figures, with `subject_hidden`; a table's figures need `READ` on it, and no row filter or column mask that applies to the caller. An alert's event is named to who may read the alert.",
-        "x-krishiv-needs": {
-          "resource_kind": "workspace",
-          "verb": "use"
-        }
-      }
-    },
-    "/api/v1/w/{ws}/cdc/slots": {
-      "get": {
-        "operationId": "list_cdc_slots",
-        "parameters": [
-          {
-            "description": "The workspace's id, not its name.",
-            "in": "path",
-            "name": "ws",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "Items on the page (default 50).",
-            "in": "query",
-            "name": "page_size",
-            "required": false,
-            "schema": {
-              "maximum": 1000,
-              "minimum": 1,
-              "type": "integer"
-            }
-          },
-          {
-            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order slot_name, id.",
-            "in": "query",
-            "name": "page_token",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "description": "One page of a list answer.",
-                  "properties": {
-                    "items": {
-                      "description": "The items, in the list's stated total order.",
-                      "items": {
-                        "$ref": "#/components/schemas/CdcSlot"
-                      },
-                      "type": "array"
-                    },
-                    "next_page_token": {
-                      "$ref": "#/components/schemas/PageToken",
-                      "description": "The token for the next page; absent on the last."
-                    }
-                  },
-                  "required": ["items"],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "The slots.",
-            "headers": {
-              "X-Request-Id": {
-                "description": "The request's support id.",
-                "schema": {
-                  "pattern": "^[0-9a-f]{32}$",
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "An error: `code` is what a program branches on.",
-            "headers": {
-              "X-Request-Id": {
-                "description": "The request's support id.",
-                "schema": {
-                  "pattern": "^[0-9a-f]{32}$",
-                  "type": "string"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Lists the replication slots of the connections that the caller sees, by name.",
-        "x-krishiv-needs": {
-          "resource_kind": "workspace",
-          "verb": "use"
-        }
-      }
-    },
-    "/api/v1/w/{ws}/connections/{con}/slots": {
-      "post": {
-        "operationId": "watch_cdc_slot",
-        "parameters": [
-          {
-            "description": "The workspace's id, not its name.",
-            "in": "path",
-            "name": "ws",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
-            "in": "path",
-            "name": "con",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": false,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "pattern": "^[!-~]{1,255}$",
-              "type": "string"
-            }
-          },
-          {
-            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
-            "in": "header",
-            "name": "X-Krishiv-Csrf",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/WatchCdcSlot"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CdcSlot"
-                }
-              }
-            },
-            "description": "It is watched.",
-            "headers": {
-              "X-Request-Id": {
-                "description": "The request's support id.",
-                "schema": {
-                  "pattern": "^[0-9a-f]{32}$",
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "An error: `code` is what a program branches on.",
-            "headers": {
-              "X-Request-Id": {
-                "description": "The request's support id.",
-                "schema": {
-                  "pattern": "^[0-9a-f]{32}$",
-                  "type": "string"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Watches a replication slot that someone else made on the connection's source. The platform reads it and never drops it. Needs MANAGE on the connection.",
-        "x-krishiv-needs": {
-          "resource_kind": "connection",
-          "verb": "manage"
-        }
-      }
-    },
-    "/api/v1/w/{ws}/connections/{con}/slots/{slot}": {
-      "delete": {
-        "operationId": "unwatch_cdc_slot",
-        "parameters": [
-          {
-            "description": "The workspace's id, not its name.",
-            "in": "path",
-            "name": "ws",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
-            "in": "path",
-            "name": "con",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
-            "in": "path",
-            "name": "slot",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
-            "in": "header",
-            "name": "X-Krishiv-Csrf",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "It is no longer watched.",
-            "headers": {
-              "X-Request-Id": {
-                "description": "The request's support id.",
-                "schema": {
-                  "pattern": "^[0-9a-f]{32}$",
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "An error: `code` is what a program branches on.",
-            "headers": {
-              "X-Request-Id": {
-                "description": "The request's support id.",
-                "schema": {
-                  "pattern": "^[0-9a-f]{32}$",
-                  "type": "string"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Stops watching a slot. The slot stays in the source. Refused for a slot that the platform made. Needs MANAGE on the connection.",
-        "x-krishiv-needs": {
-          "resource_kind": "connection",
-          "verb": "manage"
-        }
-      }
-    },
-    "/api/v1/w/{ws}/connections/{con}:cdc-script": {
-      "post": {
-        "operationId": "cdc_setup_script",
-        "parameters": [
-          {
-            "description": "The workspace's id, not its name.",
-            "in": "path",
-            "name": "ws",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
-            "in": "path",
-            "name": "con",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": false,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "pattern": "^[!-~]{1,255}$",
-              "type": "string"
-            }
-          },
-          {
-            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
-            "in": "header",
-            "name": "X-Krishiv-Csrf",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CdcScriptRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CdcScript"
-                }
-              }
-            },
-            "description": "The script.",
-            "headers": {
-              "X-Request-Id": {
-                "description": "The request's support id.",
-                "schema": {
-                  "pattern": "^[0-9a-f]{32}$",
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "An error: `code` is what a program branches on.",
-            "headers": {
-              "X-Request-Id": {
-                "description": "The request's support id.",
-                "schema": {
-                  "pattern": "^[0-9a-f]{32}$",
-                  "type": "string"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Writes the SQL that the source's admin runs before a change stream: the role, its grants and the publication. The platform never runs it. Needs MANAGE on the connection.",
-        "x-krishiv-needs": {
-          "resource_kind": "connection",
-          "verb": "manage"
-        }
-      }
-    },
-    "/api/v1/w/{ws}/usage/size-advice": {
-      "get": {
-        "operationId": "get_size_advice",
-        "parameters": [
-          {
-            "description": "The workspace's id, not its name.",
-            "in": "path",
-            "name": "ws",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SizeAdvice"
-                }
-              }
-            },
-            "description": "The advice.",
-            "headers": {
-              "X-Request-Id": {
-                "description": "The request's support id.",
-                "schema": {
-                  "pattern": "^[0-9a-f]{32}$",
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "An error: `code` is what a program branches on.",
-            "headers": {
-              "X-Request-Id": {
-                "description": "The request's support id.",
-                "schema": {
-                  "pattern": "^[0-9a-f]{32}$",
-                  "type": "string"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Which computes of a workspace look too small or too large for their queries.",
-        "x-krishiv-needs": {
-          "resource_kind": "workspace",
-          "verb": "manage"
-        }
-      }
-    },
     "/api/v1/w/{ws}/computes": {
       "get": {
         "operationId": "computesList",
@@ -29849,6 +29120,735 @@
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/settings/agents": {
+      "get": {
+        "operationId": "get_agent_settings",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSettingsAnswer"
+                }
+              }
+            },
+            "description": "The settings.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The workspace's settings for agents and MCP.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "manage"
+        }
+      },
+      "put": {
+        "operationId": "update_agent_settings",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSettingsAnswer"
+                }
+              }
+            },
+            "description": "The settings as they are now.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Sets all of the workspace's settings for agents and MCP. A limit left out is the platform's default.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/alert-events": {
+      "get": {
+        "operationId": "list_alert_events",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order fired_at, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only the events of this rule id; for a table's freshness and volume rules, the table's id.",
+            "in": "query",
+            "name": "rule",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only events that are still open, or only resolved ones.",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "enum": ["open", "resolved"],
+              "type": "string",
+              "x-krishiv-open": true
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/AlertEventItem"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": ["items"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "A page of events.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such securable, or the caller cannot see it.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "What the workspace's alert rules and the tables' freshness and volume rules found, newest first. An event whose subject the caller may not see is in the list without the subject and its figures, with `subject_hidden`; a table's figures need `READ` on it, and no row filter or column mask that applies to the caller. An alert's event is named to who may read the alert.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/cdc/slots": {
+      "get": {
+        "operationId": "list_cdc_slots",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order slot_name, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/CdcSlot"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": ["items"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The slots.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Lists the replication slots of the connections that the caller sees, by name.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/connections/{con}/slots": {
+      "post": {
+        "operationId": "watch_cdc_slot",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "con",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WatchCdcSlot"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CdcSlot"
+                }
+              }
+            },
+            "description": "It is watched.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Watches a replication slot that someone else made on the connection's source. The platform reads it and never drops it. Needs MANAGE on the connection.",
+        "x-krishiv-needs": {
+          "resource_kind": "connection",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/connections/{con}/slots/{slot}": {
+      "delete": {
+        "operationId": "unwatch_cdc_slot",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "con",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "slot",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "It is no longer watched.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Stops watching a slot. The slot stays in the source. Refused for a slot that the platform made. Needs MANAGE on the connection.",
+        "x-krishiv-needs": {
+          "resource_kind": "connection",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/connections/{con}:cdc-script": {
+      "post": {
+        "operationId": "cdc_setup_script",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "con",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CdcScriptRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CdcScript"
+                }
+              }
+            },
+            "description": "The script.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Writes the SQL that the source's admin runs before a change stream: the role, its grants and the publication. The platform never runs it. Needs MANAGE on the connection.",
+        "x-krishiv-needs": {
+          "resource_kind": "connection",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/usage/size-advice": {
+      "get": {
+        "operationId": "get_size_advice",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SizeAdvice"
+                }
+              }
+            },
+            "description": "The advice.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Which computes of a workspace look too small or too large for their queries.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "manage"
         }
       }
     }

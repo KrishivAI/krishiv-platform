@@ -107,7 +107,7 @@
   {/if}
 {/snippet}
 
-<div class="u-page">
+<div class="stack">
   {#if standing.isPending}
     <Loading />
   {:else if standing.isError && gone(standing.error)}
@@ -116,13 +116,14 @@
     <ErrorState error={standing.error} heading={2} onRetry={() => void standing.refetch()} />
   {:else}
     {@const pipeline = s.pipeline}
-    <div class="u-head">
-      <p class="u-state" role="status">
+    <div class="row">
+      <p class="row" role="status">
         <span class={badgeClass(words.tone)}>{words.text}</span>
         {#if s.refreshing && s.state !== "refreshing"}<span class={badgeClass("info")}>{m.refreshing()}</span>{/if}
         {#if words.note}<span class="help">{words.note}</span>{/if}
       </p>
       {#if pipeline && canUpdate(s)}
+        <span class="spacer"></span>
         <button
           type="button"
           class="k-btn"
@@ -152,80 +153,55 @@
       ]}
     />
 
-    <h2 class="u-title" id="u-history">{m.history()}</h2>
-    {#if list.isError && !list.isFetchNextPageError}
-      {#if gone(list.error)}
-        <p class="help">{m.needsRead()}</p>
+    <div class="k-part">
+      <h2 id="u-history">{m.history()}</h2>
+      {#if list.isError && !list.isFetchNextPageError}
+        {#if gone(list.error)}
+          <p class="help">{m.needsRead()}</p>
+        {:else}
+          <ErrorState error={list.error} onRetry={() => void list.refetch()} />
+        {/if}
+      {:else if list.isPending}
+        <Loading />
+      {:else if updates.length === 0}
+        <Empty title={m.none()} />
       {:else}
-        <ErrorState error={list.error} onRetry={() => void list.refetch()} />
+        <ul class="k-list k-list--facts" aria-labelledby="u-history">
+          {#each updates as u (u.id)}
+            {@const ms = workedMs(u)}
+            <ListRow
+              icon={u.state === "failed" ? "err" : "refresh"}
+              {...u.state === "failed" ? { tone: "err" } : {}}
+              name={startedText(u.committed_at ?? u.started_at ?? u.queued_at, now, locale())}
+              href={pipeline &&
+                resolve("/(app)/w/[ws]/pipelines/[pipeline]/runs/[run]", { ws, pipeline: pipeline.id, run: u.id })}
+              line={lineOf(u)}
+            >
+              <!-- The row's words say the same: how it was done and how long that took. -->
+              {#if ms !== undefined}
+                <svg
+                  width="120"
+                  height="8"
+                  class={["u-bar hide-phone", u.method?.toLowerCase() === "incremental" && "part"]}
+                  aria-hidden="true"
+                >
+                  <rect width="{Math.max(2, (100 * ms) / longest)}%" height="100%" rx="2" />
+                </svg>
+              {/if}
+            </ListRow>
+          {/each}
+        </ul>
+        <More {list} label={m.older()} />
       {/if}
-    {:else if list.isPending}
-      <Loading />
-    {:else if updates.length === 0}
-      <Empty title={m.none()} />
-    {:else}
-      <ul class="k-list k-list--facts" aria-labelledby="u-history">
-        {#each updates as u (u.id)}
-          {@const ms = workedMs(u)}
-          <ListRow
-            icon={u.state === "failed" ? "err" : "refresh"}
-            {...u.state === "failed" ? { tone: "err" } : {}}
-            name={startedText(u.committed_at ?? u.started_at ?? u.queued_at, now, locale())}
-            href={pipeline &&
-              resolve("/(app)/w/[ws]/pipelines/[pipeline]/runs/[run]", { ws, pipeline: pipeline.id, run: u.id })}
-            line={lineOf(u)}
-          >
-            <!-- The row's words say the same: how it was done and how long that took. -->
-            {#if ms !== undefined}
-              <svg class={["u-bar", u.method?.toLowerCase() === "incremental" && "part"]} aria-hidden="true">
-                <rect width="{Math.max(2, (100 * ms) / longest)}%" height="100%" rx="2" />
-              </svg>
-            {/if}
-          </ListRow>
-        {/each}
-      </ul>
-      <More {list} label={m.older()} />
-    {/if}
+    </div>
   {/if}
 </div>
 
 <style>
-  .u-page {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-4);
-  }
-  .u-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-3);
-  }
-  .u-state {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2) var(--space-3);
-    margin: 0;
-  }
-  .u-title {
-    margin: var(--space-2) 0 0;
-    font-size: var(--t-section);
-  }
   .u-bar {
-    display: none;
-    flex: none;
-    width: 120px;
-    height: 8px;
     fill: var(--muted);
   }
-  .u-bar.part {
+  .part {
     fill: var(--accent);
-  }
-  @media (min-width: 768px) {
-    .u-bar {
-      display: block;
-    }
   }
 </style>
