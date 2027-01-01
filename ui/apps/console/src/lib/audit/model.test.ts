@@ -10,10 +10,9 @@ import {
   objectName,
   paramsOf,
   problemOf,
+  programText,
   searchOf,
-  suggestions,
   valueText,
-  whoText,
   type AuditEntry,
 } from "./model.ts";
 
@@ -43,7 +42,7 @@ describe("the address", () => {
   it("keeps a page's own parameters, and adds the open record last", () => {
     const search = searchOf({ ...NO_FILTERS, action: "table.", time: "7d" });
     expect(addressOf("/w/acme/access/usr_1", search, { tab: "activity" }, "evt_1")).toBe(
-      "/w/acme/access/usr_1?tab=activity&action=table.&time=7d&record=evt_1",
+      "/w/acme/access/usr_1?tab=activity&action=table.&record=evt_1",
     );
     expect(addressOf("/w/acme/audit", "", {})).toBe("/w/acme/audit");
   });
@@ -56,7 +55,13 @@ describe("the query", () => {
   it("ends at the time of the search", () => {
     expect(paramsOf({ ...NO_FILTERS, action: "table." }, NOW)).toEqual({
       action: "table.",
-      from: "2026-11-27T17:41:00.000Z",
+      from: "2026-11-21T17:41:00.000Z",
+      to: "2026-11-28T17:41:00.000Z",
+    });
+  });
+  it("starts today at the reader's midnight", () => {
+    expect(paramsOf({ ...NO_FILTERS, time: "today" }, NOW)).toEqual({
+      from: new Date(2026, 10, 28).toISOString(),
       to: "2026-11-28T17:41:00.000Z",
     });
   });
@@ -86,19 +91,10 @@ describe("the query", () => {
 });
 
 describe("the record", () => {
-  it("suggests a start only where it covers more than one action", () => {
-    expect(suggestions([{ action: "table.create" }, { action: "table.drop" }, { action: "user.add" }])).toEqual([
-      "table.",
-      "table.create",
-      "table.drop",
-      "user.add",
-    ]);
-  });
-  it("names who acted, also when nobody was signed in", () => {
-    const e = { outcome: "allowed", changes: [] } as unknown as AuditEntry;
-    expect(whoText({ ...e, principal: { id: "usr_1", name: "Mara" } })).toBe("Mara");
-    expect(whoText(e)).toBe("The platform");
-    expect(whoText({ ...e, outcome: "denied" })).toBe("No signed-in person");
+  it("reads the program and the system out of a user agent, else shows it as it is", () => {
+    const firefox = "Mozilla/5.0 (X11; Linux x86_64; rv:145.0) Gecko/20100101 Firefox/145.0";
+    expect(programText(firefox)).toBe("Firefox on Linux");
+    expect(programText("krishiv-cli/0.2.0")).toContain("krishiv-cli");
   });
   it("shows a secret only as changed, and nothing for empty details", () => {
     expect(valueText("<changed>")).toBe("Changed (secret, not recorded)");

@@ -240,7 +240,7 @@ test("settings that cannot be read say so with Retry in their panel only", async
 
 test("the workspace's settings have the same form, against the defaults", async ({ page }) => {
   const json = { ...WORKSPACE_MAINTENANCE, version: 2 };
-  const stubs = await open(page, "/w/acme/settings", { [PUT_WORKSPACE]: { json } });
+  const stubs = await open(page, "/w/acme/settings/general", { [PUT_WORKSPACE]: { json } });
   await expect(expiry(page).locator("option").first()).toHaveText("Default: On");
   await expect(keepDays(page)).toHaveValue("30");
   await fitsEverywhere(page, panel(page));

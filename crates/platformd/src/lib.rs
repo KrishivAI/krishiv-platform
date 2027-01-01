@@ -48,6 +48,7 @@ pub mod mcp_tokens;
 mod cli;
 pub mod ext;
 mod gateway_token;
+mod mail_sealer;
 mod member_admin;
 pub mod migrate;
 mod mounts;

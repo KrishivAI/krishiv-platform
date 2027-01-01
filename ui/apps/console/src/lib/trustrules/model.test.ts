@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
-import { audience, claimLines, type Draft, emptyDraft, example, readKeys, ruleBody, ruleName } from "./model.ts";
+import { audience, claimLines, type Draft, emptyDraft, example, readKeys, ruleBody } from "./model.ts";
+import { ruleName } from "#lib/trustrules/rules.ts";
 
 const NOW = Date.parse("2026-12-01T12:00:00Z");
 const github = (over: Partial<Draft> = {}): Draft => ({

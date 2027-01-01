@@ -241,6 +241,27 @@ pub struct NewPerson {
     pub email: String,
 }
 
+/// A field that may be absent but not `null`: a client that sends `null` meant a value, so it is told.
+fn given<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(d).map(Some)
+}
+
+/// `POST /api/v1/org/people/{person}:reset-credentials` and `:reset-second-step`; the body is optional.
+#[derive(Debug, Clone, Default, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ResetSignIn {
+    /// Emails the link to this address, which must be the person's own. Whoever reads that mailbox can take over the
+    /// account, and the platform does not check whose it is: give it only when you know it is theirs. Absent: no
+    /// email, only the link of the answer.
+    #[serde(default, deserialize_with = "given")]
+    #[schema(nullable = false)]
+    pub email_to: Option<String>,
+}
+
 /// A one-use code shown once to the admin: an invitation or a reset.
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct OneUseCode {
@@ -251,6 +272,188 @@ pub struct OneUseCode {
     /// When it ends (RFC 3339), 7 days on.
     #[schema(format = DateTime)]
     pub expires_at: String,
+    /// What happened to the email with the link.
+    pub email: EmailResult,
+}
+
+/// What happened to an email.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EmailOutcome {
+    /// The mail server accepted it, which does not say that it arrived.
+    Sent,
+    /// It was not sent; `reason` says why.
+    Failed,
+    /// The organization has no mail server.
+    NotConfigured,
+    /// None was asked for: a reset is emailed only to an address that the admin gives, and a new invitation of a person
+    /// who was deactivated before is not emailed.
+    NotRequested,
+}
+
+impl EmailOutcome {
+    /// The word of the API.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Sent => "sent",
+            Self::Failed => "failed",
+            Self::NotConfigured => "not_configured",
+            Self::NotRequested => "not_requested",
+        }
+    }
+}
+
+/// Why an email was not sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EmailReason {
+    /// The server's name has no address.
+    Unresolved,
+    /// The server's address is one that this install does not connect to.
+    AddressRefused,
+    /// No connection to the server, or it ended early.
+    Connect,
+    /// The server offers no TLS, or its certificate is not trusted or is for another name.
+    Tls,
+    /// The server did not accept the user name and password.
+    SignIn,
+    /// The server does not take mail from the from address.
+    SenderRefused,
+    /// The server does not take mail for the person's address.
+    RecipientRefused,
+    /// The server did not take the message.
+    MessageRefused,
+    /// No answer in time.
+    Timeout,
+    /// The organization's emails of the day are used up.
+    DailyLimit,
+    /// The stored settings are no longer accepted by the operator's configuration.
+    SettingsRefused,
+    /// The stored settings or the password cannot be read now.
+    SettingsUnreadable,
+    /// The server's reply is not one that a mail server gives.
+    Protocol,
+}
+
+/// The result of an email; it holds nothing the mail server said but its number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct EmailResult {
+    /// What happened.
+    pub outcome: EmailOutcome,
+    /// Why it was not sent; only with `failed`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub reason: Option<EmailReason>,
+    /// The number of the mail server's reply, when it refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub smtp_code: Option<u16>,
+}
+
+impl EmailResult {
+    /// The server accepted it.
+    #[must_use]
+    pub const fn sent() -> Self {
+        Self {
+            outcome: EmailOutcome::Sent,
+            reason: None,
+            smtp_code: None,
+        }
+    }
+
+    /// There is no mail server.
+    #[must_use]
+    pub const fn not_configured() -> Self {
+        Self {
+            outcome: EmailOutcome::NotConfigured,
+            reason: None,
+            smtp_code: None,
+        }
+    }
+
+    /// Nobody asked for it.
+    #[must_use]
+    pub const fn not_requested() -> Self {
+        Self {
+            outcome: EmailOutcome::NotRequested,
+            reason: None,
+            smtp_code: None,
+        }
+    }
+
+    /// It was not sent, for `reason`.
+    #[must_use]
+    pub const fn failed(reason: EmailReason) -> Self {
+        Self {
+            outcome: EmailOutcome::Failed,
+            reason: Some(reason),
+            smtp_code: None,
+        }
+    }
+}
+
+/// The port of a mail server: one of [`krishiv_platform_mail::PORTS`].
+fn mail_port() -> utoipa::openapi::schema::Object {
+    use utoipa::openapi::schema::{ObjectBuilder, Type};
+    ObjectBuilder::new()
+        .schema_type(Type::Integer)
+        .description(Some("The port."))
+        .enum_values(Some(krishiv_platform_mail::PORTS))
+        .build()
+}
+
+/// `PUT /api/v1/org/mail`.
+#[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewMailServer {
+    /// The host name or IP address, an IPv6 one in brackets.
+    pub host: String,
+    /// The port: 25, 465, 587 or 2525.
+    #[schema(schema_with = mail_port)]
+    pub port: u16,
+    /// How the connection is protected.
+    pub encryption: krishiv_platform_mail::Encryption,
+    /// The user name to sign in with; absent for a server that asks for none.
+    #[serde(default, deserialize_with = "given")]
+    #[schema(nullable = false)]
+    pub username: Option<String>,
+    /// The password. Absent with a user name: the stored one is kept, while host, port and user name stay the same.
+    #[serde(default, deserialize_with = "given")]
+    #[schema(nullable = false)]
+    pub password: Option<krishiv_platform_types::Secret>,
+    /// The address the emails come from.
+    pub from_address: String,
+    /// The name shown with it.
+    #[serde(default)]
+    pub from_name: String,
+}
+
+/// The organization's mail server; the password is never shown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct MailServer {
+    /// The host name or IP address.
+    pub host: String,
+    /// The port.
+    #[schema(schema_with = mail_port)]
+    pub port: u16,
+    /// How the connection is protected.
+    pub encryption: krishiv_platform_mail::Encryption,
+    /// The user name to sign in with.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub username: Option<String>,
+    /// Whether a password is stored.
+    pub has_password: bool,
+    /// The address the emails come from.
+    pub from_address: String,
+    /// The name shown with it.
+    pub from_name: String,
+    /// The version, for `If-Match`.
+    pub version: i64,
+    /// When it was set (RFC 3339).
+    #[schema(format = DateTime)]
+    pub set_at: String,
 }
 
 /// The answer of an add: the person and the invitation's code.
@@ -485,6 +688,21 @@ macro_rules! entry {
         pub static $name: RouteEntry =
             RouteEntry::new(Method::$method, $path, ORG_ADMIN, $audit).phase(1).doc($doc);
     };
+    ($(#[$meta:meta])* $name:ident, $method:ident, $path:literal, $audit:expr, $doc:expr, console_session, optional_body) => {
+        $(#[$meta])*
+        pub static $name: RouteEntry = RouteEntry::new(Method::$method, $path, ORG_ADMIN, $audit)
+            .phase(1)
+            .console_session()
+            .optional_body()
+            .doc($doc);
+    };
+    ($(#[$meta:meta])* $name:ident, $method:ident, $path:literal, $audit:expr, $doc:expr, console_session) => {
+        $(#[$meta])*
+        pub static $name: RouteEntry = RouteEntry::new(Method::$method, $path, ORG_ADMIN, $audit)
+            .phase(1)
+            .console_session()
+            .doc($doc);
+    };
     ($(#[$meta:meta])* $name:ident, $method:ident, $path:literal, $audit:expr, $doc:expr, versioned) => {
         $(#[$meta])*
         pub static $name: RouteEntry = RouteEntry::new(Method::$method, $path, ORG_ADMIN, $audit)
@@ -553,7 +771,8 @@ entry!(
             "The person and the invitation.",
             schema::<AddedPerson>
         )]
-    )
+    ),
+    console_session
 );
 entry!(
     /// `GET /api/v1/org/people/{person}`.
@@ -622,11 +841,14 @@ entry!(
         "reset_person_second_step",
         "Deletes a person's passkeys, authenticator app and recovery codes, keeps their password, API tokens and \
          MCP token ids, ends their sessions, and makes a reset code, shown once, that is redeemed together with \
-         the password. To cut off the tokens too, use `:reset-credentials`. A console session only: a token is \
-         `403 session_required`.",
-        None,
+         the password. To cut off the tokens too, use `:reset-credentials`. The body is optional: with `email_to` \
+         the link is emailed too. A retry with the same `Idempotency-Key` resets nothing again: it is \
+         `409 answer_shown_once`. A console session only: a token is `403 session_required`.",
+        Some(schema::<ResetSignIn>),
         &[Answer::json(200, "The reset code.", schema::<OneUseCode>)]
-    )
+    ),
+    console_session,
+    optional_body
 );
 entry!(
     /// `POST /api/v1/org/people/{person}:reset-credentials`.
@@ -636,11 +858,14 @@ entry!(
     Audit::Action("person.reset_credentials"),
     doc(
         "reset_person_credentials",
-        "Deletes a person's credentials, ends their sessions and tokens, and makes a reset code, shown once. \
-         A console session only: a token is `403 session_required`.",
-        None,
+        "Deletes a person's credentials, ends their sessions and tokens, and makes a reset code, shown once. The \
+         body is optional: with `email_to` the link is emailed too. A retry with the same `Idempotency-Key` resets \
+         nothing again: it is `409 answer_shown_once`. A console session only: a token is `403 session_required`.",
+        Some(schema::<ResetSignIn>),
         &[Answer::json(200, "The reset code.", schema::<OneUseCode>)]
-    )
+    ),
+    console_session,
+    optional_body
 );
 entry!(
     /// `POST /api/v1/org/people/{person}:reinvite`.
@@ -651,10 +876,14 @@ entry!(
     doc(
         "reinvite_person",
         "Makes a new invitation for a `pending` person and voids the earlier one; another state is \
-         `409 person_not_pending`. A console session only: a token is `403 session_required`.",
+         `409 person_not_pending`. The link is emailed as an add's is, except to a person who was deactivated before: \
+         `email` is then `not_requested`, and the admin gives them the link. A retry with the same \
+         `Idempotency-Key` makes no second one: it is `409 answer_shown_once`. A console session only: a token is \
+         `403 session_required`.",
         None,
         &[Answer::json(200, "The invitation.", schema::<OneUseCode>)]
-    )
+    ),
+    console_session
 );
 entry!(
     /// `GET /api/v1/org/people/{person}/owned`.
@@ -1041,8 +1270,71 @@ entry!(
     versioned
 );
 
+entry!(
+    /// `GET /api/v1/org/mail`.
+    MAIL,
+    Get,
+    "/api/v1/org/mail",
+    Audit::ReadNotRecorded,
+    doc(
+        "get_org_mail",
+        "The organization's mail server, without its password; `404` when none is set.",
+        None,
+        &[Answer::json(200, "The mail server.", schema::<MailServer>)]
+    ),
+    versioned
+);
+entry!(
+    /// `PUT /api/v1/org/mail`.
+    MAIL_PUT,
+    Put,
+    "/api/v1/org/mail",
+    Audit::Action("org_mail.set"),
+    doc(
+        "set_org_mail",
+        "Sets the organization's mail server, which sends invitation and reset emails; a console session only.",
+        Some(schema::<NewMailServer>),
+        &[Answer::json(200, "The mail server.", schema::<MailServer>)]
+    ),
+    versioned
+);
+entry!(
+    /// `DELETE /api/v1/org/mail`.
+    MAIL_DELETE,
+    Delete,
+    "/api/v1/org/mail",
+    Audit::Action("org_mail.delete"),
+    doc(
+        "delete_org_mail",
+        "Removes the organization's mail server and its password; invitations are links again. A console session only.",
+        None,
+        DELETED
+    ),
+    versioned
+);
+entry!(
+    /// `POST /api/v1/org/mail:test`.
+    MAIL_TEST,
+    Post,
+    "/api/v1/org/mail:test",
+    Audit::Action("org_mail.test"),
+    doc(
+        "test_org_mail",
+        "Sends a test email to the caller's own address; a console session only. A retry with the same \
+         `Idempotency-Key` sends no second one: while the first is under way, or when its end was lost, it is \
+         answered `failed` with `timeout`.",
+        None,
+        &[Answer::json(
+            200,
+            "What happened to the email.",
+            schema::<EmailResult>
+        )]
+    ),
+    console_session
+);
+
 /// The organization admin's entries.
-pub(crate) fn entries() -> [&'static RouteEntry; 41] {
+pub(crate) fn entries() -> [&'static RouteEntry; 45] {
     [
         &OVERVIEW,
         &PEOPLE,
@@ -1085,5 +1377,9 @@ pub(crate) fn entries() -> [&'static RouteEntry; 41] {
         &OIDC_PROVIDER_TEST,
         &SETTING,
         &SETTING_PUT,
+        &MAIL,
+        &MAIL_PUT,
+        &MAIL_DELETE,
+        &MAIL_TEST,
     ]
 }

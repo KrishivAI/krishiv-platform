@@ -7,6 +7,8 @@
 use std::io::Write as _;
 use std::process::ExitCode;
 
+use krishiv_platform_computes::engine::Channel;
+
 use crate::ext::Extensions;
 use crate::program_secret;
 use crate::serve::{ServeConfig, start_with};
@@ -127,6 +129,7 @@ async fn backup_kit(var: impl Fn(&str) -> Option<String>) -> Result<(), crate::s
 /// The `restore` commands, which `krishiv-host restore` runs. The kit is on standard input.
 async fn restore(rest: &[String]) -> ExitCode {
     use crate::backup::files;
+    use crate::backup::pipelines;
     use crate::backup::restore::{self as work, Restorer, Wanted};
     let var = |name: &str| std::env::var(name).ok();
     let id = |text: &str| {
@@ -178,21 +181,51 @@ async fn restore(rest: &[String]) -> ExitCode {
                 "`{table}` is no table's id"
             ))),
         },
+        ["pipelines"] => match pipelines::waiting(var).await {
+            Ok(waiting) => print(waiting.to_string().as_bytes()),
+            Err(e) => Err(e),
+        },
+        ["start-pipelines", which] if *which == "--all" || !which.starts_with('-') => {
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "platformd restore: {}",
+                pipelines::CONFIRM
+            );
+            return ExitCode::from(2);
+        }
+        ["start-pipelines", "--all", pipelines::CONFIRMED] => {
+            match pipelines::start_all(var).await {
+                Ok(done) => print(done.to_string().as_bytes()).and_then(|()| done.whole()),
+                Err(e) => Err(e),
+            }
+        }
+        ["start-pipelines", pipeline, pipelines::CONFIRMED] if !pipeline.starts_with('-') => {
+            match work::uuid_of::<krishiv_platform_types::PipelineId>(pipeline) {
+                Some(id) => match pipelines::start(var, id).await {
+                    Ok(()) => print(b"The pipeline starts runs again.\n"),
+                    Err(e) => Err(e),
+                },
+                None => Err(crate::serve::ServeError::Config(format!(
+                    "`{pipeline}` is no pipeline's id"
+                ))),
+            }
+        }
         ["held"] => match work::held(var).await {
             Ok(held) => print(if held { b"held\n" } else { b"released\n" }),
             Err(e) => Err(e),
         },
         ["release"] => match work::release(var).await {
-            Ok(Some(_)) => {
-                print(b"The hold is released: schedules, expiry and clean-up run again.\n")
-            }
+            Ok(Some(_)) => print(
+                b"The hold is released: schedules, expiry and clean-up run again.\n\
+                      Pipelines still start no run: `krishiv-host restore pipelines` lists them.\n",
+            ),
             Ok(None) => print(b"The installation is not held.\n"),
             Err(e) => Err(e),
         },
         _ => {
             let _ = writeln!(
                 std::io::stderr().lock(),
-                "platformd restore: usage: platformd restore prepare DATABASE BACKUP [--dry-run] [--keep-tokens] | authority [--undo] BACKUP | check-files | accept TABLE | held | release"
+                "platformd restore: usage: platformd restore prepare DATABASE BACKUP [--dry-run] [--keep-tokens] | authority [--undo] BACKUP | check-files | accept TABLE | held | release | pipelines | start-pipelines PIPELINE|--all --old-runs-stopped"
             );
             return ExitCode::from(2);
         }
@@ -466,9 +499,14 @@ async fn upgrade_check(args: &[String]) -> ExitCode {
         );
         return ExitCode::from(2);
     }
-    let list = match crate::status::store(|name| std::env::var(name).ok()) {
-        Ok(store) => crate::upgrade_check::list(&store).await,
-        Err(e) => Err(e),
+    let var = |name: &str| std::env::var(name).ok();
+    let shipped = crate::compute_loop::Computes::from_vars(&var).and_then(|c| {
+        let engines = c.map(|c| c.engines()).transpose()?;
+        Ok(engines.and_then(|e| e.channel(Channel::Stable).map(ToString::to_string)))
+    });
+    let list = match (crate::status::store(var), shipped) {
+        (Ok(store), Ok(shipped)) => crate::upgrade_check::list(&store, shipped.as_deref()).await,
+        (Err(e), _) | (_, Err(e)) => Err(e),
     };
     // A list that could not be written whole is a failure too: a cut one would read as complete.
     let written = list.map_err(|e| e.to_string()).and_then(|text| {

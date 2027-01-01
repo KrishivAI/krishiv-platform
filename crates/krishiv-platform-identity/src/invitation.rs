@@ -36,7 +36,7 @@ use uuid::Uuid;
 
 use crate::auth::{self, Invitation, InvitationPurpose, InvitedWorkspace};
 use crate::oidc_sign_in::sign_in_methods;
-use crate::org::OneUseCode;
+use crate::org::{EmailResult, OneUseCode};
 use crate::routes::{AuthApi, Caller, internal, store_failure};
 
 /// The prefix of a code's text.
@@ -115,6 +115,8 @@ pub(crate) async fn issue(
         code,
         url,
         expires_at,
+        // The caller sends it once this is committed ([`crate::org_mail::send_code`]).
+        email: EmailResult::not_configured(),
     })
 }
 
