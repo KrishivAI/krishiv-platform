@@ -6,6 +6,7 @@ use std::error::Error;
 
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
+use sqlx::Connection as _;
 use uuid::Uuid;
 
 /// The migration that adds the column.
