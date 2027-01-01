@@ -568,6 +568,30 @@ for (const width of [390, 1440])
     await expect(open).toBeVisible();
   });
 
+test("what the job's page changed is said at the query, also when the job cannot be read again", async ({ page }) => {
+  const job = SCHEDULING[`GET ${WS}/jobs/job_1`] as { json: Json };
+  const answers: Overrides = {
+    ...SCHEDULING,
+    [`POST ${WS}/jobs/job_1:pause`]: { json: { ...job.json, paused: true } },
+  };
+  await stubApi(page, answers);
+  await statements(page, {});
+  await savedQueries(page, { [NAME]: saved(NAME, TITLE, SQL) });
+  await page.goto(`/w/acme/sql/query:${NAME}`);
+  await actions(page).getByRole("button", { name: "Schedule", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("combobox", { name: "Table" }).fill(TABLE);
+  await dialog.getByRole("button", { name: "Schedule" }).click();
+  await state(page).getByRole("link", { name: "Monday to Friday, 06:30" }).click();
+  await page.getByRole("button", { name: `More actions: ${NAME}` }).click();
+  await page.getByRole("menuitem", { name: "Pause" }).click();
+  await expect(page.getByText("Paused: the schedule starts no runs")).toBeVisible();
+  answers[`GET ${WS}/jobs/job_1`] = { status: 503, json: { error: { code: "unavailable", message: "not now" } } };
+  await page.goBack();
+  await expect(heading(page)).toHaveText(TITLE);
+  await expect(state(page).getByRole("link", { name: /paused/i })).toBeVisible();
+});
+
 test("a copy made after a conflict does not take the job of the query along", async ({ page }) => {
   await stubApi(page, { ...SCHEDULING });
   await statements(page, {});

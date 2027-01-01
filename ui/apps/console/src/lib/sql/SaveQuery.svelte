@@ -11,6 +11,7 @@
   import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import { whileOpen } from "./closed.ts";
+  import type { Check } from "./saved.ts";
   import { createSavedQuery, titleOf, type CreateKeys, type Like } from "./saved-query.ts";
 
   let {
@@ -46,17 +47,10 @@
   void idIn(ws).catch(() => undefined);
 
   /** As it was when it was sent: the answer may come after this window has gone. */
-  type Sent = { ws: string; name: string; sql: string; like?: Like; onsaved: typeof onsaved };
+  type Sent = { ws: string; name: string; sql: string; like?: Like; onsaved: typeof onsaved; mine: Check };
   const save = createMutation(() => ({
     mutationFn: async (sent: Sent) =>
-      createSavedQuery(
-        await idIn(sent.ws),
-        sent.name,
-        sent.sql,
-        keys,
-        sent.like,
-        whileOpen(() => open),
-      ),
+      createSavedQuery(await idIn(sent.ws), sent.name, sent.sql, keys, sent.like, sent.mine),
     onSuccess: async (q: Awaited<ReturnType<typeof createSavedQuery>>, sent: Sent) => {
       void client.invalidateQueries({ queryKey: ["w", sent.ws, "saved-query"] });
       const id = await idIn(sent.ws);
@@ -76,7 +70,7 @@
   function submit() {
     const name = typed.trim();
     wrong = name === "" ? m.nameNeeded() : [...name].length > 128 ? m.nameLong() : "";
-    if (!wrong) save.mutate({ ws, name, sql, like, onsaved });
+    if (!wrong) save.mutate({ ws, name, sql, like, onsaved, mine: whileOpen(() => open) });
   }
 </script>
 

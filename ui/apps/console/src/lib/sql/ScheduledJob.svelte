@@ -8,29 +8,35 @@
   import { ApiError, workspaceIds } from "#lib/api/client.ts";
   import * as m from "#lib/i18n/gen/sql-save.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
-  import { jobKeys } from "#lib/jobs/keys.ts";
   import { jobQuery } from "#lib/jobs/one.ts";
   import { repeatText } from "#lib/jobs/schedule-text.ts";
   import type { Made } from "./scheduled.ts";
 
   let { ws, made, ongone }: { ws: string; made: Made; ongone: () => void } = $props();
 
-  const job = createQuery(() => {
-    const at = made.ws ?? ws;
-    return {
-      // Under the page's own name for the workspace, so what the job's pages change is read again here.
-      queryKey: [...jobKeys.job(ws, made.job), at],
-      queryFn: async (of: Parameters<ReturnType<typeof jobQuery>["queryFn"]>[0]) => {
-        const read = await jobQuery(at, made.job).queryFn(of);
-        // The address says the name as long as it is this workspace's.
-        const now = await workspaceIds.idOf(ws).catch(() => undefined);
-        return read && { ...read, at: made.ws === undefined || now === made.ws ? ws : made.ws };
-      },
-      retry: false,
-    };
-  });
+  /** What the job's own pages call its workspace: the name, or the id once the name is not this workspace's. What one
+   *  of them reads, changes or is refused then counts for the others. */
+  const place = async (name: string, { ws: id }: Made) =>
+    id === undefined || (await workspaceIds.idOf(name).catch(() => undefined)) === id ? name : id;
+  let at = $state<string>();
   $effect(() => {
-    if (job.error instanceof ApiError && job.error.status === 404) ongone();
+    let left = false;
+    at = undefined;
+    void place(ws, made).then((now) => left || (at = now));
+    return () => (left = true);
+  });
+  const job = createQuery(() => ({ ...jobQuery(at ?? ws, made.job), enabled: at !== undefined }));
+  $effect(() => {
+    if (!(job.error instanceof ApiError && job.error.status === 404)) return;
+    let left = false;
+    const asked = at;
+    // The name may have become another workspace's since: the job is then looked for where it is.
+    void place(ws, made).then((now) => {
+      if (left) return;
+      if (now === asked) ongone();
+      else at = now;
+    });
+    return () => (left = true);
   });
   const text = $derived.by(() => {
     if (!job.data) return repeatText(made.expression, locale());
@@ -40,4 +46,4 @@
   });
 </script>
 
-<a href={resolve("/(app)/w/[ws]/jobs/[job]", { ws: job.data?.at ?? made.ws ?? ws, job: made.job })}>{text}</a>
+<a href={resolve("/(app)/w/[ws]/jobs/[job]", { ws: at ?? made.ws ?? ws, job: made.job })}>{text}</a>
