@@ -80,6 +80,7 @@
   "planPending": "The plan is not stored yet. It shows here once the query record is written.",
   "planNone": "Query plans are not shown here yet.",
   "planNoQuery": "This statement has no query record, so it has no plan.",
+  "planFailed": "The plan could not be read",
   "planLabel": "Physical plan, the root first",
   "planRepeat": "(shared, shown above)",
   "msgSubmitted": "Sent to {compute}.",

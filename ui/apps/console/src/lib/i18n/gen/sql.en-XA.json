@@ -80,6 +80,7 @@
   "planPending": "[Thé pláñ îš ñöt štöréd ýét. Ît šhöwš héré öñçé thé qüérý réçörd îš wrîttéñ. ····························]",
   "planNone": "[Qüérý pláñš áré ñöt šhöwñ héré ýét. ············]",
   "planNoQuery": "[Thîš štátéméñt háš ñö qüérý réçörd, šö ît háš ñö pláñ. ····················]",
+  "planFailed": "[Thé pláñ çöüld ñöt bé réád ·········]",
   "planLabel": "[Phýšîçál pláñ, thé rööt fîršt ··········]",
   "planRepeat": "[(šháréd, šhöwñ ábövé) ·······]",
   "msgSubmitted": "[Šéñt tö {compute}. ······]",

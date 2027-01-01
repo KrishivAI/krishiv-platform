@@ -78,6 +78,7 @@ export const planLoading = (): string => msg("sql", "planLoading", "Reading the 
 export const planPending = (): string => msg("sql", "planPending", "The plan is not stored yet. It shows here once the query record is written.");
 export const planNone = (): string => msg("sql", "planNone", "Query plans are not shown here yet.");
 export const planNoQuery = (): string => msg("sql", "planNoQuery", "This statement has no query record, so it has no plan.");
+export const planFailed = (): string => msg("sql", "planFailed", "The plan could not be read");
 export const planLabel = (): string => msg("sql", "planLabel", "Physical plan, the root first");
 export const planRepeat = (): string => msg("sql", "planRepeat", "(shared, shown above)");
 export const msgSubmitted = (values: { compute: string | number }): string => msg("sql", "msgSubmitted", "Sent to {compute}.", values);

@@ -61,9 +61,7 @@ test("the plan reads the query record when it opens; Messages lists the steps; R
   await expect(rows).toBeVisible();
 });
 
-test("a plan that cannot be read says why in its title; the platform's own refusal keeps its words", async ({
-  page,
-}) => {
+test("a plan that cannot be read says so and why, in the engine's words or the platform's", async ({ page }) => {
   await open(page, {
     state: () => statement("succeeded", { row_count: 3, started_at: NOW, finished_at: NOW, query_id: "q-77" }),
   });
@@ -83,8 +81,8 @@ test("a plan that cannot be read says why in its title; the platform's own refus
   await page.getByRole("button", { name: "More actions: Result" }).click();
   await page.getByRole("menuitem", { name: "Plan" }).click();
   const alert = page.getByRole("region", { name: "Plan" }).getByRole("alert");
-  await expect(alert.getByRole("heading")).toHaveText("The catalog `main` did not answer");
-  await expect(alert).toContainText("It was asked for 10 s.");
+  await expect(alert.getByRole("heading")).toHaveText("The plan could not be read");
+  await expect(alert).toContainText("The catalog `main` did not answer. It was asked for 10 s.");
   // The engine said what happened itself: no general advice beside it.
   await expect(alert).not.toContainText("A catalog could not answer");
   await expect(alert.getByText("Error class KRISHIV_CATALOG_FAILURE")).toBeHidden();
@@ -96,7 +94,7 @@ test("a plan that cannot be read says why in its title; the platform's own refus
   error = { code: "conflict", class: "conflict", message: "The record is being written. Ask again.", support_id: "s" };
   await alert.getByRole("button", { name: "Try again" }).click();
   await expect(alert).toContainText("The record is being written. Ask again.");
-  await expect(alert.getByRole("heading")).not.toContainText("The record is being written");
+  await expect(alert.getByRole("heading")).toHaveText("The plan could not be read");
   // On a phone it stands clear of the edges of the screen.
   await page.setViewportSize({ width: 390, height: 844 });
   await expect.poll(async () => (await alert.boundingBox())?.x).toBe(16);

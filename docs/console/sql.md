@@ -130,7 +130,7 @@ A failed statement has the engine's reason as its title, and below it the line, 
 may have meant. When the engine names the place, the line is marked in the editor and a button
 goes to it. For a division by zero the button is **Use try_divide**: it rewrites that division as `try_divide(a, b)`,
 which gives an empty value where the divisor is zero. Run the statement again to use it; `Ctrl Z` takes the change
-back. **Details for support** holds the error class and the support id, here and where a plan cannot be read.
+back. A plan that cannot be read says so in its title, with the reason below. **Details for support** holds the error class and the support id, here and where a plan cannot be read.
 
 On a phone the same menu has **Choose the compute**, which shows the choice again after a run.
 

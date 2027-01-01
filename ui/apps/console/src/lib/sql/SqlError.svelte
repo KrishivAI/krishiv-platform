@@ -11,10 +11,13 @@
 
   const {
     line,
+    what,
     ...props
   }: Omit<ComponentProps<typeof ErrorState>, "detail" | "details" | "hint" | "title" | "body"> & {
     /** The line of the statement the engine names. */
     line?: number | undefined;
+    /** What failed, as the title, when it is not the statement: the engine's reason goes below it. */
+    what?: string | undefined;
   } = $props();
   const body = $derived(props.error instanceof ApiError ? props.error.body : undefined);
   const detail = $derived(
@@ -48,12 +51,18 @@
   const text = $derived(
     words &&
       words !== "none" &&
-      [line !== undefined && words.failedLine({ line }), reason?.text].filter(Boolean).join(" "),
+      [
+        line !== undefined && words.failedLine({ line }),
+        what && reason && reason.title + (/[.?!]$/.test(reason.title) ? "" : "."),
+        reason?.text,
+      ]
+        .filter(Boolean)
+        .join(" "),
   );
 </script>
 
 {#if reason}
-  <ErrorState {...props} {detail} {details} title={reason.title} body={text || ""} hint={reason.hint} />
+  <ErrorState {...props} {detail} {details} title={what ?? reason.title} body={text || ""} hint={reason.hint} />
 {:else if !body || words}
-  <ErrorState {...props} {detail} {details} />
+  <ErrorState {...props} {detail} {details} {...what ? { title: what } : {}} />
 {/if}

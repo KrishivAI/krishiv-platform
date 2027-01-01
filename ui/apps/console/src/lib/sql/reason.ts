@@ -3,6 +3,7 @@
 // An engine's error message as a person reads it: its first sentence is the title, the rest goes below, and the names
 // it suggests become a question. What cannot be split without doubt stays whole, as the title. No DOM.
 import * as m from "#lib/i18n/gen/sql_failed.ts";
+import { memory } from "#lib/i18n/gen/sqlhints.ts";
 import { errorHint } from "./hint.ts";
 
 export type Reason = { title: string; text?: string | undefined; hint?: string | undefined };
@@ -61,10 +62,12 @@ export function reasonOf(f: Failure, placed: boolean, locale?: string): Reason |
   const rest = message.slice(end).trim();
   const meant = list && m.didYouMean({ names: new Intl.ListFormat(locale, { type: "disjunction" }).format(list) });
   // The engine's own second sentence, or its suggestion, goes before the general advice: that would repeat the title.
+  // Only a larger compute is what the engine does not say.
   const advised = !!meant || !!rest.replace(/\(line \d+, pos \d+\)$/, "").trim() || /\bDid you mean\b/i.test(message);
+  const advice = errorHint(f.class);
   return {
     title,
     text: [rest, meant].filter(Boolean).join(" ") || undefined,
-    hint: f.hint || (advised ? undefined : errorHint(f.class)),
+    hint: f.hint || (advised && advice !== memory() ? undefined : advice),
   };
 }

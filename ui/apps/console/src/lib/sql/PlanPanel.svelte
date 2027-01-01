@@ -32,7 +32,7 @@
 {:else if !statement.query_id}
   <p class="sqlx-note">{m.planNoQuery()}</p>
 {:else if record.error}
-  <SqlError error={record.error} onRetry={() => void record.refetch()} />
+  <SqlError what={m.planFailed()} error={record.error} onRetry={() => void record.refetch()} />
 {:else if !record.data}
   <p class="sqlx-note" role="status">{m.planLoading()}</p>
 {:else if record.data.plan_pending}

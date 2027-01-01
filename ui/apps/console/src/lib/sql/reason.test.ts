@@ -40,6 +40,8 @@ describe("the reason of a failed statement", () => {
       hint: undefined,
     });
     expect(of("The table `t` cannot be found.", "TABLE_OR_VIEW_NOT_FOUND")?.hint).toBe(m.notFound());
+    // A larger compute is what the engine does not say.
+    expect(of("No memory is left. 2 GB were asked for.", "KRISHIV_JOIN_PARTITION_TOO_LARGE")?.hint).toBe(m.memory());
     // A place is no advice.
     expect(of("No such table. (line 1, pos 9)", "TABLE_OR_VIEW_NOT_FOUND")?.hint).toBe(m.notFound());
     expect(reasonOf({ class: "TABLE_OR_VIEW_NOT_FOUND", message: "No.", hint: "Ask." }, false)?.hint).toBe("Ask.");
