@@ -13,6 +13,7 @@
   import { createQuery } from "@tanstack/svelte-query";
   import { api, body } from "#lib/api/client.ts";
   import { dataBytes } from "#lib/format.ts";
+  import { computesQuery } from "#lib/computes/queries.ts";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/usage.ts";
@@ -125,6 +126,11 @@
   const measures = $derived(usage.data ? measuresOf(usage.data) : [measure]);
   const unmetered = $derived(new Set(usage.data?.not_metered_computes.map((c) => c.id)));
 
+  // A compute's page is found by its name, and the name of a deleted one can be another's now: only one that is listed
+  // has a link. The page works without them, so a failure says nothing.
+  const computes = createQuery(() => computesQuery(ws));
+  const computeNames = $derived(new Map(computes.data?.items.map((c) => [c.id, c.name])));
+
   /** "Other", free compute time and use that belongs to nobody have no place in an order: they stay last. */
   const special = (r: Row) => r.figures.kind !== "value";
   function figureText(r: Row, x: Measure): string | undefined {
@@ -137,9 +143,8 @@
     if (by === "person" && r.figures.person && r.figures.person_name && mayOpenAccess)
       return resolve("/(app)/w/[ws]/access/[principal]", { ws, principal: r.figures.person });
     if (by === "job" && r.figures.job) return resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: r.figures.job });
-    if (by === "compute" && r.figures.compute)
-      return resolve("/(app)/w/[ws]/computes/[compute]", { ws, compute: r.figures.compute });
-    return undefined;
+    const compute = by === "compute" && computeNames.get(r.figures.compute ?? "");
+    return compute ? resolve("/(app)/w/[ws]/computes/[compute]", { ws, compute }) : undefined;
   }
   const max = $derived(highest(rows, measure));
   const percent = $derived(new Intl.NumberFormat(loc, { style: "percent" }));

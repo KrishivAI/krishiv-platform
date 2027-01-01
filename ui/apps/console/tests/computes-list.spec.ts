@@ -385,7 +385,10 @@ test.describe("Change", () => {
     await dialog.getByLabel("Stops when idle for").selectOption({ label: "Never" });
     await dialog.getByRole("radio", { name: /^S\b/ }).check();
     await dialog.getByRole("button", { name: "Save" }).click();
-    await expect(dialog.getByRole("alert")).toContainText("another one has its name now");
+    await expect(dialog.getByRole("alert")).toContainText(
+      "another one is named etl-m now. That one got the new idle time",
+    );
+    await expect(dialog.getByRole("alert")).not.toContainText("Nothing was changed");
     expect(stubs.sent.filter((s) => s.path.endsWith(":resize"))).toEqual([]);
   });
 

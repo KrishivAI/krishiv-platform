@@ -7,7 +7,7 @@ import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { arrowsOf } from "./arrows";
-import { BUDGET_STATUS, BUDGETS, CAPABILITIES, FORECAST, NOW, stubApi, USAGE, USAGE_DAYS } from "./stubs";
+import { BUDGET_STATUS, BUDGETS, CAPABILITIES, COMPUTES, FORECAST, NOW, stubApi, USAGE, USAGE_DAYS } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 const READ = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/usage";
@@ -164,12 +164,21 @@ test("a member's page does not ask for the expected cost", async ({ page }) => {
 
 test("a compute that is not metered says so in place of its hours and cost", async ({ page }) => {
   const own = { ...USAGE.totals, kind: "value", compute: "cmp_own", compute_name: "on-prem" };
-  const groups = [{ ...own, compute_hours: undefined, core_hours: undefined, cost: undefined }];
+  const groups = [
+    { ...own, compute_hours: undefined, core_hours: undefined, cost: undefined },
+    // Deleted: its name may be another compute's by now.
+    { ...own, compute: "cmp_gone", compute_name: "etl-m" },
+  ];
   const json = { ...USAGE, group_by: ["compute"], groups, not_metered_computes: [{ id: "cmp_own", name: "on-prem" }] };
-  await stubApi(page, { [READ]: { json } });
+  const listed = { ...COMPUTES, items: [...COMPUTES.items, { ...COMPUTES.items[0], id: "cmp_own", name: "on-prem" }] };
+  await stubApi(page, { [READ]: { json }, [`GET ${API}/computes`]: { json: listed } });
   await page.goto("/w/acme/usage?by=compute");
   const row = page.getByRole("row", { name: /on-prem/ });
-  await expect(row.getByRole("link", { name: "on-prem" })).toHaveAttribute("href", "/w/acme/computes/cmp_own");
+  // The server finds a compute by its name only.
+  await expect(row.getByRole("link", { name: "on-prem" })).toHaveAttribute("href", "/w/acme/computes/on-prem");
+  const deleted = page.getByRole("row", { name: /etl-m/ });
+  await expect(deleted).toBeVisible();
+  await expect(deleted.getByRole("link")).toHaveCount(0);
   await expect(row.getByText("Not metered", { exact: true })).toBeVisible();
   await expect(row.getByRole("cell", { name: "—", exact: true })).toHaveCount(2);
   await expect(page.getByText("Not metered, so in no hours and no cost here: on-prem.")).toBeVisible();
