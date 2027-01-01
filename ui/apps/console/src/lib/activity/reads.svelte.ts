@@ -10,6 +10,7 @@ import { computesQuery } from "#lib/computes/queries.ts";
 import { isNotServed } from "#lib/frame/absence.ts";
 import * as m from "#lib/i18n/gen/activity.ts";
 import { locale } from "#lib/i18n/runtime.svelte.ts";
+import { jobKeys } from "#lib/jobs/keys.ts";
 import { runStateView, type Run } from "#lib/jobs/model.ts";
 import { LIVE_POLL_MS } from "#lib/queries/live.ts";
 import {
@@ -41,6 +42,10 @@ import {
 import { goingRunsQuery, runsQuery } from "./runs-query.ts";
 import type { ActivityTab, Asked } from "./tabs.ts";
 
+/** How often the runs are read again while none goes on, so that a new one shows. */
+const QUIET_POLL_MS = 30_000;
+/** More runs in progress than this take several answers to read, so they are read less often. */
+const MANY_RUNS = 1000;
 /** Pages read without being asked where the ones before hold no row to show, or are in no order of time. */
 const PAGES_ALONE = 5;
 
@@ -84,7 +89,7 @@ export function activityReads(
     enabled: has("runs"),
     placeholderData: keepPreviousData,
     refetchInterval: (q: { state: { data?: { pages: { items: Run[] }[] } } }) =>
-      q.state.data?.pages.some((p) => p.items.some((r) => runStateView(r.state).busy)) ? LIVE_POLL_MS : false,
+      q.state.data?.pages.some((p) => p.items.some((r) => runStateView(r.state).busy)) ? LIVE_POLL_MS : QUIET_POLL_MS,
   }));
   // Needed only where the pages above do not hold every run.
   const aside = $derived(has("runs") && !o.asked.run.state && runs.hasNextPage);
@@ -92,7 +97,8 @@ export function activityReads(
     ...goingRunsQuery(o.ws, o.asked.run),
     enabled: aside,
     staleTime: 0,
-    refetchInterval: LIVE_POLL_MS,
+    refetchInterval: (q: { state: { data?: Run[] } }) =>
+      (q.state.data?.length ?? 0) > MANY_RUNS ? QUIET_POLL_MS : LIVE_POLL_MS,
   }));
   const alerts = createInfiniteQuery(() => ({ ...alertsQuery(o.ws, o.asked.mine), enabled: has("alerts") }));
   const requests = createInfiniteQuery(() => ({ ...requestsQuery(o.ws), enabled: known && has("requests") }));
@@ -176,6 +182,19 @@ export function activityReads(
     seen = { key, rows: going };
     if (before && ended(before, going) && showsFinished(filters))
       void client.invalidateQueries({ queryKey: keys.queryList(o.ws, "finished", { f: filters, ids }) });
+  });
+
+  // The same for a run: the pages may have been read before it was queued, and then hold it in no state.
+  let seenRuns: { key: string; rows: Set<string> } | undefined;
+  $effect(() => {
+    if (!aside || !goingRuns.data) return void (seenRuns = undefined);
+    const key = JSON.stringify([o.ws, o.asked.run]);
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- made anew each time, never changed
+    const rows = new Set(goingRuns.data.map((r) => r.id));
+    const before = seenRuns?.key === key ? seenRuns.rows : undefined;
+    seenRuns = { key, rows };
+    if (before && ended(before, rows))
+      void client.invalidateQueries({ queryKey: jobKeys.allRuns(o.ws, o.asked.run), exact: true });
   });
 
   const lists = $derived([

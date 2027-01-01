@@ -41,7 +41,7 @@
     onInsert?: (text: string) => void;
     /** Explorer only: the names of the page being shown, from the catalog down; none on the catalog list. */
     at?: readonly string[];
-    /** The kind in the page's address, for a table and a function of one name. */
+    /** The kind of the object being shown, for a table and a function of one name. Not known: not a function. */
     kind?: string;
     /** Explorer only: a volume leads to its files. */
     files?: boolean;

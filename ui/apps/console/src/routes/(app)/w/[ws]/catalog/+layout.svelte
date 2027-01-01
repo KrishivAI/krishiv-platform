@@ -4,8 +4,10 @@
      it is while pages change. -->
 <script lang="ts">
   import { page } from "$app/state";
+  import { createQuery } from "@tanstack/svelte-query";
   import type { Snippet } from "svelte";
-  import { addressParts, PAGE_PREFIX } from "#lib/catalog/address.ts";
+  import { addressName, addressParts, PAGE_PREFIX } from "#lib/catalog/address.ts";
+  import { lookupQuery } from "#lib/catalog/objects.ts";
   import DataTree from "#lib/data/DataTree.svelte";
 
   let { children }: { children: Snippet } = $props();
@@ -16,7 +18,14 @@
     if (parts[0] === "__database") return parts.slice(1);
     return parts[0]?.startsWith(PAGE_PREFIX) ? [] : parts;
   });
+  const ws = $derived(page.params.ws ?? "");
+  const asked = $derived(page.url.searchParams.get("kind") ?? undefined);
+  // Without a kind in the address, the one the page found. Only the page reads it.
+  const shown = createQuery(() => ({
+    ...lookupQuery(ws, addressName(addressParts(page.url.pathname)) ?? "", asked),
+    enabled: false,
+  }));
 </script>
 
-<DataTree ws={page.params.ws ?? ""} {at} kind={page.url.searchParams.get("kind") ?? undefined} />
+<DataTree {ws} {at} kind={asked ?? shown.data?.items[0]?.kind} />
 {@render children()}

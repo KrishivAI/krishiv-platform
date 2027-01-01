@@ -300,6 +300,12 @@ test.describe("Catalog explorer and object pages", () => {
     await expect(page.getByText("One row per order.")).toBeVisible();
     const other = page.getByRole("link", { name: "Function", exact: true });
     await expect(other).toHaveAttribute("href", "?kind=function");
+    // In the tree only the table is the page shown, and the keyboard starts there.
+    const inTree = page.getByRole("tree");
+    await expect(inTree.getByRole("link", { name: "order", exact: true })).toHaveCount(2);
+    await expect(inTree.locator("a[aria-current=page]")).toHaveCount(1);
+    await expect(inTree.locator("a[aria-current=page]")).toHaveAttribute("href", ORDER_PAGE);
+    await expect(inTree.locator("li[tabindex='0']")).toHaveAttribute("data-href", ORDER_PAGE);
     await other.click();
     await expect(page).toHaveURL(`${ORDER_PAGE}?kind=function`);
     await expect(page.getByText("Order number of a row.")).toBeVisible();
