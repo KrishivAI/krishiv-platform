@@ -97,6 +97,15 @@ organization_per_minute = 3000  # the points of a whole organization each minute
 A read costs 1 point and most changes cost 5. What a client sees is under
 [Request limits](api/index.md#request-limits).
 
+And it limits the emails an organization sends through the mail server its admin set:
+
+```toml
+[mail]
+daily_limit = 50                # the emails of one organization a day, in UTC; 0 sends none (at most 100000)
+```
+
+Past the limit nothing is lost: an invitation still gives the admin its link to copy.
+
 Every key is optional. `platformd` does not start with a file it cannot read, a key it does not know or a value out of
 range, and its log says which.
 
