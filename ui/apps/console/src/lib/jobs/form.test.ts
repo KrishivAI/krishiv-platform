@@ -935,6 +935,28 @@ describe("rebase: a save after someone else's", () => {
     expect(out.find((t) => t.key === "check")).toMatchObject({ after: ["fresh"] });
     expect(out.find((t) => t.key === "load")).toMatchObject({ after: ["check"] });
   });
+  it("does not take a renamed step for a new one because another one of theirs has its name here", () => {
+    const sql = (key: string, text: string, ...after: string[]) => ({ key, kind: "sql", statements: [text], after });
+    const as = (...tasks: unknown[]) => {
+      const job = structuredClone(JOB);
+      job.definition.tasks = tasks as typeof job.definition.tasks;
+      return job;
+    };
+    const was = as(sql("src", "SELECT 1"), sql("publish", "INSERT INTO t SELECT 1", "src"));
+    const on = as(
+      sql("got", "SELECT 1"),
+      sql("mine", "DELETE FROM old"),
+      sql("publish", "INSERT INTO t SELECT 1", "got"),
+    );
+    const v = jobForm(was);
+    v.tasks[0]!.key = "mine";
+    settleKeys(v);
+    Object.assign(v.tasks[0]!, { statements: ["SELECT 2"] });
+    v.tasks.push({ ...emptyTask("got"), statements: ["SELECT 1"] });
+    const out = definitionOf(rebase(v, was, on)).tasks;
+    const publish = out.find((t) => t.key === "publish");
+    expect(out.find((t) => t.key === publish?.after?.[0])).toMatchObject({ statements: ["SELECT 2"] });
+  });
   it("has a step once that both added alike, when a name is there twice or the names stand in another order", () => {
     const before = structuredClone(JOB);
     before.definition.tasks = [
