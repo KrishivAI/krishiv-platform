@@ -12779,6 +12779,8 @@ export interface components {
       state: string;
       /** @description What it is expected to cost. */
       estimate: components["schemas"]["ResyncEstimate"];
+      /** @description What it does with the replication slot on the source. Confirming the request is the yes to it. */
+      slots: components["schemas"]["PlannedSlot"][];
       /** @description What to tell a person before the confirmation. */
       warnings: string[];
       /** @description When it was asked for. */

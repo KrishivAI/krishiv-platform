@@ -57,6 +57,7 @@ export const sqlstate = (values: { code: string | number }): string => msg("pipe
 export const constraint = (values: { name: string | number }): string => msg("pipelines-streams", "constraint", "constraint {name}", values);
 export const brokenOne = (values: { table: string | number }): string => msg("pipelines-streams", "brokenOne", "{table} gets no more changes.", values);
 export const brokenMany = (values: { count: number }): string => plural("pipelines-streams", "brokenMany", {"one":"{count} table gets no more changes.","other":"{count} tables get no more changes."} as { other: string }, values);
+export const brokenSome = (values: { count: number }): string => msg("pipelines-streams", "brokenSome", "At least {count} tables get no more changes.", values);
 export const brokenLink = (): string => msg("pipelines-streams", "brokenLink", "See why");
 export const unchecked = (): string => msg("pipelines-streams", "unchecked", "Krishiv could not check whether every table still gets its changes.");
 export const uncheckedLink = (): string => msg("pipelines-streams", "uncheckedLink", "Open live changes");

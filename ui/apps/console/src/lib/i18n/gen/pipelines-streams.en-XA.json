@@ -53,6 +53,7 @@
     "one": "[{count} táblé gétš ñö möré çháñgéš. ············]",
     "other": "[{count} tábléš gét ñö möré çháñgéš. ············]"
   },
+  "brokenSome": "[Åt léášt {count} tábléš gét ñö möré çháñgéš. ················]",
   "brokenLink": "[Šéé whý ·]",
   "unchecked": "[Krîšhîv çöüld ñöt çhéçk whéthér évérý táblé štîll gétš îtš çháñgéš. ·························]",
   "uncheckedLink": "[Öpéñ lîvé çháñgéš ·····]",

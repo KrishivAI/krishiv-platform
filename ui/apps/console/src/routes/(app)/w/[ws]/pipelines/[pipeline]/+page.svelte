@@ -40,7 +40,15 @@
   } from "#lib/pipelines/queries.ts";
   import { runStateText } from "#lib/pipelines/runs-text.ts";
   import Runs from "#lib/pipelines/Runs.svelte";
-  import { listedBy, stoppedIn, stoppedQuery, streamHref, streamsQuery, TAB_PARTS } from "#lib/pipelines/streams.ts";
+  import {
+    listAnswer,
+    listedBy,
+    stoppedIn,
+    stoppedQuery,
+    streamHref,
+    streamsQuery,
+    TAB_PARTS,
+  } from "#lib/pipelines/streams.ts";
   import { slotsAtStake, type SlotAtStake } from "#lib/pipelines/slots.ts";
   import { principalText } from "#lib/pipelines/people.ts";
   import { LIVE_POLL_MS, startedText } from "#lib/queries/live.ts";
@@ -88,9 +96,11 @@
   const streams = createInfiniteQuery(() => ({ ...streamsQuery(ws, by ?? ""), enabled: by !== undefined }));
   const failed = createQuery(() => ({ ...stoppedQuery(ws, by ?? ""), enabled: by !== undefined }));
   const read = $derived(streams.data?.pages.flatMap((s) => s.items) ?? []);
-  const stopped = $derived(stoppedIn(read, failed.data));
-  // A list that was read to its end says it too.
-  const unchecked = $derived(failed.isError && (streams.isError || streams.hasNextPage));
+  const fromList = $derived(listAnswer(streams.data?.pages));
+  const stopped = $derived(stoppedIn(fromList, failed.data));
+  // Either answer tells of every table when it is complete and not left over from before an error.
+  const all = $derived((failed.data?.complete && !failed.isError) || (fromList?.complete && !streams.isError));
+  const unchecked = $derived(!all && !failed.isPending && !streams.isPending);
   const stream = $derived(page.url.searchParams.get("stream"));
   // The address asks for it also where all tables were removed.
   const reads = $derived(
@@ -295,7 +305,10 @@
         <span>
           {stopped.length === 1
             ? streamText.brokenOne({ table: stopped[0].source_object })
-            : streamText.brokenMany({ count: stopped.length })}
+            : all
+              ? streamText.brokenMany({ count: stopped.length })
+              : streamText.brokenSome({ count: stopped.length })}
+          {#if unchecked}{streamText.unchecked()}{/if}
           <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- this page with another tab -->
           <a href={stopped.length === 1 ? streamHref(page.url, stopped[0].id) : streamList}>
             {streamText.brokenLink()}

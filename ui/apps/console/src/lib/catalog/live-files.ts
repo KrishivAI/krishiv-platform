@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The files of a pipeline that copies live changes, written from the wizard's answers. They are the pipeline's own from
-// then on: the editor changes them like any others. The SQL is that of the platform's ingest design, §1a.
+// then on: the editor changes them like any others.
 import type { components } from "#lib/api/schema.gen.ts";
 import { quotePart } from "./names.ts";
 import type { CdcTable } from "./slots.ts";

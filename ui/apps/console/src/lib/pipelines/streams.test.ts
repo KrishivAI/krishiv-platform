@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api } from "#lib/api/client.ts";
+import { api, ApiError } from "#lib/api/client.ts";
+import { makeQueryClient } from "#lib/frame-query.ts";
 import {
   copiesAgain,
   eventText,
   holdsTheLog,
+  listAnswer,
   listedBy,
   reasonProblem,
   roughTime,
@@ -110,7 +112,9 @@ describe("what the server is asked for", () => {
     const get = vi
       .spyOn(api, "GET")
       .mockImplementation((() => Promise.resolve({ data: answers.shift(), response: new Response() })) as never);
-    expect((await stoppedQuery("acme", "pl_1").queryFn()).map((s) => s.id)).toEqual(["a", "z"]);
+    const answer = await stoppedQuery("acme", "pl_1").queryFn();
+    expect(answer.streams.map((s) => s.id)).toEqual(["a", "z"]);
+    expect(answer.complete).toBe(true);
     const asked = get.mock.calls.map((c) => (c[1] as { params: { query: object } }).params.query);
     expect(asked).toMatchObject([
       { pipeline_id: "pl_1", state: "failed" },
@@ -119,26 +123,85 @@ describe("what the server is asked for", () => {
     ]);
   });
 
-  it("keeps the stopped tables it found when a later page fails, and fails when it found none", async () => {
-    const answers = [
-      () => Promise.resolve({ items: [stream("a", { state: "failed" })], next_page_token: "t2" }),
-      () => Promise.reject(new Error("offline")),
-      () => Promise.reject(new Error("offline")),
-    ];
-    vi.spyOn(api, "GET").mockImplementation((async () => ({
-      data: await answers.shift()?.(),
-      response: new Response(),
-    })) as never);
-    expect((await stoppedQuery("acme", "pl_1").queryFn()).map((s) => s.id)).toEqual(["a"]);
-    await expect(stoppedQuery("acme", "pl_1").queryFn()).rejects.toThrow("offline");
+  /** A first page with one stopped table, then `error` for whatever is asked next. */
+  const firstPageThen = (error: Error) => {
+    const answers = [{ items: [stream("a", { state: "failed" })], next_page_token: "t2" }];
+    vi.spyOn(api, "GET").mockImplementation((() => {
+      const data = answers.shift();
+      return data ? Promise.resolve({ data, response: new Response() }) : Promise.reject(error);
+    }) as never);
+  };
+
+  it.each([
+    ["no connection", new Error("offline")],
+    ["a server in trouble", new ApiError(503, undefined)],
+    ["too many questions", new ApiError(429, undefined)],
+  ])(
+    "keeps the stopped tables it found when a later page fails (%s), and says they may not be all",
+    async (_, error) => {
+      firstPageThen(error);
+      const answer = await stoppedQuery("acme", "pl_1").queryFn();
+      expect(answer.streams.map((s) => s.id)).toEqual(["a"]);
+      expect(answer.complete).toBe(false);
+      await expect(stoppedQuery("acme", "pl_1").queryFn()).rejects.toBe(error);
+    },
+  );
+
+  it.each([
+    ["the session ended", new ApiError(401, undefined)],
+    [
+      "the second factor is asked for",
+      new ApiError(403, {
+        code: "permission_denied",
+        class: "KRISHIV_SECOND_FACTOR_REQUIRED",
+        message: "Confirm it is you.",
+        details: {},
+        support_id: "stub-mfa",
+      } as unknown as ConstructorParameters<typeof ApiError>[1]),
+    ],
+  ])("passes on a refusal on page two: %s", async (_, error) => {
+    const [onUnauthenticated, onSecondFactor] = [vi.fn(), vi.fn()];
+    const client = makeQueryClient(onUnauthenticated, onSecondFactor);
+    firstPageThen(error);
+    const { queryKey, queryFn } = stoppedQuery("acme", "pl_1");
+    await expect(client.fetchQuery({ queryKey, queryFn })).rejects.toBe(error);
+    expect(onUnauthenticated).toHaveBeenCalledTimes(error.status === 401 ? 1 : 0);
+    expect(onSecondFactor).toHaveBeenCalledTimes(error.status === 403 ? 1 : 0);
   });
 
-  it("is joined with the stopped tables of the list, each once", () => {
-    const [a, b, c] = ["a", "b", "c"].map((id) => stream(id, { state: "failed" })) as [Stream, Stream, Stream];
+  describe("the stopped tables of two answers", () => {
+    const bad = (id: string) => stream(id, { state: "failed" });
     const ids = (found: Stream[]) => found.map((s) => s.id);
-    expect(ids(stoppedIn([a, stream("live"), b], [b, c]))).toEqual(["a", "b", "c"]);
-    expect(ids(stoppedIn([stream("live"), a]))).toEqual(["a"]);
-    expect(stoppedIn([stream("live")])).toEqual([]);
+
+    it("are those of the newest complete answer alone, whichever that is", () => {
+      const old = { streams: [bad("a")], complete: true, at: 1 };
+      const now = { streams: [], complete: true, at: 2 };
+      expect(stoppedIn(old, now)).toEqual([]);
+      expect(stoppedIn(now, old)).toEqual([]);
+      expect(ids(stoppedIn({ ...old, complete: false }, { ...now, streams: [bad("b")] }))).toEqual(["b"]);
+    });
+
+    it("gain what a newer incomplete answer adds, and lose what it says runs again", () => {
+      const old = { streams: [bad("a"), bad("b")], complete: true, at: 1 };
+      expect(ids(stoppedIn(old, { streams: [stream("a"), bad("c")], complete: false, at: 2 }))).toEqual(["b", "c"]);
+    });
+
+    it("are joined when neither is complete, each once, the newer one first believed", () => {
+      const list = { streams: [bad("a"), stream("b"), bad("c")], complete: false, at: 2 };
+      const asked = { streams: [bad("a"), bad("b"), bad("d")], complete: false, at: 1 };
+      expect(ids(stoppedIn(list, asked)).toSorted()).toEqual(["a", "c", "d"]);
+      expect(ids(stoppedIn(list, undefined))).toEqual(["a", "c"]);
+      expect(stoppedIn(undefined, undefined)).toEqual([]);
+    });
+
+    it("count the list as old as its oldest page, and complete once read to its end", () => {
+      const first = { items: [bad("a")], next_page_token: "t2", at: 5 };
+      expect(listAnswer(undefined)).toBeUndefined();
+      expect(listAnswer([first])).toMatchObject({ complete: false, at: 5 });
+      const both = listAnswer([first, { items: [bad("b")], at: 9 }]);
+      expect(both).toMatchObject({ complete: true, at: 5 });
+      expect(ids([...(both?.streams ?? [])])).toEqual(["a", "b"]);
+    });
   });
 
   it("goes by the id of the pipeline that was read, never by its address", () => {

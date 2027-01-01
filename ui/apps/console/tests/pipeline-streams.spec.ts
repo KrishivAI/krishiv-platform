@@ -74,6 +74,7 @@ const REQUEST: components["schemas"]["ResyncRequest"] = {
   stream_id: STUCK.id,
   state: "estimated",
   estimate: { rows: 90_000, bytes: null, seconds: 660, keeps_history: false },
+  slots: [],
   warnings: WARNINGS,
   created_at: NOW,
   expires_at: "2026-11-28T18:00:00Z",
@@ -145,6 +146,22 @@ test.describe("live changes", () => {
     await unchecked.getByRole("link", { name: "Open live changes" }).click();
     await expect(page).toHaveURL(/tab=streams$/);
     await expect(unchecked).toHaveCount(0);
+  });
+
+  test("stopped tables that may not be all of them are not given as an exact number", async ({ page }) => {
+    const ALL = `GET ${STREAMS}?pipeline_id=pl_orders&page_size=100`;
+    const error = { code: "unavailable", message: "Try again.", details: {}, support_id: "stub-3" };
+    const second = { ...STUCK, id: "str_second", source_object: "public.second" };
+    const partial = {
+      [ALL]: { json: { items: [LIVE], next_page_token: "t2" } },
+      [`${ALL}&state=failed`]: { json: { items: [STUCK, second], next_page_token: "t2" } },
+      [`${ALL}&state=failed&page_token=t2`]: { status: 503, json: { error } },
+    };
+    await open(page, PAGE, served([LIVE], partial));
+    const banner = page.getByRole("status").filter({ hasText: "At least 2 tables get no more changes." });
+    await expect(banner).toContainText("could not check whether every table");
+    await fitsEverywhere(page, banner);
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   });
 
   test("a pipeline opened by its name asks for its tables by its id", async ({ page }) => {

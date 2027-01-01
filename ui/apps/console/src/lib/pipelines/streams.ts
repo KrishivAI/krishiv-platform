@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 // The tables that a pipeline reads live: how each stands, what stopped it, and its two dangerous ends. A word of the
 // server that this console does not know is shown as it is.
-import { api, body } from "#lib/api/client.ts";
+import { api, ApiError, body } from "#lib/api/client.ts";
 import { WATCH_POLL_MS } from "#lib/api/live.svelte.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 import type { Tone } from "#lib/computes/model.ts";
@@ -158,8 +158,10 @@ const streamsPage = async (ws: string, pipeline: string, state?: string, token?:
 /** The tables a pipeline reads, or with `removed` those it read once. A short page may have a next one. */
 export const streamsQuery = (ws: string, pipeline: string, removed = false) => ({
   queryKey: [...streamsKey(ws, pipeline), removed ? "removed" : "read"] as const,
-  queryFn: ({ pageParam }: { pageParam: string | undefined }) =>
-    streamsPage(ws, pipeline, removed ? "removed" : undefined, pageParam),
+  queryFn: async ({ pageParam }: { pageParam: string | undefined }) => {
+    const at = Date.now();
+    return { ...(await streamsPage(ws, pipeline, removed ? "removed" : undefined, pageParam)), at };
+  },
   initialPageParam: undefined as string | undefined,
   getNextPageParam: (last: { next_page_token?: string | null }) => last.next_page_token ?? undefined,
   refetchInterval: (q: { state: { data?: { pages: { items: Stream[] }[] } } }) =>
@@ -170,27 +172,59 @@ export const streamsQuery = (ws: string, pipeline: string, removed = false) => (
  *  page, and one that stopped can stand on any of them. */
 export const stoppedQuery = (ws: string, pipeline: string) => ({
   queryKey: [...streamsKey(ws, pipeline), "failed"] as const,
-  queryFn: async () => {
-    const stopped: Stream[] = [];
+  queryFn: async (): Promise<Answer> => {
+    const at = Date.now();
+    const streams: Stream[] = [];
     let token: string | undefined;
     do {
-      const page = await streamsPage(ws, pipeline, "failed", token).catch((error: unknown) => {
-        // What was found before is still true: a later page that fails must not hide it.
-        if (stopped.length === 0) throw error;
-        return { items: [], next_page_token: undefined };
-      });
-      stopped.push(...page.items);
-      token = page.next_page_token ?? undefined;
+      try {
+        const page = await streamsPage(ws, pipeline, "failed", token);
+        streams.push(...page.items);
+        token = page.next_page_token ?? undefined;
+      } catch (error) {
+        // A server in trouble on a later page does not hide what was found before. Any refusal goes on: the session
+        // can have ended, or the right to read this.
+        if (streams.length === 0 || (error instanceof ApiError && error.status < 500 && error.status !== 429))
+          throw error;
+        return { streams, complete: false, at };
+      }
     } while (token);
-    return stopped;
+    return { streams, complete: true, at };
   },
   refetchInterval: WATCH_POLL_MS,
 });
 
-/** The stopped tables that either answer has, each once: one that fails hides nothing the other knows. */
-export const stoppedIn = (listed: readonly Stream[], asked: readonly Stream[] = []): Stream[] => [
-  ...new Map([...listed.filter((s) => s.state === "failed"), ...asked].map((s) => [s.id, s])).values(),
-];
+/** What the server said of a pipeline's tables, when it was asked, and whether that was all of them. */
+export interface Answer {
+  streams: readonly Stream[];
+  complete: boolean;
+  at: number;
+}
+
+/** The list as far as it was read: as old as its oldest page. */
+export const listAnswer = (
+  pages: readonly { items: readonly Stream[]; next_page_token?: string | null; at: number }[] | undefined,
+): Answer | undefined =>
+  pages?.length
+    ? {
+        streams: pages.flatMap((p) => p.items),
+        complete: !pages.at(-1)?.next_page_token,
+        at: Math.min(...pages.map((p) => p.at)),
+      }
+    : undefined;
+
+/** The stopped tables by all answers. A newer one wins for each table it names, and a complete one also for those it
+ *  does not name: they have not stopped. Of two that are as old the later argument wins. */
+export function stoppedIn(...answers: readonly (Answer | undefined)[]): Stream[] {
+  const stopped = new Map<string, Stream>();
+  for (const a of answers.filter((a) => a !== undefined).toSorted((x, y) => x.at - y.at)) {
+    if (a.complete) stopped.clear();
+    for (const s of a.streams)
+      if (s.state === "failed") stopped.set(s.id, s);
+      else stopped.delete(s.id);
+  }
+  return [...stopped.values()];
+}
 
 export const streamQuery = (ws: string, pipeline: string, stream: string) => ({
   queryKey: [...streamsKey(ws, pipeline), "one", stream] as const,
