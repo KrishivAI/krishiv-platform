@@ -143,12 +143,14 @@ test("the Query page opens from the record the Plan tab read, as one cached shap
   await page.getByRole("tablist", { name: "Result" }).getByRole("tab", { name: "Plan" }).click();
   await expect(page.getByRole("tabpanel", { name: "Plan" })).toContainText("Query plans are not shown here yet.");
 
-  await page
-    .getByRole("navigation", { name: "Workspace" })
-    .getByRole("link", { name: "Activity", exact: true })
-    .click();
-  await page.getByRole("main").getByRole("button", { name: text }).click();
-  await page.getByRole("link", { name: "All details of this query" }).click();
+  // A link without the query's compute and session, such as one from before they were in it, followed inside the app.
+  await page.evaluate(() => {
+    const link = document.createElement("a");
+    link.href = "/w/acme/queries/q-77";
+    document.body.append(link);
+    link.click();
+    link.remove();
+  });
   await expect(page).toHaveURL(/\/w\/acme\/queries\/q-77$/);
   const fact = (label: string) =>
     page.locator(".k-facts > div", { has: page.locator("dt", { hasText: label }) }).locator("dd");

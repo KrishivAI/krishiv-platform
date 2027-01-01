@@ -5606,7 +5606,7 @@ export interface components {
       agent?: string | null;
       /** @description The agent's name. */
       agent_name?: string | null;
-      /** @description The compute's id. */
+      /** @description The compute (`cmp_...`). */
       compute?: string | null;
       /** @description The compute's name. */
       compute_name?: string | null;

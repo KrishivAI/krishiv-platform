@@ -17,6 +17,7 @@
   import { longText } from "#lib/jobs/when.ts";
   import { DEFAULT_FILTERS, dedupe, summaryOf } from "#lib/queries/model.ts";
   import { liveQuery } from "#lib/queries/queries.ts";
+  import { ranInSearch } from "#lib/queries/record.ts";
   import { capabilitiesQuery, meQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -195,10 +196,12 @@
       <ul class="k-list">
         {#each live as q (q.key)}
           {@const began = Date.parse(q.started_at ?? q.submitted_at ?? "")}
+          <!-- The engine's id alone may be another query's, on another compute or in another session. -->
           <ListRow
             icon="code"
             name={queryName(q)}
-            href={resolve("/(app)/w/[ws]/queries/[id]", { ws, id: q.id })}
+            href={resolve("/(app)/w/[ws]/queries/[id]", { ws, id: q.id }) +
+              ranInSearch({ compute: q.compute_id, session: q.session })}
             line={queryWho(q)}
             end={Number.isFinite(began) ? longText(Math.max(0, now - began), locale()) : undefined}
           />

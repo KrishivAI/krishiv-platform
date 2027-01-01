@@ -76,6 +76,7 @@
   "uploadInsecure": "[Üplöádš ñééd á šéçüré çöññéçtîöñ. Öpéñ thîš çöñšölé át îtš httpš áddréšš. ····························]",
   "notInside": "[Ñámé á fîlé îñšîdé thé völümé: á páth çáññöt hávé . ör .. pártš. ························]",
   "notVolume": "[{name} îš ñöt á völümé ýöü çáñ üšé. ············]",
+  "storing": "[Štörîñg {name}… ····]",
   "uploading": "[Üplöádîñg {name}: {percent}% ··········]",
   "uploadFailed": "[Thé üplöád štöppéd béföré thé fîlé wáš štöréd. Ñöthîñg öf ît wáš képt. ··························]",
   "format": "[Förmát ·]",

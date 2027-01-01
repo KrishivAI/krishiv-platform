@@ -95,14 +95,18 @@
   let fileError = $state<string>();
   let sending = $state<number>();
   let upload: AbortController | undefined;
-  onDestroy(() => upload?.abort());
+  /** Its bytes are all there and the volume makes the file of them: too late to stop. */
+  let storing = $state(false);
+  // The page is left: what still runs must not go on to another page's address.
+  onDestroy(() => {
+    turn++;
+    upload?.abort();
+  });
   const fileName = $derived(local?.name ?? path.split("/").at(-1) ?? path);
 
   /** Grows when the person goes for another file: what still runs for the one before changes nothing more, not even
       the error shown. */
   let turn = 0;
-  /** The file an address names is checked before anything reads it. */
-  const checked: Promise<boolean> = opensFile ? checkAsked() : Promise.resolve(true);
   async function checkAsked(): Promise<boolean> {
     if (insideVolume(asked.path)) {
       try {
@@ -141,6 +145,7 @@
     turn++;
     upload?.abort();
     sending = undefined;
+    storing = false;
     local = undefined;
     volume = "";
     path = "";
@@ -303,12 +308,16 @@
     const stop = new AbortController();
     upload = stop;
     sending = 0;
+    storing = false;
     const { UploadFailed, uploadFile } = await import("#lib/catalog/files.ts");
     try {
       await uploadFile(ws, to.id, file.name, file, {
         signal: stop.signal,
         onProgress: (n) => {
           if (mine === turn) sending = Math.floor((n / Math.max(1, file.size)) * 100);
+        },
+        onComplete: () => {
+          if (mine === turn) storing = true;
         },
       });
       if (mine !== turn) return false;
@@ -329,6 +338,7 @@
     } finally {
       if (mine === turn) {
         sending = undefined;
+        storing = false;
         void keepFocus();
       }
     }
@@ -446,6 +456,10 @@
   const unknown = $derived(outcomeUnknown(writeRun.data));
   const failure = $derived(writeRun.data?.error);
   const over = $derived(ended(writeRun.data));
+
+  /** The file an address names is checked before anything reads it. Below every state that `forget` sets: a path that is
+   *  refused outright goes there at once. */
+  const checked: Promise<boolean> = opensFile ? checkAsked() : Promise.resolve(true);
 
   async function write() {
     if (!compute || !target || busyWriting || volId === undefined || version === undefined) return;
@@ -733,10 +747,14 @@
     {#if fileError}{@render problem(fileError)}{/if}
     {#if sending !== undefined}
       <div class="ad-stack">
-        <p role="status">{m.uploading({ name: fileName, percent: sending })}</p>
+        <p role="status">
+          {storing ? m.storing({ name: fileName }) : m.uploading({ name: fileName, percent: sending })}
+        </p>
         <progress max="100" value={sending} aria-label={fileName}></progress>
         <p class="muted">{m.stay()}</p>
-        <div><button class="k-btn" type="button" onclick={() => upload?.abort()}>{m.stopUpload()}</button></div>
+        {#if !storing}
+          <div><button class="k-btn" type="button" onclick={() => upload?.abort()}>{m.stopUpload()}</button></div>
+        {/if}
       </div>
     {:else if usable.isError}
       <ErrorState read error={usable.error} onRetry={() => usable.refetch()} />

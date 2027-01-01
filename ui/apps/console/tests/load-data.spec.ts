@@ -792,6 +792,42 @@ test.describe("Add data", () => {
     expect(runs).toHaveLength(1);
   });
 
+  test("while the volume makes the file there is no Stop, and leaving the page then ends it there", async ({
+    page,
+  }) => {
+    let release = () => {};
+    const held = new Promise<void>((done) => (release = done));
+    await store(page);
+    const { stubs, runs } = await openPage(page, uploads("orders.csv", "v1"), START);
+    let completing = 0;
+    let done = () => {};
+    const answered = new Promise<void>((d) => (done = d));
+    await page.route(
+      (u) => u.pathname.endsWith("/files:complete"),
+      async (route) => {
+        completing++;
+        await held;
+        // Leaving may have ended the request already.
+        await route.fallback().catch(() => undefined);
+        done();
+      },
+    );
+    await pick(page, "orders.csv");
+    await page.getByLabel("Keep the file in").selectOption({ label: "main.raw.landing" });
+    await readFile(page);
+    await expect(page.getByText("Storing orders.csv…")).toBeVisible();
+    await expect.poll(() => completing).toBe(1);
+    await expect(page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
+    await page.getByRole("link", { name: "Data", exact: true }).first().click();
+    await expect(page).toHaveURL("/w/acme/catalog");
+    release();
+    await answered;
+    await stubs.settled();
+    // The next page's address stays its own, and no preview starts.
+    await expect(page).toHaveURL("/w/acme/catalog");
+    expect(runs).toHaveLength(0);
+  });
+
   test("what is missing is said at its field, which gets the keyboard", async ({ page }) => {
     const { runs } = await openPage(page);
     await table(page).fill("");
@@ -816,6 +852,8 @@ test.describe("Add data", () => {
     page,
   }) => {
     const { runs } = await openPage(page);
+    const thrown: string[] = [];
+    page.on("pageerror", (e) => thrown.push(String(e)));
     await page.goto(`${START}?volume=main.raw.landing&path=..%2Fother%2Fx.csv`);
     await expect(page.getByRole("alert")).toHaveText(
       "Name a file inside the volume: a path cannot have . or .. parts.",
@@ -824,6 +862,7 @@ test.describe("Add data", () => {
     await page.goto(`${START}?volume=main.raw.orders&path=x.csv`);
     await expect(page.getByRole("alert")).toHaveText("main.raw.orders is not a volume you can use.");
     await heading(page, "Add data");
+    expect(thrown).toEqual([]);
     expect(runs).toHaveLength(0);
   });
 });

@@ -76,6 +76,7 @@
   "uploadInsecure": "Uploads need a secure connection. Open this console at its https address.",
   "notInside": "Name a file inside the volume: a path cannot have . or .. parts.",
   "notVolume": "{name} is not a volume you can use.",
+  "storing": "Storing {name}…",
   "uploading": "Uploading {name}: {percent}%",
   "uploadFailed": "The upload stopped before the file was stored. Nothing of it was kept.",
   "format": "Format",

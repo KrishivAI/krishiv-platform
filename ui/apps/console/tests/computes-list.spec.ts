@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 // The list of computes: a row each, the details of one beside it, Start and Stop, and a change of size or idle stop.
 import { expect, test, type Page } from "@playwright/test";
-import { CAPABILITIES_CREATE_COMPUTE, COMPUTES, NOW, SIZES, stubApi, USAGE, type Overrides } from "./stubs";
+import { CAPABILITIES_CREATE_COMPUTE, COMPUTES, NOW, queryRow, SIZES, stubApi, USAGE, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
 import { ERROR } from "./auth-helpers";
 import { open } from "./computes-page";
@@ -11,6 +11,7 @@ const WS = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
 const LIST = `GET ${WS}/computes`;
 const [ETL, , BI] = COMPUTES.items as [(typeof COMPUTES.items)[0], unknown, (typeof COMPUTES.items)[0]];
 const MAKER: Overrides = { [`GET ${WS}/me/capabilities`]: { json: CAPABILITIES_CREATE_COMPUTE } };
+const CMP = "cmp_01jcn6r7brfjfrrtbebpymsthg";
 const PHONE = { width: 390, height: 844 };
 
 const only = (...items: unknown[]): Overrides => ({ [LIST]: { json: { items } } });
@@ -32,17 +33,27 @@ test("a row says what each compute does now, and its size", async ({ page }) => 
 });
 
 test("the details of a compute stand beside the list, and close gives the focus back to its row", async ({ page }) => {
+  const running = queryRow({
+    query_id: "q_1",
+    state: "running",
+    compute_id: "01932a6c-1d78-7c9f-8c69-6e5dbd4cea30",
+    statement_text: "SELECT 'now'",
+    submitted_at: "2026-11-28T17:40:00Z",
+  });
   await open(page, "/w/acme/computes", {
+    // The ids as the server writes them, the same in every answer.
+    ...only({ ...ETL, id: CMP }, ...COMPUTES.items.slice(1)),
+    [`GET ${WS}/queries`]: { json: { items: [running] } },
     [`GET ${WS}/usage`]: {
       json: {
         ...USAGE,
         group_by: ["compute"],
-        groups: [{ ...USAGE.totals, kind: "value", compute: "cmp-1", core_hours: 41.26 }],
+        groups: [{ ...USAGE.totals, kind: "value", compute: CMP, core_hours: 41.26 }],
       },
     },
     [`GET ${WS}/grants`]: {
       json: {
-        object: "compute/cmp-1",
+        object: `compute/${CMP}`,
         owner: { id: "usr_asha", kind: "user", name: "Asha Rao" },
         items: [
           { id: "g1", grantee: { id: "grp_1", kind: "group", name: "analysts" }, verb: "USE", source: "direct" },
@@ -69,6 +80,11 @@ test("the details of a compute stand beside the list, and close gives the focus 
     "41.3 core hours",
     "Asha Rao and analysts",
   ]);
+  // The query of this compute and session: the engine's id alone may be another's.
+  await expect(details.getByRole("link", { name: /SELECT 'now'/ })).toHaveAttribute(
+    "href",
+    `/w/acme/queries/q_1?compute=${running.compute_id}&session=${running.session_id}`,
+  );
   await expect(details.getByRole("link", { name: "All details" })).toHaveAttribute("href", "/w/acme/computes/etl-m");
   await expect(pick(page, "etl-m")).toHaveAttribute("aria-current", "true");
   // Another row takes its place, and one step back leaves the page of the list.
@@ -306,6 +322,47 @@ test.describe("Change", () => {
     await expect(dialog).toHaveCount(0);
     await expect.poll(() => stubs.sent.filter((s) => s.method === "PATCH").length).toBe(2);
     expect(stubs.sent.filter((s) => s.method === "PATCH")[1]?.request.headers()["if-match"]).toBe('"9"');
+  });
+
+  test("another admin's new size stays when only the idle stop is changed here", async ({ page }) => {
+    for (const first of [200, 412]) {
+      const fresh = { ...ETL, size: "L", generation: 9 };
+      let patches = 0;
+      const { stubs, dialog } = await change(page, { [`GET ${AT}`]: { json: fresh } });
+      await page.route(`**${AT}`, async (route) => {
+        if (route.request().method() !== "PATCH") return route.fallback();
+        patches++;
+        if (first === 412 && patches === 1) return route.fulfill({ status: 412, json: ERROR("conflict") });
+        return route.fulfill({ json: { ...fresh, idle_timeout: null, generation: 10 } });
+      });
+      await dialog.getByLabel("Stops when idle for").selectOption({ label: "Never" });
+      await dialog.getByRole("button", { name: "Save" }).click();
+      await expect(dialog).toHaveCount(0);
+      expect(patches).toBe(first === 412 ? 2 : 1);
+      expect(stubs.sent.filter((s) => s.path.endsWith(":resize"))).toEqual([]);
+      await page.unrouteAll();
+    }
+  });
+
+  test("a size that two people changed is asked again, and the idle stop that only they changed stays", async ({
+    page,
+  }) => {
+    const { stubs, dialog } = await change(page, {
+      [`GET ${AT}`]: { json: { ...ETL, size: "L", idle_timeout: 3600, generation: 9 } },
+    });
+    await dialog.getByRole("radio", { name: /^S\b/ }).check();
+    await dialog.getByRole("button", { name: "Save" }).click();
+    const sizes = dialog.getByRole("radiogroup", { name: "Size" });
+    await expect(sizes).toContainText("Someone else changed this just now to: L. Check yours, then save again.");
+    await expect(sizes).toBeFocused();
+    await expect(dialog.getByRole("radio", { name: /^S\b/ })).toBeChecked();
+    await expect(dialog.getByLabel("Stops when idle for")).toHaveValue("3600");
+    const changes = () => stubs.sent.filter((s) => s.path.startsWith(AT) && s.method !== "GET");
+    expect(changes()).toEqual([]);
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(changes().map((s) => `${s.method} ${s.path.slice(AT.length)}`)).toEqual(["POST :resize"]);
+    expect(changes()[0]?.request.postDataJSON()).toEqual({ size: "S" });
   });
 
   test("a size that is no longer offered stays for the compute that has it", async ({ page }) => {

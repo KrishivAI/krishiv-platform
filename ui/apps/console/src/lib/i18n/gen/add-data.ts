@@ -80,6 +80,7 @@ export const support = (): string => msg("add-data", "support", "Details for sup
 export const uploadInsecure = (): string => msg("add-data", "uploadInsecure", "Uploads need a secure connection. Open this console at its https address.");
 export const notInside = (): string => msg("add-data", "notInside", "Name a file inside the volume: a path cannot have . or .. parts.");
 export const notVolume = (values: { name: string | number }): string => msg("add-data", "notVolume", "{name} is not a volume you can use.", values);
+export const storing = (values: { name: string | number }): string => msg("add-data", "storing", "Storing {name}…", values);
 export const uploading = (values: { name: string | number; percent: string | number }): string => msg("add-data", "uploading", "Uploading {name}: {percent}%", values);
 export const uploadFailed = (): string => msg("add-data", "uploadFailed", "The upload stopped before the file was stored. Nothing of it was kept.");
 export const format = (): string => msg("add-data", "format", "Format");
