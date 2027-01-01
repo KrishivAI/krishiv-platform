@@ -144,8 +144,8 @@ type RanOf = { source: string; saved: string | undefined };
 /**
  * For a panel that can get another source: its last rows stay while newer ones of the same source are on their way, a
  * saved query by its name or the SQL of the panel, and never those of another query. A name can come to mean another
- * query, so where both runs say which state of it they ran, the two must be one; `""` is a run that does not know it yet,
- * and keeps none.
+ * query, so both runs must have read the same state of it. `""` is a run that does not know it yet, and keeps none; a
+ * dashboard's run never says it, so its rows stay only for the next one of the dashboard.
  */
 export function keptRows() {
   /** What each statement was first read for: of the newest and of the one whose rows may stay, not of all before. */
@@ -159,8 +159,7 @@ export function keptRows() {
         const shown = String(last?.queryKey.at(-2));
         ranOf = Object.fromEntries(Object.entries(ranOf).filter(([one]) => one === id || one === shown));
         const ran = ranOf[shown];
-        if (ran?.source !== now.source) return undefined;
-        return ran.saved !== undefined && now.saved !== undefined && ran.saved !== now.saved ? undefined : before;
+        return ran?.source === now.source && ran.saved === now.saved ? before : undefined;
       };
     },
     /** The panel's text is now that of `source`: the rows are its own. */

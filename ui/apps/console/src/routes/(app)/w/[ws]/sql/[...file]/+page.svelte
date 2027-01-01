@@ -51,6 +51,7 @@
   import type { Snippet } from "svelte";
   import { loadPart } from "#lib/nav.ts";
   import { keys } from "#lib/query.ts";
+  import { leavesSession } from "#lib/session-over.ts";
   import {
     canRun,
     costText,
@@ -446,7 +447,7 @@
   beforeNavigate((nav) => {
     const { willUnload, cancel, to } = nav;
     if (willUnload) {
-      if (save?.unsaved) cancel();
+      if (save?.unsaved && !leavesSession(null)) cancel();
       return;
     }
     const a = save;

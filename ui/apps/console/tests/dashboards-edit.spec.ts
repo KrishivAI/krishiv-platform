@@ -377,6 +377,35 @@ test("Run after another default period runs the panel with that period", async (
   expect(at("time_to") - at("time_from")).toBe(86_400_000);
 });
 
+test("Run after another period does not show the rows of a query that was deleted and made again", async ({ page }) => {
+  const sql = "SELECT * FROM late WHERE at >= :time_from";
+  const parameters = [{ name: "time_from", type: "timestamp" }];
+  const source = { type: "saved_query", name: "late_orders_by_customer" };
+  const waits = { ...DOCUMENT.panels[0], id: "late", title: "Who waits", source, viz: { type: "table" } };
+  const overrides = editPage({ panels: [waits], variables: [] });
+  await open(page, overrides);
+  const shown = page.getByRole("region", { name: "Who waits", exact: true });
+  await expect(shown.getByText("Lindqvist AB")).toBeVisible();
+  const queries = (overrides[`GET ${WS}/saved-queries`] as { json: { items: { id: string }[] } }).json.items;
+  const again = "sqry_01jf0aga1n0000000000000000";
+  overrides[`GET ${WS}/saved-queries`] = {
+    json: { items: queries.map((q) => (q.id === LATE ? { ...q, id: again } : q)) },
+  };
+  overrides[`GET ${WS}/saved-queries/${again}`] = {
+    json: { ...held(1, { version: 1, title: "Late", sql, parameters }), id: again },
+  };
+  const next = { id: "st-slow", compute: "bi", submitted_at: NOW };
+  overrides[`POST ${WS}/statements`] = { json: { ...next, state: "queued" } };
+  overrides[`GET ${WS}/statements/st-slow`] = { json: { ...next, state: "running" } };
+  await settings(page).getByRole("combobox", { name: "Period" }).selectOption("last_24h");
+  await handle(page, "Who waits").click();
+  const asked = page.waitForRequest((r) => r.url().endsWith("/statements/st-slow"));
+  await panel(page).getByRole("button", { name: "Run", exact: true }).click();
+  await asked;
+  await expect(shown.getByText(/^Loading /)).toBeAttached();
+  await expect(shown.getByText("Lindqvist AB")).toHaveCount(0);
+});
+
 test("a filter of listed values is added and taken away", async ({ page }) => {
   const { saves } = await open(page);
   await settings(page).getByRole("button", { name: "Add a filter" }).click();
