@@ -321,6 +321,35 @@ it("the answer to a change is kept at every address the pipeline was read by, an
   expect(client.getQueryData(versionQuery(WS, "pl_1", 3).queryKey)).toEqual({ id: "pl_1" });
 });
 
+it("a name the changed pipeline has no more is asked for again, its own addresses are not", async () => {
+  const B = { id: "pl_2", name: "orders" };
+  const get = vi.spyOn(api, "GET").mockResolvedValue({ data: B, response: new Response() } as never);
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000 } } });
+  for (const address of ["orders", "orders_new"])
+    client.setQueryData(pipelineQuery(WS, address).queryKey, ONE as never);
+  const now = { ...ONE, name: "orders_new" };
+  keepPipeline(client, WS, now as never);
+  // A page that is open there shows the change until then.
+  expect(client.getQueryData(pipelineQuery(WS, "orders").queryKey)).toEqual(now);
+  expect(await client.fetchQuery(pipelineQuery(WS, "orders_new"))).toEqual(now);
+  expect(await client.fetchQuery(pipelineQuery(WS, "pl_1"))).toEqual(now);
+  expect(get).not.toHaveBeenCalled();
+  expect(await client.fetchQuery(pipelineQuery(WS, "orders"))).toEqual(B);
+});
+
+it("a version that comes without its files takes those of the others away, and of no other pipeline", async () => {
+  const files = [{ path: "a.sql", content: "SELECT 1" }];
+  vi.spyOn(api, "GET").mockResolvedValue({ data: { number: 3 }, response: new Response() } as never);
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000 } } });
+  const newer = versionQuery(WS, "pl_1", 4).queryKey;
+  const other = versionQuery(WS, "pl_2", 4).queryKey;
+  for (const key of [newer, other]) client.setQueryData(key, { number: 4, files } as never);
+  await client.fetchQuery(versionQuery(WS, "pl_1", 3));
+  expect(client.getQueryData(newer)).toEqual({ number: 4, files: undefined });
+  expect(client.getQueryState(newer)?.isInvalidated).toBe(true);
+  expect(client.getQueryData(other)).toEqual({ number: 4, files });
+});
+
 it("a pipeline is known by what was read at its address, or by an address that is an id", () => {
   const id = "pl_01jde6x3rgf8xsrbaebxn7q37a";
   expect(idAt("orders", undefined)).toBeUndefined();

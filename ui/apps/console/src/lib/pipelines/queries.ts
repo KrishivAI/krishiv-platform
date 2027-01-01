@@ -93,16 +93,15 @@ export const pipelineQuery = (ws: string, pipeline: string) => ({
 });
 
 /** Keeps what a change of a pipeline answered at every address it was read by: a page opened by its name reads that one,
- *  and the next read may fail. */
+ *  and the next read may fail. A name it has no more can be another one's: that address is read again when next used. */
 export function keepPipeline(client: QueryClient, ws: string, now: Pipeline): void {
   client.setQueryData(pipelineQuery(ws, now.id).queryKey, now);
-  client.setQueriesData<Pipeline>(
-    {
-      queryKey: pipelinesKey(ws),
-      predicate: ({ queryKey, state }) => queryKey.length === 4 && (state.data as Pipeline | undefined)?.id === now.id,
-    },
-    now,
-  );
+  const read = client.getQueryCache().findAll({
+    queryKey: pipelinesKey(ws),
+    predicate: ({ queryKey, state }) => queryKey.length === 4 && (state.data as Pipeline | undefined)?.id === now.id,
+  });
+  for (const { queryKey } of read)
+    client.setQueryData(queryKey, now, [now.id, now.name].includes(String(queryKey[3])) ? {} : { updatedAt: 0 });
 }
 
 const ID = /^pl_[0-7][0-9a-hjkmnp-tv-z]{25}$/;
@@ -126,16 +125,30 @@ export const versionsQuery = (ws: string, pipeline: string) => ({
   getNextPageParam: (last: { next_page_token?: string | null }) => last.next_page_token ?? undefined,
 });
 
-/** One version; with its files when the person may change the pipeline. */
+/** One version; with its files when the person may change the pipeline. One that comes without them says that the person
+ *  may not read them any more: the files of its other versions, read before, go too, and those are read again. */
 export const versionQuery = (ws: string, pipeline: string, number: number) => ({
   queryKey: [...pipelinesKey(ws), pipeline, "version", number] as const,
-  queryFn: readOf<PipelineVersion>(ws, async () =>
-    body(
-      await api.GET("/api/v1/w/{ws}/pipelines/{pipeline}/versions/{number}", {
-        params: { path: { ws, pipeline, number: String(number) } },
-      }),
-    ),
-  ),
+  queryFn: async (of: { client: QueryClient; queryKey: readonly unknown[]; signal: AbortSignal }) => {
+    const read = await readOf<PipelineVersion>(ws, async () =>
+      body(
+        await api.GET("/api/v1/w/{ws}/pipelines/{pipeline}/versions/{number}", {
+          params: { path: { ws, pipeline, number: String(number) } },
+        }),
+      ),
+    )(of);
+    if (!read.files) {
+      const had = {
+        queryKey: [...pipelinesKey(ws), pipeline, "version"],
+        predicate: (q: { state: { data?: unknown } }) => !!(q.state.data as PipelineVersion | undefined)?.files,
+      };
+      for (const { queryKey } of of.client.getQueryCache().findAll(had)) {
+        of.client.setQueryData<PipelineVersion>(queryKey, (v) => v && { ...v, files: undefined });
+        void of.client.invalidateQueries({ queryKey, exact: true });
+      }
+    }
+    return read;
+  },
 });
 
 /** How a version stands, from the list: that one comes without the files. `null` when it is no longer near the top. */

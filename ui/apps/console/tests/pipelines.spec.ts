@@ -268,9 +268,15 @@ test.describe("a pipeline", () => {
     const stubs = await open(page, `${LIST}/orders_daily`, overrides);
     await page.getByRole("button", { name: /More/ }).click();
     overrides[`GET ${NAMED}`] = refusal(503, "KRISHIV_UNAVAILABLE", "Not now.");
+    let refused = 0;
+    page.on("response", (r) => {
+      if (new URL(r.url()).pathname === NAMED && r.status() === 503) refused += 1;
+    });
     await page.getByRole("menuitem", { name: "Pause" }).click();
     await expect.poll(() => stubs.sent.map((s) => s.path)).toContain(`${ONE}:pause`);
-    await stubs.settled();
+    // The read after it and its two more tries have failed.
+    await expect.poll(() => refused, { timeout: 15_000 }).toBe(3);
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 200)));
     await expect(page.getByRole("button", { name: "Resume" })).toBeVisible();
   });
 
@@ -655,6 +661,40 @@ test.describe("the editor", () => {
       document.querySelector(".k-main")?.append(a);
     }, `${LIST}/orders_daily/edit`);
     await page.getByRole("link", { name: "by its name" }).click();
+    await expect(page.getByText("You cannot see the files")).toBeVisible();
+    await stubs.settled();
+    await expect(files(page)).toHaveCount(0);
+  });
+
+  test("files read by its id before do not come back either when its name still tells an older version", async ({
+    page,
+  }) => {
+    const NAMED = `${PIPELINES}/orders_daily`;
+    const overrides: Overrides = {
+      // The name is read first, and then the id, which has a newer version by then.
+      [`GET ${NAMED}`]: { json: { ...ORDERS, current_version: 3 } },
+      [`GET ${ONE}/versions/3`]: refusal(503, "KRISHIV_UNAVAILABLE", "Not now."),
+      [`GET ${ONE}`]: { json: { ...ORDERS, current_version: 4, version: 8 } },
+      [`GET ${ONE}/versions/4`]: { json: { ...version(4, "saved"), files: FILES } },
+    };
+    const stubs = await open(page, `${LIST}/orders_daily`, overrides);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("orders_daily");
+    const go = async (href: string) => {
+      await page.evaluate((to) => {
+        const a = document.createElement("a");
+        a.href = to;
+        document.querySelector(".k-main")?.append(a);
+        a.click();
+        a.remove();
+      }, href);
+    };
+    await page.clock.setFixedTime(new Date(Date.parse(NOW) + 5_000));
+    await go(EDIT);
+    await expect(files(page).getByText("orders.sql")).toBeVisible();
+
+    overrides[`GET ${ONE}/versions/3`] = { json: version(3, "saved") };
+    overrides[`GET ${ONE}/versions/4`] = { json: version(4, "saved") };
+    await go(`${LIST}/orders_daily/edit`);
     await expect(page.getByText("You cannot see the files")).toBeVisible();
     await stubs.settled();
     await expect(files(page)).toHaveCount(0);
