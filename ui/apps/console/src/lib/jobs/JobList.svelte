@@ -34,7 +34,7 @@
         >
           <Icon name="jobs" />
           <span class="jb-side-name">{job.name}</span>
-          {#if isFailing(job)}<span class="jb-dot"></span><span class="sr-only">, {m.lastFailed()}</span>{/if}
+          {#if isFailing(job)}<span class="k-dot k-dot--err"></span><span class="sr-only">, {m.lastFailed()}</span>{/if}
         </a>
       </li>
     {/each}

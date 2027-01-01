@@ -34,7 +34,7 @@
           aria-current={r.id === current ? "page" : undefined}
         >
           <span class="jb-side-name">{nameText(r.queued_at, now, locale(), times) || r.id}</span>
-          {#if v.tone === "err"}<span class="jb-dot"></span>{/if}
+          {#if v.tone === "err"}<span class="k-dot k-dot--err"></span>{/if}
           {#if v.tone !== "ok"}<span class="sr-only">, {v.word}</span>{/if}
         </a>
       </li>

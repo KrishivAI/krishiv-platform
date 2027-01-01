@@ -91,13 +91,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.jb-dot {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--err);
-}
 .jb-set {
   margin: 0 0 var(--space-3);
 }
@@ -153,11 +146,6 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
-}
-.jb-acts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
 }
 /* What support asks for, and the picture of a run: closed until asked for. */
 .jb-support,
@@ -388,13 +376,15 @@
 }
 /* Only the inline margin: a block margin here would outrank `.stack > * + *` and close the gap above a nested
    fieldset (Runs after, Parameters, the next task). */
-.jb-form fieldset {
+.jb-form fieldset,
+.jb-rerun-from {
   border: 0;
   margin-inline: 0;
   padding: 0;
   min-width: 0;
 }
-.jb-form legend {
+.jb-form legend,
+.jb-rerun-from legend {
   padding: 0;
 }
 .jb-add {
@@ -465,9 +455,11 @@
 .jb-fields .jb-param {
   grid-template-columns: minmax(0, 1fr);
 }
-.jb-fields h3 {
+.jb-fields h3,
+.jb-task-head h3 {
   margin: 0;
   font: 600 15px/22px var(--font-text);
+  overflow-wrap: anywhere;
 }
 @media (max-width: 767px) {
   .jb-remove {
@@ -491,11 +483,6 @@
   align-items: center;
   justify-content: space-between;
 }
-.jb-task-head h3 {
-  margin: 0;
-  font: 600 15px/22px var(--font-text);
-  overflow-wrap: anywhere;
-}
 .jb-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
@@ -510,11 +497,6 @@
   display: grid;
   gap: var(--space-1);
   margin-bottom: var(--space-2);
-}
-.jb-statement > label {
-  color: var(--text);
-  font-weight: 600;
-  font-size: 13px;
 }
 .jb-statement .k-btn {
   justify-self: start;
@@ -560,16 +542,7 @@
 }
 
 /* ---------- Repair and Replay (Rerun.svelte) ---------- */
-.jb-rerun-from {
-  border: 0;
-  margin-inline: 0;
-  padding: 0;
-  min-width: 0;
-}
-.jb-rerun-from legend {
-  padding: 0;
-}
-.jb-rerun-from .c-radios {
+.jb-rerun-from .k-radios {
   display: grid;
 }
 /* Fifty steps scroll inside the window, so its buttons stay in sight. */

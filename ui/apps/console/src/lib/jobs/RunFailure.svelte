@@ -47,7 +47,7 @@
     {took === undefined ? m.inStep({ task: failure.task_key }) : m.inStepAfter({ task: failure.task_key, took })}
     {#if !line.data && !failure.error_class}{jobs.failureNoClass()}{/if}
   </p>
-  {#if actions}<div class="acts jb-acts">{@render actions()}</div>{/if}
+  {#if actions}<div class="acts row">{@render actions()}</div>{/if}
   <details class="jb-support">
     <summary>{m.supportTitle()}</summary>
     <dl>

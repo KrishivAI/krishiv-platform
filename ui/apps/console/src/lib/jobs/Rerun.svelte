@@ -198,7 +198,7 @@
       {#if choice}
         <fieldset class="k-field jb-rerun-from">
           <legend class="k-label">{rm.repairVersionLegend()}</legend>
-          <div class="c-radios">
+          <div class="k-radios">
             <label class="k-check">
               <input type="radio" name="{id}-version" value="current" bind:group={version} />
               {rm.repairVersionCurrent({ n: current.current_version })}

@@ -44,11 +44,6 @@
   white-space: pre;
 }
 
-.c-radios {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 16px;
-}
 .c-num {
   max-width: 160px;
 }
@@ -82,12 +77,6 @@ dialog.k-confirm::backdrop {
 .c-list th,
 .c-list td {
   white-space: normal;
-}
-/* A radio's target is its label: 44 px tall, so a finger can press it (U6 touch targets). */
-.c-radios .k-check {
-  min-height: 44px;
-  display: inline-flex;
-  align-items: center;
 }
 /* The Connect panel's client switch wraps, and on a phone each choice is a full touch target. */
 .c-seg {

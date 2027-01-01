@@ -213,7 +213,7 @@
         <div class="k-field" class:k-field--error={invalid(sp)}>
           {#each task.statements.keys() as s (s)}
             <div class="jb-statement">
-              <label for="{id}-s{s}">{ep.formStatement({ n: s + 1 })}</label>
+              <label class="k-label" for="{id}-s{s}">{ep.formStatement({ n: s + 1 })}</label>
               <textarea
                 id="{id}-s{s}"
                 class="k-textarea mono"
