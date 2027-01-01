@@ -1872,6 +1872,61 @@ export const EXTERNAL: Overrides = {
   },
 };
 
+/** The slots of con_crm's server: one that runs out of log, one nobody reads, one that was never checked. */
+export const SLOTS: Overrides = {
+  ...EXTERNAL,
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/cdc/slots": {
+    json: {
+      items: [
+        {
+          id: "slt_billing",
+          connection_id: "con_crm",
+          slot_name: "billing_export",
+          origin: "watched",
+          state: "active",
+          active: true,
+          checked_at: NOW,
+          created_at: NOW,
+          wal_status: "extended",
+          wal_bound: 100 * 2 ** 30,
+          safe_wal_size: 12 * 2 ** 30,
+          retained_wal_bytes: 88 * 2 ** 30,
+          wal_rate: 8 * 2 ** 20,
+        },
+        {
+          id: "slt_old",
+          connection_id: "con_crm",
+          slot_name: "old_reports",
+          origin: "watched",
+          state: "idle",
+          active: false,
+          checked_at: NOW,
+          created_at: NOW,
+          wal_status: "reserved",
+          wal_bound: null,
+          retained_wal_bytes: 3 * 2 ** 30,
+        },
+        {
+          id: "slt_new",
+          connection_id: "con_crm",
+          slot_name: "search_index",
+          origin: "watched",
+          state: "created",
+          created_at: NOW,
+        },
+        {
+          id: "slt_other",
+          connection_id: "con_other",
+          slot_name: "elsewhere",
+          origin: "watched",
+          state: "created",
+          created_at: NOW,
+        },
+      ],
+    },
+  },
+};
+
 // The Queries pages against the served `GET …/queries` (`QueryRecord`): two live and five ended, Asha's own
 // and Priya's on etl-m (seen with Monitor there). `GET …/queries` filters them by the call's parameters as the
 // server does: `person` and `compute` are ids, `status` one state or none (live first).

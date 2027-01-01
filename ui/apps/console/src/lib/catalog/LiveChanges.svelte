@@ -1,0 +1,183 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Copyright 2026 Krishiv AI -->
+<!-- A PostgreSQL connection's "Live changes" tab: the replication slots of its server with what is wrong with them, and,
+     for people who manage it, the SQL that prepares the server. A slot made elsewhere is only watched, never dropped. -->
+<script lang="ts">
+  import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
+  import { api, ApiError, body } from "#lib/api/client.ts";
+  import Confirm from "#lib/computes/Confirm.svelte";
+  import * as m from "#lib/i18n/gen/livechanges.ts";
+  import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
+  import { joined } from "#lib/settings/joined.ts";
+  import ErrorState from "#lib/states/ErrorState.svelte";
+  import Loading from "#lib/states/Loading.svelte";
+  import Field from "#lib/ui/Field.svelte";
+  import FormDialog from "#lib/ui/FormDialog.svelte";
+  import HelpTip from "#lib/ui/HelpTip.svelte";
+  import ListRow from "#lib/ui/ListRow.svelte";
+  import MoreMenu from "#lib/ui/MoreMenu.svelte";
+  import type { Connection } from "./external.ts";
+  import { catalogKeys as keys } from "./keys.ts";
+  import SetupScript from "./SetupScript.svelte";
+  import { CHECK_EVERY_MS, slotNameOk, slotRow, slotsQuery, type Slot } from "./slots.ts";
+
+  let { ws, connection, manages }: { ws: string; connection: Connection; manages: boolean } = $props();
+
+  const id = $props.id();
+  const client = useQueryClient();
+  const slots = createQuery(() => ({ ...slotsQuery(ws, connection.id), refetchInterval: CHECK_EVERY_MS }));
+  const again = () => client.invalidateQueries({ queryKey: keys.slots(ws) });
+  const when = $derived(
+    new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium", timeStyle: "short" }),
+  );
+  // The time of the last read: a slot that is not checked any more turns into one that is not seen.
+  const now = $derived(slots.dataUpdatedAt && Date.now());
+
+  let watching = $state(false);
+  let name = $state("");
+  let asked = $state(false);
+  const wrong = $derived(asked && !slotNameOk(name.trim()) ? m.slotNameBad() : undefined);
+  const watch = createMutation(() => ({
+    mutationFn: async (slot_name: string) =>
+      body(
+        await api.POST("/api/v1/w/{ws}/connections/{con}/slots", {
+          params: { path: { ws, con: connection.id } },
+          body: { slot_name },
+        }),
+      ),
+    onSuccess: () => {
+      watching = false;
+      return again();
+    },
+  }));
+  const twice = $derived(watch.error instanceof ApiError && watch.error.status === 409);
+
+  let stopping = $state(false);
+  let which = $state.raw<Slot>();
+  const stop = createMutation(() => ({
+    mutationFn: async (slot: Slot) => {
+      try {
+        await api.DELETE("/api/v1/w/{ws}/connections/{con}/slots/{slot}", {
+          params: { path: { ws, con: connection.id, slot: slot.id } },
+        });
+      } catch (e) {
+        // Someone else stopped it first.
+        if (!(e instanceof ApiError && e.status === 404)) throw e;
+      }
+    },
+    onSuccess: () => {
+      stopping = false;
+      return again();
+    },
+  }));
+</script>
+
+<section aria-labelledby="{id}-slots">
+  <div class="k-part-head">
+    <div class="head">
+      <h2 id="{id}-slots">{m.slots()}</h2>
+      <HelpTip topic={m.slots()} help={m.slotsHelp()} />
+    </div>
+    {#if manages}
+      <button
+        class="k-btn k-btn--ghost"
+        type="button"
+        onclick={() => {
+          name = "";
+          asked = false;
+          watch.reset();
+          watching = true;
+        }}
+      >
+        {m.watch()}
+      </button>
+    {/if}
+  </div>
+  {#if slots.isPending}
+    <Loading lines={2} />
+  {:else if slots.isLoadingError}
+    <ErrorState read error={slots.error} onRetry={() => slots.refetch()} />
+  {:else if slots.data?.length}
+    <ul class="k-list k-list--facts" aria-labelledby="{id}-slots">
+      {#each slots.data as slot (slot.id)}
+        {@const row = slotRow(slot, now, locale(), (at) => when.format(Date.parse(at)))}
+        {#snippet menu()}
+          <MoreMenu name={slot.slot_name}>
+            {#snippet items(close)}
+              <button
+                role="menuitem"
+                onclick={() => {
+                  close();
+                  which = slot;
+                  stop.reset();
+                  stopping = true;
+                }}
+              >
+                {m.stop()}
+              </button>
+            {/snippet}
+          </MoreMenu>
+        {/snippet}
+        <ListRow
+          icon={row.tone ?? "db"}
+          tone={row.tone}
+          name={slot.slot_name}
+          line={joined(row.says)}
+          end={manages && slot.origin === "watched" ? menu : undefined}
+        />
+      {/each}
+    </ul>
+  {:else}
+    <p class="muted">{m.none()}</p>
+  {/if}
+</section>
+{#if manages}<SetupScript {ws} {connection} />{/if}
+
+<FormDialog
+  bind:open={watching}
+  title={m.watchTitle()}
+  action={m.watchDo()}
+  busy={watch.isPending}
+  onsubmit={() => {
+    asked = true;
+    if (slotNameOk(name.trim())) watch.mutate(name.trim());
+  }}
+>
+  <Field
+    label={m.slotName()}
+    help={m.watchHelp()}
+    error={wrong ?? (twice && name.trim() === watch.variables ? m.watchTwice() : undefined)}
+  >
+    {#snippet control(at)}
+      <input class="k-input" autocomplete="off" autocapitalize="none" spellcheck="false" {...at} bind:value={name} />
+    {/snippet}
+  </Field>
+  {#snippet notice()}
+    {#if watch.isError && !twice}<ErrorState error={watch.error} title={m.watchFailed()} />{/if}
+  {/snippet}
+</FormDialog>
+
+{#if which}
+  {@const slot = which}
+  <Confirm
+    bind:open={stopping}
+    title={m.stopTitle({ name: slot.slot_name })}
+    action={m.stop()}
+    busy={stop.isPending}
+    onconfirm={() => stop.mutate(slot)}
+  >
+    <p>{m.stopBody()}</p>
+    {#if stop.isError}<ErrorState error={stop.error} title={m.stopFailed()} />{/if}
+  </Confirm>
+{/if}
+
+<style>
+  .head {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+  }
+  h2 {
+    font: var(--t-section);
+  }
+</style>
