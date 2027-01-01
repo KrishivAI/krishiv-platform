@@ -7190,6 +7190,13 @@
             "description": "Why it was refreshed that way.",
             "type": "string"
           },
+          "reasons": {
+            "description": "Every reason for that, as the engine's codes, the main one first. Empty when the engine gave none.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "state": {
             "description": "`queued`, `running`, `completed`, `failed`, `skipped`, `cancelled` or `not_selected`. More words may come.",
             "type": "string"
@@ -7197,7 +7204,8 @@
         },
         "required": [
           "name",
-          "state"
+          "state",
+          "reasons"
         ],
         "type": "object"
       },
@@ -7232,6 +7240,17 @@
             "description": "Why it was refreshed that way, as the engine's code.",
             "type": "string"
           },
+          "reason_text": {
+            "description": "Why, in the engine's words.",
+            "type": "string"
+          },
+          "reasons": {
+            "description": "Every reason for that, as the engine's codes, the main one first. Empty when the engine gave none.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "started_at": {
             "description": "When the refresh began.",
             "type": "string"
@@ -7244,7 +7263,8 @@
         "required": [
           "id",
           "state",
-          "queued_at"
+          "queued_at",
+          "reasons"
         ],
         "type": "object"
       },

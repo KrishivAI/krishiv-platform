@@ -1552,6 +1552,7 @@ class DatasetRefresh(TypedDict):
     method: NotRequired[str]
     name: Required[str]
     reason: NotRequired[str]
+    reasons: Required[list[str]]
     state: Required[str]
 
 
@@ -1565,6 +1566,8 @@ class DatasetRefreshEntry(TypedDict):
     method: NotRequired[str]
     queued_at: Required[str]
     reason: NotRequired[str]
+    reason_text: NotRequired[str]
+    reasons: Required[list[str]]
     started_at: NotRequired[str]
     state: Required[str]
 

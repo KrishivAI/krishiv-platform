@@ -8795,6 +8795,8 @@ export interface components {
             name: string;
             /** @description Why it was refreshed that way. */
             reason?: string;
+            /** @description Every reason for that, as the engine's codes, the main one first. Empty when the engine gave none. */
+            reasons: string[];
             /** @description `queued`, `running`, `completed`, `failed`, `skipped`, `cancelled` or `not_selected`. More words may come. */
             state: string;
         };
@@ -8814,6 +8816,10 @@ export interface components {
             queued_at: string;
             /** @description Why it was refreshed that way, as the engine's code. */
             reason?: string;
+            /** @description Why, in the engine's words. */
+            reason_text?: string;
+            /** @description Every reason for that, as the engine's codes, the main one first. Empty when the engine gave none. */
+            reasons: string[];
             /** @description When the refresh began. */
             started_at?: string;
             /** @description `queued`, `running`, `completed`, `failed`, `skipped`, `cancelled` or `not_selected`. More words may come. */
