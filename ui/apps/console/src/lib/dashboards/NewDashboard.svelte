@@ -34,13 +34,7 @@
   let same = samePerson();
   const create = createMutation(() => ({
     // `to` is the workspace of the click: another one may be open once the computes are read.
-    mutationFn: async (o: {
-      to: string;
-      title: string;
-      opened: number;
-      idIn: typeof idIn;
-      same: typeof same;
-    }) => {
+    mutationFn: async (o: { to: string; title: string; opened: number; idIn: typeof idIn; same: typeof same }) => {
       // Without a compute the server runs a dashboard on the one named `default`, which may not be the one there is.
       const id = await o.idIn(o.to);
       const only = onlyCompute((await usableComputesNow(client, o.to, id)).filter(runsSql));

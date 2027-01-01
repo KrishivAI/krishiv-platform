@@ -620,6 +620,26 @@ describe("rebase: a save after someone else's", () => {
     expect(out.tasks).toEqual(v.tasks);
   });
 
+  it("gives each of their new steps a name of its own when one here has the name of the first", () => {
+    const fresh = theirs((d) => {
+      d.tasks = [
+        ...d.tasks!,
+        { key: "check", kind: "sql", statements: ["SELECT 5"] },
+        { key: "check_2", kind: "sql", statements: ["SELECT 6"], after: ["check"] },
+        { key: "last", kind: "sql", statements: ["SELECT 7"], after: ["check_2"] },
+      ];
+    });
+    const v = jobForm(JOB);
+    v.tasks.push({ ...emptyTask("check"), statements: ["SELECT 1"] });
+    const added = rebase(v, JOB, fresh).tasks.filter((t) => /^(check|last)/.test(t.key));
+    expect(added.map((t) => [t.key, t.statements[0], t.after]).sort()).toEqual([
+      ["check", "SELECT 1", []],
+      ["check_2", "SELECT 6", ["check_3"]],
+      ["check_3", "SELECT 5", []],
+      ["last", "SELECT 7", ["check_2"]],
+    ]);
+  });
+
   describe("a step they gave another name", () => {
     const before = structuredClone(JOB);
     before.definition.tasks = [

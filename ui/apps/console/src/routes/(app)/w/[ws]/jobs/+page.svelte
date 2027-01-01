@@ -8,7 +8,7 @@
   import "#lib/jobs/jobs.css";
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
-  import { page } from "$app/state";
+  import { navigating, page } from "$app/state";
   import { untrack } from "svelte";
   import { createInfiniteQuery, createQuery } from "@tanstack/svelte-query";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
@@ -73,7 +73,8 @@
   const newJobWindow = () => import("#lib/jobs/NewJob.svelte");
   const asks = $derived(page.url.searchParams.get("new"));
   const view = $derived(canCreate && (asks === "job" || asks === "query") ? asks : undefined);
-  function newAddress(next: string | null | undefined, of: JobFilters = filters) {
+  /** With the search as it stands in the field: what was typed a moment ago is not in the address yet. */
+  function newAddress(next: string | null | undefined, of: JobFilters = { ...filters, q: search.trim() }) {
     const search = jobFilterSearch(of);
     const asked = !next ? search : `${search}${search ? "&" : "?"}new=${next}`;
     return resolve("/(app)/w/[ws]/jobs", { ws }) + asked;
@@ -91,10 +92,9 @@
 
   /** A window opened a moment ago stays: a search typed just before it is asked for while it is open. */
   function show(next: JobFilters) {
-    const address = newAddress(
-      untrack(() => asks),
-      next,
-    );
+    // That window's address may still be on its way.
+    const to = navigating.to?.url ?? page.url;
+    const address = newAddress(to.searchParams.get("new"), next);
     // eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved in newAddress
     void goto(address, { replace: true, reset: false });
   }

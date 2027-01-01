@@ -7,9 +7,9 @@
   import * as t from "#lib/i18n/gen/jobs-run.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
-  import { attemptStateView, runStateView, type Attempt, type Run } from "#lib/jobs/model.ts";
+  import { attemptStateView, runStateView, type Attempt, type Job, type Run } from "#lib/jobs/model.ts";
   import { runTasksQuery } from "#lib/jobs/queries.ts";
-  import { gridCells, gridTasks, runViewSearch } from "#lib/jobs/run-view.ts";
+  import { GRID_RUNS, gridCells, gridTasks, runViewSearch } from "#lib/jobs/run-view.ts";
   import { runNames } from "#lib/jobs/when.ts";
   import { LIVE_POLL_MS } from "#lib/queries/live.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -18,20 +18,20 @@
 
   let {
     ws,
-    job,
-    tasks,
-    runs,
+    job: of,
+    all,
     now,
   }: {
     ws: string;
-    /** The job's id. */
-    job: string;
-    /** The tasks of the job's version now, in its order. */
-    tasks: readonly string[];
+    job: Job;
     /** Newest first. */
-    runs: readonly Run[];
+    all: readonly Run[];
     now: number;
   } = $props();
+  const job = $derived(of.id);
+  // Of the job's version now, in its order.
+  const tasks = $derived(of.definition.tasks.map((task) => task.key));
+  const runs = $derived(all.slice(0, GRID_RUNS));
 
   // Read again while the run goes on, and after its end until no attempt is left open in what was read.
   const reads = createQueries(() => ({

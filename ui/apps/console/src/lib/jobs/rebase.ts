@@ -46,7 +46,7 @@ const own = (t: TaskValues) => ({
   known: "",
   after: [],
   when: undefined,
-  saved: { ...t.saved, key: "" },
+  saved: { ...t.saved, key: "", after: undefined, when: undefined },
 });
 
 type Names = ReadonlyMap<string, string>;
@@ -140,7 +140,11 @@ function steps(
     more.add(t);
     const key = t.saved?.key ?? t.key;
     let name = key;
-    for (let n = 2; v.some((o) => o.known === name || o.key.trim() === name); n++) name = `${key.slice(0, 60)}_${n}`;
+    // Free here, and not the name of another one of theirs: that one may come after this one.
+    const used = () =>
+      v.some((o) => o.known === name || o.key.trim() === name) ||
+      (name !== key && (saved(now, name) !== undefined || [...names.values()].includes(name)));
+    for (let n = 2; used(); n++) name = `${key.slice(0, 60)}_${n}`;
     names.set(key, name);
     bring(t.after);
   };

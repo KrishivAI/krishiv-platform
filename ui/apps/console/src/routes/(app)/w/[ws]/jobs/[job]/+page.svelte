@@ -26,7 +26,6 @@
   import { forgetOthers, jobQuery } from "#lib/jobs/one.ts";
   import { jobFiresQuery, jobRunsQuery } from "#lib/jobs/queries.ts";
   import { LIVE_POLL_MS } from "#lib/queries/live.ts";
-  import { GRID_RUNS } from "#lib/jobs/run-view.ts";
   import { atText } from "#lib/jobs/when.ts";
   import { jobKeys } from "#lib/jobs/keys.ts";
   import { BACKFILL_SERVED } from "#lib/jobs/served.ts";
@@ -155,8 +154,7 @@
       return { job: body(answer) };
     },
     onMutate: () => {
-      failed = undefined;
-      queued = undefined;
+      failed = queued = undefined;
     },
     onSuccess: (done: { run?: Run; job?: Job }, sent: Sent) => {
       if (done.job) {
@@ -173,8 +171,8 @@
       if (isShown(sent)) failed = { verb: sent.verb, error };
     },
     onSettled: (_: { run?: Run; job?: Job } | undefined, __: Error | null, sent: Sent) => {
-      void client.invalidateQueries({ queryKey: jobKeys.jobRuns(sent.ws, sent.id) });
-      void client.invalidateQueries({ queryKey: jobKeys.jobs(sent.ws) });
+      for (const queryKey of [jobKeys.jobRuns(sent.ws, sent.id), jobKeys.jobs(sent.ws)])
+        void client.invalidateQueries({ queryKey });
     },
   }));
   const failedTitle = (verb: Verb) =>
@@ -279,95 +277,89 @@
         <a class="k-btn" href={resolve("/(app)/w/[ws]/jobs", { ws })}>{m.backToList()}</a>
       {/snippet}
     </Empty>
-  {:else if job.isError && !j}
-    <ErrorState read error={job.error} onRetry={() => job.refetch()} />
-  {:else if j}
+  {:else}
     <!-- A refresh that failed says so and keeps the page: values for a run may be typed in it. -->
     {#if job.isError}<ErrorState read error={job.error} onRetry={() => job.refetch()} />{/if}
-    {#if given}
-      {@const defaults = given}
-      <Lazy load={runValues}>
-        {#snippet children(RunValues)}
-          <RunValues
-            {defaults}
-            busy={act.isPending}
-            onrun={(values) => {
-              given = values;
-              send("run", j);
-            }}
-          />
-        {/snippet}
-      </Lazy>
-    {/if}
-    <div role="status">
-      {#if queued}
-        <p class="k-callout jb-said">
-          {m.runAgainQueued()}
-          <a href={resolve("/(app)/w/[ws]/jobs/[job]/runs/[run]", { ws, job: name, run: queued })}>{m.openRun()}</a>
-        </p>
-      {/if}
-      {#if backfilled !== undefined}<p class="k-callout">{m.backfillStarted({ count: backfilled })}</p>{/if}
-    </div>
-    {#if failed}
-      <ErrorState error={failed.error} title={failedTitle(failed.verb)} />
-    {/if}
-
-    {#if BACKFILL_SERVED}
-      <Lazy load={backfills}>
-        {#snippet children(Backfills)}
-          {#key j.id}<Backfills {ws} job={j.id} {now} />{/key}
-        {/snippet}
-      </Lazy>
-    {/if}
-
-    {#if tab === "runs"}
-      {#if runs.isPending}
-        <Loading lines={4} />
-      {:else if runs.isError}
-        <ErrorState read error={runs.error} onRetry={() => runs.refetch()} />
-      {:else}
-        <Lazy load={overview} loading={Loading}>
-          {#snippet children(JobOverview)}
-            {#key j.id}
-              <JobOverview
-                {ws}
-                job={j}
-                runs={runList}
-                {now}
-                more={runs.hasNextPage
-                  ? { busy: runs.isFetchingNextPage, read: () => void runs.fetchNextPage() }
-                  : undefined}
-              />
-            {/key}
-          {/snippet}
-        </Lazy>
-      {/if}
-    {:else if tab === "access"}
-      <Lazy load={accessTab} loading={Loading}>
-        {#snippet children(AccessTab)}
-          <AccessTab {ws} object="job/{j.id}" name={j.name} />
-        {/snippet}
-      </Lazy>
-    {:else}
-      {@const other = tab === "tasks" ? "tasks" : "settings"}
-      <Lazy load={jobTab} loading={Loading}>
-        {#snippet children(JobTab)}
-          {#key j.id}<JobTab {ws} job={j} tab={other} {now} />{/key}
-        {/snippet}
-      </Lazy>
-      <!-- Which step failed in which run; with one step the list of runs says the same. -->
-      {#if tab === "tasks" && runList.length > 0 && j.definition.tasks.length > 1}
-        <Lazy load={jobGrid} loading={Loading}>
-          {#snippet children(JobGrid)}
-            <JobGrid
-              {ws}
-              job={j.id}
-              tasks={j.definition.tasks.map((task) => task.key)}
-              runs={runList.slice(0, GRID_RUNS)}
-              {now}
+    {#if j}
+      {#if given}
+        {@const defaults = given}
+        <Lazy load={runValues}>
+          {#snippet children(RunValues)}
+            <RunValues
+              {defaults}
+              busy={act.isPending}
+              onrun={(values) => {
+                given = values;
+                send("run", j);
+              }}
             />
           {/snippet}
         </Lazy>
+      {/if}
+      <div role="status">
+        {#if queued}
+          <p class="k-callout jb-said">
+            {m.runAgainQueued()}
+            <a href={resolve("/(app)/w/[ws]/jobs/[job]/runs/[run]", { ws, job: name, run: queued })}>{m.openRun()}</a>
+          </p>
+        {/if}
+        {#if backfilled !== undefined}<p class="k-callout">{m.backfillStarted({ count: backfilled })}</p>{/if}
+      </div>
+      {#if failed}
+        <ErrorState error={failed.error} title={failedTitle(failed.verb)} />
+      {/if}
+
+      {#if BACKFILL_SERVED}
+        <Lazy load={backfills}>
+          {#snippet children(Backfills)}
+            {#key j.id}<Backfills {ws} job={j.id} {now} />{/key}
+          {/snippet}
+        </Lazy>
+      {/if}
+
+      {#if tab === "runs"}
+        {#if runs.isPending}
+          <Loading lines={4} />
+        {:else if runs.isError}
+          <ErrorState read error={runs.error} onRetry={() => runs.refetch()} />
+        {:else}
+          <Lazy load={overview} loading={Loading}>
+            {#snippet children(JobOverview)}
+              {#key j.id}
+                <JobOverview
+                  {ws}
+                  job={j}
+                  runs={runList}
+                  {now}
+                  more={runs.hasNextPage
+                    ? { busy: runs.isFetchingNextPage, read: () => void runs.fetchNextPage() }
+                    : undefined}
+                />
+              {/key}
+            {/snippet}
+          </Lazy>
+        {/if}
+      {:else if tab === "access"}
+        <Lazy load={accessTab} loading={Loading}>
+          {#snippet children(AccessTab)}
+            <AccessTab {ws} object="job/{j.id}" name={j.name} />
+          {/snippet}
+        </Lazy>
+      {:else}
+        {@const other = tab === "tasks" ? "tasks" : "settings"}
+        <Lazy load={jobTab} loading={Loading}>
+          {#snippet children(JobTab)}
+            {#key j.id}<JobTab {ws} job={j} tab={other} {now} />{/key}
+          {/snippet}
+        </Lazy>
+        <!-- Which step failed in which run; with one step the list of runs says the same. -->
+        {#if tab === "tasks" && runList.length > 0 && j.definition.tasks.length > 1}
+          <Lazy load={jobGrid} loading={Loading}>
+            {#snippet children(JobGrid)}
+              <JobGrid {ws} job={j} all={runList} {now} />
+            {/snippet}
+          </Lazy>
+        {/if}
       {/if}
     {/if}
   {/if}
