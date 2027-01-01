@@ -94,14 +94,15 @@ fn is_holder(s: &Subject, who: Uuid) -> bool {
     who == s.id || s.teams.contains(&who)
 }
 
-/// Rule 8: an agent holds no `MANAGE`, no `WRITE` and no `READ` of a secret, and of everything else only what
-/// its own rows (of the other verbs), its own `viewer` role and its own membership give: the reference of a person
+/// Rule 8: an agent holds no `MANAGE`, no `WRITE`, no `CREATE` and no `READ` of a secret, and of everything else only
+/// what its own rows (of the other verbs), its own `viewer` role and its own membership give: the reference of a person
 /// given only those sources, on the path with no owner.
 fn ref_holds(s: &Subject, path: &[Node], rows: &[GrantRow], v: Verb, d: usize) -> bool {
     if !s.agent {
         return ref_holds_any(s, path, rows, v, d);
     }
-    if matches!(v, Verb::Manage | Verb::Write) || (v == Verb::Read && path[d].kind == Kind::Secret)
+    if matches!(v, Verb::Manage | Verb::Write | Verb::Create(_))
+        || (v == Verb::Read && path[d].kind == Kind::Secret)
     {
         return false;
     }
@@ -122,7 +123,9 @@ fn ref_holds(s: &Subject, path: &[Node], rows: &[GrantRow], v: Verb, d: usize) -
     let rows: Vec<GrantRow> = rows
         .iter()
         .copied()
-        .filter(|r| r.grantee == s.id && !matches!(r.verb, Verb::Manage | Verb::Write))
+        .filter(|r| {
+            r.grantee == s.id && !matches!(r.verb, Verb::Manage | Verb::Write | Verb::Create(_))
+        })
         .collect();
     let path: Vec<Node> = path
         .iter()

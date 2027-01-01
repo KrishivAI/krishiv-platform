@@ -45,7 +45,7 @@
 //! the refused person, so its hidden decisions are recorded here (`record_hidden`). The record carries the
 //! request's token, client, address and support id, as every record of a request does, so the person's report
 //! finds its row.
-//! An inactive principal's fallback refusal (above) is recorded the same way, reason `permission_denied` and an
+//! An inactive principal's fallback refusal (above) is recorded the same way, reason [`HIDDEN_REASON`] and an
 //! empty chain: the record cannot tell it from a missing grant, as the answer cannot.
 //!
 //! **Uncached** *(mine)*: a statement is one decision, read now; neither an allowed nor a refused answer is
@@ -85,7 +85,7 @@ use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_store::records::audit::{
     self, AuditRecord, Outcome as RecordOutcome, Party, RecordTable,
 };
-use krishiv_platform_store::records::denials::{Denial, Verdict, count_denial};
+use krishiv_platform_store::records::denials::{Denial, HIDDEN_REASON, Verdict, count_denial};
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::clock::Clock;
 use krishiv_platform_types::log::Cause;
@@ -277,7 +277,8 @@ impl DecisionStatements {
     }
 
     /// Writes the record of a [`RunDecision::Hidden`] that [`Self::decide_and_record`] answered in `tx`, for a route
-    /// whose access check does not write it: as a denial's, with no chain, as the access check writes it.
+    /// whose access check does not write it: as a denial's, with no chain and the reason [`HIDDEN_REASON`], as the
+    /// access check writes it.
     pub(crate) async fn record_hidden(
         &self,
         tx: &mut TenantTx,
@@ -289,15 +290,8 @@ impl DecisionStatements {
         execute(tx, "ROLLBACK TO SAVEPOINT run_decision")
             .await
             .map_err(|e| unrecorded_answer(&e))?;
-        self.record_refused(
-            tx,
-            principal_id,
-            recorder,
-            asked,
-            ErrorCode::PermissionDenied.as_str(),
-            compute_id,
-        )
-        .await
+        self.record_refused(tx, principal_id, recorder, asked, HIDDEN_REASON, compute_id)
+            .await
     }
 
     /// Writes the record of a `RUN` refused for `reason` before it was decided, in `tx`, which holds no lock yet: as a
@@ -680,7 +674,7 @@ impl StatementAccess for DecisionStatements {
                 caller.principal_id,
                 recorder,
                 None,
-                ErrorCode::PermissionDenied.as_str(),
+                HIDDEN_REASON,
                 Refused::Compute(compute_id),
                 Some(&serde_json::json!([])),
                 self.denial_minute(),

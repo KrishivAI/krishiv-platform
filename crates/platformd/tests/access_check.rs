@@ -554,21 +554,33 @@ async fn a_refused_run_is_recorded_with_the_token_the_program_named() -> TestRes
     let compute = ComputeId::from_uuid(w.compute).to_string();
     let person = PersonId::from_uuid(w.mira).to_string();
     assert_eq!(records.len(), 3, "{records:?}");
-    for (principal, object, outcome, reason, _, _) in &records {
+    for (principal, object, outcome, _, _, _) in &records {
         assert_eq!(principal, &person);
         assert_eq!(object, &compute);
         assert_eq!(outcome, "denied");
-        assert_eq!(reason.as_deref(), Some("permission_denied"));
     }
+    let reasons: Vec<_> = records.iter().map(|r| r.3.as_deref()).collect();
+    assert_eq!(
+        reasons,
+        [
+            Some("hidden_object"),
+            Some("hidden_object"),
+            Some("permission_denied")
+        ]
+    );
     let tokens: Vec<_> = records.iter().map(|r| (r.4.as_deref(), r.5)).collect();
     assert_eq!(
         tokens,
         [(None, false), (Some("j1"), false), (Some("j1"), true)]
     );
-    let program = || asked("permission_denied", Some("j1"), Some(SHA256));
+    let program = |reason| asked(reason, Some("j1"), Some(SHA256));
     assert_eq!(
         w.sessions().await?,
-        [asked("permission_denied", None, None), program(), program()]
+        [
+            asked("hidden_object", None, None),
+            program("hidden_object"),
+            program("permission_denied")
+        ]
     );
 
     w.grant_run(w.mira).await?;

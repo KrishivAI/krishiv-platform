@@ -814,10 +814,10 @@ fn verbs() -> Vec<Verb> {
     verbs
 }
 
-/// Rule 8's table, without the database: of every verb and kind, an agent is kept from exactly MANAGE and
-/// WRITE on every kind and READ on the secret.
+/// Rule 8's table, without the database: of every verb and kind, an agent is kept from exactly MANAGE, WRITE
+/// and every CREATE on every kind, and READ on the secret.
 #[test]
-fn rule_8_keeps_from_an_agent_exactly_manage_write_and_the_secrets_read() {
+fn rule_8_keeps_from_an_agent_exactly_manage_write_create_and_the_secrets_read() {
     let mut refused = Vec::new();
     for kind in Kind::ALL {
         for verb in verbs() {
@@ -831,6 +831,7 @@ fn rule_8_keeps_from_an_agent_exactly_manage_write_and_the_secrets_read() {
         for verb in verbs() {
             let kept = verb == Verb::Manage
                 || verb == Verb::Write
+                || matches!(verb, Verb::Create(_))
                 || (verb == Verb::Read && kind == Kind::Secret);
             if kept {
                 expected.push((verb, kind));
@@ -838,7 +839,7 @@ fn rule_8_keeps_from_an_agent_exactly_manage_write_and_the_secrets_read() {
         }
     }
     assert_eq!(refused, expected);
-    assert_eq!(refused.len(), 2 * Kind::ALL.len() + 1);
+    assert_eq!(refused.len(), (2 + Kind::ALL.len()) * Kind::ALL.len() + 1);
 }
 
 /// Rule 8 at grant time (X6 / AM-T6): `grant_write` refuses an agent every pair `never_an_agents` names (each
@@ -863,8 +864,8 @@ async fn an_agent_is_never_granted_what_rule_8_keeps_from_it() -> TestResult {
             );
         }
     }
-    // MANAGE and WRITE on every kind, READ on the secret.
-    assert_eq!(refused, 2 * Kind::ALL.len() + 1);
+    // MANAGE, WRITE and each CREATE on every kind, READ on the secret.
+    assert_eq!(refused, (2 + Kind::ALL.len()) * Kind::ALL.len() + 1);
     // An allowed verb of an agent is granted: READ on a table, USE on the secret.
     for (verb, kind) in [(Verb::Read, Kind::Table), (Verb::Use, Kind::Secret)] {
         let agent = adds([Entry {

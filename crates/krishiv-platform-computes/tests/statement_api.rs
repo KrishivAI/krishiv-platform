@@ -2350,7 +2350,7 @@ async fn a_cancel_of_an_expired_or_foreign_statement_is_recorded_a_missing_one_i
         records,
         [
             &json!(["query.cancel", "allowed", null]),
-            &json!(["query.cancel", "denied", "permission_denied"]),
+            &json!(["query.cancel", "denied", "hidden_object"]),
             &json!(["query.cancel", "failed", "KRISHIV_STATEMENT_EXPIRED"]),
         ]
     );
@@ -2642,7 +2642,7 @@ async fn a_refused_download_is_recorded_and_a_missing_statement_is_not() -> Test
         records,
         [
             &json!(["result.download", "failed", NOT_FINISHED]),
-            &json!(["result.download", "denied", "permission_denied"]),
+            &json!(["result.download", "denied", "hidden_object"]),
             &json!(["result.download", "failed", "KRISHIV_STATEMENT_EXPIRED"]),
         ]
     );

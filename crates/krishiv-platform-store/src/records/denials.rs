@@ -23,14 +23,18 @@ pub const REFUSAL_ACTION: &str = "network.connection.refused";
 pub const SIGN_IN_ACTION: &str = "session.sign_in";
 /// The action of the summary of a principal's key, which spans actions and objects.
 pub const PRINCIPAL_SUMMARY_ACTION: &str = "access.deny";
+/// The reason class of a refusal that was answered as a missing object (`404`): the caller may not know that the object
+/// is there, so the audit search shows these records to admins only. They have a principal's key of their own, so that
+/// neither the number of a caller's visible records nor their summary tells how many of these there were.
+pub const HIDDEN_REASON: &str = "hidden_object";
 
 /// One denial inside an organization, by its kind (section 5.4 "Keys and caps").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Denial<'a> {
     /// A principal denied an action on an object: (principal, action, object, reason), cap 10, in the
-    /// workspace; then the principal over all objects, cap 100, in the organization. Needs a workspace
-    /// transaction.
+    /// workspace; then the principal over all objects, cap 100, in the organization. Those of [`HIDDEN_REASON`] have
+    /// a principal's key apart from all others, with the same cap. Needs a workspace transaction.
     Data {
         /// The denied principal.
         principal_id: &'a str,
@@ -199,7 +203,7 @@ impl Denial<'_> {
                 object_id,
                 reason_class,
             } => vec![
-                principal_key(principal_id),
+                data_principal_key(principal_id, reason_class),
                 Key {
                     principal_id: Some(principal_id),
                     action: Some(action),
@@ -214,7 +218,7 @@ impl Denial<'_> {
                 object_id,
                 reason_class,
             } => vec![
-                principal_key(principal_id),
+                data_principal_key(principal_id, reason_class),
                 Key {
                     principal_id: Some(principal_id),
                     action: Some(action),
@@ -273,6 +277,14 @@ fn principal_key(principal_id: &str) -> Key<'_> {
     Key {
         principal_id: Some(principal_id),
         ..Key::new(Table::Organization, "principal", 100)
+    }
+}
+
+/// The principal's key of a data denial of `reason_class`: hidden objects are counted apart ([`HIDDEN_REASON`]).
+fn data_principal_key<'a>(principal_id: &'a str, reason_class: &str) -> Key<'a> {
+    Key {
+        reason_class: (reason_class == HIDDEN_REASON).then_some(HIDDEN_REASON),
+        ..principal_key(principal_id)
     }
 }
 
@@ -819,6 +831,28 @@ mod tests {
         assert_ne!(texts[0], texts[2]);
         // Data denials and counted calls of one principal share the principal key.
         assert_eq!(a.chain()[0].material(), call.chain()[0].material());
+    }
+
+    #[test]
+    fn hidden_objects_have_a_principal_key_of_their_own() {
+        let data = |object_id, reason_class| Denial::Data {
+            principal_id: "p",
+            action: "table.select",
+            object_id,
+            reason_class,
+        };
+        let org = Denial::OrgData {
+            principal_id: "p",
+            action: "org_grant.create",
+            object_id: "team/t",
+            reason_class: HIDDEN_REASON,
+        };
+        let widest = |d: &Denial<'_>| d.chain()[0].material();
+        let hidden = widest(&data("a", HIDDEN_REASON));
+        assert_eq!(hidden, widest(&data("b", HIDDEN_REASON)));
+        assert_eq!(hidden, widest(&org));
+        assert_ne!(hidden, widest(&data("a", "permission_denied")));
+        assert_eq!(data("a", HIDDEN_REASON).chain()[0].cap, 100);
     }
 
     #[test]

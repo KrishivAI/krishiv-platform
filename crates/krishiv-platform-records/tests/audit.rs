@@ -20,6 +20,7 @@ use krishiv_platform_store::records::audit::{
     ActorKind, AuditRecord, Change, Object, Outcome, Party, PrincipalKind, RecordTable,
     write_record,
 };
+use krishiv_platform_store::records::denials::HIDDEN_REASON;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{PersonId, PlatformId, ServicePrincipalId, WorkspaceId};
 use serde_json::{Value, json};
@@ -334,6 +335,61 @@ async fn a_member_sees_their_own_records_without_the_chain() -> TestResult {
         w.searches("audit_records").await?.is_empty(),
         "one's own records are read without one"
     );
+    Ok(())
+}
+
+/// A refusal that was answered as a missing object is not in the member's own list, and by its id it answers like a
+/// record that is not there; an admin reads it.
+#[tokio::test]
+async fn a_member_is_not_shown_their_refusals_of_hidden_objects() -> TestResult {
+    let w = World::new().await?;
+    let ws = RecordTable::Workspace;
+    let hidden = Outcome::Denied {
+        chain: None,
+        reason_class: Some(HIDDEN_REASON),
+    };
+    w.wrote(ws, w.bob, false, "compute.create", DENIED).await?;
+    let by_bob = w.wrote(ws, w.bob, false, "compute.delete", hidden).await?;
+    let by_bot = w.wrote(ws, w.bob, true, "compute.stop", hidden).await?;
+
+    let admin = w.app(w.ann, true)?;
+    let (_, all) = get(&admin, &w.home()).await?;
+    assert_eq!(
+        actions(&all),
+        ["compute.stop", "compute.delete", "compute.create"]
+    );
+    let id_of = |id: Uuid| {
+        all["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|i| i["id"].as_str())
+            .find(|text| text.ends_with(&id.to_string()))
+            .ok_or("the admin's list has no such record")
+    };
+    let (by_bob, by_bot) = (id_of(by_bob)?, id_of(by_bot)?);
+
+    let member = w.app(w.bob, false)?;
+    for query in ["", "?outcome=denied", "?object_id=ws_one"] {
+        let (status, own) = get(&member, &format!("{}{query}", w.home())).await?;
+        assert_eq!(status, StatusCode::OK, "{own}");
+        assert_eq!(actions(&own), ["compute.create"], "{query}");
+    }
+    let (_, none) = get(&member, &format!("{}?action=compute.delete", w.home())).await?;
+    assert_eq!(actions(&none), [""; 0]);
+    let agent = w.app(w.bot, false)?;
+    let (_, none) = get(&agent, &w.home()).await?;
+    assert_eq!(actions(&none), [""; 0]);
+
+    for id in [by_bob, by_bot] {
+        let uri = format!("{}/{id}", w.home());
+        let (status, body) = get(&member, &uri).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+        assert_eq!(body["error"]["code"], "not_found");
+        let (status, body) = get(&admin, &uri).await?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["reason_class"], HIDDEN_REASON);
+    }
     Ok(())
 }
 

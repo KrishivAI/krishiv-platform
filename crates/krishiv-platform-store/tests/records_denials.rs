@@ -11,7 +11,8 @@ use jiff::Timestamp;
 use krishiv_platform_store::queue::housekeeping::Housekeeping;
 use krishiv_platform_store::records::counters::RecordsCounters;
 use krishiv_platform_store::records::denials::{
-    CountSender, Denial, RefusalCount, RefusalKey, Verdict, add_refusal_counts, count_denial,
+    CountSender, Denial, HIDDEN_REASON, RefusalCount, RefusalKey, Verdict, add_refusal_counts,
+    count_denial,
 };
 use krishiv_platform_store::records::records_work;
 use krishiv_platform_store::roles::Role;
@@ -306,6 +307,57 @@ async fn one_principal_on_a_thousand_objects_gives_a_hundred_records_and_one_sum
         )]
     );
     assert_eq!(records(&mut admin).await?, (100, 0));
+    admin.close().await?;
+    Ok(())
+}
+
+/// What the caller may not see leaves no trace in what they may: a full cap of hidden refusals takes nothing of the
+/// visible ones, and each has its own summary.
+#[tokio::test]
+async fn hidden_refusals_do_not_use_up_the_cap_of_the_visible_ones() -> TestResult {
+    let db = TestDb::new().await?;
+    let (org, ws) = tenant(&db, 1).await?;
+    let mut admin = db.connect_admin().await?;
+    let objects: Vec<String> = (0..120).map(|i| format!("t{i}")).collect();
+    let (d, w, objects) = (&db, ws[0], &objects);
+    let (hidden, visible) = in_one_minute(&mut admin, move |minute| async move {
+        let of = |reason_class| {
+            objects.iter().map(move |object_id| Denial::Data {
+                principal_id: "p-1",
+                action: "table.select",
+                object_id,
+                reason_class,
+            })
+        };
+        let hidden = deny_many(d, org, w, BATCH, minute, of(HIDDEN_REASON)).await?;
+        let visible = deny_many(d, org, w, BATCH, minute, of("permission_denied")).await?;
+        Ok::<_, StoreError>((hidden, visible))
+    })
+    .await?;
+    assert_eq!((hidden, visible), (100, 100));
+    assert_eq!(
+        counters(&mut admin).await?,
+        [
+            row("org", "principal", 2, 240, 200),
+            row("ws", "identical", 200, 200, 200)
+        ]
+    );
+    age_and_sweep(&db, &mut admin).await?;
+    let mut reasons: Vec<_> = summaries(&mut admin)
+        .await?
+        .into_iter()
+        .map(|(_, level, count, action, reason, ..)| (level, count, action, reason))
+        .collect();
+    reasons.sort();
+    let summary = |reason: &str| {
+        (
+            "principal".to_owned(),
+            20,
+            "access.deny".to_owned(),
+            Some(reason.to_owned()),
+        )
+    };
+    assert_eq!(reasons, [summary(HIDDEN_REASON), summary("many_objects")]);
     admin.close().await?;
     Ok(())
 }
