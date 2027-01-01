@@ -4,6 +4,7 @@
 import type { Query, QueryClient } from "@tanstack/svelte-query";
 import type { components } from "#lib/api/schema.gen.ts";
 import { LIVE_POLL_MS } from "#lib/queries/live.ts";
+import { resetEach } from "#lib/queries/reset.ts";
 import { going } from "./runs.ts";
 import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
 import type { Pipeline, PipelineFile, PipelinePlan, PipelineVersion } from "./model.ts";
@@ -19,12 +20,13 @@ const AGAIN_MS = 30_000;
 /** Forgets what was read of the pipelines, also by a read on its way, which may be from before. What a page still shows
  *  is asked for again. `had`: the refused read had an answer before. One that had none can be asked each time what may
  *  still be read is shown, so that is then hidden only once in a while, else it would be asked for without end: in
- *  between it is asked for again where it stands. */
-function forgetAll(client: QueryClient, ws: string, had: boolean): void {
+ *  between it is asked for again where it stands. So is it after a `404` to such a read of one
+ *  thing (`gone`): that may be all that is gone, and when the workspace is, the others say so themselves. */
+function forgetAll(client: QueryClient, ws: string, had: boolean, gone: boolean): void {
   const read = { queryKey: pipelinesKey(ws), predicate: (q: Query) => q.state.data !== undefined };
   const last = forgot.get(client) ?? new Map<string, number>();
-  const hide = had || !(Math.abs(Date.now() - (last.get(ws) ?? -Infinity)) < AGAIN_MS);
-  void client.resetQueries({
+  const hide = had || (!gone && !(Math.abs(Date.now() - (last.get(ws) ?? -Infinity)) < AGAIN_MS));
+  resetEach(client, {
     queryKey: read.queryKey,
     predicate: (q) => (read.predicate(q) ? hide : q.state.fetchStatus !== "idle"),
   });
@@ -52,7 +54,9 @@ const readOf =
       if (error instanceof ApiError && [403, 404].includes(error.status) && !of.signal.aborted) {
         const had = of.client.getQueryData(of.queryKey) !== undefined;
         // Once this read has ended: it would else be cancelled, and who waits for it not hear why.
-        setTimeout(() => forgetAll(of.client, ws, had));
+        // A list is not found only when the workspace is not.
+        const gone = error.status === 404 && of.queryKey[3] !== "list";
+        setTimeout(() => forgetAll(of.client, ws, had, gone));
       }
       throw error;
     }

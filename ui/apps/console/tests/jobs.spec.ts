@@ -2221,3 +2221,29 @@ test("a job read by its name does not come back after the right to its workspace
   await expect(page).toHaveURL(new RegExp(`${named}$`));
   await expect(page.getByRole("main").getByText("You may not read this.").first()).toBeVisible();
 });
+
+for (const at of ["?tab=settings", "?tab=tasks", "", "/runs/run_212"])
+  test(`a list refused beside a job's page that may still be read does not break the page: ${at || "overview"}`, async ({
+    page,
+  }) => {
+    const overrides: Overrides = { [`GET ${WS}/jobs`]: { json: { items: [DAILY] } } };
+    await page.clock.setFixedTime(new Date(NOW));
+    const stubs = await stubApi(page, overrides);
+    await page.goto(`/w/acme/jobs/${DAILY.id}${at}`);
+    const title = page.getByRole("heading", { level: 1 });
+    await expect(title).toBeVisible();
+    await stubs.settled();
+    const before = await title.textContent();
+    // A job's tabs show it only by the way to the whole list, in the list beside the page.
+    const noList = page.locator(".jb-side").getByRole("link", { name: "All jobs", exact: true });
+    await expect(page.locator(".jb-side")).toBeVisible();
+    await expect(noList).toHaveCount(0);
+    const refused = { status: 403, json: { error: { code: "forbidden", message: "You may not read this." } } };
+    for (const list of ["jobs", "runs", "job-fires"]) overrides[`GET ${WS}/${list}`] = refused;
+    await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
+    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+    await expect((at.startsWith("/runs") ? page.getByText("You may not read this.") : noList).first()).toBeVisible();
+    await stubs.settled();
+    await expect(title).toHaveText(before ?? "");
+    await expect(title).toHaveCount(1);
+  });

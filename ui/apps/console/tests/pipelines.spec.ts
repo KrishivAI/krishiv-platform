@@ -245,6 +245,26 @@ test.describe("a pipeline", () => {
       await expect(page.getByText("orders_daily")).toHaveCount(0);
     });
 
+  for (const tab of ["", "?tab=settings", "?tab=versions", "?tab=schedule"])
+    test(`a read refused beside a pipeline that may still be read does not break the page: ${tab || "overview"}`, async ({
+      page,
+    }) => {
+      const overrides: Overrides = {};
+      const stubs = await open(page, `${PAGE}${tab}`, overrides);
+      const head = page.getByRole("heading", { level: 1 });
+      await expect(head).toBeVisible();
+      await stubs.settled();
+      const before = await head.textContent();
+      for (const rest of ["/updates", "/triggers"])
+        overrides[`GET ${ONE}${rest}`] = refusal(403, "KRISHIV_REFUSED", "Refused.");
+      const again = page.waitForResponse((r) => r.status() === 403);
+      await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
+      await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+      await again;
+      await stubs.idle();
+      await expect(head).toHaveText(before ?? "");
+    });
+
   test("one that a project manages can only be read", async ({ page }) => {
     await open(page, `${LIST}/pl_devices`);
     await expect(page.getByText("Managed by a project")).toBeVisible();
