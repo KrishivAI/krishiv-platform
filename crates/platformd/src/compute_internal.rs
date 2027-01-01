@@ -217,7 +217,7 @@ pub(crate) fn router_over(
     let metric_views = Protocol::new(METRIC_VIEWS_ROOT, metric_views, frame_error)
         .deadline(ICEBERG_DEADLINE)
         .body_limit(METRIC_VIEWS_BODY_LIMIT);
-    let router = ApiRouter::internal(table, Listener::ComputeInternal, auth)?
+    let router = ApiRouter::internal(table, Listener::ComputeInternal, auth.clone())?
         .mount(&ACCESS_CHECK, check_access)?
         .mount(&RENEW_GRANT, renew_grant)?
         .mount(&CLOSE_GRANT, close_grant)?
