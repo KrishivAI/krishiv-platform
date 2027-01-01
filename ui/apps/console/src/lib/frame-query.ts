@@ -4,8 +4,9 @@
 // workspace), then the resource, its id and its parameters, so signing out or changing workspace drops a whole
 // branch, and a change of a subject invalidates `[...root, subject]`. A workspace's keys sit under `w` so
 // that a workspace named `me`, `org` or `auth` is not one of those roots.
-import { MutationCache, QueryCache, QueryClient } from "@tanstack/svelte-query";
-import { ApiError } from "./api/client";
+import { hashKey, MutationCache, QueryCache, QueryClient } from "@tanstack/svelte-query";
+import { onOtherPerson, personIs, readPersonBy, sessionEnded } from "./person";
+import { api, ApiError, body } from "./api/client";
 
 /**
  * A `403` that says the session is restricted: it may only enrol a second step, so the console shows the enrolment,
@@ -34,8 +35,14 @@ export function makeQueryClient(
     if (error instanceof ApiError && error.status === 401) onUnauthenticated();
     else if (needsSecondFactor(error)) onSecondFactor();
   };
-  return new QueryClient({
-    queryCache: new QueryCache({ onError: on401 }),
+  const client = new QueryClient({
+    queryCache: new QueryCache({
+      onError: on401,
+      // Before a page sees who it is: what another person typed here is dropped.
+      onSuccess: (data, { queryHash }) => {
+        if (queryHash === hashKey(frameKeys.me())) personIs(data as { id: string });
+      },
+    }),
     mutationCache: new MutationCache({ onError: on401 }),
     defaultOptions: {
       queries: {
@@ -48,7 +55,28 @@ export function makeQueryClient(
       },
     },
   });
+  client.getQueryCache().subscribe((e) => {
+    if (e.type === "removed" && e.query.queryHash === hashKey(frameKeys.me())) sessionEnded();
+  });
+  // Asked even when the cache holds no person any more, as after a sign-out: a refetch would find nothing to ask for.
+  readPersonBy(() => {
+    const me = client.defaultQueryOptions({ queryKey: frameKeys.me(), queryFn: readMe });
+    return client.getQueryCache().build(client, me).fetch(me, { cancelRefetch: true });
+  });
+  // What was read for one person is not shown to the next: what a page shows now is read again. Of `me`, all but the
+  // person, who was just read.
+  onOtherPerson(
+    () =>
+      void client.resetQueries({
+        predicate: ({ queryKey: [root, ...rest] }) =>
+          root === "org" || root === "w" || (root === "me" && rest.length > 0),
+      }),
+  );
+  return client;
 }
+
+/** Who is signed in. */
+export const readMe = async () => body(await api.GET("/api/v1/me"));
 
 /** Changes that end more than their subject: the query branches they refresh besides their own. */
 const ALSO_REFRESHES: ReadonlyMap<string, readonly string[]> = new Map([

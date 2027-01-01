@@ -25,8 +25,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use krishiv_platform_api::sandboxes::{
-    CreateSandbox, KEEP_EVERY, RequestedBy, SandboxFuture, SandboxKey, SandboxOwner,
-    SandboxService, SandboxState, SandboxView, StopReason,
+    CreateSandbox, HomePath, InputFile, KEEP_EVERY, RequestedBy, ResultFile, SandboxFuture,
+    SandboxKey, SandboxOwner, SandboxService, SandboxState, SandboxView, StopReason,
 };
 use krishiv_platform_sandbox_backend::{Image, Mount, Profile, SandboxSize};
 use krishiv_platform_store::Store;
@@ -129,6 +129,10 @@ pub struct Launch {
     pub mounts: Vec<Mount>,
     /// The secrets given as files, the run-as token among them.
     pub secret_files: BTreeMap<FileName, Secret>,
+    /// The files put into its home; never a secret.
+    pub files: BTreeMap<HomePath, InputFile>,
+    /// The files of its home that are kept with the attempt's log.
+    pub results: Vec<ResultFile>,
 }
 
 /// Says what runs in an attempt's sandbox. It is asked only when no sandbox exists for the attempt.
@@ -463,6 +467,8 @@ impl Attempt<'_> {
                 env: launch.env,
                 mounts: launch.mounts,
                 secret_files: launch.secret_files,
+                files: launch.files,
+                results: launch.results,
                 deadline: Some(left(self.held.deadline)),
             };
             match self

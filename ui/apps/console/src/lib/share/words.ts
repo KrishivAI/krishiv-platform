@@ -5,6 +5,7 @@ import { addressOf } from "#lib/catalog/address.ts";
 import { nameParts } from "#lib/catalog/objects.ts";
 import * as k from "#lib/i18n/gen/kinds.ts";
 import * as m from "#lib/i18n/gen/share.ts";
+import { locale } from "#lib/i18n/runtime.svelte.ts";
 import type { Level } from "./levels.ts";
 
 const NAMES: Record<Level, () => string> = {
@@ -15,6 +16,17 @@ const NAMES: Record<Level, () => string> = {
   manage: m.levelManage,
 };
 export const levelWord = (level: Level): string => NAMES[level]();
+
+const VERBS: Record<string, () => string> = {
+  USE: m.verbUse,
+  READ: m.verbRead,
+  WRITE: m.verbWrite,
+  RUN: m.verbRun,
+  MANAGE: m.verbManage,
+};
+/** What a person holds when no level fits, in words. */
+export const verbWords = (verbs: readonly string[]): string =>
+  new Intl.ListFormat(locale()).format(verbs.map((v) => VERBS[v]?.() ?? v));
 
 /** Kinds that hold others: "Can use" opens them, no more, and "Can view" reads all that lies in them. */
 const HOLDERS = ["workspace", "catalog", "foreign_catalog", "schema"];
