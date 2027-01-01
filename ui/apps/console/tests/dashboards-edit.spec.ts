@@ -672,6 +672,79 @@ test("the same name sent again from the window opened anew makes one dashboard",
   expect(stubs.sent.filter((s) => s.method === "POST" && s.path === `${WS}/dashboards`)).toHaveLength(1);
 });
 
+/** Holds the answers of one kind of request until the returned call; counts what was asked. */
+async function hold(page: Page, method: string, path: string) {
+  let answer = (): void => undefined;
+  const held = new Promise<void>((done) => (answer = done));
+  const count = { asked: 0 };
+  await page.route(
+    (url) => url.pathname === path,
+    async (route) => {
+      if (route.request().method() !== method) return route.fallback();
+      count.asked++;
+      await held;
+      return route.fallback();
+    },
+  );
+  return { count, answer: () => answer() };
+}
+
+/** Sends "Weekly sales" from the "New dashboard" window. */
+const sendNew = async (page: Page) => {
+  await page.getByRole("main").getByRole("button", { name: "New", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "New dashboard" });
+  await dialog.getByLabel("Name").fill("Weekly sales");
+  await dialog.getByRole("button", { name: "Create" }).click();
+  return dialog;
+};
+/** The page looks again at what it shows, a minute later. */
+const lookAgain = async (page: Page) => {
+  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+};
+
+test("the next person's new dashboard is not the one the last person was still making", async ({ page }) => {
+  const overrides: Overrides = { ...editPage(), ...only("bi"), [`POST ${WS}/dashboards`]: MADE };
+  const { stubs } = await open(page, overrides, "/w/acme/dashboards");
+  const first = await hold(page, "POST", `${WS}/dashboards`);
+  const dialog = await sendNew(page);
+  await expect.poll(() => first.count.asked).toBe(1);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  overrides["GET /api/v1/me"] = { json: { ...ME, id: "usr_ben", name: "Ben Ito" } };
+  const asked = () => stubs.sent.filter((s) => s.path === "/api/v1/me").length;
+  const before = asked();
+  await lookAgain(page);
+  await expect.poll(asked).toBeGreaterThan(before);
+  await stubs.idle();
+  await sendNew(page);
+  await expect.poll(() => first.count.asked).toBe(2);
+  first.answer();
+  await expect(page).toHaveURL(`${SALES_PAGE}?change=1`);
+});
+
+test("a dashboard that was made is opened by the next try when who is signed in could not be read", async ({
+  page,
+}) => {
+  const overrides: Overrides = { ...editPage(), ...only("bi"), [`POST ${WS}/dashboards`]: MADE };
+  const { stubs } = await open(page, overrides, "/w/acme/dashboards");
+  const first = await hold(page, "POST", `${WS}/dashboards`);
+  const dialog = await sendNew(page);
+  await expect.poll(() => first.count.asked).toBe(1);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await sendNew(page);
+  await expect(dialog.getByRole("button", { name: "Creating" })).toBeVisible();
+  await stubs.idle();
+  overrides["GET /api/v1/me"] = { status: 503, json: { error: { code: "KRISHIV_UNAVAILABLE", message: "away" } } };
+  first.answer();
+  await expect(dialog.getByRole("button", { name: "Create", exact: true })).toBeVisible({ timeout: 15_000 });
+  overrides["GET /api/v1/me"] = { json: ME };
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(page).toHaveURL(`${SALES_PAGE}?change=1`);
+  expect(stubs.sent.filter((s) => s.method === "POST" && s.path === `${WS}/dashboards`)).toHaveLength(1);
+});
+
 test("a new dashboard is not made once another person is signed in", async ({ page }) => {
   const overrides: Overrides = { ...editPage(), ...only("bi"), [`POST ${WS}/dashboards`]: MADE };
   const { stubs } = await open(page, overrides, "/w/acme/dashboards");
