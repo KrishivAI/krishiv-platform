@@ -835,6 +835,23 @@ test("the same name makes one dashboard and opens it as it is now, changed in an
   expect(posts()).toBe(1);
 });
 
+test("a dashboard whose creation had no answer is opened as it is now by the next try", async ({ page }) => {
+  const away = { status: 503, json: { error: { code: "KRISHIV_UNAVAILABLE", message: "away" } } };
+  const overrides: Overrides = { ...editPage(), ...only("bi"), [`POST ${WS}/dashboards`]: away };
+  const { stubs } = await open(page, overrides, "/w/acme/dashboards");
+  const dialog = await sendNew(page);
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  // It was made all the same, and changed in another tab: the same key gets the first answer again.
+  overrides[`POST ${WS}/dashboards`] = MADE;
+  const now = held(2, { ...DOCUMENT, title: "Weekly sales, north", panels: [], variables: [] });
+  overrides[`GET ${WS}/dashboards/${SALES}`] = { json: now };
+  await dialog.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(page).toHaveURL(`${SALES_PAGE}?change=1`);
+  await expect(page.getByRole("heading", { level: 1, name: "Weekly sales, north" })).toBeVisible();
+  const posts = stubs.sent.filter((s) => s.method === "POST" && s.path === `${WS}/dashboards`);
+  expect(posts.length).toBeGreaterThan(1);
+});
+
 test("a dashboard made after its page was left is not opened", async ({ page }) => {
   const overrides: Overrides = { ...editPage(), ...only("bi"), [`POST ${WS}/dashboards`]: MADE };
   const { stubs } = await open(page, overrides, "/w/acme/dashboards");
