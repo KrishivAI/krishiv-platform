@@ -58,6 +58,8 @@ enum Fate {
     Runs,
     /// Ends with this end so long after it was made, which nobody sees before it is stopped.
     Unseen(End, Duration),
+    /// Ends with this end as soon as it is made, which a look finds only so long after that.
+    SeenLate(End, Duration),
     /// Destroyed, never started.
     NeverStarts,
     /// May not run.
@@ -170,7 +172,7 @@ impl SandboxService for Fake {
         Box::pin(async move {
             let mut manager = self.lock();
             let manager = &mut *manager;
-            let (fate, looks) = (manager.fate, manager.looks);
+            let (fate, looks, made) = (manager.fate, manager.looks, manager.made);
             manager.looks = looks.saturating_sub(1);
             if looks == 0 && matches!(fate, Fate::Vanishes) {
                 manager.sandboxes.remove(&key.id);
@@ -190,6 +192,17 @@ impl SandboxService for Fake {
                             SandboxState::Stopping
                         };
                         manager.fate = Fate::Ending(end, more.saturating_sub(1));
+                    }
+                    Fate::SeenLate(end, after) => {
+                        if sandbox.end.is_some() {
+                            sandbox.state = SandboxState::Destroyed;
+                        } else if made.is_some_and(|made| {
+                            Timestamp::now().duration_since(made).unsigned_abs() >= after
+                        }) {
+                            sandbox.state = SandboxState::Stopping;
+                            sandbox.end = Some(end);
+                            sandbox.finished_at = made;
+                        }
                     }
                     Fate::NeverStarts => {
                         sandbox.state = SandboxState::Destroyed;
@@ -592,6 +605,76 @@ async fn an_end_before_the_timeout_counts_though_it_is_seen_after() -> TestResul
         assert_eq!(drive(&db, &fake, &claim).await, Left::Ended);
         assert_eq!(fake.stops(), [StopReason::Deadline]);
         assert_eq!(first(&db, w).await?, expected, "{end:?} after {after} ms");
+    }
+    Ok(())
+}
+
+/// The manager's look after the timeout finds an end before it: the sandbox is not stopped for its deadline, so what it
+/// left is kept and names the model.
+#[tokio::test]
+async fn an_end_before_the_timeout_keeps_its_results_though_it_is_seen_after() -> TestResult {
+    for (exit, expected) in [
+        (0, "a 1 succeeded".to_owned()),
+        (1, format!("a 1 failed {MODEL_FAILED}")),
+    ] {
+        let (db, w) = run(json!([{
+            "key": "a",
+            "kind": "dbt",
+            "timeout_seconds": 1,
+            "dbt": {"project": "/Volumes/c/s/v/shop", "target_schema": "shop"},
+        }]))
+        .await?;
+        let fake = Fake::new(Fate::SeenLate(
+            End::Exited(exit),
+            Duration::from_millis(1500),
+        ));
+        let results = json!({"results": [
+            {"unique_id": "model.shop.daily", "status": "error", "message": "[X] no"},
+        ]});
+        fake.lock().results = Some(results.to_string().into_bytes());
+        let claim = claim_one(&db).await?;
+        let task = SandboxTask {
+            executor: executor(&db),
+            sandboxes: &fake,
+            launch: &fake,
+            timing: Timing {
+                close: Duration::from_secs(20),
+                ..timing()
+            },
+            keep_every: Duration::from_millis(1),
+            logs: Some(&fake),
+        };
+        assert_eq!(task.run(&claim).await, Left::Ended);
+        assert!(!fake.stops().contains(&StopReason::Deadline));
+        assert_eq!(first(&db, w).await?, expected);
+    }
+    Ok(())
+}
+
+/// A copy that takes the attempt over after its timeout compares the end with the timeout, not with the take-over.
+#[tokio::test]
+async fn an_end_found_after_a_late_take_over_is_compared_with_the_timeout() -> TestResult {
+    for (ago, expected) in [
+        (45, "a 1 succeeded"),
+        (15, "a 1 timed_out KRISHIV_JOB_TASK_TIMEOUT"),
+    ] {
+        let mut task = python("a");
+        task["timeout_seconds"] = json!(30);
+        let (db, w) = run(json!([task])).await?;
+        let fake = Fake::new(Fate::Runs);
+        let claim = claim_one(&db).await?;
+        let id = new_id();
+        // The timeout passed 30 s ago.
+        let taken = format!(
+            "UPDATE task_attempts SET executor_ref = '{id}', started_at = now() - interval '60 s'"
+        );
+        exec(&db, w, &taken).await?;
+        let mut over = view(id, SandboxState::Destroyed);
+        over.end = Some(End::Exited(0));
+        over.finished_at = Some(Timestamp::now().checked_sub(Duration::from_secs(ago))?);
+        fake.lock().sandboxes.insert(id, over);
+        assert_eq!(drive(&db, &fake, &claim).await, Left::Ended);
+        assert_eq!(first(&db, w).await?, expected, "ended {ago} s ago");
     }
     Ok(())
 }

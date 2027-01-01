@@ -433,7 +433,14 @@ describe("a dbt task", () => {
   it("takes a project in both forms of a volume's path", () => {
     const problem = (project: string) =>
       check(edited((t) => (t.dbt.project = project)))["/definition/tasks/0/dbt/project"];
-    for (const path of ["/Volumes/main/etl/shop", "/Volumes/a/b/c/x", "vol://main.etl.shop", "vol://main.etl.shop/dbt"])
+    for (const path of [
+      "/Volumes/main/etl/shop",
+      "/Volumes/a/b/c/",
+      "/Volumes/a/b/c/x",
+      "/Volumes/a/b/c/.x/..y/",
+      "vol://main.etl.shop",
+      "vol://main.etl.shop/dbt",
+    ])
       expect(problem(path)).toBeUndefined();
     for (const path of [
       "",
@@ -443,6 +450,14 @@ describe("a dbt task", () => {
       "vol://a.b",
       "vol://a..c",
       "vol://a.b.c.d/x",
+      "/Volumes/a/b/c/../x",
+      "/Volumes/a/b/c/x/.",
+      "/Volumes/a/b/c//x",
+      "/Volumes/a/b/c//",
+      "/Volumes/a/b/c/x//",
+      "vol://a.b.c/..",
+      "vol://a.b.c/x\\y",
+      "vol://a.b.c/x\ny",
       "a.b.c",
     ])
       expect(problem(path)).toBeDefined();

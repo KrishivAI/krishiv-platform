@@ -137,17 +137,35 @@ pub struct DbtDefinition {
     pub threads: u8,
 }
 
-/// Whether `project` names a volume in either form, with its three names, as the catalog reads it at the launch.
+/// The longest path of a folder in its volume, in bytes, as the volume store takes it.
+const MAX_FOLDER_BYTES: usize = 512;
+
+/// Whether `project` is a volume's path in either form, as the catalog reads it at the launch: the three names, and
+/// then a folder by the rules of the store's keys, with or without a `/` at its end.
 fn project_ok(project: &str) -> bool {
-    let named = |names: &[&str]| names.len() == 3 && names.iter().all(|name| !name.is_empty());
-    if let Some(path) = project.strip_prefix("/Volumes/") {
-        named(&path.split('/').take(3).collect::<Vec<_>>())
-    } else if let Some(path) = project.strip_prefix("vol://") {
-        let volume = path.split('/').next().unwrap_or_default();
-        named(&volume.split('.').collect::<Vec<_>>())
-    } else {
-        false
-    }
+    let (names, folder): (Vec<&str>, Option<&str>) =
+        if let Some(path) = project.strip_prefix("/Volumes/") {
+            let mut parts = path.splitn(4, '/');
+            (parts.by_ref().take(3).collect(), parts.next())
+        } else if let Some(path) = project.strip_prefix("vol://") {
+            let (volume, folder) = path
+                .split_once('/')
+                .map_or((path, None), |(volume, folder)| (volume, Some(folder)));
+            (volume.split('.').collect(), folder)
+        } else {
+            return false;
+        };
+    let folder = folder.unwrap_or_default();
+    let inside = folder.strip_suffix('/').unwrap_or(folder);
+    names.len() == 3
+        && names.iter().all(|name| !name.is_empty())
+        && !project.contains(char::is_control)
+        && inside.len() <= MAX_FOLDER_BYTES
+        && !inside.contains('\\')
+        && (folder.is_empty()
+            || !inside
+                .split('/')
+                .any(|segment| matches!(segment, "" | "." | "..")))
 }
 
 impl DbtDefinition {
@@ -616,6 +634,8 @@ mod tests {
             "vol://a.b.c",
             "vol://a.b.c/",
             "vol://a.b.c/x.y/z",
+            "vol://a.b.c/x/",
+            "/Volumes/a/b/c/.x/..y",
         ] {
             assert!(pointers(json!({"project": good})).is_empty(), "{good}");
         }
@@ -630,8 +650,21 @@ mod tests {
             "vol://a.b/c.d",
             "vol://a..c",
             "vol://a.b.c.d/x",
+            "/Volumes/a/b/c/../x",
+            "/Volumes/a/b/c/x/.",
+            "/Volumes/a/b/c//x",
+            "/Volumes/a/b/c//",
+            "/Volumes/a/b/c/x//",
+            "vol://a.b.c/..",
+            "vol://a.b.c/x\\y",
+            "vol://a.b.c/x\ny",
+            "/Volumes/a/b\u{0}/c",
         ] {
             assert_eq!(pointers(json!({"project": bad})), ["/project"], "{bad}");
+        }
+        for (length, problems) in [(512, 0), (513, 1)] {
+            let long = format!("/Volumes/a/b/c/{}/", "x".repeat(length));
+            assert_eq!(pointers(json!({"project": long})).len(), problems);
         }
     }
 

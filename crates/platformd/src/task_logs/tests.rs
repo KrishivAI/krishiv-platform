@@ -234,6 +234,69 @@ async fn a_result_lies_beside_the_log_of_its_attempt_and_is_written_once() -> Te
     Ok(())
 }
 
+/// A file in the store is a result only once the attempt's own sandbox is recorded to have left it.
+#[tokio::test]
+async fn a_result_is_read_only_when_its_sandbox_is_recorded_to_have_left_it() -> TestResult {
+    let db = TestDb::new().await?;
+    let root = tempfile::tempdir()?;
+    let logs = VolumeLogs {
+        store: db.store.clone(),
+        files: Files::Folder(FolderBackend::new(root.path())),
+        folders: Mutex::default(),
+        told: AtomicBool::new(false),
+    };
+    let writer = workspace(&db).await?;
+    hidden_volumes(&db, writer).await?;
+    let log = ended_run(&db, writer, 0).await?;
+    let (sandbox, by) = asked(&log);
+    let name: FileName = "run_results.json".parse()?;
+    logs.keep(sandbox, &by, &name, b"{}".to_vec()).await?;
+    let read = || logs.read_result(&log, &name, 100);
+    assert_eq!(read().await?, None, "no attempt names a sandbox");
+
+    let mut conn = db.connect_admin().await?;
+    sqlx::query(
+        "INSERT INTO task_attempts (org_id, workspace_id, run_id, task_key, repair_pass, attempt, state, \
+                                    task_kind, job_version_id, executor_ref) \
+         VALUES ($1, $2, $3, 'load', 0, 1, 'succeeded', 'dbt', gen_random_uuid(), $4)",
+    )
+    .bind(writer.org_id)
+    .bind(writer.workspace_id)
+    .bind(log.attempt.run_id)
+    .bind(sandbox.id.to_string())
+    .execute(&mut conn)
+    .await?;
+    for id in [sandbox.id.as_uuid(), Uuid::now_v7()] {
+        sqlx::query(
+            "INSERT INTO sandboxes (org_id, workspace_id, id, profile, owner_principal_id, requested_by, \
+                                    cpu_millis, memory_bytes, disk_bytes, network_policy, lease_until, hard_limit_at) \
+             VALUES ($1, $2, $3, 'task', $4, '{}', 1, 1, 1, '{}', now(), now())",
+        )
+        .bind(writer.org_id)
+        .bind(writer.workspace_id)
+        .bind(id)
+        .bind(writer.principal)
+        .execute(&mut conn)
+        .await?;
+    }
+    let mut record = async |own: bool, kept: &str| {
+        sqlx::query("UPDATE sandboxes SET results_kept = ARRAY[$3] WHERE (id = $1) = $2")
+            .bind(sandbox.id.as_uuid())
+            .bind(own)
+            .bind(kept)
+            .execute(&mut conn)
+            .await
+    };
+    assert_eq!(read().await?, None, "its sandbox left nothing");
+    record(false, name.as_str()).await?;
+    assert_eq!(read().await?, None, "another sandbox did");
+    record(true, "other.json").await?;
+    assert_eq!(read().await?, None, "its sandbox left another file");
+    record(true, name.as_str()).await?;
+    assert_eq!(read().await?, Some(b"{}".to_vec()));
+    Ok(())
+}
+
 /// The sandbox of the attempt of `log`, and what asked for it.
 fn asked(log: &LogKey) -> (SandboxKey, RequestedBy) {
     let sandbox = SandboxKey {

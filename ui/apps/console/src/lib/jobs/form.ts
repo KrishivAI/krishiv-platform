@@ -231,8 +231,9 @@ export function definitionOf(v: JobFormValues): JobDefinition {
 
 const KEY = /^[a-z][a-z0-9_]{0,63}$/;
 
-/** A folder of a volume; the server says what else is wrong with it. */
-const DBT_PROJECT = /^(\/Volumes(\/[^/]+){3}|vol:\/\/[^./]+(\.[^./]+){2})(\/|$)/;
+/** A volume or a folder in it, as the server's `project_ok` reads it but for the length. */
+const DBT_PROJECT =
+  /^(\/Volumes(\/[^/\p{Cc}]+){3}|vol:\/\/[^./\p{Cc}]+(\.[^./\p{Cc}]+){2})(\/(?!\.{1,2}(\/|$))[^/\\\p{Cc}]+)*\/?$/u;
 
 /** `auto`, `shared:<name>` or `job:<size>`, as the server's `compute_ok` reads it. */
 const COMPUTE = /^(auto|(shared|job):.+)$/s;

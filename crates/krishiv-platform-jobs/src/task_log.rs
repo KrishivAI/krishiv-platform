@@ -94,6 +94,7 @@ pub trait LogStore: fmt::Debug + Send + Sync + 'static {
     fn read_output<'a>(&'a self, key: &'a LogKey) -> LogFuture<'a, Option<Vec<u8>>>;
 
     /// The file the attempt's sandbox left under `name`; `None` when none is kept or it has more than `most` bytes.
+    /// Only a file the sandbox manager recorded as kept counts: a write it gave up on can still land later.
     fn read_result<'a>(
         &'a self,
         _key: &'a LogKey,
