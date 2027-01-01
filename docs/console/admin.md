@@ -60,6 +60,9 @@ sends no email. To email it, name the person's address in the request, once you 
 Any address other than the one stored for the person is refused and nothing is reset. Capital letters count before the
 `@`, because `Ana@` and `ana@` can be two mailboxes.
 
+A reset link that is still open stops working when the person changes their password or signs in through your identity
+provider. Someone who signed in through the provider and wants a password again needs a new link from you.
+
 **Resend** follows the same rule for a person who was suspended before, because they may have used the account. You get
 the link and no email is sent. Anyone else who has not accepted their invitation gets the new link by email, if your
 organization has a mail server. Of the people invited before the upgrade to this release, those who were
