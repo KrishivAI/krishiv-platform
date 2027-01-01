@@ -120,9 +120,11 @@ echo 'external-check: an outside database runs'
 
 call 200 GET /api/v1/org/workspaces
 ws=$(jq -er '.items[0].id' "$tmp/out") || fail 'no workspace after setup'
+# The workspace's own catalog has its name.
+main=$(jq -er '.items[0].name' "$tmp/out") || fail 'the workspace has no name'
 call 200 GET "/api/v1/w/$ws/catalogs"
-catalog=$(jq -er '[.items[] | select(.name == "main")][0].id' "$tmp/out") \
-  || fail "no catalog main: $(head -c 400 "$tmp/out")"
+catalog=$(jq -er --arg n "$main" '[.items[] | select(.name == $n)][0].id' "$tmp/out") \
+  || fail "no catalog $main: $(head -c 400 "$tmp/out")"
 echo '{"name":"external_check"}' >"$tmp/schema.json"
 call 201 POST "/api/v1/w/$ws/catalogs/$catalog/schemas" "$tmp/schema.json"
 schema=$(jq -er '.id' "$tmp/out") || fail 'the schema has no id'
@@ -130,8 +132,8 @@ schema=$(jq -er '.id' "$tmp/out") || fail 'the schema has no id'
 schema="$schema" password="$password" jq -n \
   '{schema_id: env.schema, name: "orders_password", value: env.password}' >"$tmp/secret.json"
 call 201 POST "/api/v1/w/$ws/secrets" "$tmp/secret.json"
-jq -n --arg host "$name" --rawfile ca "$tmp/ca.crt" \
-  '{name: "external_check", kind: "postgres", secret_refs: {password: "main.external_check.orders_password"},
+jq -n --arg host "$name" --arg secret "$main.external_check.orders_password" --rawfile ca "$tmp/ca.crt" \
+  '{name: "external_check", kind: "postgres", secret_refs: {password: $secret},
     options: {host: $host, database: "orders", user: "krishiv_reader", tls_ca: $ca}}' >"$tmp/connection.json"
 call 201 POST "/api/v1/w/$ws/connections" "$tmp/connection.json"
 connection=$(jq -er '.id' "$tmp/out") || fail 'the connection has no id'

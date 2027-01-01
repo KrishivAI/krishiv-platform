@@ -2543,17 +2543,21 @@ dependencies = [
  "hyper",
  "hyper-util",
  "krishiv-notebook-format",
+ "krishiv-platform-external-postgres",
  "krishiv-platform-http",
  "krishiv-platform-kernel-relay",
+ "krishiv-platform-outbound",
  "krishiv-platform-telemetry",
  "krishiv-platform-types",
  "p256",
+ "rustix",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "toml 1.2.3+spec-1.1.0",
  "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -2667,6 +2671,7 @@ name = "krishiv-platform-catalog"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64 0.23.1",
  "codspeed-divan-compat",
  "flate2",
  "futures-util",
