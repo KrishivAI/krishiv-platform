@@ -287,8 +287,11 @@ A change that leaves a slot out keeps its secret. `replication_password` sent as
 ### Store a password
 
 A secret is an object of a schema, like a table. Its value is stored encrypted, and no call gives it back: a list, a
-secret's own entry, the audit log and the events name the secret and never its value. You need `CREATE SECRET` on the
-schema, or to be a workspace admin. The schema cannot be one of a foreign catalog.
+secret's own entry, the audit log and the events name the secret and never its value. You need `CREATE SECRET` and `USE`
+on the schema, or to be a workspace admin. The schema cannot be one of a foreign catalog.
+
+In the console, **Settings > Secrets** lists the secrets that you may see. There you add one, replace its value, change
+its comment and drop it. The API does the same:
 
 `POST /api/v1/w/{ws}/secrets` creates one:
 

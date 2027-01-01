@@ -123,7 +123,7 @@ const CATALOG: [&str; 15] = [
 ];
 
 /// The secrets, which have no call here: this server has no root key, so none gets a value. `platformd`'s
-/// `secret_routes` tests hold the records of their allowed and refused calls. A failed call leaves none.
+/// `secret_routes` tests hold the records of their allowed, refused and failed calls.
 const SECRETS: [&str; 3] = ["create_secret", "patch_secret", "rotate_secret"];
 
 /// The shared results, which have no call here: a share is made from a finished statement of a running compute, and

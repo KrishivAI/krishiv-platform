@@ -18,12 +18,16 @@
 //! `GET /objects/{id}`; the sandbox's `GET /internal/compute/v1/secrets/{name}:value` waits for the owner (NB-R9)
 //! and is not here.
 
+use std::fmt;
+use std::marker::PhantomData;
 use std::net::Ipv6Addr;
 
 use krishiv_platform_api::openapi::{Answer, Doc, page_of, schema};
 use krishiv_platform_api::{Audit, Credential, Method, QueryParam, RouteEntry, VersionField};
 use krishiv_platform_types::Secret;
-use serde::{Deserialize, Serialize};
+use serde::de::value::MapAccessDeserializer;
+use serde::de::{Error as _, MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 use utoipa::ToSchema;
 
 /// The class of a `PATCH` (or `ALTER SECRET`) that names the kind or the host.
@@ -220,6 +224,65 @@ pub struct SecretItem {
     pub version: i64,
 }
 
+/// A `T` read from a JSON object only. A derived struct also reads an array, its fields in their order, so a bare
+/// `["…"]` would be a new value. The error of any other body names nothing of it, as serde's own does: it may be the
+/// value itself.
+#[derive(Debug, Clone)]
+pub struct Fields<T>(pub T);
+
+struct FieldsVisitor<T>(PhantomData<T>);
+
+/// The refusal of a body that is no object, whatever it holds.
+fn no_fields<T, E: serde::de::Error>() -> Result<T, E> {
+    Err(E::custom("it is not a set of named fields"))
+}
+
+impl<'de, T: Deserialize<'de>> Visitor<'de> for FieldsVisitor<T> {
+    type Value = Fields<T>;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a set of named fields")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+        T::deserialize(MapAccessDeserializer::new(map)).map(Fields)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, _: A) -> Result<Self::Value, A::Error> {
+        no_fields()
+    }
+
+    fn visit_str<E: serde::de::Error>(self, _: &str) -> Result<Self::Value, E> {
+        no_fields()
+    }
+
+    fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<Self::Value, E> {
+        no_fields()
+    }
+
+    fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<Self::Value, E> {
+        no_fields()
+    }
+
+    fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<Self::Value, E> {
+        no_fields()
+    }
+
+    fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<Self::Value, E> {
+        no_fields()
+    }
+
+    fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+        no_fields()
+    }
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Fields<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(FieldsVisitor(PhantomData))
+    }
+}
+
 /// `POST /secrets` body: a new secret and its first value. The console and the CLI send it; SQL from a console
 /// cell is refused, as the value would sit in the query history.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
@@ -326,13 +389,13 @@ impl SecretPatch {
 }
 
 /// Reads a value with an error that does not repeat it, as serde's own does with a number.
-fn unnamed<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Secret, D::Error> {
-    Secret::deserialize(deserializer).map_err(|_| serde::de::Error::custom("`value` is not a text"))
+fn unnamed<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Secret, D::Error> {
+    Secret::deserialize(deserializer).map_err(|_| D::Error::custom("`value` is not a text"))
 }
 
 fn present<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
 where
-    D: serde::Deserializer<'de>,
+    D: Deserializer<'de>,
     T: Deserialize<'de>,
 {
     Option::<T>::deserialize(deserializer).map(Some)
@@ -380,11 +443,12 @@ pub static SECRETS: RouteEntry = RouteEntry::new(
     Audit::ReadNotRecorded,
 )
 .phase(2)
-.lists(&["full_name", "id"])
+.lists(&["the names of its catalog, schema and itself, by their bytes", "id"])
 .query(SECRETS_QUERY)
 .doc(Doc {
     operation_id: "list_secrets",
-    summary: "The secrets the caller may see, by dotted name then id; no value in any item.",
+    summary: "The secrets the caller may see, by the names of their catalog, schema and themselves; no value in any \
+              item.",
     request: None,
     answers: &[Answer::json(
         200,
@@ -401,6 +465,7 @@ pub static SECRET_CREATE: RouteEntry = RouteEntry::new(
     Audit::Action("secret.create"),
 )
 .phase(2)
+.records_own_denials()
 .secret_request()
 .doc(Doc {
     operation_id: "create_secret",
@@ -413,7 +478,7 @@ pub static SECRET_CREATE: RouteEntry = RouteEntry::new(
         TOO_LARGE_413,
         Answer::empty(
             403,
-            "`permission_denied`: no `CREATE SECRET` on the schema. `quota_exceeded`: objects per schema.",
+            "`permission_denied`: no `CREATE SECRET` or no `USE` on the schema. `quota_exceeded`: objects per schema.",
         ),
         Answer::empty(404, "No such schema, or the caller cannot see it."),
         Answer::empty(409, "`conflict`: a live secret of the schema has the name."),
@@ -429,6 +494,7 @@ pub static SECRET_ROTATE: RouteEntry = RouteEntry::new(
     Audit::Action("secret.rotate"),
 )
 .phase(2)
+.records_own_denials()
 .secret_request()
 .doc(Doc {
     operation_id: "rotate_secret",
@@ -461,6 +527,7 @@ pub static SECRET_PATCH: RouteEntry = RouteEntry::new(
     Audit::Action("secret.update"),
 )
 .phase(2)
+.records_own_denials()
 .versioned(VersionField::Version)
 .doc(Doc {
     operation_id: "patch_secret",

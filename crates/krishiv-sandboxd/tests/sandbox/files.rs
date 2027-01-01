@@ -11,21 +11,18 @@ use krishiv_sandbox_protocol::{
 
 use rustix::process::{Pid, Signal, kill_process};
 
-use crate::support::{Sandbox, refused, runs, until};
+use crate::support::{CONTROL, Sandbox, refused, runs, until};
 
 fn put(sandbox: &Sandbox, path: &str, size: u64, pieces: &[&[u8]]) -> Option<DataReply> {
-    let mut connection = sandbox.data();
-    let path = path.to_owned();
-    connection.send(&DataRequest::Put(PutFile {
-        path,
+    sandbox.data().put(file(path, size), pieces)
+}
+
+fn file(path: &str, size: u64) -> PutFile {
+    PutFile {
+        path: path.to_owned(),
         size,
         mode: 0o640,
-    }));
-    for piece in pieces {
-        connection.send(&DataRequest::Chunk(Bytes(piece.to_vec())));
     }
-    connection.send(&DataRequest::End);
-    connection.next()
 }
 
 fn get(sandbox: &Sandbox, path: &str, max_size: u64) -> Result<Vec<u8>, RefusalCode> {
@@ -141,9 +138,130 @@ fn a_link_does_not_lead_out_of_the_sandbox() {
 }
 
 #[test]
-fn a_path_must_be_absolute() {
+fn a_relative_path_is_one_in_the_home() {
     let sandbox = Sandbox::ready();
-    assert_eq!(get(&sandbox, "home/data", 1), Err(RefusalCode::Invalid));
+    let done = Some(DataReply::Done);
+    assert_eq!(put(&sandbox, "a/b/data", 3, &[b"new"]), done);
+    assert_eq!(put(&sandbox, "a/b/more", 4, &[b"more"]), done);
+    assert_eq!(put(&sandbox, "top", 3, &[b"top"]), done);
+    assert_eq!(sandbox.sh("cat a/b/data a/b/more top").ok(), "newmoretop");
+    assert_eq!(get(&sandbox, "a/b/data", 3), Ok(b"new".to_vec()));
+    assert_eq!(get(&sandbox, "a/none", 3), Err(RefusalCode::NotFound));
+    // An absolute path makes no folder.
+    let absent = sandbox.text("home/none/data");
+    refused(put(&sandbox, &absent, 1, &[b"x"]), RefusalCode::NotFound);
+}
+
+#[test]
+fn a_relative_path_only_goes_down() {
+    let sandbox = Sandbox::ready();
+    for path in [
+        "",
+        ".",
+        "..",
+        "../outside/secret",
+        "a/../../outside/secret",
+        "a//b",
+        "a/",
+        "./a",
+        "a\0b",
+    ] {
+        let refusal = Err(RefusalCode::Invalid);
+        assert_eq!(get(&sandbox, path, 100), refusal, "{path:?}");
+        refused(put(&sandbox, path, 1, &[b"x"]), RefusalCode::Invalid);
+    }
+    symlink(sandbox.path("outside"), sandbox.path("home/folder")).unwrap();
+    for path in ["folder/secret", "folder/new/file"] {
+        refused(put(&sandbox, path, 1, &[b"x"]), RefusalCode::Invalid);
+    }
+    assert!(!sandbox.path("outside/new").exists());
+}
+
+/// User code decides what is in the home, and may read more than the home: a link must not hand that out as a file of
+/// the home.
+#[test]
+fn a_relative_path_follows_no_link() {
+    let readable = tempfile::tempdir().unwrap();
+    std::fs::write(readable.path().join("data"), "of a mount").unwrap();
+    let mount = readable.path().to_owned();
+    let sandbox = Sandbox::start(|c| c.limits.read.push(mount));
+    sandbox.first_control().give_identity();
+    sandbox.sh("mkdir real; printf mine > real/data").ok();
+    for (target, link) in [
+        (sandbox.path("identity/token"), "token"),
+        (sandbox.path("identity"), "identity"),
+        (readable.path().join("data"), "file"),
+        (readable.path().to_owned(), "mount"),
+        (PathBuf::from("real/data"), "own"),
+        (PathBuf::from("real"), "folder"),
+    ] {
+        symlink(target, sandbox.path("home").join(link)).unwrap();
+    }
+    // User code itself reads through them.
+    assert_eq!(
+        sandbox.sh("cat token mount/data").ok(),
+        "the-first-tokenof a mount"
+    );
+    for path in [
+        "token",
+        "identity/token",
+        "file",
+        "mount/data",
+        "own",
+        "folder/data",
+    ] {
+        assert_eq!(
+            get(&sandbox, path, 100),
+            Err(RefusalCode::Invalid),
+            "{path}"
+        );
+    }
+    assert_eq!(get(&sandbox, "real/data", 100), Ok(b"mine".to_vec()));
+    refused(
+        put(&sandbox, "folder/data", 1, &[b"x"]),
+        RefusalCode::Invalid,
+    );
+    // A link in the file's own place is replaced, and not what it leads to.
+    assert_eq!(put(&sandbox, "own", 3, &[b"new"]), Some(DataReply::Done));
+    assert_eq!(sandbox.sh("cat own real/data").ok(), "newmine");
+}
+
+#[test]
+fn a_folder_is_listed_by_its_absolute_path_only() {
+    let sandbox = Sandbox::ready();
+    let mut connection = sandbox.data();
+    connection.send(&DataRequest::List(ListFiles {
+        path: "folder".to_owned(),
+        max_entries: 1,
+    }));
+    refused(connection.next(), RefusalCode::Invalid);
+}
+
+/// The command of a task starts with the identity, so its files come before.
+#[test]
+fn a_file_goes_in_before_the_identity_and_nothing_comes_out() {
+    let sandbox = Sandbox::start(|_| ());
+    let mut first = sandbox.first_control();
+    let early = |path: &str| {
+        let mut connection = sandbox.connect();
+        let reply = connection.open_data_with(Some(CONTROL));
+        assert!(matches!(reply, DataReply::Opened(_)), "{reply:?}");
+        connection.put(file(path, 3), &[b"new"])
+    };
+    // Only who shows the control credential.
+    refused(
+        put(&sandbox, "in/data", 3, &[b"new"]),
+        RefusalCode::NotReady,
+    );
+    assert!(!sandbox.path("home/in").exists());
+    assert_eq!(early("in/data"), Some(DataReply::Done));
+    assert_eq!(get(&sandbox, "in/data", 3), Err(RefusalCode::NotReady));
+    // Only into the home.
+    let absolute = sandbox.text("home/more");
+    refused(early(&absolute), RefusalCode::NotAllowed);
+    assert!(!sandbox.path("home/more").exists());
+    first.give_identity();
+    assert_eq!(get(&sandbox, "in/data", 3), Ok(b"new".to_vec()));
 }
 
 /// The helper process of an operation that has begun.

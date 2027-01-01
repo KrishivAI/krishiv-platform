@@ -7,5 +7,8 @@
   "changedTitle": "Changed since you opened it",
   "changedBody": "Someone saved {name} after you opened it. Your text is still here and is not saved over theirs.",
   "openTheirs": "Open their version",
-  "saveCopy": "Save mine as a copy"
+  "saveCopy": "Save mine as a copy",
+  "managedTitle": "A project manages this query",
+  "managedBody": "It changes only in that project, so your changes are not saved here. Save them as a copy to keep them.",
+  "dropMine": "Drop my changes"
 }

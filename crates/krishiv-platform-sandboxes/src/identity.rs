@@ -189,6 +189,13 @@ impl IdentityMaker {
 }
 
 impl Identities for IdentityMaker {
+    fn check<'a>(&'a self, sandbox: &'a Row) -> SeamFuture<'a, (), IdentityError> {
+        Box::pin(async move {
+            let by = parse_requested_by(&sandbox.requested_by).map_err(unavailable)?;
+            self.owners.may_run(sandbox, &by).await
+        })
+    }
+
     fn files<'a>(
         &'a self,
         sandbox: &'a Row,

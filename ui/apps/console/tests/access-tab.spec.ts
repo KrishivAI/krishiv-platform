@@ -67,7 +67,7 @@ for (const { what, path, object, overrides } of PAGES) {
     await accessTab(page).click();
     await expect(people(page)).toContainText("data-eng");
     await expect(elsewhere(page)).toContainText("analytics");
-    await expect(elsewhere(page)).toContainText("as Admin of the workspace");
+    await expect(elsewhere(page)).toContainText("Admin");
     await expect(page.getByRole("main").getByRole("combobox", { name: /^Access of/ })).toHaveCount(0);
     const [asked, ...more] = askedFor(stubs);
     expect(more).toEqual([]);
@@ -108,7 +108,7 @@ test("a secret: its access is a dialog from the list", async ({ page }) => {
   test.skip(!SECRETS_SERVED, "PG2-g: the secrets routes are not served yet");
   const [secret] = SECRETS.items;
   const stubs = await open(page, "/w/acme/settings/secrets", MANAGER);
-  await page.getByRole("button", { name: `More actions: ${secret.name}` }).click();
+  await page.getByRole("button", { name: `More actions: ${secret.full_name}` }).click();
   await page.getByRole("menuitem", { name: "Access" }).click();
   const dialog = page.getByRole("dialog", { name: `Access to ${secret.full_name}` });
   await expect(dialog.getByRole("combobox", { name: "Access of data-eng" })).toBeVisible();

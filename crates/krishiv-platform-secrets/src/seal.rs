@@ -107,6 +107,9 @@ fn layout_ok(bytes: &[u8]) -> bool {
 pub enum Purpose {
     /// An identity's TOTP seed. Fields: the principal, the credential and the credential's kind.
     IdentityTotp,
+    /// The password of an organization's mail server. Fields: the host, the port (its decimal text) and the user
+    /// name, so a password set for one server does not open for another.
+    MailPassword,
     /// A webhook's signing secret. Fields: the workspace, the endpoint and the secret's generation (u64
     /// big-endian), so the previous secret copied into the current slot does not open as the current one.
     WebhookSigning,
@@ -118,6 +121,7 @@ impl Purpose {
     pub const fn label(self) -> &'static str {
         match self {
             Self::IdentityTotp => "identity.totp",
+            Self::MailPassword => "mail.password",
             Self::WebhookSigning => "webhook.signing",
         }
     }
@@ -126,7 +130,7 @@ impl Purpose {
     #[must_use]
     pub const fn fields(self) -> usize {
         match self {
-            Self::IdentityTotp | Self::WebhookSigning => 3,
+            Self::IdentityTotp | Self::MailPassword | Self::WebhookSigning => 3,
         }
     }
 
@@ -199,10 +203,14 @@ mod tests {
 
     #[test]
     fn purposes_have_distinct_labels_and_check_their_field_count() {
-        assert_ne!(
-            Purpose::IdentityTotp.label(),
-            Purpose::WebhookSigning.label()
-        );
+        let labels: std::collections::HashSet<_> = [
+            Purpose::IdentityTotp,
+            Purpose::MailPassword,
+            Purpose::WebhookSigning,
+        ]
+        .map(Purpose::label)
+        .into();
+        assert_eq!(labels.len(), 3);
         let three: [&[u8]; 3] = [b"w", b"e", &1_u64.to_be_bytes()];
         assert!(Purpose::WebhookSigning.check(&three).is_ok());
         assert!(matches!(

@@ -1,0 +1,1 @@
+- Internal: the lineage test stores its event yesterday instead of on a fixed date, which had left the days a new database keeps.
