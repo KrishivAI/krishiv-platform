@@ -30,9 +30,10 @@
           .catch(async (e: unknown) => {
             // What may no longer be read was read by that name too, on the jobs' pages: all of it, as a person who was
             // taken out of the workspace gets this same 404 for each of its jobs. What is still theirs is read anew.
-            if (at !== name && e instanceof ApiError && [403, 404].includes(e.status)) {
+            // A 403 under the page's own name has done so already (`orGone`).
+            if (e instanceof ApiError && (e.status === 404 || (e.status === 403 && at !== name))) {
               const { client, queryKey } = of;
-              const { forgetAll } = await import("#lib/jobs/refused.ts");
+              const { forgetAll } = await import("#lib/jobs/unlist.ts");
               // Once this read has ended, as `orGone` does.
               setTimeout(() => forgetAll(client, name, true, queryKey));
             }
