@@ -557,12 +557,12 @@ describe("rebase: a save after someone else's", () => {
   });
   it("leaves out a step they removed, and takes the other kind they made one, unless it was changed here", () => {
     const fresh = theirs((d) => {
-      d.tasks = [{ key: "extract", kind: "python", file: "x.py" }];
+      d.tasks = [{ key: "extract", kind: "run_job", job: "other" }];
     });
     const v = form((f) => f.tasks.push(emptyTask("more")));
     const out = rebase(v, JOB, fresh).tasks;
     expect(out.map((t) => [t.key, t.kind])).toEqual([
-      ["extract", "python"],
+      ["extract", "run_job"],
       ["more", "sql"],
     ]);
     // A step here follows it.
@@ -637,7 +637,7 @@ describe("rebase: a save after someone else's", () => {
   });
   it("keeps a step that is new here, and one they removed or made another kind while it was changed here", () => {
     const fresh = theirs((d) => {
-      d.tasks = [{ key: "extract", kind: "python", file: "x.py" }];
+      d.tasks = [{ key: "extract", kind: "run_job", job: "other" }];
     });
     const v = jobForm(JOB);
     v.tasks[0]!.statements = ["SELECT 2"];
@@ -655,7 +655,7 @@ describe("rebase: a save after someone else's", () => {
     ] as typeof before.definition.tasks;
     for (const gone of [false, true]) {
       const on = structuredClone(before);
-      on.definition.tasks[2] = { key: "load", kind: "python", file: "x.py", after: ["up"], run_if: "all_done" };
+      on.definition.tasks[2] = { key: "load", kind: "run_job", job: "other", after: ["up"], run_if: "all_done" };
       if (gone) on.definition.tasks.splice(1, 1);
       const v = jobForm(before);
       v.tasks[2]!.statements = ["SELECT 3"];
@@ -675,7 +675,7 @@ describe("rebase: a save after someone else's", () => {
     ] as typeof before.definition.tasks;
     const on = structuredClone(before);
     on.definition.tasks[1] = { key: "ok", kind: "sql", statements: ["SELECT 5"], after: ["up"] };
-    on.definition.tasks[2] = { key: "load", kind: "python", file: "x.py", after: ["ok"] };
+    on.definition.tasks[2] = { key: "load", kind: "run_job", job: "other", after: ["ok"] };
     const v = jobForm(before);
     v.tasks[2]!.statements = ["SELECT 3"];
     const out = rebased(v, before, on);
@@ -689,7 +689,7 @@ describe("rebase: a save after someone else's", () => {
     before.definition.tasks = [
       { key: "up", kind: "sql", statements: ["SELECT 1"] },
       { key: "ok", kind: "condition", expression: "tasks.up.state == 'succeeded'", after: ["up"] },
-      { key: "load", kind: "container", image: "a/b:1", command: ["run"], after: ["ok"], when: { ok: true } },
+      { key: "load", kind: "run_job", job: "other", parameters: { day: "1" }, after: ["ok"], when: { ok: true } },
     ] as typeof before.definition.tasks;
     const on = structuredClone(before);
     on.definition.tasks[2] = { key: "load", kind: "sql", statements: ["SELECT 5"], after: ["ok"], when: { ok: false } };
@@ -700,8 +700,57 @@ describe("rebase: a save after someone else's", () => {
     v.tasks[2]!.retries = "3";
     const tasks = definitionOf(rebase(rebase(v, before, on), on, again)).tasks;
     expect(tasks[0]?.statements).toEqual(["SELECT 9"]);
-    expect(tasks[2]).toMatchObject({ kind: "container", image: "a/b:1", command: ["run"], when: { ok: true } });
+    expect(tasks[2]).toMatchObject({ kind: "run_job", job: "other", parameters: { day: "1" }, when: { ok: true } });
     expect([tasks[2]?.retries, tasks[2]?.run_if]).toEqual([3, undefined]);
+  });
+  it("keeps a loop as it is that they removed, also when its old name is another step's by the next conflict", () => {
+    const before = structuredClone(JOB);
+    const loop = {
+      key: "each",
+      kind: "for_each",
+      items: ["a", "b"],
+      task: { kind: "sql", statements: ["SELECT :item"] },
+    };
+    before.definition.tasks = [
+      { key: "up", kind: "sql", statements: ["SELECT 1"] },
+      loop as unknown as (typeof before.definition.tasks)[number],
+    ];
+    const on = structuredClone(before);
+    on.definition.tasks.pop();
+    const again = structuredClone(on);
+    again.definition.tasks.push({ key: "each", kind: "sql", statements: ["SELECT 5"], after: ["up"] });
+    const v = jobForm(before);
+    v.tasks[1]!.key = "mine";
+    settleKeys(v);
+    // Each conflict after that one is on the version the last one showed.
+    const third = structuredClone(again);
+    third.definition.tasks[1]!.statements = ["SELECT 6"];
+    const two = rebase(rebase(v, before, on), on, again);
+    for (const [out, sql] of [
+      [two, "SELECT 5"],
+      [rebase(two, again, third), "SELECT 6"],
+    ] as const) {
+      const tasks = definitionOf(out).tasks;
+      expect(tasks.map((t) => t.key).sort()).toEqual(["each", "mine", "up"]);
+      expect(tasks.find((t) => t.key === "mine")).toMatchObject({ ...loop, key: "mine", after: [] });
+      expect(tasks.find((t) => t.key === "each")).toMatchObject({ kind: "sql", statements: [sql], after: ["up"] });
+      expect(check(out)).toEqual({});
+    }
+  });
+  it("takes the branch they put a step on after a condition named constructor", () => {
+    const before = structuredClone(JOB);
+    before.definition.tasks = [
+      { key: "up", kind: "sql", statements: ["SELECT 1"] },
+      { key: "constructor", kind: "condition", expression: "tasks.up.state == 'succeeded'", after: ["up"] },
+      { key: "load", kind: "sql", statements: ["SELECT 2"], after: ["constructor"] },
+    ] as typeof before.definition.tasks;
+    const on = structuredClone(before);
+    on.definition.tasks[2]!.when = { constructor: true } as unknown as Record<string, boolean>;
+    const v = jobForm(before);
+    v.tasks[2]!.retries = "3";
+    const load = definitionOf(rebase(v, before, on)).tasks[2];
+    expect(load?.retries).toBe(3);
+    expect(Object.entries(load?.when ?? {})).toEqual([["constructor", true]]);
   });
   it("does not take two new steps for one that run on a branch there and always here", () => {
     const before = structuredClone(JOB);
