@@ -137,15 +137,32 @@ test("New secret names what is missing and sends nothing", async ({ page }) => {
   expect(sentTo(stubs, "POST", `${W}/secrets`)).toHaveLength(0);
 });
 
+/** From now on notes what the value's field holds at the moment the dialog closes, and reads it. */
+async function atClose(page: Page) {
+  await page.evaluate(() => {
+    const dialog = document.querySelector<HTMLDialogElement>("dialog[open]");
+    const field = dialog?.querySelector("textarea");
+    if (!dialog || !field) throw new Error("no open form with a value");
+    const close = dialog.close.bind(dialog);
+    dialog.close = () => {
+      document.body.dataset.atClose = `held:${field.value}`;
+      close();
+    };
+  });
+  return () => page.evaluate(() => document.body.dataset.atClose);
+}
+
 test("a refused value stays to be sent again, and is gone when the form closes", async ({ page }) => {
   await open(page, { [`POST ${W}/secrets`]: { status: 403, json: ERROR("permission_denied") } });
   const form = await fillNew(page);
   await form.getByRole("button", { name: "Create secret" }).click();
   await expect(form.getByRole("alert")).toContainText("You may not create secrets in this schema.");
   await expect(form.getByRole("textbox", { name: "Value" })).toHaveValue(VALUE);
+  const held = await atClose(page);
   await form.getByRole("button", { name: "Cancel" }).click();
-  // The closing dialog is in the page for a moment more.
-  await expect(form).toHaveCount(0);
+  // A closed dialog has no role, and is in the page until its `close` event: its field is empty before that.
+  await expect(page.locator("dialog textarea")).toHaveCount(0);
+  expect(await held()).toBe("held:");
   await nowhere(page);
   await page.getByRole("button", { name: "New secret" }).click();
   await expect(form.getByRole("textbox", { name: "Value" })).toHaveValue("");
