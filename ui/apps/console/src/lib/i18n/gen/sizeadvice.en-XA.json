@@ -1,0 +1,21 @@
+{
+  "title": "[Ådvîçé öñ šîzéš ····]",
+  "help": "[Fröm thé qüérîéš öf {from} tö {to} (ÜTÇ). Yöü déçîdé, áñd çháñgé thé šîzé öñ thé çömpüté'š págé. Å çömpüté thát îš ñöt lîštéd háš ñö ádvîçé, whîçh döéš ñöt šáý thát îtš šîzé îš rîght. ········································································]",
+  "change": "[{size} tö {advised} ······]",
+  "outOfMemory": {
+    "one": "[{count} qüérý ráñ öüt öf mémörý ···········]",
+    "other": "[{count} qüérîéš ráñ öüt öf mémörý ············]"
+  },
+  "spilled": {
+    "one": "[{count} qüérý špîlléd tö dîšk ··········]",
+    "other": "[{count} qüérîéš špîlléd tö dîšk ···········]"
+  },
+  "onDays": "[öñ {short} öf {days} dáýš ········]",
+  "lowered": {
+    "one": "[Åütö löwéréd ît tö {count} qüérý át á tîmé ···············]",
+    "other": "[Åütö löwéréd ît tö {count} qüérîéš át á tîmé ················]"
+  },
+  "fits": "[Îtš qüérîéš fît îñ thé šmállér šîzé, áñd çáñ táké löñgér théré ·······················]",
+  "costsMore": "[Çöštš {n} möré îñ 30 dáýš ········]",
+  "saves": "[Šávéš át möšt {n} îñ 30 dáýš ··········]"
+}

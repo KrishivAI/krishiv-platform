@@ -49,11 +49,6 @@
   "usesSingleQueries": "[šîñglé qüérîéš ····]",
   "usesPythonTasks": "[Pýthöñ táškš ···]",
   "usesOutsideClients": "[çlîéñtš öütšîdé thé plátförm ··········]",
-  "name": "[Ñámé ·]",
-  "kind": "[Kîñd ·]",
-  "access": "[Åççéšš ·]",
-  "accessRead": "[Réádš ît ··]",
-  "accessWrite": "[Wrîtéš ît ··]",
   "check": "[Çhéçk á çháñgé ····]",
   "checkIntro": "[Šéé whát á çháñgé öf thîš öbjéçt wöüld áfféçt béföré ýöü máké ît. ························]",
   "change": "[Çháñgé ·]",
@@ -91,5 +86,13 @@
   "droppedTrash": "[Ît çáñ bé bröüght báçk fröm Réçéñtlý délétéd üñtîl îtš pérîöd éñdš. ·························]",
   "droppedGone": "[Ît çáññöt bé bröüght báçk. ·········]",
   "openDeleted": "[Öpéñ Réçéñtlý délétéd ·······]",
-  "openSchema": "[Öpéñ thé šçhémá ····]"
+  "openSchema": "[Öpéñ thé šçhémá ····]",
+  "comesFrom": "[Çöméš fröm ··]",
+  "comesFromNone": "[Ñö šöürçé réçördéd ······]",
+  "wholePicture": "[Whölé pîçtüré ····]",
+  "kindAnd": "[{kind}, {what} ····]",
+  "hiddenBetween": "[thröügh öbjéçtš ýöü çáññöt šéé ··········]",
+  "droppedSince": "[dröppéd ·]",
+  "readsIt": "[réádš ît ··]",
+  "writesIt": "[wrîtéš ît ··]"
 }

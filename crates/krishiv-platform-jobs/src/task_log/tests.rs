@@ -1,127 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The writer over a store in memory that fails, loses answers and is written by others.
-
-use std::collections::BTreeMap;
+//! The writer over a log in memory that fails, loses answers and is written by others.
 
 use serde_json::Value;
 use uuid::Uuid;
 
 use super::*;
 use crate::outcome::Failure;
+use crate::tests::log_memory::Memory;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
-
-#[derive(Debug, Default)]
-pub(crate) struct Stored {
-    pub(crate) chunks: BTreeMap<u64, Vec<u8>>,
-    /// Stored before the test: a size without bytes.
-    pub(crate) before: u64,
-    /// The next calls that fail and do nothing.
-    refuses: u32,
-    /// The next writes that store and whose answer is lost.
-    pub(crate) silent: u32,
-    /// Written by another copy just before the next write.
-    ahead: Vec<u8>,
-    hangs: bool,
-    /// How long a read takes.
-    slow: Duration,
-    lists: u32,
-}
-
-#[derive(Debug, Default)]
-pub(crate) struct Memory(Mutex<Stored>);
-
-impl Memory {
-    pub(crate) fn lock(&self) -> MutexGuard<'_, Stored> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn call(&self) -> Result<MutexGuard<'_, Stored>, LogStoreError> {
-        let mut stored = self.lock();
-        if stored.refuses > 0 {
-            stored.refuses -= 1;
-            return Err(LogStoreError("refused".to_owned()));
-        }
-        Ok(stored)
-    }
-
-    fn starts(&self) -> Vec<u64> {
-        self.lock().chunks.keys().copied().collect()
-    }
-
-    /// The `message` of every stored line.
-    pub(crate) fn messages(&self) -> Result<Vec<String>, serde_json::Error> {
-        self.lock()
-            .chunks
-            .values()
-            .flatten()
-            .copied()
-            .collect::<Vec<u8>>()
-            .split_inclusive(|b| *b == b'\n')
-            .map(|line| {
-                serde_json::from_slice::<Value>(line)
-                    .map(|v| v["message"].as_str().unwrap_or_default().to_owned())
-            })
-            .collect()
-    }
-}
-
-impl LogStore for Memory {
-    fn write_output<'a>(&'a self, _: &'a LogKey, _: Vec<u8>) -> LogFuture<'a, Wrote> {
-        Box::pin(async { Ok(Wrote::Exists) })
-    }
-
-    fn read_output<'a>(&'a self, _: &'a LogKey) -> LogFuture<'a, Option<Vec<u8>>> {
-        Box::pin(async { Ok(None) })
-    }
-
-    fn chunks<'a>(&'a self, _: &'a LogKey) -> LogFuture<'a, Vec<Chunk>> {
-        Box::pin(async move {
-            let mut stored = self.call()?;
-            stored.lists += 1;
-            let before = (stored.before > 0).then_some(Chunk {
-                start: 0,
-                size: stored.before,
-            });
-            let written = stored.chunks.iter().map(|(start, body)| Chunk {
-                start: *start,
-                size: body.len() as u64,
-            });
-            Ok(before.into_iter().chain(written).collect())
-        })
-    }
-
-    fn read<'a>(&'a self, _: &'a LogKey, start: u64) -> LogFuture<'a, Vec<u8>> {
-        Box::pin(async move {
-            let slow = self.lock().slow;
-            sleep(slow).await;
-            Ok(self.call()?.chunks.get(&start).cloned().unwrap_or_default())
-        })
-    }
-
-    fn write<'a>(&'a self, _: &'a LogKey, start: u64, body: Vec<u8>) -> LogFuture<'a, Wrote> {
-        Box::pin(async move {
-            if self.lock().hangs {
-                std::future::pending::<()>().await;
-            }
-            let mut stored = self.call()?;
-            let ahead = std::mem::take(&mut stored.ahead);
-            if !ahead.is_empty() {
-                stored.chunks.insert(start, ahead);
-            }
-            if stored.chunks.contains_key(&start) {
-                return Ok(Wrote::Exists);
-            }
-            stored.chunks.insert(start, body);
-            if stored.silent > 0 {
-                stored.silent -= 1;
-                return Err(LogStoreError("no answer".to_owned()));
-            }
-            Ok(Wrote::Written)
-        })
-    }
-}
 
 fn log(store: &Memory) -> TaskLog<'_> {
     let key = LogKey {

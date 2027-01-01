@@ -61,8 +61,10 @@
       queryFn: async () => {
         const items: AccessRequest[] = [];
         let page_token: string | undefined;
-        // As many pages as a person could answer; the ones after them come when these are done.
-        for (let page = 0; page < 5; page++) {
+        // Every page: the list is newest first and has the answered ones too, so an old open one can be on the last.
+        // No larger page: the server reads 1,000 rows for an answer, and names a next page only when it found more
+        // than the page holds.
+        do {
           const answer = body(
             await api.GET("/api/v1/w/{ws}/access-requests", {
               params: { path: { ws: w.id }, query: { ...(page_token && { page_token }) } },
@@ -70,8 +72,7 @@
           );
           items.push(...answer.items);
           page_token = answer.next_page_token ?? undefined;
-          if (!page_token) break;
-        }
+        } while (page_token);
         return items;
       },
     })),
