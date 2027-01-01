@@ -61,6 +61,19 @@ describe("makeQueryClient", () => {
     get.mockRestore();
   });
 
+  it("goes on when the read was ended because a newer one named the same person", async () => {
+    const client = makeQueryClient();
+    client.setQueryData(keys.me(), { id: "asha" });
+    const get = vi.spyOn(api, "GET").mockImplementation((() => new Promise(() => {})) as never);
+    const same = sameSession()();
+    // As the cover of the signed-in pages does it with its own answer.
+    await client.cancelQueries({ queryKey: keys.me(), exact: true });
+    client.setQueryData(keys.me(), { id: "asha" });
+    await same;
+    expect(get).toHaveBeenCalledOnce();
+    get.mockRestore();
+  });
+
   it("asks who is signed in also when nothing is held any more", async () => {
     const client = makeQueryClient();
     let id = "asha";

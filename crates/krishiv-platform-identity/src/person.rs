@@ -492,7 +492,10 @@ async fn new_owner(
 
 /// Locks the organization's admin bindings (`FOR UPDATE`, in principal order, as `access`'s role change takes them).
 /// That change goes on to the person's row, so a caller that needs both takes these first.
-async fn lock_admin_bindings(conn: &mut PgConnection, org_id: Uuid) -> Result<(), sqlx::Error> {
+pub(crate) async fn lock_admin_bindings(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+) -> Result<(), sqlx::Error> {
     sqlx::query(
         "SELECT principal_id FROM org_role_bindings WHERE org_id = $1 AND role = 'org_admin' \
          ORDER BY principal_id FOR UPDATE",

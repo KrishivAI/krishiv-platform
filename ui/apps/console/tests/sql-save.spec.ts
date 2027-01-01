@@ -1288,7 +1288,7 @@ test("another person who signed in in another tab finds nothing of the last one 
   expect(writes).toEqual([]);
 });
 
-test("nothing can be typed while the console could not learn who is signed in", async ({ page }) => {
+test("the editor is not there while the console could not learn who is signed in", async ({ page }) => {
   const answers: NonNullable<Parameters<typeof stubApi>[1]> = {
     "GET /api/v1/me": { status: 503, json: { error: { code: "KRISHIV_UNAVAILABLE", message: "x" } } },
   };
@@ -1296,15 +1296,12 @@ test("nothing can be typed while the console could not learn who is signed in", 
   await statements(page, {});
   await page.goto("/w/acme/sql");
   const editor = page.getByRole("textbox", { name: "SQL statement" });
-  const again = page.locator(".sqlx-res").getByRole("button", { name: "Try again" });
+  const again = page.getByRole("main").getByRole("button", { name: "Try again" });
   await expect(again).toBeVisible({ timeout: 10_000 });
-  await expect(editor).toHaveAttribute("aria-readonly", "true");
-  await typeSql(page, "SELECT 'private'");
-  await expect(editor).not.toContainText("private");
+  await expect(editor).toHaveCount(0);
   answers["GET /api/v1/me"] = { json: { ...ME, id: "usr_ben" } };
   await again.click();
   await expect(again).toHaveCount(0);
-  await expect(editor).not.toContainText("private");
   await typeSql(page, "SELECT 1");
   await expect(editor).toContainText("SELECT 1");
 });

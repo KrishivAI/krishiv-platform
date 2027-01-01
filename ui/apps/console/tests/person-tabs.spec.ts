@@ -98,19 +98,47 @@ test("a session that ended under the cover leads to sign-in, whatever is not sav
   expect(asked).toEqual([]);
 });
 
-test("a page that never learned whose it is does not stay for whoever is there on the return", async ({ page }) => {
+test("a page that never learned whose it is shows nothing but that, and comes when the server says it", async ({
+  page,
+}) => {
   await page.clock.setFixedTime(new Date(NOW));
-  const overrides: Overrides = { "GET /api/v1/me": { status: 503, json: ERROR("unavailable") } };
-  let failed = 0;
-  page.on("response", (r) => void (new URL(r.url()).pathname === "/api/v1/me" && r.status() === 503 && failed++));
+  const overrides: Overrides = { ...editPage(), "GET /api/v1/me": { status: 503, json: ERROR("unavailable") } };
   await stubApi(page, overrides);
-  await page.goto("/w/acme/alerts");
-  await expect.poll(() => failed, { timeout: 15_000 }).toBeGreaterThan(2);
+  await page.goto(`${SALES_PAGE}/edit`);
+  const again = page.getByRole("main").getByRole("button", { name: "Try again" });
+  await expect(again).toBeVisible({ timeout: 15_000 });
+  await expect(title(page)).toHaveCount(0);
   await page.evaluate(() => void (document.documentElement.dataset["before"] = "yes"));
-  overrides["GET /api/v1/me"] = OTHER;
-  await page.waitForTimeout(500);
+  overrides["GET /api/v1/me"] = { json: ME };
+  await again.click();
+  await title(page).fill("Half done");
+  // Known by now: for the same person nothing is loaded anew on the return.
   await comeBack(page);
-  await expect(page.locator("html[data-before]")).toHaveCount(0);
+  await expect(cover(page)).toHaveCount(0);
+  await expect(title(page)).toHaveValue("Half done");
+  await expect(page.locator("html[data-before]")).toHaveCount(1);
+});
+
+test("a sign-in told while the page waits for whose it is counts, not the older answer", async ({ context, page }) => {
+  await page.clock.setFixedTime(new Date(NOW));
+  const stubs = await stubApi(page, {});
+  const late: (() => void)[] = [];
+  let asked = 0;
+  await page.route("**/api/v1/me", async (route) => {
+    if (asked++) return route.fulfill(OTHER);
+    await new Promise<void>((answer) => late.push(answer));
+    return route.fulfill({ json: ME });
+  });
+  await page.goto("/me/tokens");
+  await expect.poll(() => late.length).toBe(1);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveCount(0);
+  const teller = await context.newPage();
+  await stubApi(teller);
+  await teller.goto("/login");
+  await teller.evaluate(() => new BroadcastChannel("krishiv-person").postMessage(null));
+  await expect(asOmar(page)).toBeVisible();
+  for (const answer of late) answer();
+  await stubs.settled();
   await expect(asOmar(page)).toBeVisible();
 });
 

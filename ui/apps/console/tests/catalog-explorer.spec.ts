@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 // The catalog explorer, its tree, and the pages of a catalog and a schema.
 import { expect, test } from "@playwright/test";
-import { CAPABILITIES, ME, OBJECT_ORDER, searched } from "./stubs";
+import { CAPABILITIES, ME, NOW, OBJECT_ORDER, searched, stubApi } from "./stubs";
 import { open, refusal, axe, tabs, facts, ORDER_PAGE, LOOKUP, COMMITS, lookupOf } from "./catalog-page";
 
 test.describe("Catalog explorer and object pages", () => {
@@ -123,7 +123,10 @@ test.describe("Catalog explorer and object pages", () => {
   });
 
   test("Mine does not say that nothing matches when the person could not be read", async ({ page }) => {
-    await open(page, "/w/acme/catalog?owner=me", { ...TWO_OWNERS, "GET /api/v1/me": refusal(403, "forbidden") });
+    await page.clock.setFixedTime(new Date(NOW));
+    await stubApi(page, { ...TWO_OWNERS, "GET /api/v1/me": refusal(403, "forbidden") });
+    // No page is there before it is known whose it is: nothing else is read.
+    await page.goto("/w/acme/catalog?owner=me");
     const main = page.getByRole("main");
     await expect(main.getByRole("alert")).toBeVisible();
     await expect(page.getByText("No catalog matches these filters.")).toHaveCount(0);

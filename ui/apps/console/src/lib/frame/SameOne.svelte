@@ -25,7 +25,7 @@
   let {
     id,
   }: {
-    /** Whose page it is; `undefined` while the server has not said it. */
+    /** Whose page it is; `undefined` while the server has not said it: then no page is there yet. */
     id: string | undefined;
   } = $props();
 
@@ -33,15 +33,12 @@
   let box: HTMLDialogElement;
   let covered = $state(false);
   let error = $state<unknown>();
-  /** Whose page it was when it was covered. Nobody knows: then it is loaded anew for whoever is there. */
-  let whose: string | undefined;
   /** What had the focus in a window that opened under the cover. */
   let under: Element | null = null;
 
   function cover() {
     asked++;
     error = undefined;
-    if (!covered) whose = id;
     covered = true;
     pageCovered(true);
     if (box.open) return;
@@ -55,7 +52,7 @@
       const queryKey = [...frameKeys.me(), "now", mine];
       const now = await client.fetchQuery({ queryKey, queryFn: readMe, staleTime: 0, gcTime: 0 });
       if (mine !== asked) return;
-      if (now.id !== whose) {
+      if (id && now.id !== id) {
         personIs(now); // drops what was typed here
         return reloadForOther();
       }
