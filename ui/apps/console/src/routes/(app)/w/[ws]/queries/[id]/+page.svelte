@@ -9,7 +9,7 @@
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
-  import { createMutation, createQuery } from "@tanstack/svelte-query";
+  import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
   import { isNotServed } from "#lib/frame/absence.ts";
   import { capabilitiesQuery } from "#lib/session.ts";
@@ -43,6 +43,7 @@
   import Icon from "#lib/ui/Icon.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
 
+  const client = useQueryClient();
   const ws = $derived(page.params.ws ?? "");
   const id = $derived(page.params.id ?? "");
   // The engine's id is unique within a session only. A link that knows the compute and the session says them; without
@@ -53,9 +54,9 @@
   });
   const live = (s: string | undefined) => s === "queued" || s === "running";
 
+  const one = $derived({ queryKey: keys.query(ws, id, at), queryFn: () => readRecord(ws, id, at) });
   const record = createQuery(() => ({
-    queryKey: keys.query(ws, id, at),
-    queryFn: () => readRecord(ws, id, at),
+    ...one,
     // A query still queued or running is read again until it finishes (no `query.state` event in phase 1).
     refetchInterval: (q: { state: { data?: QueryRecord } }) => (live(q.state.data?.state) ? LIVE_POLL_MS : false),
     retry: false,
@@ -120,7 +121,13 @@
 
   const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
   const again = createMutation(() => ({
-    mutationFn: () => openMasked(ws, record.data?.statement_text),
+    // Read anew: the person may have lost the right to read it since the page was opened, and its text with it.
+    mutationFn: async ({ shown, read, w }: { shown: string | undefined; read: typeof one; w: string }) => {
+      const now = await client.fetchQuery({ ...read, staleTime: 0 });
+      // An address without the compute and the session may name a newer query by now.
+      if (now.id !== shown) throw new ApiError(404, undefined);
+      return openMasked(w, now.statement_text);
+    },
     onSuccess: (path: string) => goto(resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: encodePath(path) })),
   }));
 </script>
@@ -145,7 +152,12 @@
 {#snippet actions()}
   <CopyLink />
   {#if q?.text}
-    <button type="button" class="k-btn k-btn--primary" disabled={again.isPending} onclick={() => again.mutate()}>
+    <button
+      type="button"
+      class="k-btn k-btn--primary"
+      disabled={again.isPending}
+      onclick={() => again.mutate({ shown: record.data?.id, read: one, w: ws })}
+    >
       {dm.openInEditor()}
     </button>
   {/if}

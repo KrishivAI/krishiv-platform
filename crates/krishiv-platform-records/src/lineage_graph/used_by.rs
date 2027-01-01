@@ -106,10 +106,14 @@ fn is_stored_form(key: &str) -> bool {
         .split_once('@')
         .map_or((key, None), |(main, branch)| (main, Some(branch)));
     let is_uuid = |text: &str| text.parse::<Uuid>().is_ok_and(|id| id.to_string() == text);
+    // A path inside a volume is kept as its SHA-256 digest.
+    let is_digest = |text: &str| {
+        text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    };
     let object = match main.split_once(':') {
         Some(("table", id)) => is_uuid(id),
         Some(("volume", rest)) => match rest.split_once(':') {
-            Some((id, path)) => is_uuid(id) && !path.is_empty(),
+            Some((id, path)) => is_uuid(id) && is_digest(path),
             None => is_uuid(rest),
         },
         _ => false,
@@ -361,12 +365,13 @@ mod tests {
     fn only_a_key_as_lineage_stores_it_is_looked_up() {
         let id = "0190a5f0-1b2c-7d3e-8f40-abcdefabcdef";
         let upper = id.to_uppercase();
+        let digest = "ab12".repeat(16);
         for key in [
             format!("table:{id}"),
             format!("table:{id}@{id}"),
             format!("volume:{id}"),
-            format!("volume:{id}:ab12"),
-            format!("volume:{id}:ab12@{id}"),
+            format!("volume:{id}:{digest}"),
+            format!("volume:{id}:{digest}@{id}"),
         ] {
             assert!(is_stored_form(&key), "{key}");
         }
@@ -378,6 +383,8 @@ mod tests {
             format!("table:{id}@{upper}"),
             format!("volume:{upper}"),
             format!("volume:{id}:"),
+            format!("volume:{id}:ab12"),
+            format!("volume:{id}:{}", digest.to_uppercase()),
             format!("path:{id}"),
             id.to_owned(),
             String::new(),
