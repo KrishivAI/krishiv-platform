@@ -47,7 +47,7 @@ async fn statement_in(
 }
 
 /// Gives `grantee` `READ` on the table `t`, or takes it away, as the grant route does ([`grant_write`]).
-async fn read_on_t(lab: &Lab, grantee: Uuid, given: bool) -> TestResult {
+pub(super) async fn read_on_t(lab: &Lab, grantee: Uuid, given: bool) -> TestResult {
     let mut tx = lab.db.store.workspace(lab.org, lab.ws).await?;
     let table: Uuid =
         sqlx::query_scalar("SELECT id FROM objects WHERE workspace_id = $1 AND name = 't'")

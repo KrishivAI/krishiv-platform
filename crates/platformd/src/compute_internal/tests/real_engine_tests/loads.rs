@@ -21,7 +21,7 @@ use super::writes::{holds, lab_with_a_writer, succeeds};
 use super::{Lab, MEMBER, TestResult};
 
 /// `text` as a CSV file in the workspace's folder, where a load's copy lies.
-fn file(lab: &Lab, text: &str) -> Result<Source, Box<dyn Error>> {
+pub(super) fn file(lab: &Lab, text: &str) -> Result<Source, Box<dyn Error>> {
     let dir: PathBuf = lab.lake.join(format!(
         "o/{}/w/{}/.load/{}",
         lab.org,
@@ -87,7 +87,11 @@ async fn run(lab: &Lab, who: Uuid, load: LoadPlan) -> Result<Result<i64, String>
 }
 
 /// The append of the file's column `a` to `lab.n.t` under `key`.
-fn into_t(source: &Source, misfit: Misfit, key: &str) -> Result<LoadPlan, Box<dyn Error>> {
+pub(super) fn into_t(
+    source: &Source,
+    misfit: Misfit,
+    key: &str,
+) -> Result<LoadPlan, Box<dyn Error>> {
     let column = LoadColumn {
         name: "a".to_owned(),
         column_type: ColumnType::BigInt,

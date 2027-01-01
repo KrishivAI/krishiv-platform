@@ -76,6 +76,7 @@ mod history;
 mod job_loops;
 mod load_route;
 mod loads;
+mod object_store;
 mod pipeline_checks;
 mod rights;
 mod task_sessions;
@@ -275,14 +276,24 @@ async fn listen(
     refusals: &Refusals,
     knobs: &writes::Knobs,
 ) -> Result<SocketAddr, Box<dyn Error>> {
-    let state = (refusals.clone(), knobs.clone());
-    let router = router.layer(middleware::from_fn_with_state(state, record));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let address = listener.local_addr()?;
+    serve(listener, router, refusals, knobs);
+    Ok(address)
+}
+
+/// [`listen`] on `listener`, for a router that is made knowing its address.
+fn serve(
+    listener: tokio::net::TcpListener,
+    router: axum::Router,
+    refusals: &Refusals,
+    knobs: &writes::Knobs,
+) {
+    let state = (refusals.clone(), knobs.clone());
+    let router = router.layer(middleware::from_fn_with_state(state, record));
     tokio::spawn(async move {
         let _ = axum::serve(listener, router).await;
     });
-    Ok(address)
 }
 
 /// A member engine with the authority's server certificate, the member trust and the catalog `settings`, whose
@@ -323,7 +334,11 @@ async fn start(
     let log = dir.join("log");
     let out = std::fs::File::create(&log)?;
     let mut command = Command::new(binary);
+    // A local member inherits nothing of `platformd`'s environment either.
     command
+        .env_clear()
+        .env("PATH", "/usr/local/bin:/usr/bin:/bin")
+        .env("HOME", dir)
         .arg("server")
         .args(["--host", "127.0.0.1"])
         .args(["--port", &admin.port().to_string()])
@@ -465,6 +480,69 @@ async fn submit(
     }
 }
 
+/// Makes the managed catalogs `names`, asha's: their ids.
+async fn managed_catalogs(
+    db: &krishiv_platform_testkit::TestDb,
+    org: Uuid,
+    ws: Uuid,
+    asha: Uuid,
+    names: &[&str],
+) -> Result<Vec<Uuid>, Box<dyn Error>> {
+    let mut ids = Vec::new();
+    let mut tx = db.store.workspace(org, ws).await?;
+    for name in names {
+        let id: Uuid = sqlx::query_scalar(
+            "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
+             VALUES ($1, $2, gen_random_uuid(), $3, lower($3), 'managed', $4, $4) RETURNING id",
+        )
+        .bind(org)
+        .bind(ws)
+        .bind(name)
+        .bind(asha)
+        .fetch_one(&mut *tx)
+        .await?;
+        ids.push(id);
+    }
+    tx.commit().await?;
+    Ok(ids)
+}
+
+/// A new signer, its keys in a folder of `base`, and the verifier that holds its public key.
+fn signer_in(base: &Folder) -> Result<(Signer, PlatformKeys), Box<dyn Error>> {
+    let dir = base.0.join("keys");
+    std::fs::create_dir_all(&dir)?;
+    std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+    let (signer, _) = Signer::load_or_create(&dir, SystemTime::now())?;
+    let keys = PlatformKeys::new();
+    let bad = keys.replace([(signer.kid().to_owned(), signer.public_key())]);
+    assert!(bad.is_empty(), "the signer's key did not decode: {bad:?}");
+    Ok((signer, keys))
+}
+
+/// The workspace's folder under `root`, made, ending in `/`.
+fn workspace_folder(root: &Path, org: Uuid, ws: Uuid) -> std::io::Result<PathBuf> {
+    let mut folder = root.join(format!("o/{org}/w/{ws}"));
+    std::fs::create_dir_all(&folder)?;
+    folder.push("");
+    Ok(folder)
+}
+
+/// The workspace's one compute.
+async fn compute_of(
+    db: &krishiv_platform_testkit::TestDb,
+    org: Uuid,
+    ws: Uuid,
+) -> Result<Uuid, Box<dyn Error>> {
+    let mut tx = db.store.workspace(org, ws).await?;
+    let id = sqlx::query_scalar("SELECT id FROM computes WHERE org_id = $1 AND workspace_id = $2")
+        .bind(org)
+        .bind(ws)
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.rollback().await?;
+    Ok(id)
+}
+
 /// A workspace with its storage, the compute-internal listener and a started member engine.
 struct Lab {
     org: Uuid,
@@ -500,22 +578,7 @@ impl Lab {
         );
         // The sample is only read.
         world(&db, org, ws, asha, member, !samples).await?;
-        let mut ids = Vec::new();
-        let mut tx = db.store.workspace(org, ws).await?;
-        for name in catalogs {
-            let id: Uuid = sqlx::query_scalar(
-                "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
-                 VALUES ($1, $2, gen_random_uuid(), $3, lower($3), 'managed', $4, $4) RETURNING id",
-            )
-            .bind(org)
-            .bind(ws)
-            .bind(name)
-            .bind(asha)
-            .fetch_one(&mut *tx)
-            .await?;
-            ids.push(id);
-        }
-        tx.commit().await?;
+        let ids = managed_catalogs(&db, org, ws, asha, catalogs).await?;
         let base = Folder(std::env::temp_dir().join(format!("krishiv-e5-{}", Uuid::new_v4())));
         let (lake, bundle_dir, engine_dir) = (
             base.0.join("lake"),
@@ -548,17 +611,8 @@ impl Lab {
         }
         // The member's token, minted as the compute loop mints it, and the production verifier holding the
         // signer's key (what `PlatformKeys::run` loads once the compute loop has published it).
-        let keys_dir = base.0.join("keys");
-        std::fs::create_dir_all(&keys_dir)?;
-        std::fs::set_permissions(
-            &keys_dir,
-            std::os::unix::fs::PermissionsExt::from_mode(0o700),
-        )?;
-        let (signer, _) = Signer::load_or_create(&keys_dir, SystemTime::now())?;
+        let (signer, keys) = signer_in(&base)?;
         let token = signer.compute_internal_token(org, ws, member, SystemTime::now())?;
-        let keys = PlatformKeys::new();
-        let bad = keys.replace([(signer.kid().to_owned(), signer.public_key())]);
-        assert!(bad.is_empty(), "the signer's key did not decode: {bad:?}");
         let refusals = Refusals::default();
         let access = SessionAccess::new(
             db.store.clone(),
@@ -571,15 +625,7 @@ impl Lab {
         let address = listen(router.clone(), &refusals, &knobs).await?;
 
         // The member's settings, as the spec resolver makes them (its managed folder made first).
-        let mut folder = root
-            .folder()
-            .ok_or("a folder root")?
-            .join("o")
-            .join(org.to_string())
-            .join("w")
-            .join(ws.to_string());
-        std::fs::create_dir_all(&folder)?;
-        folder.push("");
+        let folder = workspace_folder(root.folder().ok_or("a folder root")?, org, ws)?;
         let names: Vec<String> = catalogs.iter().map(|&c| c.to_owned()).collect();
         let made = catalog_settings(&CatalogInputs {
             iceberg_root: &format!("http://{address}{ICEBERG_ROOT}/"),
@@ -591,14 +637,7 @@ impl Lab {
         let authority = Authority::create("e5-test", SystemTime::now())?;
         // The compute's name in the engine's events, which records ingest compares. A backend sets it as
         // `<workspace id>/<compute id>`; ingest also takes the bare compute id, which the harness gives.
-        let mut tx = db.store.workspace(org, ws).await?;
-        let compute: Uuid =
-            sqlx::query_scalar("SELECT id FROM computes WHERE org_id = $1 AND workspace_id = $2")
-                .bind(org)
-                .bind(ws)
-                .fetch_one(&mut *tx)
-                .await?;
-        tx.rollback().await?;
+        let compute = compute_of(&db, org, ws).await?;
         let mut settings = made.settings.clone();
         settings.push(("krishiv.compute.id".to_owned(), compute.to_string()));
         let server = start(&authority, &engine_dir, settings, &token).await?;
@@ -817,15 +856,7 @@ impl Lab {
 
     /// The lab's one compute.
     async fn compute(&self) -> Result<Uuid, Box<dyn Error>> {
-        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
-        let id =
-            sqlx::query_scalar("SELECT id FROM computes WHERE org_id = $1 AND workspace_id = $2")
-                .bind(self.org)
-                .bind(self.ws)
-                .fetch_one(&mut *tx)
-                .await?;
-        tx.rollback().await?;
-        Ok(id)
+        compute_of(&self.db, self.org, self.ws).await
     }
 
     /// The member's event file, read to its end by its collector into records ingest.

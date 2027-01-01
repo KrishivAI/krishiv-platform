@@ -134,9 +134,9 @@ impl Assertions {
 }
 
 /// [`Assertions`] with the actor: the name on the program certificate the engine presents.
-struct Signing {
-    assertions: Assertions,
-    actor: String,
+pub(crate) struct Signing {
+    pub(crate) assertions: Assertions,
+    pub(crate) actor: String,
 }
 
 impl StatementSigner for Signing {

@@ -40,3 +40,14 @@ test-group = "database"
 [[profile.ci.overrides]]
 filter = "binary(records_denials)"
 slow-timeout = { period = "10s", terminate-after = 18 }
+
+# A statement and a storage key's life (900 seconds, the store's shortest): the test reads for longer than that, on
+# purpose, and cannot be made shorter. It ends at 40 minutes. The other tests with an engine and an object store start
+# both and run up to ten statements each: three minutes.
+[[profile.ci.overrides]]
+filter = "test(/object_store::a_long_statement_outlives_its_key_and_ends_with_a_right_taken_away$/)"
+slow-timeout = { period = "60s", terminate-after = 40 }
+
+[[profile.ci.overrides]]
+filter = "test(/real_engine_tests::object_store::/)"
+slow-timeout = { period = "60s", terminate-after = 3 }

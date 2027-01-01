@@ -12,6 +12,7 @@ use axum::http::Method;
 use krishiv_platform_catalog::iceberg::commit::hooks::QuotaRoom;
 use krishiv_platform_catalog::iceberg::commit::route::{CommitFacts, Commits, TableFiles};
 use krishiv_platform_catalog::iceberg::commit::swap::{Committer, Recheck, TxFuture};
+use krishiv_platform_catalog::iceberg::keys::TableKeys;
 use krishiv_platform_catalog::iceberg::store::TableRow;
 use krishiv_platform_computes::statement_api::{EngineFailure, Progress};
 use krishiv_platform_store::TenantTx;
@@ -134,6 +135,10 @@ impl Commits for Quoted {
     fn managed_root(&self, org_id: Uuid, workspace_id: Uuid) -> String {
         self.commits.managed_root(org_id, workspace_id)
     }
+
+    fn keys(&self) -> Option<&dyn TableKeys> {
+        self.commits.keys()
+    }
 }
 
 /// A lab whose schema `lab.n` holds the empty table `t (a BIGINT)`, and ben, who may read and write it.
@@ -169,7 +174,7 @@ pub(super) async fn succeeds(lab: &Lab, who: Uuid, text: &str) -> TestResult {
 }
 
 /// The failure `end` is.
-fn failure(end: Outcome) -> Result<EngineFailure, Box<dyn Error>> {
+pub(super) fn failure(end: Outcome) -> Result<EngineFailure, Box<dyn Error>> {
     match end {
         Outcome::Refused(f) | Outcome::Ended(Progress::Failed(f)) => Ok(f),
         other @ Outcome::Ended(_) => Err(format!("ran: {other:?}").into()),

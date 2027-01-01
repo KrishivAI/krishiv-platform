@@ -251,6 +251,14 @@ impl World {
     }
 
     async fn with(rules: ComputeRules) -> Result<Self, Box<dyn Error>> {
+        Self::without_tables(rules, None).await
+    }
+
+    /// On an install whose computes reach no managed tables, for the reason `why`.
+    async fn without_tables(
+        rules: ComputeRules,
+        why: Option<&'static str>,
+    ) -> Result<Self, Box<dyn Error>> {
         let db = TestDb::new().await?;
         let (org, ws) = (Uuid::new_v4(), Uuid::new_v4());
         let mut tx = db.store.organization(org).await?;
@@ -274,6 +282,7 @@ impl World {
         let engine = Arc::new(Engine::default());
         let mut api = ComputeApi::new(db.store.clone(), access.clone(), rules);
         api.engine = Some(Arc::clone(&engine) as Arc<dyn MemberAdmin>);
+        api.managed_tables_reason = why;
         let metrics = Arc::clone(&api.metrics);
         let table = RouteTable::new(compute_api::entries())
             .map_err(|p| format!("the table is valid: {p:?}"))?;
@@ -872,6 +881,28 @@ async fn a_start_that_is_put_off_says_what_it_waits_for() -> TestResult {
     .await?;
     let (_, _, c) = w.read(&uri).await?;
     assert_eq!(c["start_waiting"], Value::Null, "{c}");
+    Ok(())
+}
+
+/// The platform's own computes say why they reach no managed tables; a registered one never did.
+#[tokio::test]
+async fn a_compute_says_why_it_reaches_no_managed_tables() -> TestResult {
+    for why in [None, Some("static_keys")] {
+        let w = World::without_tables(rules()?, why).await?;
+        w.compute("own", "shared", 'o').await?;
+        let far = w.compute("far", "shared", 'f').await?;
+        w.exec(
+            "UPDATE computes SET backend = 'registered', url = 'sc://spark.example:15002/;use_ssl=true' \
+             WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+            far,
+        )
+        .await?;
+        for (name, expected) in [("own", why), ("far", None)] {
+            let (status, _, c) = w.read(&format!("{}/{name}", w.base())).await?;
+            assert_eq!(status, StatusCode::OK, "{c}");
+            assert_eq!(c["managed_tables_reason"].as_str(), expected, "{name}: {c}");
+        }
+    }
     Ok(())
 }
 
