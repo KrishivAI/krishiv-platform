@@ -11,7 +11,7 @@
   import { page } from "$app/state";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
-  import { readOne } from "#lib/activity/one-query.ts";
+  import { ownVisit, readOne } from "#lib/activity/one-query.ts";
   import { forget } from "#lib/forget.ts";
   import { isNotServed } from "#lib/frame/absence.ts";
   import { capabilitiesQuery } from "#lib/session.ts";
@@ -56,16 +56,17 @@
 
   const one = $derived.by(() => {
     const [w, of, at] = [ws, id, { compute, session }];
-    const queryKey = keys.query(w, of, at);
-    // Without them another query can get the id later: from the first read on, this one is read by its own key.
+    // Without them another query can get the id later: from the first read on, this one is read by its own key, and
+    // nothing of it is kept for the next visit, which asks for the id anew.
+    const exact = compute !== "" && session !== "";
+    const queryKey = exact ? keys.query(w, of, at) : ([...keys.query(w, of, at), ...ownVisit()] as const);
     let ownKey: string | undefined;
     const queryFn = async () => {
-      const own = ownKey ?? client.getQueryData<QueryRecord>(queryKey)?.id;
-      const read = own ? await readOne(w, own) : await readRecord(w, of, at);
+      const read = ownKey ? await readOne(w, ownKey) : await readRecord(w, of, at);
       ownKey = read.id;
       return read;
     };
-    return { queryKey, queryFn };
+    return { queryKey, queryFn, ...(!exact && { gcTime: 0 }) };
   });
   const record = createQuery(() => ({
     ...one,

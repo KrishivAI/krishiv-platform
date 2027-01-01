@@ -24,7 +24,7 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Details from "#lib/frame/RowDetails.svelte";
-  import { readOne } from "./one-query.ts";
+  import { keyParts, ownVisit, readOne } from "./one-query.ts";
   import { queryWho } from "./rows.ts";
   import { sqlParts } from "./sql-parts.ts";
 
@@ -34,16 +34,17 @@
   const client = useQueryClient();
   const goesOn = (s: string | undefined) => s === "queued" || s === "running";
   /** An address may have the engine's id only, which another query can get later: from the first read on, this one is read
-   *  by its own key. */
+   *  by its own key, and nothing of it is kept for the next visit, which asks for the id anew. */
   let ownKey: string | undefined;
   const one = $derived.by(() => {
-    const queryKey = [...keys.queryAll(ws), "row", id] as const;
+    const exact = keyParts(id) !== undefined;
+    const queryKey = [...keys.queryAll(ws), "row", id, ...(exact ? [] : ownVisit())] as const;
     const queryFn = async () => {
-      const read = await readOne(ws, ownKey ?? client.getQueryData<QueryRecord>(queryKey)?.id ?? id);
+      const read = await readOne(ws, ownKey ?? id);
       ownKey = read.id;
       return read;
     };
-    return { queryKey, queryFn };
+    return { queryKey, queryFn, ...(!exact && { gcTime: 0 }) };
   });
   const record = createQuery(() => ({
     ...one,

@@ -19,3 +19,8 @@ export async function readOne(ws: string, key: string): Promise<QueryRecord> {
   if (record.id !== key) throw new ApiError(404, undefined);
   return record;
 }
+
+let visits = 0;
+/** The end of the key of a read that has the engine's id only: of this visit alone. An earlier visit's read that is
+ *  still on its way answers under its own key, so it says nothing here. */
+export const ownVisit = () => ["visit", ++visits] as const;
