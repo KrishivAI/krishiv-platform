@@ -27,16 +27,6 @@ pub(crate) struct Holder {
     pub(crate) version: i64,
 }
 
-/// The relation of `name` in the schema, locked until the transaction ends.
-pub(crate) async fn holder(
-    conn: &mut PgConnection,
-    writer: Writer,
-    schema_id: Uuid,
-    name: &str,
-) -> Result<Option<Holder>, sqlx::Error> {
-    relation(conn, writer, schema_id, name, true).await
-}
-
 /// The relation of `name` in the schema, not locked.
 pub(crate) async fn find(
     conn: &mut PgConnection,
@@ -44,28 +34,12 @@ pub(crate) async fn find(
     schema_id: Uuid,
     name: &str,
 ) -> Result<Option<Holder>, sqlx::Error> {
-    relation(conn, writer, schema_id, name, false).await
-}
-
-async fn relation(
-    conn: &mut PgConnection,
-    writer: Writer,
-    schema_id: Uuid,
-    name: &str,
-    lock: bool,
-) -> Result<Option<Holder>, sqlx::Error> {
     let Some(name) = Name::lookup(name) else {
         return Ok(None);
     };
-    let query = if lock {
-        "SELECT id, kind, name, owner_id, version FROM objects WHERE org_id = $3 AND workspace_id = $4 AND schema_id = $1 \
-         AND name_key = $2 AND ns_class = 'relation' AND deleted_at IS NULL AND state = 'live' \
-         AND NOT starts_with(name_key, '__') FOR UPDATE"
-    } else {
-        "SELECT id, kind, name, owner_id, version FROM objects WHERE org_id = $3 AND workspace_id = $4 AND schema_id = $1 \
-         AND name_key = $2 AND ns_class = 'relation' AND deleted_at IS NULL AND state = 'live' \
-         AND NOT starts_with(name_key, '__')"
-    };
+    let query = "SELECT id, kind, name, owner_id, version FROM objects WHERE org_id = $3 AND workspace_id = $4 \
+                 AND schema_id = $1 AND name_key = $2 AND ns_class = 'relation' AND deleted_at IS NULL \
+                 AND state = 'live' AND NOT starts_with(name_key, '__')";
     let row = sqlx::query(query)
         .bind(schema_id)
         .bind(&name.key)
@@ -85,6 +59,25 @@ async fn relation(
     .transpose()
 }
 
+/// Locks `held` until the transaction ends. `false` when it is gone or has
+/// changed since it was read.
+pub(crate) async fn lock(
+    conn: &mut PgConnection,
+    writer: Writer,
+    held: &Holder,
+) -> Result<bool, sqlx::Error> {
+    let version: Option<i64> = sqlx::query_scalar(
+        "SELECT version FROM objects WHERE org_id = $2 AND workspace_id = $3 AND id = $1 \
+         AND deleted_at IS NULL AND state = 'live' FOR UPDATE",
+    )
+    .bind(held.id)
+    .bind(writer.org_id)
+    .bind(writer.workspace_id)
+    .fetch_optional(conn)
+    .await?;
+    Ok(version == Some(held.version))
+}
+
 /// Whether `statement` has created or replaced the metric view, last or
 /// before.
 pub(crate) async fn wrote(
@@ -93,7 +86,7 @@ pub(crate) async fn wrote(
     id: Uuid,
     statement: Uuid,
 ) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar(
+    let wrote: Option<bool> = sqlx::query_scalar(
         "SELECT created_by_statement = $2 OR $2 = ANY(earlier_statements) FROM metric_views \
          WHERE org_id = $3 AND workspace_id = $4 AND object_id = $1",
     )
@@ -101,8 +94,9 @@ pub(crate) async fn wrote(
     .bind(statement)
     .bind(writer.org_id)
     .bind(writer.workspace_id)
-    .fetch_one(conn)
-    .await
+    .fetch_optional(conn)
+    .await?;
+    Ok(wrote.unwrap_or(false))
 }
 
 /// Inserts a metric view and answers its id.
@@ -248,23 +242,25 @@ fn stored(e: sqlx::Error) -> IcebergError {
     }
 }
 
-/// What the load route answers.
+/// What the load route answers; `None` when the metric view is no longer
+/// live.
 pub(crate) async fn load(
     conn: &mut PgConnection,
     writer: Writer,
     id: Uuid,
-) -> Result<Value, sqlx::Error> {
+) -> Result<Option<Value>, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT jsonb_build_object('id', o.id, 'version', o.version, 'yaml', m.yaml, 'spec_version', m.spec_version, \
          'source_type', m.source_type, 'source_text', m.source_text, 'resolved_in', m.resolved_in, \
          'parse_options', m.parse_options, 'schema_json', m.schema_json) \
          FROM objects o JOIN metric_views m ON m.org_id = o.org_id AND m.workspace_id = o.workspace_id \
-         AND m.object_id = o.id WHERE o.org_id = $2 AND o.workspace_id = $3 AND o.id = $1",
+         AND m.object_id = o.id WHERE o.org_id = $2 AND o.workspace_id = $3 AND o.id = $1 \
+         AND o.deleted_at IS NULL AND o.state = 'live'",
     )
     .bind(id)
     .bind(writer.org_id)
     .bind(writer.workspace_id)
-    .fetch_one(conn)
+    .fetch_optional(conn)
     .await
 }
 

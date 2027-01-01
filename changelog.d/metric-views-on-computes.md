@@ -3,4 +3,4 @@
   (off by default: an older engine does not start with the setting it adds).
 - Changed: a metric view write makes every check of the request, the name and the catalog before it answers that the
   name is taken, and `if_version` applies only to a name whose holder the caller sees. A load or drop of a metric view
-  the caller does not see leaves a denied record, as for views, and a load takes no row lock.
+  the caller does not see leaves a denied record, as for views, and only a caller who may change a metric view locks it.

@@ -1061,6 +1061,180 @@ async fn an_unseen_metric_view_is_absent_and_its_refusal_recorded() -> TestResul
     Ok(())
 }
 
+/// A transaction that holds the row of the metric view `id`.
+async fn held_row(
+    m: &MetricWorld,
+    id: Uuid,
+) -> Result<krishiv_platform_store::TenantTx, Box<dyn std::error::Error>> {
+    let mut tx = m.w.db.store.workspace(m.w.org, m.w.ws).await?;
+    sqlx::query(
+        "SELECT id FROM objects WHERE org_id = $1 AND workspace_id = $2 AND id = $3 FOR UPDATE",
+    )
+    .bind(m.w.org)
+    .bind(m.w.ws)
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    Ok(tx)
+}
+
+/// Runs one statement on the metric view `id`, with the organization as `$1`, the workspace as `$2` and `id` as `$3`.
+async fn on_object(
+    tx: &mut krishiv_platform_store::TenantTx,
+    m: &MetricWorld,
+    id: Uuid,
+    sql: &'static str,
+) -> TestResult {
+    sqlx::query(sql)
+        .bind(m.w.org)
+        .bind(m.w.ws)
+        .bind(id)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
+const DROPPED: &str = "UPDATE objects SET deleted_at = now(), deleted_by = owner_id, purge_after = now(), \
+                       version = version + 1 WHERE org_id = $1 AND workspace_id = $2 AND id = $3";
+
+/// A request that changes nothing of a metric view does not wait for its writer.
+#[tokio::test]
+async fn a_metric_view_is_locked_only_for_a_caller_who_may_change_it() -> TestResult {
+    let (m, id) = beside_a_hidden_one().await?;
+    let soon = std::time::Duration::from_secs(20);
+    let writer = held_row(&m, id).await?;
+    let plain = definition(Uuid::new_v4());
+    let mut quiet = plain.clone();
+    quiet["if_not_exists"] = json!(true);
+    let mut replace = plain.clone();
+    replace["or_replace"] = json!(true);
+    for (method, body, expected) in [
+        ("DELETE", None, StatusCode::NOT_FOUND),
+        ("PUT", Some(plain.clone()), StatusCode::CONFLICT),
+        ("PUT", Some(quiet.clone()), StatusCode::OK),
+        ("PUT", Some(replace.clone()), StatusCode::CONFLICT),
+    ] {
+        let call = metric(&m.app, &m.w, m.bob, method, "revenue", body);
+        let (status, answer) = tokio::time::timeout(soon, call).await??;
+        assert_eq!(status, expected, "{method} {answer}");
+    }
+    // Seen, and not his to change.
+    grant(&m, "metric_view", id, "READ", "").await?;
+    for (method, body) in [("DELETE", None), ("PUT", Some(replace))] {
+        let call = metric(&m.app, &m.w, m.bob, method, "revenue", body);
+        let (status, answer) = tokio::time::timeout(soon, call).await??;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method} {answer}");
+    }
+    writer.rollback().await?;
+    Ok(())
+}
+
+/// Replaces of one metric view take turns, and a change that waited works on what the one before it left.
+#[tokio::test]
+async fn changes_of_a_metric_view_take_turns() -> TestResult {
+    let (m, id) = beside_a_hidden_one().await?;
+    grant(&m, "metric_view", id, "MANAGE", "").await?;
+    let blocked = std::time::Duration::from_secs(1);
+    let replace = |version: Option<i64>| {
+        let mut body = definition(Uuid::new_v4());
+        body["or_replace"] = json!(true);
+        if let Some(version) = version {
+            body["if_version"] = json!(version);
+        }
+        metric(&m.app, &m.w, m.bob, "PUT", "revenue", Some(body))
+    };
+
+    let (one, two) = tokio::join!(replace(None), replace(None));
+    let (one, two) = (one?, two?);
+    assert_eq!(
+        (one.0, two.0),
+        (StatusCode::OK, StatusCode::OK),
+        "{one:?} {two:?}"
+    );
+    let mut versions = [one.1["version"].as_i64(), two.1["version"].as_i64()];
+    versions.sort_unstable();
+    assert_eq!(versions, [Some(2), Some(3)]);
+    let (one, two) = tokio::join!(replace(Some(3)), replace(Some(3)));
+    let mut answers = [one?.0, two?.0];
+    answers.sort_unstable();
+    assert_eq!(answers, [StatusCode::OK, StatusCode::PRECONDITION_FAILED]);
+
+    // Another writer changes it while a replace waits.
+    let mut writer = held_row(&m, id).await?;
+    let mut waiting = Box::pin(replace(None));
+    assert!(tokio::time::timeout(blocked, &mut waiting).await.is_err());
+    on_object(
+        &mut writer,
+        &m,
+        id,
+        "UPDATE objects SET version = version + 1 WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+    )
+    .await?;
+    writer.commit().await?;
+    let (status, next) = waiting.await?;
+    assert_eq!(
+        (status, &next["version"]),
+        (StatusCode::OK, &json!(6)),
+        "{next}"
+    );
+
+    // Another writer drops it while a replace waits, which then creates.
+    let mut writer = held_row(&m, id).await?;
+    let mut waiting = Box::pin(replace(None));
+    assert!(tokio::time::timeout(blocked, &mut waiting).await.is_err());
+    on_object(&mut writer, &m, id, DROPPED).await?;
+    writer.commit().await?;
+    let (status, made) = waiting.await?;
+    assert_eq!(
+        (status, &made["version"]),
+        (StatusCode::OK, &json!(1)),
+        "{made}"
+    );
+    assert_ne!(made["id"], json!(id));
+
+    // And while a drop waits, which then finds nothing.
+    let id = made["id"].as_str().ok_or("an id")?.parse()?;
+    let mut writer = held_row(&m, id).await?;
+    let mut waiting = Box::pin(metric(&m.app, &m.w, m.bob, "DELETE", "revenue", None));
+    assert!(tokio::time::timeout(blocked, &mut waiting).await.is_err());
+    on_object(&mut writer, &m, id, DROPPED).await?;
+    writer.commit().await?;
+    let (status, gone) = waiting.await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{gone}");
+    Ok(())
+}
+
+/// Loads a metric view that `gone` takes away meanwhile.
+async fn load_while(gone: &'static str) -> TestResult {
+    let (m, id) = beside_a_hidden_one().await?;
+    grant(&m, "metric_view", id, "READ", "").await?;
+    // The load finds the object and waits for its definition.
+    let mut writer = m.w.db.store.workspace(m.w.org, m.w.ws).await?;
+    sqlx::query("LOCK TABLE metric_views IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *writer)
+        .await?;
+    let mut load = Box::pin(metric(&m.app, &m.w, m.bob, "GET", "revenue", None));
+    let wait = std::time::Duration::from_secs(1);
+    assert!(tokio::time::timeout(wait, &mut load).await.is_err());
+    on_object(&mut writer, &m, id, gone).await?;
+    writer.commit().await?;
+    let (status, absent) = load.await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{absent}");
+    Ok(())
+}
+
+/// A metric view that is dropped while it is loaded is absent.
+#[tokio::test]
+async fn a_metric_view_dropped_during_its_load_is_absent() -> TestResult {
+    load_while(DROPPED).await
+}
+
+/// A metric view that is purged while it is loaded is absent.
+#[tokio::test]
+async fn a_metric_view_purged_during_its_load_is_absent() -> TestResult {
+    load_while("DELETE FROM objects WHERE org_id = $1 AND workspace_id = $2 AND id = $3").await
+}
+
 /// `READ` on another person's metric view loads it and no more; `MANAGE` replaces and drops it.
 #[tokio::test]
 async fn a_metric_view_is_read_with_read_and_changed_with_manage() -> TestResult {
