@@ -192,7 +192,12 @@ test("a compute deleted since the page read it: the page says so and reads the l
   const entry = { json: COMPUTES as unknown };
   const calls = await open(
     page,
-    { refuse: { status: 404, json: { error: { code: "KRISHIV_COMPUTE_NOT_FOUND", message: "no such compute" } } } },
+    {
+      refuse: {
+        status: 404,
+        json: { error: { code: "not_found", class: "KRISHIV_COMPUTE_NOT_FOUND", message: "no such compute" } },
+      },
+    },
     { [`GET ${WS}/computes`]: entry },
   );
   const bar = page.getByRole("toolbar", { name: "Query actions" });

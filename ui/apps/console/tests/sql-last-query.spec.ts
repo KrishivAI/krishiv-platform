@@ -310,20 +310,19 @@ test("a query that ended while the list was read is one row, and one whose text 
 });
 
 test("text that cannot be opened says so, and can be asked for again", async ({ page }) => {
-  const calls = await open(
-    page,
-    {},
-    {
-      ...lastList(lastRow({ statement_id: null })),
-      [`POST ${WS}/tickets`]: { status: 503, json: { error: { code: "KRISHIV_UNAVAILABLE", message: "no" } } },
-    },
-  );
+  const over: Overrides = { ...lastList(lastRow({ statement_id: null })), "GET /api/v1/me": { json: ME } };
+  const calls = await open(page, {}, over);
   const past = await history(page);
   await past.getByRole("button", { name: LAST_TEXT }).click();
+  // The text goes into the new query of whoever is signed in, so that is asked first.
+  over["GET /api/v1/me"] = { status: 503, json: { error: { code: "KRISHIV_UNAVAILABLE", message: "x" } } };
   await past.getByRole("button", { name: "Open its text" }).click();
-  await expect(past.getByRole("alert")).toHaveCount(2);
+  await expect(past.getByRole("alert")).toHaveCount(2, { timeout: 10_000 });
   await expect(past.getByRole("button", { name: "Open its text" })).toBeEnabled();
   expect(calls.filter((c) => c.method === "POST")).toEqual([]);
+  over["GET /api/v1/me"] = { json: ME };
+  await past.getByRole("button", { name: "Open its text" }).click();
+  await expect(page.locator(".cm-content")).toContainText(LAST_TEXT);
 });
 
 test("History says when there is none, and when it cannot be read", async ({ page }) => {
