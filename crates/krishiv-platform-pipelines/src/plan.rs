@@ -34,6 +34,8 @@ pub const PLAN_STALE: &str = "KRISHIV_PLAN_STALE";
 pub const TARGET_EXISTS: &str = "KRISHIV_PIPELINE_TARGET_EXISTS";
 /// The class of Python or a sink's own code in a deploy by someone other than the owner.
 pub const USER_CODE_REQUIRES_OWNER: &str = "KRISHIV_PIPELINE_USER_CODE_REQUIRES_OWNER";
+/// The class of Python or other user code that the pipeline's compute may not run, whoever deploys it.
+pub const USER_CODE_UNSUPPORTED: &str = "KRISHIV_PIPELINE_USER_CODE_UNSUPPORTED";
 /// The class of a check with an action other than `warn`.
 pub const CHECK_ACTION_UNSUPPORTED: &str = "KRISHIV_PIPELINE_CHECK_ACTION_UNSUPPORTED";
 /// The class of a flow that this release does not run.

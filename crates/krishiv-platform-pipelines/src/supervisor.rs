@@ -352,8 +352,9 @@ async fn begin_run(
     let cause = if after_failure { "restart" } else { "manual" };
     sqlx::query(
         "INSERT INTO updates (org_id, workspace_id, id, pipeline_id, job_run_id, trigger_kind, requested_by, \
-         requested_datasets, include_downstream, full_refresh, reason, request_id, every_dataset, cause) \
-         VALUES ($1, $2, $3, $4, NULL, 'continuous', $5, '{}', false, '{}', NULL, $6, true, $7)",
+         requested_datasets, include_downstream, full_refresh, reason, request_id, every_dataset, cause, \
+         owner_principal) \
+         VALUES ($1, $2, $3, $4, NULL, 'continuous', $5, '{}', false, '{}', NULL, $6, true, $7, $5)",
     )
     .bind(lease.org.as_uuid())
     .bind(lease.ws.as_uuid())

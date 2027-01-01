@@ -200,7 +200,7 @@ impl Pipelines {
                 Ok((subject, version)) => {
                     let tx = attempt.tx();
                     async {
-                        go_live(tx, &subject, &version).await?;
+                        go_live(tx, &subject, &version, Some(by.caller.principal_id)).await?;
                         let details = Details::of(&subject, &version, reason)?;
                         by.pipeline(
                             tx,
@@ -758,11 +758,13 @@ pub(crate) async fn write_sources(
     Ok(())
 }
 
-/// Step 5: `version` is the live one. Refused where it is not this deploy's any more.
+/// Step 5: `version` is the live one. Refused where it is not this deploy's any more. `by` is who asks for it now, if
+/// anybody does: a new owner who was not asked yet agrees by deploying it as its owner.
 pub(crate) async fn go_live(
     tx: &mut TenantTx,
     subject: &Subject,
     version: &Version,
+    by: Option<Uuid>,
 ) -> Result<(), ApiError> {
     let there: Option<bool> = sqlx::query_scalar(
         "SELECT true FROM pipelines WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
@@ -804,9 +806,13 @@ pub(crate) async fn go_live(
     .map_err(sql_error)?;
     // A paused or stopped pipeline stays so: a deploy starts nothing.
     sqlx::query(
-        "UPDATE pipelines SET engine_state = COALESCE(engine_state, 'active'), updated_at = now() WHERE id = $1",
+        "UPDATE pipelines SET engine_state = COALESCE(engine_state, CASE WHEN owner_unasked \
+         AND owner_principal IS DISTINCT FROM $2 THEN 'awaiting_owner' ELSE 'active' END), \
+         owner_unasked = false, updated_at = now() WHERE id = $1",
     )
     .bind(subject.pipeline_id)
+    // Somebody who became the owner while their deploy ran was not asked either.
+    .bind(by.filter(|by| *by == subject.owner))
     .execute(&mut **tx)
     .await
     .map_err(sql_error)?;

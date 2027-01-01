@@ -70,8 +70,12 @@ The dialog offers only the choices that the change allows. Closing it does not s
   table, then check again;
 - **you may not deploy it, or the engine cannot run a part of it**: the dialog says which part, and offers no deploy.
 
-A pipeline runs with the rights of its owner, whoever deploys it. A pipeline with Python code can be deployed only by its
-owner.
+A pipeline runs with the rights of its owner, whoever deploys it.
+
+In 0.2 a pipeline with Python or other user code cannot be checked or deployed, also not by its owner: a compute on one
+machine is not separated from the platform. The answer names the dataset, with the class
+`KRISHIV_PIPELINE_USER_CODE_UNSUPPORTED`. A dataset counts as such when its query uses a function or a data source that
+somebody wrote in Python, also through a view. Pipelines of plain SQL are not affected.
 
 ## See its datasets
 
@@ -202,6 +206,7 @@ A check that is `not_measured` says why in `reason`:
 | `superseded` | A later run for this dataset had started, or was starting, before the counts were stored, so they may include its rows |
 | `cancelled` | The run was cancelled |
 | `interrupted` | The platform stopped before the rows were counted |
+| `owner_changed` | The pipeline got another owner after the run began, and the rows are never counted with the rights of somebody who did not start it |
 
 ## Rename or delete it
 
@@ -221,5 +226,10 @@ The owner of a pipeline may do all of this. Anyone else needs a privilege on it:
 | Change its files, rename it | `WRITE` |
 | Run it, stop its runs, pause and resume it, change its schedule | `WRITE` |
 | Deploy, delete or restore it | `MANAGE` |
+
+Its owner cannot give it to somebody else by that alone: a transfer (`POST /api/v1/w/{ws}/pipelines/{pipeline}:transfer`)
+needs `MANAGE` on the workspace, and a pipeline that you can see. After a transfer the new owner has to resume it. An
+engine that still has the former owner refuses its runs with `KRISHIV_PIPELINE_OWNER_DIFFERS`, also after that: the
+platform cannot change the owner in the engine yet.
 
 What each privilege holds is in the [access reference](../reference/identity/access.md).

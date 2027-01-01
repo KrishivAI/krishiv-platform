@@ -718,7 +718,10 @@ fn same_owner(engine: &str, owner: Uuid) -> Result<(), ApiError> {
         "The engine does not have this pipeline's owner, so its runs would use the rights of another.",
     )
     .with_class(OWNER_DIFFERS, None)
-    .with_hint("Give the pipeline back to its former owner to run it."))
+    .with_hint(
+        "Give the pipeline back to its former owner to run it. If that person is no longer active, it cannot run \
+         until the engine has its new owner.",
+    ))
 }
 
 /// The engine does not know the pipeline.

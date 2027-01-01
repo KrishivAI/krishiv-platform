@@ -385,10 +385,14 @@ impl From<PipelineTrigger> for CurrentPipelineTrigger {
 }
 
 /// Gives a pipeline to another owner.
+///
+/// The platform cannot change the owner in the engine yet: an engine that has the pipeline under its former owner
+/// refuses its runs with `KRISHIV_PIPELINE_OWNER_DIFFERS`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TransferPipeline {
-    /// The id of the new owner, `usr_…` or `sp_…`: an active member of the workspace, or a service principal.
+    /// The id of the new owner, `usr_…` or `sp_…`: an active member of the workspace, or an active service
+    /// principal of the organization.
     pub owner: String,
 }
 
@@ -551,7 +555,7 @@ pub struct PipelineCheck {
     #[schema(nullable = false)]
     pub failed_rows: Option<i64>,
     /// Why it was not measured: `cancelled`, `compute_stopped`, `timeout`, `error`, `masked`, `superseded`,
-    /// `unavailable` or `interrupted`. More words may come.
+    /// `unavailable`, `interrupted` or `owner_changed`. More words may come.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub reason: Option<String>,

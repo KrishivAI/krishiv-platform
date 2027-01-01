@@ -54,7 +54,7 @@ pub use pause::{AWAITING_OWNER, PAUSED};
 pub use pipelines::Pipelines;
 pub use plan::{
     CHECK_ACTION_UNSUPPORTED, DECISION_REQUIRED, FLOW_UNSUPPORTED, PLAN_STALE, TARGET_EXISTS,
-    USER_CODE_REQUIRES_OWNER,
+    USER_CODE_REQUIRES_OWNER, USER_CODE_UNSUPPORTED,
 };
 pub use routes::{entries, mount};
 pub use runs::{CONTINUOUS, MAY_LOSE_DATA, NOT_DEPLOYED, RUN_ACTIVE, RUN_UNAVAILABLE};
@@ -67,8 +67,10 @@ pub const OWNED_KINDS: &[OwnedKind] = &[OwnedKind {
     table: "pipelines",
     kind: "'pipeline'",
     owner: "owner_principal",
-    // Its runs use the owner's rights, so a deployed one waits until the new owner has started it.
+    // Its runs use the owner's rights, so it waits until the new owner has started it: at once when it is deployed,
+    // and else from its first deploy.
     touch: "version = version + 1, updated_at = now(), \
+            owner_unasked = engine_state IS NULL, \
             engine_state = CASE WHEN engine_state IS NOT NULL THEN 'awaiting_owner' END",
     live: "deleted_at IS NULL",
 }];

@@ -63,6 +63,8 @@ struct Shop {
     late: bool,
     /// The answer to the next start is kept back until it is let go.
     held: Option<Arc<Held>>,
+    /// The same for the next question where a run is to go.
+    held_place: Option<Arc<Held>>,
     refuses: Option<&'static str>,
     /// The engine takes no run yet, and says so before it wrote anything down.
     not_yet: bool,
@@ -173,6 +175,11 @@ impl Work {
 impl Runs for Work {
     fn place<'a>(&'a self, _subject: &'a Subject, _update: Uuid) -> SeamFuture<'a, Place> {
         Box::pin(async move {
+            let held = self.shop().held_place.take();
+            if let Some(held) = held {
+                held.asked.notify_one();
+                held.let_go.notified().await;
+            }
             let shop = self.shop();
             Ok(Place {
                 compute_id: Uuid::from_u128(7),

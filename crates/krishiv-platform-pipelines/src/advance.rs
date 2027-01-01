@@ -95,6 +95,8 @@ struct Run {
     ws: Uuid,
     id: Uuid,
     pipeline: Uuid,
+    /// The pipeline's owner when it was asked for. None for a run of a server that did not write it.
+    owner: Option<Uuid>,
     /// The job run it runs in. A continuous one has none.
     job_run: Option<Uuid>,
     state: String,
@@ -123,7 +125,7 @@ struct Run {
 }
 
 const RUN_COLUMNS: &str = concat!(
-    "SELECT u.org_id, u.workspace_id, u.id, u.pipeline_id, u.job_run_id, u.state, \
+    "SELECT u.org_id, u.workspace_id, u.id, u.pipeline_id, u.owner_principal, u.job_run_id, u.state, \
      u.wait_reason, u.requested_datasets, u.include_downstream, u.full_refresh, u.selected_datasets, u.request_id, \
      (SELECT v.engine_version FROM pipeline_versions v WHERE v.org_id = u.org_id \
      AND v.workspace_id = u.workspace_id AND v.id = u.pipeline_version_id)::bigint AS engine_version, \
@@ -145,6 +147,7 @@ impl Run {
             ws: row.try_get("workspace_id").map_err(sql_error)?,
             id: row.try_get("id").map_err(sql_error)?,
             pipeline: row.try_get("pipeline_id").map_err(sql_error)?,
+            owner: row.try_get("owner_principal").map_err(sql_error)?,
             job_run: row.try_get("job_run_id").map_err(sql_error)?,
             state: row.try_get("state").map_err(sql_error)?,
             wait_reason: row.try_get("wait_reason").map_err(sql_error)?,
@@ -568,7 +571,7 @@ impl Pipelines {
         if !run.unstarted() {
             return Ok(run.progress());
         }
-        if run.cancel || pipeline.deleted_us.is_some() || changed_owner(&pipeline, subject) {
+        if run.cancel || pipeline.deleted_us.is_some() || changed_owner(&run, &pipeline, subject) {
             return over(tx, &run, &run.stopped()).await;
         }
         if asks::unproven(&mut tx, run.pipeline).await? {
@@ -751,7 +754,7 @@ impl Pipelines {
         if !run.unstarted() {
             return Ok(run.progress());
         }
-        if run.cancel || pipeline.deleted_us.is_some() || changed_owner(&pipeline, subject) {
+        if run.cancel || pipeline.deleted_us.is_some() || changed_owner(&run, &pipeline, subject) {
             return over(tx, &run, &run.stopped()).await;
         }
         let deploying: bool = sqlx::query_scalar(
@@ -882,7 +885,7 @@ impl Pipelines {
             drop(tx);
             return self.adopt_unstored(&run, subject, last_us).await;
         }
-        if now.cancel || pipeline.deleted_us.is_some() {
+        if now.cancel || pipeline.deleted_us.is_some() || changed_owner(&now, &pipeline, subject) {
             return over(tx, &now, &now.stopped()).await;
         }
         if asks::unproven(&mut tx, now.pipeline).await? {
@@ -914,6 +917,8 @@ impl Pipelines {
             || now.request != run.request
             || now.cancel
             || pipeline.deleted_us.is_some()
+            // Before the ask is stored: nothing is sent with the rights of the owner before after they lost it.
+            || changed_owner(&now, &pipeline, subject)
             || asks::unproven(&mut tx, now.pipeline).await?
             || asks::blocked(&mut tx, now.pipeline, now.id).await?
         {
@@ -1355,10 +1360,12 @@ async fn waits(mut tx: TenantTx, run: &Run, reason: &'static str) -> Result<Prog
     Ok(Progress::Waiting(reason))
 }
 
-/// Whether the pipeline was given to another owner since the run was asked for. A run of the owner before starts nothing
-/// more, and one of the new owner needs their start of the pipeline first.
-fn changed_owner(pipeline: &Row, subject: &Subject) -> bool {
-    pipeline.owner != subject.owner || pipeline.engine_state.as_deref() == Some("awaiting_owner")
+/// Whether the pipeline got another owner since the run was asked for or since this step began, or has one who has not
+/// started it yet. The run then starts nothing more.
+fn changed_owner(run: &Run, pipeline: &Row, subject: &Subject) -> bool {
+    run.owner.is_some_and(|owner| owner != pipeline.owner)
+        || pipeline.owner != subject.owner
+        || pipeline.engine_state.as_deref() == Some("awaiting_owner")
 }
 
 /// Ends `run`, and with it each of its datasets that was not over.

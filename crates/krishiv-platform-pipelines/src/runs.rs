@@ -379,8 +379,9 @@ impl Pipelines {
             let id = Uuid::now_v7();
             sqlx::query(
                 "INSERT INTO updates (org_id, workspace_id, id, pipeline_id, job_run_id, trigger_kind, requested_by, \
-                 requested_datasets, include_downstream, full_refresh, reason, request_id, every_dataset) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+                 requested_datasets, include_downstream, full_refresh, reason, request_id, every_dataset, \
+                 owner_principal) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
             )
             .bind(caller.org_id)
             .bind(ws)
@@ -395,6 +396,7 @@ impl Pipelines {
             .bind(reason)
             .bind(Uuid::now_v7())
             .bind(wanted.whole())
+            .bind(row.owner)
             .execute(&mut **tx)
             .await
             .map_err(sql_error)?;

@@ -280,6 +280,15 @@ impl Pipelines {
         self.holds.holds(caller, verb, "pipeline", &params).await
     }
 
+    /// Whether `caller` manages the workspace itself. An administrator of the organization does, and has by that no
+    /// right to its pipelines.
+    pub(crate) async fn manages(&self, caller: &Caller, ws: Uuid) -> Result<bool, ApiError> {
+        let params = [("ws".to_owned(), WorkspaceId::from_uuid(ws).to_string())];
+        self.holds
+            .holds(caller, "manage", "workspace", &params)
+            .await
+    }
+
     /// Whether `caller` may `verb` a pipeline of `owner`: its owner may, anyone else as [`Self::holds`].
     pub(crate) async fn may(
         &self,

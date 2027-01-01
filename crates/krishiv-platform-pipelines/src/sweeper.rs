@@ -120,7 +120,8 @@ impl Pipelines {
         self.bind(deploys, lock, &subject, &version).await?;
         lock.check().await.map_err(store_error)?;
         let mut tx = self.store.workspace(org, ws).await.map_err(store_error)?;
-        go_live(&mut tx, &subject, &version).await?;
+        // Nobody asks for it now. Whoever deployed it may have been given the pipeline only after that.
+        go_live(&mut tx, &subject, &version, None).await?;
         // The person who deployed it is the one who made it live.
         let by = version.deployed_by.unwrap_or(subject.owner);
         let details = Details::of(&subject, &version, None)?;

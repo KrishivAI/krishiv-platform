@@ -4618,7 +4618,10 @@ class TransferAgent(TypedDict):
 
 
 class TransferPipeline(TypedDict):
-    """Gives a pipeline to another owner."""
+    """Gives a pipeline to another owner.
+
+    The platform cannot change the owner in the engine yet: an engine that has the pipeline under its former owner
+    refuses its runs with `KRISHIV_PIPELINE_OWNER_DIFFERS`."""
 
     owner: Required[str]
 

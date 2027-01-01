@@ -7,6 +7,7 @@
 //!   decides with that principal's grants. No session here is without the engine's limit on paths.
 //! - **It adds nothing to what the engine says.** A plan that leaves out a fact a deploy depends on is refused with
 //!   that fact's name, and a version is never counted here.
+//! - **It lets no user code through that a compute may not run.** [`customer_code`] decides, and in 0.2 it allows none.
 //! - **It starts without a certificate.** The engines are reached with the program certificate, which exists after
 //!   `platformd admin init`. Until it is found, every call is answered as a compute that does not answer.
 //! - **It does not deploy yet.** A real `StartRun` deploys and then runs, which is not what [`Engine::deploy`] promises.
@@ -19,14 +20,18 @@ use krishiv_platform_api::task_session::{
     Capture, Captured, EngineAnswer, OpenAnswer, TaskSession, TaskSessions as _, TaskStatement,
 };
 use krishiv_platform_api::{Caller, store_error};
+use krishiv_platform_computes::customer_code::{
+    self, ActAsPath, CustomerCodeRefusal, PythonSandbox, customer_code,
+};
 use krishiv_platform_computes::statement_api::{
     ConnectEngine, ConnectSessions, GraphAnswer, GraphText, KEEP_EVERY,
 };
-use krishiv_platform_pipelines::DEPLOY_UNAVAILABLE;
 use krishiv_platform_pipelines::project::{self, Files};
 use krishiv_platform_pipelines::seams::{
-    DeployAsk, Deployed, DryRun, Engine, GraphProblem, SeamFuture, Subject, graph_refused,
+    DatasetClass, DeployAsk, Deployed, DryRun, Engine, GraphProblem, SeamFuture, Subject,
+    graph_refused,
 };
+use krishiv_platform_pipelines::{DEPLOY_UNAVAILABLE, USER_CODE_UNSUPPORTED};
 use krishiv_platform_store::Store;
 use krishiv_platform_types::clock::Clock;
 use krishiv_platform_types::log::Cause;
@@ -50,6 +55,15 @@ pub(crate) const LIVE: &str = "SELECT CAST(pipeline_id AS STRING), CAST(deployme
 pub(crate) const LIVE_ROWS: Capture = Capture {
     max_rows: 2,
     max_bytes: 64 * 1024,
+};
+
+/// What a pipeline's compute offers user code: nothing yet. No released engine has a Python sandbox, and a compute on
+/// one machine is not separated from the platform. Once an engine has the sandbox, these are the facts of the member
+/// that runs the pipeline.
+const COMPUTE: customer_code::Member = customer_code::Member {
+    path: ActAsPath::MemberToken,
+    python_sandbox: PythonSandbox::Off,
+    separates_customer_code: false,
 };
 
 /// What an engine without the table [`LIVE`] reads says.
@@ -195,7 +209,9 @@ impl PipelineEngine {
             files: &definition.files,
         };
         let sessions = self.sessions().await?;
-        dry_run_of(sessions.check_graph(&session, graph).await)
+        let run = dry_run_of(sessions.check_graph(&session, graph).await)?;
+        user_code_may_run(&run, customer_code(&COMPUTE))?;
+        Ok(run)
     }
 }
 
@@ -348,6 +364,27 @@ pub(crate) fn dry_run_of(answer: GraphAnswer) -> Result<DryRun, ApiError> {
     )
     .with_class(DEPLOY_UNAVAILABLE, None)
     .with_facts(facts))
+}
+
+/// Refuses a graph with user code where `allowed` does not let the compute run it.
+///
+/// A removed dataset runs nothing, so a pipeline can still get rid of its user code.
+fn user_code_may_run(
+    run: &DryRun,
+    allowed: Result<(), CustomerCodeRefusal>,
+) -> Result<(), ApiError> {
+    let with_code = run
+        .members
+        .iter()
+        .find(|member| member.user_code && member.class != DatasetClass::Removed);
+    match (with_code, allowed) {
+        (Some(member), Err(_)) => Err(ApiError::unprocessable(format!(
+            "The dataset `{}` runs Python or other user code, which a pipeline cannot run in this release.",
+            member.name
+        ))
+        .with_class(USER_CODE_UNSUPPORTED, None)),
+        _ => Ok(()),
+    }
 }
 
 /// What the engine refused, in its words.
@@ -505,6 +542,68 @@ mod tests {
         );
         ends(vec![full("")], ": fingerprint.");
         ends(Vec::new(), ": compared_version, fingerprint.");
+    }
+
+    /// The plan of the dataset with every fact but those of `changed`, which replace them; `null` leaves one out.
+    fn full_but(changed: Value) -> String {
+        let text = full("abc");
+        let mut plan: Value = serde_json::from_str(text.strip_prefix("Plan: ").unwrap_or_default())
+            .unwrap_or_default();
+        if let (Some(plan), Value::Object(changed)) = (plan.as_object_mut(), changed) {
+            for (key, value) in changed {
+                if value.is_null() {
+                    plan.remove(&key);
+                } else {
+                    plan.insert(key, value);
+                }
+            }
+        }
+        format!("Plan: {plan}")
+    }
+
+    /// What the check of a pipeline with `plans` answers: its class and its sentence, or nothing for a plan.
+    fn checked(plans: Vec<String>) -> Option<(Option<String>, String)> {
+        dry_run_of(GraphAnswer::Planned(plans))
+            .and_then(|run| user_code_may_run(&run, customer_code(&COMPUTE)))
+            .err()
+            .map(|e| (e.class().map(str::to_owned), e.message().to_owned()))
+    }
+
+    #[test]
+    fn a_dataset_with_user_code_is_refused_and_named() {
+        let python = json!({"name": "main.sales.scored", "user_code": true});
+        assert_eq!(
+            checked(vec![full("abc"), full_but(python)]),
+            Some((
+                Some(USER_CODE_UNSUPPORTED.to_owned()),
+                "The dataset `main.sales.scored` runs Python or other user code, which a pipeline cannot run in this \
+                 release."
+                    .to_owned()
+            ))
+        );
+    }
+
+    #[test]
+    fn a_dataset_that_may_have_user_code_is_refused() {
+        let (class, message) =
+            checked(vec![full("abc"), full_but(json!({"user_code": null}))]).unwrap_or_default();
+        assert_eq!(class.as_deref(), Some(DEPLOY_UNAVAILABLE));
+        assert!(message.ends_with(": user_code."), "{message}");
+    }
+
+    #[test]
+    fn sql_and_the_removal_of_user_code_are_not_refused() {
+        assert_eq!(checked(vec![full("abc")]), None);
+        let removed = json!({"change": "removed", "user_code": true});
+        assert_eq!(checked(vec![full("abc"), full_but(removed)]), None);
+    }
+
+    #[test]
+    fn a_compute_that_may_run_user_code_gets_it() {
+        let run = dry_run_of(GraphAnswer::Planned(vec![full_but(
+            json!({"user_code": true}),
+        )]));
+        assert_eq!(run.and_then(|run| user_code_may_run(&run, Ok(()))), Ok(()));
     }
 
     #[test]

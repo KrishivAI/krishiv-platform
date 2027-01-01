@@ -57,6 +57,8 @@ impl Limits {
 const QUERY: Duration = Duration::from_secs(90);
 /// What the counts are over: every row of the table, not the rows of one run.
 const TABLE: &str = "table";
+/// Why nothing was counted when the pipeline got another owner after the run was asked for.
+const OWNER_CHANGED: &str = "owner_changed";
 
 /// The checks of each dataset, in the version that the run `update` ran.
 async fn of_run(tx: &mut TenantTx, update: Uuid) -> Result<BTreeMap<String, Vec<Check>>, ApiError> {
@@ -361,7 +363,7 @@ impl Pipelines {
         let started = Instant::now();
         let mut tx = self.store.workspace(org, ws).await.map_err(store_error)?;
         let run = sqlx::query(
-            "SELECT compute_id, floor(extract(epoch FROM now() - ended_at))::bigint AS age FROM updates \
+            "SELECT compute_id, owner_principal, floor(extract(epoch FROM now() - ended_at))::bigint AS age FROM updates \
              WHERE id = $1 AND checks_state = 'pending'",
         )
         .bind(update)
@@ -372,6 +374,9 @@ impl Pipelines {
             return Ok(over);
         };
         let compute: Option<Uuid> = run.try_get("compute_id").map_err(sql_error)?;
+        // The checks are the code of the run's owner, so they never read with the rights of another one.
+        let owner: Option<Uuid> = run.try_get("owner_principal").map_err(sql_error)?;
+        let same_owner = owner == Some(subject.owner);
         let age: i64 = run.try_get("age").map_err(sql_error)?;
         let age = Duration::from_secs(u64::try_from(age).unwrap_or(0));
         let left = limits.deadline.saturating_sub(age).min(limits.step);
@@ -401,9 +406,12 @@ impl Pipelines {
         }
         let mut results = Vec::with_capacity(targets.len());
         for target in targets {
-            let found = self
-                .check_results_of(subject, compute, &target, started, left)
-                .await?;
+            let found = if same_owner {
+                self.check_results_of(subject, compute, &target, started, left)
+                    .await?
+            } else {
+                vec![Err(OWNER_CHANGED); target.checks.len()]
+            };
             results.push((target, found));
         }
         self.keep(subject, update, results).await?;

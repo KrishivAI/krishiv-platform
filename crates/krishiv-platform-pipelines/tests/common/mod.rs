@@ -30,7 +30,7 @@ use uuid::Uuid;
 pub(crate) type Fallible<T = ()> = Result<T, Box<dyn Error>>;
 
 /// Every verb on a pipeline.
-pub(crate) const ALL: &[&str] = &["read", "write", "manage"];
+pub(crate) const ALL: &[&str] = &["read", "write", "manage", WORKSPACE];
 
 struct Allow;
 
@@ -47,7 +47,10 @@ impl AccessCheck for Allow {
     }
 }
 
-/// A caller who holds these verbs on every pipeline of the workspace.
+/// The right to manage the workspace, without any on its pipelines.
+pub(crate) const WORKSPACE: &str = "manage the workspace";
+
+/// A caller who holds these verbs on every pipeline of the workspace, and manages the workspace by [`WORKSPACE`].
 struct Holds(&'static [&'static str]);
 
 impl HoldsCheck for Holds {
@@ -61,7 +64,12 @@ impl HoldsCheck for Holds {
         let in_workspace = params
             .iter()
             .any(|(name, value)| name == "ws" && value.starts_with("ws_"));
-        let held = in_workspace && resource_kind == "pipeline" && self.0.contains(&verb);
+        let held = in_workspace
+            && match resource_kind {
+                "pipeline" => self.0.contains(&verb),
+                "workspace" => verb == "manage" && self.0.contains(&WORKSPACE),
+                _ => false,
+            };
         Box::pin(async move { Ok(held) })
     }
 }

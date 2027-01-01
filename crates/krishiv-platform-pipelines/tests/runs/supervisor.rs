@@ -36,7 +36,7 @@ async fn claim(it: &Running) -> Fallible<PipelineLease> {
 }
 
 /// One step, after which at most one run may commit and the token has not fallen.
-async fn step(it: &Running, lease: &PipelineLease) -> Fallible<Carried> {
+pub(super) async fn step(it: &Running, lease: &PipelineLease) -> Fallible<Carried> {
     let before = it.token().await?;
     let carried = it
         .pipelines
@@ -473,7 +473,7 @@ async fn until(it: &Running, asked: &str) -> Fallible {
 }
 
 /// A continuous pipeline whose `orders` has two checks, after a run that committed it and ended.
-async fn ended_with_checks(reader: &Reader) -> Fallible<(Running, PipelineLease)> {
+pub(super) async fn ended_with_checks(reader: &Reader) -> Fallible<(Running, PipelineLease)> {
     let it = checked(reader).await?;
     it.sql("UPDATE pipelines SET mode = 'continuous'").await?;
     let lease = claim(&it).await?;
@@ -485,7 +485,7 @@ async fn ended_with_checks(reader: &Reader) -> Fallible<(Running, PipelineLease)
 }
 
 /// How far the checks of the first run are, and then what is stored of each.
-async fn measured(it: &Running) -> Fallible<Vec<String>> {
+pub(super) async fn measured(it: &Running) -> Fallible<Vec<String>> {
     let mut all = it
         .texts("SELECT checks_state FROM updates WHERE checks_state IS NOT NULL ORDER BY queued_at LIMIT 1")
         .await?;

@@ -11702,7 +11702,7 @@ export interface components {
             passed_rows?: number;
             /**
              * @description Why it was not measured: `cancelled`, `compute_stopped`, `timeout`, `error`, `masked`, `superseded`,
-             *     `unavailable` or `interrupted`. More words may come.
+             *     `unavailable`, `interrupted` or `owner_changed`. More words may come.
              */
             reason?: string;
             /** @description `passed`, `failed`, `not_measured` or `pending`. Only `passed` says that every row holds it. */
@@ -14124,9 +14124,17 @@ export interface components {
             /** @description The new owner. */
             owner: components["schemas"]["AgentOwner"];
         };
-        /** @description Gives a pipeline to another owner. */
+        /**
+         * @description Gives a pipeline to another owner.
+         *
+         *     The platform cannot change the owner in the engine yet: an engine that has the pipeline under its former owner
+         *     refuses its runs with `KRISHIV_PIPELINE_OWNER_DIFFERS`.
+         */
         TransferPipeline: {
-            /** @description The id of the new owner, `usr_…` or `sp_…`: an active member of the workspace, or a service principal. */
+            /**
+             * @description The id of the new owner, `usr_…` or `sp_…`: an active member of the workspace, or an active service
+             *     principal of the organization.
+             */
             owner: string;
         };
         /**
