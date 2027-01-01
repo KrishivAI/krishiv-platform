@@ -48,7 +48,7 @@ use uuid::Uuid;
 
 use crate::definition::pinned_image;
 use crate::dispatch::Claim;
-use crate::executor::{Asked, Ended, Executor, Start, Started};
+use crate::executor::{Asked, Ended, Executor, Started};
 use crate::held::{Held, Stop, now};
 use crate::loops::{RunnerFuture, TaskRunner};
 use crate::model::TaskKind;
@@ -359,8 +359,6 @@ impl Attempt<'_> {
             running_for: started.running_for,
             sent: started.asked,
             answered: started.answered,
-            // Read only when it is needed, with the first answer that is asked for again.
-            start: Start::NotAsked,
         };
         self.limit = Some(Limit::new(&asked, timeout));
         let id = match stored {
@@ -715,7 +713,6 @@ struct Limit {
     least: Ran,
     most: Ran,
     timeout: Duration,
-    start: Start,
 }
 
 impl Limit {
@@ -728,7 +725,6 @@ impl Limit {
             least: ran(asked.answered),
             most: ran(asked.sent),
             timeout,
-            start: asked.start,
         }
     }
 
@@ -748,29 +744,18 @@ impl Limit {
                 self.most
             },
             timeout: self.timeout,
-            // One answer that shows that the clocks differ is enough.
-            start: match (self.start, asked.start) {
-                (Start::ClocksDiffer, _) => Start::ClocksDiffer,
-                (known, Start::NotAsked) => known,
-                (_, new) => new,
-            },
         }
     }
 
-    /// Whether the code ran on past the timeout. Where the answers of the database leave that open, the two times that
-    /// were written down decide it: when the code ended and when the attempt started.
+    /// Whether the code ran on past the timeout, for certain: what the answers of the database leave open counts for
+    /// the task.
     ///
-    /// They come from two machines' clocks. When an answer shows that those differ, the case counts for the task: a
-    /// repeat of work that ended in time does more harm than a success that came a moment late. A difference that no
-    /// answer shows is smaller than the time the answer took, so the decision is off by less than that.
+    /// Nothing that this copy can read decides that. The code's end is a time of the sandbox's host and the attempt's
+    /// start one of the database. Say an answer took 100 ms. An end at 60.05 s by clocks that agree, and one at 59.95 s
+    /// with the database's clock 100 ms behind, then give the same numbers. So one of the two is judged wrongly, and a
+    /// repeat of work that ended in time does more harm than a success that came late by less than an answer took.
     fn late(self, view: &SandboxView) -> bool {
-        if !self.leaves_open(view) {
-            return ended_late(view, self.passed());
-        }
-        let (Start::At(started), Some(finished)) = (self.start, view.finished_at) else {
-            return false;
-        };
-        Duration::try_from(finished.duration_since(started)).is_ok_and(|ran| ran > self.timeout)
+        ended_late(view, self.passed())
     }
 
     /// How long ago the timeout passed, at least. Not from the attempt's deadline: that is never before the question,
@@ -857,7 +842,6 @@ mod tests {
             running_for: seconds(61),
             sent: base,
             answered: base + seconds(2),
-            start: Start::NotAsked,
         };
         let limit = Limit::new(&slow, seconds(60));
         let bounds = |limit: Limit| {
@@ -870,7 +854,6 @@ mod tests {
             running_for: seconds(64),
             sent: base + seconds(4),
             answered: base + seconds(4),
-            start: Start::NotAsked,
         };
         assert_eq!(bounds(limit.narrowed(&quick)), (seconds(64), seconds(64)));
         // A slower one takes nothing away from what is known.
@@ -878,7 +861,6 @@ mod tests {
             running_for: seconds(61),
             sent: base - seconds(5),
             answered: base + seconds(4),
-            start: Start::NotAsked,
         };
         assert_eq!(bounds(limit.narrowed(&slower)), (seconds(63), seconds(65)));
     }
@@ -912,7 +894,6 @@ mod tests {
             least: ran,
             most: ran,
             timeout: seconds(60),
-            start: Start::NotAsked,
         };
         let earlier = exited(
             view.finished_at
@@ -925,10 +906,10 @@ mod tests {
     }
 
     #[test]
-    fn the_recorded_times_decide_what_every_answer_leaves_open() {
+    fn what_every_answer_leaves_open_counts_for_the_task() {
         // The attempt started 70 s ago, and every answer of the database takes 20 s.
         let (time, started) = (now(), Timestamp::now() - SignedDuration::from_secs(70));
-        let limit = |start| Limit {
+        let limit = Limit {
             least: Ran {
                 running_for: seconds(60),
                 at: time,
@@ -938,48 +919,12 @@ mod tests {
                 at: time,
             },
             timeout: seconds(60),
-            start,
         };
-        let ended_after = |millis| exited(Some(started + SignedDuration::from_millis(millis)));
-        for (millis, late) in [(59_950, false), (60_000, false), (60_050, true)] {
-            let view = ended_after(millis);
-            assert!(limit(Start::At(started)).leaves_open(&view), "{millis}");
-            assert_eq!(limit(Start::At(started)).late(&view), late, "{millis}");
-        }
-        // A wrong start changes nothing that the answers decide.
-        let off = limit(Start::At(started - SignedDuration::from_hours(1)));
-        assert!(!off.late(&ended_after(30_000)));
-        // Clocks that differ decide nothing: what is open counts for the task.
         for millis in [59_950, 60_050] {
-            let view = ended_after(millis);
-            assert!(!limit(Start::ClocksDiffer).late(&view), "{millis}");
+            let view = exited(Some(started + SignedDuration::from_millis(millis)));
+            assert!(limit.leaves_open(&view), "{millis}");
+            assert!(!limit.late(&view), "{millis}");
         }
-    }
-
-    #[test]
-    fn a_database_whose_clock_is_off_by_more_than_its_answer_took_gives_no_start() {
-        let sent = Timestamp::now();
-        let after = |millis| sent + SignedDuration::from_millis(millis);
-        let (started, answered) = (after(-60_000), after(100));
-        let start = |looked| Start::of(started, looked, sent, answered);
-        assert_eq!(start(after(50)), Start::At(started));
-        // A second behind, and a second ahead.
-        assert_eq!(start(after(-950)), Start::ClocksDiffer);
-        assert_eq!(start(after(1_050)), Start::ClocksDiffer);
-
-        // No later answer takes it back.
-        let asked = |start| Asked {
-            running_for: seconds(61),
-            sent: now(),
-            answered: now(),
-            start,
-        };
-        let limit = Limit::new(&asked(Start::ClocksDiffer), seconds(60));
-        let limit = limit.narrowed(&asked(Start::At(started)));
-        assert_eq!(limit.start, Start::ClocksDiffer);
-        let limit = Limit::new(&asked(Start::At(started)), seconds(60));
-        let limit = limit.narrowed(&asked(Start::NotAsked));
-        assert_eq!(limit.start, Start::At(started));
     }
 
     #[test]
@@ -996,7 +941,6 @@ mod tests {
                 at: time,
             },
             timeout: seconds(60),
-            start: Start::NotAsked,
         };
         for (ended_ago, late, open) in [(30, false, false), (15, false, true), (5, true, false)] {
             let view = exited(Some(
