@@ -11,6 +11,9 @@
 //!   keeps ends by its own lease.
 //! - **The end.** Exit 0 is success. A sandbox that never started is [`End::Lost`], repeated for free. One that ran and
 //!   left no exit code is a failure: what the code did is not known.
+//! - **The timeout.** The manager looks at a sandbox only now and then, so code may have ended in time without anyone
+//!   having seen it when the timeout passes. The stopped sandbox says when its code ended: an end before the timeout is
+//!   the attempt's.
 //! - **No two runners.** Before an end that a retry may follow, and before a cancel is recorded, the sandbox is stopped
 //!   and waited for, at most [`Timing::close`].
 //! - **The log.** The sandbox manager puts what the code prints into the attempt's log ([`crate::sandbox_output`]) and
@@ -27,6 +30,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
+use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::sandboxes::{
     CreateSandbox, HomePath, InputFile, KEEP_EVERY, RequestedBy, ResultFile, SandboxFuture,
     SandboxKey, SandboxOwner, SandboxService, SandboxState, SandboxView, StopReason,
@@ -188,7 +192,7 @@ impl SandboxTask<'_> {
             Err(Stop::End(end, _)) => end,
             Err(Stop::Left(left)) => return left,
         };
-        attempt.end(&end).await
+        attempt.end(end).await
     }
 }
 
@@ -376,7 +380,7 @@ impl Attempt<'_> {
         // A sandbox taken over may be near the end of its own lease: it is kept at once.
         let mut kept = stored.map_or_else(now, |_| Duration::ZERO);
         loop {
-            if let Some(end) = outcome(&view) {
+            if let Some(end) = outcome(&view, self.held.deadline) {
                 return Err(end.into());
             }
             let retry = self.task.timing.retry;
@@ -516,6 +520,20 @@ impl Attempt<'_> {
         }
     }
 
+    /// The sandbox that has ended, asked for until the manager answers; `None` when there is none.
+    async fn last(&mut self, key: SandboxKey) -> Result<Option<SandboxView>, Left> {
+        loop {
+            let call = timeout(self.task.timing.close, self.task.sandboxes.get(key));
+            match self.held.renewing_through_cancel(call).await? {
+                Ok(Ok(view)) => return Ok(Some(view)),
+                Ok(Err(e)) if e.code() == ErrorCode::NotFound => return Ok(None),
+                _ => {}
+            }
+            let retry = self.task.timing.retry;
+            self.held.renewing_through_cancel(sleep(retry)).await?;
+        }
+    }
+
     /// Waits until the sandbox of a task that succeeded is gone, and with it until its output and files are kept; for
     /// at most [`Timing::close`]. What is not gone then ends by its own lease.
     async fn settle(&mut self, key: SandboxKey) -> Result<(), Stop> {
@@ -537,11 +555,12 @@ impl Attempt<'_> {
     }
 
     /// Stops what still runs, ends the log and writes the attempt's end.
-    async fn end(&mut self, end: &End) -> Left {
+    async fn end(&mut self, mut end: End) -> Left {
         let (executor, claim) = (self.task.executor, self.claim);
+        let deadline = self.held.deadline;
         let key = self.sandbox.map(|id| key(&claim.holder, id));
         if let Some(key) = key {
-            let over = match end {
+            let over = match &end {
                 End::Succeeded => self.settle(key).await,
                 End::TimedOut(_) => self.destroy(key, StopReason::Deadline).await,
                 _ => self.destroy(key, StopReason::Owner).await,
@@ -549,14 +568,27 @@ impl Attempt<'_> {
             if let Err(Stop::Left(left)) = over {
                 return left;
             }
+            if matches!(end, End::TimedOut(_)) {
+                match self.last(key).await {
+                    Ok(Some(view)) if ended_in_time(&view, deadline) => {
+                        end = outcome(&view, deadline).unwrap_or(end);
+                    }
+                    Ok(_) => {}
+                    Err(left) => return left,
+                }
+            }
         }
         let log = LogKey {
             holder: claim.holder,
             attempt: claim.attempt.clone(),
         };
         let log = TaskLog::new(self.task.logs, log);
-        log.close(end, self.task.timing.lease / 4).await;
-        match self.held.stored(|| executor.finish(claim, end, None)).await {
+        log.close(&end, self.task.timing.lease / 4).await;
+        match self
+            .held
+            .stored(|| executor.finish(claim, &end, None))
+            .await
+        {
             Ok(Ended::Written) => Left::Ended,
             Ok(Ended::TakenOver) => Left::TakenOver,
             Err(_) => Left::NotRenewed,
@@ -571,8 +603,21 @@ fn failed(class: &str, message: &str) -> End {
     })
 }
 
-/// How the attempt ended, when the sandbox says it.
-fn outcome(view: &SandboxView) -> Option<End> {
+/// Whether the sandbox's code ended by itself before `deadline`, a time of [`now`].
+fn ended_in_time(view: &SandboxView, deadline: Option<Duration>) -> bool {
+    let itself = matches!(
+        view.end,
+        Some(ProcessEnd::Exited(_) | ProcessEnd::Signalled(_) | ProcessEnd::OutOfMemory)
+    );
+    let (Some(finished), Some(deadline)) = (view.finished_at, deadline) else {
+        return false;
+    };
+    let over = SignedDuration::try_from(now().saturating_sub(deadline));
+    itself && over.is_ok_and(|over| Timestamp::now().duration_since(finished) >= over)
+}
+
+/// How the attempt with this deadline ended, when the sandbox says it.
+fn outcome(view: &SandboxView, deadline: Option<Duration>) -> Option<End> {
     let problem = view.problem.as_ref().map(|p| p.message.as_str());
     let timed_out = || {
         End::TimedOut(Failure {
@@ -586,7 +631,7 @@ fn outcome(view: &SandboxView) -> Option<End> {
             problem.unwrap_or("the task's sandbox may not run"),
         ));
     }
-    if view.stop == Some(StopReason::Deadline) {
+    if view.stop == Some(StopReason::Deadline) && !ended_in_time(view, deadline) {
         return Some(timed_out());
     }
     if let Some(end) = view.end {

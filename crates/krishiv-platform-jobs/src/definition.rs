@@ -471,13 +471,31 @@ fn image_name(name: &str) -> bool {
     tag_ok && path.split('/').all(part_ok)
 }
 
-/// The problems of a `container` task's `image` and `command`, and of `command` on any other kind. A missing
-/// `image`, and an `image` on another kind, are found with the other kinds' fields.
-/// Whether `path` is written as a path in a volume. Whether it is there is known only when it is read.
+/// Whether `path` is written as a file in a volume: the volume's three names, and a path in it. Whether it is there is
+/// known only when it is read.
 fn in_volume(path: &str) -> bool {
-    path.starts_with("/Volumes/") || path.starts_with("vol://")
+    let (names, file): (Vec<&str>, &str) = if let Some(body) = path.strip_prefix("/Volumes/") {
+        let mut parts = body.splitn(4, '/');
+        (
+            parts.by_ref().take(3).collect(),
+            parts.next().unwrap_or_default(),
+        )
+    } else if let Some((head, file)) = path
+        .strip_prefix("vol://")
+        .and_then(|body| body.split_once('/'))
+    {
+        (head.split('.').collect(), file)
+    } else {
+        return false;
+    };
+    names.len() == 3
+        && names.iter().all(|name| !name.is_empty())
+        && !file.is_empty()
+        && !file.ends_with('/')
 }
 
+/// The problems of a `container` task's `image` and `command`, and of `command` on any other kind. A missing
+/// `image`, and an `image` on another kind, are found with the other kinds' fields.
 fn check_container(i: usize, task: &TaskDefinition, problems: &mut Vec<Problem>) {
     let mut at = |field: &str, message: String| {
         problems.push(Problem::at(format!("/tasks/{i}/{field}"), message));
@@ -1277,7 +1295,20 @@ mod tests {
         for file in ["/Volumes/c/s/v/etl.py", "vol://c.s.v/etl.py"] {
             assert!(python(file).is_empty(), "{file}");
         }
-        for file in ["", "etl.py", "/Repos/me/etl.py", "s3://bucket/etl.py"] {
+        for file in [
+            "",
+            "etl.py",
+            "/Repos/me/etl.py",
+            "s3://bucket/etl.py",
+            "vol://main",
+            "vol://c.s/etl.py",
+            "vol://c..v/etl.py",
+            "vol://c.s.v.w/etl.py",
+            "vol://c.s.v",
+            "/Volumes/c/s/etl.py",
+            "/Volumes/c//v/etl.py",
+            "/Volumes/c/s/v/",
+        ] {
             assert_eq!(python(file), ["/tasks/0/file"], "{file}");
         }
     }

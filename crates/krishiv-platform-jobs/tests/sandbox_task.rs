@@ -9,6 +9,7 @@ use std::error::Error;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use jiff::Timestamp;
 use krishiv_platform_api::sandboxes::{
     CreateSandbox, RequestedBy, SandboxFuture, SandboxKey, SandboxOwner, SandboxProblem,
     SandboxService, SandboxState, SandboxView, StopReason,
@@ -52,6 +53,8 @@ enum Fate {
     Ending(End, u32),
     /// Runs until it is stopped.
     Runs,
+    /// Ends with this end so long after it was made, which nobody sees before it is stopped.
+    Unseen(End, Duration),
     /// Destroyed, never started.
     NeverStarts,
     /// May not run.
@@ -66,6 +69,8 @@ struct Manager {
     fate: Fate,
     sandboxes: HashMap<SandboxId, SandboxView>,
     created: Vec<CreateSandbox>,
+    /// When the last sandbox was made.
+    made: Option<Timestamp>,
     stops: Vec<(SandboxId, StopReason)>,
     keeps: u32,
     /// Looks at a sandbox before its fate shows.
@@ -110,6 +115,7 @@ impl Fake {
             fate,
             sandboxes: HashMap::new(),
             created: Vec::new(),
+            made: None,
             stops: Vec::new(),
             keeps: 0,
             looks: 3,
@@ -139,6 +145,7 @@ impl SandboxService for Fake {
             }
             let id = create.id;
             manager.created.push(create);
+            manager.made = Some(Timestamp::now());
             let view = view(id, SandboxState::Running);
             manager.sandboxes.insert(id, view.clone());
             Ok(view)
@@ -189,7 +196,7 @@ impl SandboxService for Fake {
                         sandbox.state = SandboxState::Destroyed;
                         sandbox.stop = Some(StopReason::Deadline);
                     }
-                    Fate::Runs | Fate::Vanishes => {}
+                    Fate::Runs | Fate::Unseen(..) | Fate::Vanishes => {}
                 }
             }
             let sandbox = sandbox.clone();
@@ -211,7 +218,12 @@ impl SandboxService for Fake {
             if manager.stuck {
                 return Err(ApiError::new(ErrorCode::Unavailable, "no answer"));
             }
+            let (fate, made) = (manager.fate, manager.made);
             let sandbox = manager.sandboxes.get_mut(&key.id).ok_or_else(missing)?;
+            if let (Fate::Unseen(end, after), Some(made)) = (fate, made) {
+                sandbox.end = Some(end);
+                sandbox.finished_at = made.checked_add(after).ok();
+            }
             // One that is ending already goes on as it does.
             if sandbox.state != SandboxState::Stopping {
                 sandbox.state = SandboxState::Destroyed;
@@ -442,6 +454,30 @@ async fn each_end_of_a_sandbox_is_recorded() -> TestResult {
     ] {
         let (db, w, _) = ended(fate).await?;
         assert_eq!(first(&db, w).await?, expected);
+    }
+    Ok(())
+}
+
+/// The manager's first look comes later than a short timeout: the end it finds when it stops the sandbox counts when
+/// the code had ended by then, and an exit that only answers the stop does not.
+#[tokio::test]
+async fn an_end_before_the_timeout_counts_though_it_is_seen_after() -> TestResult {
+    let timed_out = "a 1 timed_out KRISHIV_JOB_TASK_TIMEOUT".to_owned();
+    for (end, after, expected) in [
+        (End::Exited(0), 0, "a 1 succeeded".to_owned()),
+        (End::Exited(3), 0, format!("a 1 failed {TASK_FAILED}")),
+        (End::Exited(0), 1100, timed_out.clone()),
+        (End::Deadline, 0, timed_out.clone()),
+        (End::Unknown, 0, timed_out),
+    ] {
+        let mut task = python("a");
+        task["timeout_seconds"] = json!(1);
+        let (db, w) = run(json!([task])).await?;
+        let fake = Fake::new(Fate::Unseen(end, Duration::from_millis(after)));
+        let claim = claim_one(&db).await?;
+        assert_eq!(drive(&db, &fake, &claim).await, Left::Ended);
+        assert_eq!(fake.stops(), [StopReason::Deadline]);
+        assert_eq!(first(&db, w).await?, expected, "{end:?} after {after} ms");
     }
     Ok(())
 }

@@ -358,6 +358,35 @@ describe("an ingest task", () => {
   });
 });
 
+describe("a container task", () => {
+  const own = { image: `registry.example/tool@sha256:${"a".repeat(64)}`, command: ["/bin/tool", "--once"] };
+  const job: Job = { ...JOB, definition: { tasks: [{ key: "tool", kind: "container", ...own }] } };
+
+  it("keeps its type, image and command when another field changes", () => {
+    const v = jobForm(job);
+    expect(v.tasks[0]?.kind).toBe("container");
+    expect(check(v)).toEqual({});
+    expect(patchOf(v, job)).toEqual({});
+    const [task] = v.tasks;
+    if (task) task.retries = "2";
+    expect(patchOf(v, job).definition?.tasks[0]).toMatchObject({ kind: "container", retries: 2, ...own });
+  });
+
+  it("drops both when the task becomes another type", () => {
+    const v = jobForm(job);
+    const [task] = v.tasks;
+    if (task) Object.assign(task, { kind: "sql", statements: ["SELECT 1"] });
+    const sent = definitionOf(v).tasks[0];
+    expect(sent).not.toHaveProperty("image");
+    expect(sent).not.toHaveProperty("command");
+  });
+
+  it("leaves the server's problems with its image to be shown above the form", () => {
+    const p = { "/definition/tasks/0/image": "name the image by its digest" };
+    expect(unclaimed(p, jobForm(job))).toEqual(Object.entries(p));
+  });
+});
+
 describe("a saved for_each task", () => {
   it("is sent back with its items, concurrency and nested task", () => {
     const each = {
