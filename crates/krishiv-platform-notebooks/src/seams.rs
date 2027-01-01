@@ -67,6 +67,8 @@ pub trait Files: Send + Sync + 'static {
 pub struct ContentsRead {
     /// Reads the bytes with no credentials; `None` from [`Contents::current`].
     pub url: Option<String>,
+    /// The `ETag` the object at `url` has, when the catalog records one.
+    pub etag: Option<String>,
     /// The path in the volume.
     pub path: String,
     /// The bytes of the version.

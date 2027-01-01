@@ -547,6 +547,13 @@
       "NotebookFileRead": {
         "description": "Where the notebook's bytes are read.",
         "properties": {
+          "etag": {
+            "description": "The `ETag` the object at `url` has, when the catalog records one: bytes with another are not this version's.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "modified_at": {
             "description": "When the version was written (RFC 3339).",
             "type": "string"

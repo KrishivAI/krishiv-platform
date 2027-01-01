@@ -1,21 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The relay's storage: `platformd` says whether the person of a ticket may still read or save the notebook and where
-//! its bytes are, and the program reads or uploads them with the URL it is given. It has no right of its own on either.
+//! The relay's storage: `platformd` says whether the person of a ticket may still read the notebook and where its
+//! bytes are, and the program reads them with the URL it is given. It has no right of its own on either.
 //!
-//! A save is three steps: `platformd` cuts a URL for exactly these bytes, the program uploads them, and `platformd`
-//! makes the upload the current version. Only the current version is read. An earlier version and stored outputs
-//! answer [`FilesError::Unavailable`].
+//! Only the current version is read. A save, an earlier version and stored outputs answer
+//! [`FilesError::Unavailable`]: `platformd` has no route that makes an upload the current version yet.
 
 use std::path::PathBuf;
 use std::time::Duration;
 
 use axum::body::Bytes;
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
 use http_body_util::{BodyExt as _, Full, Limited};
-use hyper::header::{HeaderMap, HeaderName, HeaderValue};
-use hyper::{Method, Request, StatusCode, header};
+use hyper::header::HeaderValue;
+use hyper::{Request, StatusCode, header};
 use hyper_util::rt::TokioIo;
 use krishiv_notebook_format::CellId;
 use krishiv_platform_kernel_relay::{
@@ -30,17 +27,13 @@ use krishiv_platform_types::{FileId, PlatformId as _};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use sha2::{Digest as _, Sha256};
 use tokio::net::UnixStream;
 use tokio::time::timeout;
 
 use crate::config::DataplaneConfig;
 
-/// `platformd`'s internal route: may this ticket's person read or save the notebook, and where.
+/// `platformd`'s internal route: may this ticket's person read the notebook, and where.
 const AUTHORIZE_PATH: &str = "/internal/v1/notebook-files:authorize";
-
-/// `platformd`'s internal route: an upload becomes the notebook's current version.
-const COMMIT_PATH: &str = "/internal/v1/notebook-files:commit";
 
 /// The bytes an answer of that route may have.
 const MAX_ANSWER: usize = 64 * 1024;
@@ -48,7 +41,7 @@ const MAX_ANSWER: usize = 64 * 1024;
 /// The bound on asking `platformd`.
 const PLATFORMD_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// The bound on reading or uploading a notebook.
+/// The bound on reading a notebook.
 const STORAGE_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// What `platformd` answers. The URL is a credential, so this is never printed.
@@ -56,6 +49,8 @@ const STORAGE_TIMEOUT: Duration = Duration::from_secs(60);
 struct Authorized {
     /// Absent from the answer to `check`.
     url: Option<String>,
+    /// The object's `ETag`, when the catalog records one.
+    etag: Option<String>,
     volume: String,
     volume_id: String,
     path: String,
@@ -69,30 +64,6 @@ struct Authorized {
 struct Author {
     id: String,
     name: String,
-}
-
-/// Where a save is uploaded. The URL is a credential, so this is never printed.
-#[derive(Deserialize)]
-struct Upload {
-    url: String,
-    headers: Vec<(String, String)>,
-    handle_id: String,
-}
-
-#[derive(Deserialize)]
-struct Committed {
-    version: String,
-}
-
-/// The part of a refusal of `platformd` that says which conflict it is.
-#[derive(Deserialize)]
-struct Refused {
-    error: RefusedError,
-}
-
-#[derive(Deserialize)]
-struct RefusedError {
-    class: Option<String>,
 }
 
 /// The notebooks of the workspaces, reached through `platformd`'s program socket.
@@ -140,9 +111,9 @@ impl PlatformdFiles {
                 .map_err(|_| unavailable(&Cause::new("not an answer of platformd's route"))),
             // A right lost since the ticket was cut answers the same as a file that is gone.
             StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => Err(FilesError::NotFound),
-            other => Err(conflict(other, &answer).unwrap_or_else(|| {
-                unavailable(&Cause::new("platformd answered status ").number(other.as_u16().into()))
-            })),
+            other => Err(unavailable(
+                &Cause::new("platformd answered status ").number(other.as_u16().into()),
+            )),
         }
     }
 
@@ -205,6 +176,17 @@ impl PlatformdFiles {
                 &Cause::new("the storage answered status ").number(answer.status.as_u16().into()),
             ));
         }
+        // An object written outside the platform keeps the path and may keep the length, not the `ETag`.
+        let sent = answer.headers.get(header::ETAG).map(HeaderValue::as_bytes);
+        if found
+            .etag
+            .as_deref()
+            .is_some_and(|etag| sent != Some(etag.as_bytes()))
+        {
+            return Err(unavailable(&Cause::new(
+                "the object is not the one the catalog recorded",
+            )));
+        }
         // A URL may name the file's path, which a later save writes over, and after a move another file. So the file
         // is asked for again: the bytes are its own only while it has the same version at the same place (a move keeps
         // the version). `check` signs no URL and records no second download.
@@ -234,91 +216,10 @@ impl PlatformdFiles {
             bytes: answer.body.into(),
         })
     }
-
-    async fn replace(
-        &self,
-        ticket: &Ticket,
-        base: &str,
-        bytes: Vec<u8>,
-    ) -> Result<String, FilesError> {
-        let Subject::File(file) = ticket.subject else {
-            return Err(FilesError::NotFound);
-        };
-        let file = FileId::from_uuid(file).to_string();
-        let ticket = ticket.presented.reveal();
-        let upload: Upload = self
-            .ask(
-                AUTHORIZE_PATH,
-                &json!({
-                    "file_id": file, "verb": "write", "ticket": ticket, "base_version": base,
-                    "size": bytes.len(), "checksum_sha256": STANDARD.encode(Sha256::digest(&bytes)),
-                }),
-            )
-            .await?;
-        self.put(upload.url, &upload.headers, bytes.into()).await?;
-        let committed: Committed = self
-            .ask(
-                COMMIT_PATH,
-                &json!({ "file_id": file, "ticket": ticket, "handle_id": upload.handle_id }),
-            )
-            .await?;
-        Ok(committed.version)
-    }
-
-    /// Uploads `body` with the headers the URL was signed with.
-    async fn put(
-        &self,
-        url: String,
-        signed: &[(String, String)],
-        body: Bytes,
-    ) -> Result<(), FilesError> {
-        let mut headers = HeaderMap::new();
-        for (name, value) in signed {
-            let (Ok(name), Ok(value)) = (
-                HeaderName::from_bytes(name.as_bytes()),
-                HeaderValue::from_str(value),
-            ) else {
-                return Err(unavailable(&Cause::new("a signed header is not a header")));
-            };
-            headers.append(name, value);
-        }
-        let request = StorageRequest {
-            method: Method::PUT,
-            url,
-            headers,
-            body,
-        };
-        // The error's text is not logged: it may name the URL.
-        let status = self
-            .storage
-            .send_for_status(&request)
-            .await
-            .map_err(|_| unavailable(&Cause::new("the storage did not take the notebook")))?;
-        if status.as_u16() != StatusCode::OK.as_u16() {
-            return Err(unavailable(
-                &Cause::new("the storage answered status ").number(status.as_u16().into()),
-            ));
-        }
-        Ok(())
-    }
-}
-
-/// The refusal of a save that another save or another editor caused.
-fn conflict(status: StatusCode, answer: &[u8]) -> Option<FilesError> {
-    if status != StatusCode::CONFLICT {
-        return None;
-    }
-    let refused: Refused = serde_json::from_slice(answer).ok()?;
-    match refused.error.class.as_deref()? {
-        // `platformd` does not say who wrote the newer version.
-        "KRISHIV_NOTEBOOK_CHANGED" => Some(FilesError::Changed { by: None, at: None }),
-        "KRISHIV_NOTEBOOK_BEING_EDITED" => Some(FilesError::BeingEdited),
-        _ => None,
-    }
 }
 
 fn unavailable(cause: &Cause) -> FilesError {
-    tracing::warn!(cause = %cause, "a notebook was not read or saved");
+    tracing::warn!(cause = %cause, "a notebook was not read");
     FilesError::Unavailable
 }
 
@@ -339,11 +240,11 @@ impl NotebookFiles for PlatformdFiles {
 
     fn save<'a>(
         &'a self,
-        ticket: &'a Ticket,
-        base: &'a str,
-        bytes: Vec<u8>,
+        _ticket: &'a Ticket,
+        _base: &'a str,
+        _bytes: Vec<u8>,
     ) -> FilesFuture<'a, String> {
-        Box::pin(self.replace(ticket, base, bytes))
+        Box::pin(async { Err(FilesError::Unavailable) })
     }
 
     fn outputs<'a>(&'a self, _ticket: &'a Ticket) -> FilesFuture<'a, Box<dyn OutputStore>> {
