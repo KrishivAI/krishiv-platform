@@ -109,12 +109,19 @@ pub struct Current {
 pub struct Attempt {
     /// The event.
     pub event_id: Uuid,
-    /// Its number, from 1.
-    pub number: u32,
     /// The receiver's status; `None` when it gave none.
     pub status: Option<u16>,
     /// How long it took.
     pub duration_ms: i64,
+}
+
+/// What [`record`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Recorded {
+    /// The attempt's number, from 1.
+    pub number: u32,
+    /// The receiver has taken the event: in this attempt or in another one.
+    pub delivered: bool,
 }
 
 /// Why the sender stops an endpoint.
@@ -299,48 +306,77 @@ async fn hold(tx: &mut CrossOrgTx, org: &str, workspace: &str) -> Result<(), Sto
     Ok(())
 }
 
-/// Records one attempt, and starts or ends the endpoint's retry window with its outcome.
+/// Records one attempt under the event's next number, and starts or ends the endpoint's retry window with its
+/// outcome.
+///
+/// The number is given here, with the endpoint's row locked, and not by the sender: a sender that lost its lock can
+/// end a delivery that another sender makes too. Both are recorded then, and a failure of an event that one of them
+/// delivered starts no window.
 ///
 /// # Errors
-/// The database: a repeated attempt number among them.
+/// The database; [`StoreError::Refused`] for a stored number that does not fit.
 pub async fn record(
     tx: &mut CrossOrgTx,
     endpoint: &Endpoint,
     attempt: &Attempt,
-) -> Result<(), StoreError> {
-    let number = i32::try_from(attempt.number)
-        .map_err(|_| StoreError::Refused("webhooks: too many attempts".into()))?;
+) -> Result<Recorded, StoreError> {
     hold(
         tx,
         &endpoint.org_id.to_string(),
         &endpoint.workspace_id.to_string(),
     )
     .await?;
-    sqlx::query!(
+    sqlx::query("SELECT id FROM webhook_endpoints WHERE id = $1 FOR UPDATE")
+        .bind(endpoint.id)
+        .execute(&mut **tx)
+        .await?;
+    // A statement of its own, so that it sees what was recorded while this one waited for the row.
+    let number: i32 = sqlx::query_scalar(
         "INSERT INTO webhook_deliveries \
              (org_id, workspace_id, endpoint_id, event_id, attempt, status, duration_ms) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7)",
-        endpoint.org_id,
-        endpoint.workspace_id,
-        endpoint.id,
-        attempt.event_id,
-        number,
-        attempt.status.map(i32::from),
-        attempt.duration_ms,
+         SELECT $1, $2, $3, $4, coalesce(max(attempt), 0) + 1, $5, $6 \
+         FROM webhook_deliveries \
+         WHERE org_id = $1 AND workspace_id = $2 AND endpoint_id = $3 AND event_id = $4 \
+         RETURNING attempt",
     )
-    .execute(&mut **tx)
+    .bind(endpoint.org_id)
+    .bind(endpoint.workspace_id)
+    .bind(endpoint.id)
+    .bind(attempt.event_id)
+    .bind(attempt.status.map(i32::from))
+    .bind(attempt.duration_ms)
+    .fetch_one(&mut **tx)
     .await?;
-    let delivered = attempt.status.is_some_and(|s| (200..300).contains(&s));
-    sqlx::query!(
-        "UPDATE webhook_endpoints SET failing_since = \
-             CASE WHEN $2 THEN NULL ELSE coalesce(failing_since, statement_timestamp()) END \
-         WHERE id = $1 AND state = 'active'",
-        endpoint.id,
+    let accepted = attempt.status.is_some_and(|s| (200..300).contains(&s));
+    let delivered = accepted
+        || sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM webhook_deliveries \
+             WHERE org_id = $1 AND workspace_id = $2 AND endpoint_id = $3 AND event_id = $4 \
+               AND status BETWEEN 200 AND 299)",
+        )
+        .bind(endpoint.org_id)
+        .bind(endpoint.workspace_id)
+        .bind(endpoint.id)
+        .bind(attempt.event_id)
+        .fetch_one(&mut **tx)
+        .await?;
+    if accepted || !delivered {
+        sqlx::query!(
+            "UPDATE webhook_endpoints SET failing_since = \
+                 CASE WHEN $2 THEN NULL ELSE coalesce(failing_since, statement_timestamp()) END \
+             WHERE id = $1 AND state = 'active'",
+            endpoint.id,
+            accepted,
+        )
+        .execute(&mut **tx)
+        .await?;
+    }
+    hold(tx, "", "").await?;
+    Ok(Recorded {
+        number: u32::try_from(number)
+            .map_err(|_| StoreError::Refused("webhooks: a negative attempt number".into()))?,
         delivered,
-    )
-    .execute(&mut **tx)
-    .await?;
-    hold(tx, "", "").await
+    })
 }
 
 /// Moves an `active` endpoint's position forward to `position`; `false` when it is no longer `active`, is already

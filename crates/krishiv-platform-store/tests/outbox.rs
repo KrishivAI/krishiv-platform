@@ -1209,11 +1209,11 @@ async fn an_endpoint_is_sent_its_own_workspaces_asked_types_only_and_records_wha
     for (number, status) in [(1, None), (2, Some(500))] {
         let attempt = Attempt {
             event_id: mine.id,
-            number,
             status,
             duration_ms: 12,
         };
-        webhooks::record(&mut tx, endpoint, &attempt).await?;
+        let recorded = webhooks::record(&mut tx, endpoint, &attempt).await?;
+        assert_eq!((recorded.number, recorded.delivered), (number, false));
     }
     let progress = webhooks::progress(&mut tx, endpoint, mine.id)
         .await?

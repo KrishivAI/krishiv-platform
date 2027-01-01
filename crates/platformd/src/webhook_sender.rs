@@ -15,8 +15,9 @@
 //! of the process ask for the lock again every [`TICK`].
 //! A pass asks for its lock every 2 seconds and waits at most 2 seconds for the answer; once it knows that the lock
 //! is lost, it begins no `POST` any more. Until then, up to 4 seconds, another copy can send the same event, with the
-//! same id. A connection that is being made when the loss is noticed is closed without its `POST`; only a `POST` that
-//! was already being written still goes out.
+//! same id. Each attempt is then recorded under a number of its own, and one that succeeded ends the event, also when
+//! the other failed. A connection that is being made when the loss is noticed is closed without its `POST`; only a
+//! `POST` that was already being written still goes out.
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -337,41 +338,40 @@ impl Sender {
             _ => return Ok(false),
         }
         let failing_for = current.failing_for.unwrap_or_default();
-        let attempts = match progress {
-            None => 0,
-            Some(p) => {
-                // The wait was decided when the last attempt failed.
-                let at_last = failing_for.saturating_sub(p.since_last);
-                match webhook::retry_after(p.attempts, at_last) {
-                    None => {
-                        self.halt(endpoint, Halt::Failing, report).await?;
-                        return Ok(false);
-                    }
-                    Some(wait) if p.since_last < wait => return Ok(false),
-                    Some(_) => p.attempts,
+        if let Some(p) = progress {
+            // The wait was decided when the last attempt failed.
+            let at_last = failing_for.saturating_sub(p.since_last);
+            match webhook::retry_after(p.attempts, at_last) {
+                None => {
+                    self.halt(endpoint, Halt::Failing, report).await?;
+                    return Ok(false);
                 }
+                Some(wait) if p.since_last < wait => return Ok(false),
+                Some(_) => {}
             }
-        };
-        let number = attempts.saturating_add(1);
+        }
         let started = Instant::now();
         let Sent::Attempt(status) = self.send(endpoint, event).await else {
             return Ok(false);
         };
         let attempt = Attempt {
             event_id: event.id,
-            number,
             status,
             duration_ms: i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX),
         };
         let mut tx = self.store.cross_organization().await?;
-        webhooks::record(&mut tx, endpoint, &attempt).await?;
+        let recorded = webhooks::record(&mut tx, endpoint, &attempt).await?;
         tx.commit().await?;
         if status.is_some_and(|s| (200..300).contains(&s)) {
             report.delivered += 1;
             return self.advance(endpoint, event.position).await;
         }
         report.failed += 1;
-        if webhook::retry_after(number, failing_for).is_none() {
+        if recorded.delivered {
+            // Another sender delivered it meanwhile, so nothing is left to try again.
+            return self.advance(endpoint, event.position).await;
+        }
+        if webhook::retry_after(recorded.number, failing_for).is_none() {
             self.halt(endpoint, Halt::Failing, report).await?;
         }
         Ok(false)

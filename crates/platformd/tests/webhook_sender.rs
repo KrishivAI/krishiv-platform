@@ -334,6 +334,13 @@ impl World {
         Ok(())
     }
 
+    /// How many endpoints are in a retry window.
+    async fn failing(&self) -> Result<i64, Box<dyn Error>> {
+        let mut admin = self.db.connect_admin().await?;
+        let sql = "SELECT count(*) FROM webhook_endpoints WHERE failing_since IS NOT NULL";
+        Ok(sqlx::query_scalar(sql).fetch_one(&mut admin).await?)
+    }
+
     /// Runs `sql` while the receiver holds its next request.
     async fn during_the_next_request(&self, sql: &'static str) -> TestResult {
         let admin = self.db.connect_admin().await?;
@@ -721,6 +728,50 @@ async fn the_retry_window_is_the_endpoints_and_a_resume_starts_a_new_one() -> Te
     let report = w.pass(true).await?;
     assert_eq!((report.failed, report.halted), (1, vec![]));
     assert_eq!(w.state().await?.0, "active");
+    Ok(())
+}
+
+/// Another sender's attempt at the one event, recorded with its effect on the endpoint while this sender's request is
+/// on its way.
+const OTHER_FAILED: &str = "WITH sent AS (\
+     INSERT INTO webhook_deliveries (org_id, workspace_id, endpoint_id, event_id, attempt, status, duration_ms) \
+     SELECT e.org_id, e.workspace_id, e.id, o.id, 1, NULL, 5 FROM webhook_endpoints e \
+     JOIN outbox o ON o.org_id = e.org_id AND o.workspace_id = e.workspace_id) \
+     UPDATE webhook_endpoints SET failing_since = statement_timestamp()";
+const OTHER_DELIVERED: &str = "INSERT INTO webhook_deliveries \
+     (org_id, workspace_id, endpoint_id, event_id, attempt, status, duration_ms) \
+     SELECT e.org_id, e.workspace_id, e.id, o.id, 1, 200, 5 FROM webhook_endpoints e \
+     JOIN outbox o ON o.org_id = e.org_id AND o.workspace_id = e.workspace_id";
+
+#[tokio::test]
+async fn a_delivery_that_ends_after_another_senders_failure_is_recorded_and_not_sent_again()
+-> TestResult {
+    let mut w = World::new("admin", "active").await?;
+    w.publish(1).await?;
+    w.during_the_next_request(OTHER_FAILED).await?;
+    let report = w.pass(true).await?;
+    assert_eq!((report.delivered, report.failed), (1, 0));
+    assert_eq!(w.attempts().await?, [(1, None), (2, Some(200))]);
+    w.age(60 * 60).await?;
+    assert_eq!(w.pass(true).await?, Report::default());
+    assert_eq!(w.receiver.requests().len(), 1);
+    assert_eq!(w.failing().await?, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failure_that_ends_after_another_senders_delivery_starts_no_retry() -> TestResult {
+    let mut w = World::new("admin", "active").await?;
+    w.receiver.answer(&[500]);
+    w.publish(1).await?;
+    w.during_the_next_request(OTHER_DELIVERED).await?;
+    let report = w.pass(true).await?;
+    assert_eq!((report.delivered, report.failed), (0, 1));
+    assert_eq!(w.attempts().await?, [(1, Some(200)), (2, Some(500))]);
+    assert_eq!(w.failing().await?, 0);
+    w.age(60 * 60).await?;
+    assert_eq!(w.pass(true).await?, Report::default());
+    assert_eq!(w.receiver.requests().len(), 1);
     Ok(())
 }
 
