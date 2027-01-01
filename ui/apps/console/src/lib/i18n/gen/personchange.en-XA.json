@@ -1,0 +1,16 @@
+{
+  "roleTitle": "[Rölé öf {name} ····]",
+  "roleTitleIn": "[Rölé öf {name} îñ {workspace} ··········]",
+  "role": "[Rölé ·]",
+  "save": "[Šávé ·]",
+  "viewerLine": "[Réádš dátá áñd dášhböárdš šháréd wîth thém ···············]",
+  "operatorLine": "[Ålšö áddš dátá áñd rüñš jöbš ··········]",
+  "adminLine": "[Ålšö máñágéš péöplé áñd šéttîñgš ···········]",
+  "alsoThrough": "[Thröügh {teams} théý štáý át léášt {role}. Thát îš çháñgéd öñ thé téám. ···························]",
+  "teamsTitle": "[Téámš öf {name} ····]",
+  "teams": "[Téámš ·]",
+  "teamsNone": "[Théré áré ñö téámš ýét. Máké öñé öñ thé Téámš págé fîršt. ·····················]",
+  "teamsLine": "[Å téám gîvéš îtš péöplé thé rölé áñd thé áççéšš ît háš. ····················]",
+  "notAdded": "[{team} wáš ñöt áddéd: {reason} ··········]",
+  "notRemoved": "[{team} wáš ñöt rémövéd: {reason} ···········]"
+}

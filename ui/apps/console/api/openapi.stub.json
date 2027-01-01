@@ -10282,6 +10282,167 @@
         }
       }
     },
+    "/api/v1/w/{ws}/settings/agents": {
+      "get": {
+        "operationId": "get_agent_settings",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSettingsAnswer"
+                }
+              }
+            },
+            "description": "The settings.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The workspace's settings for agents and MCP.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "manage"
+        }
+      },
+      "put": {
+        "operationId": "update_agent_settings",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSettingsAnswer"
+                }
+              }
+            },
+            "description": "The settings as they are now.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Sets all of the workspace's settings for agents and MCP. A limit left out is the platform's default.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "manage"
+        }
+      }
+    },
     "/api/v1/w/{ws}/computes": {
       "get": {
         "operationId": "computesList",
@@ -33013,6 +33174,26 @@
             "required": ["reason", "message", "at"],
             "description": "Why the compute last failed, while its state is `failed` or `failed_restarting`; null otherwise and for a `registered` compute."
           },
+          "start_waiting": {
+            "type": ["object", "null"],
+            "properties": {
+              "reason": {
+                "type": "string",
+                "description": "A stable word: `local_user_freeing` (a member that ended still holds the user the new one needs) or `backend_unavailable` (an open list)."
+              },
+              "message": {
+                "type": "string",
+                "description": "What the backend answered."
+              },
+              "since": {
+                "type": "string",
+                "format": "date-time",
+                "description": "Since when it waits for this (RFC 3339)."
+              }
+            },
+            "required": ["reason", "message", "since"],
+            "description": "What the start of a member waits for, while the platform tries it again until its start timeout; null otherwise and for a `registered` compute."
+          },
           "start_refusal": {
             "oneOf": [
               {
@@ -33034,6 +33215,10 @@
           "engine_setting": {
             "type": "string",
             "description": "stable, lts, preview, a minor line (0.4) or an exact version."
+          },
+          "engine_fallback": {
+            "type": ["string", "null"],
+            "description": "The version a start runs because this release has none that engine_setting names; null when it has one."
           },
           "engine_version": {
             "type": ["string", "null"],
@@ -42618,6 +42803,308 @@
             "type": "object"
           }
         ]
+      },
+      "AgentSettingsAnswer": {
+        "description": "`GET /w/{ws}/settings/agents`.",
+        "properties": {
+          "approval_expiry_seconds": {
+            "description": "How long a proposal waits for a person.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "default_mcp_compute": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ComputeId",
+                "description": "The compute of a call that names none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "defaults": {
+            "$ref": "#/components/schemas/Limits",
+            "description": "The defaults of every agent of the workspace."
+          },
+          "mcp_data_tools": {
+            "$ref": "#/components/schemas/McpDataTools",
+            "description": "Which data tools it serves."
+          },
+          "mcp_enabled": {
+            "description": "Whether the workspace's MCP address answers at all.",
+            "type": "boolean"
+          },
+          "person_max_calls_at_once": {
+            "description": "A person's tool calls at once.",
+            "format": "int64",
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
+          "person_tool_calls_per_minute": {
+            "description": "A person's tool calls a minute.",
+            "format": "int64",
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
+          "version": {
+            "description": "For `If-Match`; 0 while nothing was set.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": ["mcp_enabled", "mcp_data_tools", "approval_expiry_seconds", "defaults", "version"],
+        "type": "object"
+      },
+      "Limits": {
+        "additionalProperties": false,
+        "description": "The limits of an agent, or a workspace's defaults. `None`: not set here.",
+        "properties": {
+          "agent_memory_bytes": {
+            "description": "Memory of the agent's queries together; past it new ones wait.",
+            "format": "int64",
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
+          "max_calls_at_once": {
+            "description": "Tool calls at once.",
+            "format": "int64",
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
+          "max_concurrent": {
+            "description": "Queries at once on one compute.",
+            "format": "int64",
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
+          "max_query_seconds": {
+            "description": "Seconds one query may run. The session cannot raise it.",
+            "format": "int64",
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
+          "max_queued": {
+            "description": "Queries that may wait on one compute.",
+            "format": "int64",
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
+          "max_result_bytes": {
+            "description": "Bytes one query may return, over every protocol.",
+            "format": "int64",
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
+          "max_result_rows": {
+            "description": "Rows one query may return, over every protocol.",
+            "format": "int64",
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
+          "max_scan_bytes": {
+            "description": "Bytes one query may scan.",
+            "format": "int64",
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
+          "per_query_memory_bytes": {
+            "description": "Memory of one query.",
+            "format": "int64",
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
+          "scan_budget_bytes": {
+            "description": "Bytes scanned in a period. Charged when a query ends, so it is a budget and no cap on one query.",
+            "format": "int64",
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
+          "scan_budget_period": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BudgetPeriod",
+                "description": "The budget's period; set exactly when the budget is."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tool_calls_per_minute": {
+            "description": "Tool calls a minute.",
+            "format": "int64",
+            "minimum": 0,
+            "type": ["integer", "null"]
+          }
+        },
+        "type": "object"
+      },
+      "BudgetPeriod": {
+        "anyOf": [
+          {
+            "enum": ["hour", "day"],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "The period of a scan budget.",
+        "x-krishiv-open": true
+      },
+      "McpDataTools": {
+        "anyOf": [
+          {
+            "enum": ["on", "metadata_only", "off"],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "Which data tools the platform MCP serves.",
+        "x-krishiv-open": true
+      },
+      "ComputeId": {
+        "description": "A compute id.",
+        "examples": ["cmp_01jde6x3rgf8xsrbaebxn7q34x"],
+        "pattern": "^cmp_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+        "type": "string"
+      },
+      "AgentSettings": {
+        "additionalProperties": false,
+        "description": "`PUT /w/{ws}/settings/agents`, the whole state, with `If-Match`.",
+        "properties": {
+          "approval_expiry_seconds": {
+            "description": "How long a proposal waits for a person.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "default_mcp_compute": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ComputeId",
+                "description": "The compute of a call that names none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "defaults": {
+            "additionalProperties": false,
+            "description": "The limits of an agent, or a workspace's defaults. `None`: not set here.",
+            "properties": {
+              "agent_memory_bytes": {
+                "description": "Memory of the agent's queries together; past it new ones wait.",
+                "format": "int64",
+                "minimum": 0,
+                "type": ["integer", "null"]
+              },
+              "max_calls_at_once": {
+                "description": "Tool calls at once.",
+                "format": "int64",
+                "minimum": 0,
+                "type": ["integer", "null"]
+              },
+              "max_concurrent": {
+                "description": "Queries at once on one compute.",
+                "format": "int64",
+                "minimum": 0,
+                "type": ["integer", "null"]
+              },
+              "max_query_seconds": {
+                "description": "Seconds one query may run. The session cannot raise it.",
+                "format": "int64",
+                "minimum": 0,
+                "type": ["integer", "null"]
+              },
+              "max_queued": {
+                "description": "Queries that may wait on one compute.",
+                "format": "int64",
+                "minimum": 0,
+                "type": ["integer", "null"]
+              },
+              "max_result_bytes": {
+                "description": "Bytes one query may return, over every protocol.",
+                "format": "int64",
+                "minimum": 0,
+                "type": ["integer", "null"]
+              },
+              "max_result_rows": {
+                "description": "Rows one query may return, over every protocol.",
+                "format": "int64",
+                "minimum": 0,
+                "type": ["integer", "null"]
+              },
+              "max_scan_bytes": {
+                "description": "Bytes one query may scan.",
+                "format": "int64",
+                "minimum": 0,
+                "type": ["integer", "null"]
+              },
+              "per_query_memory_bytes": {
+                "description": "Memory of one query.",
+                "format": "int64",
+                "minimum": 0,
+                "type": ["integer", "null"]
+              },
+              "scan_budget_bytes": {
+                "description": "Bytes scanned in a period. Charged when a query ends, so it is a budget and no cap on one query.",
+                "format": "int64",
+                "minimum": 0,
+                "type": ["integer", "null"]
+              },
+              "scan_budget_period": {
+                "oneOf": [
+                  {
+                    "description": "The budget's period; set exactly when the budget is.",
+                    "enum": ["hour", "day"],
+                    "type": "string",
+                    "x-krishiv-open": true
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "tool_calls_per_minute": {
+                "description": "Tool calls a minute.",
+                "format": "int64",
+                "minimum": 0,
+                "type": ["integer", "null"]
+              }
+            },
+            "type": "object"
+          },
+          "mcp_data_tools": {
+            "description": "Which data tools it serves.",
+            "enum": ["on", "metadata_only", "off"],
+            "type": "string",
+            "x-krishiv-open": true
+          },
+          "mcp_enabled": {
+            "description": "Whether the workspace's MCP address answers at all.",
+            "type": "boolean"
+          },
+          "person_max_calls_at_once": {
+            "description": "A person's tool calls at once.",
+            "format": "int64",
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
+          "person_tool_calls_per_minute": {
+            "description": "A person's tool calls a minute.",
+            "format": "int64",
+            "minimum": 0,
+            "type": ["integer", "null"]
+          }
+        },
+        "required": ["mcp_enabled", "mcp_data_tools", "approval_expiry_seconds", "defaults"],
+        "type": "object"
       }
     }
   }
