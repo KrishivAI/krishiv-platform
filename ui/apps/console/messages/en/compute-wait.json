@@ -1,0 +1,6 @@
+{
+  "full": "This server already runs as many computes as it can. Stop another one.",
+  "freeing": "Its last run is still ending, then it starts.",
+  "unreachable": "The place it runs in does not answer. It is tried again.",
+  "other": "It is not ready yet, and is tried again."
+}

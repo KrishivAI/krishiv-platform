@@ -20,6 +20,7 @@
   import { capabilitiesQuery, meQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
   import ListRow from "#lib/ui/ListRow.svelte";
   import { usageKeys } from "#lib/usage/keys.ts";
   import { rangeOf } from "#lib/usage/model.ts";
@@ -158,6 +159,7 @@
   {#if c}
     {#if c.state === "failed"}
       <div class="k-error" role="note">
+        <Icon name="err" />
         <h3>{failedAtStart(c) ? m.startFailed({ name }) : m.failed({ name })}</h3>
         <p>{whyText(c.last_failure?.reason)}</p>
         {#if c.last_failure}

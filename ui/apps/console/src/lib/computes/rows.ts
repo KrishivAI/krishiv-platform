@@ -3,8 +3,10 @@
 // A compute in the list and in its details, in words.
 import type { components } from "#lib/api/schema.gen.ts";
 import * as m from "#lib/i18n/gen/computes-list.ts";
+import * as w from "#lib/i18n/gen/compute-wait.ts";
 import { atText } from "#lib/jobs/when.ts";
 import { minutesText, refusalText, stateView, type Compute, type ComputeSize } from "./model.ts";
+import { waitText } from "./wait.ts";
 
 const GB = 1024 ** 3;
 
@@ -34,20 +36,12 @@ export function whyText(reason: string | undefined): string {
     case "queue_eviction":
       return m.whyQueue();
     case "local_users_exhausted":
-      return m.whyUsers();
+      return w.full();
     case "KRISHIV_ROUTER_CERT_UNAVAILABLE":
       return m.whyCertificate();
     default:
       return m.whyOther();
   }
-}
-
-/** What a start that is tried again waits for. Every port taken comes as an unreachable backend, with the word for it in
- * the server's own text. */
-export function waitText(waits: NonNullable<Compute["start_waiting"]>): string {
-  if (waits.message.includes("port_range_exhausted")) return m.whyUsers();
-  if (waits.reason === "local_user_freeing") return m.waitsFreeing();
-  return waits.reason === "backend_unavailable" ? m.waitsUnreachable() : m.waitsOther();
 }
 
 /** The line under the name. */

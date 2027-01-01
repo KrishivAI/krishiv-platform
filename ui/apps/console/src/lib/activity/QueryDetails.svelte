@@ -23,6 +23,7 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Details from "#lib/frame/RowDetails.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
   import { readOne } from "./one-query.ts";
   import { queryWho } from "./rows.ts";
   import { sqlParts } from "./sql-parts.ts";
@@ -32,7 +33,12 @@
 
   const client = useQueryClient();
   const goesOn = (s: string | undefined) => s === "queued" || s === "running";
-  const one = $derived({ queryKey: [...keys.queryAll(ws), "row", id] as const, queryFn: () => readOne(ws, id) });
+  /** An address may have the engine's id only, which another query can get later: from the first read on, this one is read
+   *  by its own key. */
+  const one = $derived.by(() => {
+    const queryKey = [...keys.queryAll(ws), "row", id] as const;
+    return { queryKey, queryFn: () => readOne(ws, client.getQueryData<QueryRecord>(queryKey)?.id ?? id) };
+  });
   const record = createQuery(() => ({
     ...one,
     refetchInterval: (q: { state: { data?: QueryRecord } }) => (goesOn(q.state.data?.state) ? LIVE_POLL_MS : false),
@@ -126,6 +132,7 @@
     {#if q.reported}<p class="muted">{m.reported()}</p>{/if}
     {#if q.error}
       <div class="k-error" role="note">
+        <Icon name="err" />
         <h3>{m.queryFailed()}</h3>
         <p>{q.error.message || q.error.error_class}</p>
       </div>

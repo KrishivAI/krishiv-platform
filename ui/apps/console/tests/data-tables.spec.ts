@@ -3,7 +3,7 @@
 // The Data page: the tables by schema, and one beside the list, or as a page of its own on a phone.
 import { expect, test, type Page } from "@playwright/test";
 import { axe, open, refusal } from "./catalog-page";
-import { FILES_PAGE, GRANTS, NO_VOLUMES, type Overrides } from "./stubs";
+import { FILES_PAGE, GRANTS, nextPoll, NO_VOLUMES, runningClock, stubApi, type Overrides } from "./stubs";
 import { TABLE_HISTORY } from "./table-history";
 import { fitsEverywhere } from "./widths";
 
@@ -127,6 +127,51 @@ test("a schema that cannot be read says so in its own section, and the others st
   });
   await expect(row(page)).toBeVisible();
   await expect(page.getByRole("heading", { name: "No tables yet" })).toHaveCount(0);
+});
+
+test("a table that may no longer be read shows nothing of what was read before", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const pages: Overrides = { ...TABLE };
+  await runningClock(page);
+  const stubs = await stubApi(page, pages);
+  await page.goto(`${LIST}?open=tbl_order`);
+  await stubs.settled();
+  await expect(details(page)).toContainText("1.5 million");
+  pages[`GET ${W}/objects/tbl_order`] = refusal(404, "not_found");
+  await details(page).getByRole("button", { name: "Close" }).click();
+  await nextPoll(page);
+  await row(page).click();
+  const side = page.getByRole("complementary").filter({ hasText: "This table is not here" });
+  await expect(side).toBeVisible();
+  await expect(side).not.toContainText("1.5 million");
+  await expect(page.getByRole("button", { name: "Query" })).toHaveCount(0);
+});
+
+test("without the right to read the rows Query is not offered; a check that fails does not hide it", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const explain = `POST ${W}/access:explain`;
+  const pages: Overrides = { ...TABLE, [explain]: { json: { allowed: false, chain: [] } } };
+  const stubs = await open(page, `${LIST}?open=tbl_order`, pages);
+  await expect(details(page)).toContainText("1.5 million");
+  await expect.poll(() => stubs.sent.filter((s) => s.path === `${W}/access:explain`).length).toBeGreaterThan(0);
+  await stubs.settled();
+  await expect(details(page).getByRole("link", { name: "Open" })).toBeVisible();
+  await expect(details(page).getByRole("button", { name: "Query" })).toHaveCount(0);
+  pages[explain] = refusal(500, "internal");
+  await page.reload();
+  await expect(details(page).getByRole("button", { name: "Query" })).toBeVisible();
+});
+
+test("what uses a table is not counted when there is more of it than was read", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const items = [{ node: "vw_daily", kind: "view", name: "main.sales.daily", how: "read" }];
+  await open(page, `${LIST}?open=tbl_order`, {
+    ...TABLE,
+    [`GET ${W}/lineage/used-by`]: { json: { items, next_page_token: "p2" } },
+  });
+  await expect(details(page)).toContainText("main.sales.daily and more");
 });
 
 test("a table that is gone says so, and the list stays", async ({ page }) => {

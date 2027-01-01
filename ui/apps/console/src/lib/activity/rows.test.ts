@@ -282,12 +282,12 @@ describe("sectionsOf", () => {
     ]);
   });
 
-  it("puts what has waited since before today first of all", () => {
+  it("puts all that waits first of all once something has waited since before today", () => {
     expect(
       shape([row("a", {}), row("new", { waits: true }), row("late", { waits: true, at: NOW - 50 * 3_600_000 })]),
     ).toEqual([
-      ["waits", ["late"]],
-      ["day0", ["a", "new"]],
+      ["waits", ["new", "late"]],
+      ["day0", ["a"]],
     ]);
   });
 

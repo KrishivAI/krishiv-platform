@@ -850,6 +850,10 @@
         <h2>{added}</h2>
         {#if emptied.length > 0}<p>{m.emptied({ columns: emptied.join(", ") })}</p>{/if}
       </div>
+      <div class="ad-foot actions--bar">
+        <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an object page's address, built by addressOf -->
+        <a class="k-btn k-btn--primary" href={tableHref}>{m.openTable()}</a>
+      </div>
       <ul class="k-list">
         <ListRow
           icon="code"
@@ -859,10 +863,6 @@
         <ListRow icon="users" name={m.giveAccess()} href={`${tableHref}?tab=grants`} />
         <ListRow icon="file" name={m.loadAnother()} onselect={another} />
       </ul>
-      <div class="ad-foot actions--bar">
-        <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an object page's address, built by addressOf -->
-        <a class="k-btn k-btn--primary" href={tableHref}>{m.openTable()}</a>
-      </div>
     {:else}
       {@render fileRow(m.into({ table: targetName }))}
       {#if writeRun.isError}
