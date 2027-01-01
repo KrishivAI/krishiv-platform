@@ -11,12 +11,14 @@ use serde_json::json;
 
 use super::{
     Answer, ApiError, Audit, BTreeMap, Caller, Deserialize, Doc, Graph, Lineage, Method, NODE,
-    NodeRef, ObjectKind, RouteEntry, Serialize, Stored, UNSEEN_NOTICE, Uuid, WORKSPACE_USE,
-    Walking, bad_field, database_error, incomplete_views, node_ref, schema, store_error, time_text,
+    NodeRef, ObjectKind, RouteEntry, Serialize, Stored, Uuid, WORKSPACE_USE, Walking, bad_field,
+    database_error, incomplete_views, node_ref, schema, store_error, time_text,
 };
 
 /// How many incomplete definitions an answer names; the rest are only counted.
 const MAX_INCOMPLETE: usize = 100;
+/// What every answer says.
+const UNSEEN_USES: &str = "There may be uses you cannot see.";
 /// What the answer knows nothing of.
 const NOT_RECORDED: [&str; 6] = [
     "saved queries",
@@ -95,6 +97,28 @@ struct UseRow {
     view_id: Uuid,
     /// Microseconds.
     analysed_at: Option<i64>,
+}
+
+/// Whether a key is written as lineage stores it. Edges are found by their text, so another spelling of the same id
+/// would find none and read as "nothing uses it".
+fn is_stored_form(key: &str) -> bool {
+    let (main, branch) = key
+        .split_once('@')
+        .map_or((key, None), |(main, branch)| (main, Some(branch)));
+    let is_uuid = |text: &str| text.parse::<Uuid>().is_ok_and(|id| id.to_string() == text);
+    // A path inside a volume is kept as its SHA-256 digest.
+    let is_digest = |text: &str| {
+        text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    };
+    let object = match main.split_once(':') {
+        Some(("table", id)) => is_uuid(id),
+        Some(("volume", rest)) => match rest.split_once(':') {
+            Some((id, path)) => is_uuid(id) && is_digest(path),
+            None => is_uuid(rest),
+        },
+        _ => false,
+    };
+    object && branch.is_none_or(is_uuid)
 }
 
 fn view_ref(id: Uuid) -> NodeRef {
@@ -176,7 +200,7 @@ impl Lineage {
         Ok(LineageUsedByAnswer {
             items,
             next_page_token,
-            notice: UNSEEN_NOTICE.to_owned(),
+            notice: UNSEEN_USES.to_owned(),
             coverage: self
                 .used_by_coverage(caller, workspace, &incomplete)
                 .await?,
@@ -190,6 +214,11 @@ impl Lineage {
         workspace: Uuid,
         node: &str,
     ) -> Result<(), ApiError> {
+        if !is_stored_form(node) {
+            return Err(
+                ApiError::not_found().with_cause("the key is not in the form that lineage stores")
+            );
+        }
         let mut stored = Stored {
             store: &self.store,
             sight: self.sight.as_ref(),
@@ -327,3 +356,40 @@ pub static LINEAGE_USED_BY: RouteEntry = RouteEntry::new(
         schema::<LineageUsedByAnswer>,
     )],
 });
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_key_as_lineage_stores_it_is_looked_up() {
+        let id = "0190a5f0-1b2c-7d3e-8f40-abcdefabcdef";
+        let upper = id.to_uppercase();
+        let digest = "ab12".repeat(16);
+        for key in [
+            format!("table:{id}"),
+            format!("table:{id}@{id}"),
+            format!("volume:{id}"),
+            format!("volume:{id}:{digest}"),
+            format!("volume:{id}:{digest}@{id}"),
+        ] {
+            assert!(is_stored_form(&key), "{key}");
+        }
+        for key in [
+            format!("table:{upper}"),
+            format!("table:{}", id.replace('-', "")),
+            format!("table:{id}:x"),
+            format!("table:{id}@"),
+            format!("table:{id}@{upper}"),
+            format!("volume:{upper}"),
+            format!("volume:{id}:"),
+            format!("volume:{id}:ab12"),
+            format!("volume:{id}:{}", digest.to_uppercase()),
+            format!("path:{id}"),
+            id.to_owned(),
+            String::new(),
+        ] {
+            assert!(!is_stored_form(&key), "{key}");
+        }
+    }
+}

@@ -47,6 +47,7 @@
   "menuJobs": "Jobs",
   "menuPipelines": "Pipelines",
   "menuComputes": "Computes",
+  "menuRuns": "Runs",
   "menuQueries": "Queries",
   "menuMonitoring": "Health",
   "menuActivity": "Activity",
