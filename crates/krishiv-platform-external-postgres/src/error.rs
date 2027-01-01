@@ -97,6 +97,16 @@ pub enum ConnectError {
     /// knows the password is part of it.
     #[error("the database did not complete the sign-in")]
     SignIn,
+    /// The server asked for so few rounds of password hashing that the password could be guessed from the answer.
+    #[error(
+        "the database asks for {rounds} rounds of password hashing; at least {limit} are needed: raise its scram_iterations and set the password again"
+    )]
+    TooFewRounds {
+        /// The rounds the server asked for.
+        rounds: u64,
+        /// The fewest that are done.
+        limit: u64,
+    },
     /// The server asked for more rounds of password hashing than are done for it.
     #[error(
         "the database asks for {rounds} rounds of password hashing; the limit is {limit}: lower its scram_iterations and set the password again"

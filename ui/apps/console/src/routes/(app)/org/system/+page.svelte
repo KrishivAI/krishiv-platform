@@ -108,6 +108,9 @@
       ),
   );
 
+  // Loaded once the page is up, not when it is needed: what it says may be that the network is gone.
+  const refusalBox = () => import("#lib/org/BackupRefusal.svelte");
+  onMount(() => void refusalBox().catch(() => undefined));
   let refusal = $state<{ text: string; hint?: string } | undefined>();
   let asked = $state(false);
   const key = retryKey();
@@ -139,7 +142,6 @@
 
   let changing = $state(false);
   const scheduleWindow = () => import("#lib/org/BackupScheduleWindow.svelte");
-  const backupRefusal = () => import("#lib/org/BackupRefusal.svelte");
   const setUp = () => import("#lib/org/BackupSetUp.svelte");
   async function reread() {
     const fresh = await schedule.refetch();
@@ -180,9 +182,7 @@
 
   {#if refusal}
     {@const { text, hint } = refusal}
-    <Lazy load={backupRefusal}>
-      {#snippet children(BackupRefusal)}<BackupRefusal {text} {hint} />{/snippet}
-    </Lazy>
+    <Lazy load={refusalBox}>{#snippet children(Refusal)}<Refusal {text} {hint} />{/snippet}</Lazy>
   {/if}
   {#if asked}
     <div class="k-callout k-callout--plain" role="status" {@attach seenNow}><Icon name="check" />{b.nowDone()}</div>

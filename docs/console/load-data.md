@@ -239,7 +239,9 @@ a load that the compute refuses is there as `compute.run`.
 
 > **Draft.** The console and the API list, create, change and drop connections, but a connection needs a secret with the
 > password, and nothing yet lets you create a secret, in the console or through the API. Nothing connects to the
-> database yet either: a connection cannot be tested, and a database cannot be registered in the catalog with it.
+> database yet either. The API takes a [test](#test-one), but the part of the data plane that runs it is not in this
+> release, so a test ends with `KRISHIV_CONNECTION_NO_WORKER`. A database cannot be registered in the catalog with a
+> connection yet.
 
 A connection says how Krishiv signs in to one PostgreSQL database outside the platform: where the server is, which
 database, which user, and which secret holds the password. It belongs to a workspace. A connection is for reading; it
@@ -263,7 +265,7 @@ who manage it also see the user, the read limits and which secrets it uses.
 | `port` | 5432 | The server's port |
 | `database` | required | One database, as PostgreSQL names it |
 | `user` | required | The database user |
-| `tls` | `verify-full` | How the server's certificate is checked: `verify-full` or `verify-ca`. A connection without TLS is not possible |
+| `tls` | `verify-full` | How the server's certificate is checked: `verify-full`, or `verify-ca`, which does not check the host name. `verify-ca` needs a certificate authority of your own, which a connection cannot have yet. A connection without TLS is not possible |
 | `read.replica_host` | none | A replica to read from in place of `host` |
 | `read.max_sessions` | 4 | The most sessions that the workspace opens at once, 1 to 64 |
 | `read.statement_timeout_seconds` | 300 | After how many seconds the server ends a statement, at most 86,400 |
@@ -316,11 +318,50 @@ grants.
 | To | You need |
 |---|---|
 | See the connection with its host, port and database, and use it | `USE` on the connection |
+| Test it as it is saved | `USE` on the connection, and to be a member of the workspace or hold a role there |
+| Test it with changes that are not saved | The rights that saving these changes needs |
 | See and change every option, rename it, delete it | `MANAGE` on the connection |
 | Change `host`, `port`, `tls` or `read.replica_host` | `MANAGE`, and `READ` on every secret that the request does not replace, because the passwords are then sent to the new place |
 | Name another secret | `MANAGE`, and `READ` on the new secret |
 
 If you do not see a connection that others use, ask its owner for `USE`.
+
+### Test one
+
+`POST /api/v1/w/{ws}/connections/{con}:test` asks the platform's data plane to sign in to the database and look at what
+the user may read. No table is read. A test without a body uses the connection as it is saved. To try changes before you
+save them, send them in the body, as `options` and `secret_refs`; nothing of the body is saved. The result is read in
+the workspace, so an organization admin who is not in the workspace joins it first. The server in
+`read.replica_host` is not tested, so a test that succeeds says nothing about it.
+
+The answer is an operation. Ask for it until it has ended; its `progress` then lists each check with its result and,
+for one that failed, what to do about it:
+
+| Check | It passes when |
+|---|---|
+| `reach` | The server's name is found and the server answers on the port |
+| `tls` | The connection is encrypted and the server's certificate is as `tls` asks |
+| `login` | The server takes the user and the password |
+| `database` | The database is there |
+| `read_tables` | The user may read at least one table |
+| `cdc_setup` | The server is set up for following changes. It only informs: a test succeeds without it |
+
+A test waits about 10 seconds for the data plane, usually less than 15, and then runs for at most 30. One connection
+runs one test at a time, and two more may wait. A workspace may begin 10 tests a minute; past that the API answers
+`429`, and `Retry-After` says when to try again. A test that fails for another reason than a check has one of these
+classes:
+
+| Class | What it means | What to do |
+|---|---|---|
+| `KRISHIV_CONNECTION_NO_WORKER` | No data plane took the test in time | Nothing in this release runs tests yet |
+| `KRISHIV_CONNECTION_BUSY` | Another test of the connection ran while this one waited | Test again when that one has ended |
+| `KRISHIV_CONNECTION_CHANGED` | The connection was deleted, or its secret changed, before the test ran | Test again |
+| `KRISHIV_CONNECTION_SECRET_UNAVAILABLE` | The secret could not be opened | Ask the platform's administrator |
+| `KRISHIV_CONNECTION_TEST_LOST` | The test did not end in time | Test again |
+
+The password goes to the data plane once for each test, and the audit log has a record of it
+(`connection.secret_released`, with the name the asking process gave itself) beside
+the one of the test (`connection.test`).
 
 ### Change or drop one
 
