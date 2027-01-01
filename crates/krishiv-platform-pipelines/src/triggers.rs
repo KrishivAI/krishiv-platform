@@ -79,6 +79,13 @@ struct Lag {
     left_at: Option<i64>,
 }
 
+/// Why a trigger could not start its run.
+struct Failed<'a> {
+    why: &'a str,
+    /// The pipeline's owner when the pass found the trigger.
+    owner: Uuid,
+}
+
 /// What one trigger came to.
 enum Done {
     Nothing,
@@ -367,8 +374,8 @@ impl Pipelines {
             return Ok(fired);
         }
         let events = due_condition();
-        let found: Vec<(Uuid, Uuid, Uuid, Uuid)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT t.org_id, t.workspace_id, t.pipeline_id, t.id FROM pipeline_triggers t \
+        let found: Vec<(Uuid, Uuid, Uuid, Uuid, Uuid)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT t.org_id, t.workspace_id, t.pipeline_id, t.id, p.owner_principal FROM pipeline_triggers t \
              JOIN pipelines p ON p.org_id = t.org_id AND p.workspace_id = t.workspace_id AND p.id = t.pipeline_id \
              WHERE p.deleted_at IS NULL AND (t.next_fire_at <= now() \
              OR (t.kind = 'target_lag' AND p.engine_state = 'active') OR ({events})) \
@@ -378,12 +385,13 @@ impl Pipelines {
         .await
         .map_err(sql_error)?;
         tx.commit().await.map_err(store_error)?;
-        for (org, ws, pipeline, id) in found {
+        for (org, ws, pipeline, id, owner) in found {
             let done = match self.fire(org, ws, pipeline, id, None).await {
                 Err(e) => {
                     let why = e.message().to_owned();
                     // Its transaction is gone, and with it the move to the next time.
-                    self.fire(org, ws, pipeline, id, Some(&why))
+                    let failed = Failed { why: &why, owner };
+                    self.fire(org, ws, pipeline, id, Some(failed))
                         .await
                         .map_err(|e| format!("{why} (which could not be noted: {})", e.message()))
                 }
@@ -407,12 +415,13 @@ impl Pipelines {
         ws: Uuid,
         pipeline: Uuid,
         id: Uuid,
-        failed: Option<&str>,
+        failed: Option<Failed<'_>>,
     ) -> Result<Done, ApiError> {
         let reader = match failed {
             None => self.owner_still_reads(org, ws, id).await?,
-            Some(_) => None,
+            Some(ref failed) => Some(failed.owner),
         };
+        let failed = failed.map(|failed| failed.why);
         let mut tx = self.store.workspace(org, ws).await.map_err(store_error)?;
         // The pipeline first, as every request does.
         let text = PipelineId::from_uuid(pipeline).to_string();
@@ -480,8 +489,9 @@ impl Pipelines {
             PipelineTrigger::JobFinished { .. }
             | PipelineTrigger::TableUpdated { .. }
             | PipelineTrigger::FileArrived { .. } => {
-                // It has another owner than the one who was asked about, or was resumed since: the next pass asks.
-                if failed.is_none() && runs && reader != Some(row.owner) {
+                // It has another owner than the one who was asked about, or was resumed since: the next pass asks. What
+                // was refused to the owner before takes no event from the new one.
+                if (runs || failed.is_some()) && reader != Some(row.owner) {
                     return Ok(Done::Nothing);
                 }
                 heard = true;

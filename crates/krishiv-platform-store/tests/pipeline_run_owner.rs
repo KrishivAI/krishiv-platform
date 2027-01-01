@@ -82,6 +82,18 @@ async fn an_undeployed_pipeline_that_a_deactivation_gave_away_waits_for_its_owne
             .fetch_all(&mut *tx)
             .await?;
     assert_eq!(unasked, ["given"]);
+    // A server of the version before, which still runs, knows nothing of the column.
+    sqlx::query(
+        "UPDATE pipelines SET owner_principal = $1, version = version + 1 WHERE name = 'kept'",
+    )
+    .bind(other)
+    .execute(&mut *tx)
+    .await?;
+    let unasked: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM pipelines WHERE owner_unasked ORDER BY name")
+            .fetch_all(&mut *tx)
+            .await?;
+    assert_eq!(unasked, ["given", "kept"]);
     tx.rollback().await?;
     let forced: bool = sqlx::query_scalar(
         "SELECT relforcerowsecurity FROM pg_class WHERE oid = 'pipelines'::regclass",

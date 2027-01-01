@@ -319,6 +319,7 @@ impl Pipelines {
     async fn check_results_of(
         &self,
         subject: &Subject,
+        update: Uuid,
         compute: Option<Uuid>,
         target: &Target,
         started: Instant,
@@ -339,6 +340,11 @@ impl Pipelines {
             Err(Unmeasured::Error) if target.checks.len() > 1 => {
                 let mut each = Vec::with_capacity(target.checks.len());
                 for check in &target.checks {
+                    // The owner may have changed while the query before this one ran.
+                    if !self.is_the_owners(subject, update).await? {
+                        each.push(Err(OWNER_CHANGED));
+                        continue;
+                    }
                     let one = std::slice::from_ref(check);
                     match self
                         .read_counts(subject, compute, table, one, started, left)
@@ -408,7 +414,7 @@ impl Pipelines {
         for target in targets {
             // Asked before each: a deactivation waits for no checks.
             let found = if self.is_the_owners(subject, update).await? {
-                self.check_results_of(subject, compute, &target, started, left)
+                self.check_results_of(subject, update, compute, &target, started, left)
                     .await?
             } else {
                 vec![Err(OWNER_CHANGED); target.checks.len()]

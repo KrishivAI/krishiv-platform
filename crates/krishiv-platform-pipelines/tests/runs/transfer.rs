@@ -458,8 +458,29 @@ async fn an_owner_who_leaves_between_two_datasets_ends_the_reading() -> Fallible
     Ok(())
 }
 
+#[tokio::test]
+async fn an_owner_who_leaves_while_the_checks_are_read_together_has_none_read_alone() -> Fallible {
+    let reader = Reader::answering(&[Err(Unmeasured::Error), Ok(vec![5, 0]), Ok(vec![5, 0])]);
+    let (it, lease) = ended_with_checks(&reader).await?;
+    it.owned().await?;
+    let ana = someone(&it, "person", "active", true).await?;
+    let held = Arc::new(Held::default());
+    reader.script().held = Some(Arc::clone(&held));
+    let (stepped, left) = tokio::join!(step(&it, &lease), async {
+        held.asked.notified().await;
+        let left = moved(&it, ana).await;
+        held.let_go.notify_one();
+        left
+    });
+    left?;
+    stepped?;
+    assert_eq!(reader.script().asked.len(), 1, "a check was read alone");
+    assert_eq!(measured(&it).await?, NOT_MEASURED);
+    Ok(())
+}
+
 /// The new owner starts the pipeline.
-async fn resumed_by(it: &Running, owner: Uuid) -> Fallible {
+pub(super) async fn resumed_by(it: &Running, owner: Uuid) -> Fallible {
     let resumed = send(&as_owner(it, owner)?, "POST", &it.case.at(":resume"), None).await?;
     assert_eq!(resumed.body["state"], "active", "{}", resumed.body);
     Ok(())

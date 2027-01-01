@@ -18,7 +18,7 @@ use krishiv_platform_types::{PlatformId as _, VolumeId};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::transfer::{as_owner, moved, someone};
+use super::transfer::{as_owner, moved, resumed_by, someone};
 use super::{Held, Running, committed, setup};
 use crate::common::{Fallible, app, pipelines, send};
 
@@ -366,6 +366,41 @@ async fn a_new_owner_is_asked_about_before_an_event_starts_their_run() -> Fallib
         1,
         "the new owner was asked about"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn what_the_owner_before_was_refused_takes_no_event_from_the_new_one() -> Fallible {
+    for resumes_at_once in [true, false] {
+        let trigger = json!({ "kind": "file_arrived", "path": "/Volumes/main/raw/landing/in" });
+        let (it, world) = heard(json!([trigger])).await?;
+        let ana = someone(&it, "person", "active", true).await?;
+        it.file("in/a.csv").await?;
+        world.hidden.store(true, Ordering::SeqCst);
+        let held = Arc::new(Held::default());
+        *world.held.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&held));
+        let (told, given) = tokio::join!(it.refused(), async {
+            // The owner before may not read it. Before that is noted, the pipeline is the new owner's, who may.
+            held.asked.notified().await;
+            let done = async {
+                moved(&it, ana).await?;
+                world.hidden.store(false, Ordering::SeqCst);
+                if resumes_at_once {
+                    resumed_by(&it, ana).await?;
+                }
+                Fallible::Ok(())
+            }
+            .await;
+            held.let_go.notify_one();
+            done
+        });
+        given?;
+        assert_eq!(told?, Vec::<String>::new(), "{resumes_at_once}");
+        if !resumes_at_once {
+            resumed_by(&it, ana).await?;
+        }
+        assert_eq!(it.fire().await?, 1, "{resumes_at_once}");
+    }
     Ok(())
 }
 
