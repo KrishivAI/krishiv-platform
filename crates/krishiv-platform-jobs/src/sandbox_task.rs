@@ -197,6 +197,7 @@ impl SandboxTask<'_> {
             sandbox: None,
             exit: None,
             due: None,
+            taken_over: false,
         };
         let end = match attempt.drive().await {
             Ok(never) => match never {},
@@ -343,6 +344,8 @@ struct Attempt<'a> {
     /// When the attempt's timeout passes or passed, a time of [`now`]; before its zero when the machine was not up yet.
     /// [`Held::deadline`] is never before this copy took the attempt, and says only how long it goes on.
     due: Option<SignedDuration>,
+    /// An earlier holder stored it, and may have closed the log.
+    taken_over: bool,
 }
 
 impl Attempt<'_> {
@@ -356,6 +359,7 @@ impl Attempt<'_> {
             .as_deref()
             .and_then(|r| r.parse::<SandboxId>().ok());
         self.sandbox = stored;
+        self.taken_over = stored.is_some();
         self.held.hold(None).await?;
         if started.deleted {
             return Err(End::Cancelled.into());
@@ -370,7 +374,8 @@ impl Attempt<'_> {
                 .saturating_add(signed(limit))
                 .saturating_sub(signed(started.running_for)),
         );
-        self.held.deadline = Some(started.asked + limit.saturating_sub(started.running_for));
+        let deadline = started.asked + limit.saturating_sub(started.running_for);
+        self.held.deadline = Some(deadline);
         let id = match stored {
             Some(id) => id,
             None => {
@@ -392,7 +397,14 @@ impl Attempt<'_> {
         let key = key(&claim.holder, id);
         // A fresh id has no sandbox; a stored one may have none, when its holder stopped before it asked.
         let view = match stored {
-            Some(_) => self.look(key).await?,
+            // The task may have ended in time while nobody held the attempt: how it ended is asked before the timeout
+            // counts.
+            Some(_) => {
+                self.held.deadline = Some(deadline.max(now() + self.task.timing.close));
+                let view = self.look(key).await?;
+                self.held.deadline = Some(deadline);
+                view
+            }
             None => None,
         };
         let mut view = match view {
@@ -672,7 +684,8 @@ impl Attempt<'_> {
             Err(left) => return left,
         };
         let log = TaskLog::new(self.task.logs, log);
-        log.close(&end, self.task.timing.lease / 4).await;
+        log.close(&end, self.taken_over, self.task.timing.lease / 4)
+            .await;
         match self
             .held
             .stored(|| executor.finish(claim, &end, None))

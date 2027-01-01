@@ -120,7 +120,7 @@ async fn the_place_is_found_behind_the_closing_line_and_never_in_what_the_code_p
     };
     append(&store, &key(), &KeptOutput::default(), &odd).await?;
     let log = TaskLog::new(Some(&store), key());
-    log.close(&End::Succeeded, std::time::Duration::from_secs(1))
+    log.close(&End::Succeeded, false, std::time::Duration::from_secs(1))
         .await;
     let end = end_of(&store, &key()).await?;
     assert_eq!((place(&end), end.full), (Some("1"), false));
@@ -164,7 +164,7 @@ async fn nothing_goes_behind_the_line_that_says_the_log_is_full() -> TestResult 
     assert!(cut.full && cut.at < LOG_BYTES - 1000);
     for _ in 0..2 {
         let log = TaskLog::new(Some(&store), key());
-        log.close(&End::Succeeded, std::time::Duration::from_secs(1))
+        log.close(&End::Succeeded, false, std::time::Duration::from_secs(1))
             .await;
     }
     assert_eq!(store.messages()?, [TOO_LARGE]);

@@ -592,7 +592,7 @@ async fn output_of<H: Harness>(h: &H, spec: &SandboxSpec) -> Result<(), Conforma
     drop(backend);
 
     let step = "let the task go on";
-    // The manager's credential writes only below the home, which a relative path names, and runs nothing.
+    // The manager may only move files of the home, and a name without `/` in front is one.
     let reply = agent.put(step, "go-on", b"").await?;
     check(step, matches!(reply, DataReply::Done), || {
         format!("the agent answered {reply:?}")

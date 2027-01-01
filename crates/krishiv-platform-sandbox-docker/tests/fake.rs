@@ -1074,11 +1074,16 @@ async fn the_output_goes_on_behind_its_place_and_is_complete_once_the_container_
             .map(|line| String::from_utf8_lossy(&line.text).into_owned())
             .collect()
     };
-    print(0, "krishiv-sandboxd: ready");
+    let mark = {
+        let state = fake.state();
+        let found = state.containers.values().next().expect("a container");
+        found.info.labels["krishiv.ai/start-mark"].clone()
+    };
+    print(0, &format!("krishiv-sandboxd: started {mark}"));
     print(1, "one");
     print(2, "two");
     let first = backend.output(&made, None).await.expect("output");
-    assert_eq!(texts(&first), ["krishiv-sandboxd: ready", "one", "two"]);
+    assert_eq!(texts(&first), ["one", "two"]);
     assert!(!first.complete && first.pieces.iter().all(|piece| !piece.lost));
     let place = first.pieces.last().map(|piece| piece.next.clone());
 

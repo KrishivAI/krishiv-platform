@@ -90,6 +90,19 @@ impl Pieces {
         true
     }
 
+    /// Output after the lines so far was dropped. They end a piece at `before`, and the loss begins the next one. It is
+    /// refused, with `false`, when that would be a piece too many.
+    pub fn lose_after(&mut self, before: impl FnOnce() -> OutputPlace) -> bool {
+        if !self.lines.is_empty() {
+            if self.done.len() + 1 == OUTPUT_PIECES {
+                return false;
+            }
+            self.seal(before());
+        }
+        self.lost = true;
+        true
+    }
+
     fn seal(&mut self, next: OutputPlace) {
         self.bytes = 0;
         self.done.push(OutputPiece {
@@ -168,6 +181,21 @@ mod tests {
         }
         let lost: Vec<bool> = pieces.finish(|| place(3)).iter().map(|p| p.lost).collect();
         assert_eq!(lost, [true, false]);
+
+        let mut pieces = Pieces::default();
+        assert!(pieces.push(line(1), || place(0)));
+        assert!(pieces.lose_after(|| place(1)));
+        let behind = pieces.finish(|| place(2));
+        let behind: Vec<_> = behind
+            .iter()
+            .map(|p| (p.lost, p.lines.len(), &p.next))
+            .collect();
+        assert_eq!(behind, [(false, 1, &place(1)), (true, 0, &place(2))]);
+
+        let mut pieces = Pieces::default();
+        while pieces.push(line(PIECE_BYTES), || place(0)) {}
+        assert!(!pieces.lose_after(|| place(1)));
+        assert_eq!(pieces.finish(|| place(1)).len(), OUTPUT_PIECES);
 
         let mut pieces = Pieces::default();
         pieces.lose();

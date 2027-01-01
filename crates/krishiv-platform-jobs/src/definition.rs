@@ -477,15 +477,9 @@ fn image_name(name: &str) -> bool {
     tag_ok && path.split('/').all(part_ok)
 }
 
-/// Whether `path` is written as a path of a volume: the volume itself, a folder in it or a file. Which one it is, and
-/// whether it is there, is known only when it is read.
-fn names_volume(path: &str) -> bool {
-    path.starts_with("/Volumes/") || path.starts_with("vol://")
-}
-
 /// Whether `path` is written as a file in a volume: the volume's three names, and a path in it. Whether it is there is
 /// known only when it is read.
-fn in_volume(path: &str) -> bool {
+fn file_in_volume(path: &str) -> bool {
     let (names, file): (Vec<&str>, &str) = if let Some(body) = path.strip_prefix("/Volumes/") {
         let mut parts = body.splitn(4, '/');
         (
@@ -675,7 +669,10 @@ impl JobDefinition {
                 ));
             }
             if task.kind == TaskKind::Python
-                && task.file.as_deref().is_some_and(|file| !in_volume(file))
+                && task
+                    .file
+                    .as_deref()
+                    .is_some_and(|file| !file_in_volume(file))
             {
                 problems.push(Problem::at(
                     format!("/tasks/{i}/file"),
@@ -810,7 +807,7 @@ impl JobDefinition {
                     glob,
                     min_interval_seconds,
                 } => {
-                    if !names_volume(path) {
+                    if !path.starts_with("/Volumes/") && !path.starts_with("vol://") {
                         problems.push(Problem::at(
                             format!("/triggers/{i}/path"),
                             "a volume path (`/Volumes/…`); outside locations cannot be watched yet",

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use krishiv_sandbox_protocol::{
     Bytes, ControlReply, ControlRequest, End, EndRecord, RefusalCode, SandboxCommand, SetDeadline,
-    Stop, UserState,
+    Stop, UserState, start_note,
 };
 
 use crate::support::{
@@ -31,6 +31,31 @@ fn stopped(reply: ControlReply) -> UserState {
 fn the_configuration_is_deleted_before_user_code_runs() {
     let sandbox = Sandbox::ready();
     assert!(!sandbox.path("agent.json").exists());
+}
+
+#[test]
+fn the_start_note_is_the_first_line_of_the_standard_error() {
+    let (mut reading, writing) = std::io::pipe().unwrap();
+    let sandbox = Sandbox::start_with(Stdio::null(), writing.into(), |c| {
+        c.start_mark = Some("m1".to_owned());
+        c.command = Some(SandboxCommand {
+            argv: sh("echo mine >&2; env > seen"),
+            is_work: true,
+        });
+    });
+    let mut control = sandbox.first_control();
+    control.give_identity();
+    assert_eq!(control.wait_end(), End::Exited(0));
+    // The command is not told of it.
+    let seen = std::fs::read_to_string(sandbox.path("home/seen")).unwrap();
+    assert!(!seen.contains("m1"), "{seen}");
+    drop(control);
+    drop(sandbox);
+    let mut text = String::new();
+    reading.read_to_string(&mut text).unwrap();
+    let mut lines = text.lines();
+    assert_eq!(lines.next(), Some(start_note("m1").as_str()));
+    assert!(lines.any(|line| line == "mine"), "{text}");
 }
 
 #[test]

@@ -46,9 +46,9 @@ impl Inner {
         Ok(())
     }
 
-    /// Keeps the results of a task whose command has ended. One that is not there, or cannot be kept, is left out: the
-    /// sandbox's end does not wait for it. After a manager that was cut short the next one does it again, and what is
-    /// kept already stays as it is.
+    /// Keeps the results of a task whose command has ended. One that is not there, or cannot be kept, is left out. The
+    /// sandbox's end waits only a short time for a later look to get one that was missed. After a manager that was cut
+    /// short the next one does it again, and what is kept already stays as it is.
     ///
     /// A write that ran out of time is not among the names of the answer, though it can still reach the store.
     pub(super) async fn keep_results(&self, row: &Row) -> KeptResults {

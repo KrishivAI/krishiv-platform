@@ -4,8 +4,9 @@
 //!
 //! The engine gives a log from a second on, as a row of entries that each have a time, and keeps its newest part
 //! only. So a place is a second and how many entries since then were read; a digest of them shows whether the engine
-//! still has them all. The agent prints a note of its own before it starts anything, so a log that begins with another
-//! line has lost its oldest part before the first read. An entry is a line, or a part of one longer than 16 KiB. All parts of a line have the time of
+//! still has them all. The agent's first note holds a mark that was made for this container and that nothing in the
+//! sandbox knows, so a log that begins with another line has lost its oldest part before the first read. The note itself
+//! is not output. An entry is a line, or a part of one longer than 16 KiB. All parts of a line have the time of
 //! the first, so a place starts no later than a line whose end was not read yet.
 //!
 //! Entries with the same time and the same bytes cannot be told apart: when the engine drops one of those and adds
@@ -18,14 +19,13 @@ use jiff::Timestamp;
 use krishiv_platform_sandbox_backend::{
     OutputLine, OutputPiece, OutputPlace, Pieces, SandboxError,
 };
+use krishiv_sandbox_protocol::start_note;
 
 use crate::engine::{Engine, EngineError};
 
 /// How many seconds before the newest entry a place starts, at least. The engine takes standard output and standard error in
 /// two rows, so an entry can come after one that is a little younger.
 const SLACK: i64 = 1;
-/// How each note of the agent begins. It writes one when it starts, before any code of the task runs.
-const AGENT_NOTE: &[u8] = b"krishiv-sandboxd: ";
 
 /// How far a log was read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,6 +106,8 @@ fn hash(bytes: &[u8]) -> u64 {
 /// One pass over the log.
 struct Pass {
     skip: Skip,
+    /// The agent's first note; `None` for a container without a mark.
+    first: Option<Vec<u8>>,
     since: i64,
     /// The entries read from `since` on, by their second.
     seconds: BTreeMap<i64, Tally>,
@@ -130,7 +132,7 @@ enum Stop {
 }
 
 impl Pass {
-    fn new(skip: Skip) -> Self {
+    fn new(skip: Skip, mark: Option<&str>) -> Self {
         let mut pieces = Pieces::default();
         let since = match skip {
             Skip::Count(place) => place.since,
@@ -142,6 +144,7 @@ impl Pass {
         };
         Self {
             skip,
+            first: mark.map(|mark| format!("{}\n", start_note(mark)).into_bytes()),
             since,
             seconds: BTreeMap::new(),
             all: Tally::default(),
@@ -190,14 +193,12 @@ impl Pass {
             Skip::UpTo(place) => at > place.last,
             Skip::Nothing => true,
         };
-        if matches!(self.skip, Skip::Nothing)
-            && self.last.is_none()
-            && !text.starts_with(AGENT_NOTE)
-        {
+        let note = self.first.as_deref() == Some(text);
+        if matches!(self.skip, Skip::Nothing) && self.last.is_none() && !note {
             self.pieces.lose();
         }
         // The end of a line whose parts came before has nothing of its own.
-        if new && !text.is_empty() {
+        if new && !note && !text.is_empty() {
             let line = OutputLine {
                 at: Some(at),
                 text: text.strip_suffix(b"\n").unwrap_or(text).to_vec(),
@@ -260,10 +261,11 @@ fn timed(entry: &[u8]) -> Option<(Timestamp, &[u8])> {
     Some((at, &entry[space + 1..]))
 }
 
-/// The output of the container `name` after `from`, and whether that is all there is now.
+/// The output of the container `name`, whose agent begins with the note of `mark`, after `from`, and whether that is all there is now.
 pub(crate) async fn read<E: Engine>(
     engine: &E,
     name: &str,
+    mark: Option<&str>,
     from: Option<&OutputPlace>,
 ) -> Result<(Vec<OutputPiece>, bool), SandboxError> {
     let skip = match from {
@@ -273,8 +275,10 @@ pub(crate) async fn read<E: Engine>(
                 .ok_or_else(|| crate::invalid("the place in the output is not this backend's"))?,
         ),
     };
-    let got = match (pass(engine, name, skip).await?, skip) {
-        (Err(Stop::Moved), Skip::Count(place)) => pass(engine, name, Skip::UpTo(place)).await?,
+    let got = match (pass(engine, name, mark, skip).await?, skip) {
+        (Err(Stop::Moved), Skip::Count(place)) => {
+            pass(engine, name, mark, Skip::UpTo(place)).await?
+        }
         (got, _) => got,
     };
     got.map_err(|_| crate::unavailable("the engine's log has an entry without a time"))
@@ -283,9 +287,10 @@ pub(crate) async fn read<E: Engine>(
 async fn pass<E: Engine>(
     engine: &E,
     name: &str,
+    mark: Option<&str>,
     skip: Skip,
 ) -> Result<Result<(Vec<OutputPiece>, bool), Stop>, SandboxError> {
-    let mut pass = Pass::new(skip);
+    let mut pass = Pass::new(skip, mark);
     // The engine's API takes 32 bits.
     let since = i32::try_from(pass.since).unwrap_or(i32::MAX);
     engine
@@ -314,7 +319,7 @@ mod tests {
 
     /// One read of a log, as the engine gives it.
     fn read(log: &[Vec<u8>], skip: Skip) -> Result<(Vec<OutputPiece>, bool), Stop> {
-        let mut pass = Pass::new(skip);
+        let mut pass = Pass::new(skip, Some("m1"));
         for entry in log {
             if pass.entry(entry).is_break() {
                 break;
@@ -449,9 +454,20 @@ mod tests {
 
     #[test]
     fn a_first_read_after_the_engine_dropped_entries_shows_the_loss() {
-        let whole = [entry(0, "krishiv-sandboxd: ready\n"), entry(1, "a\n")];
+        let whole = [entry(0, "krishiv-sandboxd: started m1\n"), entry(1, "a\n")];
         let (got, _) = read(&whole, Skip::Nothing).unwrap();
+        assert_eq!(texts(&got), ["a"]);
         assert!(got.iter().all(|piece| !piece.lost));
+        // Nothing but the note yet: no line, no loss, and the next read begins again.
+        assert_eq!(read(&whole[..1], Skip::Nothing), Ok((Vec::new(), true)));
+        // A task can print what looks like a note, but not this one.
+        for forged in [
+            "krishiv-sandboxd: ready\n",
+            "krishiv-sandboxd: started m2\n",
+        ] {
+            let (got, _) = read(&[entry(1, forged)], Skip::Nothing).unwrap();
+            assert!(got[0].lost, "{forged}");
+        }
         let (got, _) = read(&whole[1..], Skip::Nothing).unwrap();
         assert_eq!(texts(&got), ["a"]);
         assert!(got[0].lost);
