@@ -66,6 +66,10 @@
   $effect(() => {
     if (own && !older && listed?.state === "open") answered = undefined;
   });
+  // Said once, it stays said: the next read of the list may fail, or not reach its end.
+  $effect(() => {
+    if (late && own?.unsure) answered = { ...own, late: true, unsure: false };
+  });
   const looking = $derived(requests.isPending || requests.isFetching || requests.hasNextPage);
 
   const WANTS: Record<Level, (v: { name: string }) => string> = {
