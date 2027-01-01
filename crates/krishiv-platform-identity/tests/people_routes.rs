@@ -25,6 +25,7 @@ use krishiv_platform_api::{
 };
 use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::credential::passkey::Party;
+use krishiv_platform_identity::password_change::{ChangeError, change};
 use krishiv_platform_identity::people_routes::{
     self, ADMINS_WOULD_LOSE_ACCESS, DEACTIVATE_SELF, LAST_ADMIN, PERSON_EMAIL_TAKEN,
     PERSON_NOT_ACTIVE, PERSON_NOT_PENDING, REASSIGN_INACTIVE, REASSIGN_KIND, REASSIGN_NOT_MEMBER,
@@ -1855,6 +1856,49 @@ async fn a_reset_code_sets_a_new_password_for_an_active_person() -> TestResult {
             .status,
         StatusCode::NOT_FOUND
     );
+    Ok(())
+}
+
+/// The link of a second-step reset ends with a password change, and so does an `enrol` session; a change refused for
+/// a wrong current password leaves both.
+#[tokio::test]
+async fn a_password_change_ends_an_open_reset_link() -> TestResult {
+    const CHANGED: &str = "another good long password";
+    let w = World::new().await?;
+    let write = w.session().await?;
+    let added = add(&w, &write, "Bo Li", "bo@example.com").await?;
+    let first = text(&added.body, "/invitation/code")?.to_owned();
+    let person = text(&added.body, "/person/id")?.to_owned();
+    let bo = person.parse::<PersonId>()?.as_uuid();
+    let done = accept(&w, &first, json!({"password": NEW_PASSWORD})).await?;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+
+    let path = format!("{BASE}/{person}:reset-second-step");
+    let reset = w.call(&write, "POST", &path, None, None).await?;
+    assert_eq!(reset.status, StatusCode::OK, "{}", reset.body);
+    let code = text(&reset.body, "/code")?.to_owned();
+    let mut tx = w.db.store.organization(w.org).await?;
+    let this = session::open(&mut tx, w.org, bo, Stage::Full, &Origin::default()).await?;
+    session::open(&mut tx, w.org, bo, Stage::Enrol, &Origin::default()).await?;
+    tx.commit().await?;
+
+    let wrong = change(&w.db.store, w.org, bo, this.id, "not the password", CHANGED).await;
+    assert!(
+        matches!(wrong, Err(ChangeError::WrongPassword)),
+        "{wrong:?}"
+    );
+    assert_eq!(read(&w, &code).await?.status, StatusCode::OK);
+    assert_eq!(w.count(None, SESSIONS, bo).await?, 2);
+
+    let changed = change(&w.db.store, w.org, bo, this.id, NEW_PASSWORD, CHANGED).await?;
+    changed.tx.commit().await?;
+    assert_eq!(read(&w, &code).await?.status, StatusCode::NOT_FOUND);
+    for password in [NEW_PASSWORD, CHANGED] {
+        let answer = accept(&w, &code, json!({ "password": password })).await?;
+        assert_eq!(answer.status, StatusCode::NOT_FOUND, "{}", answer.body);
+        assert!(answer.cookie.is_none());
+    }
+    assert_eq!(w.count(None, SESSIONS, bo).await?, 1, "this session stays");
     Ok(())
 }
 
