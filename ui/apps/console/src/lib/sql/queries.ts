@@ -28,7 +28,7 @@ export async function runStatement(
     tag,
     parameters,
     readOnly = false,
-  }: { key?: string; tag?: string | undefined; parameters?: Bound; readOnly?: boolean } = {},
+  }: { key?: string; tag?: string | undefined; parameters?: Record<string, Value>; readOnly?: boolean } = {},
 ): Promise<Statement> {
   const query_tag = tag?.trim();
   const named = parameters && Object.keys(parameters).length > 0;
