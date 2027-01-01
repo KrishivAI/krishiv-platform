@@ -19,7 +19,7 @@ lettre = { workspace = true }
 rustls = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["net", "time"] }
+tokio = { workspace = true, features = ["net", "rt", "time"] }
 tokio-rustls = { workspace = true, features = ["aws_lc_rs", "tls12"] }
 utoipa = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }

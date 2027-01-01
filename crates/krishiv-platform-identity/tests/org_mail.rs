@@ -1405,6 +1405,49 @@ async fn only_a_console_session_of_an_admin_changes_it() -> TestResult {
         json!("KRISHIV_SESSION_REQUIRED")
     );
     assert_eq!(w.taken(), 1);
+    // Nor does a token learn that the session's request made a link.
+    let added = w.invite("bo", "example.com").await?;
+    let person = added.body["person"]["id"].as_str().unwrap_or_default();
+    for verb in ["reinvite", "reset-second-step", "reset-credentials"] {
+        if verb == "reset-second-step" {
+            w.sql("UPDATE principals SET state = 'active' WHERE org_id = $1 AND name = 'bo'")
+                .await?;
+            w.sql(
+                "INSERT INTO credentials (org_id, id, principal_id, kind, secret) \
+                 SELECT org_id, gen_random_uuid(), id, 'password', 'x' FROM principals \
+                 WHERE org_id = $1 AND name = 'bo'",
+            )
+            .await?;
+        }
+        let uri = format!("{PEOPLE}/{person}:{verb}");
+        let post = async |credential| {
+            let key = (HeaderName::from_static("idempotency-key"), verb);
+            w.send(credential, "POST", &uri, Some(key), None).await
+        };
+        let first = post(w.session.as_str()).await?;
+        assert_eq!(first.status, StatusCode::OK, "{verb}: {}", first.body);
+        let replayed = post(token).await?;
+        assert_eq!(replayed.status, 403, "{verb}: {}", replayed.body);
+        assert!(!replayed.replayed, "{verb}");
+        assert_eq!(
+            replayed.body["error"]["class"],
+            json!("KRISHIV_SESSION_REQUIRED")
+        );
+    }
+    // Every route that makes a link is refused before its key is looked up.
+    for entry in people_routes::entries() {
+        let makes_link = [
+            "/org/people",
+            ":reinvite",
+            ":reset-second-step",
+            ":reset-credentials",
+        ]
+        .iter()
+        .any(|end| entry.path.ends_with(end));
+        if entry.method == krishiv_platform_http::Method::Post && makes_link {
+            assert!(entry.session_only, "{}", entry.path);
+        }
+    }
     let read = w.call("GET", MAIL, None, None).await?;
     assert_eq!(read.etag.as_deref(), Some("\"1\""));
     Ok(())
