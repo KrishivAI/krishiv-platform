@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 import { describe, expect, it, vi } from "vitest";
 import { api, ApiError } from "#lib/api/client.ts";
-import { joinSteps, joinStepWord, parseLines, splitFields } from "./adding";
+import { joinSteps, joinStepWord, lineOf, parseLines, splitFields } from "./adding";
 import {
   ADD_ROLE_DEFAULT,
   addRoleWord,
@@ -125,6 +125,19 @@ describe("parseLines", () => {
       { name: "Support @ Acme", email: "support@acme.com" },
       { name: "Support @ Acme", email: "help@acme.com" },
     ]);
+  });
+
+  it("reads back the people it is given again, whatever their names hold", () => {
+    const named = (name: string, i: number) => ({ name, email: `p${i}@x.io` });
+    expect([named("Doe, Jane", 0), named("Jo Lee", 1)].map(lineOf)).toEqual([
+      '"Doe, Jane" <p0@x.io>',
+      "Jo Lee <p1@x.io>",
+    ]);
+    const people = ["Doe, Jane", "Roe; Rick", "Tab\tTom", 'Jo "JJ" Lee', '"A" and "B"', "Kim <CEO>", "Ann Lee"].map(
+      named,
+    );
+    expect(parseLines(people.map(lineOf).join(", "))).toEqual({ people, errors: [] });
+    for (const one of people) expect(parseLines(lineOf(one))).toEqual({ people: [one], errors: [] });
   });
 
   it("takes a handle beside one address as part of the name", () => {

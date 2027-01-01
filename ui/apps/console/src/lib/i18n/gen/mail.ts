@@ -34,6 +34,7 @@ export const saved = (): string => msg("mail", "saved", "Saved.");
 export const hostRequired = (): string => msg("mail", "hostRequired", "Enter the host name of the mail server.");
 export const hostBad = (): string => msg("mail", "hostBad", "Enter a host name or an IP address. An IPv6 address stands in brackets.");
 export const passwordAgain = (values: { of: string | number }): string => msg("mail", "passwordAgain", "Type the password again. The saved one belongs to {of}", values);
+export const passwordCleared = (): string => msg("mail", "passwordCleared", "Type the password again. The mail server has changed since you typed it.");
 export const passwordRequired = (): string => msg("mail", "passwordRequired", "Enter the password of this user name.");
 export const usernameRequired = (): string => msg("mail", "usernameRequired", "Enter the user name this password belongs to.");
 export const noneWithUser = (): string => msg("mail", "noneWithUser", "Without encryption the password could be read on its way. Choose STARTTLS or TLS.");
@@ -42,6 +43,7 @@ export const fromAddressBad = (): string => msg("mail", "fromAddressBad", "Enter
 export const fromNameLong = (): string => msg("mail", "fromNameLong", "Use at most 200 characters.");
 export const fieldRefused = (values: { problem: string | number }): string => msg("mail", "fieldRefused", "This value {problem}.", values);
 export const stale = (): string => msg("mail", "stale", "Someone else changed the mail server while you were here. What you typed is kept: look through the form and save again.");
+export const staleCleared = (): string => msg("mail", "staleCleared", "Someone else changed the mail server while you were here. The password you typed was for the earlier one, so it is cleared: look through the form, type the password again and save.");
 export const staleGone = (): string => msg("mail", "staleGone", "Someone else removed the mail server while you were here. What you typed is kept: type the password again and save.");
 export const saveFailed = (): string => msg("mail", "saveFailed", "The mail server was not saved.");
 export const testName = (): string => msg("mail", "testName", "Send yourself a test");

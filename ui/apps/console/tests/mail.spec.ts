@@ -24,6 +24,13 @@ const sentTo = (stubs: Stubs, method: string, path: string) =>
   stubs.sent.filter((s) => s.method === method && s.path === path);
 const field = (page: Page, name: string) => page.getByRole("main").getByLabel(name, { exact: true });
 const save = (page: Page) => page.getByRole("button", { name: "Save", exact: true }).click();
+let later = 0;
+/** The page comes back to the front, later than what it read is good for. */
+async function refresh(page: Page) {
+  later += 60_000;
+  await page.clock.setFixedTime(new Date(Date.parse(NOW) + later));
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+}
 const sendTest = (page: Page) => page.getByRole("button", { name: "Send a test" });
 const refused = (...details: { field: string; problem: string }[]) => ({
   error: { code: "invalid_request", message: "The mail server is not accepted.", support_id: "s-1", details },
@@ -151,6 +158,67 @@ test("a change made elsewhere is said, keeps what is typed, and the next Save is
   expect(await Promise.all(puts.map((s) => s.request.headerValue("If-Match")))).toEqual(['"3"', '"5"']);
 });
 
+for (const [name, now] of [
+  ["host", { host: "smtp.example.net" }],
+  ["port", { port: 465 }],
+  ["user name", { username: "other" }],
+] as const)
+  test(`a password typed for one ${name} is not sent to another that was set elsewhere`, async ({ page }) => {
+    const overrides: Overrides = { ...mailSet() };
+    const stubs = await open(page, overrides);
+    await field(page, "Password").fill(PASSWORD);
+    overrides[`PUT ${MAIL}`] = { status: 412, json: ERROR("conflict") };
+    overrides[`GET ${MAIL}`] = { json: { ...MAIL_SERVER, ...now, version: 5 } };
+    await save(page);
+    await expect(page.getByRole("alert")).toContainText("so it is cleared");
+    await expect(field(page, "Password")).toHaveValue("");
+    await expect(field(page, "Password")).toBeFocused();
+    await expect(page.getByText("The mail server has changed since you typed it.")).toBeVisible();
+    await expect(page.getByText("Leave it empty to keep it")).toHaveCount(0);
+    await fitsEverywhere(page, page.getByRole("main"));
+    await save(page);
+    await expect(field(page, "Password")).toBeFocused();
+    expect(sentTo(stubs, "PUT", MAIL)).toHaveLength(1);
+    overrides[`PUT ${MAIL}`] = { json: { ...MAIL_SERVER, ...now, version: 6 } };
+    await field(page, "Password").fill(`${PASSWORD}-2`);
+    await save(page);
+    await expect(page.getByRole("status").getByText("Saved.")).toBeVisible();
+    const last = sentTo(stubs, "PUT", MAIL)[1];
+    expect(last?.request.postDataJSON()).toMatchObject({ ...now, password: `${PASSWORD}-2` });
+    expect(await last?.request.headerValue("If-Match")).toBe('"5"');
+  });
+
+test("a refresh before Save does not take a typed password to another host either", async ({ page }) => {
+  const overrides: Overrides = { ...mailSet() };
+  const stubs = await open(page, overrides);
+  await field(page, "Password").fill(PASSWORD);
+  overrides[`GET ${MAIL}`] = { json: { ...MAIL_SERVER, host: "smtp.example.net", version: 5 } };
+  await refresh(page);
+  await expect(field(page, "Host")).toHaveValue("smtp.example.net");
+  await field(page, "Sender name").fill("Acme");
+  overrides[`PUT ${MAIL}`] = { status: 412, json: ERROR("conflict") };
+  await save(page);
+  await expect(field(page, "Password")).toHaveValue("");
+  await expect(field(page, "Sender name")).toHaveValue("Acme");
+  await save(page);
+  await expect(field(page, "Password")).toBeFocused();
+  const puts = sentTo(stubs, "PUT", MAIL);
+  expect(await Promise.all(puts.map((s) => s.request.headerValue("If-Match")))).toEqual(['"3"']);
+});
+
+test("a typed password stays when its host, port and user name do", async ({ page }) => {
+  const overrides: Overrides = { ...mailSet() };
+  await open(page, overrides);
+  await field(page, "Host").fill("smtp.example.org");
+  await field(page, "Password").fill(PASSWORD);
+  overrides[`PUT ${MAIL}`] = { status: 412, json: ERROR("conflict") };
+  overrides[`GET ${MAIL}`] = { json: { ...MAIL_SERVER, from_address: "data@example.com", version: 5 } };
+  await save(page);
+  await expect(page.getByRole("alert")).toContainText("What you typed is kept");
+  await expect(field(page, "Password")).toHaveValue(PASSWORD);
+  await expect(field(page, "Host")).toHaveValue("smtp.example.org");
+});
+
 test("a test goes out with the saved settings only, and the answer says to look in the inbox", async ({ page }) => {
   const stubs = await open(page, { ...mailSet(), [`POST ${MAIL}:test`]: { json: { outcome: "sent" } } });
   const main = page.getByRole("main");
@@ -227,6 +295,26 @@ test("a server changed elsewhere is not removed without a second look", async ({
   expect(await Promise.all(sent.map((s) => s.request.headerValue("If-Match")))).toEqual(['"3"', '"4"']);
 });
 
+test("a refresh while the question is open does not change what is removed", async ({ page }) => {
+  const overrides: Overrides = { ...mailSet(), [`DELETE ${MAIL}`]: { status: 412, json: ERROR("conflict") } };
+  const stubs = await open(page, overrides);
+  await page.getByRole("button", { name: "Remove" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  overrides[`GET ${MAIL}`] = { json: { ...MAIL_SERVER, host: "smtp.example.net", version: 4 } };
+  await refresh(page);
+  await expect(page.getByLabel("Host", { exact: true })).toHaveValue("smtp.example.net");
+  await dialog.getByRole("button", { name: "Remove" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Remove it all the same?");
+  overrides[`GET ${MAIL}`] = { json: { ...MAIL_SERVER, version: 5 } };
+  await refresh(page);
+  await expect(page.getByLabel("Host", { exact: true })).toHaveValue(MAIL_SERVER.host);
+  await dialog.getByRole("button", { name: "Remove" }).click();
+  await expect.poll(() => sentTo(stubs, "DELETE", MAIL).length).toBe(2);
+  const sent = sentTo(stubs, "DELETE", MAIL);
+  expect(await Promise.all(sent.map((s) => s.request.headerValue("If-Match")))).toEqual(['"3"', '"4"']);
+});
+
 test("who may not read it is told whom to ask", async ({ page }) => {
   await open(page, { [`GET ${MAIL}`]: { status: 403, json: ERROR("permission_denied") } });
   await expect(page.getByRole("heading", { name: "Only for organization admins" })).toBeVisible();
@@ -234,6 +322,23 @@ test("who may not read it is told whom to ask", async ({ page }) => {
 });
 
 const PERSON = `/org/people/${PRIYA?.id}`;
+const PENDING = PEOPLE.items.find((p) => p.state === "pending");
+
+for (const [outcome, says] of [
+  ["not_requested", "in a way you know is theirs"],
+  ["not_configured", `Send this link to ${PENDING?.email}.`],
+] as const)
+  test(`a new link whose email is ${outcome} says whom to give it to`, async ({ page }) => {
+    await open(
+      page,
+      { [`POST /api/v1/org/people/${PENDING?.id}:reinvite`]: { json: { ...RESET_CODE, email: { outcome } } } },
+      `/org/people/${PENDING?.id}`,
+    );
+    await page.getByRole("main").getByRole("button", { name: "New link" }).click();
+    const ready = page.getByRole("dialog", { name: "Invitation ready" });
+    await expect(ready).toContainText(says);
+    if (outcome === "not_requested") await expect(ready).not.toContainText(PENDING?.email ?? "");
+  });
 async function reset(page: Page) {
   await page.getByRole("main").getByRole("button", { name: "Reset sign-in", exact: true }).click();
   return page.getByRole("dialog", { name: "Reset sign-in for Priya Shah?" });

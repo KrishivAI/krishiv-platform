@@ -2,6 +2,7 @@
   "inviteTitle": "Invitation ready",
   "resetTitle": "Sign-in reset",
   "send": "Send this link to {email}. It works once, until {date}.",
+  "sendOld": "{name} was suspended before, so the address saved for them may belong to someone else now. Give them this link in a way you know is theirs. It works once, until {date}.",
   "inviteNote": "The earlier link no longer works. This one is shown only now.",
   "sendReset": "Send this link to {name}.",
   "done": "Done",

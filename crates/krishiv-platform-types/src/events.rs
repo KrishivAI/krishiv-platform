@@ -127,6 +127,7 @@ const CONSOLE_ROUTES: &[&str] = &[
     "/org/audit",
     "/org/flags",
     "/org/flags/{flag}",
+    "/org/mail",
     "/org/people",
     "/org/people/{person}",
     "/org/quotas",

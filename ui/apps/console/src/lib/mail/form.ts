@@ -36,6 +36,13 @@ export const savedValues = (saved: MailServer | null): MailValues => ({
 /** The host as the server stores it. */
 const hostOf = (host: string): string => host.trim().replace(/\.$/, "").toLowerCase();
 
+/** What a password is for. */
+export type Place = Pick<MailValues, "host" | "port" | "username">;
+export const placeOf = ({ host, port, username }: MailValues): Place => ({ host, port, username });
+/** Whether a password typed for `a` would reach the same server, as the same user, with the form at `b`. */
+export const samePlace = (a: Place, b: Place): boolean =>
+  hostOf(a.host) === hostOf(b.host) && a.port === b.port && a.username.trim() === b.username.trim();
+
 /** What the stored password belongs to, when that is no longer what the form says; `undefined` while it still fits. */
 function movedFrom(saved: MailServer, v: MailValues): string | undefined {
   if (hostOf(v.host) !== hostOf(saved.host)) return saved.host;

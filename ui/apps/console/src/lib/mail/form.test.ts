@@ -2,7 +2,16 @@
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
 import { ApiError } from "#lib/api/client.ts";
-import { keepsPassword, liveProblems, problemsOf, refusedFields, savedValues, toSend } from "./form.ts";
+import {
+  keepsPassword,
+  liveProblems,
+  placeOf,
+  problemsOf,
+  refusedFields,
+  samePlace,
+  savedValues,
+  toSend,
+} from "./form.ts";
 import type { MailServer } from "./query.ts";
 
 const SAVED: MailServer = {
@@ -34,6 +43,13 @@ describe("the mail server's form", () => {
     for (const same of [{ host: " SMTP.example.com. " }, { from_address: "data@example.com" }, { encryption: "tls" }])
       expect(liveProblems(SAVED, { ...now, ...same })).toEqual({});
     expect(liveProblems(SAVED, { ...now, host: "smtp.example.org", password: "typed" })).toEqual({});
+  });
+  it("holds a typed password to its host, port and user name", () => {
+    for (const other of [{ host: "smtp.example.org" }, { port: "465" }, { username: "other" }])
+      expect(samePlace(placeOf(now), { ...now, ...other })).toBe(false);
+    expect(samePlace(placeOf(now), savedValues(null))).toBe(false);
+    for (const same of [{ host: "SMTP.example.com." }, { from_address: "data@example.com" }, { encryption: "tls" }])
+      expect(samePlace(placeOf(now), { ...now, ...same })).toBe(true);
   });
   it("says what the saved password belongs to", () => {
     expect(liveProblems(SAVED, { ...now, port: "465" }).password).toContain("smtp.example.com:587");

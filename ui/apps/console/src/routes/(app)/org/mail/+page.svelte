@@ -3,7 +3,8 @@
 <!-- The mail server the installation sends with, `/org/mail`, a narrow form as drawn. Save is one `PUT` with
      `If-Match`, on the version read when the first field was touched: a change made elsewhere meets its `412`, is said,
      and keeps what is typed. The password never comes back: an empty field keeps the stored one, which belongs to its
-     host, port and user name, so another of those asks for it again. Once it is set, a test goes to the caller's own
+     host, port and user name, so another of those asks for it again; and a typed one goes only to those it was typed for,
+     so one of them changed elsewhere clears it. Once it is set, a test goes to the caller's own
      address and the server can be removed. -->
 <script lang="ts">
   import { resolve } from "$app/paths";
@@ -25,9 +26,12 @@
     type MailProblems,
     type MailValues,
     type NewMailServer,
+    type Place,
+    placeOf,
     PORTS,
     problemsOf,
     refusedFields,
+    samePlace,
     savedValues,
     toSend,
   } from "#lib/mail/form.ts";
@@ -65,6 +69,9 @@
   // What is typed, over what is saved, and the version it is based on.
   let edits = $state<Partial<MailValues>>({});
   let version = $state<number>();
+  // Where the typed password is to go, as the person saw and typed it.
+  let typedFor = $state<Place>();
+  let cleared = $state(false);
   let refused = $state<MailProblems>({});
   let sent = $state(false);
   let general = $state("");
@@ -74,23 +81,33 @@
 
   const values = $derived<MailValues>({ ...savedValues(saved), ...edits });
   const changed = $derived(MAIL_FIELDS.some((f) => values[f] !== savedValues(saved)[f]));
+  // A cleared password is asked for, also where the stored one would do: the person meant to set another.
+  const again = $derived(cleared && values.password === "" && values.username.trim() !== "");
+  const wrong = $derived<MailProblems>({
+    ...problemsOf(saved, values),
+    ...(again ? { password: m.passwordCleared() } : {}),
+  });
   const problems = $derived<MailProblems>({
     ...refused,
-    ...(sent ? problemsOf(saved, values) : liveProblems(saved, values)),
+    ...(sent ? wrong : liveProblems(saved, values)),
   });
-  const keeps = $derived(keepsPassword(saved, values));
+  const keeps = $derived(!again && keepsPassword(saved, values));
   // One set by another client may be none the console offers.
   const offered = (known: readonly string[], now: string) => (known.includes(now) ? known : [...known, now]);
 
   function type(f: MailField, text: string) {
     version ??= saved?.version ?? 0;
     edits[f] = text;
+    if (f === "password") typedFor = text === "" ? undefined : placeOf(values);
+    else if (typedFor && f in typedFor) typedFor = { ...typedFor, [f]: text };
     delete refused[f];
     done = "";
   }
   function forget() {
     edits = {};
     version = undefined;
+    typedFor = undefined;
+    cleared = false;
     refused = {};
     sent = false;
     general = "";
@@ -119,7 +136,15 @@
         const read = await mail.refetch();
         if (read.isSuccess) {
           version = read.data?.version ?? 0;
-          general = read.data ? m.stale() : m.staleGone();
+          const now = { ...savedValues(read.data ?? null), ...edits };
+          const moved = typedFor !== undefined && !samePlace(typedFor, now);
+          if (moved) {
+            delete edits.password;
+            typedFor = undefined;
+            cleared = true;
+          }
+          if (!read.data) general = m.staleGone();
+          else general = moved ? m.staleCleared() : m.stale();
         } else failed = error;
       } else {
         refused = error instanceof ApiError && error.status === 400 ? refusedFields(error, values) : {};
@@ -145,9 +170,9 @@
     failed = undefined;
     refused = {};
     done = "";
-    if (saved && !changed) return say(m.saved());
+    if (saved && !changed && !again) return say(m.saved());
     sent = true;
-    if (Object.keys(problemsOf(saved, values)).length === 0) {
+    if (Object.keys(wrong).length === 0) {
       const ok = await save
         .mutateAsync({ server: toSend(values), on: version ?? saved?.version ?? 0 })
         .then(() => true)
@@ -165,6 +190,12 @@
   const removeWindow = () => import("#lib/mail/Remove.svelte");
   let removeAsked = $state(false);
   let removeOpen = $state(false);
+  // The version the person saw when they asked: a later one is not theirs to remove without a second look.
+  let removeOn = $state<number>();
+  function askRemove() {
+    removeOn = saved?.version;
+    removeAsked = removeOpen = true;
+  }
   function removed() {
     forget();
     void say(m.removed());
@@ -269,7 +300,7 @@
       </form>
       {#if saved}
         {#snippet remove()}
-          <button type="button" class="k-btn k-btn--ghost" onclick={() => (removeAsked = removeOpen = true)}>
+          <button type="button" class="k-btn k-btn--ghost" onclick={askRemove}>
             {m.remove()}
           </button>
         {/snippet}
@@ -280,7 +311,7 @@
       {#if removeAsked}
         <Lazy load={removeWindow}>
           {#snippet children(Remove)}
-            <Remove bind:open={removeOpen} version={saved?.version} onremoved={removed} />
+            <Remove bind:open={removeOpen} bind:version={removeOn} onremoved={removed} />
           {/snippet}
         </Lazy>
       {/if}

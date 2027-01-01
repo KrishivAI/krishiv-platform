@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- Asks before the mail server is removed, its password with it. -->
+<!-- Asks before the mail server is removed, its password with it. It removes the version it was opened on; a newer one is
+     taken only together with the warning that there is one. -->
 <script lang="ts">
   import { createMutation, useQueryClient } from "@tanstack/svelte-query";
   import { api, ApiError, ifMatch } from "#lib/api/client.ts";
@@ -8,11 +9,11 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
-  import { mailQuery } from "./query.ts";
+  import { type MailServer, mailQuery } from "./query.ts";
 
   let {
     open = $bindable(false),
-    version,
+    version = $bindable(),
     onremoved,
   }: { open?: boolean; /** None: it is gone already. */ version: number | undefined; onremoved: () => void } = $props();
 
@@ -37,6 +38,7 @@
     onError: async (error: unknown) => {
       if (!(error instanceof ApiError && error.status === 412)) return;
       await client.invalidateQueries({ queryKey: mailQuery().queryKey });
+      version = client.getQueryData<MailServer | null>(mailQuery().queryKey)?.version;
       stale = true;
     },
   }));

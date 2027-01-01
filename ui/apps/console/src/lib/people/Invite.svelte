@@ -24,7 +24,7 @@
   import DataFields from "./DataFields.svelte";
   import { giveData, type Gift } from "./give.ts";
   import LinkToSend from "./LinkToSend.svelte";
-  import { joinSteps, joinStepWord, MAX_LINES, parseLines } from "./adding.ts";
+  import { joinSteps, joinStepWord, lineOf, MAX_LINES, parseLines } from "./adding.ts";
   import { type AddedPerson, addRoleWord, type NewPerson, personQuery } from "./model.ts";
   import { placesOf, placesQuery } from "#lib/people/places.ts";
 
@@ -140,7 +140,7 @@
       copied = false;
       sent = false;
       // The ones that failed stay in the field, to fix and send again.
-      text = result.bad.map(({ person }) => `${person.name} <${person.email}>`).join(", ");
+      text = result.bad.map(({ person }) => lineOf(person)).join(", ");
       if (result.ok.length > 0) {
         open = false;
         readyOpen = true;

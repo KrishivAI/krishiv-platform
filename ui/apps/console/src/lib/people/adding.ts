@@ -45,9 +45,15 @@ export function parseLines(text: string): ParsedLines {
   return { people, errors };
 }
 
-/** Several people on one line: each part between commas has an address of its own. Any other line is one person's. */
+/** A person as `parseLines` reads them back, also beside others on one line: a name with a separator is quoted. */
+export function lineOf({ name, email }: NewPerson): string {
+  return `${/[,;\t"<>]/.test(name) ? `"${name.replaceAll('"', '""')}"` : name} <${email}>`;
+}
+
+/** Several people on one line: each part between commas has an address of its own. Any other line is one person's. The
+ * parts keep their quotes: what a name holds is no separator to `parseLine` either. */
 function peopleOf(line: string): string[] {
-  const parts = splitFields(line).filter((f) => f !== "");
+  const parts = splitFields(line, true).filter((f) => f !== "" && f !== '""');
   const own = parts.filter((f) => /<[^<>]*@[^<>]*>$/.test(f) || (f.lastIndexOf("@") > 0 && !/\s/.test(f)));
   return parts.length > 1 && own.length === parts.length ? parts : [line];
 }
@@ -57,12 +63,13 @@ function parseLine(line: string): NewPerson | string {
   const unquote = (s: string) =>
     s
       .trim()
-      .replace(/^"(.*)"$/, "$1")
+      .replace(/^"((?:[^"]|"")*)"$/, (_, held: string) => held.replaceAll('""', '"'))
       .trim();
   const angled = /^(.*)<([^<>]+)>$/.exec(line);
   let name: string;
   let email: string;
-  if (angled && /[<>]/.test(angled[1] ?? "")) return m.lineManyEmails();
+  // Between quotes those are part of the name.
+  if (angled && /[<>]/.test((angled[1] ?? "").replace(/^\s*"(?:[^"]|"")*"\s*$/, ""))) return m.lineManyEmails();
   if (angled) {
     name = unquote(angled[1] ?? "");
     email = (angled[2] ?? "").trim();
@@ -82,8 +89,8 @@ function parseLine(line: string): NewPerson | string {
 }
 
 /** A CSV row's fields, split at `,`, `;` or a tab outside double quotes, each trimmed and unquoted (`""` is one
- * quote inside a quoted field). */
-export function splitFields(line: string): string[] {
+ * quote inside a quoted field); `raw` keeps the quotes as they are. */
+export function splitFields(line: string, raw = false): string[] {
   const fields: string[] = [];
   let field = "";
   let quoted = false;
@@ -91,12 +98,14 @@ export function splitFields(line: string): string[] {
     const c = line[i];
     if (quoted) {
       if (c === '"' && line[i + 1] === '"') {
-        field += '"';
+        field += raw ? '""' : '"';
         i++;
-      } else if (c === '"') quoted = false;
-      else field += c;
+      } else if (c === '"') {
+        quoted = false;
+        if (raw) field += c;
+      } else field += c;
     } else if (c === '"' && field.trim() === "") {
-      field = "";
+      field = raw ? c : "";
       quoted = true;
     } else if (c === "," || c === ";" || c === "\t") {
       fields.push(field.trim());

@@ -34,6 +34,11 @@
     const reason = reasonOf(code.email.reason).what;
     return invitation ? m.notSentInvite({ reason, name }) : m.notSentReset({ reason, name });
   });
+  const give = $derived.by(() => {
+    if (!invitation) return m.sendReset({ name });
+    // The server sent nothing because the address may no longer be theirs: it is not named here either.
+    return outcome === "not_requested" ? m.sendOld({ name, date }) : m.send({ email, date });
+  });
 </script>
 
 {#if outcome === "sent"}
@@ -45,7 +50,7 @@
     <p>{why}</p>
   </div>
 {:else}
-  <p>{invitation ? m.send({ email, date }) : m.sendReset({ name })}</p>
+  <p>{give}</p>
 {/if}
 <CopyLink url={code.url} {label} main={outcome !== "sent"} />
 <p class="muted">{outcome === "sent" || outcome === "failed" || !invitation ? m.worksOnce({ date }) : note}</p>

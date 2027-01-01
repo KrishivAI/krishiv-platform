@@ -9,6 +9,7 @@ register("personlink", { "en-XA": () => import("./personlink.en-XA.json") });
 export const inviteTitle = (): string => msg("personlink", "inviteTitle", "Invitation ready");
 export const resetTitle = (): string => msg("personlink", "resetTitle", "Sign-in reset");
 export const send = (values: { email: string | number; date: string | number }): string => msg("personlink", "send", "Send this link to {email}. It works once, until {date}.", values);
+export const sendOld = (values: { name: string | number; date: string | number }): string => msg("personlink", "sendOld", "{name} was suspended before, so the address saved for them may belong to someone else now. Give them this link in a way you know is theirs. It works once, until {date}.", values);
 export const inviteNote = (): string => msg("personlink", "inviteNote", "The earlier link no longer works. This one is shown only now.");
 export const sendReset = (values: { name: string | number }): string => msg("personlink", "sendReset", "Send this link to {name}.", values);
 export const done = (): string => msg("personlink", "done", "Done");
