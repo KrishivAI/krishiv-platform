@@ -1,0 +1,8 @@
+{
+  "inviteTitle": "Invitation ready",
+  "resetTitle": "Reset link ready",
+  "send": "Send this link to {email}. It works once, until {date}.",
+  "inviteNote": "The earlier link no longer works. This one is shown only now.",
+  "resetNote": "They cannot sign in before they used it. It is shown only now.",
+  "done": "Done"
+}

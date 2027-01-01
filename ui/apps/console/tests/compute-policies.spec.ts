@@ -102,7 +102,7 @@ test("a policy for nobody, or with a wrong limit, is not sent", async ({ page })
   const form = newForm(page);
   await form.getByRole("textbox", { name: "Computes at once" }).fill("many");
   await form.getByRole("button", { name: "Make policy" }).click();
-  await expect(form.getByText("Search and choose a team, a person or a service principal.")).toBeVisible();
+  await expect(form.getByText("Search and choose a team, a person or a service account.")).toBeVisible();
   await expect(form.getByText("Type a whole number, 0 or more, or leave it empty.")).toBeVisible();
   await expect(form.getByRole("searchbox")).toBeFocused();
   expect(sentTo(stubs, "POST", POLICIES)).toEqual([]);

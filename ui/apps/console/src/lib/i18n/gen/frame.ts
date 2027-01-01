@@ -23,8 +23,6 @@ export const newQuery = (): string => msg("frame", "newQuery", "Query");
 export const newJob = (): string => msg("frame", "newJob", "Job");
 export const newDashboard = (): string => msg("frame", "newDashboard", "Dashboard");
 export const newAlert = (): string => msg("frame", "newAlert", "Alert");
-export const groupOperate = (): string => msg("frame", "groupOperate", "Running");
-export const groupPeople = (): string => msg("frame", "groupPeople", "Access");
 export const workspaceChoose = (values: { ws: string | number }): string => msg("frame", "workspaceChoose", "{ws}. Change workspace", values);
 export const waiting = (values: { count: number }): string => plural("frame", "waiting", {"one":"{count} request waiting","other":"{count} requests waiting"} as { other: string }, values);
 export const waitingMore = (values: { count: number }): string => msg("frame", "waitingMore", "{count} or more requests waiting", values);
@@ -61,6 +59,7 @@ export const menuApprovals = (): string => msg("frame", "menuApprovals", "Reques
 export const menuAudit = (): string => msg("frame", "menuAudit", "Audit");
 export const menuUsage = (): string => msg("frame", "menuUsage", "Usage");
 export const menuSettings = (): string => msg("frame", "menuSettings", "Settings");
+export const menuGeneral = (): string => msg("frame", "menuGeneral", "General settings");
 export const menuMore = (): string => msg("frame", "menuMore", "More");
 export const helpAbout = (values: { topic: string | number }): string => msg("frame", "helpAbout", "Help: {topic}", values);
 export const learnMore = (): string => msg("frame", "learnMore", "Learn more");

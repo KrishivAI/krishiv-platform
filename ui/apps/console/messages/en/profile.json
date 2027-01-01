@@ -78,7 +78,7 @@
   "everywhereTitle": "Sign out everywhere?",
   "everywhereBody": "Every browser on every device signs out, this one too, and so does “krishiv login” on your devices. The tokens under My tokens keep working.",
   "everywhereFailed": "Sign-out did not finish: you are still signed in. Try again.",
-  "identityNoteAdmin": "Your organization's admin changes this service principal's name.",
+  "identityNoteAdmin": "Your organization's admin changes this service account's name.",
   "editName": "Change name",
   "nameTitle": "Change your name",
   "nameLabel": "Name",

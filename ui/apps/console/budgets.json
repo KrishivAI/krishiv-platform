@@ -45,6 +45,7 @@
     "/(app)/w/[ws]/access/[principal]": "home-or-list",
     "/(app)/w/[ws]/audit": "home-or-list",
     "/(app)/w/[ws]/settings": "home-or-list",
+    "/(app)/w/[ws]/settings/general": "home-or-list",
     "/(app)/w/[ws]/settings/secrets": "home-or-list",
     "/(app)/w/[ws]/settings/tags": "home-or-list",
     "/(app)/w/[ws]/settings/tags/[tag]": "home-or-list",
@@ -98,6 +99,7 @@
     "/(app)/w/[ws]/files/shared-with-me": "home-or-list",
     "/(app)/w/[ws]/usage": "home-or-list",
     "/(app)/w/[ws]/usage/budgets": "home-or-list",
+    "/(app)/w/[ws]/usage/budgets/[budget]": "home-or-list",
     "/(app)/w/[ws]/onboarding": "home-or-list"
   }
 }
