@@ -29,7 +29,7 @@ use super::super::{routes, trash_routes::id_of};
 use super::writes::{SYSTEM, Traced, Write, checked, stored, trace, version_of};
 use super::{BrowseRoutes, Level, Rights, Row, Stop, Who, apart, internal, refused, tagged};
 use crate::connections::Right;
-use crate::connections::check::Manifest;
+use crate::connections::check::{Holds, Manifest};
 use crate::connections::foreign::ForeignOptions;
 use crate::connections::object::FromObject;
 use crate::connections::store::{self as connections, ConnectionRow};
@@ -120,7 +120,7 @@ pub(super) async fn register(
         }
         Right::Allowed => {}
     }
-    if row.kind != "postgres" {
+    if Manifest::of(&row.kind).is_none_or(|manifest| manifest.holds == Holds::Nothing) {
         return Err(refused("connection", "is of a kind that holds no tables").into());
     }
     check(browse.gate.as_ref(), &row, options)?;
@@ -154,7 +154,9 @@ fn check(
     connection: &ConnectionRow,
     options: &ForeignOptions,
 ) -> Result<(), ApiError> {
-    let held: BTreeMap<String, String> = Manifest::of(&connection.kind)
+    let manifest = Manifest::of(&connection.kind);
+    let databases = manifest.is_some_and(|manifest| manifest.holds == Holds::Databases);
+    let held: BTreeMap<String, String> = manifest
         .map(|manifest| manifest.answered(&connection.options, true))
         .unwrap_or_default()
         .into_iter()
@@ -164,7 +166,7 @@ fn check(
             (name, text.unwrap_or_else(|| value.to_string()))
         })
         .collect();
-    let problems = options.problems(|name, value| {
+    let problems = options.problems(databases, |name, value| {
         // The refusal does not say the connection's value: the caller may not be one who sees it.
         gate.check_setting(name, value, held.get(name).map(String::as_str))
     });
@@ -284,7 +286,7 @@ impl BrowseRoutes {
         if row.c_kind != "foreign" {
             return Err(ApiError::new(
                 ErrorCode::InvalidRequest,
-                "This catalog has nothing to refresh: only a foreign one reads from a database.",
+                "This catalog has nothing to refresh: only a foreign one reads from another system.",
             )
             .into());
         }

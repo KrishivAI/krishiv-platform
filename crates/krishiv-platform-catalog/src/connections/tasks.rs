@@ -41,7 +41,7 @@ pub const KEPT: Duration = Duration::from_secs(10);
 /// The tests of one connection that may run at once.
 pub const TESTS: i64 = 1;
 
-/// The listings of one connection that may run at once.
+/// The listings of one connection that may run at once, and the reads of one table.
 pub const LISTINGS: i64 = 2;
 
 /// The sessions of a connection that does not set `read.max_sessions`.
@@ -83,6 +83,8 @@ pub(super) enum Kind {
     Test,
     /// It lists what a foreign catalog's database holds, under one of the catalog's generations.
     Listing { catalog: Uuid, generation: i64 },
+    /// It reads what one table of a foreign catalog has. Which one is in memory only ([`super::listing`]).
+    Table { catalog: Uuid, generation: i64 },
 }
 
 impl Kind {
@@ -90,6 +92,8 @@ impl Kind {
     pub(super) const TEST: &'static str = "test";
     /// The column's word for a listing.
     pub(super) const LISTING: &'static str = "listing";
+    /// The column's word for the read of one table.
+    pub(super) const TABLE: &'static str = "table";
 }
 
 /// The sessions that a connection with these options may have.
@@ -129,6 +133,10 @@ pub(super) async fn insert(
             catalog,
             generation,
         } => (Kind::LISTING, Some(catalog), Some(generation)),
+        Kind::Table {
+            catalog,
+            generation,
+        } => (Kind::TABLE, Some(catalog), Some(generation)),
     };
     sqlx::query(
         "INSERT INTO connection_tasks (org_id, workspace_id, id, connection_id, kind, options, slot, secret_id, \
@@ -381,7 +389,7 @@ async fn waited_behind(conn: &mut PgConnection, at: Place) -> Result<bool, sqlx:
     sqlx::query_scalar(
         "SELECT count(*) >= coalesce(min((c.options ->> 'read.max_sessions')::bigint), $7) \
              OR count(*) FILTER (WHERE o.kind = t.kind AND t.kind = 'test') >= $5 \
-             OR count(*) FILTER (WHERE o.kind = t.kind AND t.kind = 'listing') >= $6 \
+             OR count(*) FILTER (WHERE o.kind = t.kind AND t.kind <> 'test') >= $6 \
          FROM connection_tasks t JOIN connection_tasks o ON o.org_id = t.org_id \
          AND o.workspace_id = t.workspace_id AND o.connection_id = t.connection_id AND o.id <> t.id \
          LEFT JOIN connections c ON c.org_id = t.org_id AND c.workspace_id = t.workspace_id AND c.id = t.connection_id \
@@ -406,7 +414,7 @@ pub(super) async fn claim(
     store: &Store,
     at: Place,
     instance: &str,
-) -> Result<Option<(String, Instant)>, ApiError> {
+) -> Result<Option<Claimed>, ApiError> {
     let Place { tenant, id } = at;
     let mut tx = begin(store, tenant).await?;
     let task: Option<(Uuid, String)> = sqlx::query_as(
@@ -475,32 +483,48 @@ pub(super) async fn claim(
         operation::start(&mut tx, scope, OperationId::from_uuid(id)).await?;
     }
     commit(tx).await?;
-    Ok(Some((kind, from)))
+    Ok(Some(Claimed {
+        kind,
+        connector: row.kind,
+        from,
+    }))
+}
+
+/// What an instance is told of the task it claimed.
+#[derive(Debug)]
+pub(super) struct Claimed {
+    pub(super) kind: String,
+    /// The kind of its connection.
+    pub(super) connector: String,
+    /// When its time began.
+    pub(super) from: Instant,
 }
 
 /// Where a task is, and whether a password may be given out on this install.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Held {
     pub(super) at: Place,
+    /// Whether it reads one table.
+    pub(super) opens: bool,
     pub(super) one_organization: bool,
 }
 
-/// Where the task `id` is, when `instance` has it, its deadline has not passed and it is of the `kind`, if one is asked.
+/// Where the task `id` is, when `instance` has it, its deadline has not passed and it is one of the `kinds`.
 pub(super) async fn held_by(
     store: &Store,
     id: Uuid,
     instance: &str,
-    kind: Option<&str>,
+    kinds: &[&str],
 ) -> Result<Option<Held>, StoreError> {
     let mut tx = store.cross_organization().await?;
     let row = sqlx::query(
-        "SELECT org_id, workspace_id, id FROM connection_tasks \
+        "SELECT org_id, workspace_id, id, kind = 'table' AS opens FROM connection_tasks \
          WHERE id = $1 AND state = 'claimed' AND claimed_by = $2 AND deadline > now() \
-         AND kind = coalesce($3, kind)",
+         AND kind = ANY($3)",
     )
     .bind(id)
     .bind(instance)
-    .bind(kind)
+    .bind(kinds)
     .fetch_optional(&mut *tx)
     .await?;
     let one_organization = one_organization(&mut tx).await?;
@@ -509,6 +533,7 @@ pub(super) async fn held_by(
         .map(|row| {
             Ok::<_, sqlx::Error>(Held {
                 at: place(row)?,
+                opens: row.try_get("opens")?,
                 one_organization,
             })
         })
@@ -602,6 +627,23 @@ pub(super) async fn opened(
     .bind(at.tenant.workspace_id)
     .bind(at.id)
     .bind(instance)
+    .fetch_optional(&mut *conn)
+    .await
+}
+
+/// The kind of the connection that the task is of.
+pub(super) async fn connector(
+    conn: &mut PgConnection,
+    at: Place,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT c.kind FROM connection_tasks t JOIN connections c ON c.org_id = t.org_id \
+         AND c.workspace_id = t.workspace_id AND c.id = t.connection_id \
+         WHERE t.org_id = $1 AND t.workspace_id = $2 AND t.id = $3",
+    )
+    .bind(at.tenant.org_id)
+    .bind(at.tenant.workspace_id)
+    .bind(at.id)
     .fetch_optional(&mut *conn)
     .await
 }
@@ -713,7 +755,7 @@ pub(super) async fn close(
 ) -> Result<Option<String>, sqlx::Error> {
     sqlx::query_scalar(
         "UPDATE connection_tasks SET state = $4, ended_at = clock_timestamp(), \
-         failure = CASE WHEN kind = 'listing' THEN $5 END \
+         failure = CASE WHEN kind <> 'test' THEN $5 END \
          WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND state IN ('queued', 'claimed') RETURNING kind",
     )
     .bind(at.tenant.org_id)

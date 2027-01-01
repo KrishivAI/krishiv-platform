@@ -12,6 +12,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use krishiv_platform_types::{ApiError, FieldProblem};
 use serde_json::{Map, Value};
+use url::{Host, Url};
 
 use crate::names::{Name, NameLevel};
 
@@ -39,6 +40,19 @@ pub struct Manifest {
     pub checks: &'static [&'static str],
     /// The options that a caller with `USE` alone sees: which database this is, and not how it is read.
     pub open: &'static [&'static str],
+    /// What a foreign catalog on a connection of this kind shows.
+    pub holds: Holds,
+}
+
+/// What a server of a kind has that a foreign catalog can show. A kind with anything can be tested too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Holds {
+    /// Nothing: no catalog can be on it.
+    Nothing,
+    /// Databases with schemas. A catalog names its database, and some schemas are the server's own.
+    Databases,
+    /// Namespaces, each of which is a schema. The connection says which catalog of the server it is.
+    Namespaces,
 }
 
 /// A place for one secret of a kind. A connection holds which secret is in it, and never the secret's value.
@@ -86,6 +100,8 @@ pub enum OptionKind {
     Servers,
     /// One or more certificates as PEM, of at most [`MAX_CERTIFICATES`] bytes. They are public, and shown.
     Certificates,
+    /// The `https` address of a service, of at most [`MAX_URL`] characters, with no user, password, query or fragment.
+    Url,
 }
 
 /// What an option that is not set means.
@@ -124,6 +140,9 @@ const fn moving(name: &'static str, kind: OptionKind, unset: Unset) -> OptionFie
 /// PostgreSQL limits a name to 63 bytes in its usual build; other builds allow more.
 const MAX_PG_NAME: usize = 255;
 pub(super) const MAX_HOST: usize = 253;
+pub(super) const MAX_URL: usize = 1024;
+/// The longest name of a warehouse, a client or a scope.
+const MAX_ICEBERG_TEXT: usize = 1024;
 const MAX_ROWS: i64 = 1_000_000_000_000;
 /// How many brokers one connection may name: a client needs only a few to find the rest.
 pub(super) const MAX_SERVERS: usize = 16;
@@ -135,7 +154,55 @@ pub(super) const MAX_CERTIFICATES: usize = 64 * 1024;
 /// with the authorities, without which that value trusts nobody.
 const TLS: &str = "tls";
 const VERIFY_CA: &str = "verify-ca";
-const TLS_CA: &str = "tls_ca";
+pub(super) const TLS_CA: &str = "tls_ca";
+
+/// The option for how a client signs in to an Iceberg REST catalog, its two values, and the options that only the
+/// second one has.
+pub(super) const AUTH: &str = "auth";
+const BEARER: &str = "bearer";
+pub(super) const OAUTH2: &str = "oauth2_client_credentials";
+const OF_OAUTH2: [&str; 3] = ["client_id", "scope", "token_uri"];
+
+/// A catalog that speaks the Iceberg REST protocol, always over TLS. Its namespaces and tables can be browsed; nothing
+/// reads or writes their data.
+pub static ICEBERG_REST: Manifest = Manifest {
+    kind: "iceberg_rest",
+    version: 1,
+    options: &[
+        // The address before `/v1`.
+        moving("uri", OptionKind::Url, Unset::Required),
+        option(
+            "warehouse",
+            OptionKind::Text(MAX_ICEBERG_TEXT),
+            Unset::Absent,
+        ),
+        // A client's secret that becomes a bearer token goes to the catalog and not to the token server.
+        moving(
+            AUTH,
+            OptionKind::Choice(&[BEARER, OAUTH2]),
+            Unset::Word(BEARER),
+        ),
+        option(
+            "client_id",
+            OptionKind::Text(MAX_ICEBERG_TEXT),
+            Unset::Absent,
+        ),
+        option("scope", OptionKind::Text(MAX_ICEBERG_TEXT), Unset::Absent),
+        // Without it, the catalog's own `v1/oauth/tokens`.
+        moving("token_uri", OptionKind::Url, Unset::Absent),
+        moving(TLS_CA, OptionKind::Certificates, Unset::Absent),
+    ],
+    // The bearer token, or the client's secret.
+    secrets: &[SecretSlot {
+        name: "credential",
+        required: true,
+        follows_changes: false,
+    }],
+    modes: &[],
+    checks: &["reach", "tls", "login", "catalog"],
+    open: &["uri", "warehouse"],
+    holds: Holds::Namespaces,
+};
 
 /// A Kafka cluster, always over TLS with a SASL login.
 ///
@@ -160,6 +227,7 @@ pub static KAFKA: Manifest = Manifest {
     modes: &["append"],
     checks: &["reach", "tls", "login"],
     open: &["bootstrap_servers"],
+    holds: Holds::Nothing,
 };
 
 /// PostgreSQL, and the databases that speak its protocol.
@@ -234,10 +302,11 @@ pub static POSTGRES: Manifest = Manifest {
         "cdc_setup",
     ],
     open: &["host", "port", "database"],
+    holds: Holds::Databases,
 };
 
 /// The kinds of this release.
-static MANIFESTS: &[&Manifest] = &[&KAFKA, &POSTGRES];
+static MANIFESTS: &[&Manifest] = &[&ICEBERG_REST, &KAFKA, &POSTGRES];
 
 /// The manifests of this release, in the order of their kinds.
 #[must_use]
@@ -308,6 +377,9 @@ impl Manifest {
         {
             let text = "It is required with `verify-ca`: the certificate of the authority that signed the server's.";
             problems.push(problem(&named, text));
+        }
+        if self.options.iter().any(|f| f.name == AUTH) {
+            signs_in(&options, problems);
         }
         options
     }
@@ -381,7 +453,8 @@ impl Manifest {
             .any(|f| f.moves_secret && f.value(old) != f.value(new))
     }
 
-    /// Which server the options name: the brokers, or the host, the port and the database.
+    /// Which server the options name: the brokers, the catalog's address and warehouse, or the host, the port and the
+    /// database.
     /// Two ways to write one host are one.
     #[must_use]
     pub fn address(&self, set: &Options) -> String {
@@ -392,6 +465,11 @@ impl Manifest {
         let text = |value: Value| value.as_str().unwrap_or_default().to_owned();
         if let Some(field) = self.options.iter().find(|f| f.kind == OptionKind::Servers) {
             return format!("address:{}", text(field.value(set)));
+        }
+        if self.holds == Holds::Namespaces {
+            let (uri, warehouse) = (text(value("uri")), text(value("warehouse")));
+            // An address has no space.
+            return format!("address:{uri} {warehouse}");
         }
         let (host, database) = (text(value("host")), text(value("database")));
         format!("address:{host}:{}/{database}", value("port"))
@@ -440,6 +518,15 @@ impl OptionKind {
                     )
                 })
             }
+            Self::Url => {
+                let url = value.as_str().and_then(canonical_url);
+                url.map(Value::String).ok_or_else(|| {
+                    format!(
+                        "It must be an `https` address of at most {MAX_URL} characters, with no user, password, query \
+                         or fragment."
+                    )
+                })
+            }
             Self::Text(max) => match value.as_str() {
                 Some(text)
                     if !text.trim().is_empty()
@@ -468,6 +555,56 @@ impl OptionKind {
             },
         }
     }
+}
+
+/// How an Iceberg REST catalog is signed in to: a client has a name, and a token has none of a client's options.
+fn signs_in(options: &Options, problems: &mut Vec<FieldProblem>) {
+    let client = options.get(AUTH).is_some_and(|auth| auth == OAUTH2);
+    let mut add = |name: &str, text: &str| {
+        let named = format!("options.{name}");
+        if !problems.iter().any(|p| p.field == named) {
+            problems.push(problem(&named, text));
+        }
+    };
+    if client {
+        if !options.contains_key("client_id") {
+            add("client_id", "It is required with `oauth2_client_credentials`.");
+        }
+        return;
+    }
+    for name in OF_OAUTH2 {
+        if options.contains_key(name) {
+            add(
+                name,
+                "It belongs to `auth` = `oauth2_client_credentials` only. Set that, or set this to null.",
+            );
+        }
+    }
+}
+
+/// An address in the one spelling that is stored: the host in lower case, no usual port and no `/` at its end.
+fn canonical_url(text: &str) -> Option<String> {
+    // The parser drops what it finds around an address and inside it; what was written is then not what is used.
+    if text.len() > MAX_URL || text.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return None;
+    }
+    let url = Url::parse(text).ok()?;
+    let plain = url.scheme() == "https"
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none()
+        // `user@` with an empty user, `\\` for `/`: the parser forgives both.
+        && !text.contains(['@', '\\']);
+    let host = match url.host()? {
+        Host::Domain(name) => canonical_host(name)?,
+        Host::Ipv4(address) => address.to_string(),
+        Host::Ipv6(address) => format!("[{address}]"),
+    };
+    let port = url.port().map_or_else(String::new, |port| format!(":{port}"));
+    let path = url.path().trim_end_matches('/');
+    let all = format!("https://{host}{port}{path}");
+    (plain && url.port() != Some(0) && all.len() <= MAX_URL).then_some(all)
 }
 
 /// A host in the one form that is stored: lower case, with no dot at its end, an IPv6 address with no brackets.

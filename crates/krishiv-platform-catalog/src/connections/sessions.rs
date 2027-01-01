@@ -28,7 +28,8 @@ pub(crate) struct ConnectionSession {
     pub id: String,
     /// The compute that has them; `null` for the platform's own.
     pub compute: Option<String>,
-    /// What they are for: `check` (a test of the connection) or `listing` (the schemas and tables of a catalog).
+    /// What they are for: `check` (a test of the connection) `listing` (the schemas and tables of a
+    /// catalog) or `table` (the columns of one table).
     pub kind: String,
     /// How many of the connection's sessions they count for.
     pub slots: u32,

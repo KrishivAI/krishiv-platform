@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The schemas and tables of a foreign catalog, as its database has them ([`crate::connections::listing`]).
+//! The schemas and tables of a foreign catalog, as its database or its catalog service has them ([`crate::connections::listing`]).
 //!
 //! **What a caller sees.** The listing holds what the connection's user may read, and everyone shares it. So each
 //! answer is cut to the caller's grants, which are read after the wait for the database and not before it. A schema or
@@ -87,7 +87,7 @@ impl ByName {
     }
 }
 
-/// A foreign catalog's database, and what the caller may see of it.
+/// A foreign catalog's database or service, and what the caller may see of it.
 struct Database {
     row: Row,
     catalog: Step,
@@ -114,6 +114,16 @@ impl Database {
             .schema(name)
             .filter(|s| self.shows(&s.name))
             .ok_or_else(ApiError::not_found)
+    }
+
+    /// A table as it is listed, and whether the caller may read it.
+    fn table(&self, schema: &str, name: &str) -> Result<(ListedTable, bool), ApiError> {
+        let schema = self.schema(schema)?;
+        let found = schema
+            .table(name)
+            .filter(|t| self.may(Need::See, schema, t))
+            .ok_or_else(ApiError::not_found)?;
+        Ok((found.clone(), self.may(Need::Read, schema, found)))
     }
 }
 
@@ -159,6 +169,36 @@ impl BrowseRoutes {
     }
 }
 
+impl BrowseRoutes {
+    /// One table of a foreign catalog, with its columns when the caller may read it. Where the listing has no columns
+    /// they are read now, and the caller's rights are asked again after the wait.
+    async fn foreign_table(
+        &self,
+        caller: &Caller,
+        (workspace, id): (Uuid, Uuid),
+        schema: &str,
+        name: &str,
+    ) -> Result<ForeignTableDetail, Stop> {
+        let (database, found) = {
+            let database = self.database(caller, workspace, id).await?;
+            let found = database.table(schema, name)?;
+            if !found.1 || found.0.columns.is_some() {
+                return Ok(detail(&found.0, found.1));
+            }
+            let tenant = Tenant {
+                org_id: caller.org_id,
+                workspace_id: workspace,
+            };
+            let by = caller.principal_id;
+            let read = self.listings.table(tenant, id, by, schema, &found.0);
+            let read = read.await?;
+            (self.database(caller, workspace, id).await?, read)
+        };
+        let (_, reads) = database.table(schema, name)?;
+        Ok(detail(&found, reads))
+    }
+}
+
 /// One page of the schemas of a catalog of either kind.
 pub(super) async fn schemas(
     browse: &BrowseRoutes,
@@ -185,7 +225,7 @@ pub(super) async fn schemas(
         |s| database.shows(&s.name),
     );
     if database.listing.truncated && next.is_none() {
-        tracing::warn!(catalog_id = %id, "a database has more schemas than are listed");
+        tracing::warn!(catalog_id = %id, "a database or a catalog has schemas that are not listed");
     }
     let created_at = time_text(database.row.created_at).map_err(HttpError)?;
     let items = schemas
@@ -218,13 +258,34 @@ fn table_item(table: &ListedTable) -> ForeignTable {
     }
 }
 
-fn columns_of(table: &ListedTable) -> Vec<ForeignColumn> {
+fn detail(table: &ListedTable, reads: bool) -> ForeignTableDetail {
+    let ForeignTable {
+        id,
+        name,
+        kind,
+        comment,
+        estimated_rows,
+        has_primary_key,
+    } = table_item(table);
+    ForeignTableDetail {
+        id,
+        name,
+        kind,
+        comment,
+        estimated_rows,
+        has_primary_key,
+        columns: if reads { columns_of(table) } else { None },
+    }
+}
+
+/// The columns, or `None` when they were not read.
+fn columns_of(table: &ListedTable) -> Option<Vec<ForeignColumn>> {
     let place = |name: &str| {
         let at = table.primary_key.iter().position(|key| key == name)?;
         u32::try_from(at + 1).ok()
     };
-    table
-        .columns
+    let columns = table.columns.as_ref()?;
+    let all = columns
         .iter()
         .map(|column| ForeignColumn {
             key_position: place(&column.name),
@@ -233,7 +294,8 @@ fn columns_of(table: &ListedTable) -> Vec<ForeignColumn> {
             nullable: column.nullable,
             comment: column.comment.clone(),
         })
-        .collect()
+        .collect();
+    Some(all)
 }
 
 /// Mounts the lists of a foreign catalog's tables and the read of one.
@@ -278,31 +340,10 @@ where
                 let caller = signed_in(caller).map_err(HttpError)?;
                 let workspace = workspace_of(&ws).map_err(HttpError)?;
                 let id = id_of(&id).map_err(HttpError)?;
-                let database = table.database(&caller, workspace, id).await;
-                let database = database.map_err(unrecorded)?;
-                let schema = database.schema(&schema).map_err(HttpError)?;
-                let found = schema
-                    .table(&name)
-                    .filter(|t| database.may(Need::See, schema, t))
-                    .ok_or_else(|| HttpError(ApiError::not_found()))?;
-                let reads = database.may(Need::Read, schema, found);
-                let ForeignTable {
-                    id,
-                    name,
-                    kind,
-                    comment,
-                    estimated_rows,
-                    has_primary_key,
-                } = table_item(found);
-                Ok::<_, HttpError>(axum::Json(ForeignTableDetail {
-                    id,
-                    name,
-                    kind,
-                    comment,
-                    estimated_rows,
-                    has_primary_key,
-                    columns: reads.then(|| columns_of(found)),
-                }))
+                let found = table
+                    .foreign_table(&caller, (workspace, id), &schema, &name)
+                    .await;
+                Ok::<_, HttpError>(axum::Json(found.map_err(unrecorded)?))
             },
         )
 }

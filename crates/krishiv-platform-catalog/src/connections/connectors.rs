@@ -98,6 +98,8 @@ pub enum ConnectorFieldType {
     Servers,
     /// One or more certificates as PEM text, and nothing else. They are public: an answer shows them.
     Certificates,
+    /// The `https` address of a service, with no user, password, query or fragment.
+    Url,
 }
 
 /// A place for one secret of a kind.
@@ -214,6 +216,10 @@ impl From<&OptionField> for ConnectorField {
             OptionKind::Certificates => {
                 field.field_type = ConnectorFieldType::Certificates;
                 field.max_length = Some(super::check::MAX_CERTIFICATES);
+            }
+            OptionKind::Url => {
+                field.field_type = ConnectorFieldType::Url;
+                field.max_length = Some(super::check::MAX_URL);
             }
         }
         field

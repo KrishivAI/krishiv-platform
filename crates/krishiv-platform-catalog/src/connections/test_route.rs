@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! `POST /api/v1/w/{ws}/connections/{con}:test`: whether a connection can reach and read its database, as it is saved
+//! `POST /api/v1/w/{ws}/connections/{con}:test`: whether a connection can reach and read its database or catalog, as it is saved
 //! or with changes that are not saved. The data plane does the test ([`super::external`]); the answer is an operation.
 //!
 //! The saved connection needs `USE`, and the caller to be in the workspace, whose operations only its members read.
@@ -29,7 +29,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::binding::BindingKind;
-use super::check::{self, Checked, SecretNames};
+use super::check::{self, Checked, Holds, SecretNames};
 use super::object::object_in;
 use super::routes::{
     Asked, ConnectionOptions, USER, allowed, changed, connection_of, manifest_of, object,
@@ -37,9 +37,6 @@ use super::routes::{
 };
 use super::tasks::{self, Kind, NewTask, TEST};
 use super::{Connections, Need, Right, db_failed, field, internal, store};
-
-/// The kind of connection that has a test.
-pub(super) const TESTED: &str = "postgres";
 
 /// The tests that a workspace may begin in a minute.
 pub const PER_MINUTE: i64 = 10;
@@ -182,10 +179,10 @@ impl Connections {
         if changes {
             allowed(view.connection(row.id, row.owner_id, Need::Manage))?;
         }
-        if row.kind != TESTED {
+        let manifest = manifest_of(&row)?;
+        if manifest.holds == Holds::Nothing {
             return Err(field("kind", "This kind of connection has no test yet."));
         }
-        let manifest = manifest_of(&row)?;
         let before = Checked {
             name: row.name.clone(),
             name_key: row.name_key.clone(),

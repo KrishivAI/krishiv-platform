@@ -7,6 +7,10 @@
 //! A listing holds all that the connection's user may read. Which of it one caller may see is asked after it, on every
 //! read: nothing here knows the caller's grants.
 //!
+//! A catalog's server that answers for one table at a time is asked for the names alone. What one table has is read
+//! when somebody opens it ([`Listings::table`]), in a task of its own. Its row does not say which table it is for: that
+//! too is in memory only, and is told to the data plane when it takes the address and the secret.
+//!
 //! The memory is one process's. With more than one `platformd`, a listing may be answered to another one than the
 //! one that waits, which then says so (`409`).
 
@@ -27,9 +31,10 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::binding::BindingKind;
-use super::check::Manifest;
+use super::check::{Holds, Manifest, Options};
 use super::external::STATEMENT_TIMEOUT;
 use super::foreign::{ForeignOptions, hidden_schema, is_name};
+use super::store::ConnectionRow;
 use super::tasks::{self, Kind, NewTask, Place, QUEUED, RUNS};
 use super::verdict::{is_sqlstate, words};
 use super::{db_failed, field, internal, store};
@@ -46,6 +51,12 @@ pub const CATALOG_BYTES: usize = 16 * 1024 * 1024;
 
 /// The most bytes of a listing's body. JSON has more of them than what it holds.
 pub const BODY_LIMIT: usize = 32 * 1024 * 1024;
+
+/// The most bytes of all the tables that were opened one by one and are kept.
+const TABLE_BYTES: usize = 16 * 1024 * 1024;
+
+/// The tables of one catalog that are asked for at once. Each has to wait for a place at the catalog's server.
+const OPENING: usize = 16;
 
 /// The longest comment that is kept, in characters.
 const MAX_COMMENT: usize = 4_096;
@@ -113,8 +124,11 @@ pub struct ListedTable {
     /// The names of the key's columns, in the key's order.
     #[serde(default)]
     pub primary_key: Vec<String>,
-    /// The columns that the connection's user may read, in the table's order.
-    pub columns: Vec<ListedColumn>,
+    /// The columns that the connection's user may read, in the table's order. Left out when they were not read, as in
+    /// the listing of a server that tells them for one table at a time; the key and the comment are then not known
+    /// either.
+    #[serde(default)]
+    pub columns: Option<Vec<ListedColumn>>,
 }
 
 /// One schema.
@@ -142,6 +156,9 @@ pub struct ListingReport {
     /// The schemas. Exactly one of this and `reason` is there.
     #[serde(default)]
     pub schemas: Option<Vec<ListedSchema>>,
+    /// Whether whole schemas were left out.
+    #[serde(default)]
+    pub truncated: bool,
     /// Why there are none: one of the words the platform knows.
     #[serde(default)]
     pub reason: Option<String>,
@@ -207,6 +224,7 @@ fn bytes_of(table: &ListedTable) -> usize {
     let columns: usize = table
         .columns
         .iter()
+        .flatten()
         .map(|c| {
             size_of::<ListedColumn>() + c.name.len() + c.data_type.len() + long(c.comment.as_ref())
         })
@@ -219,9 +237,10 @@ fn bytes_of(table: &ListedTable) -> usize {
     size_of::<ListedTable>() + table.name.len() + long(table.comment.as_ref()) + columns + key
 }
 
-/// Puts what was reported in order and within `share` bytes, and answers it with its bytes.
-fn ordered(mut schemas: Vec<ListedSchema>, share: usize) -> (Listing, usize) {
-    schemas.retain(|s| is_name(&s.name) && !hidden_schema(&s.name));
+/// Puts what was reported in order and within `share` bytes, and answers it with its bytes. `databases` says whether
+/// the server has databases, some of whose schemas are its own.
+fn ordered(mut schemas: Vec<ListedSchema>, databases: bool, share: usize) -> (Listing, usize) {
+    schemas.retain(|s| is_name(&s.name) && !(databases && hidden_schema(&s.name)));
     schemas.sort_by(|a, b| a.name.cmp(&b.name));
     schemas.dedup_by(|a, b| a.name == b.name);
     let mut listing = Listing::default();
@@ -250,7 +269,7 @@ fn ordered(mut schemas: Vec<ListedSchema>, share: usize) -> (Listing, usize) {
         let mut fits = 0;
         for table in &mut schema.tables {
             cut(&mut table.comment);
-            for column in &mut table.columns {
+            for column in table.columns.iter_mut().flatten() {
                 cut(&mut column.comment);
             }
             let bytes = bytes_of(table);
@@ -280,6 +299,9 @@ pub(super) async fn report_of(body: Bytes) -> Result<ListingReport, ApiError> {
         .await
         .map_err(|_| internal("the reader of a listing stopped".into()))?
         .ok_or_else(|| field("body", "This is no listing."))?;
+    if report.truncated && report.schemas.is_none() {
+        return Err(field("truncated", "It says something about schemas only."));
+    }
     if report.schemas.is_some() == report.reason.is_some() {
         return Err(field("schemas", "Send the schemas or a reason."));
     }
@@ -352,9 +374,70 @@ type Key = (Uuid, Uuid, Uuid);
 struct Kept {
     generation: i64,
     connection_version: i64,
+    /// The schemas that were asked for alone; `None` for all of them. A catalog may show others since.
+    only: Option<Vec<String>>,
     since: Instant,
     bytes: usize,
     listing: Arc<Listing>,
+}
+
+/// Which table a task reads.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(super) struct Opening {
+    pub(super) schema: String,
+    pub(super) name: String,
+    /// Whether the listing has it as a view.
+    pub(super) view: bool,
+}
+
+/// A table that somebody waits for, or whose failure is still told.
+struct Asking {
+    key: Key,
+    source: Source,
+    table: Opening,
+    until: Instant,
+}
+
+struct KeptTable {
+    source: Source,
+    since: Instant,
+    bytes: usize,
+    table: Arc<ListedTable>,
+}
+
+/// The tables that are opened one by one.
+#[derive(Default)]
+struct Tables {
+    /// By the id of its task.
+    asked: HashMap<Uuid, Asking>,
+    kept: HashMap<(Key, Opening), KeptTable>,
+}
+
+impl Tables {
+    fn here(&self, key: Key, source: Source, table: &Opening) -> Option<Arc<ListedTable>> {
+        self.kept
+            .get(&(key, table.clone()))
+            .filter(|k| k.source == source && k.since.elapsed() < KEPT_FOR)
+            .map(|k| Arc::clone(&k.table))
+    }
+
+    /// Keeps a table, and drops what is too old and then the oldest until it fits.
+    fn keep(&mut self, key: Key, name: Opening, new: KeptTable) {
+        self.kept
+            .retain(|_, k| new.since.saturating_duration_since(k.since) < KEPT_FOR);
+        self.kept.remove(&(key, name.clone()));
+        let mut held: usize = self.kept.values().map(|k| k.bytes).sum();
+        while held + new.bytes > TABLE_BYTES
+            && let Some(oldest) = self
+                .kept
+                .iter()
+                .min_by_key(|(_, k)| k.since)
+                .map(|(at, _)| at.clone())
+        {
+            held -= self.kept.remove(&oldest).map_or(0, |k| k.bytes);
+        }
+        self.kept.insert((key, name), new);
+    }
 }
 
 /// Drops what is too old, and then the oldest until `room` more bytes fit.
@@ -378,6 +461,7 @@ fn make_room(kept: &mut HashMap<Key, Kept>, now: Instant, room: usize) {
 pub struct Listings {
     store: Store,
     kept: Arc<Mutex<HashMap<Key, Kept>>>,
+    tables: Arc<Mutex<Tables>>,
     told: Arc<Notify>,
 }
 
@@ -390,11 +474,74 @@ impl std::fmt::Debug for Listings {
 /// What a listing is read from: the catalog's generation and its connection's version.
 type Source = (i64, i64);
 
+/// A task's kind, catalog, generation and connection's version, whether its server has databases, and the schemas that
+/// it reads alone, as JSON.
+type TaskOf = (String, Uuid, i64, i64, bool, Option<String>);
+
+/// What a report has that is no failure.
+enum Read {
+    Names(Listing, usize),
+    Table(Opening, ListedTable),
+}
+
+/// What [`Listings::ask_table`] came to.
+enum AskedTable {
+    Here(Arc<ListedTable>),
+    Wait(Place, Source),
+}
+
 /// What a round of [`Listings::get`] came to. What is waited for has the source as it is now; the task itself may be
 /// one from before the connection changed.
 enum Asked {
     Here(Arc<Listing>),
     Wait(Place, Source),
+}
+
+/// A foreign catalog with its connection, as they are now.
+struct Found {
+    foreign: ForeignOptions,
+    generation: i64,
+    row: ConnectionRow,
+    manifest: &'static Manifest,
+}
+
+impl Found {
+    fn source(&self) -> Source {
+        (self.generation, self.row.version)
+    }
+
+    /// The schemas to read alone, where each one costs a request of its own.
+    fn only(&self) -> Option<&Vec<String>> {
+        let each = self.manifest.holds == Holds::Namespaces;
+        self.foreign.schemas.as_ref().filter(|_| each)
+    }
+}
+
+fn gone(what: &str) -> ApiError {
+    ApiError::new(ErrorCode::Conflict, what)
+}
+
+fn elsewhere() -> ApiError {
+    ApiError::new(
+        ErrorCode::Conflict,
+        "The database was read, but its answer is not here: the catalog changed meanwhile, or another `platformd` \
+         got it.",
+    )
+    .with_hint("Try again. Browsing a database needs an install with one `platformd`.")
+}
+
+/// The one table of a report about `wanted`.
+fn only_table(schemas: Vec<ListedSchema>, wanted: &Opening) -> Option<ListedTable> {
+    let [schema] = <[ListedSchema; 1]>::try_from(schemas).ok()?;
+    let [mut table] = <[ListedTable; 1]>::try_from(schema.tables).ok()?;
+    if schema.name != wanted.schema || table.name != wanted.name {
+        return None;
+    }
+    cut(&mut table.comment);
+    for column in table.columns.as_mut()? {
+        cut(&mut column.comment);
+    }
+    Some(table)
 }
 
 impl Listings {
@@ -404,6 +551,7 @@ impl Listings {
         Self {
             store,
             kept: Arc::default(),
+            tables: Arc::default(),
             told: Arc::default(),
         }
     }
@@ -412,17 +560,55 @@ impl Listings {
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn tables(&self) -> MutexGuard<'_, Tables> {
+        self.tables.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Which table the task reads, if it was asked for here.
+    pub(super) fn opening(&self, task: Uuid) -> Option<Opening> {
+        self.tables().asked.get(&task).map(|a| a.table.clone())
+    }
+
     /// Ends a claimed listing with what its instance reported. The listing is there before its task has ended, so
     /// whoever sees the end finds it.
     pub(super) async fn take(&self, at: Place, report: ListingReport) -> Result<(), ApiError> {
         let Place { tenant, id } = at;
+        let mut tx = tasks::begin(&self.store, tenant).await?;
+        let task: Option<TaskOf> = sqlx::query_as(
+            "SELECT kind, catalog_id, generation, connection_version, options -> 'database' IS NOT NULL, \
+             (options -> 'schemas')::text FROM connection_tasks \
+             WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND kind <> 'test'",
+        )
+        .bind(tenant.org_id)
+        .bind(tenant.workspace_id)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db_failed)?;
+        tasks::commit(tx).await?;
+        let (kind, catalog, generation, connection_version, databases, only) =
+            task.ok_or_else(ApiError::not_found)?;
+        let (key, source) = (
+            (tenant.org_id, tenant.workspace_id, catalog),
+            (generation, connection_version),
+        );
         let read = match report.schemas {
             None => None,
-            Some(schemas) => Some(
-                tokio::task::spawn_blocking(move || ordered(schemas, CATALOG_BYTES))
-                    .await
-                    .map_err(|_| internal("the sorter of a listing stopped".into()))?,
-            ),
+            Some(schemas) if kind == Kind::TABLE => {
+                let wanted = self.opening(id).ok_or_else(ApiError::not_found)?;
+                let table = only_table(schemas, &wanted)
+                    .ok_or_else(|| field("schemas", "It is not the table that was asked for."))?;
+                Some(Read::Table(wanted, table))
+            }
+            Some(schemas) => {
+                let (mut listing, bytes) = tokio::task::spawn_blocking(move || {
+                    ordered(schemas, databases, CATALOG_BYTES)
+                })
+                .await
+                .map_err(|_| internal("the sorter of a listing stopped".into()))?;
+                listing.truncated |= report.truncated;
+                Some(Read::Names(listing, bytes))
+            }
         };
         let mut tx = tasks::begin(&self.store, tenant).await?;
         let opened = tasks::hold(&mut tx, at, &report.instance)
@@ -439,27 +625,36 @@ impl Listings {
             Some(state) => format!("{reason}:{state}"),
             None => reason,
         });
-        if let Some((listing, bytes)) = read {
-            let (catalog, generation, connection_version): (Uuid, i64, i64) = sqlx::query_as(
-                "SELECT catalog_id, generation, connection_version FROM connection_tasks \
-                 WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
-            )
-            .bind(tenant.org_id)
-            .bind(tenant.workspace_id)
-            .bind(id)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(db_failed)?;
-            self.keep(
-                (tenant.org_id, tenant.workspace_id, catalog),
-                Kept {
-                    generation,
-                    connection_version,
-                    since: Instant::now(),
-                    bytes,
-                    listing: Arc::new(listing),
+        let since = Instant::now();
+        match read {
+            None => {}
+            Some(Read::Names(listing, bytes)) => {
+                let only = only
+                    .map(|only| serde_json::from_str(&only))
+                    .transpose()
+                    .map_err(|_| internal("a listing's schemas cannot be read".into()))?;
+                self.keep(
+                    key,
+                    Kept {
+                        generation,
+                        connection_version,
+                        only,
+                        since,
+                        bytes,
+                        listing: Arc::new(listing),
+                    },
+                );
+            }
+            Some(Read::Table(name, table)) => self.tables().keep(
+                key,
+                name,
+                KeptTable {
+                    source,
+                    since,
+                    bytes: bytes_of(&table),
+                    table: Arc::new(table),
                 },
-            );
+            ),
         }
         tasks::close(&mut tx, at, "done", failure.as_deref())
             .await
@@ -510,68 +705,152 @@ impl Listings {
         match self.ask(tenant, catalog, by).await? {
             Asked::Here(listing) => Ok(listing),
             // The failure of a read from before a change says nothing about what is there now.
-            Asked::Wait(_, now) => Err(why.filter(|(_, of)| *of == now).map_or_else(
-                || {
-                    ApiError::new(
-                        ErrorCode::Conflict,
-                        "The database was read, but its answer is not here: the catalog changed meanwhile, or \
-                         another `platformd` got it.",
-                    )
-                    .with_hint("Try again. Browsing a database needs an install with one `platformd`.")
-                },
-                |(why, _)| failed(&why),
-            )),
+            Asked::Wait(_, now) => Err(why
+                .filter(|(_, of)| *of == now)
+                .map_or_else(elsewhere, |(why, _)| failed(&why))),
         }
+    }
+
+    /// What one table of a listing has whose columns were not read with it. The caller has checked that `by` may read
+    /// the table.
+    ///
+    /// # Errors
+    /// As [`Self::get`], and `503` when the table is gone or too many others are asked for.
+    pub async fn table(
+        &self,
+        tenant: Tenant,
+        catalog: Uuid,
+        by: Uuid,
+        schema: &str,
+        table: &ListedTable,
+    ) -> Result<Arc<ListedTable>, ApiError> {
+        let wanted = Opening {
+            schema: schema.to_owned(),
+            name: table.name.clone(),
+            view: matches!(table.kind, ListedKind::View | ListedKind::MaterializedView),
+        };
+        let until = Instant::now() + WAITS;
+        let key = (tenant.org_id, tenant.workspace_id, catalog);
+        let (at, source) = match self.ask_table(tenant, catalog, by, &wanted).await? {
+            AskedTable::Here(table) => return Ok(table),
+            AskedTable::Wait(at, source) => (at, source),
+        };
+        match timeout_at(until, self.ended(at)).await {
+            Err(_) => Err(failed("worker_lost")),
+            Ok(ended) => match ended? {
+                Some((why, _)) => {
+                    // Whoever asks again in a moment is told the same, and after that it is read again.
+                    let most = Instant::now() + FAILED_FOR;
+                    if let Some(asked) = self.tables().asked.get_mut(&at.id) {
+                        asked.until = asked.until.min(most);
+                    }
+                    Err(failed(&why))
+                }
+                None => {
+                    let mut tables = self.tables();
+                    tables.asked.remove(&at.id);
+                    tables.here(key, source, &wanted).ok_or_else(elsewhere)
+                }
+            },
+        }
+    }
+
+    /// Looks in memory, and otherwise finds or makes the task that reads the table.
+    async fn ask_table(
+        &self,
+        tenant: Tenant,
+        catalog: Uuid,
+        by: Uuid,
+        wanted: &Opening,
+    ) -> Result<AskedTable, ApiError> {
+        let mut tx = tasks::begin(&self.store, tenant).await?;
+        // Until the commit, so that nobody waits for a task whose row is not there yet.
+        sqlx::query(
+            "SELECT pg_advisory_xact_lock(hashtextextended('connection_tables:' || $1::uuid::text, 0))",
+        )
+        .bind(catalog)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_failed)?;
+        let found = found(&mut tx, tenant, catalog).await?;
+        if found.manifest.holds != Holds::Namespaces {
+            return Err(internal("a database's listing has no columns".into()));
+        }
+        let (key, source) = (
+            (tenant.org_id, tenant.workspace_id, catalog),
+            found.source(),
+        );
+        let id = Uuid::now_v7();
+        {
+            let now = Instant::now();
+            let mut tables = self.tables();
+            if let Some(table) = tables.here(key, source, wanted) {
+                return Ok(AskedTable::Here(table));
+            }
+            tables.asked.retain(|_, a| a.until > now);
+            let of_this = |a: &&Asking| a.key == key;
+            if let Some((id, _)) = tables
+                .asked
+                .iter()
+                .find(|(_, a)| a.key == key && a.source == source && a.table == *wanted)
+            {
+                return Ok(AskedTable::Wait(Place { tenant, id: *id }, source));
+            }
+            if tables.asked.values().filter(of_this).count() >= OPENING {
+                return Err(failed("cap_busy"));
+            }
+        }
+        let options = found.manifest.answered(&found.row.options, true);
+        let kind = Kind::Table {
+            catalog,
+            generation: found.generation,
+        };
+        let task = task_for(&mut tx, tenant, &found, kind, id, &options, by).await?;
+        tasks::insert(&mut tx, tenant, &task)
+            .await
+            .map_err(db_failed)?;
+        // Before the commit: an instance may take the task at once.
+        self.tables().asked.insert(
+            id,
+            Asking {
+                key,
+                source,
+                table: wanted.clone(),
+                until: Instant::now() + WAITS,
+            },
+        );
+        if let Err(e) = tasks::commit(tx).await {
+            self.tables().asked.remove(&id);
+            return Err(e);
+        }
+        Ok(AskedTable::Wait(Place { tenant, id }, source))
     }
 
     /// Looks in memory, and otherwise finds or makes the task that everyone waits for.
     async fn ask(&self, tenant: Tenant, catalog: Uuid, by: Uuid) -> Result<Asked, ApiError> {
         let mut tx = tasks::begin(&self.store, tenant).await?;
-        let row: Option<(Uuid, String, i64)> = sqlx::query_as(
-            "SELECT connection_id, options::text, generation FROM catalogs WHERE org_id = $1 AND workspace_id = $2 \
-             AND id = $3 AND kind = 'foreign' AND deleted_at IS NULL",
-        )
-        .bind(tenant.org_id)
-        .bind(tenant.workspace_id)
-        .bind(catalog)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(db_failed)?;
-        let (connection, options, generation) = row.ok_or_else(ApiError::not_found)?;
-        let foreign: ForeignOptions = serde_json::from_str(&options)
-            .map_err(|_| internal("a foreign catalog's options cannot be read".into()))?;
-        let gone = |what: &str| ApiError::new(ErrorCode::Conflict, what);
-        let row = store::get(&mut tx, tenant, connection)
-            .await
-            .map_err(db_failed)?
-            .ok_or_else(|| gone("The catalog's connection is gone."))?;
+        let found = found(&mut tx, tenant, catalog).await?;
+        let generation = found.generation;
         let key = (tenant.org_id, tenant.workspace_id, catalog);
         let here = self.kept().get(&key).and_then(|k| {
-            (k.generation == generation
-                && k.connection_version == row.version
+            ((k.generation, k.connection_version) == found.source()
+                && k.only.as_ref() == found.only()
                 && k.since.elapsed() < KEPT_FOR)
                 .then(|| Arc::clone(&k.listing))
         });
         if let Some(listing) = here {
             return Ok(Asked::Here(listing));
         }
-        let manifest = Manifest::of(&row.kind)
-            .ok_or_else(|| internal("a connection has a kind that is none".into()))?;
-        let (slot, secret) = manifest
-            .secrets
-            .iter()
-            .filter(|s| BindingKind::Listing.may_have(s))
-            .find_map(|s| Some((s.name, *row.secret_refs.get(s.name)?)))
-            .ok_or_else(|| gone("The catalog's connection has no secret to sign in with."))?;
-        let secret_version = store::secret_version(&mut tx, tenant, secret)
-            .await
-            .map_err(db_failed)?
-            .ok_or_else(|| gone("The secret of the catalog's connection is gone."))?;
-        let mut options = manifest.answered(&row.options, true);
-        options.insert("database".to_owned(), foreign.database.into());
+        let mut options = found.manifest.answered(&found.row.options, true);
+        if let Some(only) = found.only() {
+            options.insert("schemas".to_owned(), only.clone().into());
+        }
+        if let Some(database) = &found.foreign.database {
+            options.insert("database".to_owned(), database.clone().into());
+        }
         // The only setting of the catalog's own that a listing reads with. The connection's may have become the
         // stricter one since.
-        if let Some(own) = foreign.settings.get(STATEMENT_TIMEOUT) {
+        if let Some(own) = found.foreign.settings.get(STATEMENT_TIMEOUT) {
             let own: u64 = own
                 .parse()
                 .map_err(|_| internal("a foreign catalog's time limit is no number".into()))?;
@@ -579,20 +858,20 @@ impl Listings {
             let least = held.map_or(own, |held| held.min(own));
             options.insert(STATEMENT_TIMEOUT.to_owned(), least.into());
         }
-        let task = NewTask {
-            kind: Kind::Listing {
-                catalog,
-                generation,
-            },
-            id: Uuid::now_v7(),
-            connection,
-            connection_version: row.version,
-            options: &options,
-            slot,
-            secret,
-            secret_version,
-            by,
+        let kind = Kind::Listing {
+            catalog,
+            generation,
         };
+        let task = task_for(
+            &mut tx,
+            tenant,
+            &found,
+            kind,
+            Uuid::now_v7(),
+            &options,
+            by,
+        )
+        .await?;
         if let Some(failure) = lately(&mut tx, tenant, &task, catalog, generation)
             .await
             .map_err(db_failed)?
@@ -616,7 +895,7 @@ impl Listings {
         tasks::commit(tx).await?;
         // Without an open one, the one that was in the way ended just now.
         let id = open.unwrap_or(task.id);
-        Ok(Asked::Wait(Place { tenant, id }, (generation, row.version)))
+        Ok(Asked::Wait(Place { tenant, id }, found.source()))
     }
 
     /// Waits until the task has ended, outside any transaction, and answers why it failed and what it read
@@ -657,6 +936,69 @@ impl Listings {
             let _ = timeout(LOOK_EVERY, told).await;
         }
     }
+}
+
+/// The foreign catalog and its connection.
+async fn found(conn: &mut PgConnection, tenant: Tenant, catalog: Uuid) -> Result<Found, ApiError> {
+    let row: Option<(Uuid, String, i64)> = sqlx::query_as(
+        "SELECT connection_id, options::text, generation FROM catalogs WHERE org_id = $1 AND workspace_id = $2 \
+         AND id = $3 AND kind = 'foreign' AND deleted_at IS NULL",
+    )
+    .bind(tenant.org_id)
+    .bind(tenant.workspace_id)
+    .bind(catalog)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(db_failed)?;
+    let (connection, options, generation) = row.ok_or_else(ApiError::not_found)?;
+    let foreign: ForeignOptions = serde_json::from_str(&options)
+        .map_err(|_| internal("a foreign catalog's options cannot be read".into()))?;
+    let row = store::get(conn, tenant, connection)
+        .await
+        .map_err(db_failed)?
+        .ok_or_else(|| gone("The catalog's connection is gone."))?;
+    let manifest = Manifest::of(&row.kind)
+        .ok_or_else(|| internal("a connection has a kind that is none".into()))?;
+    Ok(Found {
+        foreign,
+        generation,
+        row,
+        manifest,
+    })
+}
+
+/// A task that reads the catalog with the secret that its connection has now.
+async fn task_for<'a>(
+    conn: &mut PgConnection,
+    tenant: Tenant,
+    found: &Found,
+    kind: Kind,
+    id: Uuid,
+    options: &'a Options,
+    by: Uuid,
+) -> Result<NewTask<'a>, ApiError> {
+    let (slot, secret) = found
+        .manifest
+        .secrets
+        .iter()
+        .filter(|s| BindingKind::Listing.may_have(s))
+        .find_map(|s| Some((s.name, *found.row.secret_refs.get(s.name)?)))
+        .ok_or_else(|| gone("The catalog's connection has no secret to sign in with."))?;
+    let secret_version = store::secret_version(conn, tenant, secret)
+        .await
+        .map_err(db_failed)?
+        .ok_or_else(|| gone("The secret of the catalog's connection is gone."))?;
+    Ok(NewTask {
+        kind,
+        id,
+        connection: found.row.id,
+        connection_version: found.row.version,
+        options,
+        slot,
+        secret,
+        secret_version,
+        by,
+    })
 }
 
 /// Why the same listing failed a moment ago, if it did. Another version of the connection or the secret is not the

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! A foreign catalog's own settings: the database, the schemas it shows and the `read.*` values it makes stricter
+//! A foreign catalog's own settings: the database, if its server has some, the schemas it shows and the `read.*` values it makes stricter
 //! than its connection's. The names of what lies in the database are never stored here.
 
 use std::collections::BTreeMap;
@@ -23,9 +23,12 @@ const MAX_VALUE: usize = 32;
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ForeignOptions {
-    /// The database, on the connection's server. It cannot change later.
-    pub database: String,
-    /// The schemas it shows, by their names in the database; left out or `null`, all of them.
+    /// The database, on the connection's server. It cannot change later. A connection of kind `iceberg_rest` has none:
+    /// it is the connection's `warehouse` there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub database: Option<String>,
+    /// The schemas it shows, by their names in the database; left out or `null`, all of them. A namespace with
+    /// levels is one schema, named with a `.` between them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schemas: Option<Vec<String>>,
     /// The connection's `read.*` options that this catalog makes stricter, as text.
@@ -52,16 +55,26 @@ impl ForeignOptions {
     /// Whether the catalog shows the schema `name`.
     #[must_use]
     pub fn shows(&self, name: &str) -> bool {
-        !hidden_schema(name)
+        !self.hides(name)
             && self
                 .schemas
                 .as_ref()
                 .is_none_or(|only| only.iter().any(|s| s == name))
     }
 
-    /// What is wrong with the options, each problem on its field. `strict` says why a setting (its name and value)
-    /// is refused.
-    pub fn problems(&self, strict: impl Fn(&str, &str) -> Result<(), String>) -> Vec<FieldProblem> {
+    /// Whether the schema is one that this catalog never shows. Only a database has such schemas.
+    #[must_use]
+    pub fn hides(&self, name: &str) -> bool {
+        self.database.is_some() && hidden_schema(name)
+    }
+
+    /// What is wrong with the options on a connection whose server has `databases` or has none, each problem on its
+    /// field. `strict` says why a setting (its name and value) is refused.
+    pub fn problems(
+        &self,
+        databases: bool,
+        strict: impl Fn(&str, &str) -> Result<(), String>,
+    ) -> Vec<FieldProblem> {
         let mut found = Vec::new();
         let mut add = |field: &str, problem: String| {
             found.push(FieldProblem {
@@ -70,8 +83,14 @@ impl ForeignOptions {
             });
         };
         let one_line = format!("must be one line of 1 to {MAX_NAME} characters");
-        if !is_name(&self.database) {
-            add("database", one_line.clone());
+        match &self.database {
+            Some(name) if databases && is_name(name) => {}
+            None if !databases => {}
+            _ if databases => add("database", one_line.clone()),
+            _ => add(
+                "database",
+                "is not there on a connection of this kind: leave it out".to_owned(),
+            ),
         }
         if let Some(schemas) = &self.schemas {
             if schemas.is_empty() || schemas.len() > MAX_SCHEMAS {
@@ -84,7 +103,7 @@ impl ForeignOptions {
                     "schemas",
                     format!("has a name that cannot be used: each {one_line}"),
                 );
-            } else if let Some(hidden) = schemas.iter().find(|s| hidden_schema(s)) {
+            } else if let Some(hidden) = schemas.iter().find(|s| self.hides(s)) {
                 add("schemas", format!("names `{hidden}`, which is never shown"));
             } else {
                 let mut sorted: Vec<&String> = schemas.iter().collect();
@@ -115,6 +134,9 @@ impl ForeignOptions {
 mod tests {
     use super::*;
 
+    /// A database named on a server that has none.
+    const NONE: &str = "none";
+
     fn fields(options: &ForeignOptions) -> Vec<String> {
         let strict = |name: &str, _: &str| {
             if name == "read.max_estimated_rows" {
@@ -124,7 +146,7 @@ mod tests {
             }
         };
         options
-            .problems(strict)
+            .problems(options.database.as_deref() != Some(NONE), strict)
             .into_iter()
             .map(|p| p.field)
             .collect()
@@ -132,7 +154,7 @@ mod tests {
 
     fn of(database: &str, schemas: Option<&[&str]>, settings: &[(&str, &str)]) -> ForeignOptions {
         ForeignOptions {
-            database: database.to_owned(),
+            database: Some(database.to_owned()),
             schemas: schemas.map(|all| all.iter().map(|s| (*s).to_owned()).collect()),
             settings: settings
                 .iter()
@@ -176,6 +198,20 @@ mod tests {
             fields(&of("db", None, &[(&long, "1")])),
             ["options.settings"]
         );
+    }
+
+    #[test]
+    fn a_server_without_databases_has_no_name_for_one_and_hides_nothing() {
+        let bare = ForeignOptions {
+            schemas: Some(vec!["information_schema".to_owned(), "a.b".to_owned()]),
+            ..ForeignOptions::default()
+        };
+        let strict = |_: &str, _: &str| Ok(());
+        assert_eq!(bare.problems(false, strict), []);
+        assert!(bare.shows("information_schema") && bare.shows("a.b") && !bare.shows("a"));
+        assert_eq!(bare.problems(true, strict)[0].field, "options.database");
+        assert_eq!(fields(&of(NONE, None, &[])), ["options.database"]);
+        assert_eq!(serde_json::to_string(&ForeignOptions::default()).ok().as_deref(), Some("{}"));
     }
 
     #[test]

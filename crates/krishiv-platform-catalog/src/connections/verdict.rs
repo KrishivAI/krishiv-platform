@@ -133,6 +133,31 @@ pub(super) fn words(reason: &str) -> Option<(&'static str, &'static str)> {
             "The user may not replicate.",
             "ALTER ROLE <user> REPLICATION (on Amazon RDS: GRANT rds_replication TO <user>)",
         ),
+        "token_refused" => (
+            "The catalog refused the sign-in.",
+            "Check the value of the secret, and with `oauth2_client_credentials` the client, the scope and the token \
+             server's address.",
+        ),
+        "warehouse_missing" => (
+            "The catalog has no warehouse of this name.",
+            "Check `warehouse`. Some catalogs need one, and others take none.",
+        ),
+        "catalog_forbidden" => (
+            "The signed-in client may not read this catalog.",
+            "Let it read the catalog's configuration, its namespaces and its tables.",
+        ),
+        "not_a_catalog" => (
+            "The answer is not one of an Iceberg REST catalog.",
+            "Check `uri`: it is the address before `/v1`. Redirects are not followed.",
+        ),
+        "catalog_error" => (
+            "The catalog could not answer the request.",
+            "Look at the catalog's log at this time.",
+        ),
+        "table_missing" => (
+            "The catalog has no such table any more.",
+            "Refresh the catalog.",
+        ),
         _ => return None,
     })
 }

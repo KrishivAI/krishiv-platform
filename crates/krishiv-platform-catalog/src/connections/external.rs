@@ -8,8 +8,9 @@
 //!   committed before the value is opened, so an answer that is lost costs the test and never makes a second release.
 //!   When the value is open, the task's row is asked again: one that ended meanwhile, or whose connection or workspace
 //!   is gone, gets nothing.
+//! - A task that reads one table is told which one in the same answer: that is in no row and in no claim.
 //! - `tasks/{op}:finish` takes what a test found ([`super::verdict`]).
-//! - `tasks/{op}:listing` takes what a listing read, or why it could not ([`super::listing`]).
+//! - `tasks/{op}:listing` takes what a listing or the read of one table found, or why it could not ([`super::listing`]).
 //!
 //! A task that is not there, has ended, is past its deadline or belongs to another instance answers `404` on each.
 //! Neither the password nor a body that holds it is logged, printed or stored here.
@@ -45,12 +46,11 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use super::binding::BindingKind;
-use super::check::{Manifest, Options};
-use super::listing::{self, ListingReport, Listings};
+use super::check::{AUTH, Holds, Manifest, Options, TLS_CA};
+use super::listing::{self, ListingReport, Listings, Opening};
 use super::object::{FromObject, object_in, objects};
 use super::routes::{changed, object};
 use super::tasks::{self, End, Held, Kind, Place, RUNS, TEST};
-use super::test_route::TESTED;
 use super::verdict::{ReportedCheck, judge};
 use super::{db_failed, field, internal, store, store_failed};
 
@@ -91,15 +91,75 @@ pub(super) const STATEMENT_TIMEOUT: &str = "read.statement_timeout_seconds";
 pub struct ExternalTask {
     /// The task: for a test, the id of its operation. A listing has no operation.
     pub task: OperationId,
-    /// What to do: `test` or `listing`.
+    /// What to do: `test`, `listing`, or `table` for the read of what one table has.
     pub kind: String,
+    /// The kind of the connection, which says what the target has: `postgres` or `iceberg_rest`.
+    pub connector: String,
     /// The seconds until the task's deadline.
     pub expires_in_seconds: u64,
 }
 
-/// Where a task connects, and with what. It is given out once.
+/// Where a task connects, and with what. It is given out once. The claim's `connector` says which one it is.
 #[derive(Serialize, ToSchema)]
-pub struct ExternalTarget<'a> {
+#[serde(untagged)]
+pub enum ExternalTarget<'a> {
+    /// Of a connection of kind `postgres`.
+    Database(DatabaseTarget<'a>),
+    /// Of a connection of kind `iceberg_rest`.
+    Catalog(CatalogTarget<'a>),
+}
+
+/// A catalog that speaks the Iceberg REST protocol.
+#[derive(Serialize, ToSchema)]
+pub struct CatalogTarget<'a> {
+    /// The `https` address before `/v1`, with no `/` at its end.
+    pub uri: &'a str,
+    /// The warehouse to ask for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warehouse: Option<&'a str>,
+    /// What `credential` is: `bearer` for a token, or `oauth2_client_credentials` for a client's secret.
+    pub auth: &'a str,
+    /// The client's name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<&'a str>,
+    /// The scope that the client asks for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scope: Option<&'a str>,
+    /// The `https` address where the client gets its token. Left out: the catalog's own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub token_uri: Option<&'a str>,
+    /// The token or the client's secret.
+    pub credential: &'a str,
+    /// The authorities that the servers' certificates may come from, as PEM. Left out: the public ones.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tls_ca: Option<&'a str>,
+    /// The platform's own addresses at this moment. No connection is made to them, on any port.
+    #[schema(value_type = Vec<String>)]
+    pub refuse: &'a [IpAddr],
+    /// The only schemas to list, each a namespace with a `.` between its levels. Left out: all of them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schemas: Option<Vec<&'a str>>,
+    /// The one table to read. Only the read of a table has it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub table: Option<TableTarget<'a>>,
+    /// The seconds until the task's deadline.
+    pub expires_in_seconds: f64,
+}
+
+/// One table of a catalog.
+#[derive(Serialize, ToSchema)]
+pub struct TableTarget<'a> {
+    /// Its schema, as the listing named it.
+    pub schema: &'a str,
+    /// Its name.
+    pub name: &'a str,
+    /// Whether it is a view.
+    pub view: bool,
+}
+
+/// A database.
+#[derive(Serialize, ToSchema)]
+pub struct DatabaseTarget<'a> {
     /// The server's name or IP address.
     pub host: &'a str,
     /// Its port.
@@ -247,8 +307,8 @@ pub static LISTED: RouteEntry = RouteEntry::internal(
 .body_limit(listing::BODY_LIMIT)
 .doc(Doc {
     operation_id: "finish_external_listing",
-    summary: "Ends a claimed listing with the schemas, tables and columns that the connection's user may read, or with \
-              the reason why there are none. They are kept in memory only.",
+    summary: "Ends a claimed listing with the schemas, tables and columns that the connection's user may read, or the \
+              read of a table with that one table, or either with the reason why there is no answer. They are kept in memory only.",
     request: Some(schema::<ListingReport>),
     answers: &[
         Answer::empty(204, "The listing has ended."),
@@ -362,11 +422,14 @@ impl External {
             let mut failed = None;
             for at in waiting {
                 match tasks::claim(&self.store, at, instance).await {
-                    Ok(Some((kind, from))) => {
+                    Ok(Some(claimed)) => {
                         return Ok(Some(ExternalTask {
                             task: OperationId::from_uuid(at.id),
-                            kind,
-                            expires_in_seconds: RUNS.saturating_sub(from.elapsed()).as_secs(),
+                            kind: claimed.kind,
+                            connector: claimed.connector,
+                            expires_in_seconds: RUNS
+                                .saturating_sub(claimed.from.elapsed())
+                                .as_secs(),
                         }));
                     }
                     Ok(None) => {}
@@ -385,8 +448,8 @@ impl External {
         }
     }
 
-    async fn held(&self, task: Uuid, instance: &str, kind: Option<&str>) -> Result<Held, ApiError> {
-        tasks::held_by(&self.store, task, instance, kind)
+    async fn held(&self, task: Uuid, instance: &str, kinds: &[&str]) -> Result<Held, ApiError> {
+        tasks::held_by(&self.store, task, instance, kinds)
             .await
             .map_err(store_failed)?
             .ok_or_else(ApiError::not_found)
@@ -400,12 +463,20 @@ impl External {
     }
 
     async fn resolve(&self, task: Uuid, instance: &str) -> Result<Zeroizing<Vec<u8>>, ApiError> {
-        let held = self.held(task, instance, None).await?;
+        let held = self
+            .held(task, instance, &[Kind::TEST, Kind::LISTING, Kind::TABLE])
+            .await?;
         // Asked again here: another organization may have come since the claim.
         if !held.one_organization {
             return Err(more_organizations());
         }
         let at = held.at;
+        let table = self.listings.opening(task);
+        if held.opens && table.is_none() {
+            // Whoever asked is gone, with the process that knew the table.
+            self.give_up(at, End::Lost).await?;
+            return Err(ApiError::not_found());
+        }
         // Before the release: a test that has nothing to refuse gets no password, and none is on record.
         let refuse = match self.addresses.now().await {
             Ok(addresses) => addresses,
@@ -482,7 +553,13 @@ impl External {
             )
             .await;
         match opened {
-            Ok(value) => match target_of(&release.options, &value, &refuse) {
+            Ok(value) => match target_of(
+                &row.kind,
+                &release.options,
+                &value,
+                &refuse,
+                table.as_ref(),
+            ) {
                 Some(target) => self.answer(at, instance, release.connection, target).await,
                 None => {
                     self.give_up(at, End::SecretUnavailable).await?;
@@ -572,8 +649,9 @@ impl External {
             return Err(ApiError::not_found());
         }
         tasks::commit(tx).await?;
-        target.expires_in_seconds = left();
-        if target.expires_in_seconds <= 0.0 {
+        let left = left();
+        target.expires_in(left);
+        if left <= 0.0 {
             self.too_late(at, instance).await?;
             return Err(ApiError::not_found());
         }
@@ -582,16 +660,21 @@ impl External {
 
     async fn finish(&self, task: Uuid, report: &ExternalReport) -> Result<(), ApiError> {
         let at = self
-            .held(task, &report.instance, Some(Kind::TEST))
+            .held(task, &report.instance, &[Kind::TEST])
             .await?
             .at;
-        let names = Manifest::of(TESTED).map_or(&[][..], |manifest| manifest.checks);
-        let verdict = judge(names, &report.checks)?;
         // After a hand-over that is under way, which may still end the task.
         let _alone = tasks::alone(&self.store, task)
             .await
             .map_err(super::store_failed)?;
         let mut tx = tasks::begin(&self.store, at.tenant).await?;
+        // A connection never changes its kind.
+        let connector = tasks::connector(&mut tx, at)
+            .await
+            .map_err(db_failed)?
+            .ok_or_else(ApiError::not_found)?;
+        let names = Manifest::of(&connector).map_or(&[][..], |manifest| manifest.checks);
+        let verdict = judge(names, &report.checks)?;
         let opened = tasks::hold(&mut tx, at, &report.instance)
             .await
             .map_err(db_failed)?
@@ -610,7 +693,7 @@ impl External {
 
     async fn listed(&self, task: Uuid, report: ListingReport) -> Result<(), ApiError> {
         let at = self
-            .held(task, &report.instance, Some(Kind::LISTING))
+            .held(task, &report.instance, &[Kind::LISTING, Kind::TABLE])
             .await?
             .at;
         // As in `finish`.
@@ -629,48 +712,119 @@ fn more_organizations() -> ApiError {
     )
 }
 
-/// Where a task with these options connects, with no time yet. `None`: an option or the password cannot be sent.
+/// Where a task of a connection of kind `connector` connects, with no time yet. `None`: an option or the secret cannot
+/// be sent.
 fn target_of<'a>(
+    connector: &str,
     options: &'a Options,
-    password: &'a [u8],
+    secret: &'a [u8],
     refuse: &'a [IpAddr],
+    table: Option<&'a Opening>,
 ) -> Option<ExternalTarget<'a>> {
     let text = |name: &str| options.get(name)?.as_str();
-    Some(ExternalTarget {
-        host: text("host")?,
-        port: u16::try_from(options.get("port")?.as_u64()?).ok()?,
-        database: text("database")?,
-        user: text("user")?,
-        password: std::str::from_utf8(password).ok()?,
-        tls: text("tls")?,
-        tls_ca: text("tls_ca"),
-        refuse,
-        statement_timeout_seconds: options.get(STATEMENT_TIMEOUT)?.as_u64()?,
-        expires_in_seconds: 0.0,
-    })
+    let secret = std::str::from_utf8(secret).ok()?;
+    match Manifest::of(connector)?.holds {
+        Holds::Nothing => None,
+        Holds::Databases => Some(ExternalTarget::Database(DatabaseTarget {
+            host: text("host")?,
+            port: u16::try_from(options.get("port")?.as_u64()?).ok()?,
+            database: text("database")?,
+            user: text("user")?,
+            password: secret,
+            tls: text("tls")?,
+            tls_ca: text(TLS_CA),
+            refuse,
+            statement_timeout_seconds: options.get(STATEMENT_TIMEOUT)?.as_u64()?,
+            expires_in_seconds: 0.0,
+        })),
+        Holds::Namespaces => Some(ExternalTarget::Catalog(CatalogTarget {
+            uri: text("uri")?,
+            warehouse: text("warehouse"),
+            auth: text(AUTH)?,
+            client_id: text("client_id"),
+            scope: text("scope"),
+            token_uri: text("token_uri"),
+            credential: secret,
+            tls_ca: text(TLS_CA),
+            refuse,
+            schemas: match options.get("schemas") {
+                None => None,
+                Some(only) => Some(
+                    only.as_array()?
+                        .iter()
+                        .map(serde_json::Value::as_str)
+                        .collect::<Option<_>>()?,
+                ),
+            },
+            table: table.map(|table| TableTarget {
+                schema: &table.schema,
+                name: &table.name,
+                view: table.view,
+            }),
+            expires_in_seconds: 0.0,
+        })),
+    }
 }
 
-/// The answer that holds the password, written into one buffer that is zeroed when it is dropped. The buffer never
+impl ExternalTarget<'_> {
+    fn expires_in(&mut self, seconds: f64) {
+        match self {
+            Self::Database(target) => target.expires_in_seconds = seconds,
+            Self::Catalog(target) => target.expires_in_seconds = seconds,
+        }
+    }
+
+    /// The bytes that its JSON takes at most.
+    fn room(&self) -> Option<usize> {
+        // An address is 39 bytes at most, with quotes and a comma.
+        const ADDRESS: usize = 42;
+        let some = Option::unwrap_or_default;
+        let (texts, refuse) = match self {
+            Self::Database(t) => (
+                vec![
+                    t.host,
+                    t.database,
+                    t.user,
+                    t.password,
+                    t.tls,
+                    some(t.tls_ca),
+                ],
+                t.refuse,
+            ),
+            Self::Catalog(t) => {
+                let mut texts = vec![
+                    t.uri,
+                    some(t.warehouse),
+                    t.auth,
+                    some(t.client_id),
+                    some(t.scope),
+                    some(t.token_uri),
+                    t.credential,
+                    some(t.tls_ca),
+                ];
+                if let Some(table) = &t.table {
+                    texts.extend([table.schema, table.name]);
+                }
+                for schema in t.schemas.iter().flatten() {
+                    // Its quotes and comma: less than one letter counts for.
+                    texts.extend([*schema, ","]);
+                }
+                (texts, t.refuse)
+            }
+        };
+        // JSON writes a byte as six at most.
+        let texts = texts.iter().map(|t| t.len()).sum::<usize>();
+        texts
+            .checked_mul(6)?
+            .checked_add(refuse.len().checked_mul(ADDRESS)?)?
+            .checked_add(512)
+    }
+}
+
+/// The answer that holds the secret, written into one buffer that is zeroed when it is dropped. The buffer never
 /// grows: a buffer that moves leaves its old bytes behind.
 fn body_of(target: &ExternalTarget<'_>) -> Option<Zeroizing<Vec<u8>>> {
-    // An address is 39 bytes at most, with quotes and a comma.
-    const ADDRESS: usize = 42;
-    // JSON writes a byte as six at most.
-    let texts = [
-        target.host,
-        target.database,
-        target.user,
-        target.password,
-        target.tls,
-        target.tls_ca.unwrap_or_default(),
-    ];
-    let room = texts
-        .iter()
-        .map(|t| t.len())
-        .sum::<usize>()
-        .checked_mul(6)?
-        .checked_add(target.refuse.len().checked_mul(ADDRESS)?)?;
-    let mut body = Zeroizing::new(Vec::with_capacity(room.checked_add(512)?));
+    let mut body = Zeroizing::new(Vec::with_capacity(target.room()?));
     serde_json::to_writer(&mut *body, target).ok()?;
     Some(body)
 }
@@ -789,11 +943,11 @@ mod tests {
         let password = "\u{1}".repeat(4096);
         // The longest that an address is written.
         let refuse = vec![IpAddr::from([0xabcd_u16; 8]); 40];
-        let target =
-            target_of(&options, password.as_bytes(), &refuse).map(|target| ExternalTarget {
-                expires_in_seconds: 1.0 / 3.0,
-                ..target
-            });
+        let bytes = password.as_bytes();
+        let mut target = target_of("postgres", &options, bytes, &refuse, None);
+        if let Some(target) = &mut target {
+            target.expires_in(1.0 / 3.0);
+        }
         let body = target.as_ref().and_then(body_of).unwrap_or_default();
         assert!(body.len() > 6 * password.len());
         // Written once, the buffer kept the room it was made with.
@@ -807,7 +961,46 @@ mod tests {
         assert_eq!(read["refuse"][0], "abcd:abcd:abcd:abcd:abcd:abcd:abcd:abcd");
         assert_eq!(read["statement_timeout_seconds"], 300);
         // A password that is not text cannot be sent.
-        assert!(target_of(&options, &[0xff], &refuse).is_none());
+        assert!(target_of("postgres", &options, &[0xff], &refuse, None).is_none());
+    }
+
+    #[test]
+    fn a_catalogs_answer_has_its_own_fields_and_never_outgrows_its_buffer() {
+        // The longest that JSON writes, in every text that can have it.
+        let long = "\u{1}".repeat(1024);
+        let only = vec![long.clone(); 1000];
+        let options: Options = [
+            ("uri", "https://catalog.example/api".into()),
+            (AUTH, "oauth2_client_credentials".into()),
+            ("client_id", long.as_str().into()),
+            ("scope", long.as_str().into()),
+            ("token_uri", "https://login.example/token".into()),
+            ("warehouse", long.as_str().into()),
+            ("schemas", only.into()),
+        ]
+        .into_iter()
+        .map(|(name, value): (&str, serde_json::Value)| (name.to_owned(), value))
+        .collect();
+        let refuse = vec![IpAddr::from([0xabcd_u16; 8]); 40];
+        let table = Opening {
+            schema: long.clone(),
+            name: "orders".to_owned(),
+            view: true,
+        };
+        let target = target_of("iceberg_rest", &options, long.as_bytes(), &refuse, Some(&table));
+        let room = target.as_ref().and_then(ExternalTarget::room).unwrap_or_default();
+        let body = target.as_ref().and_then(body_of).unwrap_or_default();
+        assert!(!body.is_empty() && body.len() <= room && body.capacity() < room + 1024);
+        let read: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+        assert_eq!(read["credential"], long);
+        assert_eq!(read["schemas"].as_array().map(Vec::len), Some(1000));
+        assert_eq!(
+            read["table"],
+            serde_json::json!({ "schema": long, "name": "orders", "view": true })
+        );
+        assert!(read.get("tls_ca").is_none() && read.get("password").is_none());
+        // A kind that no task is for has no answer.
+        assert!(target_of("kafka", &options, b"x", &refuse, None).is_none());
     }
 
     #[test]
