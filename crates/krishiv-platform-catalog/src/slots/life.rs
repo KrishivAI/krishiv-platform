@@ -131,7 +131,7 @@ pub enum Dropping {
 }
 
 fn conflict(class: &str, message: String, facts: Map<String, Value>) -> ApiError {
-    ApiError::new(ErrorCode::NotReady, message)
+    ApiError::new(ErrorCode::Conflict, message)
         .with_class(class, None)
         .with_facts(facts)
 }

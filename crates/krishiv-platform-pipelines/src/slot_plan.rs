@@ -266,7 +266,7 @@ fn already_read(reader: Uuid, connection: &str) -> ApiError {
     let reader = PipelineId::from_uuid(reader).to_string();
     facts.insert("pipeline_id".to_owned(), json!(reader));
     ApiError::new(
-        ErrorCode::NotReady,
+        ErrorCode::Conflict,
         format!("The pipeline {reader} already reads the changes of `{connection}`."),
     )
     .with_class(SOURCE_ALREADY_READ, None)
@@ -417,7 +417,7 @@ pub(crate) fn in_the_way(slot: &HeldSlot) -> Result<(), ApiError> {
     };
     let mut facts = Map::new();
     facts.insert("slot_name".to_owned(), json!(slot.slot_name));
-    Err(ApiError::new(ErrorCode::NotReady, message)
+    Err(ApiError::new(ErrorCode::Conflict, message)
         .with_class(SLOT_ORPHANED, None)
         .with_hint(hint)
         .with_facts(facts))

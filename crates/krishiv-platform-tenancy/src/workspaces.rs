@@ -1009,7 +1009,7 @@ async fn refuse_slots(tx: &mut TenantTx, workspace: Uuid) -> Result<(), HttpErro
     facts.insert("slots".to_owned(), json!(slots));
     Err(HttpError(
         ApiError::new(
-            ErrorCode::NotReady,
+            ErrorCode::Conflict,
             "Pipelines of this workspace have replication slots on a source database. A slot that is left there \
              keeps the source's log until its disk is full.",
         )

@@ -103,7 +103,7 @@ list `GET /api/v1/org/workspaces?state=deleting`, with its `deleted_at` and `pur
 empty list there.
 
 A workspace whose pipelines have [replication slots](../../console/load-data.md#replication-slots) on a source database
-is not deleted: the answer is `409 not_ready` with the number of slots. Delete those pipelines first and wait until the
+is not deleted: the answer is `409 conflict` with the number of slots. Delete those pipelines first and wait until the
 slots are dropped. A slot that stays behind would keep the source's log until its disk is full.
 
 **Restore.** `POST /api/v1/org/workspaces/{ws}:restore` brings it back until the grace period ends: 7 days

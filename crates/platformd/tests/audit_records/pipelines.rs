@@ -131,7 +131,7 @@ async fn streams(run: &mut Run<'_>, pipeline: &str) -> TestResult {
     .await?;
     run.made(
         "confirm_resync_request",
-        with(&asked, json!({"table_name": "orders"})),
+        with(&asked, json!({"table_name": "main.sales.orders"})),
     )
     .await?;
     let body = |object: &str| json!({"source_object": object, "reason": "moved"});
