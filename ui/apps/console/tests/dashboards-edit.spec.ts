@@ -768,6 +768,48 @@ test("the same name sent again while the address of the one just made is read ma
   expect(stubs.sent.filter((s) => s.method === "POST" && s.path === `${WS}/dashboards`)).toHaveLength(1);
 });
 
+test("the same name sent again makes one dashboard when the workspaces cannot be read meanwhile", async ({ page }) => {
+  const overrides: Overrides = { ...editPage(), ...only("bi"), [`POST ${WS}/dashboards`]: MADE };
+  const { stubs } = await open(page, overrides, "/w/acme/dashboards");
+  const post = await hold(page, "POST", `${WS}/dashboards`);
+  const dialog = await sendNew(page);
+  await expect.poll(() => post.count.asked).toBe(1);
+  const names = await hold(page, "GET", "/api/v1/org/workspaces");
+  post.answer();
+  await expect.poll(() => names.count.asked).toBe(1);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await sendNew(page);
+  const list = overrides["GET /api/v1/org/workspaces"] ?? { json: WORKSPACES };
+  overrides["GET /api/v1/org/workspaces"] = {
+    status: 503,
+    json: { error: { code: "KRISHIV_UNAVAILABLE", message: "away" } },
+  };
+  names.answer();
+  const create = dialog.getByRole("button", { name: "Create", exact: true });
+  await expect(create).toBeVisible({ timeout: 15_000 });
+  overrides["GET /api/v1/org/workspaces"] = list;
+  await create.click();
+  await expect(page).toHaveURL(`${SALES_PAGE}?change=1`);
+  expect(stubs.sent.filter((s) => s.method === "POST" && s.path === `${WS}/dashboards`)).toHaveLength(1);
+});
+
+test("a dashboard made after its page was left is not opened", async ({ page }) => {
+  const overrides: Overrides = { ...editPage(), ...only("bi"), [`POST ${WS}/dashboards`]: MADE };
+  const { stubs } = await open(page, overrides, "/w/acme/dashboards");
+  const post = await hold(page, "POST", `${WS}/dashboards`);
+  const dialog = await sendNew(page);
+  await expect.poll(() => post.count.asked).toBe(1);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await page.getByRole("navigation").getByRole("link", { name: "Home" }).first().click();
+  await expect(page).toHaveURL(/\/w\/acme$/);
+  post.answer();
+  await page.waitForTimeout(500);
+  await stubs.idle();
+  await expect(page).toHaveURL(/\/w\/acme$/);
+});
+
 test("a dashboard that was made is opened by the next try when who is signed in could not be read", async ({
   page,
 }) => {

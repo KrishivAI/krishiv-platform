@@ -43,7 +43,7 @@
   /** A creation begun here. The same title, sent again from the window opened anew, gets this one: `seen` is the opening
    * that was shown it, and one sent from a later opening is a new dashboard. `owed` says that it was made, but the one
    * who asked was told of an error: it is kept for the next try. */
-  type Made = { board: ReturnType<typeof make>; owed: boolean; seen: number };
+  type Made = { title: string; board: ReturnType<typeof make>; owed: boolean; seen: number };
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- nothing on the page is drawn from it
   let begun = new Map<string, Made>();
   /** How many clicks are at work. Until the last one ends nothing is forgotten: it may be on its way to ask for it. */
@@ -51,13 +51,17 @@
   /** Counts the people: one more when somebody else signs in. */
   let person = 0;
   // What one person made, with their compute and key, is not the answer to the next one.
-  onDestroy(
-    onOtherPerson(() => {
-      person += 1;
-      held = new Map();
-      begun = new Map();
-    }),
-  );
+  const stop = onOtherPerson(() => {
+    person += 1;
+    held = new Map();
+    begun = new Map();
+  });
+  /** The page was left: a creation that ends after that is not opened, and nobody is asked any more whose it is. */
+  let left = false;
+  onDestroy(() => {
+    left = true;
+    stop();
+  });
   const create = createMutation(() => ({
     mutationFn: async (o: Order) => {
       const by = person;
@@ -73,7 +77,7 @@
         const of = JSON.stringify([id, o.title]);
         const before = begun.get(of);
         const joined = before !== undefined && before.seen >= o.opened ? before : undefined;
-        const mine = joined ?? { board: make(id, o), owed: false, seen: Infinity };
+        const mine = joined ?? { title: o.title, board: make(id, o), owed: false, seen: Infinity };
         begun.set(of, mine);
         const made = await mine.board.catch((error: unknown) => {
           if (begun.get(of) === mine) begun.delete(of);
@@ -91,6 +95,8 @@
         return { made, at };
       } catch (error) {
         if (one) one.owed = true;
+        // Which workspace it is for was not learnt, so it may be any of this title that was not shown yet.
+        else for (const b of begun.values()) if (b.title === o.title && b.seen === Infinity) b.owed = true;
         throw error;
       } finally {
         working -= 1;
@@ -98,8 +104,9 @@
       }
     },
     onSuccess: async ({ made, at }, o) => {
-      client.setQueryData(dashboardQuery(at, made.id).queryKey, made);
       void client.invalidateQueries({ queryKey: dashboardsKey(o.to), refetchType: "none" });
+      if (left) return;
+      client.setQueryData(dashboardQuery(at, made.id).queryKey, made);
       if (o.to !== page.params.ws || o.opened !== opened) return;
       open = false;
       // eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved, with the page's own parameter
