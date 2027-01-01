@@ -23,7 +23,8 @@ export { encodePath } from "#lib/sql/saved.ts";
  */
 export async function openAgain(ws: string, q: Pick<QuerySummary, "id">, at?: QueryAt): Promise<string> {
   const mine = sameSession();
-  return openText(ws, (await readRecord(ws, q.id, at)).statement_text, mine);
+  const record = await readRecord(ws, q.id, at);
+  return openText(ws, record.statement_text, mine);
 }
 
 /** The same with a record's text that was read already. `mine` stops it once the session is another one. */

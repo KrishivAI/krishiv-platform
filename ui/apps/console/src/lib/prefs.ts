@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The only module that touches browser storage (ESLint refuses it elsewhere). It holds layout state and nothing
-// secret: the last workspace, the compute chosen in each workspace's picker, each person's open tabs of the SQL editor in
-// each workspace (paths, never a query's text) and the jobs they made from the queries there (ids and times), the level
-// last given in the Share dialog for each kind of object, the columns chosen in each table, the widths of the page's
-// sections, the one-reload flag of a missing chunk, the workspaces whose setup page Home already opened since the last
-// sign-in, and the ids of the statements dashboards ran here.
+// secret: the last workspace, the compute chosen in each workspace's picker, each person's open tabs of the SQL
+// editor in each workspace (paths, never a query's text) and the jobs they made from the queries there (ids and times),
+// the level last given in the Share dialog for each kind of object, the columns chosen in each table, the widths of the
+// page's sections, the one-reload flag of a missing chunk, the workspaces whose setup page Home already opened since the
+// last sign-in, and the ids of the statements dashboards ran here.
 // Storage may be off (a private window, a policy), so every call survives an exception.
 
 const LAST_WORKSPACE = "krishiv.lastWorkspace";

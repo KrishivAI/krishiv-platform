@@ -6,8 +6,10 @@
 import { api, body } from "#lib/api/client.ts";
 import { keys } from "#lib/query.ts";
 import type { ResultPage, Statement } from "./model.ts";
-import type { Bound } from "./query-values.svelte.ts";
 import { isTerminal } from "./statement.ts";
+
+/** The value of a `:name`; `null` is SQL's NULL of that type. */
+type Value = { value: string | number | boolean | null; type: string };
 
 /** Read a running statement's state this often. */
 export const POLL_MS = 2_000;
