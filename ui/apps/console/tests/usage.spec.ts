@@ -177,7 +177,7 @@ test("a compute that is not metered says so in place of its hours", async ({ pag
   const listed = { ...COMPUTES, items: [...COMPUTES.items, { ...COMPUTES.items[0], id: "cmp_own", name: "on-prem" }] };
   const json = { ...USAGE, group_by: ["compute"], groups, not_metered_computes: [{ id: "cmp_own", name: "on-prem" }] };
   await open(page, { [READ]: { json }, [`GET ${API}/computes`]: { json: listed } }, "?by=compute");
-  await expect(usedBy(page).first()).toContainText("Not metered");
+  await expect(usedBy(page).filter({ hasText: "on-prem" })).toContainText("Not metered");
   await expect(page.getByText("Not metered, so in no total here: on-prem.")).toBeVisible();
   // The server finds a compute by its name only.
   await expect(page.getByRole("link", { name: "on-prem" })).toHaveAttribute("href", "/w/acme/computes/on-prem");

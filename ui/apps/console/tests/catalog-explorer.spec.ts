@@ -61,7 +61,7 @@ test.describe("Catalog explorer and object pages", () => {
         json: { ...CAPABILITIES, pages: CAPABILITIES.pages.filter((p) => p !== "settings") },
       },
     });
-    await page.getByRole("button", { name: "More actions: Catalog" }).click();
+    await page.getByRole("button", { name: "More actions: Data" }).click();
     await page.getByRole("menuitem", { name: "Tags" }).click();
     await expect(page).toHaveURL("/w/acme/settings/tags");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Tags");

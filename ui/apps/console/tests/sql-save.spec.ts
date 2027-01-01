@@ -796,7 +796,7 @@ for (const what of ["Save", "Schedule"] as const) {
     const stubs = await stubApi(page, { ...SCHEDULING });
     await page.clock.setFixedTime(new Date(NOW));
     await statements(page, {});
-    await savedQueries(page, {});
+    const writes = await savedQueries(page, {});
     await page.goto("/w/acme/sql");
     await typeSql(page, SQL);
     // A name is looked up anew after a 404, and that look-up fails.
@@ -826,7 +826,6 @@ for (const what of ["Save", "Schedule"] as const) {
     await dialog.getByRole("textbox", { name: "Name" }).fill(NAME);
     if (what === "Schedule") await dialog.getByRole("radio", { name: "Only check" }).check();
     const go = dialog.locator("footer .k-btn--primary");
-    const posts = () => stubs.sent.filter((s) => s.method === "POST" && /\/(jobs|saved-queries)$/.test(s.path)).length;
     await go.click();
     await expect(dialog.getByRole("alert")).toContainText("the console could not check where");
     // By now the name can be another workspace's: this window does not ask again.
@@ -834,7 +833,8 @@ for (const what of ["Save", "Schedule"] as const) {
     await go.click();
     await expect(dialog.getByRole("alert")).toContainText("the console could not check where");
     await settle(page);
-    expect(posts()).toBe(0);
+    expect(writes).toHaveLength(0);
+    expect(stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith("/jobs"))).toHaveLength(0);
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
     await open.click();
@@ -842,48 +842,69 @@ for (const what of ["Save", "Schedule"] as const) {
   });
 }
 
-test("a job that is gone leaves the list of jobs read before too", async ({ page }) => {
-  const JOBS = `GET ${WS}/jobs`;
-  const one = (SCHEDULING[`GET ${WS}/jobs/job_1`] as { json: { definition: object } }).json;
-  // The list shows more of a job than the query's page does.
-  const who = { id: "usr_1", kind: "user", name: "Priya Shah" };
-  const job = {
-    ...one,
-    definition: { ...one.definition, tasks: [{ key: "query", kind: "sql", sql: SQL }] },
-    owner: who,
-    run_as: who,
-    managed_by: "ui",
-    created_at: NOW,
-    updated_at: NOW,
-    current_version: 1,
-    version: 1,
-  };
-  const answers: Overrides = { ...SCHEDULING, [JOBS]: { json: { items: [job] } } };
-  await stubApi(page, answers);
-  await statements(page, {});
-  await savedQueries(page, { [NAME]: saved(NAME, TITLE, SQL) });
-  await page.goto(`/w/acme/sql/query:${NAME}`);
-  await actions(page).getByRole("button", { name: "Schedule" }).click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByRole("combobox", { name: "Table" }).fill(TABLE);
-  await dialog.getByRole("button", { name: "Schedule" }).click();
-  await expect(page.getByRole("link", { name: "Monday to Friday, 06:30" })).toBeVisible();
-  await followLink(page, "/w/acme/jobs");
-  const listed = page.locator("main").getByText(NAME).first();
-  await expect(listed).toBeVisible();
-  answers[`GET ${WS}/jobs/job_1`] = {
-    status: 404,
-    json: { error: { code: "KRISHIV_NOT_FOUND", message: "gone" } },
-  };
-  await followLink(page, `/w/acme/sql/query:${NAME}`);
-  await expect(actions(page).getByRole("button", { name: "Schedule" })).toBeVisible();
-  // The list cannot be read again: what was read before is all there is.
-  const list = await hold(page, "GET", `${WS}/jobs`);
-  await followLink(page, "/w/acme/jobs");
-  await settle(page);
-  await expect(listed).toHaveCount(0);
-  list.answer();
-});
+for (const moved of [false, true]) {
+  test(`no job read before stays listed once the query's own job is gone${moved ? ", also once the workspace is not found by its name" : ""}`, async ({
+    page,
+  }) => {
+    const JOBS = `GET ${WS}/jobs`;
+    const one = (SCHEDULING[`GET ${WS}/jobs/job_1`] as { json: { definition: object } }).json;
+    // The list shows more of a job than the query's page does.
+    const who = { id: "usr_1", kind: "user", name: "Priya Shah" };
+    const job = {
+      ...one,
+      definition: { ...one.definition, tasks: [{ key: "query", kind: "sql", sql: SQL }] },
+      owner: who,
+      run_as: who,
+      managed_by: "ui",
+      created_at: NOW,
+      updated_at: NOW,
+      current_version: 1,
+      version: 1,
+    };
+    const other = { ...job, id: "job_2", name: "another-job" };
+    const answers: Overrides = { ...SCHEDULING, [JOBS]: { json: { items: [job, other] } } };
+    await stubApi(page, answers);
+    await page.clock.setFixedTime(new Date(NOW));
+    await statements(page, {});
+    await savedQueries(page, { [NAME]: saved(NAME, TITLE, SQL) });
+    await page.goto(`/w/acme/sql/query:${NAME}`);
+    await actions(page).getByRole("button", { name: "Schedule" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("combobox", { name: "Table" }).fill(TABLE);
+    await dialog.getByRole("button", { name: "Schedule" }).click();
+    await expect(page.getByRole("link", { name: "Monday to Friday, 06:30" })).toBeVisible();
+    await followLink(page, "/w/acme/jobs");
+    const listed = page.locator("main").getByText(NAME).first();
+    const beside = page.locator("main").getByText("another-job").first();
+    await expect(listed).toBeVisible();
+    await expect(beside).toBeVisible();
+    answers[JOBS] = { json: { items: [other] } };
+    answers[`GET ${WS}/jobs/job_1`] = {
+      status: 404,
+      json: { error: { code: "KRISHIV_NOT_FOUND", message: "gone" } },
+    };
+    if (moved) {
+      // The job's 404 has the name looked up anew, and the person is no longer in the workspace.
+      await page.route(
+        (url) => url.pathname === "/api/v1/org/workspaces",
+        (route) => route.fulfill({ json: { items: [] } }),
+      );
+      await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
+    }
+    await followLink(page, `/w/acme/sql/query:${NAME}`);
+    await expect(actions(page).getByRole("button", { name: "Schedule" })).toBeVisible();
+    // The list cannot be read again: what was read before is all there is.
+    const list = await hold(page, "GET", `${moved ? "/api/v1/w/acme" : WS}/jobs`);
+    await followLink(page, "/w/acme/jobs");
+    await settle(page);
+    await expect(listed).toHaveCount(0);
+    await expect(beside).toHaveCount(0);
+    list.answer();
+    // What the person may still read is back with the next answer.
+    if (!moved) await expect(beside).toBeVisible();
+    await expect(listed).toHaveCount(0);
+  });
+}
 
 test("a saved query keeps its job after its workspace was renamed, by the new name and by the id", async ({ page }) => {
   await stubApi(page, { ...SCHEDULING });
