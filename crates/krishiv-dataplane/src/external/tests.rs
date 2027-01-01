@@ -111,6 +111,22 @@ fn task() -> OperationId {
     OperationId::from_uuid(TASK.parse().expect("an id"))
 }
 
+/// A task of an outside catalog. The others do not tell their connector, as an older `platformd` does not.
+fn claimed_of(connector: &str, kind: &str) -> Answer {
+    let task = json!({
+        "task": task().to_string(), "kind": kind, "connector": connector, "expires_in_seconds": 30,
+    });
+    Some((200, task.to_string()))
+}
+
+/// A catalog at this machine, which the role refuses.
+fn catalog() -> Value {
+    json!({
+        "uri": "https://127.0.0.1:1/api/catalog", "auth": "bearer", "credential": PASSWORD, "refuse": ["10.0.0.9"],
+        "table": {"schema": "sales", "name": "orders", "view": false}, "expires_in_seconds": 29.5,
+    })
+}
+
 fn claimed(kind: &str, seconds: u64) -> Answer {
     let task = json!({"task": task().to_string(), "kind": kind, "expires_in_seconds": seconds});
     Some((200, task.to_string()))
@@ -136,6 +152,7 @@ fn start(fake: &Fake) -> Running {
     let worker = Worker {
         platformd: Platformd::new(fake.socket.clone()),
         rules: Rules::new(Vec::new(), false),
+        net: Net::system(),
         ready,
         pace: Pace {
             idle: Duration::from_millis(20),
@@ -249,16 +266,60 @@ async fn a_test_without_its_connection_reports_nothing() {
 }
 
 #[tokio::test]
-async fn a_task_of_an_unknown_kind_is_not_resolved() {
-    let fake = platformd(|path, before| match path {
-        "/internal/v1/external/tasks:claim" if before == 0 => claimed("sample", 30),
-        _ => Some((204, String::new())),
-    });
-    let role = start(&fake);
-    fake.until("the next claim", |f| f.named("tasks:claim").len() > 1)
-        .await;
-    role.end().await;
-    assert!(fake.named(":resolve").is_empty());
+async fn the_tasks_of_a_catalog_are_reported_on_their_routes() {
+    for (kind, route) in [
+        ("test", ":finish"),
+        ("listing", ":listing"),
+        ("table", ":listing"),
+    ] {
+        let fake = platformd(move |path, before| match path {
+            "/internal/v1/external/tasks:claim" if before == 0 => claimed_of("iceberg_rest", kind),
+            path if path.ends_with(":resolve") => Some((200, catalog().to_string())),
+            _ => Some((204, String::new())),
+        });
+        let role = start(&fake);
+        fake.until("the next claim", |f| f.named("tasks:claim").len() > 1)
+            .await;
+        role.end().await;
+
+        let [report] = fake.named(route).try_into().expect("told once");
+        assert!(!report.contains(PASSWORD), "{kind}");
+        let mut report: Value = serde_json::from_str(&report).expect("JSON");
+        report
+            .as_object_mut()
+            .expect("an object")
+            .remove("instance");
+        let not_run = |name: &str| json!({"name": name, "result": "not_run"});
+        let expected = if kind == "test" {
+            json!({"checks": [
+                {"name": "reach", "result": "failed", "reason": "egress_refused"},
+                not_run("tls"), not_run("login"), not_run("catalog"),
+            ]})
+        } else {
+            json!({"reason": "egress_refused"})
+        };
+        assert_eq!(report, expected, "{kind}");
+    }
+}
+
+#[tokio::test]
+async fn a_task_that_this_version_does_not_know_is_not_resolved() {
+    for (connector, kind) in [
+        ("postgres", "sample"),
+        ("postgres", "table"),
+        ("iceberg_rest", "sample"),
+        ("hive", "test"),
+    ] {
+        let fake = platformd(move |path, before| match path {
+            "/internal/v1/external/tasks:claim" if before == 0 => claimed_of(connector, kind),
+            _ => Some((204, String::new())),
+        });
+        let role = start(&fake);
+        fake.until("the next claim", |f| f.named("tasks:claim").len() > 1)
+            .await;
+        role.end().await;
+        assert!(fake.named(":resolve").is_empty(), "{connector} {kind}");
+    }
 }
 
 #[tokio::test]

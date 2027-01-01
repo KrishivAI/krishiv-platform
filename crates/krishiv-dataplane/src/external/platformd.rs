@@ -26,8 +26,9 @@ const CLAIM_TIMEOUT: Duration = Duration::from_secs(40);
 /// The bound on one try of a report.
 const FINISH_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// The bytes an answer may have. The largest holds the text of certificate authorities, 64 KiB before JSON's escapes.
-const MAX_ANSWER: usize = 1024 * 1024;
+/// The bytes an answer may have. The largest holds the text of certificate authorities, 64 KiB before JSON's escapes,
+/// and the names of the namespaces to be listed.
+const MAX_ANSWER: usize = 8 * 1024 * 1024;
 
 /// Why a call gave nothing.
 #[derive(Debug)]
@@ -66,7 +67,75 @@ pub(super) struct Task {
     #[serde(rename = "task")]
     pub(super) id: OperationId,
     pub(super) kind: String,
+    /// The kind of the connection. A `platformd` that does not tell it knows databases only.
+    #[serde(default = "postgres")]
+    pub(super) connector: String,
     pub(super) expires_in_seconds: u64,
+}
+
+/// The connector of a database.
+pub(super) const POSTGRES: &str = "postgres";
+
+/// The connector of an outside Iceberg catalog.
+pub(super) const ICEBERG_REST: &str = "iceberg_rest";
+
+fn postgres() -> String {
+    POSTGRES.to_owned()
+}
+
+/// Where a task connects, by its connector.
+pub(super) enum Resolved {
+    Database(Target),
+    Catalog(CatalogTarget),
+}
+
+impl Resolved {
+    pub(super) fn expires_in_seconds(&self) -> f64 {
+        match self {
+            Self::Database(target) => target.expires_in_seconds,
+            Self::Catalog(target) => target.expires_in_seconds,
+        }
+    }
+}
+
+/// An outside Iceberg catalog, and what signs in to it. It has no `Debug`, so nothing prints it.
+#[derive(Deserialize)]
+pub(super) struct CatalogTarget {
+    /// The address before `/v1`, without a `/` at its end.
+    pub(super) uri: String,
+    #[serde(default)]
+    pub(super) warehouse: Option<String>,
+    /// `bearer` or `oauth2_client_credentials`.
+    pub(super) auth: String,
+    #[serde(default)]
+    pub(super) client_id: Option<String>,
+    #[serde(default)]
+    pub(super) scope: Option<String>,
+    /// The server that gives the token, when it is not the catalog itself.
+    #[serde(default)]
+    pub(super) token_uri: Option<String>,
+    /// The token, or the client's secret.
+    #[serde(deserialize_with = "zeroized")]
+    pub(super) credential: Zeroizing<String>,
+    #[serde(default)]
+    pub(super) tls_ca: Option<String>,
+    /// As of a database: required.
+    pub(super) refuse: Vec<String>,
+    /// The only namespaces to be listed. `None`: all.
+    #[serde(default)]
+    pub(super) schemas: Option<Vec<String>>,
+    /// The table to be read, for a task of that kind.
+    #[serde(default)]
+    pub(super) table: Option<TableName>,
+    pub(super) expires_in_seconds: f64,
+}
+
+/// One table or view of an outside catalog. A name of a customer, so it has no `Debug`.
+#[derive(Deserialize)]
+pub(super) struct TableName {
+    pub(super) schema: String,
+    pub(super) name: String,
+    pub(super) view: bool,
 }
 
 /// Where a task connects, and with what. It has no `Debug`, so nothing prints it.
@@ -88,7 +157,7 @@ pub(super) struct Target {
     pub(super) expires_in_seconds: f64,
 }
 
-fn zeroized<'de, D: Deserializer<'de>>(from: D) -> Result<Zeroizing<String>, D::Error> {
+pub(super) fn zeroized<'de, D: Deserializer<'de>>(from: D) -> Result<Zeroizing<String>, D::Error> {
     String::deserialize(from).map(Zeroizing::new)
 }
 
@@ -153,14 +222,18 @@ impl Platformd {
     }
 
     /// The address and the password of a claimed task. It is never asked again: the answer is given once.
-    pub(super) async fn resolve(&self, task: &Task) -> Result<Target, Failure> {
+    pub(super) async fn resolve(&self, task: &Task) -> Result<Resolved, Failure> {
         let path = format!("/internal/v1/external/tasks/{}:resolve", task.id);
         // The caller ends this at the task's deadline.
         let (status, body) = self.ask(&path, &self.me(), CLAIM_TIMEOUT).await?;
         if status != StatusCode::OK {
             return Err(Failure::Refused(status));
         }
-        read(&body)
+        if task.connector == ICEBERG_REST {
+            read(&body).map(Resolved::Catalog)
+        } else {
+            read(&body).map(Resolved::Database)
+        }
     }
 
     /// What a test found, to be sent.

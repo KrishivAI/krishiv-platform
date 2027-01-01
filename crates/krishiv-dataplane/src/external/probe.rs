@@ -32,16 +32,16 @@ const MAX_MESSAGE: usize = 1024 * 1024;
 const APPLICATION: &str = "krishiv-connection-test";
 
 /// The checks, in the order in which they are made and told.
-const NAMES: [&str; 6] = [REACH, TLS, LOGIN, DATABASE, READ_TABLES, CDC_SETUP];
-const REACH: &str = "reach";
-const TLS: &str = "tls";
-const LOGIN: &str = "login";
+const NAMES: &[&str] = &[REACH, TLS, LOGIN, DATABASE, READ_TABLES, CDC_SETUP];
+pub(super) const REACH: &str = "reach";
+pub(super) const TLS: &str = "tls";
+pub(super) const LOGIN: &str = "login";
 const DATABASE: &str = "database";
 const READ_TABLES: &str = "read_tables";
 const CDC_SETUP: &str = "cdc_setup";
 
 /// The connection's `tls_ca` cannot be used, or `verify-ca` has none.
-const CA_UNUSABLE: &str = "ca_unusable";
+pub(super) const CA_UNUSABLE: &str = "ca_unusable";
 
 /// Which addresses this process refuses on top of the fixed list and of those that come with a task.
 #[derive(Debug)]
@@ -88,6 +88,22 @@ impl Rules {
             allow_loopback: self.allow_loopback,
         })
     }
+
+    /// As [`Self::egress`]. `None`: the addresses could not be judged, and `found` has the refusal.
+    pub(super) fn egress_or_refuse(
+        &self,
+        platform: &[String],
+        found: &mut Found,
+    ) -> Option<Egress> {
+        match self.egress(platform) {
+            Ok(egress) => Some(egress),
+            Err(cause) => {
+                tracing::error!(cause = %cause, "a task was refused, for its address could not be judged");
+                found.fail(REACH, &Reason::EgressRefused);
+                None
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -99,12 +115,31 @@ enum Outcome {
 }
 
 /// What a test has found so far.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub(super) struct Found([Outcome; NAMES.len()]);
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Found {
+    names: &'static [&'static str],
+    /// One for each of `names`.
+    outcomes: Vec<Outcome>,
+}
+
+/// Nothing yet, of a database.
+impl Default for Found {
+    fn default() -> Self {
+        Self::of(NAMES)
+    }
+}
 
 impl Found {
+    /// Nothing yet, of a connection whose checks are `names`.
+    pub(super) fn of(names: &'static [&'static str]) -> Self {
+        Self {
+            names,
+            outcomes: vec![Outcome::NotRun; names.len()],
+        }
+    }
+
     fn set(&mut self, check: &str, outcome: Outcome) {
-        for (name, slot) in NAMES.iter().zip(&mut self.0) {
+        for (name, slot) in self.names.iter().zip(&mut self.outcomes) {
             if *name == check {
                 *slot = outcome;
                 return;
@@ -112,16 +147,16 @@ impl Found {
         }
     }
 
-    fn pass(&mut self, check: &str) {
+    pub(super) fn pass(&mut self, check: &str) {
         self.set(check, Outcome::Passed);
     }
 
-    fn fail(&mut self, check: &str, reason: &Reason) {
+    pub(super) fn fail(&mut self, check: &str, reason: &Reason) {
         let state = reason.sqlstate().map(str::to_owned);
         self.set(check, Outcome::Failed(reason.word(), state));
     }
 
-    fn fail_as(&mut self, check: &str, word: &'static str) {
+    pub(super) fn fail_as(&mut self, check: &str, word: &'static str) {
         self.set(check, Outcome::Failed(word, None));
     }
 
@@ -132,7 +167,7 @@ impl Found {
 
     /// The word and the SQLSTATE of the first check that failed.
     pub(super) fn failure(&self) -> Option<(&'static str, Option<String>)> {
-        self.0.iter().find_map(|outcome| match outcome {
+        self.outcomes.iter().find_map(|outcome| match outcome {
             Outcome::Failed(word, state) => Some((*word, state.clone())),
             Outcome::NotRun | Outcome::Passed => None,
         })
@@ -140,16 +175,16 @@ impl Found {
 
     /// The time was up: the first check without an answer did not get it in time.
     pub(super) fn out_of_time(&mut self) {
-        if let Some(slot) = self.0.iter_mut().find(|o| **o == Outcome::NotRun) {
+        if let Some(slot) = self.outcomes.iter_mut().find(|o| **o == Outcome::NotRun) {
             *slot = Outcome::Failed(Reason::TcpTimeout.word(), None);
         }
     }
 
     /// The report for `platformd`.
     pub(super) fn report(&self) -> Vec<Check> {
-        NAMES
+        self.names
             .iter()
-            .zip(&self.0)
+            .zip(&self.outcomes)
             .map(|(&name, outcome)| {
                 let (result, reason, sqlstate) = match outcome {
                     Outcome::NotRun => ("not_run", None, None),
@@ -169,7 +204,7 @@ impl Found {
     /// One line for the log: the task, and each failed check with our word and the SQLSTATE.
     pub(super) fn log(&self, task: &str) {
         let mut cause = Cause::new("task ").plain(task);
-        for (name, outcome) in NAMES.iter().copied().zip(&self.0) {
+        for (name, outcome) in self.names.iter().copied().zip(&self.outcomes) {
             if let Outcome::Failed(word, state) = outcome {
                 cause = cause.words(", ").words(name).words(": ").words(*word);
                 if state.is_some() {
@@ -210,14 +245,7 @@ pub(super) async fn open(
             return None;
         }
     };
-    let egress = match rules.egress(&target.refuse) {
-        Ok(egress) => egress,
-        Err(cause) => {
-            tracing::error!(cause = %cause, "a task was refused, for its address could not be judged");
-            found.fail(REACH, &Reason::EgressRefused);
-            return None;
-        }
-    };
+    let egress = rules.egress_or_refuse(&target.refuse, found)?;
     let socket = match egress
         .reach(&target.host, target.port, CONNECT_TIMEOUT)
         .await

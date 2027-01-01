@@ -38,6 +38,32 @@ pub enum Roots<'a> {
     Pem(&'a [u8]),
 }
 
+impl Roots<'_> {
+    /// The authorities themselves, for a TLS client other than this crate's.
+    ///
+    /// # Errors
+    /// [`ConnectError::Settings`] when the PEM text holds no certificate or a broken one.
+    pub fn trusted(self) -> Result<RootCertStore, ConnectError> {
+        const BROKEN: ConnectError =
+            ConnectError::Settings("the certificate authority is not valid PEM");
+        let mut trusted = RootCertStore::empty();
+        match self {
+            Roots::Public => trusted.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned()),
+            Roots::Pem(pem) => {
+                for certificate in CertificateDer::pem_slice_iter(pem) {
+                    trusted
+                        .add(certificate.map_err(|_| BROKEN)?)
+                        .map_err(|_| BROKEN)?;
+                }
+                if trusted.is_empty() {
+                    return Err(BROKEN);
+                }
+            }
+        }
+        Ok(trusted)
+    }
+}
+
 /// How much of the certificate is checked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verify {
@@ -63,29 +89,13 @@ impl ServerTls {
     pub fn new(host: &str, roots: Roots<'_>, verify: Verify) -> Result<Self, ConnectError> {
         let name = ServerName::try_from(host.to_owned())
             .map_err(|_| ConnectError::Settings("the host is not a valid name for TLS"))?;
-        let mut trusted = RootCertStore::empty();
-        match roots {
-            Roots::Public if verify == Verify::Authority => {
-                return Err(ConnectError::Settings(
-                    "verify-ca needs the connection's own certificate authority",
-                ));
-            }
-            Roots::Public => trusted.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned()),
-            Roots::Pem(pem) => {
-                const BROKEN: ConnectError =
-                    ConnectError::Settings("the certificate authority is not valid PEM");
-                for certificate in CertificateDer::pem_slice_iter(pem) {
-                    trusted
-                        .add(certificate.map_err(|_| BROKEN)?)
-                        .map_err(|_| BROKEN)?;
-                }
-                if trusted.is_empty() {
-                    return Err(BROKEN);
-                }
-            }
+        if matches!(roots, Roots::Public) && verify == Verify::Authority {
+            return Err(ConnectError::Settings(
+                "verify-ca needs the connection's own certificate authority",
+            ));
         }
         let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-        let trusted = Arc::new(trusted);
+        let trusted = Arc::new(roots.trusted()?);
         let webpki = WebPkiServerVerifier::builder_with_provider(trusted.clone(), provider.clone())
             .build()
             .map_err(|_| ConnectError::Tls)?;
@@ -284,5 +294,27 @@ mod tests {
         let no_hash = include_bytes!("../tests/data/ed25519.der");
         assert_eq!(end_point_hash(no_hash), None);
         assert_eq!(end_point_hash(b"not a certificate"), None);
+    }
+
+    #[test]
+    fn the_public_authorities_are_trusted_when_the_connection_has_none() {
+        let trusted = Roots::Public.trusted().map(|roots| roots.len());
+        assert_eq!(trusted.ok(), Some(webpki_roots::TLS_SERVER_ROOTS.len()));
+    }
+
+    #[test]
+    fn text_without_a_whole_certificate_trusts_nobody() {
+        let broken: [&[u8]; 3] = [
+            b"",
+            b"not a certificate",
+            b"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n",
+        ];
+        for pem in broken {
+            assert!(
+                matches!(Roots::Pem(pem).trusted(), Err(ConnectError::Settings(_))),
+                "{}",
+                String::from_utf8_lossy(pem)
+            );
+        }
     }
 }

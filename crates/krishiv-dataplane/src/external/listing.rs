@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! One listing of a database: the schemas, tables and columns that the connection's user may read, for the catalog that
-//! shows them. Their names go to `platformd` and nowhere else: none is logged, and no type here has a `Debug`.
+//! shows them, and the report of it, which a listing of an Iceberg catalog has as well. Their names go to `platformd` and nowhere else: none is logged, and no type here has a `Debug`.
 
 use std::time::Duration;
 
@@ -10,6 +10,7 @@ use krishiv_platform_external_postgres::listing::{Column, Schema, Table, TableKi
 use krishiv_platform_types::log::Cause;
 use serde::Serialize;
 
+use super::iceberg::{self, Names};
 use super::platformd::Target;
 use super::probe::{Found, Rules, during, goodbye, open};
 
@@ -31,16 +32,24 @@ pub(super) struct Refused {
     sqlstate: Option<String>,
 }
 
-/// What a listing ended with.
-pub(super) type Listed = Result<Vec<Schema>, Refused>;
+/// What a listing read.
+pub(super) enum Tree {
+    /// All there is, with its columns.
+    Full(Vec<Schema>),
+    /// The names alone.
+    Names(Names),
+}
 
-/// Lists the database into `schemas`, and writes into `found` how far it came: the caller may end this at any moment,
-/// which closes the session. Then either `schemas` has all of it or `found` has the reason.
+/// What a listing ended with.
+pub(super) type Listed = Result<Tree, Refused>;
+
+/// Lists the database into `tree`, and writes into `found` how far it came: the caller may end this at any moment,
+/// which closes the session. Then either `tree` has all of it or `found` has the reason.
 pub(super) async fn read(
     target: &Target,
     rules: &Rules,
     found: &mut Found,
-    schemas: &mut Option<Vec<Schema>>,
+    tree: &mut Option<Tree>,
 ) {
     let Some((client, mut session)) = open(target, rules, found).await else {
         return;
@@ -48,7 +57,7 @@ pub(super) async fn read(
     let (over, listed) = during(&mut session, list(&client, statement_timeout(target))).await;
     // Before the goodbye, which may use up the time.
     match listed {
-        Ok(read) => *schemas = Some(read),
+        Ok(read) => *tree = Some(Tree::Full(read)),
         Err(reason) => found.fail_reading(&reason),
     }
     goodbye(client, session, over).await;
@@ -59,9 +68,9 @@ fn statement_timeout(target: &Target) -> Duration {
     Duration::from_secs(target.statement_timeout_seconds).min(STATEMENT_LIMIT)
 }
 
-/// What to tell: the schemas, or the first thing that failed.
-pub(super) fn outcome(schemas: Option<Vec<Schema>>, found: &Found) -> Listed {
-    schemas.ok_or_else(|| {
+/// What to tell: what was read, or the first thing that failed.
+pub(super) fn outcome(read: Option<Tree>, found: &Found) -> Listed {
+    read.ok_or_else(|| {
         let (reason, sqlstate) = found.failure().unwrap_or(("worker_lost", None));
         Refused { reason, sqlstate }
     })
@@ -76,7 +85,7 @@ pub(super) fn log(listed: &Listed, task: &str) {
             cause = cause.words(" ").sqlstate(refused.sqlstate.as_deref());
         }
     }
-    tracing::info!(cause = %cause, "a database was listed");
+    tracing::info!(cause = %cause, "a connection was listed");
 }
 
 #[derive(Serialize)]
@@ -84,6 +93,9 @@ struct Report<'a> {
     instance: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     schemas: Option<Vec<WireSchema<'a>>>,
+    /// Whether whole schemas were left out. Told only then: a database's listing never has it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    truncated: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     reason: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -108,7 +120,9 @@ struct WireTable<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     estimated_rows: Option<u64>,
     primary_key: &'a [String],
-    columns: Vec<WireColumn<'a>>,
+    /// Left out when they were not read, which is not the same as none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    columns: Option<Vec<WireColumn<'a>>>,
 }
 
 #[derive(Serialize)]
@@ -145,7 +159,31 @@ impl<'a> From<&'a Table> for WireTable<'a> {
             comment: table.comment.as_deref(),
             estimated_rows: table.estimated_rows,
             primary_key: &table.primary_key,
-            columns: table.columns.iter().map(WireColumn::from).collect(),
+            columns: Some(table.columns.iter().map(WireColumn::from).collect()),
+        }
+    }
+}
+
+impl<'a> From<&'a iceberg::Namespace> for WireSchema<'a> {
+    fn from(namespace: &'a iceberg::Namespace) -> Self {
+        Self {
+            name: &namespace.name,
+            comment: None,
+            truncated: namespace.truncated,
+            tables: namespace.tables.iter().map(WireTable::from).collect(),
+        }
+    }
+}
+
+impl<'a> From<&'a iceberg::Entry> for WireTable<'a> {
+    fn from(entry: &'a iceberg::Entry) -> Self {
+        Self {
+            name: &entry.name,
+            kind: if entry.view { "view" } else { "table" },
+            comment: None,
+            estimated_rows: None,
+            primary_key: &[],
+            columns: None,
         }
     }
 }
@@ -172,16 +210,25 @@ fn body_within(instance: &str, listed: &Listed, limit: usize) -> Result<Bytes, s
         let report = Report {
             instance,
             schemas: None,
+            truncated: false,
             reason: Some(reason),
             sqlstate,
         };
         serde_json::to_vec(&report).map(Bytes::from)
     };
     match listed {
-        Ok(schemas) => {
+        Ok(tree) => {
+            let (schemas, truncated) = match tree {
+                Tree::Full(all) => (all.iter().map(WireSchema::from).collect(), false),
+                Tree::Names(read) => (
+                    read.namespaces.iter().map(WireSchema::from).collect(),
+                    read.truncated,
+                ),
+            };
             let report = Report {
                 instance,
-                schemas: Some(schemas.iter().map(WireSchema::from).collect()),
+                schemas: Some(schemas),
+                truncated,
                 reason: None,
                 sqlstate: None,
             };
@@ -260,16 +307,50 @@ mod tests {
                 ],
             }],
         });
-        assert_eq!(told(&Ok(sales()), BODY_LIMIT), expected);
+        assert_eq!(told(&Ok(Tree::Full(sales())), BODY_LIMIT), expected);
         // A database without a schema for this user is an empty listing, not a failure.
-        let empty = told(&Ok(Vec::new()), BODY_LIMIT);
+        let empty = told(&Ok(Tree::Full(Vec::new())), BODY_LIMIT);
         assert_eq!(empty, json!({"instance": "i1", "schemas": []}));
+    }
+
+    #[test]
+    fn a_listing_of_names_says_that_columns_are_not_read_and_what_was_left_out() {
+        let names = Names {
+            namespaces: vec![iceberg::Namespace {
+                name: "a.b".to_owned(),
+                truncated: false,
+                tables: vec![
+                    iceberg::Entry {
+                        name: "orders".to_owned(),
+                        view: false,
+                    },
+                    iceberg::Entry {
+                        name: "totals".to_owned(),
+                        view: true,
+                    },
+                ],
+            }],
+            truncated: true,
+        };
+        let expected = json!({
+            "instance": "i1",
+            "truncated": true,
+            "schemas": [{
+                "name": "a.b",
+                "truncated": false,
+                "tables": [
+                    {"name": "orders", "kind": "table", "primary_key": []},
+                    {"name": "totals", "kind": "view", "primary_key": []},
+                ],
+            }],
+        });
+        assert_eq!(told(&Ok(Tree::Names(names)), BODY_LIMIT), expected);
     }
 
     #[test]
     fn a_listing_that_is_too_large_is_told_as_a_failure() {
         let expected = json!({"instance": "i1", "reason": "server_error", "sqlstate": "54000"});
-        assert_eq!(told(&Ok(sales()), 64), expected);
+        assert_eq!(told(&Ok(Tree::Full(sales())), 64), expected);
     }
 
     #[test]

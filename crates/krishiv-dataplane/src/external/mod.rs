@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The role `external`: the one process that connects to customers' databases. It asks `platformd` for a task, gets the
+//! The role `external`: the one process that connects to customers' databases and catalogs. It asks `platformd` for a task, gets the
 //! address and the password of that task once, makes the test or reads what the database has, and reports it.
 //!
 //! It is a process of its own, with a user id of its own, by which `platformd` knows it. It listens nowhere but on its
@@ -8,6 +8,7 @@
 //! It logs the task, the check, our word for the failure and the SQLSTATE, and never the host, the database, the user,
 //! a name that a listing read or what a server said.
 
+mod iceberg;
 mod listing;
 mod platformd;
 mod probe;
@@ -23,7 +24,9 @@ use tokio::sync::watch;
 use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep, sleep_until, timeout, timeout_at};
 
-use self::platformd::{Failure, Platformd, Target, Task, Told};
+use self::iceberg::Net;
+use self::listing::Tree;
+use self::platformd::{Failure, ICEBERG_REST, POSTGRES, Platformd, Resolved, Task, Told};
 use self::probe::{Found, Rules};
 use crate::config::ExternalConfig;
 use crate::listener::serve;
@@ -128,6 +131,7 @@ impl External {
         let worker = Arc::new(Worker {
             platformd: Platformd::new(config.platformd_socket.clone()),
             rules: Rules::new(config.egress_deny.clone(), config.allow_host),
+            net: Net::system(),
             ready,
             pace: Pace::PROGRAM,
         });
@@ -155,11 +159,14 @@ impl External {
 enum Kind {
     Test,
     Listing,
+    /// What one table of a catalog has.
+    Table,
 }
 
 struct Worker {
     platformd: Platformd,
     rules: Rules,
+    net: Net,
     ready: watch::Sender<bool>,
     pace: Pace,
 }
@@ -207,9 +214,10 @@ impl Worker {
     async fn work(&self, task: &Task) {
         let id = task.id.to_string();
         let mut deadline = Instant::now() + Duration::from_secs(task.expires_in_seconds);
-        let kind = match task.kind.as_str() {
-            "test" => Kind::Test,
-            "listing" => Kind::Listing,
+        let kind = match (task.kind.as_str(), task.connector.as_str()) {
+            ("test", POSTGRES | ICEBERG_REST) => Kind::Test,
+            ("listing", POSTGRES | ICEBERG_REST) => Kind::Listing,
+            ("table", ICEBERG_REST) => Kind::Table,
             // A kind of a later version. Its deadline ends it.
             _ => {
                 tracing::warn!(cause = %Cause::new("task ").plain(&id), "a task is of a kind this version does not know");
@@ -230,7 +238,7 @@ impl Worker {
             }
         };
         // By the database's clock. An answer that took long makes this too late by that time, and never the other.
-        if let Ok(left) = Duration::try_from_secs_f64(target.expires_in_seconds) {
+        if let Ok(left) = Duration::try_from_secs_f64(target.expires_in_seconds()) {
             deadline = deadline.min(Instant::now() + left);
         }
         let until = deadline.checked_sub(TO_REPORT).unwrap_or(deadline);
@@ -252,31 +260,58 @@ impl Worker {
     async fn told(
         &self,
         kind: Kind,
-        target: Target,
+        target: Resolved,
         until: Instant,
         id: &str,
     ) -> Result<Told, Failure> {
-        let mut found = Found::default();
-        match kind {
-            Kind::Test => {
-                let test = timeout_at(until, probe::test(&target, &self.rules, &mut found));
-                if test.await.is_err() {
-                    found.out_of_time();
-                }
-                drop(target);
-                found.log(id);
-                self.platformd.tested(&found.report())
+        let mut found = match &target {
+            Resolved::Database(_) => Found::default(),
+            Resolved::Catalog(_) => Found::of(iceberg::NAMES),
+        };
+        let mut read = None;
+        let task = self.done(kind, &target, until, &mut found, &mut read);
+        if timeout_at(until, task).await.is_err() {
+            found.out_of_time();
+        }
+        drop(target);
+        if matches!(kind, Kind::Test) {
+            found.log(id);
+            return self.platformd.tested(&found.report());
+        }
+        let listed = listing::outcome(read, &found);
+        listing::log(&listed, id);
+        self.platformd.listed(&listed)
+    }
+
+    /// The task itself. The caller ends it at `until`, and keeps what `found` and `read` have then.
+    async fn done(
+        &self,
+        kind: Kind,
+        target: &Resolved,
+        until: Instant,
+        found: &mut Found,
+        read: &mut Option<Tree>,
+    ) {
+        match (target, kind) {
+            (Resolved::Database(target), Kind::Test) => {
+                probe::test(target, &self.rules, found).await;
             }
-            Kind::Listing => {
-                let mut schemas = None;
-                let read = listing::read(&target, &self.rules, &mut found, &mut schemas);
-                if timeout_at(until, read).await.is_err() {
-                    found.out_of_time();
+            (Resolved::Database(target), _) => {
+                listing::read(target, &self.rules, found, read).await;
+            }
+            (Resolved::Catalog(target), Kind::Test) => {
+                iceberg::test(target, &self.rules, &self.net, found).await;
+            }
+            (Resolved::Catalog(target), Kind::Listing) => {
+                let names = iceberg::list(target, &self.rules, &self.net, until, found).await;
+                *read = names.map(Tree::Names);
+            }
+            (Resolved::Catalog(target), Kind::Table) => {
+                // Without the table's name nothing is connected to.
+                if let Some(at) = &target.table {
+                    let schema = iceberg::table(target, at, &self.rules, &self.net, found).await;
+                    *read = schema.map(|schema| Tree::Full(vec![schema]));
                 }
-                drop(target);
-                let listed = listing::outcome(schemas, &found);
-                listing::log(&listed, id);
-                self.platformd.listed(&listed)
             }
         }
     }
