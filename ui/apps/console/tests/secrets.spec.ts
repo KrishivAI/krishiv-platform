@@ -252,8 +252,19 @@ test("Delete asks for the name, says the value is gone for good, and sends the v
   await expect(page.getByRole("alert")).toContainText("Only the owner of pg_password");
   await expect(row(page, "pg_password")).toBeVisible();
 
-  // Already deleted by someone else: what was asked for is done.
+  // Deleted by someone else, or hidden from this person by now: the answer is the same, so no word of success.
   overrides[`DELETE ${path}`] = { status: 404, json: ERROR("not_found") };
+  overrides[`GET ${W}/secrets`] = { json: { items: [GIT] } };
+  await remove();
+  await expect(page.getByRole("alert")).toContainText("no longer exists, or you can no longer see it");
+  await expect(page.getByText("Deleted pg_password.")).toHaveCount(0);
+  await expect(row(page, "pg_password")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "New secret" })).toBeFocused();
+
+  overrides[`GET ${W}/secrets`] = { json: { items: [PG, GIT] } };
+  overrides[`DELETE ${path}`] = { status: 204 };
+  await page.reload();
+  await expect(row(page, "pg_password")).toBeVisible();
   overrides[`GET ${W}/secrets`] = { json: { items: [GIT] } };
   await remove();
   await expect(page.getByRole("status").getByText("Deleted pg_password.")).toBeVisible();

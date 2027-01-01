@@ -114,6 +114,8 @@ export function refusal(error: unknown, doing: Doing, name: string): { text: str
 
 /** Why a secret was not deleted. */
 export function notDeleted(error: unknown, name: string): string {
+  // The server says the same of a secret that is gone and of one that this person may not see any more.
+  if (error instanceof ApiError && error.status === 404) return m.deleteAbsent({ name });
   if (error instanceof ApiError && error.status === 412) return m.deleteChanged({ name });
   if (error instanceof ApiError && error.status === 403) return m.mayNotChange({ name });
   if (!(error instanceof ApiError) || error.status >= 500) return m.deleteLost({ name });
