@@ -2281,11 +2281,15 @@ const recentRun = (job: string, i: number, state: string) => ({
   queued_at: `${new Date(Date.parse(NOW) - (i + 1) * 86_400_000).toISOString().slice(0, 10)}T02:00:00Z`,
 });
 
+/** The newest of them that ended and was not skipped, as a job's `last_ended_run` has it. */
+const lastEnded = (runs: ReturnType<typeof recentRun>[]) => {
+  const run = runs.find((r) => ["succeeded", "failed", "timed_out", "cancelled"].includes(r.state));
+  return run ? { ...run, ended_at: run.queued_at } : null;
+};
+
 /** A principal as the server sends it; `name` is the console's proposal, not served yet. */
 const ASHA_P = { kind: "person", id: "usr_asha", name: "Asha Rao" };
 const PRIYA_P = { kind: "person", id: "usr_priya", name: "Priya Shah" };
-
-const NOT_A_RESULT = ["queued", "waiting", "running", "cancelling", "skipped"];
 
 /** A job as the server's `GET …/jobs` and `GET …/jobs/{job}` answer it; its runs ended in the order they were queued. */
 export const job = (name: string, states: string[], extra: Record<string, unknown> = {}) => ({
@@ -2304,7 +2308,7 @@ export const job = (name: string, states: string[], extra: Record<string, unknow
   updated_at: "2026-11-27T10:00:00Z",
   version: 7,
   recent_runs: states.map((s, i) => recentRun(name, i, s)),
-  last_result: states.find((s) => !NOT_A_RESULT.includes(s)) ?? null,
+  last_ended_run: lastEnded(states.map((s, i) => recentRun(name, i, s))),
   ...extra,
 });
 
@@ -2319,13 +2323,15 @@ export const JOBS = {
 /** The compute a definition names; without one it runs on automatic compute. */
 const computeOf = (definition: object) => ("compute" in definition ? definition.compute : "auto");
 
-/** `GET …/jobs?q=&failing=true&owner=me&compute=` as the server answers it: the names that start so in any case, the
- * jobs whose last run failed or timed out, the person's own, and the jobs whose definition names exactly this compute. */
+/** `GET …/jobs?q=&owner=&failing=true&compute=` as the server answers it: the names that start so in any case, one
+ * owner's jobs (`me`: Asha's), the jobs whose last run failed or timed out, and the jobs whose definition names exactly this compute. */
 export const jobsFor = (params: URLSearchParams) => ({
   items: JOBS.items
     .filter((j) => j.name.toLowerCase().startsWith((params.get("q") ?? "").toLowerCase()))
-    .filter((j) => params.get("failing") !== "true" || ["failed", "timed_out"].includes(j.last_result ?? ""))
-    .filter((j) => params.get("owner") !== "me" || j.owner.id === ASHA_P.id)
+    .filter((j) => params.get("failing") !== "true" || ["failed", "timed_out"].includes(j.last_ended_run?.state ?? ""))
+    .filter(
+      (j) => !params.get("owner") || j.owner.id === (params.get("owner") === "me" ? ASHA_P.id : params.get("owner")),
+    )
     .filter((j) => !params.get("compute") || computeOf(j.definition) === params.get("compute")),
 });
 

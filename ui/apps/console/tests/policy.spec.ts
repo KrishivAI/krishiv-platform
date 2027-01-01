@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { expect, test, type Page } from "@playwright/test";
+import { BUSY_HOME } from "./home-stubs";
 import { stubApi } from "./stubs";
 
 const HOME_BUDGET_BYTES = (90 + 40) * 1024; // U5: the frame and Home's own, gzip
@@ -128,10 +129,10 @@ test("Home's JavaScript, with the frame, is within U5's 130 KB (gzip)", async ({
   page.on("response", (r) => {
     if (r.request().resourceType() === "script") scripts.push(new URL(r.url()).pathname);
   });
-  const stubs = await stubApi(page);
+  const stubs = await stubApi(page, BUSY_HOME);
   await page.goto("/w/acme");
   // Home's part loads last. Under load the page can be quiet before it asks for its code, and a count then is short.
-  await expect(page.getByRole("button", { name: "Load sample data" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Continue" })).toBeVisible();
   await stubs.idle();
   expect(scripts.length).toBeGreaterThan(0);
   let total = 0;

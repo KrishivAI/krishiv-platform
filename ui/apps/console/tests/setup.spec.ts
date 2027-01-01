@@ -142,7 +142,7 @@ test("one call makes the first person, then a passkey and Home, each page naming
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Your recovery codes");
   await page.getByRole("button", { name: "I have saved them, continue" }).click();
   await expect(page).toHaveURL(/\/w\/acme$/);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Good (morning|afternoon|evening), Asha$/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
   // What the old install's sign-in left here is forgotten: Home may open the setup page again.
   expect(await page.evaluate(() => localStorage.getItem("krishiv.setupShown"))).toBeNull();
 });

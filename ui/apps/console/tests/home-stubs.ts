@@ -1,8 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// A busy Home: an alert that fires, a failed run, recent work of each kind and queries that run.
+// Home on a normal day (an alert that fires, a failed run, requests to decide, recent work, two charts and queries that
+// run), on the first day before there is a table, and for a person who can open no data.
 import { ALERTS } from "./alerts-stubs";
-import { CAPABILITIES, fullRun, HOME, JOB_RUNS, type Overrides, queryList, queryRow, WORKSPACE } from "./stubs";
+import { MINE, salesPage } from "./dashboards-stubs";
+import {
+  ACCESS_REQUESTS_PAGE,
+  CAPABILITIES,
+  CATALOGS,
+  fullRun,
+  HOME,
+  JOB_RUNS,
+  type Overrides,
+  queryList,
+  queryRow,
+  WORKSPACE,
+} from "./stubs";
 
 const at = (path: string) => `GET /api/v1/w/${WORKSPACE.id}/${path}`;
 
@@ -44,11 +57,19 @@ const QUERIES = [
 ];
 
 const RUNS = [
-  fullRun(300, "running", { job_name: "orders_rollup", started_at: "2026-11-28T17:33:00Z", ended_at: null }),
+  fullRun(300, "running", {
+    job_id: "job_orders_rollup",
+    job_name: "orders_rollup",
+    started_at: "2026-11-28T17:33:00Z",
+    ended_at: null,
+  }),
   ...JOB_RUNS.items,
 ];
 
 export const BUSY_HOME: Overrides = {
+  ...salesPage({ compute: null }),
+  ...ACCESS_REQUESTS_PAGE,
+  [at(`dashboards/${MINE.id}`)]: { json: { ...MINE, version: 1, document: { title: MINE.name, panels: [] } } },
   [at("home")]: {
     json: {
       ...HOME,
@@ -58,13 +79,44 @@ export const BUSY_HOME: Overrides = {
         { kind: "query", id: "stmt_h4", state: "succeeded", at: "2026-11-28T14:05:00Z" },
         { kind: "query", id: "stmt_gone", state: "succeeded", at: "2026-11-27T10:00:00Z" },
       ],
-      failed_runs: [{ kind: "run", id: "run_212", state: "failed", at: "2026-11-28T16:00:00Z" }],
     },
   },
   [at("queries")]: { json: (params: URLSearchParams) => queryList(params, QUERIES) },
   [at("runs")]: {
-    json: (params: URLSearchParams) => ({ items: RUNS.filter((r) => r.state === params.get("state")) }),
+    json: (params: URLSearchParams) => ({
+      items: RUNS.filter(
+        (r) => r.state === (params.get("state") ?? r.state) && r.job_id === (params.get("job") ?? r.job_id),
+      ),
+    }),
   },
   [at("alerts")]: { json: { items: ALERTS } },
-  [at("me/capabilities")]: { json: { ...CAPABILITIES, pages: [...CAPABILITIES.pages, "alerts"] } },
+  [at("me/capabilities")]: { json: { ...CAPABILITIES, pages: [...CAPABILITIES.pages, "alerts", "dashboards"] } },
+};
+
+const QUIET: Overrides = {
+  [at("home")]: { json: { ...HOME, recent: [], failed_runs: [] } },
+  [at("queries")]: { json: { items: [] } },
+  [at("jobs")]: { json: { items: [] } },
+  [at("jobs/fires")]: { json: { items: [] } },
+};
+
+/** Schemas, and no table in them. */
+export const NO_TABLES: Overrides = {
+  [at("catalogs")]: { json: { items: [CATALOGS.items[0]] } },
+  [at("schemas/sch_sales/objects")]: { json: { items: [] } },
+  [at("schemas/sch_ops/objects")]: { json: { items: [] } },
+};
+export const FIRST_DAY: Overrides = { ...QUIET, ...NO_TABLES };
+
+/** No grant on any data, and no right to bring some. */
+export const INVITED: Overrides = {
+  ...QUIET,
+  [at("catalogs")]: { json: { items: [] } },
+  [at("me/capabilities")]: {
+    json: {
+      ...CAPABILITIES,
+      verbs: { ...CAPABILITIES.verbs, catalog: [], connection: [] },
+      pages: CAPABILITIES.pages.filter((p) => p !== "access" && p !== "settings"),
+    },
+  },
 };

@@ -222,6 +222,18 @@ async function violations(page: Page, found: Violation[]): Promise<string[]> {
   return out;
 }
 
+/** Resizes the window and waits until the page was told: `innerWidth` is new a frame or two before the `resize` event,
+ *  and until then no listener or observer of the page has seen the new size. */
+async function resize(page: Page, width: number, height: number): Promise<void> {
+  const now = page.viewportSize();
+  if (now?.width === width && now.height === height) return;
+  const told = await page.evaluateHandle(() => ({
+    resize: new Promise<void>((done) => addEventListener("resize", () => done(), { once: true })),
+  }));
+  await page.setViewportSize({ width, height });
+  await told.evaluate((t) => t.resize);
+}
+
 export function pageGates(pages: GatedPage[]): void {
   for (const { path, ready, longReady, controls, part, overrides, then } of pages) {
     for (const theme of THEMES) {
@@ -233,7 +245,7 @@ export function pageGates(pages: GatedPage[]): void {
           test("nothing off-screen, clipped or overlapping; the page fills its area", async ({ page }) => {
             const problems = await open(page, path, ready, overrides, part, then);
             for (const [width, height] of sizes) {
-              await page.setViewportSize({ width, height });
+              await resize(page, width, height);
               // Two frames: the resize's own layout, then what a resize listener changed.
               await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
               expect([...(await layoutProblems(page)), ...(await screenProblems(page))], `${width}x${height}`).toEqual(
@@ -324,6 +336,8 @@ export function pageGates(pages: GatedPage[]): void {
           return (
             els
               .filter((e) => (e.shadowRoot || e.tabIndex >= 0) && !e.hasAttribute("disabled") && e.checkVisibility())
+              // What is inert takes no focus (a dashboard's panels while it is being changed).
+              .filter((e) => !e.closest("[inert]"))
               // A radio group is one stop: its checked radio, or the first while none is (arrow keys move inside it).
               .filter((e) => {
                 if (!(e instanceof HTMLInputElement && e.type === "radio" && e.name)) return true;

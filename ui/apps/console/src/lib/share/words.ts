@@ -8,14 +8,7 @@ import * as m from "#lib/i18n/gen/share.ts";
 import { locale } from "#lib/i18n/runtime.svelte.ts";
 import type { Level } from "./levels.ts";
 
-const NAMES: Record<Level, () => string> = {
-  use: m.levelUse,
-  view: m.levelView,
-  run: m.levelRun,
-  edit: m.levelEdit,
-  manage: m.levelManage,
-};
-export const levelWord = (level: Level): string => NAMES[level]();
+export { levelWord } from "./level-words.ts";
 
 const VERBS: Record<string, () => string> = {
   USE: m.verbUse,
