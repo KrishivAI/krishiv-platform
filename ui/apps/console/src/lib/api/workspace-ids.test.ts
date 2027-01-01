@@ -32,19 +32,19 @@ describe("a workspace's id", () => {
     expect(await ids.idOf("ws_team")).toBe(BETA.id);
   });
 
-  it("is known from the last list without asking, and since when", async () => {
-    const { ids, read, later } = over([ACME, BETA], [{ ...ACME, name: "acme-old" }, { ...BETA, name: "acme" }, BETA]);
-    expect(ids.held("acme")).toBeUndefined();
-    expect(ids.held(ACME.id)).toEqual({ id: ACME.id, since: 0 });
-    later(10);
-    await ids.idOf("acme");
+  it("keeps each workspace a name has stood for, also when a list asked for earlier comes last", async () => {
+    const lists: ((w: Named[]) => void)[] = [];
+    const ids = new WorkspaceIds(() => new Promise((answer) => lists.push(answer)));
+    expect([ids.stoodFor("acme", ACME.id), ids.stoodFor(ACME.id, ACME.id)]).toEqual([false, true]);
+    const old = ids.idOf("acme");
     ids.forget();
-    later(10);
-    expect(ids.held("acme")).toEqual({ id: ACME.id, since: 10 });
-    await ids.idOf("acme");
-    expect(ids.held("acme")).toEqual({ id: BETA.id, since: 20 });
-    expect(ids.held("beta")).toEqual({ id: BETA.id, since: 10 });
-    expect(read).toHaveBeenCalledTimes(2);
+    const now = ids.idOf("acme");
+    lists[1]?.([{ ...BETA, name: "acme" }]);
+    expect(await now).toBe(BETA.id);
+    lists[0]?.([ACME]);
+    expect(await old).toBe(ACME.id);
+    expect([ids.stoodFor("acme", ACME.id), ids.stoodFor("acme", BETA.id)]).toEqual([true, true]);
+    expect([ids.stoodFor("beta", BETA.id), ids.stoodFor(BETA.id, ACME.id)]).toEqual([false, false]);
   });
 
   it("is read again for a name the held list does not have, once for those that miss together", async () => {
