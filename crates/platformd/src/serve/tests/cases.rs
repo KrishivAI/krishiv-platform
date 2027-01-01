@@ -11,7 +11,7 @@ use krishiv_platform_outbound::Egress;
 use super::super::listeners::{browser_origin, forwarded, published_on_loopback};
 use super::super::sign_in::rp_id;
 use super::super::*;
-use crate::managed::STORAGE_ROOT;
+use crate::managed::{STORAGE_LOCAL_FOLDER, STORAGE_ROOT};
 
 /// The document's reserved workspace names are the names the server refuses: the ones reserved for every
 /// resource, and the catalog's.
@@ -220,7 +220,7 @@ fn the_program_socket_and_the_storage_root_from_their_variables()
     let url = dir.join("url");
     let read = std::fs::write(&url, "postgres://u:p@127.0.0.1:5432/db\n").map(|()| {
         let url = url.display().to_string();
-        let config = |programs: Option<&str>, root: Option<&str>| {
+        let with_folder = |programs: Option<&str>, root: Option<&str>, folder: Option<&str>| {
             ServeConfig::from_vars(|name| match name {
                 APP_URL_FILE | XORG_URL_FILE | POSITION_URL_FILE | HOUSEKEEPING_URL_FILE => {
                     Some(url.clone())
@@ -228,9 +228,13 @@ fn the_program_socket_and_the_storage_root_from_their_variables()
                 LISTEN_PUBLIC | LISTEN_OPS => Some("127.0.0.1:0".to_owned()),
                 LISTEN_PROGRAMS => programs.map(str::to_owned),
                 STORAGE_ROOT => root.map(str::to_owned),
+                STORAGE_LOCAL_FOLDER => folder.map(str::to_owned),
                 _ => None,
             })
         };
+        let config = |programs, root| with_folder(programs, root, None);
+        let beside =
+            |root| with_folder(None, root, Some("file:///srv/local/")).map(|c| c.storage_root);
         let socket = |programs| config(programs, None).map(|c| c.programs_socket);
         let root = |root| config(None, Some(root)).map(|c| c.storage_root);
         (
@@ -248,11 +252,12 @@ fn the_program_socket_and_the_storage_root_from_their_variables()
                     root("file:///srv/<member-token>/"),
                 ],
             ),
+            [beside(None), beside(Some("file:///var/lib/krishiv/lake/"))],
         )
     });
     // Removed before the assertions, so a failed one leaves nothing behind.
     std::fs::remove_dir_all(&dir)?;
-    let ((set, empty, unset), (folder, no_root, s3, unlisted)) = read?;
+    let ((set, empty, unset), (folder, no_root, s3, unlisted), local_folders) = read?;
     assert_eq!(set?, Some(PathBuf::from("/run/krishiv/programs.sock")));
     assert_eq!(empty?, None, "empty is unset");
     assert_eq!(unset?, None);
@@ -270,6 +275,13 @@ fn the_program_socket_and_the_storage_root_from_their_variables()
     for refused in unlisted {
         assert!(
             matches!(&refused, Err(ServeError::Config(e)) if e.contains(STORAGE_ROOT)),
+            "{refused:?}"
+        );
+    }
+    // The folder beside a root in the object store, with no such root.
+    for refused in local_folders {
+        assert!(
+            matches!(&refused, Err(ServeError::Config(e)) if e.starts_with(STORAGE_LOCAL_FOLDER)),
             "{refused:?}"
         );
     }

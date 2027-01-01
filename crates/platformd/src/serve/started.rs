@@ -29,6 +29,7 @@ use crate::compute_loop::Computes;
 use crate::install_authority::InstallAuthority;
 use crate::job_container::SandboxSlot;
 use crate::job_loops::JobLoops;
+use crate::member_storage::{MemberStorage, NoMemberStorage};
 use crate::programs_tls::ProgramsTls;
 use crate::root_key::RootKeys;
 use crate::sandbox_loop::SandboxSettings;
@@ -63,8 +64,9 @@ pub struct Started {
     pub(super) engine: Arc<dyn StatementEngine>,
     /// The compute loop's settings; `run` starts it only with an authority (checked by [`ServeConfig::from_vars`](super::ServeConfig::from_vars)).
     pub(super) computes: Option<Computes>,
-    /// The managed storage root's folder, for the members' catalogs ([`crate::compute_loop::catalog_wiring`]).
-    pub(super) storage_folder: Option<PathBuf>,
+    /// How members reach the managed storage, or why not, for their catalogs
+    /// ([`crate::compute_loop::catalog_wiring`]).
+    pub(super) member_storage: Result<MemberStorage, NoMemberStorage>,
     /// The MCP's spooled tool calls and the router their delivery goes through.
     pub(super) activity: Option<(Arc<Spool>, Router)>,
     /// Deletes the files of purged tables and volumes; `None` without a store for either.

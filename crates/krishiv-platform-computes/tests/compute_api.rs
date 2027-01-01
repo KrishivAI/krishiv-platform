@@ -967,6 +967,8 @@ fn the_schema_names_the_specs_fields() -> TestResult {
         "wake",
         // OP1-e: why query records arrive late, while a member's collector buffer is full.
         "records_reason",
+        // Why it reaches no managed tables in an object store.
+        "managed_tables_reason",
         "engine_setting",
         "engine_fallback",
         "engine_version",

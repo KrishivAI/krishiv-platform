@@ -34,6 +34,10 @@ pub struct Compute {
     /// `records_buffer_full` while a live member's records collector has a full buffer and has stopped reading, so
     /// records arrive late; null otherwise.
     pub records_reason: Option<String>,
+    /// Why this compute reaches none of the managed tables while they are in an object store: `static_keys`, the store
+    /// gives no short-lived keys; `engine_too_old`, the engine does not keep one person's key from another. Null
+    /// otherwise and for a `registered` compute.
+    pub managed_tables_reason: Option<String>,
     /// Why the last member failed, while the state is `failed` or `failed_restarting`; null otherwise and for a
     /// `registered` compute.
     pub last_failure: Option<LastFailure>,

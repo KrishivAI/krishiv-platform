@@ -35,6 +35,21 @@
 //!   I/O (`allowed-prefixes`), confined to the workspace's folder `<root>o/<org>/w/<ws>/` by
 //!   `krishiv.io.local.allowedRoots` (engine `ServerLocations`: whole path components, links resolved). The local
 //!   backend reads that folder in place; the docker backend does not mount it, so its members read no managed table.
+//! - **Storage in a bucket** ([`CatalogStorage::Vended`]). `loadTable` hands the engine a short-lived key for the one
+//!   table, and the engine reads and writes with that key only:
+//!
+//!   ```text
+//!   krishiv.catalog.<c>.storage  = vended          (in place of allowed-prefixes)
+//!   fs.s3a.endpoint              = <the store's address as members reach it>
+//!   fs.s3a.endpoint.region       = <its region>
+//!   fs.s3a.path.style.access     = true
+//!   krishiv.io.local.allowedRoots = <the workspace's local folder>   (left out without one: then no local path)
+//!   ```
+//!
+//!   The store's address is the install's, never one from a catalog's answer. No setting holds a key, and
+//!   `krishiv.io.objectStore.allowedPrefixes` is never written: a path in the bucket is not readable by itself. Only
+//!   the statement path has it: the engine keeps a handed-out key per caller, and a member token is one caller for
+//!   everybody, so [`CatalogAuth::MemberToken`] is refused with it.
 //! - **No `${name}` in a statement's text.** The engine would replace it with that setting's value, this file's
 //!   folders and addresses among them; a statement cannot set a variable (its session only reads), so nothing is lost.
 //! - **Which catalogs.** The engine's declared catalogs are fixed at start (server mode), so the list is the
@@ -126,6 +141,23 @@ pub enum CatalogAuth<'a> {
     },
 }
 
+/// Where the workspace's managed tables lie, and how a member reaches them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CatalogStorage<'a> {
+    /// In a folder on this machine: the workspace's managed folder, `<root>o/<org>/w/<ws>/`, an absolute local path.
+    Folder(&'a Path),
+    /// In a bucket, with a short-lived key per table and caller.
+    Vended {
+        /// The workspace's folder on the local disk (loads and pipeline state), an absolute path; `None`: the member
+        /// reads and writes no local path.
+        local_folder: Option<&'a Path>,
+        /// The store's address as members reach it, `http(s)://host[:port]`. Plain HTTP is taken on any host.
+        endpoint: &'a str,
+        /// The store's region.
+        region: &'a str,
+    },
+}
+
 /// What [`catalog_settings`] is built from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CatalogInputs<'a> {
@@ -136,8 +168,8 @@ pub struct CatalogInputs<'a> {
     pub workspace_name: &'a str,
     /// The workspace's catalogs by name, when the member starts.
     pub catalogs: &'a [String],
-    /// The workspace's managed folder, `<root>o/<org>/w/<ws>/`, an absolute local path.
-    pub managed_folder: &'a Path,
+    /// The workspace's managed storage.
+    pub storage: CatalogStorage<'a>,
     /// The member's act-as path.
     pub auth: CatalogAuth<'a>,
 }
@@ -166,6 +198,16 @@ pub enum CatalogSettingsError {
     /// The workspace name would not survive in a warehouse value (empty, or holds `/` or a control character).
     #[error("the workspace name cannot name a warehouse")]
     Workspace,
+    /// The object store's address is not `http(s)://host[:port]`, or its region is not a plain name.
+    #[error(
+        "the object store for computes must be http(s)://host[:port] with no path or credentials, and its region a plain name"
+    )]
+    Store,
+    /// Tables in a bucket on a member whose catalog calls carry the member token.
+    #[error(
+        "managed tables in an object store need a compute that runs each statement as its owner"
+    )]
+    StoreNeedsStatements,
 }
 
 /// The engine settings of `inputs` (see the module docs).
@@ -176,7 +218,7 @@ pub fn catalog_settings(
     inputs: &CatalogInputs<'_>,
 ) -> Result<CatalogSettings, CatalogSettingsError> {
     let insecure = check_root(inputs.iceberg_root)?;
-    let folder = check_folder(inputs.managed_folder)?;
+    let (storage, storage_settings) = storage_settings(inputs.storage, inputs.auth)?;
     let ws = inputs.workspace_name;
     if ws.is_empty()
         || ws.contains('/')
@@ -195,13 +237,11 @@ pub fn catalog_settings(
     names
         .entry(SAMPLES_CATALOG.to_owned())
         .or_insert(SAMPLES_CATALOG);
-    let mut settings = vec![
-        ("krishiv.io.local.allowedRoots".to_owned(), folder),
-        (
-            "spark.sql.variable.substitute".to_owned(),
-            "false".to_owned(),
-        ),
-    ];
+    let mut settings = storage_settings;
+    settings.push((
+        "spark.sql.variable.substitute".to_owned(),
+        "false".to_owned(),
+    ));
     let statement = match inputs.auth {
         CatalogAuth::MemberToken => None,
         CatalogAuth::Statement {
@@ -252,7 +292,7 @@ pub fn catalog_settings(
             (key("uri"), inputs.iceberg_root.to_owned()),
             (key("warehouse"), format!("{ws}/{name}")),
             (key("option.write"), "true".to_owned()),
-            (key("storage"), "allowed-prefixes".to_owned()),
+            (key("storage"), storage.to_owned()),
         ]);
         match &statement {
             None => settings.extend([
@@ -276,6 +316,64 @@ pub fn catalog_settings(
     settings.sort();
     skipped.sort();
     Ok(CatalogSettings { settings, skipped })
+}
+
+/// The `storage` of every catalog, and the settings of the storage itself.
+fn storage_settings(
+    storage: CatalogStorage<'_>,
+    auth: CatalogAuth<'_>,
+) -> Result<(&'static str, Vec<(String, String)>), CatalogSettingsError> {
+    let roots = |folder: &Path| {
+        check_folder(folder).map(|f| ("krishiv.io.local.allowedRoots".to_owned(), f))
+    };
+    match storage {
+        CatalogStorage::Folder(folder) => Ok(("allowed-prefixes", vec![roots(folder)?])),
+        CatalogStorage::Vended {
+            local_folder,
+            endpoint,
+            region,
+        } => {
+            if auth == CatalogAuth::MemberToken {
+                return Err(CatalogSettingsError::StoreNeedsStatements);
+            }
+            let mut settings = vec![
+                ("fs.s3a.endpoint".to_owned(), check_store(endpoint)?),
+                ("fs.s3a.endpoint.region".to_owned(), check_region(region)?),
+                ("fs.s3a.path.style.access".to_owned(), "true".to_owned()),
+            ];
+            if let Some(folder) = local_folder {
+                settings.push(roots(folder)?);
+            }
+            Ok(("vended", settings))
+        }
+    }
+}
+
+/// The object store's address as the engine setting's value, without a final `/`.
+fn check_store(endpoint: &str) -> Result<String, CatalogSettingsError> {
+    let bad = || CatalogSettingsError::Store;
+    let text = endpoint.strip_suffix('/').unwrap_or(endpoint);
+    // `<` and `>` would let a stand-in into the value.
+    if text.contains(['<', '>', ',']) || text.matches('/').count() != 2 {
+        return Err(bad());
+    }
+    match split_url(text) {
+        Some(_) => Ok(text.to_owned()),
+        None => Err(bad()),
+    }
+}
+
+/// The store's region as the engine setting's value.
+fn check_region(region: &str) -> Result<String, CatalogSettingsError> {
+    let plain = !region.is_empty()
+        && region
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    if plain {
+        Ok(region.to_owned())
+    } else {
+        Err(CatalogSettingsError::Store)
+    }
 }
 
 /// The engine names a member of a workspace with these live catalogs declares, sorted: what [`catalog_settings`] writes
@@ -326,44 +424,48 @@ fn is_port(port: &str) -> bool {
 
 /// Checks the root; `true` for a loopback `http://` root (the engine's `allowInsecure`).
 fn check_root(root: &str) -> Result<bool, CatalogSettingsError> {
-    let bad = || CatalogSettingsError::Root;
-    if root.contains(['@', '?', '#', '\\'])
-        || root.chars().any(|c| c.is_control() || c.is_whitespace())
-    {
-        return Err(bad());
-    }
-    let (secure, rest) = if let Some(rest) = root.strip_prefix("https://") {
-        (true, rest)
-    } else if let Some(rest) = root.strip_prefix("http://") {
-        (false, rest)
-    } else {
-        return Err(bad());
-    };
-    let authority = rest.split('/').next().unwrap_or_default();
-    let host = match authority.strip_prefix('[') {
-        Some(v6) => {
-            let (host, after) = v6.split_once(']').ok_or_else(bad)?;
-            // After `]`: nothing, or `:<port>`.
-            if !(after.is_empty() || after.strip_prefix(':').is_some_and(is_port)) {
-                return Err(bad());
-            }
-            host
-        }
-        None => match authority.split_once(':') {
-            Some((host, port)) if is_port(port) => host,
-            Some(_) => return Err(bad()),
-            None => authority,
-        },
-    };
-    if host.is_empty() {
-        return Err(bad());
-    }
+    let (secure, host) = split_url(root).ok_or(CatalogSettingsError::Root)?;
     if secure {
         return Ok(false);
     }
     let loopback = host.eq_ignore_ascii_case("localhost")
         || host.parse::<IpAddr>().is_ok_and(|a| a.is_loopback());
-    if loopback { Ok(true) } else { Err(bad()) }
+    if loopback {
+        Ok(true)
+    } else {
+        Err(CatalogSettingsError::Root)
+    }
+}
+
+/// Whether `url` is `https`, and its host; `None` for anything but an `http(s)://` URL without user information, query
+/// or fragment.
+fn split_url(url: &str) -> Option<(bool, &str)> {
+    if url.contains(['@', '?', '#', '\\'])
+        || url.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return None;
+    }
+    let (secure, rest) = match url.strip_prefix("https://") {
+        Some(rest) => (true, rest),
+        None => (false, url.strip_prefix("http://")?),
+    };
+    let authority = rest.split('/').next().unwrap_or_default();
+    let host = match authority.strip_prefix('[') {
+        Some(v6) => {
+            let (host, after) = v6.split_once(']')?;
+            // After `]`: nothing, or `:<port>`.
+            if !(after.is_empty() || after.strip_prefix(':').is_some_and(is_port)) {
+                return None;
+            }
+            host
+        }
+        None => match authority.split_once(':') {
+            Some((host, port)) if is_port(port) => host,
+            Some(_) => return None,
+            None => authority,
+        },
+    };
+    (!host.is_empty()).then_some((secure, host))
 }
 
 /// The folder as the engine setting's value.
@@ -395,7 +497,7 @@ mod tests {
             iceberg_root: root,
             workspace_name: "acme",
             catalogs,
-            managed_folder: folder,
+            storage: CatalogStorage::Folder(folder),
             auth: CatalogAuth::MemberToken,
         }
     }
@@ -688,5 +790,115 @@ mod tests {
             );
         }
         Ok(())
+    }
+
+    fn in_bucket<'a>(
+        catalogs: &'a [String],
+        endpoint: &'a str,
+        local_folder: Option<&'a Path>,
+    ) -> CatalogInputs<'a> {
+        let mut i = statement("http://127.0.0.1:7001", catalogs, Path::new("/unused"));
+        i.storage = CatalogStorage::Vended {
+            local_folder,
+            endpoint,
+            region: "us-east-1",
+        };
+        i
+    }
+
+    #[test]
+    fn tables_in_a_bucket_are_read_with_the_key_of_each_table_and_by_no_path()
+    -> Result<(), CatalogSettingsError> {
+        let catalogs = vec!["acme".to_owned()];
+        let local = PathBuf::from("/var/lib/krishiv/local/o/a/w/b");
+        let s = catalog_settings(&in_bucket(&catalogs, "http://minio:9000/", Some(&local)))?;
+        let mut sorted = s.settings.clone();
+        sorted.sort();
+        assert_eq!(s.settings, sorted, "sorted by key");
+        for c in ["acme", "samples"] {
+            assert_eq!(
+                get(&s, &format!("krishiv.catalog.{c}.storage")),
+                Some("vended")
+            );
+            assert_eq!(
+                get(&s, &format!("krishiv.catalog.{c}.auth")),
+                Some("delegated")
+            );
+        }
+        assert_eq!(get(&s, "fs.s3a.endpoint"), Some("http://minio:9000"));
+        assert_eq!(get(&s, "fs.s3a.endpoint.region"), Some("us-east-1"));
+        assert_eq!(get(&s, "fs.s3a.path.style.access"), Some("true"));
+        assert_eq!(
+            get(&s, "krishiv.io.local.allowedRoots"),
+            Some("/var/lib/krishiv/local/o/a/w/b")
+        );
+        assert!(
+            !s.settings.iter().any(|(k, _)| {
+                let k = k.to_ascii_lowercase();
+                k.contains("objectstore") || k.contains("access.key") || k.contains("secret")
+            }),
+            "no allowed bucket path and no key: {:?}",
+            s.settings
+        );
+
+        let s = catalog_settings(&in_bucket(&catalogs, "https://s3.example", None))?;
+        assert_eq!(
+            get(&s, "krishiv.io.local.allowedRoots"),
+            None,
+            "without a local folder no local path is allowed"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn tables_in_a_bucket_need_the_statement_path() {
+        let mut i = in_bucket(&[], "http://minio:9000", None);
+        i.auth = CatalogAuth::MemberToken;
+        assert_eq!(
+            catalog_settings(&i),
+            Err(CatalogSettingsError::StoreNeedsStatements)
+        );
+    }
+
+    #[test]
+    fn the_stores_address_region_and_local_folder_are_checked() {
+        for endpoint in [
+            "",
+            "minio:9000",
+            "s3://bucket",
+            "http://u:p@minio:9000",
+            "http://minio:9000/bucket",
+            "http://minio:9000?x=y",
+            "http://minio:9x",
+            "http://<client-ca>",
+            "http://minio, other",
+        ] {
+            assert_eq!(
+                catalog_settings(&in_bucket(&[], endpoint, None)),
+                Err(CatalogSettingsError::Store),
+                "{endpoint:?}"
+            );
+        }
+        for region in ["", "eu west", "<member-token>"] {
+            let mut i = in_bucket(&[], "http://minio:9000", None);
+            i.storage = CatalogStorage::Vended {
+                local_folder: None,
+                endpoint: "http://minio:9000",
+                region,
+            };
+            assert_eq!(
+                catalog_settings(&i),
+                Err(CatalogSettingsError::Store),
+                "{region:?}"
+            );
+        }
+        assert_eq!(
+            catalog_settings(&in_bucket(
+                &[],
+                "http://minio:9000",
+                Some(Path::new("/local/../etc"))
+            )),
+            Err(CatalogSettingsError::Folder)
+        );
     }
 }

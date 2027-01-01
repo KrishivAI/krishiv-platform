@@ -7166,6 +7166,11 @@ export interface components {
        * @enum {string|null}
        */
       records_reason?: "records_buffer_full" | null;
+      /**
+       * @description Why this compute reaches none of the managed tables while they are in an object store: `static_keys`, the store gives no short-lived keys; `engine_too_old`, the engine does not keep one person's key from another. Null otherwise and for a `registered` compute.
+       * @enum {string|null}
+       */
+      managed_tables_reason?: "static_keys" | "engine_too_old" | null;
       /** @description Why the compute last failed, while its state is `failed` or `failed_restarting`; null otherwise and for a `registered` compute. */
       last_failure?: {
         /** @description A short word, such as `start_failed` or `crashed`. */

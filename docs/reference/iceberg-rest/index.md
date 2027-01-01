@@ -5,8 +5,9 @@ description: "The Krishiv Data Platform's Iceberg REST catalog: warehouses, name
 # Iceberg REST catalog
 
 > **Storage.** Creating a table and committing to one need a managed storage root (`KRISHIV_STORAGE_ROOT`). A server
-> without one refuses both. Storage keys for clients are not served yet: a client reads and writes the files of a
-> table with keys of its own.
+> without one refuses both. With the root in an object store that cuts short-lived keys, a client gets a key for the
+> one table it loads; otherwise it reads and writes the files of a table with keys of its own. See
+> [Managed tables in an object store](../install.md#managed-tables-in-an-object-store).
 
 The platform serves the [Apache Iceberg REST catalog protocol](https://iceberg.apache.org/spec/#iceberg-rest-catalog)
 under `/iceberg/v1/`. Its routes follow the Iceberg specification's paths, bodies and error model, not the

@@ -80,6 +80,7 @@ use uuid::Uuid;
 
 use crate::log_text::log_error;
 use crate::managed::StorageRoot;
+use crate::member_storage::MemberStorage;
 use crate::object_store::{
     KEY_MODE, ObjectStoreConfig, PUBLIC_URL, STS_DIALECT, STS_ROLE_ARN, STS_URL, StoreKeys,
 };
@@ -103,7 +104,8 @@ pub enum VolumeStore {
         keys: StoreKeys,
         /// Whether its bucket is made when it is not there.
         make: bool,
-        /// The managed storage root's folder, for the files of table loads; `None` for an install without a folder.
+        /// The folder that members share with this process ([`MemberStorage::local_folder`]), for the files of table
+        /// loads; `None` for an install without one.
         scratch: Option<ScratchFolders>,
     },
     /// The managed storage root's folder.
@@ -160,7 +162,9 @@ impl VolumeStore {
                     store: Box::new(store),
                     keys: object_store.keys.clone(),
                     make: object_store.make_bucket,
-                    scratch: root.map(ScratchFolders::new),
+                    scratch: MemberStorage::of(config)
+                        .ok()
+                        .and_then(|storage| storage.local_folder().map(ScratchFolders::new)),
                 })
             });
         }

@@ -100,7 +100,8 @@ the next restore: a later check doesn't ask again for that table.
 - folders that belong to no table or volume, such as those of a table made after the backup. Nothing deletes them.
 
 With `KRISHIV_STORAGE_ROOT` in an object store, the comparison lists the bucket, so it needs the same
-`KRISHIV_OBJECT_STORE_*` settings as `platformd`.
+`KRISHIV_OBJECT_STORE_*` settings as `platformd`. The folder in `KRISHIV_STORAGE_LOCAL_FOLDER` is not compared. It holds
+the state of pipelines: back it up together with the object store.
 
 It looks for the metadata file of each table, not for every data file. If a compaction or a cleanup deleted old data files after
 the backup, a query of that table can fail with a missing file although the check found nothing.

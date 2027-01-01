@@ -7621,6 +7621,12 @@ export interface components {
             last_failure?: components["schemas"]["LastFailure"] | null;
             /** @description The compute's own limits. */
             limits: components["schemas"]["ComputeLimits"];
+            /**
+             * @description Why this compute reaches none of the managed tables while they are in an object store: `static_keys`, the store
+             *     gives no short-lived keys; `engine_too_old`, the engine does not keep one person's key from another. Null
+             *     otherwise and for a `registered` compute.
+             */
+            managed_tables_reason?: string | null;
             /** @description `auto`: Auto may move `idle_timeout` and `limits.concurrency` within `auto`, except a field in `pinned`. */
             mode: components["schemas"]["ComputeMode"];
             /** @description The name, as written. */

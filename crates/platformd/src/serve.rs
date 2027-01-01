@@ -119,6 +119,7 @@ use crate::job_container::SandboxSlot;
 use crate::job_loops::JobLoops;
 use crate::mail_sealer::RootMailPasswords;
 use crate::member_admin::InstallMembers;
+use crate::member_storage::{MemberStorage, NoMemberStorage};
 use crate::mounts::{self, PublicState};
 use crate::pipeline_checks::ComputeChecks;
 use crate::program_engine::{Assertions, ProgramEngine};
@@ -397,6 +398,9 @@ async fn prepare(
     );
     let sandboxes = crate::sandboxes_mount::api(&store, Arc::clone(&clock));
     computes.metrics = Arc::clone(&metrics);
+    computes.managed_tables_reason = MemberStorage::of(config)
+        .err()
+        .and_then(NoMemberStorage::word);
     computes.engine = authority
         .clone()
         .map(|authority| Arc::new(InstallMembers::new(authority)) as Arc<dyn MemberAdmin>);
@@ -528,9 +532,10 @@ fn routes(
     let branch_work = branch_work(&iceberg_state);
     // Runs need the job loops, so an installation without the compute loop has none.
     let engine_calls = config.computes.as_ref().and(computes.engine.as_ref());
-    let pipelines =
-        crate::pipelines_mount::pipelines(store, config.storage_root.as_ref(), engine_calls)
-            .with_checker(Arc::new(checks));
+    let storage = MemberStorage::of(config).ok();
+    let local_folder = storage.as_ref().and_then(MemberStorage::local_folder);
+    let pipelines = crate::pipelines_mount::pipelines(store, local_folder, engine_calls)
+        .with_checker(Arc::new(checks));
     let engine_authority = config.computes.as_ref().and(authority.as_ref());
     let pipelines = match engine_authority {
         Some(authority) => {
@@ -625,6 +630,7 @@ async fn finish(
         ingest,
         sandbox_slot,
     } = *routed;
+    storage::refuse_moved_root(config.storage_root.as_ref(), &store).await?;
     end_stopped_installs(&store).await?;
     let samples = Samples::new(iceberg_state.clone(), bundle);
     let (purge_files, temporary_files) =
@@ -748,10 +754,7 @@ async fn finish(
         engine,
         computes: config.computes.clone(),
         activity: spool.map(|spool| (spool, program_routes)),
-        storage_folder: config
-            .storage_root
-            .as_ref()
-            .and_then(|r| r.folder().map(std::path::Path::to_owned)),
+        member_storage: MemberStorage::of(config),
         purge_files,
         signer,
         sandbox_manager,

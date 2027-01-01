@@ -326,6 +326,7 @@ fn wire(
         state: String::new(),
         health_reason: None,
         records_reason: None,
+        managed_tables_reason: None,
         last_failure: None,
         start_waiting: None,
         trusts_install_root: None,
@@ -516,6 +517,10 @@ async fn answer(
         let records_full = full.contains(&row.id);
         let mut compute = wire(&api.rules, row, &own, last_failed, rights, owner)?;
         compute.records_reason = records_full.then(|| RECORDS_BUFFER_FULL.to_owned());
+        compute.managed_tables_reason = api
+            .managed_tables_reason
+            .filter(|_| compute.backend != "registered")
+            .map(str::to_owned);
         items.push(compute);
     }
     Ok(items)

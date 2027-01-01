@@ -36,7 +36,7 @@ use krishiv_platform_computes::backend::{
     MemberSize, MemberSpec, MemberToken, TrustMaterial,
 };
 use krishiv_platform_computes::catalog_settings::{
-    CatalogAuth, CatalogInputs, catalog_settings, declared_names,
+    CatalogAuth, CatalogInputs, CatalogStorage, catalog_settings, declared_names,
 };
 use krishiv_platform_computes::claims::{ComputeKey, ComputeRow, MemberRow};
 use krishiv_platform_computes::customer_code::ActAsPath;
@@ -62,6 +62,7 @@ use uuid::Uuid;
 use crate::access_check::{ACCESS_CHECK, confirmed_program};
 use crate::install_authority::ProgramCertificates;
 use crate::log_text::error_text;
+use crate::member_storage::{MemberStorage, folder_url};
 use crate::pipeline_runs::made_us;
 use crate::session_grants::LIFETIME_SECONDS;
 use crate::statement_exchange::open_statement;
@@ -145,9 +146,8 @@ pub struct CatalogWiring {
     /// The compute-internal listener's Iceberg root as a member reaches it (`http://127.0.0.1:<port>` and
     /// [`crate::compute_internal::ICEBERG_ROOT`], with a final `/`).
     pub iceberg_root: String,
-    /// The managed storage root's folder (`KRISHIV_STORAGE_ROOT`); a workspace's managed folder is
-    /// `<folder>/o/<org>/w/<ws>/`.
-    pub storage_folder: PathBuf,
+    /// The managed storage; a workspace's folder on this machine is `<local folder>/o/<org>/w/<ws>/`.
+    pub storage: MemberStorage,
     /// The compute-internal listener's root as a member reaches it (`http://127.0.0.1:<port>`, no final `/`): the
     /// statement path's issuer and the root of its keys and token routes.
     pub listener_root: String,
@@ -242,16 +242,48 @@ impl PlatformSpecs {
         let Some((store, wiring)) = &self.catalogs else {
             return Ok(Vec::new());
         };
+        // A member from before the statement path asks for every table as itself: it would hand one caller's key to
+        // the next. It declares nothing until it is replaced.
+        if matches!(wiring.storage, MemberStorage::Bucket { .. })
+            && member.act_as_path == ActAsPath::MemberToken
+        {
+            crate::serve::log(
+                "compute_catalogs_skipped",
+                &format!(
+                    "workspace {}, member {}: no catalogs, as its managed tables are in an object store and this \
+                     member does not run each statement as its owner; restart the compute",
+                    key.workspace_id, member.id
+                ),
+            );
+            return Ok(Vec::new());
+        }
         // The text reaches the log (`compute_member_failed`): without the database's own words.
         let (workspace, catalogs) = workspace_catalogs(store, key)
             .await
             .map_err(|e| unavailable(error_text(&e)))?;
-        let folder = managed_folder(&wiring.storage_folder, key);
+        let local = wiring.storage.local_folder();
+        let folder = local.map(|root| managed_folder(root, key));
+        let storage = match (&wiring.storage, &folder) {
+            (MemberStorage::Folder(_), Some(folder)) => CatalogStorage::Folder(folder),
+            (MemberStorage::Folder(_), None) => {
+                return Err(invalid("a storage root without a folder"));
+            }
+            (
+                MemberStorage::Bucket {
+                    endpoint, region, ..
+                },
+                folder,
+            ) => CatalogStorage::Vended {
+                local_folder: folder.as_deref(),
+                endpoint,
+                region,
+            },
+        };
         let made = catalog_settings(&CatalogInputs {
             iceberg_root: &wiring.iceberg_root,
             workspace_name: &workspace,
             catalogs: &catalogs,
-            managed_folder: &folder,
+            storage,
             auth: match member.act_as_path {
                 ActAsPath::Statement => CatalogAuth::Statement {
                     listener_root: &wiring.listener_root,
@@ -263,12 +295,14 @@ impl PlatformSpecs {
         .map_err(invalid)?;
         // The engine refuses at start an allowed root that is not an existing folder, and a workspace's folder is
         // otherwise made only by its first managed write: made here, through the folder store (no link followed).
-        let prefix = Prefix::folder(&format!("o/{}/w/{}/", key.org_id, key.workspace_id))
-            .map_err(invalid)?;
-        FolderBackend::new(wiring.storage_folder.clone())
-            .make_folder(&prefix)
-            .await
-            .map_err(|e| unavailable(format!("the workspace's managed folder: {e}")))?;
+        if let Some(root) = local {
+            let prefix = Prefix::folder(&format!("o/{}/w/{}/", key.org_id, key.workspace_id))
+                .map_err(invalid)?;
+            FolderBackend::new(root)
+                .make_folder(&prefix)
+                .await
+                .map_err(|e| unavailable(format!("the workspace's managed folder: {e}")))?;
+        }
         // `system`, every workspace's default catalog, is reserved by the engine: left out by design, not logged.
         let skipped: Vec<&str> = made
             .skipped
@@ -287,11 +321,14 @@ impl PlatformSpecs {
             );
         }
         let mut settings = made.settings;
-        if self.engine.pipelines {
-            let root = format!("file://{}/", wiring.storage_folder.display());
+        if let Some(root) = local.filter(|_| self.engine.pipelines) {
             settings.push((
                 MANAGED_PIPELINES_KEY.to_owned(),
-                crate::pipelines_mount::pipelines_folder(&root, key.org_id, key.workspace_id),
+                crate::pipelines_mount::pipelines_folder(
+                    &folder_url(root),
+                    key.org_id,
+                    key.workspace_id,
+                ),
             ));
         }
         Ok(settings)
@@ -418,7 +455,7 @@ pub fn access_check_settings() -> Vec<(String, String)> {
     .into()
 }
 
-/// A workspace's managed folder under the storage root's folder.
+/// A workspace's managed folder under the folder `storage_folder` of this machine.
 fn managed_folder(storage_folder: &Path, key: &ComputeKey) -> PathBuf {
     let mut folder = storage_folder
         .join("o")

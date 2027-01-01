@@ -225,6 +225,8 @@ pub struct ComputeApi {
     /// Whether clients reach members through the router, as the pass's
     /// [`crate::reconcile::Policy::router_on`]: a resize's `progress.mode` says so.
     pub router_on: bool,
+    /// Why the computes the install starts reach no managed tables ([`Compute::managed_tables_reason`]).
+    pub managed_tables_reason: Option<&'static str>,
 }
 
 impl std::fmt::Debug for ComputeApi {
@@ -246,6 +248,7 @@ impl ComputeApi {
             metrics: Arc::default(),
             engine: None,
             router_on: false,
+            managed_tables_reason: None,
         }
     }
 }

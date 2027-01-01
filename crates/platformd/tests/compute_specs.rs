@@ -35,6 +35,7 @@ use platformd::compute_specs::{
     PlatformSpecs, RESULT_CACHE_KEY, admin_tls,
 };
 use platformd::install_authority::ProgramCertificates;
+use platformd::member_storage::MemberStorage;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
@@ -678,7 +679,7 @@ async fn the_wanted_catalogs_are_those_a_new_member_declares() -> TestResult {
         db.store.clone(),
         CatalogWiring {
             iceberg_root: "http://127.0.0.1:7443/internal/compute/v1/iceberg/".to_owned(),
-            storage_folder: storage.clone(),
+            storage: MemberStorage::Folder(storage.clone()),
             listener_root: "http://127.0.0.1:7443".to_owned(),
         },
     );
@@ -719,7 +720,7 @@ async fn a_member_declares_its_workspaces_live_catalogs_in_its_managed_folder() 
         db.store.clone(),
         CatalogWiring {
             iceberg_root: root.to_owned(),
-            storage_folder: storage.clone(),
+            storage: MemberStorage::Folder(storage.clone()),
             listener_root: "http://127.0.0.1:7443".to_owned(),
         },
     );
@@ -804,7 +805,7 @@ async fn a_statement_member_exchanges_the_assertion_at_the_listener_and_reads_no
     std::fs::create_dir_all(&storage)?;
     let wiring = CatalogWiring {
         iceberg_root: "http://127.0.0.1:7443/internal/compute/v1/iceberg/".to_owned(),
-        storage_folder: storage.clone(),
+        storage: MemberStorage::Folder(storage.clone()),
         listener_root: "http://127.0.0.1:7443".to_owned(),
     };
     let engine = |statements| MemberEngine {
@@ -895,6 +896,104 @@ async fn a_statement_member_exchanges_the_assertion_at_the_listener_and_reads_no
     Ok(())
 }
 
+/// With the managed tables in an object store: a member is told the store's address and asks for a key per table and
+/// statement owner. It is given no key, and a folder only when the install has one beside the store.
+#[tokio::test]
+async fn a_member_of_an_install_with_an_object_store_gets_its_address_and_no_key() -> TestResult {
+    let db = TestDb::new().await?;
+    let (org, ws, _other) = catalog_world(&db).await?;
+    // nosemgrep: rust.lang.security.temp-dir.temp-dir
+    let local = std::env::temp_dir().join(format!("platformd-specs-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&local)?;
+    let key = ComputeKey {
+        org_id: org,
+        workspace_id: ws,
+        compute_id: Uuid::new_v4(),
+    };
+    for folder in [None, Some(local.clone())] {
+        let specs = PlatformSpecs::new(
+            MemberEngine {
+                artifact: EngineArtifact::Binary("/usr/local/bin/krishiv".into()),
+                version: "0.4.0".into(),
+                member_id: true,
+                catalogs: true,
+                access_check: false,
+                statements: true,
+                pipelines: true,
+            },
+            SizeList::open_default(),
+            certificates()?,
+            Arc::new(Fixed),
+            ListenerNames::default(),
+        )
+        .with_catalogs(
+            db.store.clone(),
+            CatalogWiring {
+                iceberg_root: "http://127.0.0.1:7443/internal/compute/v1/iceberg/".to_owned(),
+                storage: MemberStorage::Bucket {
+                    local_folder: folder.clone(),
+                    endpoint: "http://minio:9000".to_owned(),
+                    region: "us-east-1".to_owned(),
+                },
+                listener_root: "http://127.0.0.1:7443".to_owned(),
+            },
+        );
+        let row = |act_as_path| MemberRow {
+            act_as_path,
+            ..member(Uuid::new_v4(), None, None)
+        };
+        let config = specs
+            .member_spec(&key, &compute(local::KIND), &row(ActAsPath::Statement))
+            .await?
+            .engine_config;
+        let get = |k: &str| {
+            config
+                .iter()
+                .find(|(key, _)| key == k)
+                .map(|(_, v)| v.as_str())
+        };
+        assert_eq!(get("krishiv.catalog.main.auth"), Some("delegated"));
+        assert!(
+            config.iter().any(|(_, v)| v == "http://minio:9000"),
+            "{config:?}"
+        );
+        for secret in [
+            "access.key",
+            "secret.key",
+            "session.token",
+            "allowedPrefixes",
+        ] {
+            assert!(
+                !config.iter().any(|(k, _)| k.contains(secret)),
+                "{secret}: {config:?}"
+            );
+        }
+        let workspace = folder.map(|f| format!("{}/o/{org}/w/{ws}", f.display()));
+        assert_eq!(
+            get("krishiv.io.local.allowedRoots").map(str::to_owned),
+            workspace.as_ref().map(|w| format!("{w}/"))
+        );
+        assert_eq!(
+            get("krishiv.pipeline.managedStorageRoot").map(str::to_owned),
+            workspace.as_ref().map(|w| format!("file://{w}/_pipelines"))
+        );
+        if let Some(workspace) = workspace {
+            assert!(std::path::Path::new(&workspace).is_dir(), "made");
+        }
+        // A member from before the statement path would share one caller's key with the next.
+        let old = specs
+            .member_spec(&key, &compute(local::KIND), &row(ActAsPath::MemberToken))
+            .await?
+            .engine_config;
+        assert!(
+            !old.iter().any(|(k, _)| k.starts_with("krishiv.catalog.")),
+            "{old:?}"
+        );
+    }
+    std::fs::remove_dir_all(&local)?;
+    Ok(())
+}
+
 /// The error's text goes to the log (`compute_member_failed`), where Postgres's own words must not be.
 #[tokio::test]
 async fn a_database_error_while_the_catalogs_are_read_is_told_without_its_message() -> TestResult {
@@ -908,7 +1007,7 @@ async fn a_database_error_while_the_catalogs_are_read_is_told_without_its_messag
         CatalogWiring {
             iceberg_root: "http://127.0.0.1:7443/internal/compute/v1/iceberg/".to_owned(),
             // Never reached: the read before it fails.
-            storage_folder: "/krishiv-not-used".into(),
+            storage: MemberStorage::Folder("/krishiv-not-used".into()),
             listener_root: "http://127.0.0.1:7443".to_owned(),
         },
     );

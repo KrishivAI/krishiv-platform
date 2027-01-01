@@ -14,7 +14,9 @@ use std::sync::{Arc, Weak};
 
 use krishiv_platform_catalog::iceberg::commit::route::WriteError;
 use krishiv_platform_catalog::iceberg::commit::swap::Committer;
-use krishiv_platform_catalog::iceberg::keys::{KeyAsk, KeyError, StorePlace, TableKey, granted};
+use krishiv_platform_catalog::iceberg::keys::{
+    Asker, KeyAsk, KeyError, StorePlace, TableKey, granted,
+};
 use krishiv_platform_catalog::vended_keys::KeyRecords;
 use krishiv_platform_ext::storage::folder::FolderBackend;
 use krishiv_platform_ext::storage::{
@@ -50,6 +52,8 @@ pub(crate) enum Backend {
     Sts {
         files: S3Store<StoreTransport>,
         keys: Arc<TableCutter>,
+        /// The store's own address, which the install's computes reach.
+        endpoint: String,
         /// Tells a person from a service.
         store: Box<Store>,
     },
@@ -146,20 +150,27 @@ pub(super) struct ClientKey<'a> {
 }
 
 impl Backend {
-    /// Where clients find the store; `None` when they get no keys: a folder, one shared key, or no public address.
-    pub(super) fn place(&self) -> Option<StorePlace> {
-        let Self::Sts { files, .. } = self else {
+    /// Where `asker` finds the store; `None` when it gets no keys: a folder, one shared key, or, for a client, no
+    /// public address.
+    pub(super) fn place(&self, asker: Asker) -> Option<StorePlace> {
+        let Self::Sts {
+            files, endpoint, ..
+        } = self
+        else {
             return None;
         };
         Some(StorePlace {
-            endpoint: files.public_address()?,
+            endpoint: match asker {
+                Asker::Client => files.public_address()?,
+                Asker::Compute => endpoint.clone(),
+            },
             region: files.region().to_owned(),
         })
     }
 
-    /// Cuts `key` for a client. The STS answers and the record is committed before this returns it.
+    /// Cuts `key` for a client or a compute. The STS answers and the record is committed before this returns it.
     pub(super) async fn cut(&self, key: ClientKey<'_>) -> Result<Option<TableKey>, KeyError> {
-        let (Some(place), Self::Sts { keys, store, .. }) = (self.place(), self) else {
+        let (Some(place), Self::Sts { keys, store, .. }) = (self.place(key.ask.asker), self) else {
             return Ok(None);
         };
         let ClientKey { ask, folder } = key;
@@ -226,6 +237,7 @@ impl Backend {
         Ok(Self::Sts {
             files,
             keys,
+            endpoint: config.endpoint.clone(),
             store: Box::new(store.clone()),
         })
     }
@@ -313,7 +325,7 @@ mod tests {
 
     use krishiv_platform_catalog::iceberg::commit::check::ReadError;
     use krishiv_platform_catalog::iceberg::commit::route::Commits as _;
-    use krishiv_platform_catalog::iceberg::keys::{Access, TableKeys as _};
+    use krishiv_platform_catalog::iceberg::keys::{Access, Asker, TableKeys as _};
     use krishiv_platform_catalog::iceberg::store::TableRow;
     use krishiv_platform_catalog::samples::bundle::ObjectWrites as _;
     use krishiv_platform_ext::storage::VendedKey;
@@ -643,9 +655,10 @@ mod tests {
             principal_id: person,
             table: &row,
             access,
+            asker: Asker::Client,
             support_id: "sup_1",
         };
-        assert!(commits.offers(org, &row));
+        assert!(commits.offers(org, &row, Asker::Client));
 
         for (access, writes) in [(Access::Read, false), (Access::ReadWrite, true)] {
             let key = commits.cut(ask(access)).await?.ok_or("a key")?;
@@ -707,14 +720,16 @@ mod tests {
         let commits = ManagedCommits::open(&root, Some(&config), CONSOLE_URL, &db.store)?;
         keys_are_ready(&commits).await?;
 
-        let ask = |table| KeyAsk {
+        let asked_by = |table, asker| KeyAsk {
             org_id: org,
             workspace_id: ws,
             principal_id: person,
             table,
             access: Access::Read,
+            asker,
             support_id: "sup_1",
         };
+        let ask = |table| asked_by(table, Asker::Client);
         let at = |org: Uuid, ws: Uuid| {
             let mut row = table("");
             let (url, catalog, id) = (root.url(), Uuid::new_v4(), row.id);
@@ -734,10 +749,13 @@ mod tests {
             others,
         ];
         for row in &elsewhere {
-            assert!(commits.cut(ask(row)).await?.is_none(), "{}", row.location);
+            for asker in [Asker::Client, Asker::Compute] {
+                let key = commits.cut(asked_by(row, asker)).await?;
+                assert!(key.is_none(), "{asker:?} {}", row.location);
+            }
         }
         for row in &elsewhere[1..] {
-            assert!(!commits.offers(org, row), "{}", row.location);
+            assert!(!commits.offers(org, row, Asker::Client), "{}", row.location);
         }
         assert_eq!(records(&db, org).await?, []);
 
@@ -749,9 +767,28 @@ mod tests {
             (&config, "https://console.krishiv.test"),
         ] {
             let commits = ManagedCommits::open(&root, Some(config), console, &db.store)?;
-            assert!(!commits.offers(org, &row), "{console}");
+            assert!(!commits.offers(org, &row, Asker::Client), "{console}");
             assert!(commits.cut(ask(&row)).await?.is_none(), "{console}");
         }
+
+        // A compute needs no public address, but keys it does: the shared key is handed to no compute either.
+        let commits_shared = ManagedCommits::open(&root, Some(&shared), CONSOLE_URL, &db.store)?;
+        assert!(!commits_shared.offers(org, &row, Asker::Compute));
+        let key = commits_shared.cut(asked_by(&row, Asker::Compute)).await?;
+        assert!(key.is_none());
+        let inside = ManagedCommits::open(
+            &root,
+            Some(&config),
+            "https://console.krishiv.test",
+            &db.store,
+        )?;
+        keys_are_ready(&inside).await?;
+        assert!(inside.offers(org, &row, Asker::Compute));
+        let key = inside
+            .cut(asked_by(&row, Asker::Compute))
+            .await?
+            .ok_or("a compute's key")?;
+        assert_eq!(key.config()["s3.endpoint"], config.endpoint.as_str());
 
         let mut admin = db.connect_admin().await?;
         sqlx::query("ALTER TABLE vended_keys ADD CONSTRAINT no_more CHECK (false) NOT VALID")

@@ -9,7 +9,8 @@
 //! `s3://<bucket>[/<prefix>]/`, a place in the bucket of the install's object store ([`crate::object_store`]); any
 //! other bucket is refused at start ([`StorageRoot::check_store`]). A new table of a workspace goes under
 //! `<root>o/<org>/w/<ws>/c/<catalog>/t/<table>/` ([`Commits::managed_root`] is the root; the catalog's store appends
-//! the rest).
+//! the rest). Beside a root in the object store, [`STORAGE_LOCAL_FOLDER`] may name a folder of this machine for what
+//! computes keep on a disk ([`StorageRoot::with_local`]); [`crate::member_storage`] says what uses it.
 //!
 //! **The files.** Every address a commit reads or writes must lie under the root *and* under the table's own
 //! location (step 5 checked the second already; this is the store's own check, so a table whose location is not
@@ -18,7 +19,8 @@
 //!
 //! **The keys.** A client outside the install gets a storage key for one table ([`TableKeys`]) when the install cuts
 //! keys (key mode `sts`) and its store has an address people reach. The key opens the table's own folder, and only
-//! when that folder is in the workspace the table is asked for in; any other table gets none.
+//! when that folder is in the workspace the table is asked for in; any other table gets none. A compute of ours gets the
+//! same key for the store's own address, so it needs no address people reach.
 //!
 //! **The recheck** ([`Recheck::flags`]) is one statement over rows locked `FOR SHARE`: the caller is suspended when
 //! its principal is gone or not `active`, or its organization is `suspended`; the workspace is frozen
@@ -47,7 +49,7 @@ use krishiv_platform_catalog::iceberg::commit::route::{
     CommitFacts, Commits, TableFiles, WriteError, WriteFuture,
 };
 use krishiv_platform_catalog::iceberg::commit::swap::{Committer, Recheck, TxFuture};
-use krishiv_platform_catalog::iceberg::keys::{KeyAsk, KeyError, KeyFuture, TableKeys};
+use krishiv_platform_catalog::iceberg::keys::{Asker, KeyAsk, KeyError, KeyFuture, TableKeys};
 use krishiv_platform_catalog::iceberg::store::TableRow;
 use krishiv_platform_catalog::samples::bundle::ObjectWrites;
 use krishiv_platform_ext::storage::folder::FolderBackend;
@@ -63,6 +65,11 @@ use crate::serve::ServeError;
 /// The managed storage root's variable: a `file://` folder or an `s3://` place. Unset or empty: no managed storage, and the
 /// commit path refuses every commit.
 pub const STORAGE_ROOT: &str = "KRISHIV_STORAGE_ROOT";
+
+/// The variable of the folder on this machine beside a root in an object store: a `file://` folder where pipelines
+/// keep their state and a table load its source file. Unset or empty: no pipelines and no loads on such a root.
+/// Refused with a root that is a folder, which holds both itself.
+pub const STORAGE_LOCAL_FOLDER: &str = "KRISHIV_STORAGE_LOCAL_FOLDER";
 
 /// The managed storage root: a folder, as `file:///<absolute path>/`, or a place in the object store's bucket, as
 /// `s3://<bucket>[/<prefix>]/`.
@@ -81,6 +88,8 @@ enum RootPlace {
         bucket: String,
         /// Ends in `/`, or is empty for the bucket's top.
         prefix: String,
+        /// The folder on this machine beside it ([`STORAGE_LOCAL_FOLDER`]).
+        local: Option<PathBuf>,
     },
 }
 
@@ -191,8 +200,32 @@ impl StorageRoot {
             place: RootPlace::Bucket {
                 bucket: bucket.to_owned(),
                 prefix,
+                local: None,
             },
         })
+    }
+
+    /// The root with the folder `raw` beside it ([`STORAGE_LOCAL_FOLDER`]), an address as [`StorageRoot::parse`]
+    /// takes one for a folder.
+    ///
+    /// # Errors
+    /// What is wrong with the address, never the address itself; or that this root is a folder.
+    pub fn with_local(mut self, raw: &str) -> Result<Self, String> {
+        let RootPlace::Bucket { local, .. } = &mut self.place else {
+            return Err(format!(
+                "only for a root in an object store; this {STORAGE_ROOT} is a folder and holds these files itself"
+            ));
+        };
+        match Self::parse(raw)?.place {
+            RootPlace::Folder(folder) => *local = Some(folder),
+            RootPlace::Bucket { .. } => {
+                return Err(
+                    "must be a `file://` folder of this machine (`file:///var/lib/krishiv/local/`)"
+                        .to_owned(),
+                );
+            }
+        }
+        Ok(self)
     }
 
     /// The root as an address, ending in `/`.
@@ -207,6 +240,16 @@ impl StorageRoot {
         match &self.place {
             RootPlace::Folder(folder) => Some(folder),
             RootPlace::Bucket { .. } => None,
+        }
+    }
+
+    /// The folder of this machine that pipelines and table loads use: the root itself when it is a folder, else the
+    /// one beside it ([`STORAGE_LOCAL_FOLDER`]), if any.
+    #[must_use]
+    pub fn local_folder(&self) -> Option<&Path> {
+        match &self.place {
+            RootPlace::Folder(folder) => Some(folder),
+            RootPlace::Bucket { local, .. } => local.as_deref(),
         }
     }
 
@@ -239,14 +282,14 @@ impl StorageRoot {
         }
     }
 
-    /// Makes the folder (`0700`, its parents as the umask gives) when it is absent; refuses one that is a
-    /// symbolic link, not a folder, or open to its group or other users (any of `0o077`). A place in a bucket needs
-    /// nothing made: `Ok`.
+    /// Makes [`StorageRoot::local_folder`] (`0700`, its parents as the umask gives) when it is absent; refuses one
+    /// that is a symbolic link, not a folder, or open to its group or other users (any of `0o077`). A place in a
+    /// bucket without such a folder needs nothing made: `Ok`.
     ///
     /// # Errors
     /// What is wrong, naming the folder.
     pub fn prepare(&self) -> Result<(), String> {
-        let Some(folder) = self.folder() else {
+        let Some(folder) = self.local_folder() else {
             return Ok(());
         };
         let name = folder.display();
@@ -391,8 +434,8 @@ impl Commits for ManagedCommits {
 }
 
 impl TableKeys for ManagedCommits {
-    fn offers(&self, org_id: Uuid, table: &TableRow) -> bool {
-        self.root.backend.place().is_some() && key_folder(&self.root, org_id, table).is_some()
+    fn offers(&self, org_id: Uuid, table: &TableRow, asker: Asker) -> bool {
+        self.root.backend.place(asker).is_some() && key_folder(&self.root, org_id, table).is_some()
     }
 
     fn cut<'a>(&'a self, ask: KeyAsk<'a>) -> KeyFuture<'a> {
@@ -746,6 +789,63 @@ mod tests {
         ] {
             assert!(StorageRoot::parse(bad).is_err(), "{bad}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn only_a_root_in_a_bucket_takes_a_folder_beside_it() -> TestResult {
+        let bucket = StorageRoot::parse("s3://bucket/lake/").or_fail("a root")?;
+        assert_eq!(bucket.local_folder(), None);
+        let both = bucket
+            .clone()
+            .with_local("file:///var/lib/krishiv/local")
+            .or_fail("a folder beside it")?;
+        assert_eq!(
+            both.local_folder(),
+            Some(Path::new("/var/lib/krishiv/local"))
+        );
+        // The tables stay in the bucket.
+        assert_eq!(both.url(), "s3://bucket/lake/");
+        assert_eq!(both.folder(), None);
+        assert_eq!(both.bucket_prefix(), Some("lake/"));
+        for bad in [
+            "s3://bucket/local/",
+            "/var/local/",
+            "file:///",
+            "file:///a/../b/",
+        ] {
+            assert!(bucket.clone().with_local(bad).is_err(), "{bad}");
+        }
+        let folder = StorageRoot::parse("file:///var/lake/").or_fail("a root")?;
+        assert_eq!(folder.local_folder(), Some(Path::new("/var/lake")));
+        let refused = folder
+            .with_local("file:///var/local/")
+            .err()
+            .ok_or("a folder root takes none")?;
+        assert!(refused.contains(STORAGE_ROOT), "{refused}");
+        Ok(())
+    }
+
+    #[test]
+    fn prepare_makes_the_folder_beside_a_root_in_a_bucket() -> TestResult {
+        // A test-only scratch folder with a random name, as in the test of a folder root below.
+        // nosemgrep: rust.lang.security.temp-dir.temp-dir
+        let dir = std::env::temp_dir().join(format!("krishiv-local-{}", Uuid::new_v4()));
+        let root = StorageRoot::parse("s3://bucket/lake/")
+            .and_then(|r| r.with_local(&format!("file://{}/local", dir.display())))
+            .or_fail("a root")?;
+        root.prepare().or_fail("made")?;
+        let folder = root.local_folder().ok_or("a folder")?;
+        let mode = std::fs::metadata(folder)
+            .or_fail("there")?
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o700);
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o755))
+            .or_fail("opened")?;
+        let open = root.prepare();
+        std::fs::remove_dir_all(&dir).or_fail("cleaned")?;
+        assert!(open.is_err_and(|e| e.contains("mode 0755")));
         Ok(())
     }
 

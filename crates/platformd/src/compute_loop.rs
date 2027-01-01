@@ -20,9 +20,10 @@
 //! that no row knows, is removed, at the start and every five minutes.
 //!
 //! With an engine that takes the catalog settings ([`LOCAL_ENGINE_CATALOGS`]), the compute-internal listener and
-//! the managed storage root ([`crate::managed::STORAGE_ROOT`]), a member declares its workspace's live catalogs ([`PlatformSpecs::with_catalogs`], `catalog_wiring`): the
-//! Iceberg root it reaches the listener at and its workspace's folder. Without any of the three it declares none
-//! (logged once), and a statement on it sees no workspace catalog. With [`LOCAL_ENGINE_STATEMENTS`] too, a new
+//! managed storage that members reach ([`MemberStorage`]: a folder, or an object store that cuts keys), a member
+//! declares its workspace's live catalogs ([`PlatformSpecs::with_catalogs`], `catalog_wiring`): the
+//! Iceberg root it reaches the listener at and its workspace's storage. Without any of the three it declares none
+//! (logged once, with the reason), and a statement on it sees no workspace catalog. With [`LOCAL_ENGINE_STATEMENTS`] too, a new
 //! member reaches those catalogs as each statement's owner (design C-6): it exchanges the statement assertion at the
 //! listener's statement token route rather than reading a member token.
 //!
@@ -65,6 +66,7 @@ use crate::compute_specs::{CatalogWiring, MemberCredentials, MemberEngine, Platf
 use crate::event_collectors::EventCollectors;
 use crate::install_authority::{InstallAuthority, ProgramCertificates};
 use crate::log_text::{error_text, log_error};
+use crate::member_storage::{MemberStorage, NoMemberStorage};
 use crate::serve::{LISTEN_COMPUTE_INTERNAL, ServeError, log};
 use crate::signer_keys::{Missing, SignerKeys};
 
@@ -395,7 +397,8 @@ impl Computes {
         Ok(())
     }
 
-    fn engine(&self) -> &MemberEngine {
+    /// The engine every member runs.
+    pub(crate) fn engine(&self) -> &MemberEngine {
         match self {
             Self::Local(c) => &c.engine,
             Self::Kubernetes(c) => &c.engine,
@@ -500,8 +503,8 @@ async fn start_limits(store: &Store, admission: &Admission) -> Result<(), StoreE
 /// [`WAIT_INSTALL`]; it never ends the process, and a fixed cause (a cgroup delegated, a volume mounted) is picked up
 /// at the next try. `compute_internal` is the base URL members reach the compute-internal listener at
 /// ([`LocalBackend::with_compute_internal`]); `None` when `serve` has no such listener. `users` learn of the
-/// signer once its key is published. `storage_folder` is the managed storage root's folder; `None` when `serve` has
-/// none. `admission` has the bounds of the limit on starts at once, written before the first pass, and when a start is
+/// signer once its key is published. `storage` is how members reach the managed storage, or why they do not.
+/// `admission` has the bounds of the limit on starts at once, written before the first pass, and when a start is
 /// slow. `metrics` counts how long starts waited. `listener_names` are the program-internal listener's
 /// ([`PlatformSpecs::new`]).
 #[expect(
@@ -514,7 +517,7 @@ pub(crate) async fn run(
     computes: Computes,
     compute_internal: Option<String>,
     users: SignerUsers,
-    storage_folder: Option<PathBuf>,
+    storage: Result<MemberStorage, NoMemberStorage>,
     readers: SignerReaders,
     admission: Admission,
     sizes: SizeList,
@@ -568,8 +571,8 @@ pub(crate) async fn run(
         listener_names,
     )
     .with_groups(store.clone());
-    let specs = match catalog_wiring(engine_catalogs, compute_internal.as_deref(), storage_folder) {
-        Some(wiring) => {
+    let specs = match catalog_wiring(engine_catalogs, compute_internal.as_deref(), storage) {
+        Ok(wiring) => {
             log(
                 "compute_loop",
                 &format!(
@@ -584,13 +587,10 @@ pub(crate) async fn run(
             );
             specs.with_catalogs(store.clone(), wiring)
         }
-        None => {
+        Err(reason) => {
             log(
                 "compute_loop",
-                &format!(
-                    "members declare no catalogs: needs {LOCAL_ENGINE_CATALOGS}=true, the compute-internal \
-                     listener and the managed storage root"
-                ),
+                &format!("members declare no catalogs: {reason}"),
             );
             specs
         }
@@ -710,20 +710,22 @@ fn log_sweep(sweep: &Result<Swept, SweepError>) {
 }
 
 /// The catalogs a member declares: the compute-internal listener's Iceberg root under `compute_internal` (its base
-/// URL, no final `/`, also the statement path's listener root) and the managed root's `storage_folder`; `None` without either, or when the engine does not
-/// take the catalog settings (`engine_catalogs`, [`LOCAL_ENGINE_CATALOGS`]).
+/// URL, no final `/`, also the statement path's listener root) and the members' `storage`. Without either,
+/// or when the engine does not take the catalog settings (`engine_catalogs`, [`LOCAL_ENGINE_CATALOGS`]), the reason.
 pub(crate) fn catalog_wiring(
     engine_catalogs: bool,
     compute_internal: Option<&str>,
-    storage_folder: Option<PathBuf>,
-) -> Option<CatalogWiring> {
+    storage: Result<MemberStorage, NoMemberStorage>,
+) -> Result<CatalogWiring, String> {
     if !engine_catalogs {
-        return None;
+        return Err(format!("needs {LOCAL_ENGINE_CATALOGS}=true"));
     }
-    let listener_root = compute_internal?.trim_end_matches('/');
-    Some(CatalogWiring {
+    let listener_root = compute_internal
+        .ok_or_else(|| format!("needs the compute-internal listener ({LISTEN_COMPUTE_INTERNAL})"))?
+        .trim_end_matches('/');
+    Ok(CatalogWiring {
         iceberg_root: format!("{listener_root}{ICEBERG_ROOT}/"),
-        storage_folder: storage_folder?,
+        storage: storage.map_err(|reason| reason.to_string())?,
         listener_root: listener_root.to_owned(),
     })
 }
@@ -845,35 +847,40 @@ mod tests {
 
     #[test]
     fn members_declare_catalogs_only_with_an_engine_that_takes_them_a_listener_and_a_root() {
-        let folder = PathBuf::from("/var/lib/krishiv/lake");
-        let wiring = catalog_wiring(true, Some("http://127.0.0.1:7443"), Some(folder.clone()));
+        let folder = MemberStorage::Folder("/var/lib/krishiv/lake".into());
+        let wiring = catalog_wiring(true, Some("http://127.0.0.1:7443"), Ok(folder.clone()));
         assert_eq!(
             wiring.as_ref().map(|w| w.iceberg_root.as_str()),
-            Some("http://127.0.0.1:7443/internal/compute/v1/iceberg/")
+            Ok("http://127.0.0.1:7443/internal/compute/v1/iceberg/")
         );
         assert_eq!(
             wiring.as_ref().map(|w| w.listener_root.as_str()),
-            Some("http://127.0.0.1:7443")
+            Ok("http://127.0.0.1:7443")
         );
-        assert_eq!(wiring.map(|w| w.storage_folder), Some(folder.clone()));
+        assert_eq!(wiring.map(|w| w.storage), Ok(folder.clone()));
         assert_eq!(
-            catalog_wiring(true, Some("http://[::1]:7443/"), Some(folder.clone()))
+            catalog_wiring(true, Some("http://[::1]:7443/"), Ok(folder.clone()))
                 .map(|w| w.iceberg_root),
-            Some("http://[::1]:7443/internal/compute/v1/iceberg/".to_owned()),
+            Ok("http://[::1]:7443/internal/compute/v1/iceberg/".to_owned()),
             "a final `/` on the base is not doubled"
         );
         assert!(
-            catalog_wiring(false, Some("http://127.0.0.1:7443"), Some(folder.clone())).is_none(),
+            catalog_wiring(false, Some("http://127.0.0.1:7443"), Ok(folder.clone()))
+                .is_err_and(|e| e.contains(LOCAL_ENGINE_CATALOGS)),
             "an engine without the catalog settings refuses them at start: none declared"
         );
         assert!(
-            catalog_wiring(true, None, Some(folder)).is_none(),
+            catalog_wiring(true, None, Ok(folder))
+                .is_err_and(|e| e.contains(LISTEN_COMPUTE_INTERNAL)),
             "no listener"
         );
-        assert!(
-            catalog_wiring(true, Some("http://127.0.0.1:7443"), None).is_none(),
-            "no storage root"
-        );
+        for reason in [NoMemberStorage::NoRoot, NoMemberStorage::StaticKeys] {
+            assert_eq!(
+                catalog_wiring(true, Some("http://127.0.0.1:7443"), Err(reason)).err(),
+                Some(reason.to_string()),
+                "the log says why"
+            );
+        }
     }
 
     #[test]

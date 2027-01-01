@@ -117,6 +117,8 @@
   "rootsAsk": "Ask your administrator for this file.",
   "rootsAdmin": "This server's certificate is its administrator's. If a public authority did not issue it, ask them for its root.",
   "recordsBufferFullNote": "The records collector’s buffer is full, so it has stopped reading. Query records arrive late until the platform takes what is waiting.",
+  "managedTablesStaticKeysNote": "Statements on this compute do not see the managed tables. They are in an object store that gives no short-lived keys. Whoever runs the installation can turn them on.",
+  "managedTablesEngineTooOldNote": "Statements on this compute do not see the managed tables. They are in an object store, which needs engine 0.4.0 or later.",
   "unreachableNote": "The platform's health check cannot reach this server: {reason}. Clients may still reach it; its administrator can tell.",
   "endpointsNotRegistered": "Its administrator registered no Flight SQL address, so only Spark Connect is shown.",
   "viewNotRunning": "Shown while it runs; it is {state} now.",

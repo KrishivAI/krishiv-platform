@@ -40,6 +40,17 @@ test("compute detail: a full collector buffer is warned about", async ({ page })
   await fitsEverywhere(page, note);
 });
 
+test("compute detail: says why the managed tables are missing", async ({ page }) => {
+  await open(page, "/w/acme/computes/etl-m", {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/etl-m": {
+      json: { ...COMPUTES.items[0], managed_tables_reason: "static_keys" },
+    },
+  });
+  const note = page.getByText("an object store that gives no short-lived keys");
+  await expect(note).toBeVisible();
+  await fitsEverywhere(page, note);
+});
+
 test("router off: a member's own address, only the clients it publishes, and why", async ({ page }) => {
   // computes: router off, endpoints are host:port with port null; Flight SQL unpublished, loopback only.
   const off = {

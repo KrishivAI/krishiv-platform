@@ -425,7 +425,8 @@ impl Pipelines {
         let Some(root) = self.storage.managed(caller.org_id, ws)? else {
             return Err(wrong(
                 "storage",
-                "is needed: this installation has no storage of its own for pipelines",
+                "is needed: this installation has no folder of its own for pipelines (KRISHIV_STORAGE_ROOT, or \
+                 KRISHIV_STORAGE_LOCAL_FOLDER when the root is in an object store)",
             ));
         };
         let folder = root

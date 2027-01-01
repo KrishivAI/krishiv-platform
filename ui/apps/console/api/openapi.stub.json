@@ -33187,6 +33187,11 @@
             "enum": ["records_buffer_full", null],
             "description": "`records_buffer_full` while a live member's records collector has a full buffer and has stopped reading, so records arrive late; null otherwise."
           },
+          "managed_tables_reason": {
+            "type": ["string", "null"],
+            "enum": ["static_keys", "engine_too_old", null],
+            "description": "Why this compute reaches none of the managed tables while they are in an object store: `static_keys`, the store gives no short-lived keys; `engine_too_old`, the engine does not keep one person's key from another. Null otherwise and for a `registered` compute."
+          },
           "last_failure": {
             "type": ["object", "null"],
             "properties": {

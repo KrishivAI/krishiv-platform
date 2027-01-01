@@ -22,7 +22,7 @@ use super::listeners::{check_plain_listener, forwarded, listen_loopback, publish
 use crate::backup::targets::BackupSettings;
 use crate::compute_loop::Computes;
 use crate::config::console_url;
-use crate::managed::{STORAGE_ROOT, StorageRoot};
+use crate::managed::{STORAGE_LOCAL_FOLDER, STORAGE_ROOT, StorageRoot};
 use crate::object_store::ObjectStoreConfig;
 use crate::programs_tls::ProgramsTlsConfig;
 use crate::root_key::RootKeyFiles;
@@ -183,7 +183,8 @@ pub struct ServeConfig {
     /// sandbox asked to start stays starting.
     pub sandboxes: Option<SandboxSettings>,
     /// The managed storage root ([`crate::managed::STORAGE_ROOT`]); `None`: the Iceberg commit path refuses every
-    /// commit, and the start logs a warning.
+    /// commit, and the start logs a warning. A root in the object store carries the folder beside it
+    /// ([`STORAGE_LOCAL_FOLDER`]).
     pub storage_root: Option<StorageRoot>,
     /// The sample bundle's folder ([`SAMPLES_DIR`]); `None`: no bundle.
     pub samples_dir: Option<PathBuf>,
@@ -291,6 +292,15 @@ impl ServeConfig {
         if let Some(root) = &storage_root {
             root.check_store(object_store.as_ref()).map_err(bad_root)?;
         }
+        let local_folder = var(STORAGE_LOCAL_FOLDER).filter(|folder| !folder.is_empty());
+        let bad_folder = |e: String| ServeError::Config(format!("{STORAGE_LOCAL_FOLDER}: {e}"));
+        let storage_root = match (storage_root, local_folder) {
+            (Some(root), Some(folder)) => Some(root.with_local(&folder).map_err(bad_folder)?),
+            (None, Some(_)) => {
+                return Err(bad_folder(format!("set, but {STORAGE_ROOT} is not")));
+            }
+            (root, None) => root,
+        };
         let settings = Settings::from_vars(&var)?;
         let mut config = Self {
             app: url(APP_URL_FILE)?,

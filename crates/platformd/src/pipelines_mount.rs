@@ -3,6 +3,7 @@
 //! What the pipeline routes ask of the installation: the folder a workspace's own pipelines keep their state in, and
 //! the loop that sweeps their deploys and the runs their jobs left.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -27,7 +28,7 @@ use uuid::Uuid;
 use crate::install_authority::InstallAuthority;
 use crate::job_grants::HeldOnJobs;
 use crate::log_text::log_error;
-use crate::managed::StorageRoot;
+use crate::member_storage::folder_url;
 use crate::pipeline_engine::PipelineEngine;
 use crate::pipeline_runs::{EngineRuns, JobQueue};
 use crate::pipeline_sources::CatalogSources;
@@ -165,16 +166,17 @@ async fn count_use(pipelines: &Pipelines) {
 
 /// The pipeline routes' state over this process's modules.
 ///
-/// `members` opens the calls to the engines that carry the runs out; `None` refuses every run.
+/// `local` is the folder of this machine that the workspaces' own pipelines keep their state in; without one a
+/// pipeline cannot be made. `members` opens the calls to the engines that carry the runs out; `None` refuses every run.
 pub(crate) fn pipelines(
     store: &Store,
-    root: Option<&StorageRoot>,
+    local: Option<&Path>,
     members: Option<&Arc<dyn MemberAdmin>>,
 ) -> Pipelines {
     let pipelines = Pipelines::new(
         store.clone(),
         Arc::new(RoleCheck::new(store.clone())),
-        Arc::new(ManagedFolders(root.map(|root| root.url().to_owned()))),
+        Arc::new(ManagedFolders(local.map(folder_url))),
     )
     .with_events(
         Arc::new(followed(store)),
@@ -227,7 +229,7 @@ impl Calendar for JobCalendar {
     }
 }
 
-/// The installation's managed storage, by the address of its root; it ends in `/`.
+/// The installation's folder for pipelines, as an address that ends in `/`.
 struct ManagedFolders(Option<String>);
 
 /// The folder of workspace `workspace`'s own pipelines under the storage root `root`, which ends in `/`.
@@ -274,13 +276,13 @@ mod tests {
 
     #[test]
     fn a_workspace_keeps_its_pipelines_under_its_own_folder() -> Result<(), String> {
-        for root in ["s3://lake/prod/", "file:///var/lib/krishiv/lake/"] {
-            let root = StorageRoot::parse(root)?;
-            assert_eq!(
-                managed(Some(root.url())).map_err(|e| e.message().to_owned())?,
-                Some(format!("{}o/{ORG}/w/{WORKSPACE}/_pipelines", root.url()))
-            );
-        }
+        let root = folder_url(Path::new("/var/lib/krishiv/lake"));
+        assert_eq!(
+            managed(Some(&root)).map_err(|e| e.message().to_owned())?,
+            Some(format!(
+                "file:///var/lib/krishiv/lake/o/{ORG}/w/{WORKSPACE}/_pipelines"
+            ))
+        );
         Ok(())
     }
 

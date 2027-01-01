@@ -117,6 +117,8 @@
   "rootsAsk": "[Åšk ýöür ádmîñîštrátör för thîš fîlé. ·············]",
   "rootsAdmin": "[Thîš šérvér'š çértîfîçáté îš îtš ádmîñîštrátör'š. Îf á püblîç áüthörîtý dîd ñöt îššüé ît, ášk thém för îtš rööt. ···········································]",
   "recordsBufferFullNote": "[Thé réçördš çölléçtör’š büffér îš füll, šö ît háš štöppéd réádîñg. Qüérý réçördš árrîvé láté üñtîl thé plátförm tákéš whát îš wáîtîñg. ····················································]",
+  "managedTablesStaticKeysNote": "[Štátéméñtš öñ thîš çömpüté dö ñöt šéé thé máñágéd tábléš. Théý áré îñ áñ öbjéçt štöré thát gîvéš ñö šhört-lîvéd kéýš. Whöévér rüñš thé îñštállátîöñ çáñ türñ thém öñ. ································································]",
+  "managedTablesEngineTooOldNote": "[Štátéméñtš öñ thîš çömpüté dö ñöt šéé thé máñágéd tábléš. Théý áré îñ áñ öbjéçt štöré, whîçh ñéédš éñgîñé 0.4.0 ör látér. ···············································]",
   "unreachableNote": "[Thé plátförm'š héálth çhéçk çáññöt réáçh thîš šérvér: {reason}. Çlîéñtš máý štîll réáçh ît; îtš ádmîñîštrátör çáñ téll. ··············································]",
   "endpointsNotRegistered": "[Îtš ádmîñîštrátör régîštéréd ñö Flîght ŠQL áddréšš, šö öñlý Špárk Çöññéçt îš šhöwñ. ································]",
   "viewNotRunning": "[Šhöwñ whîlé ît rüñš; ît îš {state} ñöw. ··············]",

@@ -121,6 +121,8 @@ export const rootsNote = (values: { file: string | number }): string => msg("com
 export const rootsAsk = (): string => msg("computes", "rootsAsk", "Ask your administrator for this file.");
 export const rootsAdmin = (): string => msg("computes", "rootsAdmin", "This server's certificate is its administrator's. If a public authority did not issue it, ask them for its root.");
 export const recordsBufferFullNote = (): string => msg("computes", "recordsBufferFullNote", "The records collector’s buffer is full, so it has stopped reading. Query records arrive late until the platform takes what is waiting.");
+export const managedTablesStaticKeysNote = (): string => msg("computes", "managedTablesStaticKeysNote", "Statements on this compute do not see the managed tables. They are in an object store that gives no short-lived keys. Whoever runs the installation can turn them on.");
+export const managedTablesEngineTooOldNote = (): string => msg("computes", "managedTablesEngineTooOldNote", "Statements on this compute do not see the managed tables. They are in an object store, which needs engine 0.4.0 or later.");
 export const unreachableNote = (values: { reason: string | number }): string => msg("computes", "unreachableNote", "The platform's health check cannot reach this server: {reason}. Clients may still reach it; its administrator can tell.", values);
 export const endpointsNotRegistered = (): string => msg("computes", "endpointsNotRegistered", "Its administrator registered no Flight SQL address, so only Spark Connect is shown.");
 export const viewNotRunning = (values: { state: string | number }): string => msg("computes", "viewNotRunning", "Shown while it runs; it is {state} now.", values);

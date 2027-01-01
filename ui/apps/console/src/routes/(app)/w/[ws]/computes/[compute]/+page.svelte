@@ -338,6 +338,16 @@
         <p>{m.recordsBufferFullNote()}</p>
       </div>
     {/if}
+    {#if c.managed_tables_reason}
+      <div class="k-callout k-callout--warn" role="status">
+        <Icon name="warn" />
+        <p>
+          {c.managed_tables_reason === "static_keys"
+            ? m.managedTablesStaticKeysNote()
+            : m.managedTablesEngineTooOldNote()}
+        </p>
+      </div>
+    {/if}
     {#if failed}
       <ErrorState
         error={failed.error}

@@ -8,7 +8,7 @@ use krishiv_platform_api::internal::{
     InternalCaller, Profile, Program, ProgramCaller, TokenCaller, TokenKind,
 };
 use krishiv_platform_catalog::iceberg::keys::{
-    ACCESS, Access, DELEGATION, KeyAsk, KeyError, KeyFuture, StorePlace, TableKey, TableKeys,
+    ACCESS, Access, Asker, DELEGATION, KeyAsk, KeyError, KeyFuture, StorePlace, TableKey, TableKeys,
 };
 use krishiv_platform_ext::storage::VendedKey;
 use krishiv_platform_types::clock::Clock as _;
@@ -38,10 +38,15 @@ pub(crate) struct FakeKeys {
     clock: Arc<ManualClock>,
     reply: Mutex<Reply>,
     asked: Mutex<Vec<(Uuid, Uuid, Access)>>,
+    /// For whom, offers included.
+    askers: Mutex<Vec<Asker>>,
 }
 
 impl TableKeys for FakeKeys {
-    fn offers(&self, _: Uuid, _: &TableRow) -> bool {
+    fn offers(&self, _: Uuid, _: &TableRow, asker: Asker) -> bool {
+        if let Ok(mut askers) = self.askers.lock() {
+            askers.push(asker);
+        }
         !matches!(self.reply.lock().as_deref(), Ok(Reply::None))
     }
 
@@ -49,6 +54,9 @@ impl TableKeys for FakeKeys {
         Box::pin(async move {
             if let Ok(mut asked) = self.asked.lock() {
                 asked.push((ask.org_id, ask.principal_id, ask.access));
+            }
+            if let Ok(mut askers) = self.askers.lock() {
+                askers.push(ask.asker);
             }
             let reply = self.reply.lock().map_or(Reply::Refused, |r| *r);
             match reply {
@@ -119,6 +127,7 @@ impl Keyed {
             clock: clock.clone(),
             reply: Mutex::default(),
             asked: Mutex::default(),
+            askers: Mutex::default(),
         });
         t.memory.keys = Some(keys.clone());
         Ok(Self {
@@ -286,6 +295,31 @@ async fn a_loads_key_does_what_the_caller_may() -> TestResult {
         k.internal = Some(other);
         k.get(every(), LOAD, &[DELEGATED]).await?;
         assert_eq!(k.asked()?, [Access::ReadWrite], "{:?}", k.internal);
+    }
+    Ok(())
+}
+
+/// Only our computes get a key for the store's own address; everybody else is a client, whatever listener they use.
+#[tokio::test]
+async fn a_key_is_for_a_compute_only_when_our_engine_asks() -> TestResult {
+    let mut k = Keyed::new().await?;
+    let cases = [
+        (None, Asker::Client),
+        (Some(holder(TokenKind::Compute)), Asker::Compute),
+        (Some(holder(TokenKind::Statement)), Asker::Compute),
+        (Some(holder(TokenKind::Collector)), Asker::Client),
+        (
+            Some(holder(TokenKind::Sandbox(Profile::Session))),
+            Asker::Client,
+        ),
+    ];
+    for (internal, asker) in cases {
+        k.internal = internal;
+        for (path, headers, times) in [(LOAD, &[DELEGATED][..], 2), (CREDENTIALS, &[], 1)] {
+            k.get(every(), path, headers).await?;
+            let askers = std::mem::take(&mut *k.keys.askers.lock().map_err(|e| e.to_string())?);
+            assert_eq!(askers, vec![asker; times], "{path} {:?}", k.internal);
+        }
     }
     Ok(())
 }

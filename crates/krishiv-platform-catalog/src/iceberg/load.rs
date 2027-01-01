@@ -37,7 +37,9 @@ use crate::iceberg::commit::route::{defect, stored};
 use crate::iceberg::commit::swap::Committer;
 use crate::iceberg::error::IcebergError;
 use crate::iceberg::gate::{Object, Verb};
-use crate::iceberg::keys::{Access, KeyAsk, Refusals, TableKey, asks_for_keys, live_buckets};
+use crate::iceberg::keys::{
+    Access, Asker, KeyAsk, Refusals, TableKey, asks_for_keys, live_buckets,
+};
 use crate::iceberg::routes::{
     Asked, Call, Caught, IcebergState, Want, caller, no_table, open_any_for, path,
 };
@@ -191,10 +193,11 @@ async fn load(
             branch_id: held.as_ref().map(|h| h.branch_id),
         })
     };
+    let asker = Asker::of(engine);
     let keys = state
         .commits
         .keys()
-        .filter(|k| asks_for_keys(headers) && k.offers(caller.org_id, &table));
+        .filter(|k| asks_for_keys(headers) && k.offers(caller.org_id, &table, asker));
     let asked = headers
         .get(header::IF_NONE_MATCH)
         .and_then(|v| v.to_str().ok());
@@ -233,6 +236,7 @@ async fn load(
                 principal_id: caller.principal_id,
                 table: &table,
                 access,
+                asker,
                 support_id,
             };
             match keys.cut(ask).await {

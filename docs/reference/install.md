@@ -339,9 +339,39 @@ KRISHIV_STORAGE_ROOT=s3://<bucket>/<prefix>/
 - The key in `KRISHIV_OBJECT_STORE_CREDENTIALS_FILE` needs `s3:ListBucket` on the bucket as well. Without it S3 answers
   `403` for a file that is not there, and the system health shows storage as failing.
 
-Two limits in this version. Computes that `platformd` starts get no catalog of the managed tables while the root is in
-an object store, so their SQL does not see those tables. And uploaded files cannot be loaded into tables there. Keep the
-folder if you need either.
+### Computes with managed tables in an object store
+
+A compute that `platformd` starts reads and writes these tables with short-lived keys. Each key opens one table, for the
+person who runs the statement, and only as far as their rights go. No compute is given the store's own key, and a
+statement cannot read an `s3://` path by itself. This needs:
+
+- `KRISHIV_OBJECT_STORE_KEY_MODE=sts`. With `static` the computes start, and statements on them do not see the managed
+  tables. The log and the compute's page say so.
+- an engine of 0.4.0 or later, with `KRISHIV_COMPUTES_LOCAL_ENGINE_CATALOGS`, `KRISHIV_COMPUTES_LOCAL_ENGINE_STATEMENTS`
+  and `KRISHIV_COMPUTES_LOCAL_ENGINE_PIPELINES` all `true`. With an older engine it is as with `static`.
+- `KRISHIV_OBJECT_STORE_URL` as an address that the computes reach too. They are given this one, not the public one.
+
+Pipelines keep their state on a disk, and a table load keeps the uploaded file there while it runs. For both, name a
+folder of this machine, on a volume that outlives the container:
+
+```text
+KRISHIV_STORAGE_LOCAL_FOLDER=file:///var/lib/krishiv/local/
+```
+
+Without it a pipeline needs a storage folder of its own, and uploaded files cannot be loaded into tables. The setting is
+refused when the root is a folder, which holds these files itself.
+
+Limits in this version:
+
+- **The root does not move.** Once there are managed tables in a folder, `platformd` does not start with a root in an
+  object store: the tables would be listed and could not be read. Choose the object store for a new install, or export
+  the tables, delete them for good and load them again.
+- **On MinIO a compute's write key can overwrite files of the same table.** It cannot delete files, and it reaches no
+  other table. MinIO's STS refuses the condition that would prevent the overwrite; on AWS the key carries it.
+- **AWS is not tested.** The `aws` dialect has not been run against AWS yet.
+- **A right that is taken away** ends with the next statement. A key that is already out works until it expires, so a
+  statement that is running can finish.
+- **A table that a tag policy filters or masks for the caller** gives them no key. The answer is `403 KRISHIV_POLICY_REQUIRES_ENGINE`.
 
 **Set the root before the first table is made.** Tables keep the place they were made in. `platformd` does not move
 them, and a table made under another root can no longer be read or changed through it.

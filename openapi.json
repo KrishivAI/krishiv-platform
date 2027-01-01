@@ -4247,6 +4247,13 @@
             "$ref": "#/components/schemas/ComputeLimits",
             "description": "The compute's own limits."
           },
+          "managed_tables_reason": {
+            "description": "Why this compute reaches none of the managed tables while they are in an object store: `static_keys`, the store\ngives no short-lived keys; `engine_too_old`, the engine does not keep one person's key from another. Null\notherwise and for a `registered` compute.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "mode": {
             "$ref": "#/components/schemas/ComputeMode",
             "description": "`auto`: Auto may move `idle_timeout` and `limits.concurrency` within `auto`, except a field in `pinned`."

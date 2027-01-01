@@ -48,7 +48,8 @@ all its addresses and Docker offers the ports on `127.0.0.1`. To let other machi
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `KRISHIV_STORAGE_ROOT` | not set: no managed tables | Where managed tables are kept, for example `file:///var/lib/krishiv/` |
+| `KRISHIV_STORAGE_ROOT` | not set: no managed tables | Where managed tables are kept, for example `file:///var/lib/krishiv/`, or `s3://<bucket>/<prefix>/` in the [object store](#object-store) |
+| `KRISHIV_STORAGE_LOCAL_FOLDER` | not set | Only with `KRISHIV_STORAGE_ROOT` in an object store: a folder of this machine, `file:///...`, for the state of pipelines and the files of table loads. Without it there are neither |
 | `KRISHIV_SAMPLES_DIR` | not set | The sample data; needs `KRISHIV_STORAGE_ROOT` |
 | `KRISHIV_AUTHORITY_DIR` | not set | The platform's own keys. Required when computes are set up |
 

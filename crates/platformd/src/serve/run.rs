@@ -363,7 +363,7 @@ impl Started {
         let mut computes = tokio::spawn({
             let stop = at(staged.clone(), 1);
             let store = self.store.clone();
-            let storage_folder = self.storage_folder;
+            let member_storage = self.member_storage;
             let readers = SignerReaders {
                 keys: Some(self.keys.clone()),
                 slot: self.signer,
@@ -397,7 +397,7 @@ impl Started {
                         computes,
                         compute_internal_url,
                         signer_users,
-                        storage_folder,
+                        member_storage,
                         readers,
                         admission,
                         sizes,

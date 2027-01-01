@@ -14,7 +14,7 @@ use krishiv_platform_store::Store;
 
 use crate::backup::{health::BackupPart, routes as backup_routes};
 use crate::install_authority::InstallAuthority;
-use crate::managed::STORAGE_ROOT;
+use crate::managed::{STORAGE_LOCAL_FOLDER, STORAGE_ROOT, StorageRoot};
 use crate::mounts::PublicState;
 use crate::serve::storage::StorageHealth;
 use crate::serve::{AUTHORITY_DIR, RELEASE, ServeConfig, ServeError};
@@ -37,13 +37,20 @@ pub(in crate::serve) fn mount(
     storage: StorageHealth,
     authority: Option<&Arc<InstallAuthority>>,
 ) -> Result<ApiRouter<PublicState>, ServeError> {
-    // Mounted here only (self-hosted).
+    // A root in the object store has no disk of its own, but the folder beside it has.
+    let beside = config
+        .storage_root
+        .as_ref()
+        .filter(|root| root.folder().is_none())
+        .and_then(StorageRoot::local_folder);
     let disk_folders = storage
         .kept_root
         .as_ref()
         .map(|r: &KeptRoot| (r.folder().to_owned(), STORAGE_ROOT))
         .into_iter()
+        .chain(beside.map(|folder| (folder.to_owned(), STORAGE_LOCAL_FOLDER)))
         .chain(config.authority_dir.clone().map(|d| (d, AUTHORITY_DIR)));
+    // Mounted here only (self-hosted).
     let system_health = SystemHealth::new(env!("CARGO_PKG_VERSION"), &RELEASE.to_string())
         .part(Arc::new(DatabasePart::new(store.clone(), RELEASE)))
         .part(Arc::new(storage.part))

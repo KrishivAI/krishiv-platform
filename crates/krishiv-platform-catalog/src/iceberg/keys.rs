@@ -12,8 +12,8 @@
 //! **A key outlives a revoke.** Revoking a grant stops the next key, not one already handed out: that one works
 //! until its end, 15 minutes at most after it was cut.
 //!
-//! **An install without keys** (a folder, one shared store key, or no public address of the store) answers with an
-//! empty `config` and an empty list. A store that gives keys but failed now is a `503`, never a load without them:
+//! **An install without keys** (a folder, one shared store key, or, for a client outside the platform, no public
+//! address of the store; our computes use the store's own address) answers with an empty `config` and an empty list. A store that gives keys but failed now is a `503`, never a load without them:
 //! a client would take that for an install without keys and fail on its first read.
 //!
 //! **`304` and keys.** A client that kept its answer kept its key, so the `ETag` holds the ten minutes the key ends
@@ -87,6 +87,22 @@ impl Access {
     }
 }
 
+/// Where the key is used, which decides the store address it needs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asker {
+    /// A client outside the platform: it needs the store's public address.
+    Client,
+    /// One of our computes, inside the install's network.
+    Compute,
+}
+
+impl Asker {
+    /// By whether the caller is one of our engines.
+    pub(crate) const fn of(engine: bool) -> Self {
+        if engine { Self::Compute } else { Self::Client }
+    }
+}
+
 /// One key asked for, after the caller's access was checked.
 #[derive(Debug, Clone, Copy)]
 pub struct KeyAsk<'a> {
@@ -100,14 +116,16 @@ pub struct KeyAsk<'a> {
     pub table: &'a TableRow,
     /// What it is for.
     pub access: Access,
+    /// Where it is used.
+    pub asker: Asker,
     /// The request's support id, for the key's record.
     pub support_id: &'a str,
 }
 
-/// Where a client finds the store.
+/// Where the key's holder finds the store.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StorePlace {
-    /// The store's public address.
+    /// The store's address as the holder reaches it.
     pub endpoint: String,
     /// Its region.
     pub region: String,
@@ -252,8 +270,8 @@ pub type KeyFuture<'a> =
 
 /// Cuts the keys of tables; `platformd` implements it over the install's object store.
 pub trait TableKeys: Send + Sync {
-    /// Whether this table's store gives keys, so that a client asking for them gets one or an error.
-    fn offers(&self, org_id: Uuid, table: &TableRow) -> bool;
+    /// Whether this table's store gives keys to `asker`, so that one asking for them gets one or an error.
+    fn offers(&self, org_id: Uuid, table: &TableRow, asker: Asker) -> bool;
 
     /// The key asked for, or `None` where the store gives none. The caller's access was checked in this request; the
     /// key's record is committed before it is returned.
@@ -356,6 +374,7 @@ async fn credentials(
     headers: &HeaderMap,
     support_id: &str,
 ) -> Result<LoadCredentialsResponse, IcebergError> {
+    let asker = Asker::of(caught.is_engine());
     let (caller, cap) = caller(caught)?;
     let (prefix, namespace, name) = path(names)?;
     let access = asked_access(headers)?;
@@ -410,6 +429,7 @@ async fn credentials(
             principal_id: caller.principal_id,
             table: &table,
             access,
+            asker,
             support_id,
         })
         .await;

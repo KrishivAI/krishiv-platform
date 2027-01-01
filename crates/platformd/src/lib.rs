@@ -43,6 +43,7 @@ pub mod mcp_proposals;
 pub mod mcp_reads;
 pub mod mcp_statements;
 pub mod mcp_tokens;
+pub mod member_storage;
 
 mod cli;
 pub mod ext;

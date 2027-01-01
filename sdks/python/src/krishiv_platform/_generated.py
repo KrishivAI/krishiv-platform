@@ -917,6 +917,7 @@ class Compute(TypedDict):
     kind: Required[str]
     last_failure: NotRequired[Union["LastFailure", None]]
     limits: Required["ComputeLimits"]
+    managed_tables_reason: NotRequired[Union[str, None]]
     mode: Required["ComputeMode"]
     name: Required[str]
     owner_principal: Required["ComputePrincipal"]

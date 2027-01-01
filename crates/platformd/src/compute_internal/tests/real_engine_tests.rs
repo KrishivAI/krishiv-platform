@@ -37,7 +37,9 @@ use krishiv_platform_api::FrameConfig;
 use krishiv_platform_catalog::iceberg::address::Prefix;
 use krishiv_platform_catalog::samples::bundle::DirBundle;
 use krishiv_platform_catalog::samples::install::install;
-use krishiv_platform_computes::catalog_settings::{CatalogAuth, CatalogInputs, catalog_settings};
+use krishiv_platform_computes::catalog_settings::{
+    CatalogAuth, CatalogInputs, CatalogStorage, catalog_settings,
+};
 use krishiv_platform_computes::statement_api::{
     ConnectEngine, EngineFailure, NOT_BY_NAME, Progress, READ_ONLY, READ_ONLY_POSITION_MESSAGE,
     StatementEngine, Submission, Submitted, Target,
@@ -583,7 +585,7 @@ impl Lab {
             iceberg_root: &format!("http://{address}{ICEBERG_ROOT}/"),
             workspace_name: "w",
             catalogs: &names,
-            managed_folder: &folder,
+            storage: CatalogStorage::Folder(&folder),
             auth: CatalogAuth::MemberToken,
         })?;
         let authority = Authority::create("e5-test", SystemTime::now())?;
