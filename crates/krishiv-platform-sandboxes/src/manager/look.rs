@@ -402,7 +402,19 @@ impl Inner {
                     in_time(GRACE + AGENT_LIMIT, agent.stop(GRACE)).await
                 };
                 match stopping.await {
-                    Ok(_) => closed = true,
+                    Ok(status) => {
+                        closed = true;
+                        over = true;
+                        if row.end.is_none() {
+                            // Its start failed after the code had what it starts with: the code may have run to its end.
+                            let Some(mut fenced) = self.fence(claim).await? else {
+                                return Ok(());
+                            };
+                            let finished_at = agent_time(status.ended_at_ms, self.now());
+                            fenced.ended(status.end, finished_at).await?;
+                            row = fenced.commit().await?;
+                        }
+                    }
                     Err(error) => {
                         tracing::info!(sandbox_id = %row.key.id, cause = %cause::of_agent(&error), "an ended sandbox's agent does not stop");
                     }

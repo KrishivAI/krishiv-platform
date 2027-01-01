@@ -93,6 +93,14 @@ pub fn resource_name_key(name: &str) -> Result<String, ResourceNameError> {
     Ok(key)
 }
 
+/// Whether a code point may be in a stored name of the catalog: not U+0000 (Postgres refuses it in `text`), and
+/// assigned and not private use in the pinned Unicode version, so the stored key cannot change under a later
+/// version's NFC.
+#[must_use]
+pub fn in_names(c: char) -> bool {
+    c != '\0' && unicode_normalization::char::is_public_assigned(c)
+}
+
 /// The name's form in NFC (on input and on every lookup, before the fold).
 #[must_use]
 pub fn nfc(name: &str) -> String {

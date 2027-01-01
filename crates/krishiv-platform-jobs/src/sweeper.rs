@@ -46,7 +46,9 @@ use crate::model::TaskKind;
 use crate::outcome;
 use crate::reaper::{Work, work_of};
 use crate::record;
-use crate::scheduler::{Actor, HeldTx as _, Holder, STATEMENT_ENDED, attempt_key};
+use crate::scheduler::{
+    Actor, HeldTx as _, Holder, LEASE, STATEMENT_ENDED, attempt_key, work_open,
+};
 
 /// The live rows that no engine event reached, of statements that are over, each with its end: the statement's
 /// record, else its attempt's end. By the attempt's own session, as a retry has the same run and task. `$1` is
@@ -502,7 +504,7 @@ impl Sweeper<'_> {
         Ok(true)
     }
 
-    /// The ended attempts of every organization whose session's close is owed, in random order and at most 1,000: a
+    /// The ended attempts of every organization whose session's close or sandbox's end is owed, in random order and at most 1,000: a
     /// session that never closes does not keep the others from their turn. A lost attempt whose retry is held back is
     /// not among them: that close is the Reaper's ([`crate::reaper::Reaper::confirm`]).
     ///
@@ -512,20 +514,22 @@ impl Sweeper<'_> {
         let kinds: Vec<&str> = self.kinds.iter().map(|k| k.as_str()).collect();
         let mut tx = self.store.cross_organization().await?;
         let rows = sqlx::query(
-            "SELECT org_id, workspace_id, run_id, task_key, repair_pass, attempt, task_kind, compute_id, \
+            concat!("SELECT org_id, workspace_id, run_id, task_key, repair_pass, attempt, task_kind, compute_id, \
                     engine_session_id AS open_session, engine_server_session_id, engine_member_id, query_ids, \
-                    statement_index, executor_ref \
+                    statement_index, executor_ref, \
+                    coalesce(ended_at < clock_timestamp() - make_interval(secs => $3), false) AS let_go \
              FROM task_attempts a \
-             WHERE engine_session_id IS NOT NULL AND session_closed_at IS NULL \
+             WHERE ", work_open!("a"), " \
                AND state NOT IN ('pending', 'waiting', 'running') AND task_kind = ANY($1) \
                AND NOT EXISTS (SELECT 1 FROM task_attempts n \
                                WHERE n.org_id = a.org_id AND n.workspace_id = a.workspace_id AND n.run_id = a.run_id \
                                  AND n.task_key = a.task_key AND n.repair_pass = a.repair_pass \
                                  AND n.attempt = a.attempt + 1 AND n.state = 'waiting') \
-             ORDER BY random() LIMIT $2",
+             ORDER BY random() LIMIT $2"),
         )
         .bind(kinds)
         .bind(OWED)
+        .bind(LEASE.as_secs_f64())
         .fetch_all(&mut *tx)
         .await?;
         tx.rollback().await?;
@@ -547,7 +551,7 @@ impl Sweeper<'_> {
         Ok(owed)
     }
 
-    /// Records that the session of `owed` is confirmed closed; its attempt's retry is then Dispatch's to claim.
+    /// Records that the session or sandbox of `owed` is confirmed over; its attempt's retry is then Dispatch's to claim.
     ///
     /// # Errors
     /// The database.

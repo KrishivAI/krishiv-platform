@@ -511,9 +511,12 @@ impl<B: StorageBackend> Files<B> {
             match self.backend.read(&key, max).await {
                 Ok(bytes) => break (found, bytes),
                 // The copy worker moved the object between the look at the row and the read: look again.
-                Err(e @ StorageError::NotFound { .. }) => match waits.next() {
+                Err(StorageError::NotFound { .. }) => match waits.next() {
                     Some(wait) => tokio::time::sleep(wait).await,
-                    None => return Err(storage_refusal(&e)),
+                    None => {
+                        tracing::warn!("a file's object is not in the store");
+                        return Err(ApiError::not_found());
+                    }
                 },
                 Err(StorageError::TooLargeToRead { .. }) => {
                     return Err(ApiError::new(

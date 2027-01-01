@@ -446,6 +446,20 @@ async fn a_repair_waits_for_the_old_session_or_for_a_person_to_accept_it() -> Te
 }
 
 #[tokio::test]
+async fn a_repair_waits_for_the_old_sandbox_or_for_a_person_to_accept_it() -> TestResult {
+    let task = json!({"key": "a", "kind": "python", "file": "a.py"});
+    let (db, w) = run(json!([task])).await?;
+    let a = claim_one(&db).await?;
+    exec(&db, w, "UPDATE task_attempts SET executor_ref = 'x'").await?;
+    executor(&db).end(&a, &failed()).await?;
+    let open = (StatusCode::CONFLICT, "KRISHIV_JOB_SESSION_OPEN");
+    refused(&db, w, json!({}), open).await?;
+    repaired(&db, w, json!({"accept_unfinished": true})).await?;
+    assert_eq!(claim_one(&db).await?.attempt.repair_pass, 1);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_repair_waits_for_the_old_session_of_a_for_each_item() -> TestResult {
     let each = json!({"key": "each", "kind": "for_each", "after": ["load"], "items": ["a"],
         "task": {"kind": "sql", "statements": ["SELECT :item"]}});

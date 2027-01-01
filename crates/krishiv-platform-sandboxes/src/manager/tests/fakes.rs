@@ -78,6 +78,8 @@ pub(super) struct State {
     pub agent_down: bool,
     /// The agent never answers.
     pub agent_hangs: bool,
+    /// The agent takes the identity files and its answer is lost.
+    pub identity_answer_lost: bool,
     pub status: Status,
     /// The files in the sandboxes' homes.
     pub home: BTreeMap<String, Vec<u8>>,
@@ -140,6 +142,7 @@ impl World {
             log_asked: 0,
             agent_down: false,
             agent_hangs: false,
+            identity_answer_lost: false,
             status: Status {
                 state: UserState::Ready,
                 end: None,
@@ -541,7 +544,11 @@ impl Agent for FakeAgent {
         Box::pin(async move {
             let names: Vec<&str> = identity.files.iter().map(|f| f.name.as_str()).collect();
             let said = format!("files {}", names.join(" "));
-            self.0.state().said.push(said);
+            let mut state = self.0.state();
+            state.said.push(said);
+            if state.identity_answer_lost {
+                return Err(AgentError::Unavailable("no answer".to_owned()));
+            }
             Ok(())
         })
     }

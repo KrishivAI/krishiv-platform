@@ -42,7 +42,7 @@ use crate::model::RunState;
 use crate::outcome::{self, LockedRun, Reopen};
 use crate::runs::{ADMISSION, MAX_ACTIVE_RUNS, actor, holder, run_not_found};
 use crate::scheduler::ACTIVE;
-use crate::scheduler::Holder;
+use crate::scheduler::{Holder, work_open};
 
 /// The class of a repair of a run that is not over.
 pub const KRISHIV_JOB_RUN_NOT_FINAL: &str = "KRISHIV_JOB_RUN_NOT_FINAL";
@@ -323,17 +323,20 @@ impl Jobs {
     }
 }
 
-/// The sessions of the run `id`, just opened again, that are not confirmed closed and belong to a task of the new pass:
-/// refused, or given up when the person accepted that their statements may still finish. The Sweeper closes them still.
+/// The sessions and sandboxes of the run `id`, just opened again, that are not confirmed over and belong to a task of
+/// the new pass: refused, or given up when the person accepted that they may still finish. The Sweeper closes them still.
 async fn settle_open_sessions(
     tx: &mut TenantTx,
     holder: &Holder,
     id: Uuid,
     accepted: bool,
 ) -> Result<(), ApiError> {
-    let open = "r.org_id = $2 AND r.workspace_id = $3 AND r.id = $1 \
+    let open = concat!(
+        "r.org_id = $2 AND r.workspace_id = $3 AND r.id = $1 \
                 AND a.org_id = r.org_id AND a.workspace_id = r.workspace_id AND a.run_id = r.id AND a.repair_pass < r.repair_pass AND split_part(a.task_key, '.', 1) = ANY(r.repair_set) \
-                AND a.engine_session_id IS NOT NULL AND a.session_closed_at IS NULL AND a.close_waived_at IS NULL";
+                AND a.close_waived_at IS NULL AND ",
+        work_open!("a")
+    );
     if accepted {
         sqlx::query(sqlx::AssertSqlSafe(format!(
             "UPDATE task_attempts a SET close_waived_at = now() FROM runs r WHERE {open}"
@@ -358,11 +361,11 @@ async fn settle_open_sessions(
     if waits {
         return Err(ApiError::new(
             ErrorCode::NotReady,
-            "A statement of an earlier attempt of this run may still be running.",
+            "A statement or a program of an earlier attempt of this run may still be running.",
         )
         .with_class(KRISHIV_JOB_SESSION_OPEN, None)
         .with_hint(
-            "Repair the run again in a minute. If this stays, set `accept_unfinished`: the old statement may then \
+            "Repair the run again in a minute. If this stays, set `accept_unfinished`: the old work may then \
              still finish, next to the repaired task.",
         ));
     }

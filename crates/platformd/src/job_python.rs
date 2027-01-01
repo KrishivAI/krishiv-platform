@@ -3,8 +3,9 @@
 //! What the runner of `python` tasks needs beside the sandboxes ([`crate::job_container`]): what runs in an attempt's
 //! sandbox ([`PythonLaunch`]).
 //!
-//! The task's file is read as the job's run-as identity when the attempt starts, so an attempt runs the file as it is
-//! then, and an identity that lost `READ` on the volume runs nothing. The read leaves the record a download leaves.
+//! The task's file is read as the job's run-as identity twice: when the job is saved, which keeps the file's SHA-256
+//! with the job's version, and when an attempt starts. The attempt runs the file only if it is still the saved one, and
+//! an identity that lost `READ` on the volume runs nothing. Each read leaves the record a download leaves.
 //! The file is put into the sandbox's home as [`MAIN`], whatever its own name is, so that a file named like a module
 //! does not hide that module. The Python is the one of the sandbox's image.
 
@@ -15,7 +16,7 @@ use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_api::Caller;
 use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::sandboxes::{HomePath, InputFile, MAX_FILES, SandboxFuture};
-use krishiv_platform_api::volumes::VolumeReader as _;
+use krishiv_platform_api::volumes::{FileHashes, VolumeFuture, VolumeReader as _, sha256_hex};
 use krishiv_platform_catalog::volumes::route::Files;
 use krishiv_platform_ext::storage::StaticBackend;
 use krishiv_platform_ext::storage::folder::FolderBackend;
@@ -135,7 +136,7 @@ impl PythonLaunch {
     }
 
     async fn of(&self, request: &LaunchRequest) -> Result<Launch, ApiError> {
-        let TaskWork::Python { file } = &request.work else {
+        let TaskWork::Python { file, sha256 } = &request.work else {
             return Err(refused("Only a python task runs here."));
         };
         let caller = Caller {
@@ -143,6 +144,11 @@ impl PythonLaunch {
             principal_id: request.run_as,
         };
         let main = self.read(caller, request.workspace_id, file).await?;
+        if sha256.as_deref() != Some(sha256_hex(&main).as_str()) {
+            return Err(refused(format!(
+                "The file {file} changed since the job was saved. Save the job again to run the file as it is now."
+            )));
+        }
         let parameters = serde_json::json!(request.parameters).to_string();
         let name: HomePath = MAIN
             .parse()
@@ -165,6 +171,20 @@ impl PythonLaunch {
     }
 }
 
+impl FileHashes for PythonLaunch {
+    fn sha256<'a>(
+        &'a self,
+        caller: &'a Caller,
+        workspace_id: Uuid,
+        path: &'a str,
+    ) -> VolumeFuture<'a, String> {
+        Box::pin(async move {
+            let bytes = self.read(*caller, workspace_id, path).await?;
+            Ok(sha256_hex(&bytes))
+        })
+    }
+}
+
 impl TaskLaunch for PythonLaunch {
     fn launch<'a>(&'a self, request: &'a LaunchRequest) -> SandboxFuture<'a, Launch> {
         Box::pin(self.of(request))
@@ -180,11 +200,12 @@ mod tests {
 
     use krishiv_platform_catalog::volumes::FilePath;
     use krishiv_platform_catalog::volumes::handles::{self, Cut, MAX_LIFETIME, Staged};
+    use krishiv_platform_jobs::definition::file_in_volume;
     use krishiv_platform_jobs::scheduler::AttemptKey;
 
     use super::*;
     use crate::job_container::NoSandboxes;
-    use crate::job_volumes::tests::{Owned, volume};
+    use crate::tests::volume::{Owned, volume};
 
     const CODE: &[u8] = b"print('hello')\n";
 
@@ -253,6 +274,7 @@ mod tests {
     fn python(file: &str) -> TaskWork {
         TaskWork::Python {
             file: file.to_owned(),
+            sha256: Some(sha256_hex(CODE)),
         }
     }
 
@@ -295,6 +317,94 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(read, 1);
+    }
+
+    /// A job is saved with exactly the paths that the catalog can read later; only a folder's `/` at the end differs.
+    #[test]
+    fn a_saved_path_is_one_the_catalog_reads() {
+        use krishiv_platform_catalog::volumes::VolumePath;
+        let long = |n: usize| format!("/Volumes/c/s/v/{}", "a".repeat(n));
+        let paths = [
+            ("/Volumes/c/s/v/a.py", true),
+            ("/Volumes/c/s/v/sub/a b.py", true),
+            ("/Volumes/é/s/v/é.py", true),
+            ("vol://c.s.v/a.py", true),
+            (&long(512), true),
+            (&long(513), false),
+            ("/Volumes/c/s/v", false),
+            ("/Volumes//s/v/a.py", false),
+            ("/Volumes/c/s/v//a.py", false),
+            ("/Volumes/c/s/v/./a.py", false),
+            ("/Volumes/c/s/v/../a.py", false),
+            ("/Volumes/c/s/v/a\\b.py", false),
+            ("/Volumes/c/s/v/a\n.py", false),
+            ("/Volumes/c\u{0}/s/v/a.py", false),
+            ("/Volumes/c\u{e000}/s/v/a.py", false),
+            ("vol://c.s/a.py", false),
+            ("vol://c.s.v.w/a.py", false),
+            ("a.py", false),
+        ];
+        for (path, good) in paths {
+            let read = VolumePath::parse(path).is_ok_and(|p| p.file.is_some());
+            assert_eq!(read, good, "the catalog: {path:?}");
+            assert_eq!(file_in_volume(path), good, "the job: {path:?}");
+        }
+        assert!(!file_in_volume("/Volumes/c/s/v/a/"), "a folder");
+    }
+
+    #[tokio::test]
+    async fn only_the_file_that_was_saved_runs() {
+        let v = volume().await.unwrap();
+        let root = tempfile::tempdir().unwrap();
+        write(&v, root.path(), "etl.py").await;
+        let launch = over(&v, root.path());
+        let file = "/Volumes/c/s/v/etl.py";
+        let caller = Caller {
+            org_id: v.org,
+            principal_id: v.owner,
+        };
+        let saved = launch.sha256(&caller, v.ws, file).await.unwrap();
+        assert_eq!(saved, sha256_hex(CODE));
+        let mut tx = v.db.store.workspace(v.org, v.ws).await.unwrap();
+        let head: String = sqlx::query_scalar("SELECT head_object FROM volume_files")
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+        tx.rollback().await.unwrap();
+        // As long as the saved one, so its size says nothing.
+        std::fs::write(root.path().join(&head), b"print('olleh')\n").unwrap();
+
+        let with = |sha256| TaskWork::Python {
+            file: file.to_owned(),
+            sha256,
+        };
+        for hash in [Some(saved), None] {
+            let refused = launch
+                .launch(&request(&v, v.owner, with(hash)))
+                .await
+                .unwrap_err();
+            assert_eq!(refused.code(), ErrorCode::InvalidRequest);
+            assert!(
+                refused.message().contains("changed since"),
+                "{}",
+                refused.message()
+            );
+        }
+        let again = launch.sha256(&caller, v.ws, file).await.unwrap();
+        let made = launch
+            .launch(&request(&v, v.owner, with(Some(again))))
+            .await
+            .unwrap();
+        let files: Vec<_> = made.files.into_values().collect();
+        assert_eq!(files, [InputFile(b"print('olleh')\n".to_vec())]);
+
+        std::fs::remove_file(root.path().join(head)).unwrap();
+        let gone = launch.sha256(&caller, v.ws, file).await.unwrap_err();
+        assert!(
+            gone.message().contains("is not there"),
+            "{}",
+            gone.message()
+        );
     }
 
     #[tokio::test]

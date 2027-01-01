@@ -737,6 +737,35 @@ async fn a_lost_start_fails_and_its_sandbox_is_destroyed() -> TestResult {
 }
 
 #[tokio::test]
+async fn code_that_ran_although_its_start_failed_keeps_its_end() -> TestResult {
+    let bench = Bench::new().await?;
+    let manager = bench.manager();
+    {
+        // The files arrive and the code runs to its end; only the answer to them is lost.
+        let mut state = bench.world.state();
+        state.identity_answer_lost = true;
+        state.status.state = UserState::Ended;
+        state.status.end = Some(End::Exited(0));
+    }
+    let request = bench.task();
+    let key = request.key();
+    manager.create(request).await?;
+    for _ in 0..200 {
+        if manager.get(key).await?.state == SandboxState::Destroyed {
+            break;
+        }
+        bench.advance(10);
+        pass(&manager).await?;
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let view = manager.get(key).await?;
+    assert_eq!(view.state, SandboxState::Destroyed);
+    assert!(class(&view).is_some());
+    assert_eq!(view.end, Some(End::Exited(0)));
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_backend_that_refuses_fails_the_start_and_a_busy_one_is_asked_again() -> TestResult {
     let bench = Bench::new().await?;
     let manager = bench.manager();

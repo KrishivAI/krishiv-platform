@@ -208,3 +208,6 @@ pub fn route_table() -> Result<RouteTable, Vec<RouteProblem>> {
 pub fn route_table_with(ext: &Extensions) -> Result<RouteTable, Vec<RouteProblem>> {
     RouteTable::new(served_entries_with(ext))
 }
+
+#[cfg(test)]
+mod tests;

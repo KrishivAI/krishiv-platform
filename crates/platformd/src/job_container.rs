@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! What the runner of `container` tasks needs: the sandbox manager, which starts after the job loops are made
-//! ([`SandboxSlot`]; [`NoSandboxes`] on an install without one), and what runs in an attempt's sandbox
+//! ([`SandboxSlot`]; [`LeftSandboxes`] on an install without one), and what runs in an attempt's sandbox
 //! ([`ContainerLaunch`]).
 //!
 //! A container task names any image by digest. Only the images the install's admin listed in
@@ -10,13 +10,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
+use jiff::Timestamp;
 use krishiv_platform_api::sandboxes::{
     CreateSandbox, SandboxFuture, SandboxKey, SandboxService, SandboxView, StopReason,
 };
 use krishiv_platform_jobs::sandbox_task::{Launch, LaunchRequest, TaskLaunch, TaskWork};
 use krishiv_platform_sandbox_backend::{Image, SandboxSize};
 use krishiv_platform_sandboxes::manager::Manager;
+use krishiv_platform_store::Store;
 use krishiv_platform_types::{ApiError, ComputeId, ErrorCode};
+
+use crate::log_text::log_error;
 
 /// The resources of a task's sandbox; tasks do not name their own yet.
 pub(crate) const SIZE: SandboxSize = SandboxSize {
@@ -64,7 +68,7 @@ impl SandboxService for SandboxSlot {
     }
 }
 
-/// The sandboxes of an install without any: no attempt has one, and a new one is refused with the reason.
+/// What starts in the sandboxes of an install without any: nothing, with the reason.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct NoSandboxes;
 
@@ -78,31 +82,73 @@ impl NoSandboxes {
     }
 }
 
-impl SandboxService for NoSandboxes {
-    fn create(&self, _: CreateSandbox) -> SandboxFuture<'_, SandboxView> {
-        Box::pin(std::future::ready(Err(Self::refusal())))
-    }
-
-    fn keep(&self, _: SandboxKey) -> SandboxFuture<'_, ()> {
-        Box::pin(std::future::ready(Err(ApiError::not_found())))
-    }
-
-    fn get(&self, _: SandboxKey) -> SandboxFuture<'_, SandboxView> {
-        Box::pin(std::future::ready(Err(ApiError::not_found())))
-    }
-
-    fn set_compute(&self, _: SandboxKey, _: ComputeId) -> SandboxFuture<'_, ()> {
-        Box::pin(std::future::ready(Err(ApiError::not_found())))
-    }
-
-    fn stop(&self, _: SandboxKey, _: StopReason) -> SandboxFuture<'_, ()> {
-        Box::pin(std::future::ready(Ok(())))
-    }
-}
-
 impl TaskLaunch for NoSandboxes {
     fn launch<'a>(&'a self, _: &'a LaunchRequest) -> SandboxFuture<'a, Launch> {
         Box::pin(std::future::ready(Err(Self::refusal())))
+    }
+}
+
+/// The sandboxes of an install that has none now. It may have had some: what it left is in the store, and it counts as
+/// there until its row says it ended or its hard limit, which its own agent holds it to, has passed.
+#[derive(Debug, Clone)]
+pub(crate) struct LeftSandboxes {
+    store: Store,
+}
+
+impl LeftSandboxes {
+    pub(crate) const fn new(store: Store) -> Self {
+        Self { store }
+    }
+
+    /// `not_found` for a sandbox that is no more, `unavailable` for one that may still run.
+    async fn look(&self, key: SandboxKey) -> ApiError {
+        let left = match krishiv_platform_sandboxes::store::get(&self.store, &key).await {
+            Ok(row) => {
+                row.is_some_and(|row| !row.state.is_final() && row.hard_limit_at > Timestamp::now())
+            }
+            Err(error) => {
+                let id = key.id.to_string();
+                log_error("sandbox_not_looked_up", Some(&id), &error);
+                true
+            }
+        };
+        if left {
+            ApiError::new(
+                ErrorCode::Unavailable,
+                "This install has no sandboxes now, and one it had may still run.",
+            )
+        } else {
+            ApiError::not_found()
+        }
+    }
+}
+
+impl SandboxService for LeftSandboxes {
+    fn create(&self, _: CreateSandbox) -> SandboxFuture<'_, SandboxView> {
+        Box::pin(std::future::ready(Err(NoSandboxes::refusal())))
+    }
+
+    fn keep(&self, key: SandboxKey) -> SandboxFuture<'_, ()> {
+        Box::pin(async move { Err(self.look(key).await) })
+    }
+
+    fn get(&self, key: SandboxKey) -> SandboxFuture<'_, SandboxView> {
+        Box::pin(async move { Err(self.look(key).await) })
+    }
+
+    fn set_compute(&self, key: SandboxKey, _: ComputeId) -> SandboxFuture<'_, ()> {
+        Box::pin(async move { Err(self.look(key).await) })
+    }
+
+    fn stop(&self, key: SandboxKey, _: StopReason) -> SandboxFuture<'_, ()> {
+        Box::pin(async move {
+            let found = self.look(key).await;
+            if found.code() == ErrorCode::NotFound {
+                Ok(())
+            } else {
+                Err(found)
+            }
+        })
     }
 }
 
@@ -159,9 +205,16 @@ impl TaskLaunch for ContainerLaunch {
 
 #[cfg(test)]
 mod tests {
+    #![expect(clippy::unwrap_used, reason = "tests")]
+
     use krishiv_platform_types::{OrgId, PlatformId as _, SandboxId, WorkspaceId};
 
     use super::*;
+
+    const INSERT: &str = "INSERT INTO sandboxes (org_id, workspace_id, id, profile, owner_principal_id, requested_by, \
+                          cpu_millis, memory_bytes, disk_bytes, network_policy, lease_until, hard_limit_at) \
+                          SELECT org_id, workspace_id, $1, 'session', principal_id, '{}', 1, 1, 1, '{}', now(), \
+                          now() + interval '1 hour' FROM workspace_members LIMIT 1";
 
     fn image(digest: &str) -> TaskWork {
         TaskWork::Container {
@@ -185,16 +238,32 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn without_sandboxes_an_attempt_has_none_and_its_stop_is_done() {
-        let id = uuid::Uuid::new_v4();
+    async fn without_sandboxes_one_that_was_left_counts_until_it_ended_or_its_limit_passed() {
+        let v = crate::tests::volume::volume().await.unwrap();
+        let sandboxes = LeftSandboxes::new(v.db.store.clone());
+        let id = uuid::Uuid::now_v7();
         let key = SandboxKey {
-            org: OrgId::from_uuid(id),
-            workspace: WorkspaceId::from_uuid(id),
+            org: OrgId::from_uuid(v.org),
+            workspace: WorkspaceId::from_uuid(v.ws),
             id: SandboxId::from_uuid(id),
         };
-        let found = NoSandboxes.get(key).await.map(|_| ());
-        assert_eq!(found.map_err(|e| e.code()), Err(ErrorCode::NotFound));
-        assert!(NoSandboxes.stop(key, StopReason::Owner).await.is_ok());
+        let found = async || {
+            let found = sandboxes.get(key).await.map(|_| ()).unwrap_err().code();
+            let stopped = sandboxes.stop(key, StopReason::Owner).await.is_ok();
+            (found, stopped)
+        };
+        assert_eq!(found().await, (ErrorCode::NotFound, true), "none");
+
+        let change = async |sql: &'static str| {
+            let mut tx = v.db.store.workspace(v.org, v.ws).await.unwrap();
+            sqlx::query(sql).bind(id).execute(&mut *tx).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        change(INSERT).await;
+        assert_eq!(found().await, (ErrorCode::Unavailable, false), "it runs");
+        change("UPDATE sandboxes SET hard_limit_at = now() - interval '1 second' WHERE id = $1")
+            .await;
+        assert_eq!(found().await, (ErrorCode::NotFound, true), "past its limit");
     }
 
     #[test]

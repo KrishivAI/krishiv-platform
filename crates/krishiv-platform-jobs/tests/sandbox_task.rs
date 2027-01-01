@@ -17,12 +17,14 @@ use krishiv_platform_api::sandboxes::{
 use krishiv_platform_jobs::dispatch::Claim;
 use krishiv_platform_jobs::loops::TaskRunner as _;
 use krishiv_platform_jobs::model::TaskKind;
-use krishiv_platform_jobs::reaper::Work;
+use krishiv_platform_jobs::outcome::Failure;
+use krishiv_platform_jobs::reaper::{Gone, Reaper, Work};
 use krishiv_platform_jobs::sandbox_task::{
     Launch, LaunchRequest, SANDBOX_LOST, SANDBOX_REFUSED, SandboxRunner, SandboxTask, TASK_FAILED,
     TaskLaunch, TaskWork,
 };
 use krishiv_platform_jobs::sql_task::{Left, Timing};
+use krishiv_platform_jobs::sweeper::Sweeper;
 use krishiv_platform_jobs::task_log::{Chunk, LogFuture, LogKey, LogStore, LogStoreError, Wrote};
 use krishiv_platform_sandbox_backend::{Image, Profile, SandboxSize};
 use krishiv_platform_telemetry::metrics::Metrics;
@@ -38,8 +40,8 @@ mod common;
 #[path = "common/run.rs"]
 mod run;
 
-use common::{TestResult, Workspace, exec, texts};
-use run::{ATTEMPTS, COPY, RUN, claim_one, executor, run};
+use common::{TestResult, Workspace, exec, texts, uncounted};
+use run::{ATTEMPTS, COPY, RUN, claim, claim_one, executor, run};
 
 const REFERENCE: &str =
     "SELECT coalesce(executor_ref, '') FROM task_attempts WHERE attempt = 1 ORDER BY task_key";
@@ -282,7 +284,7 @@ impl TaskLaunch for Fake {
                     }),
                 },
                 command: match &request.work {
-                    TaskWork::Python { file } => Some(vec!["python".to_owned(), file.clone()]),
+                    TaskWork::Python { file, .. } => Some(vec!["python".to_owned(), file.clone()]),
                     TaskWork::Container { .. } => Some(vec!["launch-command".to_owned()]),
                 },
                 env: std::collections::BTreeMap::new(),
@@ -687,6 +689,199 @@ async fn an_end_waits_until_the_sandbox_is_confirmed_gone() -> TestResult {
     Ok(())
 }
 
+/// Gives the job's version the run timeout of one second.
+async fn one_second(db: &TestDb, w: Workspace) -> TestResult {
+    exec(
+        db,
+        w,
+        "UPDATE job_versions SET definition = definition || '{\"timeout_seconds\": 1}'",
+    )
+    .await
+}
+
+const OVER: &str =
+    "SELECT (session_closed_at IS NOT NULL)::text FROM task_attempts ORDER BY attempt";
+
+#[tokio::test]
+async fn a_run_timeout_before_the_tasks_ends_the_run_once_the_sandbox_is_gone() -> TestResult {
+    let mut task = python("a");
+    task["retries"] = json!(1);
+    task["timeout_seconds"] = json!(3600);
+    let (db, w) = run(json!([task])).await?;
+    one_second(&db, w).await?;
+    let fake = Fake::new(Fate::Runs);
+    fake.lock().stuck = true;
+    let claim = claim_one(&db).await?;
+    let (left, during) = tokio::join!(drive(&db, &fake, &claim), async {
+        created(&fake).await?;
+        tokio::time::sleep(Duration::from_millis(1600)).await;
+        let during = texts(&db, w, ATTEMPTS).await;
+        fake.lock().stuck = false;
+        during
+    });
+    assert_eq!(during?, ["a 1 running"], "its sandbox still runs");
+    assert_eq!(left, Left::Ended);
+    let limit = fake.lock().created[0].deadline.ok_or("no deadline")?;
+    assert!(limit <= Duration::from_secs(1), "{limit:?}");
+    assert_eq!(
+        texts(&db, w, ATTEMPTS).await?,
+        ["a 1 timed_out KRISHIV_JOB_RUN_TIMEOUT"]
+    );
+    assert_eq!(texts(&db, w, RUN).await?, ["timed_out t"]);
+    assert_eq!(texts(&db, w, OVER).await?, ["true"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn code_that_ended_before_the_run_timeout_keeps_its_end() -> TestResult {
+    let (db, w) = run(json!([python("a")])).await?;
+    one_second(&db, w).await?;
+    let fake = Fake::new(Fate::Unseen(End::Exited(0), Duration::from_millis(1)));
+    let claim = claim_one(&db).await?;
+    assert_eq!(drive(&db, &fake, &claim).await, Left::Ended);
+    assert_eq!(texts(&db, w, ATTEMPTS).await?, ["a 1 succeeded"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_end_whose_sandbox_is_still_stopping_leaves_the_rest_to_the_sweeper() -> TestResult {
+    let (db, w) = run(json!([python("a")])).await?;
+    let fake = Fake::new(Fate::Ending(End::Exited(0), u32::MAX));
+    let claim = claim_one(&db).await?;
+    assert_eq!(drive(&db, &fake, &claim).await, Left::Ended);
+    assert_eq!(texts(&db, w, ATTEMPTS).await?, ["a 1 succeeded"]);
+    assert_eq!(texts(&db, w, OVER).await?, ["false"]);
+    let owed = sweeper(&db).owed().await?;
+    assert_eq!(owed.len(), 1, "{owed:?}");
+    assert_eq!(owed[0].work.attempt, claim.attempt);
+    Ok(())
+}
+
+/// One more run of the job, its one attempt ready.
+async fn next_run(db: &TestDb, w: Workspace, trigger: &str) -> Result<Uuid, Box<dyn Error>> {
+    let id = Uuid::now_v7();
+    let mut tx = db.store.workspace(w.org, w.ws).await?;
+    sqlx::query(
+        "INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, trigger_kind, \
+                           run_as_principal) \
+         SELECT org_id, workspace_id, $1, id, name, current_version_id, 'queued', $2, run_as_principal FROM jobs",
+    )
+    .bind(id)
+    .bind(trigger)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO task_attempts (org_id, workspace_id, run_id, task_key, repair_pass, attempt, state, \
+                                    task_kind, job_version_id, not_before) \
+         SELECT org_id, workspace_id, id, 'a', 0, 1, 'pending', 'python', job_version_id, now() \
+         FROM runs WHERE id = $1",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
+fn sweeper(db: &TestDb) -> Sweeper<'_> {
+    Sweeper {
+        store: &db.store,
+        kinds: &[TaskKind::Python],
+        metrics: uncounted(),
+    }
+}
+
+#[tokio::test]
+async fn the_next_run_waits_until_the_sandbox_of_a_run_the_sweeper_ended_is_gone() -> TestResult {
+    let (db, w) = run(json!([python("a")])).await?;
+    one_second(&db, w).await?;
+    let first = claim_one(&db).await?;
+    let id = new_id();
+    let mut tx = db.store.workspace(w.org, w.ws).await?;
+    sqlx::query("UPDATE task_attempts SET executor_ref = $1")
+        .bind(id.to_string())
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE runs SET started_at = now() - interval '1 hour'")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let second = next_run(&db, w, "manual").await?;
+    assert!(sweeper(&db).owed().await?.is_empty(), "it still runs");
+    assert_eq!(sweeper(&db).time_out().await.timed_out.len(), 1);
+    assert!(claim(&db).await?.is_empty(), "the sandbox may still run");
+    // A backfill's runs run side by side anyway.
+    let backfill = next_run(&db, w, "backfill").await?;
+    assert_eq!(claim_one(&db).await?.attempt.run_id, backfill);
+
+    let fake = Arc::new(Fake::new(Fate::Runs));
+    let runner = SandboxRunner::new(
+        TaskKind::Python,
+        db.store.clone(),
+        COPY,
+        fake.clone(),
+        fake.clone(),
+        Arc::new(Metrics::default()),
+        None,
+    );
+    let budget = Duration::from_secs(1);
+    let owed = sweeper(&db).owed().await?;
+    let [one] = owed.as_slice() else {
+        return Err(format!("{owed:?}").into());
+    };
+    assert_eq!(one.work.attempt, first.attempt);
+    assert!(!one.work.let_go, "its holder may not have noticed yet");
+    assert!(!runner.stop(&one.holder, &one.work, budget).await);
+    fake.lock()
+        .sandboxes
+        .insert(id, view(id, SandboxState::Running));
+    assert!(!runner.stop(&one.holder, &one.work, budget).await);
+    assert_eq!(fake.stops(), [StopReason::Owner]);
+    assert!(runner.stop(&one.holder, &one.work, budget).await);
+
+    exec(
+        &db,
+        w,
+        "UPDATE task_attempts SET ended_at = now() - interval '1 minute' WHERE state = 'timed_out'",
+    )
+    .await?;
+    let owed = sweeper(&db).owed().await?;
+    assert!(owed.iter().all(|o| o.work.let_go), "{owed:?}");
+    for one in &owed {
+        sweeper(&db).closed(one).await?;
+    }
+    assert!(sweeper(&db).owed().await?.is_empty());
+    assert_eq!(claim_one(&db).await?.attempt.run_id, second);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_retry_runs_once_the_sandbox_of_the_lost_attempt_is_confirmed_gone() -> TestResult {
+    let (db, w) = run(json!([python("a")])).await?;
+    let claim = claim_one(&db).await?;
+    exec(&db, w, "UPDATE task_attempts SET executor_ref = 'sandbox'").await?;
+    let reaper = Reaper {
+        store: &db.store,
+        copy: COPY,
+        kinds: &[TaskKind::Python],
+        metrics: uncounted(),
+    };
+    let lost = Failure {
+        class: "GONE".to_owned(),
+        message: "why".to_owned(),
+    };
+    let Gone::Retry(confirm) = reaper.work_gone(&claim, lost).await? else {
+        return Err("no retry".into());
+    };
+    assert!(confirm.work.let_go);
+    reaper.confirm(&confirm, false).await?;
+    assert_eq!(texts(&db, w, OVER).await?, ["false", "false"]);
+    reaper.confirm(&confirm, true).await?;
+    assert_eq!(texts(&db, w, OVER).await?, ["true", "false"]);
+    assert_eq!(claim_one(&db).await?.attempt.attempt, 2);
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_copy_that_lost_its_lease_stops_nothing() -> TestResult {
     let (db, w) = run(json!([python("a")])).await?;
@@ -732,6 +927,7 @@ async fn the_reapers_stop_says_when_the_sandbox_is_gone() -> TestResult {
         query_ids: Vec::new(),
         statement_index: None,
         executor_ref: None,
+        let_go: true,
     };
     let budget = Duration::from_secs(1);
     assert!(runner.stop(&claim.holder, &work, budget).await);
@@ -739,6 +935,11 @@ async fn the_reapers_stop_says_when_the_sandbox_is_gone() -> TestResult {
     assert!(
         runner.stop(&claim.holder, &work, budget).await,
         "none exists"
+    );
+    work.let_go = false;
+    assert!(
+        !runner.stop(&claim.holder, &work, budget).await,
+        "its holder may still ask for it"
     );
     fake.lock()
         .sandboxes

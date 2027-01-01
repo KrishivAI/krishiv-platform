@@ -22,8 +22,10 @@ form has no Python task yet.
 
 ## What runs
 
-- The file is read when the attempt starts, as the identity the job runs as. That identity needs `READ` on the volume.
-  A retry reads the file again, so it runs what the file holds then.
+- The file as it was when the job was saved. The save reads the file as you, so it must be there then and you need
+  `READ` on its volume. After you change the file, save the job's definition again; until then its runs fail with a
+  message that says so.
+- Each attempt reads the file when it starts, as the identity the job runs as. That identity needs `READ` on the volume.
 - The file is at most 32 MiB. It lies in the sandbox as `main.py`, in the folder the program starts in. Other files next
   to it in the volume are not there.
 - The program gets a token of that identity, with its rights, and the platform's addresses. The workspace's

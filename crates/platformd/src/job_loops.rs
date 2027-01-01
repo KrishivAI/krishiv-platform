@@ -34,7 +34,7 @@ use krishiv_platform_types::clock::Clock;
 use uuid::Uuid;
 
 use crate::install_authority::InstallAuthority;
-use crate::job_container::{ContainerLaunch, NoSandboxes, SandboxSlot};
+use crate::job_container::{ContainerLaunch, LeftSandboxes, NoSandboxes, SandboxSlot};
 use crate::job_grants::HeldOnJobs;
 use crate::job_placement::JobPlacement;
 use crate::job_python::PythonLaunch;
@@ -172,7 +172,7 @@ pub(crate) fn loops(
             ],
         ),
         None => (
-            Arc::new(NoSandboxes),
+            Arc::new(LeftSandboxes::new(store.clone())),
             [
                 (TaskKind::Container, Arc::new(NoSandboxes)),
                 (TaskKind::Python, Arc::new(NoSandboxes)),

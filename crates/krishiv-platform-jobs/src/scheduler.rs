@@ -21,6 +21,25 @@ use uuid::Uuid;
 use crate::definition::JobDefinition;
 use crate::model::AttemptState;
 
+/// Whether the ended attempt of the alias `$a` may still have work that runs: an engine session or a sandbox that is not
+/// recorded as over. A SQL literal, for `concat!`.
+macro_rules! work_open {
+    ($a:literal) => {
+        concat!(
+            "(",
+            $a,
+            ".session_closed_at IS NULL AND (",
+            $a,
+            ".engine_session_id IS NOT NULL OR (",
+            $a,
+            ".task_kind IN ('python', 'container') AND ",
+            $a,
+            ".executor_ref IS NOT NULL)))"
+        )
+    };
+}
+pub(crate) use work_open;
+
 /// A lease's length: an attempt whose holder did not renew within it is the Reaper's.
 pub const LEASE: SignedDuration = SignedDuration::from_secs(30);
 /// How often a holder renews (one conditional `UPDATE` per running attempt).

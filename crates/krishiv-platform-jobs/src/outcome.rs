@@ -604,8 +604,8 @@ pub(crate) async fn time_out<T: HeldTx>(
     Ok(end)
 }
 
-/// Records that the engine confirmed the close of the ended attempt's `session`, and wakes Dispatch: the attempt's
-/// retry is not claimed before. Not fenced: a close is the same whoever saw it, and a repeat changes nothing.
+/// Records that the close of the ended attempt's `session`, or the end of its sandbox when it has no session, is
+/// confirmed, and wakes Dispatch: the attempt's retry is not claimed before. Not fenced: a close is the same whoever saw it, and a repeat changes nothing.
 pub(crate) async fn session_closed<T: HeldTx>(
     tx: &mut T,
     holder: &Holder,
@@ -615,7 +615,7 @@ pub(crate) async fn session_closed<T: HeldTx>(
     let closed = sqlx::query(
         "UPDATE task_attempts SET session_closed_at = now() \
          WHERE org_id = $6 AND workspace_id = $7 AND run_id = $1 AND task_key = $2 AND repair_pass = $3 \
-           AND attempt = $4 AND engine_session_id = $5 \
+           AND attempt = $4 AND engine_session_id IS NOT DISTINCT FROM $5 \
            AND session_closed_at IS NULL AND state NOT IN ('pending', 'waiting', 'running')",
     )
     .bind(key.run_id)

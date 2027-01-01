@@ -15,6 +15,7 @@ use crate::condition::{Expression, Reference};
 use crate::cron::{CronError, Schedule};
 use crate::model::{OverlapPolicy, RunIf, RunState, TaskKind};
 use krishiv_platform_loads::definition::IngestDefinition;
+use krishiv_platform_types::names::in_names;
 
 /// Most tasks in one job.
 pub const MAX_TASKS: usize = 100;
@@ -471,9 +472,14 @@ fn image_name(name: &str) -> bool {
     tag_ok && path.split('/').all(part_ok)
 }
 
-/// Whether `path` is written as a file in a volume: the volume's three names, and a path in it. Whether it is there is
-/// known only when it is read.
-fn file_in_volume(path: &str) -> bool {
+/// The longest path of a file inside its volume, in bytes: the store's own limit for a key.
+const MAX_FILE_PATH_BYTES: usize = 512;
+
+/// Whether `path` is written as a file in a volume: the volume's three names, and a path in it that the store could
+/// hold. It refuses what the catalog's own reading of a volume path refuses, so that no saved job names a file that
+/// can never be there. Whether the file is there is known only when it is read.
+#[must_use]
+pub fn file_in_volume(path: &str) -> bool {
     let (names, file): (Vec<&str>, &str) = if let Some(body) = path.strip_prefix("/Volumes/") {
         let mut parts = body.splitn(4, '/');
         (
@@ -489,9 +495,14 @@ fn file_in_volume(path: &str) -> bool {
         return false;
     };
     names.len() == 3
-        && names.iter().all(|name| !name.is_empty())
-        && !file.is_empty()
-        && !file.ends_with('/')
+        && names
+            .iter()
+            .all(|name| !name.is_empty() && name.chars().all(in_names))
+        && file.len() <= MAX_FILE_PATH_BYTES
+        && !file.chars().any(|c| c.is_control() || c == '\\')
+        && file
+            .split('/')
+            .all(|segment| !matches!(segment, "" | "." | ".."))
 }
 
 /// The problems of a `container` task's `image` and `command`, and of `command` on any other kind. A missing
