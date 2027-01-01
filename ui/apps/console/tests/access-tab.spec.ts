@@ -67,7 +67,7 @@ for (const { what, path, object, overrides } of PAGES) {
     await accessTab(page).click();
     await expect(people(page)).toContainText("data-eng");
     await expect(elsewhere(page)).toContainText("analytics");
-    await expect(elsewhere(page)).toContainText("as Admin of the workspace");
+    await expect(elsewhere(page)).toContainText("Admin");
     await expect(page.getByRole("main").getByRole("combobox", { name: /^Access of/ })).toHaveCount(0);
     const [asked, ...more] = askedFor(stubs);
     expect(more).toEqual([]);

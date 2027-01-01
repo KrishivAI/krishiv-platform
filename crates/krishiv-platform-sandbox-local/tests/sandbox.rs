@@ -167,6 +167,7 @@ impl Local {
             profile: Profile::Task,
             command: Some(["sh", "-c", script].map(str::to_owned).to_vec()),
             ingress_from: None,
+            manager_files: false,
             ..self.spec()
         }
     }
@@ -210,6 +211,7 @@ impl Harness for Local {
             egress: Egress::DenyAll,
             in_cell_endpoints: Vec::new(),
             ingress_from: Some(IngressRole::KernelRelay),
+            manager_files: false,
             bootstrap: BootstrapCredential::new(format!("conformance-bootstrap-{id}")),
             idle_limit: Some(Duration::from_secs(3_600)),
             hard_limit_at: Timestamp::from_second(hard_limit).unwrap_or(Timestamp::MAX),

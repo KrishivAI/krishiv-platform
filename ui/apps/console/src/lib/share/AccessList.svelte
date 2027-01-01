@@ -17,7 +17,7 @@
   import { kindOf } from "./levels.ts";
   import { parentsQuery } from "./parents.ts";
   import { direct, inherited, type Inherited, type Person } from "./people.ts";
-  import { kindName, levelWord, pageOf } from "./words.ts";
+  import { kindName, levelWord, verbWords, pageOf } from "./words.ts";
 
   let { ws, object, name }: { ws: string; object: string; name: string } = $props();
   const id = $props.id();
@@ -42,7 +42,7 @@
 
   /** Where inherited access comes from, with its page where it has one. */
   function origin(from: Inherited["from"]): { text: string; href?: string | undefined } {
-    if (typeof from === "object" && "role" in from) return { text: m.fromRole({ role: roleWord(from.role) }) };
+    if (typeof from === "object" && "role" in from) return { text: roleWord(from.role) };
     if (typeof from !== "object" || !("inherited_from" in from)) return { text: m.fromOther() };
     const ref = from.inherited_from;
     if (kindOf(ref) === "workspace") {
@@ -57,7 +57,7 @@
   const notes = (p: Person) =>
     [
       ...(p.who.kind === "person" ? [] : [kindWord(p.who.kind)]),
-      ...(p.level === undefined && p.verbs.length > 0 ? [m.verbs({ verbs: p.verbs.join(", ") })] : []),
+      ...(p.level === undefined && p.verbs.length > 0 ? [m.verbs({ verbs: verbWords(p.verbs) })] : []),
       ...(p.creates.length > 0 ? [m.creates({ kinds: p.creates.map(kindName).join(", ") })] : []),
       ...(p.until ? [m.until({ when: endText(p.until) })] : []),
     ].join(" · ");
