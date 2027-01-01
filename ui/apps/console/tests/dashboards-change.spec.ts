@@ -274,6 +274,33 @@ test("a query deleted and made again under its name is run again, also at the sa
   await expect(order(page)).toHaveCount(DOCUMENT.panels.length);
 });
 
+test("the preview of a query made again under its name does not show the rows of the deleted one", async ({ page }) => {
+  const overrides = editPage();
+  const summaries = (overrides[`GET ${WS}/saved-queries`] as { json: { items: object[] } }).json.items;
+  const first = { ...held(1, { version: 1, title: "Late", sql: "SELECT * FROM late" }), id: LATE };
+  overrides[`GET ${WS}/saved-queries/${LATE}`] = { json: first };
+  await open(page, overrides);
+  await button(page, "New chart from a query").click();
+  const dialog = page.getByRole("dialog", { name: "New chart" });
+  await dialog.getByLabel("Show as").selectOption({ label: "Table" });
+  await dialog.getByLabel("Query").selectOption({ label: "Late orders by customer" });
+  await dialog.getByRole("button", { name: "Run" }).click();
+  await expect(dialog.getByText("Lindqvist AB")).toBeVisible();
+  const again = "sqry_01jf0aga1n0000000000000000";
+  overrides[`GET ${WS}/saved-queries`] = { json: { items: [{ ...summaries[0], id: again }] } };
+  overrides[`GET ${WS}/saved-queries/${again}`] = { json: { ...first, id: again } };
+  await dialog.getByRole("button", { name: "Add" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Somebody changed this query meanwhile.");
+  const next = { id: "st-slow", compute: "bi", submitted_at: NOW };
+  overrides[`POST ${WS}/statements`] = { json: { ...next, state: "queued" } };
+  overrides[`GET ${WS}/statements/st-slow`] = { json: { ...next, state: "running" } };
+  const asked = page.waitForRequest((r) => r.url().endsWith("/statements/st-slow"));
+  await dialog.getByRole("button", { name: "Run" }).click();
+  await asked;
+  await expect(dialog.getByText(/^Loading /)).toBeAttached();
+  await expect(dialog.getByText("Lindqvist AB")).toHaveCount(0);
+});
+
 test("a table waits for the end of its run: until then the query may be one that writes", async ({ page }) => {
   const overrides = { ...editPage(), ...panelState("late", { state: "running" }) };
   await open(page, overrides);

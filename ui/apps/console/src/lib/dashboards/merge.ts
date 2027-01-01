@@ -29,6 +29,17 @@ type Lists = { base: readonly Raw[]; mine: readonly Raw[]; theirs: readonly Raw[
 const shared = (l: Lists, list: readonly Raw[], key: string): unknown[] =>
   list.map((i) => i[key]).filter((k) => [l.base, l.mine, l.theirs].every((one) => one.some((i) => i[key] === k)));
 
+/** Whether two items stand the other way round in the two lists, and the base, which lacks one of them, cannot say whose
+ * order is new: both of us added it. */
+function addedApart(l: Lists, key: string): boolean {
+  const mine = l.mine.map((i) => i[key]);
+  const common = l.theirs.map((i) => i[key]).filter((k) => mine.includes(k));
+  const old = (k: unknown) => l.base.some((i) => i[key] === k);
+  return common.some((b, i) =>
+    common.slice(0, i).some((a) => !(old(a) && old(b)) && mine.indexOf(a) > mine.indexOf(b)),
+  );
+}
+
 /**
  * `out` in the order of the one who changed it: theirs, unless I put the items in another one. What only the other list
  * has comes before the item it stands before there, or last. `both`: each put them in another order, and mine stays.
@@ -36,7 +47,8 @@ const shared = (l: Lists, list: readonly Raw[], key: string): unknown[] =>
 function inOrder(l: Lists, out: readonly Raw[], key: string): { out: Raw[]; both: boolean } {
   const [was, ours, other] = [l.base, l.mine, l.theirs].map((list) => shared(l, list, key));
   const moved = !same(ours, was);
-  const [lead, rest] = moved ? [l.mine, l.theirs] : [l.theirs, l.mine];
+  const apart = addedApart(l, key);
+  const [lead, rest] = moved || apart ? [l.mine, l.theirs] : [l.theirs, l.mine];
   const has = (k: unknown) => out.some((i) => i[key] === k);
   const keys = lead.map((i) => i[key]).filter(has);
   const more = rest.map((i) => i[key]).filter(has);
@@ -47,7 +59,7 @@ function inOrder(l: Lists, out: readonly Raw[], key: string): { out: Raw[]; both
   }
   return {
     out: out.toSorted((a, b) => keys.indexOf(a[key]) - keys.indexOf(b[key])),
-    both: moved && !same(other, was) && !same(ours, other),
+    both: apart || (moved && !same(other, was) && !same(ours, other)),
   };
 }
 

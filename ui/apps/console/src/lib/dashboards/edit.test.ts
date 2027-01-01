@@ -268,6 +268,11 @@ describe("merge", () => {
     // My order with theirs in it, before what it stood before.
     expect(merged(named("b", "a"), named("a", "x", "b"))).toEqual(["x b a", ""]);
     expect(merged(named("b", "a"), named("b", "a"))).toEqual(["b a", ""]);
+    // Both added the same ones, and no order of before says whose stands.
+    expect(merged(named("a", "b", "x", "y"), named("a", "b", "y", "x"))).toEqual(["a b x y", "Filters"]);
+    expect(merged(named("x", "a", "b"), named("a", "x", "b"))).toEqual(["x a b", "Filters"]);
+    expect(merged(named("a", "b", "x", "y"), named("b", "a", "x", "y"))).toEqual(["b a x y", ""]);
+    expect(merged(named("a", "b", "x", "m", "y"), named("a", "b", "x", "y"))).toEqual(["a b x m y", ""]);
     const three = named("a", "b", "c");
     const both = merge(three, named("b", "a", "c"), named("c", "a", "b"));
     expect(variablesOf(both.doc).map((v) => v.name)).toEqual(["b", "a", "c"]);

@@ -163,7 +163,7 @@
     if (!draft) return { hint: e.hintRun() };
     if (draft.state === "starting") return {};
     if (draft.state === "parameters") return { hint: e.hintSave() };
-    return { run: { panel: p.id, ...draft.run } };
+    return { run: { panel: p.id, ...draft.run, saved: draft.saved } };
   }
   function again(p: Panel) {
     if (inSaved(p) && sameValues) void runOne(p.id);

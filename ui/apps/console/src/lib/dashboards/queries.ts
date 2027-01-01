@@ -138,24 +138,33 @@ export const panelRowsQuery = (ws: string, id: string | undefined, most: number,
 
 const sourceKey = (s: Source) => (s.type === "saved_query" ? `query ${s.name}` : s.type);
 
+/** What a statement was read for; `saved`: the state of the saved query that ran, where that is known. */
+type RanOf = { source: string; saved: string | undefined };
+
 /**
  * For a panel that can get another source: its last rows stay while newer ones of the same source are on their way, a
- * saved query by its name or the SQL of the panel, and never those of another query.
+ * saved query by its name or the SQL of the panel, and never those of another query. A name can come to mean another
+ * query, so where both runs say which state of it they ran, the two must be one.
  */
 export function keptRows() {
-  /** What each statement was first read for. */
-  const ranOf: Record<string, string> = {};
+  /** What each statement was first read for: of the newest and of the one whose rows may stay, not of all before. */
+  let ranOf: Record<string, RanOf> = {};
   return {
     /** What `panelRowsQuery` keeps for statement `id`, run for `source`. */
-    of(id: string | undefined, source: Source) {
-      const now = sourceKey(source);
+    of(id: string | undefined, source: Source, saved?: string) {
+      const now: RanOf = { source: sourceKey(source), saved };
       if (id) ranOf[id] ??= now;
-      return (before: Rows | undefined, last?: { queryKey: readonly unknown[] }) =>
-        ranOf[String(last?.queryKey.at(-2))] === now ? before : undefined;
+      return (before: Rows | undefined, last?: { queryKey: readonly unknown[] }) => {
+        const shown = String(last?.queryKey.at(-2));
+        ranOf = Object.fromEntries(Object.entries(ranOf).filter(([one]) => one === id || one === shown));
+        const ran = ranOf[shown];
+        if (ran?.source !== now.source) return undefined;
+        return ran.saved && now.saved && ran.saved !== now.saved ? undefined : before;
+      };
     },
     /** The panel's text is now that of `source`: the rows are its own. */
     becomes(id: string, source: Source) {
-      ranOf[id] = sourceKey(source);
+      ranOf[id] = { source: sourceKey(source), saved: undefined };
     },
   };
 }

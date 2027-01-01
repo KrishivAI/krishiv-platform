@@ -145,8 +145,16 @@ test("a chart's own statement is no work to continue, also on a later visit, and
 test("an alert that looks every minute does not take the place of the person's work", async ({ page }) => {
   const ended = { state: "finished", submitted_at: "2026-11-28T17:20:00Z", ended_at: "2026-11-28T17:20:02Z" };
   const looks = Array.from({ length: 60 }, (_, n) =>
-    queryRow({ ...ended, query_id: `q_a${n}`, statement_text: `SELECT ${n} AS look`, source: "other" }),
+    queryRow({
+      ...ended,
+      query_id: `q_a${n}`,
+      statement_text: "SELECT 1 AS look",
+      source: "other",
+      // The server keeps a statement for an hour.
+      ...(n < 30 && { statement_id: `stmt_a${n}` }),
+    }),
   );
+  const outside = queryRow({ ...ended, query_id: "q_out", statement_text: "SELECT outside", source: "other" });
   const mine = queryRow({
     ...ended,
     submitted_at: "2026-11-28T09:00:00Z",
@@ -155,12 +163,13 @@ test("an alert that looks every minute does not take the place of the person's w
   });
   await stubApi(page, {
     ...BUSY_HOME,
-    [at("queries")]: { json: (params: URLSearchParams) => queryList(params, [...looks, mine]) },
+    [at("queries")]: { json: (params: URLSearchParams) => queryList(params, [outside, ...looks, mine]) },
   });
   await page.goto("/w/acme");
   await expect(main(page).locator(".db-panel svg").first()).toBeVisible({ timeout: 15_000 });
   const continued = rows(page, "Continue");
   await expect(continued.locator('a[href*="/queries/q_mine?"]')).toHaveCount(1);
+  await expect(continued.locator('a[href*="/queries/q_out?"]')).toHaveCount(1);
   await expect(continued.locator('a[href*="/queries/q_a"]')).toHaveCount(0);
 });
 

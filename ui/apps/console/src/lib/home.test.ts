@@ -212,6 +212,13 @@ describe("continueRows", () => {
     const mine = query(5, "SELECT 5", "2026-11-28T07:00:00Z", { source: "sql_editor" });
     expect(continueRows([], [...alerts, mine], none).map((r) => r.id)).toEqual(["stmt_5"]);
   });
+  it("has what a client without a name sent, and knows an alert's older look by the text of a newer one", () => {
+    const from = (n: number, text: string, over: object = {}) =>
+      query(n, text, AT, { source: "other", statement_id: undefined, id: `q${n}`, ...over });
+    const look = from(1, "SELECT late", { statement_id: "stmt_1" });
+    const rows = continueRows([], [look, from(2, " SELECT late\n"), from(3, "SELECT mine")], none);
+    expect(rows.map((r) => r.id)).toEqual(["q3"]);
+  });
   it("has an earlier query that was not sent as a statement, with its page", () => {
     const direct = query(6, "SELECT 6", AT, { statement_id: undefined, id: "c/s/q6", query_id: "q6" });
     expect(continueRows([], [direct], none)).toMatchObject([
