@@ -19,6 +19,7 @@ import {
   NOW,
   METRIC_VIEW_PAGE,
   VOLUME_PAGE,
+  SLOTS,
 } from "./stubs";
 import { TABLE_HEALTH } from "./table-health";
 import { TABLE_HISTORY } from "./table-history";
@@ -137,9 +138,17 @@ pageGates([
     path: "/w/acme/catalog/__connections/con_crm",
     ready: "crm_pg",
     longReady: "crm_pg",
-    controls: 21 + Number(CONNECTION_TEST_SERVED) + Number(FOREIGN_CATALOGS_SERVED),
+    controls: 22 + Number(CONNECTION_TEST_SERVED) + Number(FOREIGN_CATALOGS_SERVED),
     part: CONNECTION_SESSIONS_SERVED ? "table" : "h1",
     overrides: EXTERNAL,
+  },
+  {
+    path: "/w/acme/catalog/__connections/con_crm?tab=changes",
+    ready: "crm_pg",
+    longReady: "crm_pg",
+    controls: 26,
+    part: ".k-list",
+    overrides: SLOTS,
   },
   {
     path: "/w/acme/catalog/__connections/con_crm/edit",

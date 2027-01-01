@@ -337,6 +337,36 @@ connection that a catalog reads through cannot be dropped; the answer names the 
 
 When a person leaves, their connections go to the person named to take over their objects.
 
+### Live changes
+
+> **Draft.** Nothing checks a slot or copies changes yet: a slot that you watch stays at **Not checked yet**.
+
+A PostgreSQL connection has a **Live changes** tab. Copying the changes of a database as they happen needs a
+*replication slot* on its server. PostgreSQL keeps its log until every slot has read it, so a slot that nobody reads can
+fill the server's disk. A server that limits this with `max_slot_wal_keep_size` drops the slot's log instead, and the
+slot is lost.
+
+The tab lists the slots that Krishiv knows on this server and what is wrong with each:
+
+| It says | When | What to do |
+|---|---|---|
+| Log left before the server drops what it needs | Less than half of the limit, or less than two hours at the present pace. Red below a quarter or 30 minutes | Start what reads the slot, or raise `max_slot_wal_keep_size` |
+| No limit, so the disk can fill | More than 10 GiB held back on a server without a limit. Red above 40 GiB | Start what reads the slot, or drop the slot if nothing needs it |
+| Lost | The log is gone | What reads the slot has to start again from a full copy |
+| Last checked at a time | No answer from the server for three and a half minutes | See that Krishiv can reach the server |
+
+**Watch a slot** adds one that another program uses. Krishiv only reads it and never drops it. **Stop watching**, in the
+slot's menu, takes it off the list and leaves it on the server.
+
+**Write the script** gives the SQL that an admin of the database runs once: a role that may read changes, its rights on
+the tables you name, and a publication of them. Use a role of its own and not the connection's user, because a role that
+reads changes may drop any slot of the server. The admin puts the password in where the script says so. Krishiv does not
+run the script or keep it.
+
+Everybody who may use the connection sees the slots. The rest needs `MANAGE` on it. With the API:
+`GET /api/v1/w/{ws}/cdc/slots`, `POST …/connections/{con}/slots`, `DELETE …/connections/{con}/slots/{slot}` and
+`POST …/connections/{con}:cdc-script`.
+
 ## Storage credentials and external locations
 
 > **Draft.** The API lists, creates, changes and deletes both. Nothing assumes the role or reads the bucket yet, so a
