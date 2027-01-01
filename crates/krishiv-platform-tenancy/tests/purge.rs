@@ -504,6 +504,45 @@ async fn a_legal_hold_holds_the_whole_workspace_until_it_is_lifted() -> TestResu
 }
 
 #[tokio::test]
+async fn a_replication_slot_on_a_source_holds_the_workspace() -> TestResult {
+    let f = Fixture::new().await?;
+    let ws = f.workspace("slots", "-1 day").await?;
+    fill(&f, ws, false).await?;
+    let mut tx = f.db.store.workspace(f.org, ws).await?;
+    sqlx::query(
+        "WITH c AS (INSERT INTO connections (org_id, workspace_id, id, name, name_key, kind, options, owner_id, \
+           database_identity, created_by) VALUES ($1, $2, gen_random_uuid(), 'shop', 'shop', 'postgres', '{}', $3, \
+           'db.example.com:5432/shop', $3) RETURNING id) \
+         INSERT INTO cdc_slots (org_id, workspace_id, id, connection_id, slot_name, origin, state, created_by) \
+         SELECT $1, $2, gen_random_uuid(), c.id, s.name, s.origin, s.state, $3 FROM c, \
+           (VALUES ('made', 'managed', 'orphaned'), ('planned', 'managed', 'creating'), \
+                   ('theirs', 'watched', 'active')) AS s (name, origin, state)",
+    )
+    .bind(f.org)
+    .bind(ws)
+    .bind(f.person)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let (job, held) = job();
+    f.run(&job).await?;
+    assert_eq!(f.count(ws, "saved_queries").await?, 2);
+    assert_eq!(f.count(ws, "cdc_slots").await?, 3);
+    assert!(said(&held)[0].contains("replication slot"));
+    // The slot is gone from the source. One that was never made and one of someone else hold nothing.
+    let mut tx = f.db.store.workspace(f.org, ws).await?;
+    sqlx::query("DELETE FROM cdc_slots WHERE slot_name = 'made'")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    f.run(&job).await?;
+    for table in ["saved_queries", "cdc_slots", "connections"] {
+        assert_eq!(f.count(ws, table).await?, 0, "{table}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_notebook_snapshot_stays_since_it_names_a_file() -> TestResult {
     let f = Fixture::new().await?;
     let ws = f.workspace("snapshot", "-1 day").await?;

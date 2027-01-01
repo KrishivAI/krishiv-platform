@@ -17,6 +17,7 @@ use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteTable};
 use krishiv_platform_catalog::connections::Connections;
 use krishiv_platform_catalog::connections::routes::{entries, mount_connections};
+use krishiv_platform_catalog::slots::tasks::{NoWorker, SourceTasks};
 use krishiv_platform_store::owned;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::clock::SystemClock;
@@ -27,6 +28,9 @@ use platformd::volume_access::PublicCheck;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
+
+#[path = "connection_routes/cdc.rs"]
+mod cdc;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -43,6 +47,8 @@ struct World {
     catalog: Uuid,
     schema: Uuid,
     secret: Uuid,
+    /// What reaches the customers' servers.
+    tasks: Arc<dyn SourceTasks>,
 }
 
 /// An answer: its status, its `ETag` and its body.
@@ -131,6 +137,7 @@ async fn world() -> Result<World, Box<dyn Error>> {
         catalog,
         schema,
         secret: Uuid::nil(),
+        tasks: Arc::new(NoWorker),
     };
     w.secret = w.new_secret("pg").await?;
     Ok(w)
@@ -160,7 +167,8 @@ impl World {
             }))
             .idempotency(Idempotency::new(store.clone(), Arc::new(SystemClock)));
         let objects = with_connections(with_catalog_objects(GrantRoutes::new(store.clone())));
-        let connections = Connections::new(store, Arc::new(ConnectionGrants));
+        let connections = Connections::new(store, Arc::new(ConnectionGrants))
+            .with_source_tasks(self.tasks.clone());
         Ok(
             mount_connections(mount_grants(router, &objects)?, &connections)?
                 .finish((), FrameConfig::default())?,

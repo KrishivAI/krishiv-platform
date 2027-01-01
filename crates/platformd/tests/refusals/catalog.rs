@@ -24,6 +24,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("abort_file_upload", [404, 404, 404, 404]),
     ("cdc_setup_script", [404, 404, 404, 404]),
     ("change_result_share", [404, 404, 404, 404]),
+    ("check_cdc_setup", [404, 404, 404, 404]),
     ("complete_file_upload", [404, 404, 404, 404]),
     ("create_branch", [403, 403, 404, 201]),
     ("create_catalog", [403, 403, 404, 201]),
@@ -41,6 +42,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("delete_storage_credential", [404, 404, 404, 404]),
     ("discard_branch", [403, 403, 404, 202]),
     ("drop_catalog", [404, 403, 404, 412]),
+    ("drop_cdc_slot", [404, 404, 404, 404]),
     ("drop_object", [404, 404, 404, 412]),
     ("drop_schema", [404, 404, 404, 412]),
     ("end_result_share", [404, 404, 404, 404]),
@@ -79,6 +81,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("list_table_commits", [404, 404, 404, 200]),
     ("load_table", [404, 404, 404, 404]),
     ("lookup_name", [404, 404, 404, 200]),
+    ("mark_cdc_slot_handled", [404, 404, 404, 404]),
     ("move_file", [404, 404, 404, 404]),
     ("mute_table_stats", [404, 404, 404, 200]),
     ("patch_catalog", [404, 403, 404, 412]),
@@ -240,7 +243,12 @@ fn body(w: &World, operation: &str) -> Option<Value> {
             "name": "Churn", "source": "the data team", "published": true,
             "document": {"kind": "term", "definition": "Customers who left."},
         }),
-        "watch_cdc_slot" => json!({"slot_name": "walked"}),
+        "watch_cdc_slot" | "drop_cdc_slot" | "mark_cdc_slot_handled" => {
+            json!({"slot_name": "walked"})
+        }
+        "check_cdc_setup" => json!({
+            "publication_name": "shop", "tables": [{"schema": "public", "table": "orders"}],
+        }),
         "cdc_setup_script" => json!({
             "role": "krishiv_cdc", "publication_name": "shop",
             "tables": [{"schema": "public", "table": "orders"}],

@@ -66,6 +66,7 @@ CREATE FUNCTION tap_tests.id(name text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $
         -- The branches' rows (C2): `br_<w>` a branch holding `tb_<w>`, and
         -- `brs_<w>` a branch with no table yet (the own insert's). `al_<w>` is its allowlist (RT-T3).
         -- The pipelines module: `pl_<w>` a pipeline, `plv_<w>` its version, `upd_<w>` its run.
+        -- A stream of changes of that pipeline: `st_<w>`.
         -- The Git copies' rows: `gc_<w>` a copy and `go_<w>` its operation, done, so the own insert's can be live.
         -- The result shares: `rs_<w>` a share.
         ELSE (SELECT format('00000000-0000-4000-8000-%s', lpad(k.n || w.n, 12, '0'))
@@ -76,7 +77,7 @@ CREATE FUNCTION tap_tests.id(name text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $
                            ('job', '12'), ('jobv', '13'), ('run', '14'), ('se', '15'), ('ses', '16'),
                            ('br', '17'), ('brs', '18'), ('mv', '19'), ('mvs', '1a'),
                            ('pl', '1b'), ('plv', '1c'), ('upd', '1d'), ('gc', '1e'), ('go', '1f'),
-                           ('rs', '20'), ('al', '21')) AS k (p, n),
+                           ('rs', '20'), ('al', '21'), ('st', '22')) AS k (p, n),
                    (VALUES ('wa', 'a1'), ('wa2', 'a2'), ('wb', 'b1')) AS w (p, n)
               WHERE name = k.p || '_' || w.p)
     END::uuid
@@ -364,6 +365,21 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO pipeline_events (org_id, workspace_id, update_id, seq, kind, source) '
          'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-000000001da1'', 2, ''run.state'', ''platform'')',
          'kind = ''renamed''', false, NULL, false, NULL),
+        -- A stream of `pl_wa` of its own; an event of `st_wa` and a request to sync it again.
+        ('ingest_streams', 'org_id', 'workspace',
+         'INSERT INTO ingest_streams (org_id, workspace_id, id, owner_kind, owner_id, connection_id, source_object, '
+         'target_table, mode, state) VALUES ({org}, {ws}, gen_random_uuid(), ''pipeline'', '
+         '''00000000-0000-4000-8000-000000001ba1'', gen_random_uuid(), ''own'', ''own'', ''cdc'', ''pending'')',
+         'state = ''renamed''', false, NULL, false, NULL),
+        ('ingest_events', 'org_id', 'workspace',
+         'INSERT INTO ingest_events (org_id, workspace_id, stream_id, seq, kind) '
+         'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-0000000022a1'', 2, ''state'')',
+         'kind = ''renamed''', false, NULL, false, NULL),
+        ('resync_requests', 'org_id', 'workspace',
+         'INSERT INTO resync_requests (org_id, workspace_id, id, stream_id, state, reason, estimate, requested_by, '
+         'expires_at) VALUES ({org}, {ws}, gen_random_uuid(), ''00000000-0000-4000-8000-0000000022a1'', '
+         '''estimated'', ''x'', ''{}'', gen_random_uuid(), now())',
+         'reason = ''renamed''', false, NULL, false, NULL),
         -- A dataset of `pl_wa`; its hold and its day of use are made with a dataset of their own.
         ('pipeline_datasets', 'org_id', 'workspace',
          'INSERT INTO pipeline_datasets (org_id, workspace_id, id, pipeline_id, name, kind) VALUES ({org}, {ws}, '
@@ -1266,6 +1282,17 @@ BEGIN
     INSERT INTO pipeline_events (org_id, workspace_id, update_id, seq, kind, source)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('upd_' || w), 1, 'run.state', 'platform'
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    -- Per pipeline a stream of changes with an event and a request to sync it again.
+    INSERT INTO ingest_streams (org_id, workspace_id, id, owner_kind, owner_id, connection_id, source_object,
+                                target_table, mode, state)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('st_' || w), 'pipeline', tap_tests.id('pl_' || w),
+           gen_random_uuid(), 'public.orders', 'c.s.orders', 'cdc', 'streaming'
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO ingest_events (org_id, workspace_id, stream_id, seq, kind)
+    SELECT org_id, workspace_id, id, 1, 'state' FROM ingest_streams;
+    INSERT INTO resync_requests (org_id, workspace_id, id, stream_id, state, reason, estimate, requested_by, expires_at)
+    SELECT org_id, workspace_id, gen_random_uuid(), id, 'estimated', 'x', '{}', gen_random_uuid(), now()
+    FROM ingest_streams;
     -- Per pipeline a dataset, held by the pipeline's run, with a day of use.
     INSERT INTO pipeline_datasets (org_id, workspace_id, id, pipeline_id, name, kind)
     SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), tap_tests.id('pl_' || w), 'd', 'materialized_view'

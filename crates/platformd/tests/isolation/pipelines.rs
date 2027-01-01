@@ -70,4 +70,20 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
         "/api/v1/w/{ws}/pipelines/{pipeline}/triggers",
         Class::NotInSuite("pipelines: the module's `tests/runs.rs` has the two organizations"),
     ),
+    (
+        "/api/v1/w/{ws}/ingest/streams",
+        Class::NotInSuite("pipelines: the module's `tests/runs.rs` has the two workspaces"),
+    ),
+    (
+        "/api/v1/w/{ws}/ingest/streams/{stream}",
+        Class::NotInSuite("pipelines: the module's `tests/runs.rs` has the two workspaces"),
+    ),
+    (
+        "/api/v1/w/{ws}/ingest/streams/{stream}/events",
+        Class::NotInSuite("pipelines: the module's `tests/runs.rs` has the two workspaces"),
+    ),
+    (
+        "/api/v1/w/{ws}/resync-requests/{resync}",
+        Class::NotInSuite("pipelines: the module's `tests/runs.rs` has the two workspaces"),
+    ),
 ];

@@ -538,6 +538,8 @@ const CANCELLED: Progress = Progress::Over {
 
 #[path = "runs/events.rs"]
 mod events;
+#[path = "runs/streams.rs"]
+mod streams;
 
 #[tokio::test]
 async fn a_run_goes_to_its_end_and_its_commit_is_in_the_lineage_once() -> Fallible {

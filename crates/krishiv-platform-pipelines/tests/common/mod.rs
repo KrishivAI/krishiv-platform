@@ -17,6 +17,7 @@ use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry,
 use krishiv_platform_pipelines::seams::{
     Calendar, Engine, Queue, Runs, SeamFuture, Sources, Storage, Tables, Watch,
 };
+use krishiv_platform_pipelines::slot_seams::Slots;
 use krishiv_platform_pipelines::storage::StorageUri;
 use krishiv_platform_pipelines::{Pipelines, entries, mount};
 use krishiv_platform_store::TenantTx;
@@ -198,6 +199,7 @@ pub(crate) struct Setup {
     pub(crate) runs: Option<Working>,
     pub(crate) calendar: Option<Arc<dyn Calendar>>,
     pub(crate) events: Option<(Arc<dyn Watch>, Arc<dyn VolumeReader>)>,
+    pub(crate) slots: Option<Arc<dyn Slots>>,
 }
 
 impl Default for Setup {
@@ -211,6 +213,7 @@ impl Default for Setup {
             runs: None,
             calendar: None,
             events: None,
+            slots: None,
         }
     }
 }
@@ -238,6 +241,9 @@ pub(crate) fn pipelines(db: &TestDb, setup: &Setup) -> Pipelines {
     }
     if let Some((watch, volumes)) = &setup.events {
         pipelines = pipelines.with_events(watch.clone(), volumes.clone());
+    }
+    if let Some(slots) = &setup.slots {
+        pipelines = pipelines.with_slots(slots.clone());
     }
     pipelines
 }

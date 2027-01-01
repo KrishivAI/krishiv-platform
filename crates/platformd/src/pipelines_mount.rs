@@ -76,6 +76,11 @@ pub(crate) async fn sweep_deploys(pipelines: Pipelines, stop: impl Future<Output
                 Ok(removed) => log("pipeline_events_trimmed", &format!("removed {removed}")),
                 Err(e) => log_error("pipeline_event_trim_failed", None, &e),
             }
+            match pipelines.trim_stream_events().await {
+                Ok(0) => {}
+                Ok(removed) => log("stream_events_trimmed", &format!("removed {removed}")),
+                Err(e) => log_error("stream_event_trim_failed", None, &e),
+            }
             match pipelines.trim_runs().await {
                 Ok(0) => {}
                 Ok(removed) => log("pipeline_runs_trimmed", &format!("removed {removed}")),

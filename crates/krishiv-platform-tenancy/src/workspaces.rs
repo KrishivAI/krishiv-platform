@@ -925,7 +925,8 @@ async fn delete(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// The delete, in its transaction. It ends the workspace's shared results; a restore brings none back.
+/// The delete, in its transaction. It ends the workspace's shared results; a restore brings none back. `409 not_ready`
+/// while a pipeline of the workspace has a replication slot on a source: nobody would drop it there any more.
 async fn delete_in(
     tx: &mut TenantTx,
     caller: Caller,
@@ -934,6 +935,7 @@ async fn delete_in(
 ) -> Result<(), HttpError> {
     let row = live_for_change(tx, id).await?;
     if_match.check(u64::try_from(row.version).map_err(out_of_range)?)?;
+    refuse_slots(tx, id).await?;
     let row = sqlx::query_as!(
         Row,
         "UPDATE workspaces SET state = 'deleting', deleted_at = now(), \
@@ -974,21 +976,49 @@ async fn delete_in(
 /// Ends every shared result of the workspace, whose row the caller holds. The table is the workspace's, so the
 /// organization's transaction enters the workspace for it and leaves it again.
 async fn end_shares(tx: &mut TenantTx, org: Uuid, workspace: Uuid) -> Result<(), HttpError> {
-    const ENTER: &str = "SELECT set_config('krishiv.workspace_id', $1, true)";
-    sqlx::query(ENTER)
-        .bind(workspace.to_string())
-        .execute(&mut **tx)
-        .await
-        .map_err(sql_error)?;
+    enter(tx, &workspace.to_string()).await?;
     result_shares::end_live(tx, (org, workspace), None, EndReason::WorkspaceClosed)
         .await
         .map_err(sql_error)?;
-    sqlx::query(ENTER)
-        .bind("")
+    enter(tx, "").await
+}
+
+/// Turns the organization's transaction to the rows of `workspace`, or of none when it is empty.
+async fn enter(tx: &mut TenantTx, workspace: &str) -> Result<(), HttpError> {
+    sqlx::query("SELECT set_config('krishiv.workspace_id', $1, true)")
+        .bind(workspace)
         .execute(&mut **tx)
         .await
         .map_err(sql_error)?;
     Ok(())
+}
+
+/// Refuses while the workspace, whose row the caller holds, has a slot that the platform made and has not dropped.
+async fn refuse_slots(tx: &mut TenantTx, workspace: Uuid) -> Result<(), HttpError> {
+    enter(tx, &workspace.to_string()).await?;
+    let slots: i64 = sqlx::query_scalar(crate::purge::SLOTS_LEFT)
+        .bind(workspace)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(sql_error)?;
+    enter(tx, "").await?;
+    if slots == 0 {
+        return Ok(());
+    }
+    let mut facts = serde_json::Map::new();
+    facts.insert("slots".to_owned(), json!(slots));
+    Err(HttpError(
+        ApiError::new(
+            ErrorCode::NotReady,
+            "Pipelines of this workspace have replication slots on a source database. A slot that is left there \
+             keeps the source's log until its disk is full.",
+        )
+        .with_hint(
+            "Delete the pipelines that read changes and wait until their slots are dropped. Mark a slot that \
+             could not be dropped as handled.",
+        )
+        .with_facts(facts),
+    ))
 }
 
 /// The optional body of `:restore`: a new name when the old one was taken since the delete.

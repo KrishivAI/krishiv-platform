@@ -14,6 +14,7 @@ use krishiv_platform_pipelines::seams::{
     DatasetClass, DatasetColumn, DatasetKind, DeployAsk, Deployed, DryRun, Engine, GraphProblem,
     Member, SeamFuture, Source, Sources, Subject, TableRights, Tables, UsedName, graph_refused,
 };
+use krishiv_platform_pipelines::slot_seams::Slots;
 use krishiv_platform_pipelines::{Swept, TARGET_EXISTS};
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_testkit::TestDb;
@@ -76,6 +77,8 @@ pub(crate) struct World {
     pub(crate) unaskable: BTreeSet<Uuid>,
     /// The connection that every source is read through.
     pub(crate) connection: Option<Uuid>,
+    /// The connections by the name that the flows read them with.
+    pub(crate) connections: BTreeMap<String, Uuid>,
 }
 
 /// Holds a dry run until the test lets it go.
@@ -88,6 +91,8 @@ pub(crate) struct Gate {
 pub(crate) struct Fake {
     pub(crate) world: Arc<Mutex<World>>,
     pub(crate) gate: Option<Arc<Gate>>,
+    /// The record of replication slots.
+    pub(crate) slots: Option<Arc<dyn Slots>>,
 }
 
 impl Fake {
@@ -102,6 +107,7 @@ impl Fake {
                 ..World::default()
             })),
             gate: None,
+            slots: None,
         }
     }
 
@@ -121,6 +127,7 @@ impl Fake {
                 Arc::new(self.clone()),
                 Arc::new(self.clone()),
             )),
+            slots: self.slots.clone(),
             ..Setup::default()
         }
     }
@@ -256,9 +263,15 @@ impl Engine for Fake {
 
 impl Fake {
     pub(crate) fn sources_of(&self, run: &DryRun) -> Result<Vec<Source>, ApiError> {
-        let (unreadable, policy, connection_id) = {
+        let (unreadable, policy, connection, connections) = {
             let world = self.world();
-            (world.unreadable, world.policy, world.connection)
+            let connections = world.connections.clone();
+            (
+                world.unreadable,
+                world.policy,
+                world.connection,
+                connections,
+            )
         };
         if let Some(class) = unreadable {
             return Err(refusal(class));
@@ -273,7 +286,7 @@ impl Fake {
                     name: name.clone(),
                     path: Some(format!("s3://raw/{name}")),
                     policy_version: policy,
-                    connection_id,
+                    connection_id: connections.get(name).copied().or(connection),
                 })
             })
             .collect())

@@ -31,6 +31,7 @@ export const fieldKafkaUser = (): string => msg("connectors", "fieldKafkaUser", 
 export const fieldSessions = (): string => msg("connectors", "fieldSessions", "Sessions at once");
 export const fieldTimeout = (): string => msg("connectors", "fieldTimeout", "Longest statement, in seconds");
 export const fieldReplica = (): string => msg("connectors", "fieldReplica", "Read replica host");
+export const fieldReplicationUser = (): string => msg("connectors", "fieldReplicationUser", "User that follows changes");
 export const fieldEstimated = (): string => msg("connectors", "fieldEstimated", "Most rows a read may expect");
 export const fieldParallelRows = (): string => msg("connectors", "fieldParallelRows", "Rows before a read is split");
 export const fieldParallelPrimary = (): string => msg("connectors", "fieldParallelPrimary", "Split reads on the primary too");

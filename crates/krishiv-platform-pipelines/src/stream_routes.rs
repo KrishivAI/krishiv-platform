@@ -68,7 +68,7 @@ pub(crate) static STREAM_EVENTS: RouteEntry = RouteEntry::new(
     Audit::ReadNotRecorded,
 )
 .phase(2)
-.lists(&["seq, newest first"])
+.lists(&["seq, newest first", "id"])
 .doc(Doc {
     operation_id: "list_ingest_stream_events",
     summary: "List what happened to a stream",

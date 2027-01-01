@@ -103,6 +103,9 @@ CREATE TABLE ingest_events (
         REFERENCES ingest_streams (org_id, workspace_id, id) ON DELETE CASCADE
 );
 
+-- What is older than 30 days is removed.
+CREATE INDEX ingest_events_at ON ingest_events (at);
+
 SELECT tenancy_apply('ingest_events', 'workspace');
 
 CREATE TABLE resync_requests (

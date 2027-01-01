@@ -24,6 +24,7 @@
   "fieldSessions": "Sessions at once",
   "fieldTimeout": "Longest statement, in seconds",
   "fieldReplica": "Read replica host",
+  "fieldReplicationUser": "User that follows changes",
   "fieldEstimated": "Most rows a read may expect",
   "fieldParallelRows": "Rows before a read is split",
   "fieldParallelPrimary": "Split reads on the primary too",

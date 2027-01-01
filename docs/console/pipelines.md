@@ -70,6 +70,39 @@ The dialog offers only the choices that the change allows. Closing it does not s
   table, then check again;
 - **you may not deploy it, or the engine cannot run a part of it**: the dialog says which part, and offers no deploy.
 
+### Confirm replication slots
+
+A pipeline that [follows the changes of a database](load-data.md#follow-the-changes-of-a-database) needs a replication
+slot there, and the source keeps its log for that slot. So a deploy that makes or drops one needs a yes of its own.
+
+The plan lists them under `slots`: what it does (`create` or `drop`), the connection, the slot, the publication, the
+tables and the limit on the log. Send each one back with the deploy, with the plan's `fingerprint`:
+
+```json
+{
+  "fingerprint": "…",
+  "slot_confirmations": [
+    {
+      "action": "create",
+      "connection_id": "con_…",
+      "slot_name": "krishiv_…",
+      "publication": "krishiv_orders"
+    }
+  ]
+}
+```
+
+Without it the answer is `409` with the class `KRISHIV_CDC_CONFIRMATION_REQUIRED`, and `facts.slots` lists what is left
+to confirm. A confirmation that matches nothing in the plan is refused too. The console does not ask for it yet.
+
+A deployed pipeline cannot change to another publication, and a deploy waits for no slot: while the old one is
+`dropping` or `orphaned` it is refused.
+
+### Read through a connection
+
+A dataset can read through a PostgreSQL or Kafka [connection](load-data.md#connections). Whoever deploys the pipeline and
+its owner both need `USE` on that connection. Being an organization admin is not enough, since this reads data.
+
 A pipeline runs with the rights of its owner, whoever deploys it. A pipeline with Python code can be deployed only by its
 owner.
 
@@ -124,6 +157,10 @@ Nothing changes until you select **Save**. The schedule of a pipeline that a pro
 
 **Pause** in the menu of a pipeline's page keeps anything from starting a run, until you select **Resume**. A pipeline
 that got a new owner is **Waiting for its owner**: only that owner can resume it.
+
+While a pipeline with a replication slot is paused, the source keeps its log, and its disk can fill. Pausing it needs the
+slot's name as confirmation: `POST .../pipelines/{pipeline}:pause` with `{"confirm_slot": "krishiv_…"}`. Without it the
+answer is `409`, and `facts.slots` says how much log is kept and when the slot is expected to be lost.
 
 ## Read the versions
 
@@ -209,6 +246,9 @@ A check that is `not_measured` says why in `reason`:
 
 Deleting a pipeline leaves its tables and their data in place, but nothing keeps them up to date any more. You can
 restore it from the list of deleted pipelines.
+
+Deleting a pipeline drops its replication slot on the source, so it needs the slot's name:
+`DELETE .../pipelines/{pipeline}?confirm_slot=krishiv_…`. After a restore every table that it follows is copied again.
 
 ## Who may do what
 

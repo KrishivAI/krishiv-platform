@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! The removal of a deleted workspace's rows once its grace period has ended (`tenancy.md` section 6):
-//! housekeeping work `tenancy.workspace_purge`. An unlifted legal hold, a compute or sandbox that still runs, or a
-//! compute's hour of usage that is not final yet holds the whole workspace. An object with files stays, with its
+//! housekeeping work `tenancy.workspace_purge`. An unlifted legal hold, a compute or sandbox that still runs, a
+//! compute's hour of usage that is not final yet, or a replication slot that is still on its source holds the whole
+//! workspace. An object with files stays, with its
 //! schema, its catalog and the rows that locate the files, until this purge deletes files too, and so do the rows of
 //! [`WITH_FILES`]; every other row goes. Audit and usage records stay ([`KEPT`]), and so does the `workspaces`
 //! row, which their retention reads.
@@ -117,6 +118,10 @@ pub const WITH_FILES: [&str; 1] = ["notebook_snapshots"];
 pub fn statements() -> impl Iterator<Item = (&'static str, &'static str)> {
     ROWS.iter().chain(TREE).copied().flatten().copied()
 }
+
+/// The replication slots of workspace `$1` that the platform made, or may have made, on a source and has not dropped.
+pub(crate) const SLOTS_LEFT: &str = "SELECT count(*) FROM cdc_slots WHERE workspace_id = $1 AND origin = 'managed' \
+     AND (state <> 'creating' OR creation_started_at IS NOT NULL)";
 
 /// An object of workspace `$2` that has files: not rows only, not deleted outright, not an external table.
 macro_rules! rows_only {
@@ -251,6 +256,8 @@ impl WorkspacePurge {
             Some("a compute or sandbox that still runs")
         } else if self.unsettled(tx, org, workspace).await? {
             Some("usage hours that are not final yet")
+        } else if slots_left(tx, workspace).await? {
+            Some("a replication slot that is not dropped on its source")
         } else {
             None
         };
@@ -353,6 +360,16 @@ impl WorkspacePurge {
         }
         Ok(false)
     }
+}
+
+/// Whether the record of a slot would be lost while the slot is still on its source. The workspace's delete refuses
+/// those; this holds one that was made while the delete ran.
+async fn slots_left(tx: &mut CrossOrgTx, workspace: Uuid) -> Result<bool, StoreError> {
+    let left: i64 = sqlx::query_scalar(SLOTS_LEFT)
+        .bind(workspace)
+        .fetch_one(&mut **tx)
+        .await?;
+    Ok(left > 0)
 }
 
 async fn hold(tx: &mut CrossOrgTx, org: &str, workspace: &str) -> Result<(), StoreError> {

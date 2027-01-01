@@ -20,7 +20,8 @@ use super::{Area, Run, TestResult, World, leaves_its_records, stale, text, to, w
 pub(crate) const AREA: Area = Area {
     name: "catalog",
     operations: &OPERATIONS,
-    without_allowed: &[],
+    // Nothing here reaches a source: `platformd`'s `connection_routes` tests hold the records of their allowed calls.
+    without_allowed: &["check_cdc_setup", "drop_cdc_slot"],
     without_failed: &WITHOUT_FAILED,
     elsewhere: &[&FILES, &CATALOG, &RESULT_SHARES],
 };
@@ -36,9 +37,10 @@ fn each_operation_leaves_its_records() -> TestResult {
 }
 
 /// The served operations of the area that record and need a caller, by name.
-const OPERATIONS: [&str; 50] = [
+const OPERATIONS: [&str; 53] = [
     "abort_file_upload",
     "change_result_share",
+    "check_cdc_setup",
     "complete_file_upload",
     "create_branch",
     "create_catalog",
@@ -56,12 +58,14 @@ const OPERATIONS: [&str; 50] = [
     "delete_storage_credential",
     "discard_branch",
     "drop_catalog",
+    "drop_cdc_slot",
     "drop_object",
     "drop_schema",
     "end_result_share",
     "get_volume_credentials",
     "install_samples",
     "load_table",
+    "mark_cdc_slot_handled",
     "move_file",
     "mute_table_stats",
     "patch_catalog",
@@ -283,9 +287,20 @@ async fn slots(run: &mut Run<'_>, connection: &str) -> TestResult {
     .await?;
     run.fails("unwatch_cdc_slot", to(&format!("{connection}/{managed}")))
         .await?;
-    sqlx::query("DELETE FROM cdc_slots WHERE origin = 'managed'")
+    let (slot, name) = (managed.to_string(), json!({"slot_name": "made"}));
+    run.fails_with(409, "drop_cdc_slot", with(&slot, name.clone()))
+        .await?;
+    run.fails_with(409, "mark_cdc_slot_handled", with(&slot, name.clone()))
+        .await?;
+    let check = json!({
+        "publication_name": "shop", "tables": [{"schema": "public", "table": "orders"}],
+    });
+    run.fails_with(409, "check_cdc_setup", with(connection, check))
+        .await?;
+    sqlx::query("UPDATE cdc_slots SET state = 'orphaned' WHERE origin = 'managed'")
         .execute(&mut admin)
         .await?;
+    run.made("mark_cdc_slot_handled", with(&slot, name)).await?;
     run.made("unwatch_cdc_slot", to(&watched)).await?;
     Ok(())
 }

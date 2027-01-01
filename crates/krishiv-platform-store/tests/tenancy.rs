@@ -848,9 +848,10 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("check_results", "org_id", "reason = 'renamed'"),
     ("pipeline_triggers", "org_id", "last_error = 'renamed'"),
     ("pipeline_storage_claims", "org_id", "claimed_at = now()"),
+    ("ingest_streams", "org_id", "version = 2"),
+    // After `ingest_streams`: they go with it.
     ("resync_requests", "org_id", "reason = 'renamed'"),
     ("ingest_events", "org_id", "kind = 'renamed'"),
-    ("ingest_streams", "org_id", "version = 2"),
     ("backfills", "org_id", "max_concurrency = 1"),
     ("network_allowlists", "org_id", "updated_at = now()"),
     ("network_allowlist_entries", "org_id", "label = 'renamed'"),

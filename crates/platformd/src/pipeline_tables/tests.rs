@@ -37,6 +37,8 @@ use crate::grant_gate::GrantGate;
 use crate::pipeline_sources::CatalogSources;
 use crate::pipeline_tables::CatalogTables;
 
+mod connections;
+
 type TestResult = Result<(), Box<dyn Error>>;
 
 const FILTERED: &str = "KRISHIV_PIPELINE_SOURCE_FILTERED";
@@ -572,11 +574,6 @@ async fn a_read_that_is_no_catalog_table_is_refused() -> TestResult {
         let error = world.refused(read).await?;
         assert_eq!(error.code(), ErrorCode::NotFound, "{read}");
     }
-    let mut connected = dataset("main.sales.out", &[]);
-    connected.connections = vec!["kafka".to_owned()];
-    let error = world.refused_run(vec![connected]).await?;
-    assert_eq!(error.code(), ErrorCode::InvalidRequest);
-    assert_eq!(error.class(), Some(UNSUPPORTED));
     Ok(())
 }
 

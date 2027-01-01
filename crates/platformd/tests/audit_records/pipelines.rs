@@ -2,7 +2,9 @@
 // Copyright 2026 Krishiv AI
 //! Pipelines.
 
+use krishiv_platform_types::{IngestStreamId, PipelineId, PlatformId as _};
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use super::{Area, Run, TestResult, leaves_its_records, stale, text, to, with};
 
@@ -29,13 +31,16 @@ fn each_operation_leaves_its_records() -> TestResult {
 }
 
 /// The served operations of the area that record and need a caller, by name.
-const OPERATIONS: [&str; 12] = [
+const OPERATIONS: [&str; 15] = [
+    "confirm_resync_request",
     "create_pipeline",
     "delete_pipeline",
     "deploy_pipeline",
+    "detach_ingest_stream",
     "pause_pipeline",
     "resume_pipeline",
     "resume_pipeline_deploy",
+    "resync_ingest_stream",
     "run_pipeline",
     "set_pipeline_triggers",
     "stop_pipeline",
@@ -80,6 +85,7 @@ async fn walk(run: &mut Run<'_>) -> TestResult {
     run.fails_with(409, "pause_pipeline", to(&id)).await?;
     run.fails_with(409, "resume_pipeline", to(&id)).await?;
     run.fails_with(409, "stop_pipeline", to(&id)).await?;
+    streams(run, &id).await?;
     run.fails("delete_pipeline", stale(&id, Value::Null))
         .await?;
     run.made("delete_pipeline", to(&id)).await?;
@@ -89,5 +95,49 @@ async fn walk(run: &mut Run<'_>) -> TestResult {
     run.made("delete_pipeline", to(&text(&other, "id")?))
         .await?;
     run.made("undelete_pipeline", to(&id)).await?;
+    Ok(())
+}
+
+/// Syncs a table of `pipeline` again and takes it out. No engine deploys here, so its stream is written by hand.
+async fn streams(run: &mut Run<'_>, pipeline: &str) -> TestResult {
+    let stream = IngestStreamId::from_uuid(Uuid::new_v4());
+    let mut admin = run.w.db.connect_admin().await?;
+    sqlx::query(
+        "INSERT INTO ingest_streams (org_id, workspace_id, id, owner_kind, owner_id, connection_id, source_object, \
+                                     target_table, mode, state) \
+         VALUES ($1, $2, $3, 'pipeline', $4, gen_random_uuid(), 'public.orders', 'main.sales.orders', \
+                 'snapshot_then_changes', 'streaming')",
+    )
+    .bind(run.w.org)
+    .bind(run.w.ws)
+    .bind(stream.as_uuid())
+    .bind(pipeline.parse::<PipelineId>()?.as_uuid())
+    .execute(&mut admin)
+    .await?;
+    let stream = stream.to_string();
+    run.fails("resync_ingest_stream", with(&stream, json!({"reason": ""})))
+        .await?;
+    let asked = run
+        .made(
+            "resync_ingest_stream",
+            with(&stream, json!({"reason": "late"})),
+        )
+        .await?;
+    let asked = text(&asked, "id")?;
+    run.fails(
+        "confirm_resync_request",
+        with(&asked, json!({"table_name": "other"})),
+    )
+    .await?;
+    run.made(
+        "confirm_resync_request",
+        with(&asked, json!({"table_name": "orders"})),
+    )
+    .await?;
+    let body = |object: &str| json!({"source_object": object, "reason": "moved"});
+    run.fails("detach_ingest_stream", with(&stream, body("public.other")))
+        .await?;
+    run.made("detach_ingest_stream", with(&stream, body("public.orders")))
+        .await?;
     Ok(())
 }

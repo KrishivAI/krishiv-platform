@@ -67,6 +67,13 @@ macro_rules! old_events {
     };
 }
 
+/// The events of streams that are over `$1` days old. A stream counts its events itself, so all of them may go.
+macro_rules! old_stream_events {
+    () => {
+        "FROM ingest_events e WHERE e.at < now() - make_interval(days => $1) ORDER BY e.at LIMIT $2"
+    };
+}
+
 /// The place of an event in the list: its time, its run and its number in the run.
 fn place(key: &[Value]) -> Option<(i64, Uuid, i64)> {
     let (first, last) = key.split_at_checked(2)?;
@@ -178,6 +185,27 @@ impl Pipelines {
                 "DELETE FROM pipeline_events WHERE (org_id, workspace_id, update_id, seq) IN \
                  (SELECT e.org_id, e.workspace_id, e.update_id, e.seq ",
                 old_events!(),
+                " FOR UPDATE OF e SKIP LOCKED)"
+            ),
+        )
+        .await
+    }
+
+    /// Removes the events of streams that are too old, and gives how many.
+    ///
+    /// # Errors
+    /// The database refused.
+    pub async fn trim_stream_events(&self) -> Result<u64, ApiError> {
+        self.trim(
+            concat!(
+                "SELECT DISTINCT org_id, workspace_id FROM (SELECT e.org_id, e.workspace_id ",
+                old_stream_events!(),
+                ") old"
+            ),
+            concat!(
+                "DELETE FROM ingest_events WHERE (org_id, workspace_id, stream_id, seq) IN \
+                 (SELECT e.org_id, e.workspace_id, e.stream_id, e.seq ",
+                old_stream_events!(),
                 " FOR UPDATE OF e SKIP LOCKED)"
             ),
         )

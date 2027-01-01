@@ -1101,6 +1101,45 @@ async fn insert_share(f: &Fixture, ws: Uuid) -> TestResult {
     Ok(())
 }
 
+/// A slot that the platform made keeps the source's log: the workspace is deleted only once it is dropped. The slots of
+/// another workspace do not count.
+#[tokio::test]
+async fn a_workspace_with_a_replication_slot_is_not_deleted() -> TestResult {
+    let f = fixture().await?;
+    let (sales, ops) = (
+        f.create_active("sales").await?,
+        f.create_active("ops").await?,
+    );
+    let mut tx = f.db.store.workspace(f.admin.org_id, sales).await?;
+    sqlx::query(
+        "WITH c AS (INSERT INTO connections (org_id, workspace_id, id, name, name_key, kind, options, owner_id, \
+           database_identity, created_by) VALUES ($1, $2, gen_random_uuid(), 'shop', 'shop', 'postgres', '{}', $3, \
+           'db.example.com:5432/shop', $3) RETURNING id) \
+         INSERT INTO cdc_slots (org_id, workspace_id, id, connection_id, slot_name, origin, state, created_by) \
+         SELECT $1, $2, gen_random_uuid(), c.id, 'made', 'managed', 'active', $3 FROM c",
+    )
+    .bind(f.admin.org_id)
+    .bind(sales)
+    .bind(f.admin.principal_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let refused = f.call(f.admin, "DELETE", &path(sales), None, None).await?;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+    assert_eq!(refused.body["error"]["code"], "not_ready");
+    assert_eq!(refused.body["error"]["facts"]["slots"], 1);
+    let other = f.call(f.admin, "DELETE", &path(ops), None, None).await?;
+    assert!(other.status.is_success(), "{}", other.body);
+    let mut tx = f.db.store.workspace(f.admin.org_id, sales).await?;
+    sqlx::query("DELETE FROM cdc_slots")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let deleted = f.call(f.admin, "DELETE", &path(sales), None, None).await?;
+    assert!(deleted.status.is_success(), "{}", deleted.body);
+    Ok(())
+}
+
 /// A deleted workspace's shares end, another's do not, and a restore brings none back.
 #[tokio::test]
 async fn deleting_a_workspace_ends_its_shared_results_for_good() -> TestResult {

@@ -128,6 +128,16 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-pipelines/src/runs.rs",
         "AssertSqlSafe",
     ),
+    // The streams of a source's changes are read through a constant `SELECT` and fixed conditions; every id, filter and
+    // place in a list is a bound `$n`, never statement text.
+    (
+        "crates/krishiv-platform-pipelines/src/streams.rs",
+        "AssertSqlSafe",
+    ),
+    (
+        "crates/krishiv-platform-pipelines/src/stream_pages.rs",
+        "AssertSqlSafe",
+    ),
     // The refreshes of a dataset are read through a constant `SELECT` and fixed conditions; every id, time and limit is
     // a bound `$n`, never statement text.
     (

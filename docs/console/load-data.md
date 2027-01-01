@@ -263,6 +263,7 @@ who manage it also see the user, the read limits and which secrets it uses.
 | `port` | 5432 | The server's port |
 | `database` | required | One database, as PostgreSQL names it |
 | `user` | required | The database user |
+| `replication_user` | none | The database user that follows changes. It cannot be `user` |
 | `tls` | `verify-full` | How the server's certificate is checked: `verify-full` or `verify-ca`. A connection without TLS is not possible |
 | `read.replica_host` | none | A replica to read from in place of `host` |
 | `read.max_sessions` | 4 | The most sessions that the workspace opens at once, 1 to 64 |
@@ -280,7 +281,7 @@ a form. `GET /api/v1/w/{ws}/connectors` lists the kinds of connection.
 | Slot | Needed | What it is |
 |---|---|---|
 | `password` | yes | The password of `user` |
-| `replication_password` | no | The password for change data capture, kept apart from the one for reads |
+| `replication_password` | no | The password of `replication_user`. Only the work that needs it gets it: following changes, the setup check and the drop of a slot |
 
 A change that leaves a slot out keeps its secret. `replication_password` sent as `null` is emptied.
 
@@ -337,6 +338,137 @@ Dropping a connection is final: it does not go to **Recently deleted**, and its 
 connection that a catalog reads through cannot be dropped; the answer names the catalogs that you may see.
 
 When a person leaves, their connections go to the person named to take over their objects.
+
+## Follow the changes of a database
+
+> **Draft.** The API below is in place, but a pipeline cannot follow a database yet: the engine in this release does not
+> read changes in a pipeline's run, and no worker signs in to the source for the platform. Until there is one, the
+> setup check answers `503`, no slot is read, and a slot that should be dropped is shown as `orphaned`.
+
+A pipeline can copy tables of a PostgreSQL database and then keep them up to date from the database's log. The source
+keeps its log for the pipeline in a **replication slot**. The list of tables is a **publication**. Each table that a
+pipeline follows is a **stream**.
+
+One pipeline reads one source. A second pipeline that would follow the same connection is refused with
+`KRISHIV_INGEST_SOURCE_ALREADY_READ`, and the answer names the first one. A pipeline can have up to 500 streams.
+
+### Prepare the source
+
+1. Ask for the SQL with `POST /api/v1/w/{ws}/connections/{con}:cdc-script`. An administrator of the source reads it and
+   runs it. Krishiv never runs it.
+2. Enter the new database user as `replication_user` of the connection, and name a secret as `replication_password`.
+3. Check the source with `POST /api/v1/w/{ws}/connections/{con}:cdc-check`. This needs `MANAGE` on the connection.
+
+```json
+{
+  "publication_name": "krishiv_orders",
+  "tables": [{ "schema": "public", "table": "orders" }],
+  "publication": "provided"
+}
+```
+
+The answer is an operation. When it has succeeded, its `progress` says whether the source `passes`, and lists the
+`findings`. A finding of severity `refuse` has to be put right first; each says how. `add_tables` is the SQL that adds
+missing tables to the publication, or `null`.
+
+A source whose `max_slot_wal_keep_size` is `-1` sets no limit on the log that it keeps, so a pipeline that stops can fill
+its disk. The check refuses such a source unless you send `"allow_unbounded_wal": true`.
+
+### Replication slots
+
+Krishiv makes a slot only after a person confirmed it, in the [deploy of the pipeline](pipelines.md#confirm-replication-slots).
+It drops the slot when the pipeline is deleted or no longer follows the source. A publication that Krishiv made is
+dropped with it. One that you provided is never changed.
+
+`GET /api/v1/w/{ws}/cdc/slots` lists the slots of the connections that you may use:
+
+| State | Meaning |
+|---|---|
+| `creating` | The deploy is confirmed. The pipeline's next run makes the slot |
+| `created` | The slot is there and nothing has read it yet |
+| `active` | A run reads it |
+| `idle` | No run reads it. The source keeps its log meanwhile |
+| `lost` | The source has thrown away log that the slot needed. The streams have to be synced again |
+| `dropping` | The drop is confirmed and is on its way |
+| `orphaned` | The slot should be gone, and Krishiv could not drop it or cannot tell whose it is |
+
+Each slot is read every 60 seconds. The list shows how much log the source keeps for it (`retained_wal_bytes`), how much
+more fits (`safe_wal_size`) and, under `alerts`, what is wrong with it. A slot that you only
+watch, because something else made it, is never dropped.
+
+An `orphaned` slot says why in `orphan_cause`:
+
+| Cause | Meaning | What to do |
+|---|---|---|
+| `unreachable` | The source did not answer | Nothing, if the source comes back: the drop is tried again, at most 6 hours apart |
+| `in_use` | A reader still holds the slot | End that reader. The drop is tried again |
+| `check_refused` | The server, database, plugin or owner is not the recorded one; `orphan_field` says which | Look at the source, then drop the slot by hand |
+| `not_ours` | The name was taken before Krishiv made its slot | Look at the source and find out whose slot it is |
+
+People with `MANAGE` on the connection can act on an orphaned slot. Both calls need its name as confirmation,
+`{"slot_name": "krishiv_…"}`:
+
+- `POST /api/v1/w/{ws}/cdc/slots/{slot}:drop` tries the drop again now. The answer is an operation. It is refused for
+  `not_ours` and for a slot whose server was never recorded.
+- `POST /api/v1/w/{ws}/cdc/slots/{slot}:mark-handled` removes it from the list. Use it once you dropped the slot
+  yourself, or the source is gone for good. **It changes nothing on the source**: a slot that is still there keeps the
+  log until the disk is full.
+
+### Streams
+
+`GET /api/v1/w/{ws}/ingest/streams` lists the streams of the pipelines that you may read, newest first. Filter with
+`pipeline_id` and `state`. Streams that were removed are listed only with `state=removed`. A page can hold fewer
+streams than you asked for and still have a next page.
+
+| State | Meaning |
+|---|---|
+| `pending` | It starts in the next run |
+| `snapshotting` | The first copy is being made: `rows_copied` of about `rows_total` |
+| `streaming` | It follows the changes. `lag_seconds` and `lag_bytes` say how far behind it is |
+| `paused` | The pipeline is paused |
+| `degraded` | It has trouble and is tried again |
+| `failed` | It stopped. `last_error` says why; the other streams of the pipeline go on |
+| `resync_pending`, `resyncing` | It is synced again from the start |
+| `removed` | It is not followed any more. Its table stays |
+
+`last_error` has the error class, the source's SQLSTATE, and the constraint and table. It never holds the source's message,
+because that can quote a row. `GET .../ingest/streams/{stream}/events` is the history of a stream.
+
+### Take one table out
+
+`POST /api/v1/w/{ws}/ingest/streams/{stream}:detach` stops following one table, for instance one that holds the others
+up. It needs `MANAGE` on the pipeline, the table's name and a reason:
+
+```json
+{ "source_object": "public.orders", "reason": "Its key changed." }
+```
+
+The pipeline's next run takes the table out of the publication that Krishiv made, and the other streams go on. The
+target table and its rows stay. A deploy of the same files does not add the table again; take it out of the files too.
+
+### Sync a table again
+
+A stream whose table no longer matches the source can be copied again from the start. It takes two calls, and both need
+`MANAGE` on the pipeline:
+
+1. `POST .../ingest/streams/{stream}:resync` with `{"reason": "…"}` changes nothing. It answers with an estimate of the
+   rows, bytes and time, and with warnings. It holds for one hour.
+2. `POST /api/v1/w/{ws}/resync-requests/{resync}:confirm` with `{"table_name": "…"}`, the name of the target table,
+   starts it in the pipeline's next run. `GET /api/v1/w/{ws}/resync-requests/{resync}` says how far it is.
+
+A stream without a first copy (`changes`) cannot be synced again: `KRISHIV_INGEST_RESYNC_CANNOT_REPLAY`.
+
+### Errors
+
+| Class | What to do |
+|---|---|
+| `KRISHIV_CDC_CONFIRMATION_REQUIRED` | Look at `facts.slots` and send the request again with the confirmation |
+| `KRISHIV_CDC_NO_REPLICATION_ROLE` | Give the connection a `replication_user` and a `replication_password` |
+| `KRISHIV_CDC_SLOT_ORPHANED` | Settle the orphaned slot first, as above |
+| `KRISHIV_CDC_SLOT_LOST` | Sync the streams again |
+| `KRISHIV_CDC_SLOT_IN_USE` | End the reader that holds the slot |
+| `KRISHIV_INGEST_SOURCE_ALREADY_READ` | Add the table to the pipeline that the answer names |
+| `KRISHIV_INGEST_STREAM_FAILED` | Look at the stream's `last_error` |
 
 ## Storage credentials and external locations
 
