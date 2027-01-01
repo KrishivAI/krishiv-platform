@@ -101,16 +101,27 @@ const does = (t: TaskValues) => [
 ];
 
 type Names = ReadonlyMap<string, string>;
-/** What a step follows and what its condition reads, by the names of `to`. */
-const linked = ({ after, when, expression }: TaskValues, to: Names) => ({
-  expression: named(expression, (up) => to.get(up) ?? up),
-  after: after.map((up) => to.get(up) ?? up),
-  ...(when ? { when: Object.fromEntries(Object.entries(when).map(([up, on]) => [to.get(up) ?? up, on])) } : {}),
+/** A step with the names `name` gives those it follows, its condition reads and its loop's list comes from. */
+const linked = (t: TaskValues, name: (up: string) => string): TaskValues => ({
+  ...t,
+  expression: named(t.expression, name),
+  after: t.after.map(name),
+  ...(t.when ? { when: Object.fromEntries(Object.entries(t.when).map(([up, on]) => [name(up), on])) } : {}),
+  saved: sourced(t.saved, name),
 });
+const ups = (t: TaskValues) => [t.expression, t.after, t.when, t.saved?.items];
+const by = (to: Names) => (up: string) => to.get(up) ?? up;
+/** Whether a new step here (`t`) and one of theirs are the same one: they do the same after the same steps and on the
+ *  same branches, where `name` gives the steps theirs follows their names here. Waiting for what either one waits for
+ *  would not do: those may be on opposite branches, and it would never run. */
+const one = (t: TaskValues, theirs: TaskValues, name: (up: string) => string) => {
+  const b = linked(theirs, name);
+  return same([does(t), t.when, [...t.after].sort()], [does(b), b.when, [...b.after].sort()]);
+};
 const renamed = (all: TaskValues[], to: Names): TaskValues[] =>
   all.map((t) => {
-    const key = to.get(t.key) ?? t.key;
-    return { ...t, ...linked(t, to), key, known: key, saved: { ...sourced(t.saved, (up) => to.get(up) ?? up), key } };
+    const key = by(to)(t.key);
+    return { ...linked(t, by(to)), key, known: key, saved: { ...sourced(t.saved, by(to)), key } };
   });
 
 /** The steps the other person gave a new name, by their old one. A name is all that tells a step, so one that is gone
@@ -118,30 +129,45 @@ const renamed = (all: TaskValues[], to: Names): TaskValues[] =>
  *  given the same new name here, and does the same by now, is the same too, whatever both changed. */
 function renames(v: TaskValues[], was: TaskValues[], now: TaskValues[]): Names {
   const to = new Map<string, string>();
-  for (const a of was) {
+  // By the key each was saved with and not by its name here, and then by the one it has there.
+  const old = new Map(v.flatMap((t) => (t.saved?.key ? [[t.known, t.saved.key]] : [])));
+  // A new step here is one of theirs only when it is the same one, whatever old name it has: its own by theirs.
+  const met = new Map<string, string>();
+  const there = (up: string) => {
+    const key = old.get(up);
+    return key === undefined ? ([...met].find(([, mine]) => mine === up)?.[0] ?? "") : by(to)(key);
+  };
+  const here = (up: string) => met.get(up) ?? [...old.keys()].find((mine) => there(mine) === up) ?? "";
+  const both = (t: TaskValues) => {
+    const b = t.saved?.key || saved(was, t.key.trim()) ? undefined : saved(now, t.key.trim());
+    return !!b && !met.has(b.key) && ![...to.values()].includes(b.key) && one(t, b, here) && !!met.set(b.key, t.known);
+  };
+  const alike = (a: TaskValues) => {
     const t = saved(v, a.key);
     const b = t && saved(now, t.key.trim());
-    if (b && !saved(now, a.key) && !saved(was, b.key) && ![...to.values()].includes(b.key) && same(does(t), does(b)))
-      to.set(a.key, b.key);
-  }
+    if (!b || to.has(a.key) || saved(now, a.key) || saved(was, b.key) || [...to.values()].includes(b.key)) return false;
+    return same(does(linked(t, there)), does(b)) && !!to.set(a.key, b.key);
+  };
   const gone = () => was.filter((a) => !to.has(a.key) && !saved(now, a.key));
   const added = () => now.filter((b) => !saved(was, b.key) && ![...to.values()].includes(b.key));
   const find = (): [TaskValues, TaskValues] | undefined => {
     const pairs = gone().flatMap((a) =>
       added()
-        .filter((b) => same(own({ ...a, ...linked(a, to) }), own(b)))
+        .filter((b) => same(own(linked(a, by(to))), own(b)))
         .map((b): [TaskValues, TaskValues] => [a, b]),
     );
     return (
-      pairs.find(
-        ([a, b]) =>
-          same(linked(a, to), linked(b, new Map())) &&
-          same(sourced(a.saved, (up) => to.get(up) ?? up)?.items, b.saved?.items),
-      ) ?? pairs.find(([a, b]) => pairs.every((p) => (p[0] === a) === (p[1] === b)))
+      pairs.find(([a, b]) => same(ups(linked(a, by(to))), ups(b))) ??
+      pairs.find(([a, b]) => pairs.every((p) => (p[0] === a) === (p[1] === b)))
     );
   };
-  for (let pair = find(); pair; pair = find()) to.set(pair[0].key, pair[1].key);
-  return to;
+  // Asked once more after each, as one that reads it can be the same only then.
+  for (;;) {
+    if (was.some(alike) || v.some(both)) continue;
+    const pair = find();
+    if (!pair) return to;
+    to.set(pair[0].key, pair[1].key);
+  }
 }
 
 /** The steps here with the names of `to`, except where a step was renamed here too or another one has the name. */
@@ -159,12 +185,9 @@ function taken(v: TaskValues[], to: Names): TaskValues[] {
       here.set(old, name);
   }
   return v.map((t) => ({
-    ...t,
-    ...linked(t, here),
+    ...linked(t, by(here)),
     ...(here.has(t.known) ? { key: here.get(t.known) ?? "", known: here.get(t.known) ?? "" } : {}),
-    ...(t.saved
-      ? { saved: { ...sourced(t.saved, (up) => here.get(up) ?? up), key: to.get(t.saved.key) ?? t.saved.key } }
-      : {}),
+    ...(t.saved ? { saved: { ...sourced(t.saved, by(here)), key: by(to)(t.saved.key) } } : {}),
   }));
 }
 
@@ -182,17 +205,20 @@ function steps(
   added: { step: string; other: string }[];
   free: { step: string; up: string }[];
 } {
-  const first = new Map(typed.flatMap((t) => (t.saved ? [[t.saved.key, t.known]] : [])));
-  const v = typed.map((t, i) => {
+  // The names the steps have here, by the key each was saved with.
+  const names = new Map(typed.flatMap((t) => (t.saved?.key ? [[t.saved.key, t.known]] : [])));
+  const v = [...typed];
+  // One both added alike, by one name, is one step. What it reads and waits for must be the same steps too and not only
+  // have one name: so these come first, and it is asked once more after each.
+  const alike = (t: TaskValues, i: number) => {
     const key = t.key.trim();
     const b = t.saved?.key || saved(was, key) ? undefined : saved(now, key);
-    const once = typed.findIndex((o) => o.key.trim() === key) === i;
-    if (!b || !once) return t;
-    const theirs = { ...b, ...linked(b, first) };
-    return same([does(t), t.when], [does(theirs), theirs.when]) ? { ...t, saved: b.saved } : t;
-  });
-  // The names the steps have here, by the key each was saved with.
-  const names = new Map(v.flatMap((t) => (t.saved ? [[t.saved.key, t.known]] : [])));
+    if (!b || names.has(b.key) || typed.findIndex((o) => o.key.trim() === key) !== i) return false;
+    if (!one(t, b, (up) => names.get(up) ?? "")) return false;
+    v[i] = { ...t, saved: b.saved };
+    return !!names.set(b.key, t.known);
+  };
+  while (v.some(alike));
   const here = (key: string) => names.get(key) ?? "";
   const branches = (when: TaskValues["when"] = {}) =>
     Object.fromEntries(Object.entries(when).map(([up, on]) => [here(up), on]));
@@ -253,16 +279,8 @@ function steps(
   const merged = v.map((t) => {
     const a = saved(was, t.saved?.key);
     const b = saved(now, t.saved?.key);
-    // Added by both alike: it follows what either put it behind.
-    if (!a && b) {
-      const theirs = links(b);
-      const when = { ...t.when, ...theirs.when };
-      const after = [...new Set([...t.after, ...theirs.after])];
-      return {
-        t: { ...t, saved: savedAs(b), after, ...(Object.keys(when).length > 0 ? { when } : {}) },
-        gone: false,
-      };
-    }
+    // Added by both alike.
+    if (!a && b) return { t: { ...t, saved: savedAs(b) }, gone: false };
     if (!a || !b)
       return {
         t,
