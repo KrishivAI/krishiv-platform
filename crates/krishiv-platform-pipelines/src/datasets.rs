@@ -153,7 +153,8 @@ pub(crate) struct Seen<'a> {
     pub(crate) method: Option<&'a str>,
 }
 
-/// Keeps the newest that was seen of a dataset.
+/// Keeps the newest that was seen of a dataset. `last_method` is how the last good refresh was done, so it changes only
+/// with a commit, and then also to nothing.
 pub(crate) async fn saw(
     tx: &mut TenantTx,
     pipeline: Uuid,
@@ -164,7 +165,9 @@ pub(crate) async fn saw(
         "UPDATE pipeline_datasets SET state = $3, state_seen_at = now(), \
          last_good_refresh_at = greatest(last_good_refresh_at, \
          timestamptz 'epoch' + $4::bigint * interval '1 microsecond'), \
-         last_method = coalesce($5, last_method) WHERE pipeline_id = $1 AND name = $2",
+         last_method = CASE WHEN timestamptz 'epoch' + $4::bigint * interval '1 microsecond' \
+         >= coalesce(last_good_refresh_at, '-infinity') THEN $5 ELSE last_method END \
+         WHERE pipeline_id = $1 AND name = $2",
     )
     .bind(pipeline)
     .bind(seen.name)
@@ -185,7 +188,7 @@ pub(crate) async fn emptied(
     names: &[String],
 ) -> Result<(), ApiError> {
     sqlx::query(
-        "UPDATE pipeline_datasets SET last_good_refresh_at = NULL \
+        "UPDATE pipeline_datasets SET last_good_refresh_at = NULL, last_method = NULL \
          WHERE pipeline_id = $1 AND kind = 'streaming_table' AND name = ANY($2::text[])",
     )
     .bind(pipeline)

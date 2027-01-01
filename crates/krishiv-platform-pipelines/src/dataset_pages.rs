@@ -37,6 +37,10 @@ pub(crate) struct DatasetPipeline {
     pub id: String,
     /// Its name.
     pub name: String,
+    /// The dataset as this pipeline names it: what a run of it alone is asked for with.
+    pub dataset: String,
+    /// Whether the caller may run the pipeline.
+    pub may_run: bool,
 }
 
 /// How a materialized view or a streaming table stands, as the platform last saw it.
@@ -211,11 +215,13 @@ impl Pipelines {
         }
         let pipeline = by_id(&mut tx, found.pipeline_id).await?;
         let sees = self.may(caller, "read", ws, pipeline.owner).await?;
+        let may_run = sees && self.may(caller, "write", ws, pipeline.owner).await?;
         let row = sqlx::query(STATE)
             .bind(found.id)
             .fetch_one(&mut *tx)
             .await
             .map_err(sql_error)?;
+        let dataset: String = row.try_get("name").map_err(sql_error)?;
         let sources = sources(&mut tx, found.id).await?;
         tx.rollback().await.map_err(store_error)?;
         let last: Option<String> = row.try_get("last").map_err(sql_error)?;
@@ -243,6 +249,8 @@ impl Pipelines {
             pipeline: sees.then(|| DatasetPipeline {
                 id: PipelineId::from_uuid(pipeline.id).to_string(),
                 name: pipeline.name,
+                dataset,
+                may_run,
             }),
         })
     }
@@ -413,7 +421,7 @@ impl Pipelines {
 ///
 /// The rows are read from the run's queueing on: `started_at` is when the platform saw the run under way, which can be
 /// after the engine read its sources.
-const STATE: &str = "SELECT d.kind, d.last_method, jsonb_array_length(d.policy_block) > 0 AS blocked, \
+const STATE: &str = "SELECT d.name, d.kind, d.last_method, jsonb_array_length(d.policy_block) > 0 AS blocked, \
      p.engine_state IS NOT DISTINCT FROM 'paused' AS paused, \
      (extract(epoch FROM d.last_good_refresh_at) * 1000000)::bigint AS last_good_us, \
      (extract(epoch FROM d.state_seen_at) * 1000000)::bigint AS seen_us, \

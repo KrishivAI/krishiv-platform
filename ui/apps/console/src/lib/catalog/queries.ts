@@ -89,3 +89,12 @@ export const ownerText = (
   read: { isLoading: boolean; data?: components["schemas"]["ObjectGrants"] },
   id: string,
 ): string => (read.isLoading ? "…" : read.data?.owner?.name || id);
+
+export const datasetKey = (ws: string, name: string) => ["w", ws, "dataset", name] as const;
+
+/** How a dataset that a pipeline fills stands. Any other table, or one that is hidden, is a 404. */
+export const stateQuery = (ws: string, name: string) => ({
+  queryKey: [...datasetKey(ws, name), "state"] as const,
+  queryFn: async () =>
+    body(await api.GET("/api/v1/w/{ws}/datasets/{full_name}/state", { params: { path: { ws, full_name: name } } })),
+});

@@ -1540,7 +1540,9 @@ class DashboardVersion(TypedDict):
 class DatasetPipeline(TypedDict):
     """A pipeline as a dataset names it."""
 
+    dataset: Required[str]
     id: Required[str]
+    may_run: Required[bool]
     name: Required[str]
 
 

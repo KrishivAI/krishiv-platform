@@ -145,6 +145,14 @@ async fn a_deployed_dataset_tells_its_state_and_its_pipeline() -> Fallible<()> {
     assert_eq!(answer.body["filled"], false);
     assert_eq!(answer.body["refreshing"], false);
     assert_eq!(answer.body["pipeline"]["id"], case.id.as_str());
+    assert_eq!(answer.body["pipeline"]["dataset"], "orders");
+    assert_eq!(answer.body["pipeline"]["may_run"], true);
+
+    // Who may only read the pipeline is told so: a run needs the right to change it.
+    let reader = case.fake.app(&case.db, case.place.person(), &["read"])?;
+    let seen = send(&reader, "GET", &page(&case, "state"), None).await?;
+    assert_eq!(seen.status, StatusCode::OK, "{:?}", seen.body);
+    assert_eq!(seen.body["pipeline"]["may_run"], false);
     Ok(())
 }
 

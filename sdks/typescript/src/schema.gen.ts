@@ -8795,8 +8795,12 @@ export interface components {
         DatasetKind: ("materialized_view" | "streaming_table" | "sink" | "temporary_view") | string;
         /** @description A pipeline as a dataset names it. */
         DatasetPipeline: {
+            /** @description The dataset as this pipeline names it: what a run of it alone is asked for with. */
+            dataset: string;
             /** @description `pl_…`. */
             id: string;
+            /** @description Whether the caller may run the pipeline. */
+            may_run: boolean;
             /** @description Its name. */
             name: string;
         };

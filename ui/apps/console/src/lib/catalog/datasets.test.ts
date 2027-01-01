@@ -9,10 +9,13 @@ describe("a dataset's state", () => {
     expect(stateText("loaded").note).toBeTruthy();
     expect(stateText("constructor")).toEqual({ tone: "plain", text: "constructor" });
   });
-  it("offers an update unless nothing would run", () => {
-    const of = (state: string) => canUpdate({ state } as DatasetState);
-    expect(["fresh", "failed", "not_filled", "new_word"].map(of)).toEqual([true, true, true, true]);
-    expect(["paused", "blocked_by_policy"].map(of)).toEqual([false, false]);
+  it("offers an update to who may run it, unless nothing would run", () => {
+    const of = (state: string, may_run = true) =>
+      canUpdate({ state, pipeline: { id: "pl_1", name: "p", dataset: "a.b.c", may_run } } as DatasetState);
+    expect(["fresh", "failed", "not_filled", "new_word"].map((s) => of(s))).toEqual([true, true, true, true]);
+    expect(["paused", "blocked_by_policy"].map((s) => of(s))).toEqual([false, false]);
+    expect(of("stale", false)).toBe(false);
+    expect(canUpdate({ state: "stale" } as DatasetState)).toBe(false);
   });
 });
 

@@ -54,7 +54,7 @@ test.describe("the updates of a materialized view", () => {
     await button(page).click();
     await again;
     const sent = stubs.sent.find((s) => s.method === "POST" && s.path.endsWith(":run"));
-    expect(sent?.request.postDataJSON()).toEqual({ datasets: ["main.sales.orders_by_day"] });
+    expect(sent?.request.postDataJSON()).toEqual({ datasets: ["main.Sales.orders_by_day"] });
     expect(sent?.request.headers()["idempotency-key"]).toBeTruthy();
     await expect(page).toHaveURL(/orders_by_day\?tab=updates$/);
   });
@@ -88,6 +88,31 @@ test.describe("the updates of a materialized view", () => {
     await expect(standing(page)).toHaveText("resting");
   });
 
+  test("who may only read the pipeline has its link and no button", async ({ page }) => {
+    await open(page, DATASET_PATH, stateIs({ state: "stale", pipeline: { ...STATE.pipeline!, may_run: false } }));
+    await expect(standing(page)).toHaveText("Behind its sources");
+    await expect(part(page).getByRole("link", { name: "orders_daily" })).toBeVisible();
+    await expect(button(page)).toHaveCount(0);
+  });
+
+  test("one that failed again is in the list although its state is the same", async ({ page }) => {
+    let again = false;
+    await open(page, DATASET_PATH, {
+      ...DATASET_PAGE,
+      [STATE_API]: {
+        json: () => ({ ...STATE, state: "failed", seen_at: `2026-11-28T17:${again ? "20" : "10"}:00Z` }),
+      },
+      [UPDATES_API]: {
+        json: () => ({ items: again ? [{ ...UPDATES[1], id: "plu_5" }, ...UPDATES.slice(1)] : UPDATES.slice(1) }),
+      },
+    });
+    await expect(rows(page)).toHaveCount(3);
+    again = true;
+    // The page's own minute, without the wait: only the state is read again by it.
+    await page.clock.runFor(61_000);
+    await expect(rows(page)).toHaveCount(4);
+  });
+
   test("without the pipeline's rights there is no button and no link to a run", async ({ page }) => {
     await open(page, DATASET_PATH, {
       ...DATASET_PAGE,
@@ -106,29 +131,60 @@ test.describe("the updates of a materialized view", () => {
     await expect(part(page).getByText("You need READ on it to see its updates")).toBeVisible();
   });
 
-  test("one that no pipeline fills says so", async ({ page }) => {
-    await open(page, DATASET_PATH, { ...DATASET_PAGE, [STATE_API]: refusal(404, "not_found") });
-    await expect(part(page)).toHaveText("No pipeline updates this dataset");
-  });
-
   test("a state that cannot be read is an error, not the last answer", async ({ page }) => {
     await open(page, DATASET_PATH, { ...DATASET_PAGE, [STATE_API]: refusal(500, "internal") });
     await expect(part(page).getByRole("button", { name: "Try again" })).toBeVisible();
     await expect(standing(page)).toHaveCount(0);
   });
 
-  test("older updates are read when asked for", async ({ page }) => {
+  test("older updates are read when asked for, and come after the newer ones", async ({ page }) => {
+    const asked: (string | null)[] = [];
     await open(page, DATASET_PATH, {
       ...DATASET_PAGE,
-      [UPDATES_API]: { json: { items: UPDATES.slice(0, 2), next_page_token: "next" } },
+      [UPDATES_API]: {
+        json: (query: URLSearchParams) => {
+          const token = query.get("page_token");
+          asked.push(token);
+          return token === null ? { items: UPDATES.slice(0, 2), next_page_token: "next" } : { items: UPDATES.slice(2) };
+        },
+      },
     });
     await expect(rows(page)).toHaveCount(2);
-    await expect(part(page).getByRole("button", { name: "Show older updates" })).toBeVisible();
+    const older = part(page).getByRole("button", { name: "Show older updates" });
+    await older.click();
+    await expect(rows(page)).toHaveCount(4);
+    expect(asked).toEqual([null, "next"]);
+    for (const [i, u] of UPDATES.entries()) {
+      await expect(rows(page).nth(i).getByRole("link")).toHaveAttribute("href", new RegExp(`/runs/${u.id}$`));
+    }
+    await expect(older).toHaveCount(0);
   });
 });
 
-test("a table has no Updates tab", async ({ page }) => {
-  await open(page, ORDER_PAGE, LOOKUP);
-  await expect(page.getByRole("link", { name: "History", exact: true })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Updates", exact: true })).toHaveCount(0);
+const tab = (page: Page) => page.getByRole("link", { name: "Updates", exact: true });
+
+test("the page of a table that a pipeline fills leads to its updates", async ({ page }) => {
+  await open(page, DATASET_PATH.replace("?tab=updates", ""), DATASET_PAGE);
+  await expect(page.getByRole("link", { name: "Columns" })).toHaveAttribute("aria-current", "page");
+  await tab(page).click();
+  await expect(standing(page)).toHaveText("Up to date");
+});
+
+test("a table that no pipeline fills has no Updates tab, and a link to it opens the columns", async ({ page }) => {
+  for (const path of [ORDER_PAGE, `${ORDER_PAGE}?tab=updates`]) {
+    const answered = page.waitForResponse((r) => r.url().endsWith("/datasets/main.sales.order/state"));
+    await open(page, path, LOOKUP);
+    expect((await answered).status()).toBe(404);
+    await expect(page.getByRole("link", { name: "Columns" })).toHaveAttribute("aria-current", "page");
+    await expect(tab(page)).toHaveCount(0);
+  }
+});
+
+test("a table whose state cannot be read keeps the tab, with the error in it", async ({ page }) => {
+  await open(page, ORDER_PAGE, {
+    ...LOOKUP,
+    [STATE_API.replace("orders_by_day", "order")]: refusal(500, "internal"),
+  });
+  await tab(page).click();
+  await expect(part(page).getByRole("button", { name: "Try again" })).toBeVisible();
 });

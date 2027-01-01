@@ -46,7 +46,7 @@
   import { metricDefinition } from "./metricview.ts";
   import { LINEAGE_SERVED } from "./served.ts";
   import type { DropAnswer } from "#lib/lineage/lineage.ts";
-  import { objectQuery, ownerQuery, ownerText } from "./queries.ts";
+  import { objectQuery, ownerQuery, ownerText, stateQuery } from "./queries.ts";
   import { rowCount, statsQuery } from "./tablestats.ts";
 
   let {
@@ -113,6 +113,7 @@
   const PLAIN: readonly Tab[] = [
     "columns",
     "sample",
+    "updates",
     "definition",
     "history",
     "lineage",
@@ -122,11 +123,19 @@
     "details",
   ];
   const RARE: readonly Tab[] = ["health", "branches", "details"];
+  // What a pipeline fills is a table of the catalog like any other: only the state's answer tells them apart.
+  const filled = createQuery(() => ({ ...stateQuery(ws, o?.full_name ?? ""), enabled: isTable, retry: false }));
+  const isFilled = $derived(
+    isTable &&
+      (filled.isPending
+        ? page.url.searchParams.get("tab") === "updates"
+        : !(filled.error instanceof ApiError && filled.error.status === 404)),
+  );
   // A volume opens on its files: they are what it is for.
   const shown = $derived<Record<Tab, boolean>>({
     files: kind === "volume",
     overview: true,
-    updates: UPDATED.includes(kind),
+    updates: UPDATED.includes(kind) || isFilled,
     definition: isMetricView || isDefined(kind),
     columns: HAS_COLUMNS.includes(kind) && !(isMetricView && o?.columns === undefined),
     sample: SAMPLED.includes(kind),

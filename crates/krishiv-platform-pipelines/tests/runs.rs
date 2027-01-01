@@ -925,6 +925,85 @@ async fn a_failed_run_keeps_the_class_of_the_engine() -> Fallible {
 }
 
 #[tokio::test]
+async fn the_method_told_is_that_of_the_last_commit() -> Fallible {
+    let kept = "SELECT coalesce(last_method, 'none') FROM pipeline_datasets";
+    let with = |method: &str, run: DatasetRun| DatasetRun {
+        method: Some(method.to_owned()),
+        ..run
+    };
+    let it = Running::new().await?;
+    let first = it.started().await?;
+    it.work
+        .says(0, "SUCCEEDED", vec![with("incremental", committed())])?;
+    assert_eq!(it.step(first).await?, COMPLETED);
+    assert_eq!(it.texts(kept).await?, ["incremental"]);
+
+    let second = it.started().await?;
+    it.work
+        .says(1, "RUNNING", vec![with("full", dataset("RUNNING"))])?;
+    it.step(second).await?;
+    assert_eq!(it.texts(kept).await?, ["incremental"], "while it runs");
+    it.work
+        .says(1, "FAILED", vec![with("full", dataset("FAILED"))])?;
+    assert_eq!(it.step(second).await?, failed(RUN_FAILED));
+    assert_eq!(it.texts(kept).await?, ["incremental"], "after it failed");
+
+    // A commit whose method the engine does not tell is not credited with the one before.
+    let third = it.started().await?;
+    let untold = DatasetRun {
+        method: None,
+        committed_us: Some(1_798_000_001_000_000),
+        ..committed()
+    };
+    it.work.says(2, "SUCCEEDED", vec![untold])?;
+    assert_eq!(it.step(third).await?, COMPLETED);
+    assert_eq!(it.texts(kept).await?, ["none"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_table_that_a_full_refresh_empties_has_no_last_method() -> Fallible {
+    let it = Running::new().await?;
+    let first = it.started().await?;
+    it.work.says(0, "SUCCEEDED", vec![committed()])?;
+    assert_eq!(it.step(first).await?, COMPLETED);
+    let kept =
+        "SELECT concat_ws(' ', last_method, last_good_refresh_at IS NULL) FROM pipeline_datasets";
+    assert_eq!(it.texts(kept).await?, ["APPEND f"]);
+
+    let asked = it
+        .run(&json!({
+            "full_refresh": ["orders"], "reason": "a late fix", "confirm_data_loss": ["orders"]
+        }))
+        .await?;
+    assert_eq!(asked.status, StatusCode::ACCEPTED, "{}", asked.body);
+    let second = *it.work.shop().queued.last().ok_or("nothing was queued")?;
+    it.step(second).await?;
+    it.step(second).await?;
+    assert_eq!(it.last("state").await?, "running");
+    assert_eq!(it.texts(kept).await?, ["t"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_state_tells_the_name_that_a_run_of_one_dataset_is_asked_with() -> Fallible {
+    let it = Running::new().await?;
+    let path = it
+        .case
+        .place
+        .path("")
+        .replace("/pipelines", "/datasets/main.sales.orders/state");
+    let state = send(&it.owner, "GET", &path, None).await?;
+    assert_eq!(state.status, StatusCode::OK, "{}", state.body);
+    let name = &state.body["pipeline"]["dataset"];
+    // The pipeline's own spelling, and not the catalog's name that was asked for.
+    assert_eq!(name, "orders");
+    let run = it.run(&json!({ "datasets": [name] })).await?;
+    assert_eq!(run.status, StatusCode::ACCEPTED, "{}", run.body);
+    Ok(())
+}
+
+#[tokio::test]
 async fn lineage_that_is_refused_stops_no_run_and_an_error_is_tried_again() -> Fallible {
     let it = Running::new().await?;
     let job_run = it.started().await?;

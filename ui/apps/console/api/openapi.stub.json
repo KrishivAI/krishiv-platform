@@ -44746,16 +44746,24 @@
       "DatasetPipeline": {
         "description": "A pipeline as a dataset names it.",
         "properties": {
+          "dataset": {
+            "description": "The dataset as this pipeline names it: what a run of it alone is asked for with.",
+            "type": "string"
+          },
           "id": {
             "description": "`pl_…`.",
             "type": "string"
+          },
+          "may_run": {
+            "description": "Whether the caller may run the pipeline.",
+            "type": "boolean"
           },
           "name": {
             "description": "Its name.",
             "type": "string"
           }
         },
-        "required": ["id", "name"],
+        "required": ["id", "name", "dataset", "may_run"],
         "type": "object"
       },
       "DatasetRefreshEntry": {

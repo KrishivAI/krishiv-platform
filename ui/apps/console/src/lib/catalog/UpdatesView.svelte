@@ -24,17 +24,8 @@
   import More from "#lib/states/More.svelte";
   import Facts from "#lib/ui/Facts.svelte";
   import ListRow from "#lib/ui/ListRow.svelte";
-  import {
-    canUpdate,
-    datasetKey,
-    readsOf,
-    stateQuery,
-    stateText,
-    updatesQuery,
-    usageQuery,
-    workedMs,
-    type DatasetUpdate,
-  } from "./datasets.ts";
+  import { canUpdate, readsOf, stateText, updatesQuery, usageQuery, workedMs, type DatasetUpdate } from "./datasets.ts";
+  import { datasetKey, stateQuery } from "./queries.ts";
 
   let { ws, name }: { ws: string; name: string } = $props();
 
@@ -67,20 +58,21 @@
     const tick = setInterval(() => (now = Date.now()), IDLE_POLL_MS);
     return () => clearInterval(tick);
   });
-  // The end of an update comes with the state, when the list is no longer read again.
+  // The end of an update comes with the state, when the list is no longer read again. One that failed again between
+  // two answers changes only when it was seen.
   let seen: string | undefined;
   $effect(() => {
-    const at = s && `${s.refreshing} ${s.last_refresh_at} ${s.state}`;
+    const at = s && `${s.refreshing} ${s.last_refresh_at} ${s.state} ${s.seen_at}`;
     if (seen !== undefined && at !== undefined && at !== seen) untrack(() => void list.refetch());
     seen = at ?? seen;
   });
 
   const key = retryKey();
   const update = createMutation(() => ({
-    mutationFn: (of: { ws: string; pipeline: string; name: string }) =>
-      runPipeline(of.ws, of.pipeline, { datasets: [of.name] }, key.headers(of)),
+    mutationFn: (of: { ws: string; pipeline: string; dataset: string; name: string }) =>
+      runPipeline(of.ws, of.pipeline, { datasets: [of.dataset] }, key.headers(of)),
     onSuccess: () => key.done(),
-    onSettled: (_run: unknown, _error: unknown, of: { ws: string; pipeline: string; name: string }) =>
+    onSettled: (_run: unknown, _error: unknown, of: { ws: string; pipeline: string; dataset: string; name: string }) =>
       Promise.all([
         client.invalidateQueries({ queryKey: datasetKey(of.ws, of.name) }),
         client.invalidateQueries({ queryKey: pipelinesKey(of.ws) }),
@@ -128,7 +120,7 @@
           type="button"
           class="k-btn"
           disabled={s.refreshing || update.isPending}
-          onclick={() => update.mutate({ ws, pipeline: pipeline.id, name: s.full_name })}
+          onclick={() => update.mutate({ ws, pipeline: pipeline.id, dataset: pipeline.dataset, name })}
         >
           {m.updateNow()}
         </button>

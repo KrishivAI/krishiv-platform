@@ -6,18 +6,11 @@ import { api, body } from "#lib/api/client.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 import type { Tone } from "#lib/computes/model.ts";
 import * as m from "#lib/i18n/gen/datasetupdates.ts";
+import { datasetKey } from "./queries.ts";
 
 export type DatasetState = components["schemas"]["DatasetState"];
 export type DatasetUpdate = components["schemas"]["DatasetRefreshEntry"];
 type DatasetUsage = components["schemas"]["DatasetUsage"];
-
-export const datasetKey = (ws: string, name: string) => ["w", ws, "dataset", name] as const;
-
-export const stateQuery = (ws: string, name: string) => ({
-  queryKey: [...datasetKey(ws, name), "state"] as const,
-  queryFn: async () =>
-    body(await api.GET("/api/v1/w/{ws}/datasets/{full_name}/state", { params: { path: { ws, full_name: name } } })),
-});
 
 /** What the runs of the last 30 days did with it, newest first, a page at a time. */
 export const updatesQuery = (ws: string, name: string) => ({
@@ -64,8 +57,9 @@ export function stateText(state: string): { tone: Tone; text: string; note?: str
   return { tone: known.tone, text: known.text(), ...(known.note && { note: known.note() }) };
 }
 
-/** Whether asking for an update now can do anything. */
-export const canUpdate = (s: DatasetState): boolean => !["paused", "blocked_by_policy"].includes(s.state);
+/** Whether the person may ask for an update now, and it can do anything. */
+export const canUpdate = (s: DatasetState): boolean =>
+  s.pipeline?.may_run === true && !["paused", "blocked_by_policy"].includes(s.state);
 
 /** How often it was read, over the days that are known; nothing when no day is. */
 export function readsOf(usage: DatasetUsage | undefined): { reads: number; known: number } | undefined {

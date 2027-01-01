@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// A materialized view that the pipeline `orders_daily` fills: its page, its state, its updates and its use.
+// A materialized view that the pipeline `orders_daily` fills: its page, its state, its updates and its use. To the
+// catalog it is a table, as a deploy makes it.
 import type { components } from "../src/lib/api/schema.gen";
 import { lookedUp, OBJECT_ORDER, type Overrides } from "./stubs";
 
@@ -23,7 +24,8 @@ export const STATE: Schemas["DatasetState"] = {
   last_refresh_at: "2026-11-28T16:41:12Z",
   last_method: "incremental",
   seen_at: "2026-11-28T17:10:00Z",
-  pipeline: { id: "pl_orders", name: "orders_daily" },
+  // The pipeline spells it in its own way.
+  pipeline: { id: "pl_orders", name: "orders_daily", dataset: "main.Sales.orders_by_day", may_run: true },
 };
 
 export const UPDATES: Schemas["DatasetRefreshEntry"][] = [
@@ -76,17 +78,15 @@ const USAGE: Schemas["DatasetUsage"] = {
 };
 
 export const DATASET_PAGE: Overrides = {
-  ...lookedUp("mv_orders_by_day", "materialized_view", "main.sales.orders_by_day"),
-  [`GET ${WS}/objects/mv_orders_by_day`]: {
+  ...lookedUp("tbl_orders_by_day", "table", "main.sales.orders_by_day"),
+  [`GET ${WS}/objects/tbl_orders_by_day`]: {
     json: {
       ...OBJECT_ORDER,
-      id: "mv_orders_by_day",
-      kind: "materialized_view",
+      id: "tbl_orders_by_day",
+      kind: "table",
       name: "orders_by_day",
       full_name: "main.sales.orders_by_day",
       comment: "Orders by day.",
-      columns: undefined,
-      details: {},
     },
   },
   [STATE_API]: { json: STATE },
