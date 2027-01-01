@@ -142,6 +142,11 @@ allow_host = false
 **Put this machine's own address on your network in `egress_deny`.** The container cannot see that address, so it is not
 refused by itself. Add every range with services that the people of your workspaces should not reach.
 
+**`allow_host` does not open the addresses of `platformd`.** `platformd` sends the addresses of its own network
+interfaces with every test, and those are refused whatever `allow_host` says. In this install they are the addresses of
+its container. Where `platformd` runs directly on a machine, they are that machine's addresses, so a database on the
+same machine stays refused even with `allow_host = true`.
+
 After a change, start the container again:
 
 ```sh
