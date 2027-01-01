@@ -973,6 +973,41 @@ async fn a_token_without_the_scope_write_runs_statements_that_only_read() -> Tes
     Ok(())
 }
 
+/// A request with `read_only` cannot write, whatever its caller may do: the engine refuses it, and the member is not
+/// asked whether it takes writes. The same key without the field is another request.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_that_only_reads_cannot_write() -> TestResult {
+    let w = World::new("stmtreadonly").await?;
+    serving(&w).await?;
+    w.access
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(w.key.compute_id, RunDecision::Allowed { may_write: true });
+    {
+        let mut script = w.engine.script();
+        script.takes_writes = true;
+        script.refuse_writes_that_only_read = true;
+    }
+    let request = |read_only: Value| json!({"text": "INSERT INTO t VALUES (1)", "compute": "ETL", "wait_timeout": SETTLE_WAIT, "read_only": read_only});
+    let (status, body) = w.run(request(json!(true)), Some("same")).await?;
+    assert_eq!((status, &body["state"]), (StatusCode::OK, &json!("failed")));
+    assert_eq!(body["error"]["class"], "TEST_WRITE_IN_READ_ONLY", "{body}");
+    {
+        let script = w.engine.script();
+        let modes: Vec<_> = script.submitted.iter().map(|s| s.target.mode).collect();
+        assert_eq!((modes, script.modes_asked), (vec![SessionMode::Read], 0));
+    }
+    let (status, body) = w.run(request(json!(false)), Some("same")).await?;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["error"]["code"], "idempotency_mismatch");
+    // Anything but true or false is refused, not read as false.
+    let (status, body) = w.run(request(json!("yes")), None).await?;
+    assert!(status.is_client_error(), "{status}: {body}");
+    assert_eq!(w.engine.script().submitted.len(), 1);
+    Ok(())
+}
+
 /// What a token's scope lets a statement do is part of its request: the same key and text sent with a token that may
 /// write does not answer the statement that could only read.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2926,6 +2961,7 @@ async fn another_module_starts_statements_as_the_caller() -> TestResult {
     let request = |compute| StartStatements {
         workspace_id: w.key.workspace_id,
         compute,
+        only_running: false,
         recorder: &recorder,
         statements: ["SELECT :a", "SELECT 2"]
             .map(|text| StartStatement {
@@ -2995,6 +3031,7 @@ async fn another_module_starts_statements_as_the_caller() -> TestResult {
     let write = StartStatements {
         workspace_id: w.key.workspace_id,
         compute: Some("etl"),
+        only_running: false,
         recorder: &recorder,
         statements: vec![StartStatement {
             text: "INSERT INTO t VALUES (1)".to_owned(),
@@ -3035,6 +3072,7 @@ async fn a_stopped_compute_refuses_each_statement_started() -> TestResult {
     let request = StartStatements {
         workspace_id: w.key.workspace_id,
         compute: Some("etl"),
+        only_running: false,
         recorder: &recorder,
         statements: vec![StartStatement {
             text: "SELECT 1".to_owned(),
@@ -3047,6 +3085,52 @@ async fn a_stopped_compute_refuses_each_statement_started() -> TestResult {
         .map(|s| s.as_ref().err().and_then(ApiError::class))
         .collect();
     assert_eq!(classes, [Some("KRISHIV_COMPUTE_STOPPED")]);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_statement_only_for_a_running_compute_does_not_start_it() -> TestResult {
+    let w = World::new("stmtapionlyrun").await?;
+    let api = StatementApi::new(
+        w.db.store.clone(),
+        w.access.clone(),
+        w.engine.clone(),
+        w.clock.clone(),
+    );
+    let caller = Caller {
+        org_id: w.key.org_id,
+        principal_id: w.principal,
+    };
+    let recorder = Recorder::default();
+    let request = |only_running| StartStatements {
+        workspace_id: w.key.workspace_id,
+        compute: Some("etl"),
+        only_running,
+        recorder: &recorder,
+        statements: vec![StartStatement {
+            text: "SELECT 1".to_owned(),
+            parameters: Parameters::None,
+        }],
+    };
+    let class = |started: &[Result<_, ApiError>]| {
+        let error = started.first().and_then(|s| s.as_ref().err());
+        error.and_then(ApiError::class).map(str::to_owned)
+    };
+    let not_run = Some("KRISHIV_STATEMENT_NOT_RUN".to_owned());
+
+    let started = api.start(&caller, request(true)).await?;
+    assert_eq!(class(&started), not_run);
+    assert_eq!(desired(&w).await?, "stopped");
+    // Without the flag the same statement asks for the start; one that comes while it waits is still refused.
+    let started = api.start(&caller, request(false)).await?;
+    assert_eq!(class(&started), None);
+    assert_eq!(desired(&w).await?, "queued");
+    let started = api.start(&caller, request(true)).await?;
+    assert_eq!(class(&started), not_run);
+
+    serving(&w).await?;
+    let started = api.start(&caller, request(true)).await?;
+    assert_eq!(class(&started), None);
     Ok(())
 }
 

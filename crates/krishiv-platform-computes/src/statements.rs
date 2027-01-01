@@ -1417,6 +1417,26 @@ pub async fn start_for_statement(
     ))
 }
 
+/// For a statement that is not to start its compute: that a member takes sessions now, read without writing.
+///
+/// # Errors
+/// [`AskError::NotRunning`] when none does, [`AskError::Refused`] as the gate, or the database.
+pub(crate) async fn serves_statements(
+    store: &Store,
+    key: &ComputeKey,
+    outside: &Outside,
+) -> Result<(), AskError> {
+    let mut tx = store.workspace(key.org_id, key.workspace_id).await?;
+    let gate = gate_unlocked(&mut tx, key, AskedStart::Statement, outside).await?;
+    let serving = gate == Gate::Open && serving_member(&mut tx, key).await?.is_some();
+    tx.commit().await?;
+    if serving {
+        Ok(())
+    } else {
+        Err(AskError::NotRunning)
+    }
+}
+
 /// A member that takes sessions, as [`serving_member`] reads it.
 pub(crate) struct ServingMember {
     pub(crate) member_id: Uuid,

@@ -2,7 +2,7 @@
 <!-- Copyright 2026 Krishiv AI -->
 <!-- A panel's rows as a table: a table panel, or the other view of a chart. -->
 <script lang="ts">
-  import * as m from "#lib/i18n/gen/dashboards.ts";
+  import * as m from "#lib/i18n/gen/dashboards-panel.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { cellText, isNumeric } from "#lib/sql/cells.ts";
   import type { Rows } from "./rows.ts";

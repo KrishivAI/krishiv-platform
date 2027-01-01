@@ -635,10 +635,11 @@ mod tests {
         assert_eq!(
             fixed_message(READ_ONLY, None),
             "This statement ran in a session that only reads tables by name. Reading a file path, writing, creating \
-             or dropping objects, SET and temporary views are refused. Writing needs the role operator or admin in \
-             the workspace, the scope write when a token is used, and a compute whose engine takes writes: restart a \
-             compute that was started before the last upgrade. Each statement runs in a session of its own, so a \
-             setting or a temporary view would not last to the next statement. If the request had a \
+             or dropping objects, SET and temporary views are refused. Writing needs a request without `read_only`, \
+             the role operator or admin in the workspace, the scope write when a token is used, and a compute whose \
+             engine takes writes: restart a compute that was started before the last upgrade. Each statement runs in \
+             a session of its own, so a setting or a temporary view would not last to the next statement. If the \
+             request had a \
              `catalog` or a `schema`, that may be the cause. The compute's engine version takes no `catalog` or \
              `schema` with a statement. Leave both out, and name each table in full: catalog.schema.table."
         );

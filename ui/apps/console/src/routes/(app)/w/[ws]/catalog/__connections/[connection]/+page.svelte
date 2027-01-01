@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- A connection's page, `/w/{ws}/catalog/__connections/{connection}` (external databases): where it signs in,
-     what its last test found, its read limits, and who holds sessions on the database (people who manage it only). -->
+     what its last test found, its read limits, its live changes (PostgreSQL), and who holds sessions on the database (people who manage it only). -->
 <script lang="ts">
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
@@ -15,6 +15,7 @@
   import * as c from "#lib/i18n/gen/explorer.ts";
   import * as m from "#lib/i18n/gen/external.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
+  import * as live from "#lib/i18n/gen/livechanges.ts";
   import * as share from "#lib/i18n/gen/share-tab.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import Empty from "#lib/states/Empty.svelte";
@@ -31,8 +32,9 @@
   const check = () => import("#lib/catalog/ConnectionCheck.svelte");
   const secrets = () => import("#lib/catalog/ConnectionSecrets.svelte");
   const drop = () => import("#lib/catalog/DropConnection.svelte");
+  const changesTab = () => import("#lib/catalog/LiveChanges.svelte");
   const accessTab = () => import("#lib/share/AccessTab.svelte");
-  const tab = $derived(openTab(page.url, ["overview", "access"]));
+  const tab = $derived(openTab(page.url, ["overview", "changes", "access"]));
 
   const ws = $derived(page.params.ws ?? "");
   const id = $derived(page.params.connection ?? "");
@@ -52,6 +54,8 @@
   );
   const missing = $derived(connection.error instanceof ApiError && connection.error.status === 404);
   const manages = $derived(connection.data !== undefined && canManage(connection.data));
+  /** Only PostgreSQL has replication slots. */
+  const hasChanges = $derived(connection.data?.kind === "postgres");
   let dropping = $state(false);
   /** Drop was pressed once: its dialog is loaded then, and stays for its closing. */
   let dropAsked = $state(false);
@@ -143,9 +147,10 @@
     <Tabs
       tabs={[
         { id: "overview", label: share.overview() },
+        ...(hasChanges ? [{ id: "changes", label: live.tab() }] : []),
         { id: "access", label: share.access() },
       ]}
-      current={tab}
+      current={tab === "changes" && !hasChanges ? "overview" : tab}
       label={share.tabsLabel()}
     />
     {#if tab === "access"}
@@ -154,6 +159,10 @@
           <AccessTab {ws} object="connection/{id}" name={of.name} />
         {/snippet}
       </Lazy>
+    {:else if tab === "changes" && hasChanges}
+      {#key id}<Lazy load={changesTab} loading={Loading}>
+          {#snippet children(LiveChanges)}<LiveChanges {ws} connection={of} {manages} />{/snippet}
+        </Lazy>{/key}
     {:else}
       <div class="stack">
         {#if CONNECTION_TEST_SERVED}{#key id}<Lazy load={check}>

@@ -9925,6 +9925,17 @@
             "description": "`job_…`.",
             "type": "string"
           },
+          "last_ended_run": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RunBrief",
+                "description": "Its run that ended last, a skipped one apart: the one the filters `failing` and `last_result` judge it by. It may\nbe older than `recent_runs`; null before a run ended."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "managed_by": {
             "description": "`console`, or the project that manages it.",
             "type": "string"
@@ -18088,8 +18099,15 @@
         "type": "object"
       },
       "RunBrief": {
-        "description": "A run in [`Job::recent_runs`].",
+        "description": "A run in [`Job::recent_runs`] and [`Job::last_ended_run`].",
         "properties": {
+          "ended_at": {
+            "description": "When it ended.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
             "description": "`run_…`.",
             "type": "string"
@@ -18114,6 +18132,10 @@
         "additionalProperties": false,
         "description": "`POST /dashboards/{dashboard}:run`: one statement a panel, each run as the caller.",
         "properties": {
+          "only_running": {
+            "description": "Only while the compute runs: a stopped compute is not started, and each panel says that it did not run.",
+            "type": "boolean"
+          },
           "panels": {
             "description": "Only these panels, by `id`; every panel when absent.",
             "items": {
@@ -18140,6 +18162,15 @@
               "type": "string"
             },
             "type": "object"
+          },
+          "version": {
+            "description": "Only this version of the dashboard: when another one is stored, nothing starts (`412`). The stored one,\nwhichever it is, when absent.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "type": "object"
@@ -18276,6 +18307,10 @@
               "string",
               "null"
             ]
+          },
+          "read_only": {
+            "description": "The statement may only read, whatever you may do: one that would change anything is refused and changes\nnothing.",
+            "type": "boolean"
           },
           "schema": {
             "description": "The session's current schema. Engine 0.3.2 refuses a statement with it, as with `catalog`.",
