@@ -173,7 +173,7 @@ pub(super) async fn schemas(
         |s| database.shows(&s.name),
     );
     if database.listing.truncated && next.is_none() {
-        tracing::warn!(catalog = %id, "a database has more schemas than are listed");
+        tracing::warn!(catalog_id = %id, "a database has more schemas than are listed");
     }
     let created_at = time_text(database.row.created_at).map_err(HttpError)?;
     let items = schemas
