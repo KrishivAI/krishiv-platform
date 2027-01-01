@@ -838,7 +838,7 @@ for (const what of ["Save", "Schedule"] as const) {
 }
 
 for (const moved of [false, true]) {
-  test(`a job that is gone leaves the list of jobs read before too${moved ? ", also once the workspace is not found by its name" : ""}`, async ({
+  test(`no job read before stays listed once the query's own job is gone${moved ? ", also once the workspace is not found by its name" : ""}`, async ({
     page,
   }) => {
     const JOBS = `GET ${WS}/jobs`;
@@ -856,7 +856,8 @@ for (const moved of [false, true]) {
       current_version: 1,
       version: 1,
     };
-    const answers: Overrides = { ...SCHEDULING, [JOBS]: { json: { items: [job] } } };
+    const other = { ...job, id: "job_2", name: "another-job" };
+    const answers: Overrides = { ...SCHEDULING, [JOBS]: { json: { items: [job, other] } } };
     await stubApi(page, answers);
     await page.clock.setFixedTime(new Date(NOW));
     await statements(page, {});
@@ -869,7 +870,10 @@ for (const moved of [false, true]) {
     await expect(page.getByRole("link", { name: "Monday to Friday, 06:30" })).toBeVisible();
     await followLink(page, "/w/acme/jobs");
     const listed = page.locator("main").getByText(NAME).first();
+    const beside = page.locator("main").getByText("another-job").first();
     await expect(listed).toBeVisible();
+    await expect(beside).toBeVisible();
+    answers[JOBS] = { json: { items: [other] } };
     answers[`GET ${WS}/jobs/job_1`] = {
       status: 404,
       json: { error: { code: "KRISHIV_NOT_FOUND", message: "gone" } },
@@ -889,7 +893,11 @@ for (const moved of [false, true]) {
     await followLink(page, "/w/acme/jobs");
     await settle(page);
     await expect(listed).toHaveCount(0);
+    await expect(beside).toHaveCount(0);
     list.answer();
+    // What the person may still read is back with the next answer.
+    if (!moved) await expect(beside).toBeVisible();
+    await expect(listed).toHaveCount(0);
   });
 }
 
