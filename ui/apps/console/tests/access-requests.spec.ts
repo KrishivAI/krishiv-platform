@@ -358,6 +358,13 @@ servedTest("a refused answer is no longer offered once the whole list does not h
   await back();
   await expect(side.getByRole("button", { name: /Give access|Decline/ })).toHaveCount(0);
   await expect(side.getByRole("status")).toContainText("Somebody else has answered it.");
+  // A later read that does not reach the end of the list takes nothing of that back.
+  const other = asked("arq_9", "notebook/nb_other", "pump-health", ["READ"]);
+  pages[`GET ${REQUESTS}`] = { json: { items: [other], truncated: true } };
+  await back();
+  await expect(row(page, "pump-health")).toBeVisible();
+  await expect(side.getByRole("button", { name: /Give access|Decline/ })).toHaveCount(0);
+  await expect(side.getByRole("status")).toContainText("Somebody else has answered it.");
 });
 
 servedTest("a request changed after an answer that was refused gives only what it asks for now", async ({ page }) => {

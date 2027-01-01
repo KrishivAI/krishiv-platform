@@ -266,13 +266,16 @@ for (const place of ["the details", "its own page"]) {
       },
     );
     const link = place === "the details" ? "/w/acme/queries?open=query:q_1" : "/w/acme/queries/q_1";
+    const first = page.waitForRequest((r) => new URL(r.url()).pathname === `${WS}/queries/q_1`);
     await followLink(page, link);
-    await expect.poll(() => asked).toBe(1);
+    const read = await first;
     await followLink(page, "/w/acme/computes");
     await followLink(page, link);
     const main = page.locator("body");
     await expect(main).toContainText("SELECT 'new'");
     late();
+    // Its answer has reached the page, or the read was given up; then the page has had time to show it.
+    await (await read.response())?.finished();
     await nextPoll(page);
     await expect(main).toContainText("SELECT 'new'");
     await expect(main).not.toContainText("SELECT 'old'");
