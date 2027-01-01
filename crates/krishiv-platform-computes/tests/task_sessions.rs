@@ -82,6 +82,16 @@ impl StatementAccess for Access {
         Box::pin(async move { answer })
     }
 
+    fn run_again<'a>(
+        &'a self,
+        _owner: &'a krishiv_platform_computes::statements::Owner,
+        _compute_id: Uuid,
+    ) -> BoxFuture<'a, Result<RunDecision, ApiError>> {
+        let state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let answer = state.answer.clone();
+        Box::pin(async move { answer })
+    }
+
     fn record_hidden<'a>(
         &'a self,
         caller: &'a Caller,

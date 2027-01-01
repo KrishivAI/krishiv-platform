@@ -88,6 +88,14 @@ impl StatementAccess for Allow {
         Box::pin(async { Ok(RunDecision::Allowed { may_write: false }) })
     }
 
+    fn run_again<'a>(
+        &'a self,
+        _owner: &'a krishiv_platform_computes::statements::Owner,
+        _compute_id: Uuid,
+    ) -> BoxFuture<'a, Result<RunDecision, ApiError>> {
+        Box::pin(async { Ok(RunDecision::Allowed { may_write: false }) })
+    }
+
     fn record_hidden<'a>(
         &'a self,
         _caller: &'a Caller,

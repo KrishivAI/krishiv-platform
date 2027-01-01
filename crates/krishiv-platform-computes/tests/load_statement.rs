@@ -18,13 +18,14 @@ use krishiv_platform_computes::statement_api::{
     Submitted, TableLoad, Target, load_page, run_load,
 };
 use krishiv_platform_computes::statements::{
-    MEMBER_LOST, NOT_RUN, OUTCOME_UNKNOWN, Owner, Sqlstate,
+    MEMBER_LOST, NOT_RUN, OUTCOME_UNKNOWN, Owner, RUN_REFUSED, Sqlstate,
 };
 use krishiv_platform_engine_client::SessionMode;
 use krishiv_platform_engine_client::load::{
     self, ColumnType, Format, LoadColumn, LoadPlan, LoadStep, Misfit, Source, TableName,
 };
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
+use krishiv_platform_store::rights_session;
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::{ApiError, ErrorCode};
 use serde_json::json;
@@ -138,10 +139,19 @@ impl StatementEngine for Engine {
     }
 }
 
-/// The runner is given a decided load: it asks nothing here.
-struct Unasked;
+/// The runner is given a decided load, so it only asks again, once a member serves: for this.
+struct Access(Mutex<RunDecision>);
 
-impl StatementAccess for Unasked {
+impl Access {
+    fn now(&self, decision: RunDecision) {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = decision;
+    }
+}
+
+impl StatementAccess for Access {
     fn name_key(&self, name: &str) -> String {
         name.to_owned()
     }
@@ -166,6 +176,19 @@ impl StatementAccess for Unasked {
         Box::pin(async { Err(ApiError::not_found()) })
     }
 
+    fn run_again<'a>(
+        &'a self,
+        _owner: &'a Owner,
+        _compute_id: Uuid,
+    ) -> BoxFuture<'a, Result<RunDecision, ApiError>> {
+        let decision = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        Box::pin(async move { Ok(decision) })
+    }
+
     fn outside(&self, _org_id: Uuid) -> BoxFuture<'_, Result<Outside, ApiError>> {
         Box::pin(async { Err(ApiError::not_found()) })
     }
@@ -176,6 +199,7 @@ struct World {
     key: ComputeKey,
     api: StatementApi,
     engine: Arc<Engine>,
+    access: Arc<Access>,
     owner: Owner,
 }
 
@@ -198,7 +222,8 @@ impl World {
         let clock = Arc::new(ManualClock::at(Timestamp::from_microsecond(
             Timestamp::now().as_microsecond(),
         )?));
-        let mut api = StatementApi::new(db.store.clone(), Arc::new(Unasked), engine.clone(), clock);
+        let access = Arc::new(Access(Mutex::new(RunDecision::Allowed { may_write: true })));
+        let mut api = StatementApi::new(db.store.clone(), access.clone(), engine.clone(), clock);
         api.start_poll = Duration::from_millis(20);
         api.row_poll = Duration::from_millis(20);
         let owner = Owner {
@@ -211,8 +236,23 @@ impl World {
             key,
             api,
             engine,
+            access,
             owner,
         })
+    }
+
+    /// A right of someone in the workspace changes, as every writer of grants and roles raises this.
+    async fn rights_change(&self) -> TestResult {
+        let mut admin = self.db.connect_admin().await?;
+        sqlx::query(
+            "INSERT INTO workspace_permission_versions (org_id, workspace_id, version) VALUES ($1, $2, 1) \
+             ON CONFLICT (org_id, workspace_id) DO UPDATE SET version = workspace_permission_versions.version + 1",
+        )
+        .bind(self.key.org_id)
+        .bind(self.key.workspace_id)
+        .execute(&mut admin)
+        .await?;
+        Ok(())
     }
 
     /// With a member that takes sessions.
@@ -220,6 +260,21 @@ impl World {
         let w = Self::new(label, progress).await?;
         w.member().await?;
         Ok(w)
+    }
+
+    /// The compute should run: its start got its slot.
+    async fn starting(&self) -> TestResult {
+        let mut tx = self
+            .db
+            .store
+            .workspace(self.key.org_id, self.key.workspace_id)
+            .await?;
+        sqlx::query("UPDATE computes SET desired_state = 'running' WHERE id = $1")
+            .bind(self.key.compute_id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     async fn member(&self) -> TestResult {
@@ -258,6 +313,20 @@ impl World {
 
     async fn append(&self) -> Result<LoadEnd, Box<dyn Error>> {
         Ok(run_load(&self.api, self.load(append()?)).await)
+    }
+
+    /// The session the row names.
+    async fn session(&self) -> Result<Uuid, Box<dyn Error>> {
+        let mut tx = self
+            .db
+            .store
+            .workspace(self.key.org_id, self.key.workspace_id)
+            .await?;
+        Ok(
+            sqlx::query_scalar("SELECT session_id FROM console_statements WHERE origin = 'load'")
+                .fetch_one(&mut *tx)
+                .await?,
+        )
     }
 
     async fn row(&self) -> Result<Row, Box<dyn Error>> {
@@ -511,6 +580,95 @@ async fn a_load_that_cannot_start_or_waits_too_long_did_not_run() -> TestResult 
     let (state, error, asked) = w.seen().await?;
     assert_eq!((state.as_str(), asked), ("failed", [0, 0, 0]));
     assert_ne!(error, class(NOT_RUN));
+    Ok(())
+}
+
+/// Runs `load` on a stopped compute; once its row is there, `meanwhile` happens and then a member serves.
+async fn after_a_wait(
+    w: &World,
+    load: TableLoad,
+    meanwhile: impl Future<Output = TestResult>,
+) -> Result<LoadEnd, Box<dyn Error>> {
+    let serve = async {
+        for _ in 0..500 {
+            if w.row().await.is_ok() {
+                meanwhile.await?;
+                w.starting().await?;
+                return w.member().await;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        Err("no row".into())
+    };
+    let (end, served) = tokio::join!(run_load(&w.api, load), serve);
+    served?;
+    Ok(end)
+}
+
+/// What the person may do is read again once a member serves. An append needs the right to write, a preview only `RUN`.
+#[tokio::test]
+async fn a_load_that_may_not_go_on_when_the_compute_serves_did_not_run() -> TestResult {
+    let denied = || RunDecision::Denied { chain: json!([]) };
+    let read_only = || RunDecision::Allowed { may_write: false };
+    let preview = || load::preview(&source(), 1_000);
+    for (label, plan, decision, runs) in [
+        ("load20", append()?, denied(), false),
+        ("load21", append()?, RunDecision::Hidden, false),
+        ("load22", append()?, read_only(), false),
+        ("load23", preview(), denied(), false),
+        ("load24", preview(), read_only(), true),
+    ] {
+        let w = World::new(label, vec![DONE]).await?;
+        let taken = async {
+            w.access.now(decision);
+            Ok(())
+        };
+        let end = after_a_wait(&w, w.load(plan), taken).await?;
+        let (state, error, member) = w.row().await?;
+        assert_eq!(w.engine.script().loads.len(), usize::from(runs), "{label}");
+        if runs {
+            assert!(matches!(end, LoadEnd::Succeeded { .. }), "{label}: {end:?}");
+        } else {
+            assert!(matches!(end, LoadEnd::NotRun(_)), "{label}: {end:?}");
+            assert_eq!(
+                (state.as_str(), error, member),
+                ("failed", class(RUN_REFUSED), None),
+                "{label}"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// A right that changed during the wait gives the load's session another mark than the row was written with.
+#[tokio::test]
+async fn a_load_that_waited_is_submitted_with_the_rights_of_that_time() -> TestResult {
+    for (label, change) in [("load25", false), ("load26", true)] {
+        let w = World::new(label, vec![DONE]).await?;
+        let first = Mutex::new(Uuid::nil());
+        let meanwhile = async {
+            let session = w.session().await?;
+            *first
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = session;
+            if change {
+                w.rights_change().await?;
+            }
+            Ok(())
+        };
+        let end = after_a_wait(&w, w.load(append()?), meanwhile).await?;
+        assert!(matches!(end, LoadEnd::Succeeded { .. }), "{label}: {end:?}");
+        let before = *first
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let stored = w.session().await?;
+        let script = w.engine.script();
+        let sent: Vec<_> = script.loads.iter().map(|(t, _)| t.session_id).collect();
+        assert_eq!(sent, [stored], "{label}");
+        let marks = [before, stored].map(rights_session::mark);
+        assert!(marks.iter().all(Option::is_some), "{label}");
+        assert_eq!(marks[0] != marks[1], change, "{label}");
+    }
     Ok(())
 }
 

@@ -4540,6 +4540,14 @@ impl StatementAccess for NoRun {
         Box::pin(async { Ok(RunDecision::Hidden) })
     }
 
+    fn run_again<'a>(
+        &'a self,
+        _owner: &'a krishiv_platform_computes::statements::Owner,
+        _compute_id: Uuid,
+    ) -> BoxFuture<'a, Result<RunDecision, ApiError>> {
+        Box::pin(async { Ok(RunDecision::Hidden) })
+    }
+
     fn record_hidden<'a>(
         &'a self,
         _caller: &'a Caller,

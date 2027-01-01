@@ -44,12 +44,13 @@ use krishiv_platform_computes::statement_api::{
 };
 use krishiv_platform_computes::statements::{
     self, MEMBER_LOST, NOT_RUN, OUTCOME_UNKNOWN, Owner, RESUBMIT_WINDOW, RESULT_LIFE,
-    ROW_TOO_LARGE, Sqlstate, Submitting,
+    ROW_TOO_LARGE, RUN_REFUSED, Sqlstate, Submitting,
 };
 use krishiv_platform_engine_client::fake::{self, Fake};
 use krishiv_platform_engine_client::load::LoadPlan;
 use krishiv_platform_engine_client::{ParamType, ParamValue, Parameters, SessionMode};
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
+use krishiv_platform_store::rights_session;
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::clock::Clock as _;
@@ -268,6 +269,24 @@ impl AccessCheck for Gate {
 #[derive(Default)]
 struct Access(Mutex<HashMap<Uuid, RunDecision>>);
 
+impl Access {
+    fn decided(&self, compute_id: Uuid) -> RunDecision {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&compute_id)
+            .cloned()
+            .unwrap_or(RunDecision::Allowed { may_write: false })
+    }
+
+    fn now(&self, compute_id: Uuid, decision: RunDecision) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(compute_id, decision);
+    }
+}
+
 impl StatementAccess for Access {
     fn name_key(&self, name: &str) -> String {
         name.to_lowercase()
@@ -280,15 +299,15 @@ impl StatementAccess for Access {
         _workspace_id: Uuid,
         compute_id: Uuid,
     ) -> BoxFuture<'a, Result<RunDecision, ApiError>> {
-        Box::pin(async move {
-            Ok(self
-                .0
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .get(&compute_id)
-                .cloned()
-                .unwrap_or(RunDecision::Allowed { may_write: false }))
-        })
+        Box::pin(async move { Ok(self.decided(compute_id)) })
+    }
+
+    fn run_again<'a>(
+        &'a self,
+        _owner: &'a Owner,
+        compute_id: Uuid,
+    ) -> BoxFuture<'a, Result<RunDecision, ApiError>> {
+        Box::pin(async move { Ok(self.decided(compute_id)) })
     }
 
     fn record_hidden<'a>(
@@ -377,6 +396,36 @@ fn replica(
 }
 
 impl World {
+    /// A right of someone in the workspace changes, as every writer of grants and roles raises this.
+    async fn rights_change(&self) -> TestResult {
+        let mut admin = self.db.connect_admin().await?;
+        sqlx::query(
+            "INSERT INTO workspace_permission_versions (org_id, workspace_id, version) VALUES ($1, $2, 1) \
+             ON CONFLICT (org_id, workspace_id) DO UPDATE SET version = workspace_permission_versions.version + 1",
+        )
+        .bind(self.key.org_id)
+        .bind(self.key.workspace_id)
+        .execute(&mut admin)
+        .await?;
+        Ok(())
+    }
+
+    /// The session the row names.
+    async fn session(&self, id: &str) -> Result<Uuid, Box<dyn Error>> {
+        let id = id.parse::<StatementId>()?.as_uuid();
+        let mut tx = self
+            .db
+            .store
+            .workspace(self.key.org_id, self.key.workspace_id)
+            .await?;
+        Ok(
+            sqlx::query_scalar("SELECT session_id FROM console_statements WHERE id = $1")
+                .bind(id)
+                .fetch_one(&mut *tx)
+                .await?,
+        )
+    }
+
     /// The routes of a process started after this one's end.
     fn restart(&mut self) -> TestResult {
         let api = StatementApi::new(
@@ -1116,6 +1165,7 @@ async fn a_submit_follows_a_row_that_another_member_took_first() -> TestResult {
         &owner,
         id.parse::<StatementId>()?.as_uuid(),
         other,
+        Uuid::new_v4(),
         SessionMode::Read,
         w.clock.now(),
     )
@@ -1523,6 +1573,99 @@ async fn a_statement_on_a_stopped_compute_waits_for_the_start() -> TestResult {
     let body = w.state_until(&id, |b| b["state"] == "running").await?;
     assert!(body["started_at"].is_string(), "{body}");
     assert_eq!(w.engine.script().submitted[0].target.member_id, member_id);
+    Ok(())
+}
+
+/// A start takes minutes: what the owner may do is read again once a member serves, and a statement that may not run
+/// any more is sent to nobody.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_statement_whose_owner_may_not_run_any_more_when_the_compute_serves_did_not_run()
+-> TestResult {
+    for (label, decision) in [
+        (
+            "stmtagainno",
+            RunDecision::Denied {
+                chain: json!([{"missing": "RUN"}]),
+            },
+        ),
+        ("stmtagainhid", RunDecision::Hidden),
+    ] {
+        let w = World::new(label).await?;
+        let (_, body) = w.run(select("SELECT 1"), Some("k")).await?;
+        let id = id_of(&body)?;
+        assert_eq!(body["state"], "pending", "the compute starts: {body}");
+        w.access.now(w.key.compute_id, decision);
+        serving(&w).await?;
+        let body = w.state_until(&id, |b| b["state"] == "failed").await?;
+        assert_eq!(class_of(&body), Some(RUN_REFUSED), "{body}");
+        w.tasks_ended().await?;
+        let (_, member_id, ..) = w.stored(&id).await?;
+        assert_eq!(member_id, None, "{label}");
+        assert!(w.engine.script().submitted.is_empty(), "{label}");
+    }
+    Ok(())
+}
+
+/// The right to write is read again too, and one that came meanwhile is not given to a statement asked for without it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_statement_writes_only_if_its_owner_still_may_when_the_compute_serves() -> TestResult {
+    for (n, (before, after, mode)) in [
+        (true, true, SessionMode::Write),
+        (true, false, SessionMode::Read),
+        (false, true, SessionMode::Read),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let w = World::new(&format!("stmtagainw{n}")).await?;
+        {
+            let mut script = w.engine.script();
+            script.progress = Some(Progress::Running);
+            script.takes_writes = true;
+        }
+        let allowed = |may_write| RunDecision::Allowed { may_write };
+        w.access.now(w.key.compute_id, allowed(before));
+        let (_, body) = w.run(select("INSERT INTO t VALUES (1)"), Some("k")).await?;
+        let id = id_of(&body)?;
+        w.access.now(w.key.compute_id, allowed(after));
+        serving(&w).await?;
+        w.state_until(&id, |b| b["state"] == "running").await?;
+        let script = w.engine.script();
+        let modes: Vec<_> = script.submitted.iter().map(|s| s.target.mode).collect();
+        assert_eq!(modes, [mode], "{n}");
+    }
+    Ok(())
+}
+
+/// The session carries the mark of its owner's rights at the submit, not at the request: the row's own session while
+/// they are the same, else a new one, which the row then names for every later call.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_statement_is_submitted_in_a_session_of_its_owners_rights_at_that_time() -> TestResult {
+    for (label, change) in [("stmtagainsame", false), ("stmtagainnew", true)] {
+        let w = World::new(label).await?;
+        w.engine.script().progress = Some(Progress::Running);
+        let (_, body) = w.run(select("SELECT 1"), Some("k")).await?;
+        let id = id_of(&body)?;
+        let before = w.session(&id).await?;
+        if change {
+            w.rights_change().await?;
+        }
+        serving(&w).await?;
+        w.state_until(&id, |b| b["state"] == "running").await?;
+        let submitted: Vec<_> = {
+            let script = w.engine.script();
+            script
+                .submitted
+                .iter()
+                .map(|s| s.target.session_id)
+                .collect()
+        };
+        assert_eq!(submitted, [w.session(&id).await?], "{label}");
+        let marks = [before, submitted[0]].map(rights_session::mark);
+        assert!(marks.iter().all(Option::is_some), "{label}");
+        assert_eq!(marks[0] != marks[1], change, "{label}");
+        assert_eq!(before != submitted[0], change, "{label}");
+    }
     Ok(())
 }
 

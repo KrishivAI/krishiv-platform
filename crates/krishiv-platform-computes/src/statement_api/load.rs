@@ -27,7 +27,7 @@ use super::engine::{
 };
 use super::mcp::outcome_unknown;
 use super::read::{PROGRESS_SLACK, release};
-use super::start_row::{NotAsked, ask_start, not_run, stopped_before};
+use super::start_row::{NotAsked, NotRenewed, Renewed, ask_start, not_run, renew, stopped_before};
 use super::{StatementApi, internal, store_internal};
 use crate::claims::ComputeKey;
 use crate::start::Outside;
@@ -257,11 +257,13 @@ impl Work<'_> {
                 })
             })?;
         let (member_id, address, act_as_statement) = self.member(outside, until).await?;
+        let session_id = self.still_allowed(new.session_id).await?;
         match statements::submitting(
             &api.store,
             &self.owner,
             self.id,
             member_id,
+            session_id,
             self.mode,
             api.clock.now(),
         )
@@ -271,7 +273,7 @@ impl Work<'_> {
                 member_id,
                 address,
                 principal: self.owner.principal,
-                session_id: new.session_id,
+                session_id,
                 operation_id: new.operation_id,
                 mode: self.mode,
                 engine_handle: None,
@@ -288,6 +290,33 @@ impl Work<'_> {
                 Err(LoadEnd::NotRun(store_internal(e).0))
             }
         }
+    }
+
+    /// The session to load in, once the person's rights were read again ([`renew`]). A load that may not go on, an
+    /// append also without the right to write, ends its row.
+    async fn still_allowed(&self, session_id: Uuid) -> Result<Uuid, LoadEnd> {
+        let (api, compute) = (self.api, self.compute.compute_id);
+        let error = match renew(api, &self.owner, compute, self.id, session_id).await {
+            Ok(Renewed {
+                session_id,
+                may_write,
+            }) => {
+                if may_write || self.mode != SessionMode::Load(LoadStep::Append) {
+                    return Ok(session_id);
+                }
+                not_run(api, &self.owner, self.id, NotRun::NotAllowed).await;
+                ApiError::permission_denied(
+                    "You cannot load into tables in this workspace any more.",
+                    serde_json::json!([]),
+                )
+            }
+            Err(NotRenewed::Refused(error)) => error,
+            Err(NotRenewed::Unanswered(error)) => {
+                not_run(api, &self.owner, self.id, NotRun::NoMember).await;
+                error
+            }
+        };
+        Err(LoadEnd::NotRun(error))
     }
 
     /// The member that serves, once there is one, and whether its catalogs act for a statement. A load that gets none

@@ -10,7 +10,7 @@
 //! workspace ([`McpTokenRows`], identity), else `404 not_found` (hidden means absent, [`Object::CheckedByHandler`]);
 //! the secret matcher again (the role refused already; a second role must not skip it); the compute, named or the
 //! default ([`StatementComputes::resolve`]); `RUN` on it ([`StatementComputes::may_run`]); the statement in the
-//! read-only Flight SQL session (ON-E1, [`StatementComputes::run`], HQ1-1's runner); the text rendering here; one
+//! read-only engine session (ON-E1, [`StatementComputes::run`], HQ1-1's runner); the text rendering here; one
 //! audit record `mcp_statement.run` ([`StatementAudit`]) whenever the token check passed, also for a refusal and for
 //! a call the role gave up on (`cancelled`). No row is kept.
 //!

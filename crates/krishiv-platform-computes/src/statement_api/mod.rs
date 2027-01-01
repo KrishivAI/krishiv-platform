@@ -196,6 +196,15 @@ pub trait StatementAccess: Send + Sync {
         compute_id: Uuid,
     ) -> BoxFuture<'a, Result<(), ApiError>>;
 
+    /// The `RUN` of a row's owner on the compute, and whether its statements may write, as they are now: for a statement
+    /// that waited for its compute after [`Self::run`] allowed it. A refusal, [`RunDecision::Hidden`] too, has been
+    /// recorded as [`Self::run`] records a denied one; when it cannot be, the answer is an `unavailable` error.
+    fn run_again<'a>(
+        &'a self,
+        owner: &'a Owner,
+        compute_id: Uuid,
+    ) -> BoxFuture<'a, Result<RunDecision, ApiError>>;
+
     /// The start gate's outside causes for the organization: the admin run state, the
     /// certificate, the operations workspace.
     fn outside(&self, org_id: Uuid) -> BoxFuture<'_, Result<Outside, ApiError>>;
