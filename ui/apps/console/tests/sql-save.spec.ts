@@ -991,7 +991,10 @@ test("a query whose job was deleted a moment after it was read can be scheduled 
   await open.click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("radio", { name: "Only check" }).check();
+  // The link's words are known before the job is read: the read itself is what a later visit could go by.
+  const read = page.waitForResponse((r) => r.request().method() === "GET" && r.url().endsWith(`${WS}/jobs/job_1`));
   await dialog.getByRole("button", { name: "Schedule" }).click();
+  await (await read).finished();
   const link = state(page).getByRole("link", { name: "Monday to Friday, 06:30" });
   await expect(link).toBeVisible();
   await followLink(page, "/w/acme/computes");

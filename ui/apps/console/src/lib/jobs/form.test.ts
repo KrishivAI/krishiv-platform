@@ -577,6 +577,19 @@ describe("rebase: a save after someone else's", () => {
       ),
     ).toContain("step other");
   });
+  it("asks about a step removed here that they may have given another name, and not when they only removed it", () => {
+    const drop = (v: JobFormValues) => removeTask(v, 3);
+    const renamed = changed((t) => t.splice(3, 1, sql("more", { statements: ["SELECT 'other'"] })));
+    expect(asked(WAS, renamed, drop)).toBe("step other");
+    const gone = changed((t) => t.pop());
+    expect(merged(WAS, gone, drop).tasks.map((t) => t.key)).toEqual(["up", "ok", "load"]);
+  });
+  it("asks about a parameter removed on one side that may have another name on the other", () => {
+    const of = (parameters: object) => changed(() => undefined, { parameters });
+    const was = of({ a: "1", b: "2" });
+    expect(asked(was, of({ a: "1", c: "2" }), (v) => v.parameters.splice(1, 1))).toBe("parameter b");
+    expect(asked(was, of({ a: "1" }), (v) => (v.parameters[1]!.name = "c"))).toBe("parameter b");
+  });
   it("asks about one name that both gave to a step", () => {
     const now = changed((t) => t.push(sql("new", on("ok"))));
     const mine = (v: JobFormValues) => v.tasks.push({ ...emptyTask("new"), statements: ["SELECT 1"], after: ["ok"] });
